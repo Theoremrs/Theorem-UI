@@ -5,11 +5,16 @@
 
 import type { SyncKind } from './records'
 
-/** Who the records belong to, and where they sync. The store stamps the account; these name the scope. */
+/**
+ * Who the records belong to, and where they sync. The store stamps the account; these name the scope.
+ * `workspaceId` is the domain's own grouping and is absent where the domain has none (a note is scoped by
+ * its tenant and its own document id): no record id is built from it, so a domain does not have to invent
+ * one to carry these records.
+ */
 export interface SyncScope {
   account: string
   tenant: string
-  workspaceId: string
+  workspaceId?: string
 }
 
 /**
@@ -62,10 +67,7 @@ export interface SyncPushInput {
 export interface SyncPending {
   /** base64 of the bytes a push carries. */
   payload: string
-  /**
-   * base64 of the cursor the server holds once `payload` lands. A CRDT knows it at the freeze: the live
-   * version vector, which is the accepted cursor plus exactly these bytes.
-   */
+  /** base64 of the cursor the server holds once `payload` lands. */
   cursorAfter?: string
 }
 
@@ -111,17 +113,38 @@ export interface SyncDomainAdapter<T> {
   /** Takes base64 back into the live local document. Never a commit, never a push. */
   restore: (payload: string) => Promise<void>
   /**
+   * Bring a live view up to the checkpoint another tab may have recorded.
+   * A CRDT can compare the accepted cursor without importing a snapshot on
+   * every poll. Never a local commit or a reason to advance the cursor.
+   */
+  applyCheckpoint?: (base: string, cursor: string) => Promise<void>
+  /**
    * The live local version vector. Kept for diagnostics and the S2 bootstrap: it is NOT a pull cursor, and
    * the core never sends it as `since`.
    */
   cursor: () => string | undefined
   /**
-   * base64 of what a push has to carry: for a CRDT, `exportUpdate(acceptedCursor)` — one coalesced delta
-   * holding the client's ops and their dependencies, not the ops since the last keystroke. It is what goes
-   * on the wire, NOT the whole recoverable copy: accepting a push folds the segments it covered into the
-   * base (`fold`), so the copy grows by what those segments held.
+   * base64 of the LIVE document's bytes since a cursor: diagnostics, and the freeze of a whole-value
+   * domain (`revisioned`), whose live value IS the bytes its batch stores. A CRDT must not be frozen
+   * through this: its live document also holds operations no stored batch covers, and a push built from
+   * it would deliver -- and then retire -- bytes the device never kept. See `delivery`.
    */
   pending: (cursor: string | undefined) => Promise<SyncPending>
+  /**
+   * base64 of what a push has to carry to deliver EXACTLY these stored batches: `base` folded with
+   * `payloads`, oldest first, exported as the delta from `since` -- the accepted cursor, NOT the base's own
+   * version vector, because a coalesce folds batches the server has not accepted yet into the base.
+   * `cursorAfter` is the cursor the server holds once the delta lands. The device copy's own bytes, never
+   * the live document's.
+   *
+   * Required of a `crdt` domain: its live document and its stored batches are different things, and a
+   * freeze has to cover what the push will retire.
+   */
+  delivery?: (
+    base: string | undefined,
+    payloads: string[],
+    since: string | undefined,
+  ) => Promise<SyncPending>
   /**
    * Folds payloads into one recoverable base (oldest first). This is what coalescing and pull-to-head mean
    * in the domain's terms: `base` alone when nothing is held, and the segments in commit order after it.
@@ -132,7 +155,8 @@ export interface SyncDomainAdapter<T> {
 
   pull: (input: SyncPullInput) => Promise<SyncPull<T>>
   push: (input: SyncPushInput) => Promise<SyncPushResult>
-  classify: (error: unknown) => SyncRefusal
+  /** A cursor read can be repaired by bootstrapping; a refused edit need not be retryable. */
+  classify: (error: unknown, direction?: 'pull' | 'push') => SyncRefusal
   /** Applies an inbound pull to the live document. Remote by transport definition: never re-enters push. */
   applyRemote: (update: T) => Promise<void>
 }
@@ -156,6 +180,6 @@ export function withTransport<T>(
     ...local,
     pull: (input) => transport.pull(input),
     push: (input) => transport.push(input),
-    classify: (error) => transport.classify(error),
+    classify: (error, direction) => transport.classify(error, direction),
   }
 }

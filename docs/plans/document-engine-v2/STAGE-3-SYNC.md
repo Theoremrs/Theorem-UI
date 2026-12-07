@@ -57,9 +57,12 @@ decision + a legitimate additive test update, not a weakening).
 
 ## Live defects carried
 
-- `apps.ts:170` `Number(snapshot.summary.revision.position)` coerces number|bigint
-  (SDK returns BigInt past 2^53, throws on serializing unsafe integer). Carry the
-  value verbatim; `revisionPosition` stored as STRING (u64 decimal), never Number().
+- Snapshot preconditions now use Fern's `number | bigint`, matching the
+  server's existing u64 query. `TheoremDocumentSession` and `AppDocument`
+  carry the received position unchanged; they refuse an already-rounded
+  number. Stored `revisionPosition` is decimal text, never a `Number()`
+  conversion. The SDK transport test echoes `9007199254740993` as the
+  exact query value; the session test also checks `If-Match` and the body.
 - `DocumentChangeEvent.position`/`nextPosition` declared `number` in SDK but runtime
   BigInt past 2^53 — declared ≠ runtime contract. Treat feed cursors as
   number|bigint|string. Probe before depending on it.
@@ -109,9 +112,13 @@ revert a rebase as a keystroke.
 - **D2** SDK re-vendor alpha.17 with `documents.updates` — RESOLVED via X2b (it
   bumps + re-vendors the same tarball, which now includes X1's updates + X2b's
   blocks). Vendored alpha.16 has no updates method; Stage 3 transport gates on it.
-- **D3** Second consumer (TR-S10): workspace block state (desktop-only transport,
-  no receipt) vs workbench layout (JSON+CAS receipt, no pending story). Lean layout
-  (stronger non-CRDT evidence). Product scope.
+- **D3** The mounted workbench layout is the second sync consumer (TR-S10).
+  It uses the `revisioned` adapter over the existing JSON/CAS authority, not
+  Loro. A layout intent keeps its original base revision; a different remote
+  winner is a refusal, not content to merge and overwrite. The workspace block
+  state transport remains unchanged. The mounted live proof is separate from
+  the layout owner's component tests.
+
 - **D4** Push concurrency: strict head CAS (pull→push, 409 retry) vs ancestor/base-VV
   precondition (X3 remaining TR-S03). Lean strict CAS first; ancestor-base later.
 - **D5** TR-S01 offline cold reopen: browser app-shell cache (service worker — none
@@ -122,6 +129,27 @@ revert a rebase as a keystroke.
   PLAN reserved; domain-agnostic, host owns the account store + retirement).
 - **D8** Refused-change retention + rebase automatic vs user-confirmed (TR-S05).
   Product behavior.
+
+## Same-device concurrency
+
+Two tabs of one browser account share one device head. The database owner
+serializes individual calls, not a read/modify/write sequence. The core now
+uses a separate per-account, per-record Web Lock for each local decision. It
+re-reads the head inside the lock and releases it before awaiting the server.
+A late answer may settle only the key it names, not its replacement.
+
+A freeze takes the durable base and listed segments, not the open tab's live
+document. Loro exports from the **accepted cursor**, not the version of the
+base snapshot, which can already contain coalesced pending edits. If a quota
+refusal leaves a dependency only in memory, the outbox refuses to export
+dependent work. An unrelated accepted delivery cannot clear that error. If a
+tab is behind the device's accepted cursor, it imports the device base as
+inbound work without a local edit or echo.
+
+The shared-store tests hold one append while a second core requests the same
+lock, append during a network pull, and check same-device Loro catch-up.
+These are not two Chrome tabs on native OPFS. That live interleaving run and
+the mounted revisioned-layout conflict remain separate gates.
 
 ## Naive traps (avoid)
 

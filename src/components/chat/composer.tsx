@@ -207,13 +207,13 @@ export const Composer: FC<{
             />
           }
         >
-          {recipient && !review && (
+          {recipient?.selected && !review && (
             <button
               type="button"
               onClick={() => openAgents(true)}
               className="self-start px-1 text-start text-xs text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
             >
-              To {recipient.name ?? 'primary agent'}
+              To {recipient.name ?? recipient.selected}
               {!recipient.available && ' (unavailable)'}
             </button>
           )}

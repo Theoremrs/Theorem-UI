@@ -15,7 +15,11 @@ import {
   canonicalOutline,
   projectDocument,
 } from '@theorem/document-engine'
-import type { BlockRegistration } from '@theorem/document-engine'
+import type {
+  BlockDescriptor,
+  BlockField,
+  BlockRegistration,
+} from '@theorem/document-engine'
 import {
   LoroEditorSession,
   caretOffsets,
@@ -24,6 +28,11 @@ import {
 import type { EditorBridge } from '@theorem/loro-editorjs'
 import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
 import type { ReferenceCandidate, ReferenceLookup } from './reference-lookup'
+import type {
+  NoteProjectionHost,
+  ProjectionAnswer,
+  ProjectionRequest,
+} from './projection'
 import { nativeToolsFor, slashRows } from './tools'
 
 const REGISTRATION = registrationJson as unknown as BlockRegistration
@@ -40,11 +49,15 @@ const mounted: Harness[] = []
 
 async function mount(
   seed: (session: LoroEditorSession) => void = () => undefined,
-  options: { readonly references?: ReferenceLookup } = {},
+  options: {
+    readonly references?: ReferenceLookup
+    readonly projections?: NoteProjectionHost
+  } = {},
+  registration: BlockRegistration = REGISTRATION,
 ): Promise<Harness> {
   const doc = new LoroDoc()
   doc.setPeerId('7')
-  const adapter = new TheoremSchemaAdapter({ registration: REGISTRATION })
+  const adapter = new TheoremSchemaAdapter({ registration })
   const session = new LoroEditorSession({
     doc,
     adapter,
@@ -58,7 +71,7 @@ async function mount(
     session,
     holder,
     EditorJS: EditorJS as never,
-    nativeTools: nativeToolsFor(REGISTRATION, options),
+    nativeTools: nativeToolsFor(registration, options),
   })
   const harness: Harness = {
     doc,
@@ -689,5 +702,620 @@ describe('`@`, the object lookup', () => {
     await settle()
     expect(document.querySelector('[data-note-slash-menu]')).toBeNull()
     expect(harness.session.blockText(block)).toBe('@')
+  })
+})
+
+/**
+ * A projection kind, declared the way the registry declares one: the class says
+ * `projection`, the field says where the source lives. Nothing here is named
+ * `transclusion`, so a case that passes proves the tool reads the declaration
+ * rather than a kind.
+ */
+function projectionDescriptor(
+  kind = 'test-projection',
+  target: 'document' | 'collection_or_view' = 'document',
+): BlockDescriptor {
+  const base = REGISTRATION.blocks.find((block) => block.kind === 'divider')
+  if (base === undefined) throw new Error('the capture has no bodyless kind')
+  const field: BlockField = {
+    name: 'source',
+    class: 'immutable',
+    required: true,
+    value: { reference: { target } },
+  }
+  return {
+    ...base,
+    kind,
+    stableId: `blk.${kind}.v1`,
+    class: { class: 'projection', edit: 'read_only' },
+    textBearing: false,
+    inToolbox: false,
+    toolbox: { title: `Projection ${kind}`, icon: kind },
+    rendererBinding: `theorem.block.${kind}`,
+    inlineTools: [],
+    tunes: [],
+    conversion: [],
+    dataSchema: { kind, fields: [field] },
+    sanitize: {},
+    paste: {},
+  }
+}
+
+function registrationWith(...blocks: readonly BlockDescriptor[]) {
+  return {
+    ...REGISTRATION,
+    blocks: [...REGISTRATION.blocks, ...blocks],
+  }
+}
+
+/** A projection reader bound to a note, recording what the tool asked. */
+function projectionHost(
+  answer: (request: ProjectionRequest) => ProjectionAnswer,
+  revision = '9007199254740993',
+) {
+  const requests: ProjectionRequest[] = []
+  const host: NoteProjectionHost = {
+    documentId: 'host-note',
+    revision: () => revision,
+    async read(request) {
+      requests.push(request)
+      return answer(request)
+    },
+  }
+  return { host, requests }
+}
+
+/** A host whose accepted revision can move, as the note's does on a commit. */
+function committedHost(
+  answer: (request: ProjectionRequest) => ProjectionAnswer,
+  start = '5',
+) {
+  const requests: ProjectionRequest[] = []
+  let revision = start
+  let listener: (() => void) | undefined
+  let unsubscribed = 0
+  const host: NoteProjectionHost = {
+    documentId: 'host-note',
+    revision: () => revision,
+    subscribe(next) {
+      listener = next
+      return () => {
+        unsubscribed += 1
+      }
+    },
+    async read(request) {
+      requests.push(request)
+      return answer(request)
+    },
+  }
+  return {
+    host,
+    requests,
+    /** The accepted revision moved, as `onCommitted` reports it. */
+    accept(next: string) {
+      revision = next
+      listener?.()
+    },
+    get unsubscribed() {
+      return unsubscribed
+    },
+  }
+}
+
+/** One projection block holding exactly `source` in its declared field. */
+function projectionSeed(source: unknown) {
+  return (session: LoroEditorSession) => {
+    session.addBlock({
+      id: 'p',
+      parent: null,
+      kind: 'test-projection',
+      text: '',
+    })
+    const block = session.childIds(null)[0]
+    if (block === undefined)
+      throw new Error('the projection block was not added')
+    session.updateAttrs({
+      block,
+      attrs: {
+        source: typeof source === 'string' ? source : JSON.stringify(source),
+      },
+    })
+  }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+describe('a projection block draws the source its declaration names', () => {
+  test('resolved: the route’s blocks are shown at the exact revision', async () => {
+    const requests: ProjectionRequest[] = []
+    const host: NoteProjectionHost = {
+      documentId: 'host-note',
+      revision: () => '9007199254740993',
+      async read(request) {
+        requests.push(request)
+        return {
+          schema: 'theorem-document-projection/1',
+          documentId: request.documentId,
+          blockId: request.blockId,
+          state: 'resolved',
+          reference: { type: 'document', id: 'source-note' },
+          pinned: false,
+          revision: '7',
+          blocks: [
+            {
+              blockId: 's1',
+              kind: 'paragraph',
+              markdown: 'The source paragraph.',
+              headingPath: '',
+            },
+          ],
+          markdown: 'The source paragraph.\n',
+        }
+      },
+    }
+    const harness = await mount(
+      projectionSeed({ type: 'document', id: 'source-note' }),
+      { projections: host },
+      registrationWith(projectionDescriptor()),
+    )
+    await settle()
+    // The Markdown is drawn by the note's own renderer, which renders on its
+    // own schedule.
+    await settle()
+    const block = blockAt(harness, 0)
+    const element = editableOf(harness, block)
+    const region = element.querySelector<HTMLElement>('.note-projection')
+    expect(region?.dataset.state).toBe('resolved')
+    expect(region?.textContent).toContain('The source paragraph.')
+    expect(region?.dataset.blocks).toBe('1')
+    // The block's own revision is what the read names, exact as text, and the
+    // source block is the one the document holds.
+    expect(requests).toEqual([
+      {
+        documentId: 'host-note',
+        blockId: block,
+        revision: '9007199254740993',
+      },
+    ])
+  })
+
+  test('missing: the diagnosis is drawn and no target content is', async () => {
+    const { host } = projectionHost((request) => ({
+      schema: 'theorem-document-projection/1',
+      documentId: request.documentId,
+      blockId: request.blockId,
+      state: 'missing',
+      reference: { type: 'document', id: 'gone' },
+      pinned: false,
+      blocks: [
+        {
+          blockId: 's1',
+          kind: 'paragraph',
+          markdown: 'must not be drawn',
+          headingPath: '',
+        },
+      ],
+      markdown: 'must not be drawn',
+      reason: 'gone is not a document in this tenant',
+    }))
+    const harness = await mount(
+      projectionSeed({ type: 'document', id: 'gone' }),
+      { projections: host },
+      registrationWith(projectionDescriptor()),
+    )
+    await settle()
+    const element = editableOf(harness, blockAt(harness, 0))
+    expect(element.dataset.projectionState).toBe('missing')
+    expect(element.textContent).not.toContain('must not be drawn')
+    expect(element.textContent).toContain('The source is not here')
+    // Why is attached as the state's detail, not drawn as the target's text.
+    expect(element.dataset.projectionReason).toBe(
+      'gone is not a document in this tenant',
+    )
+  })
+
+  test('without a reader the block still shows what it holds, and says it was not read', async () => {
+    const harness = await mount(
+      projectionSeed({ type: 'document', id: 'source-note' }),
+      {},
+      registrationWith(projectionDescriptor()),
+    )
+    const element = editableOf(harness, blockAt(harness, 0))
+    expect(element.dataset.projectionState).toBe('pending')
+    expect(element.dataset.projectionReason).toBe(
+      'No projection reader is mounted.',
+    )
+    expect(element.textContent).toContain('source-note')
+  })
+
+  test('a projection whose stored source is not a reference says what is wrong', async () => {
+    const harness = await mount(
+      projectionSeed('not json'),
+      {},
+      registrationWith(projectionDescriptor()),
+    )
+    const element = editableOf(harness, blockAt(harness, 0))
+    expect(element.dataset.projectionState).toBe('malformed')
+    expect(element.dataset.projectionReason).toBe(
+      'the stored source is not the JSON a reference is',
+    )
+    // The block is still a block: its stored value is visible and editable data.
+    expect(element.textContent).toContain('not json')
+  })
+
+  test('the source Markdown is drawn by the note renderer, not as raw HTML', async () => {
+    const { host } = projectionHost((request) => ({
+      schema: 'theorem-document-projection/1',
+      documentId: request.documentId,
+      blockId: request.blockId,
+      state: 'resolved',
+      reference: { type: 'document', id: 'source-note' },
+      pinned: false,
+      revision: '7',
+      blocks: [],
+      markdown:
+        'Read [the source](https://example.com) and [jump](#here).\n\n' +
+        '[bad](javascript:alert(1))\n\n<script>alert(2)</script>\n',
+    }))
+    const harness = await mount(
+      projectionSeed({ type: 'document', id: 'source-note' }),
+      { projections: host },
+      registrationWith(projectionDescriptor()),
+    )
+    await settle()
+    await settle()
+    const element = editableOf(harness, blockAt(harness, 0))
+    // No raw HTML path: the renderer has no raw-HTML mode, so the tag is text
+    // on the page rather than an element the browser would run.
+    expect(element.querySelector('script')).toBeNull()
+    expect(element.textContent).toContain('<script>alert(2)</script>')
+    const links = [...element.querySelectorAll('a')]
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      'https://example.com',
+      '#here',
+      '',
+    ])
+  })
+
+  test('a re-render of the same declaration does not read again', async () => {
+    const { host, requests } = projectionHost((request) => ({
+      schema: 'theorem-document-projection/1',
+      documentId: request.documentId,
+      blockId: request.blockId,
+      state: 'resolved',
+      reference: { type: 'document', id: 'source-note' },
+      pinned: false,
+      revision: '7',
+      blocks: [],
+      markdown: 'The source.\n',
+    }))
+    const harness = await mount(
+      projectionSeed({ type: 'document', id: 'source-note' }),
+      { projections: host },
+      registrationWith(projectionDescriptor()),
+    )
+    await settle()
+    await settle()
+    const block = blockAt(harness, 0)
+    expect(requests).toHaveLength(1)
+    // An attrs patch re-renders the block; the declaration and revision are the
+    // same, so the answer already on screen stands.
+    harness.session.updateAttrs({
+      block,
+      attrs: {
+        source: JSON.stringify({ type: 'document', id: 'source-note' }),
+      },
+    })
+    await settle()
+    await settle()
+    expect(requests).toHaveLength(1)
+    expect(editableOf(harness, block).textContent).toContain('The source.')
+  })
+
+  test('a projection written locally is retried when its commit is accepted', async () => {
+    let first = true
+    const note = committedHost((request) => {
+      if (first) {
+        first = false
+        throw new Error(`block ${request.blockId} is not committed yet`)
+      }
+      return {
+        schema: 'theorem-document-projection/1',
+        documentId: request.documentId,
+        blockId: request.blockId,
+        state: 'resolved',
+        reference: { type: 'document', id: 'source-note' },
+        pinned: false,
+        revision: '7',
+        blocks: [],
+        markdown: 'Now it is here.\n',
+      }
+    })
+    const harness = await mount(
+      projectionSeed({ type: 'document', id: 'source-note' }),
+      { projections: note.host },
+      registrationWith(projectionDescriptor()),
+    )
+    await settle()
+    const element = editableOf(harness, blockAt(harness, 0))
+    expect(element.dataset.projectionState).toBe('pending')
+    expect(element.textContent).not.toContain('Now it is here.')
+
+    // The commit was accepted: no block patch arrives, only the accepted
+    // revision, and the read is made again at it.
+    note.accept('6')
+    await settle()
+    await settle()
+    expect(note.requests).toHaveLength(2)
+    expect(note.requests[1]).toMatchObject({ revision: '6' })
+    expect(
+      editableOf(harness, blockAt(harness, 0)).dataset.projectionState,
+    ).toBe('resolved')
+    expect(editableOf(harness, blockAt(harness, 0)).textContent).toContain(
+      'Now it is here.',
+    )
+  })
+
+  test('a projection inside a pinned target is read at that revision, one level', async () => {
+    const requests: ProjectionRequest[] = []
+    const host: NoteProjectionHost = {
+      documentId: 'host-note',
+      revision: () => '5',
+      async read(request) {
+        requests.push(request)
+        if (request.documentId === 'source-note') {
+          return {
+            schema: 'theorem-document-projection/1',
+            documentId: 'source-note',
+            blockId: request.blockId,
+            state: 'resolved',
+            reference: { type: 'document', id: 'source-note' },
+            pinned: true,
+            revision: '42',
+            blocks: [],
+            markdown: 'Nested source.\n',
+          }
+        }
+        return {
+          schema: 'theorem-document-projection/1',
+          documentId: 'host-note',
+          blockId: request.blockId,
+          state: 'resolved',
+          reference: {
+            type: 'document',
+            id: 'source-note',
+            pinnedRevision: '42',
+          },
+          pinned: true,
+          revision: '42',
+          blocks: [
+            {
+              blockId: 'nested-1',
+              kind: 'test-projection',
+              markdown: '```theorem-transclusion\n{}\n```',
+              headingPath: '',
+            },
+          ],
+          markdown: '```theorem-transclusion\n{}\n```',
+        }
+      },
+    }
+    const harness = await mount(
+      projectionSeed({
+        type: 'document',
+        id: 'source-note',
+        pinnedRevision: '42',
+      }),
+      { projections: host },
+      registrationWith(projectionDescriptor()),
+    )
+    await settle()
+    await settle()
+    await settle()
+    // The parent at the note's revision, then the nested block at the PIN, not
+    // at the note's head.
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toEqual({
+      documentId: 'source-note',
+      blockId: 'nested-1',
+      revision: '42',
+      open: ['source-note@42'],
+    })
+    const element = editableOf(harness, blockAt(harness, 0))
+    const nested = element.querySelector<HTMLElement>(
+      '[data-nested="nested-1"]',
+    )
+    expect(nested?.dataset.state).toBe('resolved')
+    expect(nested?.textContent).toContain('Nested source.')
+    expect(nested?.textContent).not.toContain('theorem-transclusion')
+  })
+
+  test('a pinned projection written locally is also retried once', async () => {
+    let first = true
+    const note = committedHost((request) => {
+      if (first) {
+        first = false
+        throw new Error('not committed yet')
+      }
+      return {
+        schema: 'theorem-document-projection/1',
+        documentId: request.documentId,
+        blockId: request.blockId,
+        state: 'resolved',
+        reference: {
+          type: 'document',
+          id: 'source-note',
+          pinnedRevision: '42',
+        },
+        pinned: true,
+        revision: '42',
+        blocks: [],
+        markdown: 'As it stood.\n',
+      }
+    })
+    const harness = await mount(
+      projectionSeed({
+        type: 'document',
+        id: 'source-note',
+        pinnedRevision: '42',
+      }),
+      { projections: note.host },
+      registrationWith(projectionDescriptor()),
+    )
+    await settle()
+    expect(
+      editableOf(harness, blockAt(harness, 0)).dataset.projectionState,
+    ).toBe('pending')
+    note.accept('6')
+    await settle()
+    await settle()
+    expect(note.requests).toHaveLength(2)
+    expect(
+      editableOf(harness, blockAt(harness, 0)).dataset.projectionState,
+    ).toBe('resolved')
+  })
+
+  test('a source change that is not accepted yet is pending, not the old source', async () => {
+    let accepted = 'source-a'
+    const note = committedHost((request) => ({
+      schema: 'theorem-document-projection/1',
+      documentId: request.documentId,
+      blockId: request.blockId,
+      state: 'resolved',
+      reference: { type: 'document', id: accepted },
+      pinned: false,
+      revision: '7',
+      blocks: [],
+      markdown: accepted === 'source-a' ? 'Source A.\n' : 'Source B.\n',
+    }))
+    const harness = await mount(
+      projectionSeed({ type: 'document', id: 'source-a' }),
+      { projections: note.host },
+      registrationWith(projectionDescriptor()),
+    )
+    await settle()
+    await settle()
+    const block = blockAt(harness, 0)
+    expect(editableOf(harness, block).textContent).toContain('Source A.')
+
+    // Retargeted locally, not yet committed: the route still reads the block
+    // that names A, and its answer says so. Drawing A under the new reference
+    // would show the wrong note, so the block waits.
+    harness.session.updateAttrs({
+      block,
+      attrs: {
+        source: JSON.stringify({ type: 'document', id: 'source-b' }),
+      },
+    })
+    await settle()
+    expect(editableOf(harness, block).dataset.projectionState).toBe('pending')
+    expect(editableOf(harness, block).textContent).not.toContain('Source A.')
+
+    // The commit is accepted: now the route reads the block that names B.
+    accepted = 'source-b'
+    note.accept('6')
+    await settle()
+    await settle()
+    expect(editableOf(harness, block).dataset.projectionState).toBe('resolved')
+    expect(editableOf(harness, block).textContent).toContain('Source B.')
+  })
+
+  test('a live source is re-read when the note revision moves', async () => {
+    const note = committedHost((request) => ({
+      schema: 'theorem-document-projection/1',
+      documentId: request.documentId,
+      blockId: request.blockId,
+      state: 'resolved',
+      reference: { type: 'document', id: 'source-note' },
+      pinned: false,
+      revision: '7',
+      blocks: [],
+      markdown: 'Live source.\n',
+    }))
+    await mount(
+      projectionSeed({ type: 'document', id: 'source-note' }),
+      { projections: note.host },
+      registrationWith(projectionDescriptor()),
+    )
+    await settle()
+    expect(note.requests).toHaveLength(1)
+    note.accept('6')
+    await settle()
+    expect(note.requests).toHaveLength(2)
+    expect(note.requests[1]).toMatchObject({ revision: '6' })
+  })
+
+  test('a pinned source is not re-read or redrawn when the note revision moves', async () => {
+    const note = committedHost((request) => ({
+      schema: 'theorem-document-projection/1',
+      documentId: request.documentId,
+      blockId: request.blockId,
+      state: 'resolved',
+      reference: {
+        type: 'document',
+        id: 'source-note',
+        pinnedRevision: '42',
+      },
+      pinned: true,
+      revision: '42',
+      blocks: [],
+      markdown: 'As it stood.\n',
+    }))
+    const harness = await mount(
+      projectionSeed({
+        type: 'document',
+        id: 'source-note',
+        pinnedRevision: '42',
+      }),
+      { projections: note.host },
+      registrationWith(projectionDescriptor()),
+    )
+    await settle()
+    await settle()
+    const block = blockAt(harness, 0)
+    const element = editableOf(harness, block)
+    const drawn = element.querySelector('.note-projection__markdown')
+    expect(note.requests).toHaveLength(1)
+
+    // A keystroke elsewhere in the note is a new accepted revision; the pinned
+    // answer cannot have changed, so neither the read nor the DOM is redone.
+    note.accept('6')
+    await settle()
+    expect(note.requests).toHaveLength(1)
+    expect(element.querySelector('.note-projection__markdown')).toBe(drawn)
+  })
+
+  test('a kind named transclusion but declared authored is not read as one', async () => {
+    const authored = {
+      ...projectionDescriptor('test-authored'),
+      class: { class: 'authored' } as BlockDescriptor['class'],
+    }
+    const { host, requests } = projectionHost(() => {
+      throw new Error('an authored kind is not projected')
+    })
+    const harness = await mount(
+      (session) => {
+        session.addBlock({
+          id: 't',
+          parent: null,
+          kind: 'test-authored',
+          text: '',
+        })
+        const block = session.childIds(null)[0]
+        if (block === undefined)
+          throw new Error('the transclusion block was not added')
+        session.updateAttrs({
+          block,
+          attrs: {
+            source: JSON.stringify({ type: 'document', id: 'source-note' }),
+          },
+        })
+      },
+      { projections: host },
+      registrationWith(authored),
+    )
+    const element = editableOf(harness, blockAt(harness, 0))
+    expect(element.dataset.projectionState).toBeUndefined()
+    expect(requests).toHaveLength(0)
   })
 })

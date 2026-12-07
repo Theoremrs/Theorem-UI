@@ -1,35 +1,19 @@
-// SOURCING: the Paper reference's document (docs/plans/notes-redesign/PAPER-REFERENCE-2026-11-28.md, artboard 01 and 02): a meta row over the title (the class as a chip, the folder it is filed in) and Related concepts under the last line. Everything is read, never made up: the class from the object registry (lib/objects useObjectEntry), the folder chain from Theorem's document collections (lib/theorem/note-folders useNoteFolders), the related objects from the one-hop graph Explore reads (notes-explore useLocalGraph, connectedEntries); useOpenObject opens one. Theorem's document summary carries history positions, not dates, so the row shows none.
+// SOURCING: the Paper reference's document (docs/plans/notes-redesign/PAPER-REFERENCE-2026-11-28.md, artboard 01 and 02): a meta row over the title (the class as a chip, the folder it is filed in) and Related concepts under the last line. Everything is read, never made up: the class from the object registry (lib/objects useObjectEntry), the folder chain from Theorem's document collections and the note's filing receipt (lib/theorem/note-folders useNoteFolders, useFiledFolder, folderPath), the related objects from the one-hop graph Explore reads (notes-explore useLocalGraph, connectedEntries); useOpenObject opens one. Theorem's document summary carries history positions, not dates, so the row shows none.
 import { useOpenObject } from '@/components/objects/object-actions'
-import { useNoteFolders } from '@/lib/theorem/note-folders'
-import type { NoteFolders } from '@/lib/theorem/note-folders'
+import {
+  folderPath,
+  useFiledFolder,
+  useNoteFolders,
+} from '@/lib/theorem/note-folders'
 import { useNoteFacts } from './commands/note-stats'
 import { connectedEntries, useLocalGraph } from './notes-explore'
-
-/** The names of the folders a document is filed in, outermost first. */
-export function folderPath(
-  folders: NoteFolders | undefined,
-  documentId: string,
-) {
-  if (!folders) return []
-  const byId = new Map(folders.folders.map((f) => [f.collectionId, f]))
-  const path: string[] = []
-  const seen = new Set<string>()
-  let id = folders.folderOf.get(documentId)
-  while (id && !seen.has(id)) {
-    seen.add(id)
-    const folder = byId.get(id)
-    if (!folder) break
-    path.unshift(folder.name)
-    id = folder.parentId ?? undefined
-  }
-  return path
-}
 
 /** What a page is and where it is filed, above its title. */
 export function PageMeta({ documentId }: { documentId: string }) {
   const { one } = useLocalGraph(documentId)
   const folders = useNoteFolders()
-  const path = folderPath(folders.data, documentId)
+  const filed = useFiledFolder(documentId)
+  const path = folderPath(folders.data, documentId, filed.data)
   const cls = one.entry?.cls
   const { created, edited } = useNoteFacts(documentId)
   if (!cls && !path.length && !edited) return null

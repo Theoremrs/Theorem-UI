@@ -176,7 +176,7 @@ All A–H resolved by the owner; B/F/H adopted as recommended (engineering trio)
 |---|---|---|
 | S4-1 | **Class system** (`rustyred-thg-schema` notes_classes): notes as objects; generic ObjectType declaration; Person/Org/Project/Meeting system types + custom types uniform (same ownership/validation/edges). TR-O01. | — |
 | S4-2 | **LANDED** (Theorem `bf5d545a4b`; decision-D schema fixture `bb65910c40`). **Edges + occurrences**: `theorem-linked-to/1` support set + Authored justification (A, additive — no second edge type, no stored record rewritten); `OccurrenceRecord` TreeID locator (B); reference/backlink edges via `commit_with_head` one batch; native references/backlinks routes (D). TR-O02/O03/O04 substrate+routes green at focused tests; **live TR-O oracles unbuilt → not_run**; TR-O02 relation-field edge unification deferred (non-additive stored-data migration at schema owner). See EVIDENCE.md G4. | S4-1 |
-| S4-3 | **Transclusion + collection-view blocks**: registry `FieldType::Reference{target}` + `blk.transclusion.v1`/`blk.collection-view.v1` (Projection ReadOnly, FencedReference); pinned+live (E); recursion guard; embed does not assert edge (F). TR-O05/O06. | S4-2, X2a |
+| S4-3 | **Transclusion + collection-view blocks**: registry `FieldType::Reference{target}` + `blk.transclusion.v1`/`blk.collection-view.v1` (Projection ReadOnly, FencedReference); pinned+live (E); recursion guard; embed does not assert edge (F). TR-O07. | S4-2, X2a |
 | S4-4 | **Collections many-cardinality**: membership-assert verb; many collections per object (G); resolve duplicate IN_COLLECTION authority (migration); collection-view source. TR-O07/O08. | S4-1, S4-2 |
 
 Each: failing-first, pooled slot (default incremental), native typed routes (never MCP),
@@ -191,3 +191,145 @@ writing `IN_COLLECTION` again); hand-rolled reverse index (scan) instead of the
 edge; substrate depending upward (planning in server/UI, or filing/commonplace
 learning record types); MCP as the data plane; touching `theorem-blocks` (name
 collision).
+
+## Follow-up: canonical typed relation-field edges (TR-O02 tranche 2, design only)
+
+Status: **design, not executed.** Tranche 1 landed the stored contract only
+(`AuthoredLinkRecord::relation_field`, `linked_to_relation_identity_bytes`,
+`linked_to_relation_edge_id`, the writer gate; old unqualified ids and records
+unchanged). No writer emits the canonical shape yet, no migration ran, and no
+TR-O row is claimed. The reason is that the cutover has **two live writers and
+three live readers**, and doing one of them alone would leave a third permanent
+encoding.
+
+### Today's shapes
+
+| | Legacy (`L`) | Canonical (`C`, tranche 1) |
+|---|---|---|
+| id | `record:relation:{from}:{field}:{to}` | `linked-to:sha256(…)` of `(schema, from, to, kind, relation_field)` |
+| type | the field key | `LINKED_TO` |
+| record | `{relation_field, object_type_id, declared:true}` | `theorem-linked-to/1` authored arm, `relation_field` set, `supports` empty |
+| writer | `rustyred-thg-schema/src/providers/record.rs::relation_edge_writes` (`record:relation:`); retire = same id tombstoned | none yet |
+| second writer | `theorem-record-form-runtime/src/session.rs::relation_edge_id` (`record-form-relation:`, `edge_type` from the relation definition; routed by `rustyred-thg-server/src/record_form.rs`) | none yet |
+| readers | `providers/record/notes_verbs.rs::merge_records` (scans the `record:relation:` prefix, reads `edge.edge_type` as the property key), `observed.rs::observe` (groups outbound by `edge_type`) | `NeighborQuery::out(..).with_edge_type(LINKED_TO)`; the authored arms in `rustyred-thg-link::project` and `theorem-doc-store::note_links` |
+
+### The one rule
+
+The **record's relation field values remain the only write authority in every
+phase**; an edge is a projection that makes the field traversable, never a second
+claim. A document occurrence `AuthoredSupport` is evidence for a *reference*, not
+for a field assertion, so a field edge's support set stays empty and the two
+evidence spaces never merge. Both writers plan from the field values they already
+have; the canonical planner is the shared point that turns that normalized
+assertion into mutations.
+
+### Phases (expand → sweep → contract)
+
+**Phase 1 — expand (both writers, same batch, both shapes atomic).** For each
+assertion a writer already emits, it writes `C` at the field-qualified id and
+tombstones `L` for the same `(from, field, to)` in the *same* batch, with the
+same record version guard. Reads become **C if live, else L** — an assertion is
+never read from both, because the write retired `L`. No record property is
+rewritten, so no record revision moves; only graph edges do. Rollback = stop
+writing `C`: the next record write re-asserts `L` (reviving the tombstoned `L` id
+and its stored first write version) and tombstones `C`; readers stay dual-shape,
+so a rollback loses nothing. Each shape keeps its own first-write version, so a
+revived edge cannot claim to have been created later than it was.
+
+**Phase 2 — sweep (offline, non-destructive, resumable).** Walk each class's live
+records; for every live `L` the record still asserts, write `C` + tombstone `L`
+under the record's read version; for every live `L` the record no longer asserts,
+tombstone it. A concurrent record write makes the guard fail and the entry is
+retried, never forced. No property or record version changes. Readers keep the
+`L` fallback until a tenant reports zero live `L` edges.
+
+**Phase 3 — contract.** Drop the `L` fallback; `L` is no longer written or read.
+The **old field filter still works as a query, not as an encoding**: the native
+neighbor query translates a relation-field key to `edge_type = LINKED_TO` plus a
+`properties.relation_field.field == <key>` predicate (and
+the class, when two classes share a key). Locations of that translation: the app
+db seam `src/lib/blocks/sandbox/db.ts` `DbNeighborFilter.edgeType` →
+`src/lib/blocks/app-db.ts` `neighbors` (the block/Theorem-app capability), the
+server's ad-hoc graph read `rustyred-thg-server/src/query_surface.rs`
+(`edge_type` in the body, `:830`), and any Cypher traversal through
+`rustyred-thg-cypher-engine`. Product UI has **no** hardcoded field-label
+caller found in source: the object graph is React Flow's own renderer map
+(`src/components/objects/object-graph.tsx:318`) over record properties, and
+context resolution reads relation values from record properties
+(`rustyred-thg-schema/src/context_resolve.rs`, `relation_ids`), not edges. A
+Theorem app or block *can* pass a relation field key through the `neighbors`
+capability, so that surface is the one to enumerate at the Phase 3 cutover rather
+than assume empty. The `edgeTypes` discovery list drops the field label only after
+the sweep.
+
+### Record lookup for a record-target reference (needed by the same tranche)
+
+A `{type:'record', id, class}` target is resolved and authorized **at the server
+route** through the capability dispatcher, then the resolved canonical id/class
+is handed to the commit intent. The schema owner's reusable check is
+`rustyred_thg_schema::invoke_generated(&mut store, tenant, &ObjectType,
+RecordVerb::FindOne, json!({"id": id}), &ProviderContext{tenant, can_write:false,
+..})`: it resolves the class from the declared `ObjectType` (never caller JSON),
+refuses `tenant_mismatch`, applies `node_has_record_scope` (label +
+`tenant_id`), and reads live-only. It is **not** authorization, and
+`theorem-doc-store` has no dependency on `rustyred-thg-schema`, so doc-store must
+not duplicate that check; the route (which depends on both) resolves, authorizes,
+then plans.
+
+### Blockers that need an owner decision before Phase 1
+
+1. **The second writer's field identity.** Schema's discriminator is
+   `(object_type_id, field key)`; record-form's is its own `field.id` and its
+   edges carry a relation definition. If record-form fields are schema-declared,
+   both writers resolve to the same tuple and one identity works. If they are
+   form-local (not declared), they are a different semantic and must not be
+   collapsed into the schema identity; they need a `relation_definition_id`
+   variant or to stay on their own shape. This decides whether there is one
+   canonical shape or two.
+2. **"The same edge" in TR-O02.** Tranche 1 makes the *field part of identity*:
+   two fields naming one target are two relationships. If the owner instead wants
+   one unqualified edge with a field list as support, the identity changes and
+   tranche 1's pinned ids are the wrong target. Confirm before writing `C`.
+3. **Per-field edge labels as a public traversal contract.** Phase 3 changes what
+   `edgeTypes`/Cypher sees. The native query translation above preserves the
+   filter, but any external consumer reading `edge_type` directly (not through
+   the translated query) must be enumerated first.
+
+### Preparatory seam and its tests
+
+The shared planner is
+`rustyred_thg_core::graph::linked_to::plan_relation_field_edge(assertion,
+prior_canonical, prior_legacy)`: pure, no store access, returns the canonical
+upsert plus the legacy tombstone (or the retirements when the assertion is gone).
+It is not called by any writer in this tranche. Tests that define it — and that
+Phase 1 must keep green: a fresh assertion writes only `C`; a live `L` becomes
+`L` tombstone + `C` in one batch; replaying the same assertion is a no-op; a
+retired field tombstones both; the canonical edge keeps `written_at_graph_version`
+when a later explicit rejection downgrades or a legacy edge revives. Holding the
+record field values as the only authority is what makes every one of those
+properties checkable without a live store.
+
+## Selected-block promotion (TR-O05/O06)
+
+The current **Turn into Page** command is Milkdown-only. It splices Markdown
+and leaves a wiki link; it neither preserves nested block identity and marks
+through a canonical move nor asserts the native reference edge. Do not count
+it, or agent-memory promotion, as the selected-block operation.
+
+For a **document-backed class**, reuse `Vault::execute_staged`: validate source
+revision and class, copy the selected subtree into a separate Loro lineage
+(retaining structure and attributed provenance), and replace it in the source
+with a canonical reference. Commit both heads and the replay receipt together
+under the existing graph-root CAS. Do not fork the source snapshot to retain
+the old TreeIDs: that would give two documents a common causal history.
+Nested copy must account for every field and mark or refuse before publishing.
+
+For a **record-backed class**, the decision is how the selected body is owned
+and associated with the record. The current note-reference write path can
+assert only document endpoints; the schema owner's record writer and the
+document owner's writer would need to compose in the same staged operation
+with a scoped record-target reference. Do not create a shadow document or
+coerce a record id into a document id to make the current route accept it.
+Undo is a new conditional operation that restores the origin and retracts
+only its support. It must never delete an object that other documents now
+reference. Neither class of promotion has mounted evidence yet.

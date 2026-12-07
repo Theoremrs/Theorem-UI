@@ -124,14 +124,14 @@ export function fakeLocks() {
     }
   }
   return {
-    request(
+    request<T>(
       name: string,
       options: { mode?: Waiter['mode']; signal?: AbortSignal },
-      callback: () => unknown,
-    ): Promise<unknown> {
+      callback: () => T | Promise<T>,
+    ): Promise<T> {
       const mode = options.mode ?? 'exclusive'
       const entry = state(name)
-      return new Promise((resolve, reject) => {
+      return new Promise<T>((resolve, reject) => {
         const waiter: Waiter = {
           mode,
           run: () => {

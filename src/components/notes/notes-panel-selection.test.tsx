@@ -67,9 +67,13 @@ const summary = (n: number) => ({
   updatedPosition: n,
 })
 
-beforeEach(() => {
-  useSelection.getState().clear()
-  window.fetch = fixtureFetch(createFixtureServer())
+/** Theorem's answers for one test; a second install replaces the first. */
+const serve = (
+  answers: Record<
+    string,
+    (params: Record<string, string>, request: Request) => unknown
+  > = {},
+) => {
   restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
     'GET /api/documents/v2/documents': () => ({
@@ -79,7 +83,14 @@ beforeEach(() => {
       exported.push(new URL(request.url).searchParams)
       return new Response(new Blob(['zip']))
     },
+    ...answers,
   })
+}
+
+beforeEach(() => {
+  useSelection.getState().clear()
+  window.fetch = fixtureFetch(createFixtureServer())
+  serve()
   exported.length = 0
   downloads.length = 0
 })
@@ -122,6 +133,140 @@ test('NP-TYPE-06: Shift-click in the sidebar marks a range and the selection bar
   // With some marked, a plain click unmarks instead of opening.
   await act(async () => (await row(2)).click())
   expect(useSelection.getState().refs.has('doc:2')).toBe(false)
+})
+
+test('NP-TYPE-06: a note in two folders is a row in each, and one row in each', async () => {
+  serve({
+    'GET /api/documents/v2/collections': () => ({
+      schema: 'theorem-document/2',
+      collections: [
+        {
+          collectionId: 'coll:garden',
+          name: 'Garden',
+          kind: 'manual',
+          documentIds: ['doc:1'],
+        },
+        {
+          collectionId: 'coll:recipes',
+          name: 'Recipes',
+          kind: 'manual',
+          documentIds: ['doc:1', 'doc:2'],
+        },
+      ],
+      graphVersion: 1,
+    }),
+  })
+  await mountAt('/', () => <NotesPanel />)
+  const folderRow = (name: string) =>
+    waitFor(() =>
+      [...document.querySelectorAll<HTMLElement>('[data-folder-id]')].find(
+        (row) => row.textContent === name,
+      ),
+    )
+  const open = async (name: string) => {
+    const row = await folderRow(name)
+    await act(async () => row.click())
+  }
+  await open('Garden')
+  await open('Recipes')
+  // S4-4: the membership is a set, so the note is a row under each folder it
+  // holds. It is not collapsed into one of them, and the folder it is not in
+  // does not list it twice.
+  const rows = () => [
+    ...document.querySelectorAll<HTMLElement>('[data-note-id="doc:1"]'),
+  ]
+  await waitFor(() => rows().length === 2)
+  expect(rows().map((row) => row.dataset.inFolder)).toEqual([
+    'coll:garden',
+    'coll:recipes',
+  ])
+  const inRecipes = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-note-id][data-in-folder="coll:recipes"]',
+    ),
+  ].map((row) => row.dataset.noteId)
+  expect(inRecipes).toEqual(['doc:2', 'doc:1'])
+  // The note is in a folder, so it is not also listed loose beside them.
+  expect(
+    document.querySelectorAll('[data-note-id="doc:1"]:not([data-in-folder])'),
+  ).toHaveLength(0)
+})
+
+test("NP-TYPE-06: the folder list in a note's menu asserts one membership and files nothing", async () => {
+  const writes: { path: string; body: unknown }[] = []
+  serve({
+    'GET /api/documents/v2/collections': () => ({
+      schema: 'theorem-document/2',
+      collections: [
+        {
+          collectionId: 'coll:garden',
+          name: 'Garden',
+          kind: 'manual',
+          documentIds: ['doc:1'],
+        },
+        {
+          collectionId: 'coll:recipes',
+          name: 'Recipes',
+          kind: 'manual',
+          documentIds: [],
+        },
+      ],
+      graphVersion: 1,
+    }),
+    'POST /api/documents/v2/documents/:documentId/memberships': async (
+      _params,
+      request,
+    ) => {
+      writes.push({
+        path: decodeURIComponent(new URL(request.url).pathname),
+        body: await request.json(),
+      })
+      return {
+        asserted: true,
+        collectionId: 'coll:recipes',
+        documentId: 'doc:1',
+        generation: 1,
+        receiptId: 'membership:doc:1:1',
+        reused: false,
+        schema: 'theorem-document/2',
+      }
+    },
+  })
+  await mountAt('/', () => <NotesPanel />)
+  const garden = await waitFor(() =>
+    [...document.querySelectorAll<HTMLElement>('[data-folder-id]')].find(
+      (row) => row.textContent === 'Garden',
+    ),
+  )
+  await act(async () => garden.click())
+  const row = await waitFor(() =>
+    document.querySelector<HTMLElement>('[data-note-id="doc:1"] button'),
+  )
+  await act(async () =>
+    row.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    ),
+  )
+  const trigger = await waitFor(() =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent.startsWith('In folders'),
+    ),
+  )
+  await act(async () => trigger.click())
+  const checkbox = (name: string) =>
+    waitFor(() =>
+      [
+        ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
+      ].find((item) => item.textContent.startsWith(name)),
+    )
+  // The check is the membership: Garden is one, Recipes is not yet.
+  expect((await checkbox('Garden')).getAttribute('aria-checked')).toBe('true')
+  const recipes = await checkbox('Recipes')
+  await act(async () => recipes.click())
+  await waitFor(() => writes.length > 0)
+  expect(writes).toHaveLength(1)
+  expect(writes[0]?.path).toBe('/api/documents/v2/documents/doc:1/memberships')
+  expect(writes[0]?.body).toMatchObject({ collectionId: 'coll:recipes' })
 })
 
 const shiftClick = (element: HTMLElement) =>

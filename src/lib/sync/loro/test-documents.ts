@@ -9,7 +9,7 @@
 // whole when its dependencies are missing, and a cursor refused when the document cannot place it.
 
 import { Theorem, TheoremError } from '@theoremharness/sdk'
-import { LoroDoc, VersionVector } from 'loro-crdt'
+import { LoroDoc, VersionVector } from 'loro-crdt/base64'
 import type { DocumentRoutes } from './transport'
 import { fromBase64, isPending, toBase64 } from './session'
 import type { LoroSyncSession } from './session'
@@ -17,6 +17,7 @@ import type { LoroSyncSession } from './session'
 export const SCHEMA = 'theorem-document/2'
 
 export type ServerCall =
+  | { method: 'get'; request: Theorem.GetDocumentsRequest }
   | { method: 'updates'; request: Theorem.UpdatesDocumentsRequest }
   | { method: 'snapshot'; request: Theorem.SnapshotDocumentsRequest }
   | { method: 'transact'; request: Theorem.DocumentSessionTransaction }
@@ -26,6 +27,15 @@ export interface DocumentsServer extends DocumentRoutes {
   readonly doc: LoroDoc
   position: bigint
   digest: string
+  /**
+   * Whether a revision's `contentDigest` is the `sha256:` of the snapshot bytes
+   * it states, as the real authority's is, rather than a counter token. A reader
+   * that verifies the bytes it read (a document session opening a note, the
+   * server's own CAS) needs the real one.
+   */
+  readonly contentDigest: boolean
+  /** The head, as the routes below state it (`documents.get`, for a session's first read). */
+  get: (request: Theorem.GetDocumentsRequest) => Promise<Theorem.DocumentSnapshot>
   /** The answer already given for a key: a delivery of the same key answers again and appends nothing. */
   readonly keys: Map<
     string,
@@ -43,8 +53,25 @@ export interface DocumentsServer extends DocumentRoutes {
   conflict: boolean
   /** The next transaction is refused as a projection that disagrees with its body. */
   mismatch: boolean
+  /**
+   * Every transaction is refused whole with this problem until it is cleared, as
+   * the authority names its own reason (a schema it will not hold, a session
+   * that is gone). Persistent rather than once, because a client is expected to
+   * refresh a stale session token and ask again: one lost request is `offline`.
+   */
+  refuse?: { code: string; status: number; title: string }
+  /**
+   * Every whole-state read (`get`, `snapshot`) and every delta read (`updates`)
+   * is refused with this problem until it is cleared.
+   */
+  refuseRead?: { code: string; status: number; title: string }
   /** The next call fails before it is answered, as a connection that never reached the server. */
   offline: boolean
+  /**
+   * The authority is unreachable: every call fails until this is cleared. What a
+   * device that is actually offline sees, rather than one lost request.
+   */
+  down: boolean
   /** The next pull is refused: the document cannot place what the cursor names. */
   forgetCursor: boolean
   /** Answers the whole state as an artifact, as a document too large to inline is stored. */
@@ -62,11 +89,22 @@ const freshDoc = (peerId?: bigint): LoroDoc => {
   return doc
 }
 
+/** `revision.contentDigest` as the wire states it: `sha256:` over the exact snapshot bytes. */
+async function digestOf(bytes: Uint8Array): Promise<string> {
+  const hash = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>),
+  )
+  return `sha256:${Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
 export function documentsServer(options: {
   documentId: string
   schema?: string
+  /** State real `sha256:` content digests, as the authority does. */
+  contentDigest?: boolean
 }): DocumentsServer {
   const { documentId, schema = SCHEMA } = options
+  const contentDigests = options.contentDigest ?? false
   const state = { doc: freshDoc(), position: 0n, digest: 'd0' }
 
   const problem = (
@@ -105,7 +143,19 @@ export function documentsServer(options: {
     throw new TypeError('Failed to fetch')
   }
 
-  const summary = (): Theorem.DocumentSummary => ({
+  /** The head's revision, as the answers below state it. */
+  const revision = async (
+    bytes?: Uint8Array,
+  ): Promise<Theorem.DocumentRevision> => ({
+    position: state.position,
+    contentDigest: contentDigests
+      ? await digestOf(bytes ?? state.doc.export({ mode: 'snapshot' }))
+      : state.digest,
+  })
+
+  const summary = (
+    head: Theorem.DocumentRevision,
+  ): Theorem.DocumentSummary => ({
     schema,
     documentId,
     title: 'Document',
@@ -119,11 +169,44 @@ export function documentsServer(options: {
       actorId: 'actor-1',
       originSurface: 'test',
     },
-    projectionDigest: state.digest,
+    projectionDigest: head.contentDigest,
     readOnly: false,
     retired: false,
-    revision: { position: state.position, contentDigest: state.digest },
+    revision: head,
   })
+
+  /** The whole state as a document read answers it: the snapshot and the head it states. */
+  const answer = async (): Promise<Theorem.DocumentSnapshot> => {
+    const bytes = state.doc.export({ mode: 'snapshot' })
+    const head = await revision(bytes)
+    return {
+      schema,
+      summary: summary(head),
+      canonical: server.artifact
+        ? {
+            placement: 'artifact',
+            contentRef: `artifact:${head.contentDigest}`,
+            size: bytes.length,
+            digest: head.contentDigest,
+          }
+        : {
+            placement: 'inline',
+            bytesBase64: toBase64(bytes),
+            size: bytes.length,
+            digest: head.contentDigest,
+          },
+      markdownProjection: '',
+    }
+  }
+
+  /** Whether the call reaches the authority at all: `down` while it is unreachable, `offline` once. */
+  const reachable = (): void => {
+    if (server.down) unplugged()
+    if (server.offline) {
+      server.offline = false
+      unplugged()
+    }
+  }
 
   const server: DocumentsServer = {
     get doc() {
@@ -141,6 +224,7 @@ export function documentsServer(options: {
     set digest(value: string) {
       state.digest = value
     },
+    contentDigest: contentDigests,
     keys: new Map(),
     calls: [],
     applied: [],
@@ -148,7 +232,10 @@ export function documentsServer(options: {
     loseAnswer: false,
     conflict: false,
     mismatch: false,
+    refuse: undefined,
+    refuseRead: undefined,
     offline: false,
+    down: false,
     forgetCursor: false,
     artifact: false,
 
@@ -168,9 +255,10 @@ export function documentsServer(options: {
 
     async updates(request) {
       server.calls.push({ method: 'updates', request })
-      if (server.offline) {
-        server.offline = false
-        unplugged()
+      reachable()
+      if (server.refuseRead !== undefined) {
+        const named = server.refuseRead
+        refuse(named.code, named.status, named.title)
       }
       const cursor = VersionVector.decode(fromBase64(request.since))
       const head = state.doc.version()
@@ -194,44 +282,33 @@ export function documentsServer(options: {
             ? ''
             : toBase64(state.doc.export({ mode: 'update', from: cursor })),
         versionVectorBase64: toBase64(head.encode()),
-        revision: { position: state.position, contentDigest: state.digest },
+        revision: await revision(),
       }
+    },
+
+    async get(request) {
+      server.calls.push({ method: 'get', request })
+      reachable()
+      if (server.refuseRead !== undefined) {
+        const named = server.refuseRead
+        refuse(named.code, named.status, named.title)
+      }
+      return await answer()
     },
 
     async snapshot(request) {
       server.calls.push({ method: 'snapshot', request })
-      if (server.offline) {
-        server.offline = false
-        unplugged()
+      reachable()
+      if (server.refuseRead !== undefined) {
+        const named = server.refuseRead
+        refuse(named.code, named.status, named.title)
       }
-      const bytes = state.doc.export({ mode: 'snapshot' })
-      return {
-        schema,
-        documentId,
-        summary: summary(),
-        canonical: server.artifact
-          ? {
-              placement: 'artifact',
-              contentRef: `artifact:${state.digest}`,
-              size: bytes.length,
-              digest: state.digest,
-            }
-          : {
-              placement: 'inline',
-              bytesBase64: toBase64(bytes),
-              size: bytes.length,
-              digest: state.digest,
-            },
-        markdownProjection: '',
-      }
+      return await answer()
     },
 
     async transact(request) {
       server.calls.push({ method: 'transact', request })
-      if (server.offline) {
-        server.offline = false
-        unplugged()
-      }
+      reachable()
       if (request['X-CSRF-Token'] !== server.csrf) {
         refuse('csrf_expired', 403, 'This session token has expired')
       }
@@ -259,11 +336,16 @@ export function documentsServer(options: {
           'The projection does not agree with the body it was saved with',
         )
       }
+      if (server.refuse !== undefined) {
+        const named = server.refuse
+        refuse(named.code, named.status, named.title)
+      }
       const expected = String(request.expectedRevision.position)
+      const head = await revision()
       if (
         server.conflict ||
         expected !== state.position.toString() ||
-        request.expectedRevision.contentDigest !== state.digest
+        request.expectedRevision.contentDigest !== head.contentDigest
       ) {
         server.conflict = false
         refuse(
@@ -285,20 +367,21 @@ export function documentsServer(options: {
           )
         }
       }
-      const previous = { position: state.position, contentDigest: state.digest }
+      const previous = { position: state.position, contentDigest: head.contentDigest }
       for (const bytes of batch) state.doc.import(bytes)
       server.applied.push(...request.updatesBase64)
       state.position += 1n
       state.digest = `d${state.position}`
+      const accepted = await revision()
       const receipt: Theorem.DocumentCommitReceipt = {
         schema,
         idempotencyKey: request.idempotencyKey,
-        document: summary(),
+        document: summary(accepted),
         memoryProjection: {
           memoryDocId: 'memory-1',
           derivationRef: 'derivation-1',
           contentAddress: 'content-1',
-          projectionDigest: state.digest,
+          projectionDigest: accepted.contentDigest,
         },
         previousRevision: previous,
       }

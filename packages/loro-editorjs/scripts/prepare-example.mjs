@@ -25,17 +25,17 @@ export function packAndInstall({ install = true } = {}) {
   copyFileSync(join(stagingDir, tarball), destination)
   rmSync(stagingDir, { recursive: true, force: true })
   if (install) {
-    // The tarball is re-packed on every run, so the installed copy must be too:
-    // a stale `node_modules/@theorem` from an earlier pack would keep an old dist
-    // (e.g. one importing bare `loro-crdt`) beside the example's `loro-crdt/base64`,
-    // giving two WASM instances and `expected instance of LoroDoc`. Drop the
-    // extracted package so `bun install` uses the tarball just packed; other deps
-    // stay cached.
-    rmSync(join(exampleDir, 'node_modules', '@theorem'), {
+    // The local tarball keeps its filename when its contents change. Both the
+    // extracted package and Bun's recorded integrity refer to the previous pack.
+    rmSync(join(exampleDir, 'bun.lock'), { force: true })
+    rmSync(join(exampleDir, 'node_modules', '@theorem', 'loro-editorjs'), {
       recursive: true,
       force: true,
     })
-    execFileSync('bun', ['install'], { cwd: exampleDir, stdio: 'inherit' })
+    execFileSync('bun', ['install', '--no-save'], {
+      cwd: exampleDir,
+      stdio: 'inherit',
+    })
   }
   return destination
 }

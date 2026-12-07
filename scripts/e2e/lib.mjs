@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { chromium, firefox } from 'playwright-core'
+import { chromium, firefox, webkit } from 'playwright-core'
 import { ACCOUNT, DATA_DIR, UI } from './config.mjs'
 
 /** Where an account's signed-in browser state is kept between scenarios. */
@@ -56,10 +56,9 @@ async function signIn(page, account) {
 }
 
 /**
- * `browser: 'firefox'` is the Firefox installed on this machine, for what only
- * Gecko does, and E2E_BROWSER=firefox runs any scenario there where
- * Playwright's Chromium is not installed. `account` signs in as someone other
- * than the test account.
+ * `E2E_BROWSER=firefox` uses the installed Firefox; `E2E_BROWSER=webkit`
+ * uses Playwright WebKit. `account` signs in as someone other than the test
+ * account.
  */
 export async function open(
   path = '/',
@@ -70,16 +69,17 @@ export async function open(
   // Full Chromium in new headless mode. The separate headless shell (Playwright
   // 1.64, revision 1248) never paints a frame on macOS 27, so every screenshot
   // and click waits forever. Firefox is the stock one, driven over WebDriver BiDi.
-  const browser =
-    name === 'firefox'
-      ? await firefox.launch({ channel: 'moz-firefox' })
-      : await chromium.launch(
-          // E2E_CHROMIUM names a Chromium already on this machine, where
-          // Playwright's own download is not the one installed.
-          process.env.E2E_CHROMIUM
-            ? { executablePath: process.env.E2E_CHROMIUM }
-            : { channel: 'chromium' },
-        )
+  const launch = () => {
+    if (name === 'firefox') return firefox.launch({ channel: 'moz-firefox' })
+    if (name === 'webkit') return webkit.launch()
+    // E2E_CHROMIUM can name an existing Chromium installation.
+    return chromium.launch(
+      process.env.E2E_CHROMIUM
+        ? { executablePath: process.env.E2E_CHROMIUM }
+        : { channel: 'chromium' },
+    )
+  }
+  const browser = await launch()
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     colorScheme: 'dark',

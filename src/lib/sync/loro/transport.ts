@@ -102,8 +102,6 @@ const CODES: Record<string, SyncRefusalClass> = {
   revision_conflict: 'conflict',
   idempotency_conflict: 'conflict',
   stale_update_cursor: 'stale_cursor',
-  projection_mismatch: 'stale_cursor',
-  pending_dependency: 'stale_cursor',
   missing_head_revision: 'stale_cursor',
   missing_cursor_after: 'refused',
   snapshot_not_inline: 'refused',
@@ -214,7 +212,10 @@ export function createDocumentTransport(
     }
   }
 
-  function classify(error: unknown): SyncRefusal {
+  function classify(
+    error: unknown,
+    direction: 'pull' | 'push' = 'pull',
+  ): SyncRefusal {
     const code = problemCode(error)
     const reason = describe(error)
     const as = (klass: SyncRefusalClass, named = code): SyncRefusal => ({
@@ -222,6 +223,12 @@ export function createDocumentTransport(
       ...(named !== undefined ? { code: named } : {}),
       reason,
     })
+    // On a read these describe a cursor the server cannot place. On a write
+    // the server has already checked the revision and rejected the operation
+    // history or canonical state. Bootstrapping cannot make that edit valid.
+    if (code === 'projection_mismatch' || code === 'pending_dependency') {
+      return as(direction === 'pull' ? 'stale_cursor' : 'refused')
+    }
     const named = code === undefined ? undefined : CODES[code]
     if (named !== undefined) return as(named)
     const status = statusOf(error)

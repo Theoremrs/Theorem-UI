@@ -1,4 +1,13 @@
-import { describe, expect, test } from 'bun:test'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from 'bun:test'
+import { installFakeTheorem } from '@/stories/fake-theorem'
+import { bootstrap } from './client'
 import type { NoteEntry } from './note-library'
 import {
   HOME_COLLECTION,
@@ -7,12 +16,15 @@ import {
   deleteRequest,
   fileRequest,
   folderName,
+  folderPath,
   folderRequest,
+  membershipRequest,
   noteFolders,
   placeNotes,
   renamed,
   subfolders,
   updateRequest,
+  writeMembership,
 } from './note-folders'
 import type { Collection } from './note-folders'
 
@@ -68,31 +80,70 @@ describe('noteFolders', () => {
     expect(folders).toHaveLength(1)
   })
 
-  test('says which folder holds each note', () => {
-    const { folderOf } = noteFolders([
+  test('says which folders hold each note, every one of them', () => {
+    const { foldersOf } = noteFolders([
       collection({
         collectionId: 'coll:home',
         name: HOME_COLLECTION,
         kind: 'auto',
         documentIds: ['doc:1'],
       }),
+      collection({ collectionId: 'coll:a', documentIds: ['doc:2', 'doc:3'] }),
+      collection({ collectionId: 'coll:b', documentIds: ['doc:2'] }),
+    ])
+    expect(foldersOf.get('doc:2')).toEqual(['coll:a', 'coll:b'])
+    expect(foldersOf.get('doc:3')).toEqual(['coll:a'])
+    expect(foldersOf.has('doc:1')).toBe(false)
+  })
+
+  test('one membership per folder, however often the wire names it', () => {
+    const { foldersOf } = noteFolders([
+      collection({ collectionId: 'coll:a', documentIds: ['doc:2', 'doc:2'] }),
+    ])
+    expect(foldersOf.get('doc:2')).toEqual(['coll:a'])
+  })
+
+  test('the top level is not a folder, even beside one the note is also in', () => {
+    const { foldersOf } = noteFolders([
+      collection({
+        collectionId: 'coll:home',
+        name: HOME_COLLECTION,
+        kind: 'auto',
+        documentIds: ['doc:2'],
+      }),
       collection({ collectionId: 'coll:a', documentIds: ['doc:2'] }),
     ])
-    expect(folderOf.get('doc:2')).toBe('coll:a')
-    expect(folderOf.has('doc:1')).toBe(false)
+    expect(foldersOf.get('doc:2')).toEqual(['coll:a'])
   })
 })
 
 describe('placeNotes', () => {
   test('a note in a folder shows there and nowhere else', () => {
-    const folderOf = new Map([['doc:2', 'coll:a']])
+    const foldersOf = new Map([['doc:2', ['coll:a']]])
     const { loose, inFolder } = placeNotes(
       [entry('doc:1'), entry('doc:2'), entry('doc:3')],
-      folderOf,
+      foldersOf,
     )
     expect(loose.map((note) => note.documentId)).toEqual(['doc:1', 'doc:3'])
     expect(inFolder('coll:a').map((note) => note.documentId)).toEqual(['doc:2'])
     expect(inFolder('coll:b')).toEqual([])
+  })
+
+  test('a note in two folders shows in both, once in each', () => {
+    const foldersOf = new Map([['doc:2', ['coll:a', 'coll:b']]])
+    const { loose, inFolder } = placeNotes(
+      [entry('doc:1'), entry('doc:2')],
+      foldersOf,
+    )
+    expect(loose.map((note) => note.documentId)).toEqual(['doc:1'])
+    expect(inFolder('coll:a').map((note) => note.documentId)).toEqual(['doc:2'])
+    expect(inFolder('coll:b').map((note) => note.documentId)).toEqual(['doc:2'])
+  })
+
+  test('one row per note in a folder, whatever the membership list repeats', () => {
+    const foldersOf = new Map([['doc:2', ['coll:a', 'coll:a']]])
+    const { inFolder } = placeNotes([entry('doc:2')], foldersOf)
+    expect(inFolder('coll:a')).toHaveLength(1)
   })
 
   test('an agent note made editable is placed by the copy it opens', () => {
@@ -101,8 +152,63 @@ describe('placeNotes', () => {
       source: 'encoded' as const,
       opens: 'doc:9',
     }
-    const { inFolder } = placeNotes([copied], new Map([['doc:9', 'coll:a']]))
+    const { inFolder } = placeNotes([copied], new Map([['doc:9', ['coll:a']]]))
     expect(inFolder('coll:a')).toEqual([copied])
+  })
+})
+
+describe('folderPath', () => {
+  const trips = collection({ collectionId: 'coll:trips', name: 'Trips' })
+  const rome = collection({
+    collectionId: 'coll:rome',
+    name: 'Rome',
+    parentId: 'coll:trips',
+    documentIds: ['doc:1', 'doc:2'],
+  })
+  const food = collection({
+    collectionId: 'coll:food',
+    name: 'Food',
+    parentId: 'coll:rome',
+    documentIds: ['doc:1'],
+  })
+  const folders = noteFolders([food, rome, trips])
+
+  test('the chain runs outermost first, from the folder the filing names', () => {
+    expect(folderPath(folders, 'doc:1', 'coll:food')).toEqual([
+      'Trips',
+      'Rome',
+      'Food',
+    ])
+  })
+
+  test('a note in several folders shows the filed one, never a picked one', () => {
+    expect(folderPath(folders, 'doc:1', 'coll:rome')).toEqual(['Trips', 'Rome'])
+  })
+
+  test('with no receipt, one folder is the path and several are none', () => {
+    expect(folderPath(folders, 'doc:2')).toEqual(['Trips', 'Rome'])
+    expect(folderPath(folders, 'doc:1')).toEqual([])
+  })
+
+  test('a receipt for the top level names no folder, so one membership is the path', () => {
+    const withHome = noteFolders([
+      collection({
+        collectionId: 'coll:home',
+        name: HOME_COLLECTION,
+        kind: 'auto',
+      }),
+      food,
+      rome,
+      trips,
+    ])
+    expect(folderPath(withHome, 'doc:2', 'coll:home')).toEqual(['Trips', 'Rome'])
+    // ...but several memberships are still none, whatever the top level says.
+    expect(folderPath(withHome, 'doc:1', 'coll:home')).toEqual([])
+    expect(folderPath(undefined, 'doc:2', 'coll:rome')).toEqual([])
+    expect(folderPath(folders, 'doc:gone', 'coll:rome')).toEqual([
+      'Trips',
+      'Rome',
+    ])
   })
 })
 
@@ -160,6 +266,18 @@ describe('requests', () => {
       idempotencyKey: 'key-1',
       receiptId: 'receipt:1',
       destinationCollectionId: 'coll:a',
+    })
+  })
+
+  test('a membership names its document, its folder, and the same key twice', () => {
+    expect(membershipRequest('note:1', 'coll:a', headers)).toEqual({
+      ...headers,
+      documentId: 'note:1',
+      body: {
+        schema: 'theorem-document/2',
+        idempotencyKey: 'key-1',
+        collectionId: 'coll:a',
+      },
     })
   })
 })
@@ -254,6 +372,113 @@ describe('folder edits', () => {
   })
 })
 
+describe('membership writes', () => {
+  // The client's own requests reach the fake, so what Theorem is asked is what
+  // this suite reads: no request is answered that was not installed here.
+  const page = (
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM
+  beforeAll(() => page.setURL('http://localhost:3000'))
+  afterAll(() => page.setURL('about:blank'))
+  let restore = () => {}
+  afterEach(() => restore())
+
+  type Asked = { path: string; body: unknown; headers: Headers }
+
+  /** One deployment's membership routes, recording every write they answer. */
+  const deployment = (
+    answer: (asked: Asked) => Response | unknown = () => undefined,
+  ) => {
+    const asked: Asked[] = []
+    const take = async (_params: Record<string, string>, request: Request) => {
+      const write = {
+        path: new URL(request.url).pathname,
+        body: await request.json(),
+        headers: request.headers,
+      }
+      asked.push(write)
+      return answer(write)
+    }
+    restore = installFakeTheorem({
+      'GET /api/chat/v1/bootstrap': () => ({
+        csrfToken: 'csrf',
+        tenantId: 't',
+        principalId: 'p',
+      }),
+      'POST /api/documents/v2/documents/:documentId/memberships': take,
+      'POST /api/documents/v2/documents/:documentId/membership-retirements':
+        take,
+    })
+    return asked
+  }
+
+  test('asserting a folder files nothing: one membership, no filing write', async () => {
+    const asked = deployment(() => ({
+      asserted: true,
+      collectionId: 'coll:a',
+      documentId: 'note:1',
+      generation: 3,
+      receiptId: 'membership:note:1:3',
+      reused: false,
+      schema: 'theorem-document/2',
+    }))
+    await bootstrap(true)
+    await writeMembership('note:1', 'coll:a', true)
+    // A filing write would have been a second request the fake has no answer
+    // for, so the count is the whole record of what the note was asked to do.
+    expect(asked).toHaveLength(1)
+    expect(decodeURIComponent(asked[0]?.path ?? '')).toBe(
+      '/api/documents/v2/documents/note:1/memberships',
+    )
+    expect(asked[0]?.body).toEqual({
+      schema: 'theorem-document/2',
+      idempotencyKey: asked[0]?.headers.get('Idempotency-Key'),
+      collectionId: 'coll:a',
+    })
+    expect(asked[0]?.headers.get('X-CSRF-Token')).toBe('csrf')
+  })
+
+  test('retiring a folder names that folder alone', async () => {
+    const asked = deployment(() => ({
+      asserted: false,
+      collectionId: 'coll:b',
+      documentId: 'note:1',
+      generation: 4,
+      receiptId: 'membership:note:1:4',
+      reused: false,
+      schema: 'theorem-document/2',
+    }))
+    await bootstrap(true)
+    await writeMembership('note:1', 'coll:b', false)
+    expect(asked).toHaveLength(1)
+    expect(decodeURIComponent(asked[0]?.path ?? '')).toBe(
+      '/api/documents/v2/documents/note:1/membership-retirements',
+    )
+    // coll:a, the note's other folder, is not in the request at all.
+    expect(asked[0]?.body).toMatchObject({ collectionId: 'coll:b' })
+  })
+
+  test('the filed shelf is refused by the authority, and nothing else is tried', async () => {
+    const asked = deployment(() =>
+      Response.json(
+        {
+          code: 'filed_destination',
+          title:
+            'the document is filed here; correcting its filing moves that shelf',
+        },
+        { status: 422 },
+      ),
+    )
+    await bootstrap(true)
+    const refused = await writeMembership('note:1', 'coll:a', false).catch(
+      (error: unknown) => error,
+    )
+    expect(refused).toMatchObject({ statusCode: 422 })
+    // The refusal is the answer, not a reason to file or move anything.
+    expect(asked).toHaveLength(1)
+  })
+})
+
 describe('renamed', () => {
   const recipes = { collectionId: 'coll:r', name: 'Recipes', parentId: null }
   const folders = [
@@ -271,7 +496,7 @@ describe('renamed', () => {
     expect(renamed(folders, recipes, '   ')).toBeUndefined()
   })
 
-  test("a name taken beside it gets the next number", () => {
+  test('a name taken beside it gets the next number', () => {
     expect(renamed(folders, recipes, 'Garden')).toBe('Garden 2')
   })
 

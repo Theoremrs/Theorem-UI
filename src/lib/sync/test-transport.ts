@@ -205,6 +205,27 @@ export function memoryAdapter<T = string[]>(
     async pending() {
       return { payload: encodeTokens(domain.tokens) }
     },
+    /**
+     * The stored device copy -- the base folded with these batches -- which is what a push delivers and
+     * what accepting it retires. A token list has no causality to export "since a cursor", so the whole
+     * copy is carried and the server's own de-duplication absorbs a repeat.
+     */
+    async delivery(base, payloads) {
+      if ((scope.kind ?? 'crdt') === 'revisioned') {
+        // A whole value: the last stored batch IS the value the record holds, and
+        // earlier ones are superseded rather than merged.
+        const last = payloads.at(-1)
+        if (last === undefined) throw codedError('no_intent', 'nothing held')
+        return { payload: last, cursorAfter: domain.cursor }
+      }
+      const tokens = base === undefined ? [] : decodeTokens(base)
+      for (const payload of payloads) {
+        for (const token of decodeTokens(payload)) {
+          if (!tokens.includes(token)) tokens.push(token)
+        }
+      }
+      return { payload: encodeTokens(tokens), cursorAfter: domain.cursor }
+    },
     async fold(base, payloads) {
       const folded = base === undefined ? [] : decodeTokens(base)
       for (const payload of payloads) {

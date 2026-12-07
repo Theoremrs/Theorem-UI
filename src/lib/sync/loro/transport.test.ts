@@ -8,7 +8,7 @@
 import { describe, expect, test } from 'bun:test'
 import { Theorem, TheoremError } from '@theoremharness/sdk'
 import type { TheoremClient } from '@theoremharness/sdk'
-import { LoroDoc } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
 import type { SyncRefusalClass } from '../adapter'
 import { createDocumentTransport } from './transport'
 import type { DocumentRoutes } from './transport'

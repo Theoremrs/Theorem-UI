@@ -24,6 +24,19 @@
   .milkdown-code-block {
     min-height: 100px;
   }
+  /* The Document Engine profile's input is a holder of block editables, not one
+     ProseMirror element: the page gives the holder the box the app's styles give
+     the text area, so a click on the message lands in the text being written. */
+  [data-note-engine] {
+    min-height: 120px;
+    outline: none;
+  }
+  [data-block-id] {
+    min-height: 1.25rem;
+  }
+  .composer-code {
+    min-height: 100px;
+  }
   pre {
     white-space: pre-wrap;
   }

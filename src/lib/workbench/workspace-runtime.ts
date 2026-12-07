@@ -186,6 +186,10 @@ function createRuntimeEntry(
   const layout = createLayout({
     environment,
     checkpoints,
+    // The same account store the device copy and the drafts are in: a save's frozen bytes outlive
+    // this page, so a layout edit made just before a reload is still sent after it.
+    store,
+    scope: { account, tenant: identity.tenantId },
     onStatus: (status) => {
       lastLayoutStatus = status
       if (disposed) return

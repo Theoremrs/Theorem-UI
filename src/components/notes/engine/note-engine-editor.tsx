@@ -14,6 +14,7 @@
 import EditorJS from '@editorjs/editorjs'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import type { EditorBridge } from '@theorem/loro-editorjs'
 import {
   caretOffsets,
@@ -25,6 +26,7 @@ import type { Note } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import { openEngineDocument } from './document'
 import type { EngineDocumentDeps } from './document'
+import { nativeProjectionHost } from './native-tools'
 import { useReferenceLookup } from './reference-lookup'
 import { nativeToolsFor } from './tools'
 
@@ -110,12 +112,18 @@ function onScreen(element: HTMLElement): boolean {
  * `paneKey` names the workspace pane it is in, so one note open in two panes
  * keeps two places. `deps` supplies the Documents v2 routes; the app's own are
  * used unless a caller (a component test) supplies them.
+ *
+ * `fallback` is drawn in the editor's place when the document cannot be opened
+ * here: a Theorem deployed without the Document Engine routes answers the
+ * block registration and update reads with a 404, and the note's text must
+ * still be readable then, as it was before the engine.
  */
 export function NoteEngineEditor({
   note,
   className,
   paneKey,
   deps,
+  fallback,
 }: {
   note: Note
   className?: string
@@ -123,6 +131,8 @@ export function NoteEngineEditor({
   paneKey?: string
   /** The document routes to open over; the app's own by default. */
   deps?: EngineDocumentDeps
+  /** What is shown, with the failure, when the document cannot be opened. */
+  fallback?: ReactNode
 }) {
   const holder = useRef<HTMLDivElement>(null)
   const queryClient = useQueryClient()
@@ -140,7 +150,6 @@ export function NoteEngineEditor({
     const abandoned = () => state.cancelled
     let bridge: EditorBridge | null = null
     let release: (() => void) | null = null
-    let stopUpdates: (() => void) | null = null
     let stopLeave: (() => void) | null = null
     let stopCommitted: (() => void) | null = null
 
@@ -155,16 +164,31 @@ export function NoteEngineEditor({
           EditorJS: EditorJS as never,
           nativeTools: nativeToolsFor(document.session.adapter.registration, {
             references,
+            // A projection block reads its source through the generated native
+            // route. The revision is the sync core's accepted pointer (exact
+            // decimal text, or no pin before the first record), and the
+            // document's own commit event retries an answer the route could not
+            // give yet. Both are read per call, never captured here: a commit
+            // moves them.
+            projections: nativeProjectionHost({
+              documentId: document.documentId,
+              revision: () => document.state().revision?.position,
+              subscribe: (listener) => document.onCommitted(listener),
+            }),
           }),
           editorConfig: { placeholder: 'Type / for blocks' },
+          // A note is a tree: a block's children are drawn as a scoped view of
+          // this same session (one document, one undo stack, one outbox), and
+          // Tab/Shift+Tab move the focused block in and out of that tree.
+          children: true,
+          indent: true,
         })
         if (abandoned()) return
         setFailure(undefined)
-        // An authored edit is committed once the typing settles.
-        stopUpdates = document.session.editor.subscribeUpdates(() =>
-          document.schedule(),
-        )
-        // Leaving the page saves what the editor holds, as the note surface does.
+        // Leaving the page asks the sync core for one cycle, as the note surface
+        // does. An authored edit is already in the document's outbox (the
+        // document subscribes to its own session's local commits), so a page
+        // that goes away loses nothing by not waiting for the authority here.
         stopLeave = onLeavePage(() => void document.flush())
         const place = places.get(key)
         if (place !== undefined && onScreen(element)) restore(element, place)
@@ -186,7 +210,6 @@ export function NoteEngineEditor({
 
     return () => {
       state.cancelled = true
-      stopUpdates?.()
       stopLeave?.()
       stopCommitted?.()
       if (bridge !== null) {
@@ -205,12 +228,17 @@ export function NoteEngineEditor({
       className={cn('theorem-note note-engine', className)}
       data-note-engine=""
     >
-      <div ref={holder} className="note-engine__holder" />
+      <div
+        ref={holder}
+        className="note-engine__holder"
+        hidden={failure !== undefined && fallback !== undefined}
+      />
       {failure !== undefined && (
         <p role="alert" className="px-3 py-1 text-xs text-error-ink">
           {failure}
         </p>
       )}
+      {failure !== undefined && fallback}
     </div>
   )
 }

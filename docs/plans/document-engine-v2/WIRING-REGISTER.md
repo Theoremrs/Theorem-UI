@@ -2,6 +2,28 @@
 
 Bound revisions: Theorem-UI `4fd8dcd0`, Theorem `1ae8e468d8` (branch `feat/document-engine-v2` in both). Compiled from two read-only inventory subagents (2026-11-30); citations are `path:line` in the named repo. UNKNOWN = not verified; the stage that needs it must trace it before changing it. Runtime traces are labeled; everything else is source-derived.
 
+### Current DE2 paths
+
+The inventory below describes the original paths. For a block-tree Note, the
+current write path is `NoteEngineDocument` → `src/lib/sync` → Documents v2
+`transactions`. Inbound ops use `updates` and the accepted cursor, not an MCP
+call. Single-paragraph legacy notes still use the original path; the migration
+mechanism is not a default cutover.
+
+- The typed references read is `GET …/documents/:id/references`; `targetId`
+  selects backlinks. Doc-store extracts marks from the accepted Loro session
+  and writes the occurrence, resolution and eligible `LINKED_TO` support with
+  the revision. This does not migrate CRM relation-field edges.
+- The typed projection read is `GET …/documents/:id/blocks/:blockId/projection`.
+  It takes the holding document's optional exact revision and the render
+  chain; the target comes from the block's registered source field, not the
+  caller. Rendering does not assert a link.
+- Filing owns many-cardinality memberships through `POST …/documents/:id/memberships`
+  and `POST …/documents/:id/membership-retirements`. These do not replace the
+  filing receipt or move the note. The SDK generates the client for both.
+- Composer keeps its Markdown default. `?composer=engine` is a browser-only
+  Loro rollout candidate; it does not replace the assistant-ui send boundary.
+
 ## 1. Native Notes write path (the mismatch DE2 removes)
 
 ```
@@ -35,15 +57,15 @@ Groups (full grep in scout report, thread transcript): note editor core (`note-e
 
 **UI (loro-crdt 1.16.4, single resolution):**
 
-| Consumer | Role |
-|---|---|
-| `src/lib/blocks/state.ts:6` | workspace `StateReplica` — LoroDoc, per-name LoroMap; transport load/push/subscribe (:11-24); local updates → push (:42-48); remote import + resync (:49-54); **server-side persistence only** (GET/POST `/desktop/workspace/{id}/state`, EventSource `/state-events` :115-143); per-workspace singleton (:145-155); no local store, no checkpoint/compaction |
-| `src/lib/documents/splice-markdown.ts:12` | per-block three-way text merge |
-| `src/lib/theorem/note-canonical.ts:11` | canonical note encode/revise/merge |
-| `src/lib/theorem/apps.ts:5` | saved App documents |
-| `src/server/desktop/blocks/state-document.ts:8` | server-side workspace state document (merge import) |
-| tests/fixtures | `note-canonical.test.ts`, `notes.test.ts`, `apps.test.ts`, `state-document.test.ts`, `notebook-artifact.test.tsx`, `test/blocks/app-documents.ts` |
-| e2e | `scripts/e2e/notes-port/{foundation.mjs:33,kit.mjs:68}` dynamic `import('loro-crdt')` |
+| Consumer                                        | Role                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/lib/blocks/state.ts:6`                     | workspace `StateReplica` — LoroDoc, per-name LoroMap; transport load/push/subscribe (:11-24); local updates → push (:42-48); remote import + resync (:49-54); **server-side persistence only** (GET/POST `/desktop/workspace/{id}/state`, EventSource `/state-events` :115-143); per-workspace singleton (:145-155); no local store, no checkpoint/compaction |
+| `src/lib/documents/splice-markdown.ts:12`       | per-block three-way text merge                                                                                                                                                                                                                                                                                                                                |
+| `src/lib/theorem/note-canonical.ts:11`          | canonical note encode/revise/merge                                                                                                                                                                                                                                                                                                                            |
+| `src/lib/theorem/apps.ts:5`                     | saved App documents                                                                                                                                                                                                                                                                                                                                           |
+| `src/server/desktop/blocks/state-document.ts:8` | server-side workspace state document (merge import)                                                                                                                                                                                                                                                                                                           |
+| tests/fixtures                                  | `note-canonical.test.ts`, `notes.test.ts`, `apps.test.ts`, `state-document.test.ts`, `notebook-artifact.test.tsx`, `test/blocks/app-documents.ts`                                                                                                                                                                                                             |
+| e2e                                             | `scripts/e2e/notes-port/{foundation.mjs:33,kit.mjs:68}` dynamic `import('loro-crdt')`                                                                                                                                                                                                                                                                         |
 
 - WASM: `vite.config.ts:34-37` `loroForWorkers` redirects `loro-crdt/base64` → `loro-crdt/bundler`. Worker init beyond that: UNKNOWN (gap scout).
 - No loro in `terminal/`, `desktop/`, `ide/`, `mobile/`, `packages/`, `vendor/` source (SDK tarball internals: gap scout).
@@ -70,25 +92,25 @@ Groups (full grep in scout report, thread transcript): note editor core (`note-e
 
 - Durable authority = graph (RedCore). `DocStore` owns canonical snapshots/revisions/projections/provenance; `DocumentProduct` adds auth context, optimistic revisions, idempotency receipts, agent promotion, change events.
 - Conditional commit: `commit_if_position` (store.rs:128) / `_with_outcome` (:138); unconditional fallback for adapters without conditional batches; race test `tests/revise_race.rs`.
-- **Transact owner** `product.rs:1008-1109`: memory-doc refusal → idempotency fingerprint `{operation,document,expected,updates}` → retired refusal → interrupted-commit recovery → `hydrate(expected_revision)` → read-only/empty-update refusal → `try_load_canonical_snapshot` → **`try_import_connected_batch` (causal-provenance guard, E unit LANDED `9e02ccebc7`, TR-L04 verified)** (:1074-1083) → `export_markdown` projection → `commit_document`. Wrong-document graft now refused whole. **Remaining Stage 3 (TR-S03): allowed-mutation / operation-history validation beyond provenance.**
+- **Transact owner** `DocumentProduct::transact` (`product.rs`): memory-doc refusal → idempotency fingerprint `{operation,document,expected,updates}` → retired refusal → interrupted-commit recovery → `hydrate(expected_revision)` → read-only/empty-update refusal → `try_load_canonical_snapshot` → `try_import_editor_batch` → `export_markdown` projection → `commit_document`. The detached import preserves the causal-provenance guard (`9e02ccebc7`, TR-L04) and adds canonical container and effective-kind field checks before publication. Focused native verification: `cargo nextest run --locked -p theorem-doc-session` (101/101) and `cargo nextest run --locked -p theorem-doc-store --test de2_allowed_mutation --test de2_loro_import --test session_transaction` (15/15). A browser run against the updated server is separate.
 - Digests: `content_digest` (product.rs:1095); projection-vs-canonical digest check (:1880-1894); `ProductRevision{position,content_digest}` (:1012).
 - Authored links (`note_links.rs`, CRATE.md:62-196): `authored-links/3`, parser `note-markdown/3`; immutable `DocLinkOccurrence` (`<rev>:link:<ordinal>:<digest>`), current `DocLinkResolution` (resolved/unresolved/ambiguous/external/pending), per-revision `DocLinkProjection`; `HAS_AUTHORED_LINK` edge from DocRevision; block identity `^id` else `span:<start>#<ordinal>`; `check_supplied_markdown` refuses projection_mismatch; `backfill_note_links` conditional versioned marker; queries current/at-revision. **No materialized object-to-object edge today** (CRATE.md:201-202) — Stage 4 adds direct edges preserving these records.
 
 ## 6. Documents v2 server surface (`rustyred-thg-server/src/theorem_documents.rs`, base :31, mounted router.rs:694)
 
-| Route | Handler | Notes |
-|---|---|---|
-| POST `/documents/:id/transactions` | `transact_document` :1484 | single-doc Loro updates; `DocumentSessionTransaction`, `updates_base64` :1530; If-Match vs `expectedRevision.position` :509-522 (412 RevisionConflict); idempotency :523-529; wire schema :1337; authority-field refusal :1309 |
-| POST `/transactions` | `transact_documents` :1691 | multi-doc via `theorem_files::DocumentWrite` :1714-1720 |
-| GET `/documents/:id/snapshot` | `hydrate_document` :587 | canonical read |
-| GET `/documents/:id/blocks/:block_id` | `read_block` :1588 | |
-| GET `/documents/:id/sections` | `read_section` :1619 | |
-| GET/POST `/documents` | :165/:348 | list/create |
-| PUT/GET/DELETE `/documents/:id` | :378/:438/:541 | revise (If-Match :402-415)/read/purge |
-| GET `/documents/:id/revisions[/:revision]` | :470/:510 | history |
-| POST `/trash/emptying`, `/documents/:id/retirements`, `/documents/:id/restorations` | :568/:241/:256 | |
-| POST `/agent-documents/:id/promotions` | :620 | agent memory→doc promotion (product.rs:1363) |
-| GET `/events` | `document_changes` :664 | change feed |
+| Route                                                                               | Handler                    | Notes                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| POST `/documents/:id/transactions`                                                  | `transact_document` :1484  | single-doc Loro updates; `DocumentSessionTransaction`, `updates_base64` :1530; If-Match vs `expectedRevision.position` :509-522 (412 RevisionConflict); idempotency :523-529; wire schema :1337; authority-field refusal :1309 |
+| POST `/transactions`                                                                | `transact_documents` :1691 | multi-doc via `theorem_files::DocumentWrite` :1714-1720                                                                                                                                                                        |
+| GET `/documents/:id/snapshot`                                                       | `hydrate_document` :587    | canonical read                                                                                                                                                                                                                 |
+| GET `/documents/:id/blocks/:block_id`                                               | `read_block` :1588         |                                                                                                                                                                                                                                |
+| GET `/documents/:id/sections`                                                       | `read_section` :1619       |                                                                                                                                                                                                                                |
+| GET/POST `/documents`                                                               | :165/:348                  | list/create                                                                                                                                                                                                                    |
+| PUT/GET/DELETE `/documents/:id`                                                     | :378/:438/:541             | revise (If-Match :402-415)/read/purge                                                                                                                                                                                          |
+| GET `/documents/:id/revisions[/:revision]`                                          | :470/:510                  | history                                                                                                                                                                                                                        |
+| POST `/trash/emptying`, `/documents/:id/retirements`, `/documents/:id/restorations` | :568/:241/:256             |                                                                                                                                                                                                                                |
+| POST `/agent-documents/:id/promotions`                                              | :620                       | agent memory→doc promotion (product.rs:1363)                                                                                                                                                                                   |
+| GET `/events`                                                                       | `document_changes` :664    | change feed                                                                                                                                                                                                                    |
 
 - Admission: `read_admission` :993 (tenant:read scope, verified tenant), `write_admission` :1167 (API-token auth, idempotency key); commits under tenant vault turn `with_committing_product` :703; Page-class property declaration :771-794.
 - Body limit `DOCUMENT_WRITE_BODY_LIMIT_BYTES` :89.
@@ -108,10 +130,83 @@ Groups (full grep in scout report, thread transcript): note editor core (`note-e
 
 ## 9. Source-file path (D08/D09, TR-U04)
 
-- Files v1 base-hash CAS: `WriteCondition{if_match,if_none_match_any}` (theorem_files.rs:1481-1490); ops.rs:329/479. **No OT/revision contract for source files found** — base-hash CAS is the existing contract; workbench owner sync (`workbench-editor/src/owner.rs:62-918` Held/Disk/Saving/Checkpoint/OwnerSync state machine; `sync::{apply_owner_change,resync,step_before}`) is the Rust source-editing owner.
-- CodeMirror consumers: `blocks/source-editor.tsx:8`, `program/{compute-panel,section,node-inspector}`, `handlers/code/code-handler.tsx:9`, `lib/codemirror-theme.ts`, composer caret (`@codemirror/view`).
-- Markdown handler uses Milkdown (`handlers/markdown/editor.tsx`); **whether handlers and workbench share one file owner: UNKNOWN** (gap scout: `lib/handlers/registry.ts`, `lib/workbench/files/files.ts`). Spec §9.3 suspects they are not wired together.
-- Markdown preview: `terminal/src/preview/` (Rust, pulldown-cmark/tui-markdown per spec); TS route UNKNOWN.
+Two owners, both wired, and they do not share a store. Neither is a second
+writer of the other's data, and TR-U04 must be evidenced per owner.
+
+**A. The Vault's files owner — Files v1, base-hash CAS.**
+
+- A `.md` at a Files v1 path is a _document-backed_ entry: `Vault::write`
+  (theorem-files/src/vault.rs:873) sends it to `write_document` (:982), whose
+  bytes are the note's Markdown projection and whose condition is that
+  projection's base hash. `write_condition` (theorem_files.rs:1469) reads
+  `WriteCondition{if_match,if_none_match_any}` from `If-Match`/`If-None-Match`.
+  The write is a three-way merge from the base revision: `revision_markdown(base)`
+  finds the projection that hashed to the base, `merge_text` (:1015) folds the two
+  edits, and an unknown base or a failed merge is `FilesError::precondition`
+  (412, with `currentHash`). Identical bytes write nothing. A read is
+  `content` (:807) answering the note's `markdown()` as `utf8`.
+- The mounted source view is the Code handler (`lib/handlers/builtins.ts:112-121`,
+  label "Code editor", matching any text file), CodeMirror 6 via
+  `handlers/code/code-handler.tsx:9`. It is reached from the default Markdown
+  view (`builtins.ts:54`, Milkdown Crepe) by "Open with"; the default view is not
+  changed by TR-U04.
+- Its save owner is `useTextFile` (`lib/handlers/file-sync.ts:337`), which sends
+  `client.write(path, text, {expectedHash})` against the hash it read
+  (:234-240), takes the store's text back on `merged: true` (:241-256), and shows
+  a conflict banner on `WorkspaceConflictError` (:265, `FileStatusBar` in
+  `components/handlers/file-status.tsx:45-62`). Web client:
+  `lib/workspace/theorem-client.ts:281-299` → SDK `files.write` → `If-Match`; 412
+  → `WorkspaceConflictError` (:42-46). Desktop client:
+  `desktop-client.ts:142-160`, same 412 mapping.
+- Other CodeMirror consumers, unchanged by this path: `blocks/source-editor.tsx:8`,
+  `program/{compute-panel,section,node-inspector}`, `lib/codemirror-theme.ts`, the
+  composer's caret work (`@codemirror/view`).
+- No OT or revision contract: the base hash is the whole contract, and the
+  three-way merge above is what stands in for one.
+
+**B. The Rust workbench's checkout owner — documentSessions, revision contract.**
+
+- `workbench-editor/src/owner.rs:62-918` (Held/Disk/Saving/Checkpoint/OwnerSync;
+  `sync::{apply_owner_change,resync,step_before}`) emits `DocumentEdit`/
+  `DocumentSettle`/… effects. Their TypeScript consumer exists: see §13.2.
+  Its store is `client.documentSessions` over
+  `/api/environment/v1/workspaces/{id}/operations/documents.*`, served by the
+  environment host (`theorem-ide-authority` is `theorem-ide-runtime`'s RedCore
+  authority). Revision + content hash preconditions, not Files v1 hashes.
+- Markdown rendering in that workbench is `terminal/crates/workbench-markdown-panel`
+  (compiled into the wasm workbench); `terminal/src/preview/` is artifact
+  thumbnail raster, NOT Markdown preview.
+
+**TR-U04 evidence.** `scripts/e2e/source-files-tru04.mjs` (row `TR-U04` in
+`scripts/e2e/document-engine.mjs`) executes owner A end to end against the real
+routes and the mounted app: a checked-in legacy `.md` corpus
+(`scripts/e2e/fixtures/source-files/`, 8 files) held byte for byte; a no-op open
+that writes nothing; one source edit that leaves every other byte in place; the
+rendered view reading the same owner; another writer's change taken without a
+write; a concurrent change merged; a stale base refused (412, naming the hash the
+file holds); a file replaced under an open view refused and its bytes kept; and a
+reopen. Owner B is recorded there as a **blocked step**, with its prerequisite
+(`E2E_IDE_HOST_BIN` + `sh terminal/build.sh`), because this environment has
+neither: the row is TR-U04 part A, not the whole requirement.
+
+Executed 2026-12-04 against a local stack (`rustyred-thg-server` 1.1, Chromium),
+twice. The first run found one defect: one character typed into the Code handler's
+CodeMirror rewrote every `\r\n` in `crlf-hard-break.md` as `\n` (first
+difference at byte 22; the file's bytes were otherwise identical at create, so it
+was the editor, not the store) — CodeMirror splits a document into lines on its
+own separator, so its text holds no `\r` to write back. Fixed in the handler
+(`handlers/code/code-handler.tsx` `sourceLines`): the file's uniform separator is
+kept at the write boundary, and a file with **mixed** separators is shown
+read-only with a status line rather than normalized. The rerun passed **42 of the
+row's 43 steps**; the one that did not is owner B, recorded blocked as above.
+Not covered by this row: owner B's fidelity, IME/latency/memory (unchanged from
+§13.6), and the rendered (Milkdown) view as a _writer_ — this row edits through
+the source view only.
+
+- The file owner also merges rather than refuses content clashes: the base
+  hash is the only refusal (`theorem-files` `merge_text` folds concurrent
+  edits, `merged: true`), so a mounted conflict banner only appears when the
+  base hash is gone from the file — e.g. the file was replaced.
 
 ## 10. Local persistence / sync precedents (Stage 3 inventory)
 
@@ -131,18 +226,18 @@ Groups (full grep in scout report, thread transcript): note editor core (`note-e
 
 ## 12. Open gaps assigned
 
-| Gap | Owner stage | Status |
-|---|---|---|
-| `BlockData.id`↔TreeID mapping; full roster | Stage 2 (binding) | open |
-| UI registry consumption of Rust registry | Stage 2 | RESOLVED §13.1: it does not consume it; projection must be built |
-| `DocumentSessionTransaction` fields; documentSessions resource; SDK loro internals | Stage 1 S-unit / Stage 3 | RESOLVED §13.4 |
-| duplicate-lock pulling crates (ide-host, compute-offload) | Stage 1 R-unit | in flight |
-| restricted validation wiring into transact; operation-history validation | Stage 3 (server extension) | open |
-| handler/workbench file-owner wiring; preview route | Stage 5 | RESOLVED §13.2: handlers share file-sync owner; workbench effects unconsumed |
-| IndexedDB/OPFS/rustyreddb runtime usage; workbench checkpoint internals | Stage 3 | RESOLVED §13.3 |
-| schema class identities (Organization/Project/Meeting/custom), edge-commit API, record identity | Stage 4 | open |
-| W02 corpus fixture list | Stage 5 | RESOLVED §13.6: 15 synthetic fixtures never committed; regenerate |
-| **Remote update-byte readback** (changes feed is metadata-only) | Stage 3 server/SDK extension | NEW §13.4 — named in PLAN.md |
+| Gap                                                                                             | Owner stage                  | Status                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BlockData.id`↔TreeID mapping; full roster                                                      | Stage 2 (binding)            | open                                                                                                                                                                                                                                                     |
+| UI registry consumption of Rust registry                                                        | Stage 2                      | RESOLVED §13.1: it does not consume it; projection must be built                                                                                                                                                                                         |
+| `DocumentSessionTransaction` fields; documentSessions resource; SDK loro internals              | Stage 1 S-unit / Stage 3     | RESOLVED §13.4                                                                                                                                                                                                                                           |
+| duplicate-lock pulling crates (ide-host, compute-offload)                                       | Stage 1 R-unit               | in flight                                                                                                                                                                                                                                                |
+| restricted validation wiring into transact; operation-history validation                        | Stage 3 (server extension)   | Wired in `try_import_editor_batch`; focused native tests pass. Mounted verification against the updated server is pending. |
+| handler/workbench file-owner wiring; preview route                                              | Stage 5                      | RESOLVED §13.2: the two owners are separate and both wired — handlers save through `useTextFile`/Files v1; the Rust workbench's document effects reach `documents.ts`/`documentSessions`. Workbench _execution_ still needs a built ide-host, see TR-U04 |
+| IndexedDB/OPFS/rustyreddb runtime usage; workbench checkpoint internals                         | Stage 3                      | RESOLVED §13.3                                                                                                                                                                                                                                           |
+| schema class identities (Organization/Project/Meeting/custom), edge-commit API, record identity | Stage 4                      | open                                                                                                                                                                                                                                                     |
+| W02 corpus fixture list                                                                         | Stage 5                      | PARTLY: 8 legacy `.md` fixtures checked in for TR-U04 (`scripts/e2e/fixtures/source-files/`, §13.6); the other 10 (typed/marked/code/unknown-tool/artifact objects) are still to regenerate                                                              |
+| **Remote update-byte readback** (changes feed is metadata-only)                                 | Stage 3 server/SDK extension | NEW §13.4 — named in PLAN.md                                                                                                                                                                                                                             |
 
 ## 13. Gap-scout addendum (2026-11-30, bound to 4fd8dcd0 + SDK alpha.16 tarball)
 
@@ -158,8 +253,23 @@ Groups (full grep in scout report, thread transcript): note editor core (`note-e
 
 - Markdown AND code handlers share one save owner: `useTextFile` (`lib/handlers/file-sync.ts:337`) → debounced save (:158), `flushTextFiles` (:145), `client.write(path,text,{expectedHash})` (:237), creates with `expectedHash:null` (:443). Web client: `lib/workspace/theorem-client.ts:281-299` → SDK `files.write` schema `theorem-files/1` (:22). Desktop client: `lib/workspace/desktop-client.ts:142-160` PUT `file` with if-match; 412 → `WorkspaceConflictError`. Markdown editor splice at `handlers/markdown/editor.tsx:304`.
 - `lib/handlers/registry.ts` is a zustand handler/extension store (:62-74) — owns no writes.
-- **Rust workbench-editor emits `DocumentEdit`/`DocumentSettle` effects (`src/lib/workbench/wire/`) with NO TypeScript consumer found outside wire/bindings** — the workbench source route is not wired to the file-save owner today. Stage 5 (TR-U04) must wire it or record the unsupported route explicitly.
-- Second files path: `lib/workbench/files/files.ts` uses `client.ide.workspace.files*` + `file.changed` on WorkspaceLive; whether it reaches the same store as `theorem-files/1`: UNKNOWN.
+- **The Rust workbench's document effects DO have a TypeScript consumer (the
+  earlier “NO consumer” finding was wrong).** `lib/workbench/adapter.ts:1352-1375`
+  routes `documentCreate/Open/Edit/Save/Close/Reconcile/Revert/Settle/Keep/`
+  `documentHistory{List,Preview,Restore}` to `options.documents`; the workbench
+  builds that port in `components/workbench/workbench.tsx`
+  (`createDocuments(environment, {drafts})` + `createDocumentsPort({documents,
+files, history})`); `lib/workbench/documents/port.ts` maps each
+  `DocumentEvent` to a `HostMessage`, and
+  `lib/workbench/documents/documents.ts:317` carries every call to
+  `client.documentSessions` (`documents.open/edit/save/head/reconcile/…`). So the
+  Rust checkout's source editing (Markdown modes included) is wired to the
+  environment host's document authority, **not** to the files-save owner: the two
+  owners are separate by design (TR-U04 §9 A/B), and neither writes the other's
+  data. Exercising that route needs a built `theorem-ide-host`
+  (`E2E_IDE_HOST_BIN`) plus the workbench wasm (`sh terminal/build.sh`); the
+  TR-U04 row records it as a blocked step instead of claiming it.
+- Second files path: `lib/workbench/files/files.ts` uses `client.ide.workspace.files*` + `file.changed` on WorkspaceLive — the workbench's _file browser_, distinct from both owners above; it is not a third writer of a `.md`'s Markdown (the document owner is).
 - Wasm mount: `terminal/build.sh` → wasm-bindgen (=0.2.127) → `src/terminal-wasm/` (gitignored); `components/workbench/workbench.tsx:178-179` `loadWasm().then(wasm.mount_workbench(...))`; loader `components/terminal/terminal-screen.tsx:502`; Rust export `terminal/src/lib.rs:64`.
 - **Markdown preview is `terminal/crates/workbench-markdown-panel`** (compiled into the wasm workbench; `terminal/src/workbench.rs` references markdown_panel). `terminal/src/preview/` is artifact thumbnail raster (`render_preview`, lib.rs:3508), NOT Markdown preview.
 
@@ -183,8 +293,11 @@ Groups (full grep in scout report, thread transcript): note editor core (`note-e
 - `scripts/e2e/lib.mjs`: **playwright-core** (chromium channel or E2E_CHROMIUM; firefox option); `open(path,{browser,account})` persists signed-in state, dev login accepts any password; collects page errors + ≥400 /api/ responses; `check/finish`; READ.timeout 120s.
 - `notes-port.mjs`: E2E_ONLY prefix filter, E2E_DRY list; reads the notes-port checklist; phases in `notes-port/*.mjs`; requires `bun run e2e:stack`; results to DATA_DIR. `kit.mjs`: `define(id,claim,fn,opts)`, `until` poll, SETTLE 90s, CSRF + Idempotency-Key helpers.
 - New runner `scripts/e2e/document-engine.mjs` reuses config/lib/kit; add `e2e:document-engine` package script.
+- Running a live row (found on TR-U04, 2026-12-04): the UI is a Vite dev server, so anyone saving under `src/` reloads the page out from under a run — the Vault's tree disappears mid-step, so helpers must be able to navigate back. A long-lived `E2E_DATA_DIR` also degrades: after roughly three runs of one scenario in the same store, `/api/files/v1/content` begins answering `500 {"unhandled":true,"message":"HTTPError"}` for reads and writes alike; a fresh data directory clears it. `kit.mjs`'s `files.remove` points at `/api/files/v1/content`, which has no DELETE (405) — entry deletion is `DELETE /api/files/v1/entries?schema=…&path=…`.
 
 ### 13.6 W02 corpus status
 
-- 18 fixtures: 3 repo docs exist (`docs/blocks/live-blocks.md` 29658B; `WRITING-WORKSPACE-AMENDMENT-v1.2.md` 17758B; `docs/learnings/2026-11-08-document-positions-may-be-bigints.md` 850B). **15 synthetic fixtures + `scripts/make-fixtures.mjs` were never committed** (session scratch, lost). Stage 5 regenerates the corpus for TR-U04/U05.
+- 18 fixtures: 3 repo docs exist (`docs/blocks/live-blocks.md` 29658B; `WRITING-WORKSPACE-AMENDMENT-v1.2.md` 17758B; `docs/learnings/2026-11-08-document-positions-may-be-bigints.md` 850B). **15 synthetic fixtures + `scripts/make-fixtures.mjs` were never committed** (session scratch, lost). Stage 5 regenerates the rest of the corpus for TR-U05.
+- **Checked in for TR-U04 (8):** `scripts/e2e/fixtures/source-files/` — `notes-legacy.md` (YAML frontmatter, nested fields, a footnote-ish marker), `crlf-hard-break.md` (CRLF, two-space hard breaks, no trailing newline), `unicode-marks.md` (CJK, joined emoji, decomposed combining marks, RTL, no-break/zero-width spaces), `embed-and-live-fences.md` (an unknown `theorem-embed` fence, a known `theorem-live` one, and a fence quoting both), `tables-and-code.md` (GFM table with alignment, tab-indented code, fenced code, inline HTML), `whitespace-and-headings.md` (setext and closed ATX headings, trailing spaces/tabs, blank-line runs), `links-and-footnotes.md` (reference links out of order, wiki links, autolinks, an image with a title), `list-markers.md` (ordered list from 7, paren markers, task items, a lazy continuation). They are listed in `.prettierignore` because their bytes are the fixture.
+- Run: `THEOREM_RUN_DE2=1 bun scripts/e2e/source-files-tru04.mjs` (or through the row: `THEOREM_RUN_DE2=1 bun scripts/e2e/document-engine.mjs --check TR-U04`).
 - Binding fidelity guarantees: no-op open/save writes zero bytes; edits keep unrelated spans (splice kept only when read-back matches); embed fence bytes preserved incl. unknown kinds; frontmatter handed back as written; external-edit clean-view writes nothing/dirty-view keeps disk bytes + banner; Unicode byte-identity; concurrent agent+human edits both survive; move/undo/redo. Block ids come from Theorem not the editor; onChange on load is never an edit; gate re-runs in a real browser. Superseded: BlockNote rejection + BlockNote-specific checks. Known unmeasured: IME, latency, memory, embed fallback, server revision/history readback.

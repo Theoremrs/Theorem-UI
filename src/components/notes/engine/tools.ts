@@ -15,7 +15,16 @@
 // The grammar (./grammar.ts) runs on the tool's own keydown, ahead of the
 // browser's insertion, and applies its plan as ONE session transaction: one
 // commit, one undo step, no whole-document read.
+//
+// A projection-class kind is the same descriptor-driven tool with one more
+// read: ./projection derives its source from the declaration and the injected
+// host answers the native route, and the resolved Markdown is drawn by the
+// note's own read-only renderer (../note-excerpt), never by a second dialect.
+// Nothing here writes a projection's target.
 import type { BlockToolConstructorOptions } from '@editorjs/editorjs'
+import { createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import type { Root } from 'react-dom/client'
 import {
   NativeTool,
   caretOffsets,
@@ -51,7 +60,28 @@ import {
 import type { GrammarKinds, GrammarPlan } from './grammar'
 import { FloatingMenu } from './slash-menu'
 import type { FloatingMenuRow, SlashMenuRow } from './slash-menu'
+import { NoteExcerpt } from '../note-excerpt'
 import type { ReferenceCandidate, ReferenceLookup } from './reference-lookup'
+import {
+  deriveProjection,
+  isProjectionKind,
+  nestedProjectionRequest,
+  projectionDiagnosis,
+  readNestedProjection,
+  readProjection,
+  referenceKey,
+} from './projection'
+import type {
+  NoteProjectionHost,
+  ProjectionDerivation,
+  ProjectionOutcome,
+  ProjectionReference,
+} from './projection'
+import {
+  PROJECTION_RENDERERS,
+  projectionRendererFor,
+} from './projection-renderers'
+import type { ProjectionRenderer } from './projection-renderers'
 
 /** What the grammar may ask the registration, built once per registration. */
 export function grammarKinds(registration: BlockRegistration): GrammarKinds {
@@ -193,6 +223,10 @@ export function createBlockTool(
   descriptor: BlockDescriptor,
   registration: BlockRegistration,
   references?: ReferenceLookup,
+  projections?: NoteProjectionHost,
+  renderers: Readonly<
+    Record<string, ProjectionRenderer>
+  > = PROJECTION_RENDERERS,
 ): NativeToolRegistration['tool'] {
   const kinds = grammarKinds(registration)
   const rows = slashRows(registration)
@@ -213,6 +247,35 @@ export function createBlockTool(
     private referenceMenu: FloatingMenu<ReferenceCandidate> | null = null
     /** Which lookup answer is current: a later keystroke discards an older read. */
     private referenceAsk = 0
+    /** Which projection read is current: an answer for an older one is dropped. */
+    private projectionAsk = 0
+    /** The declaration/revision a read is already in flight for, if any. */
+    private projectionPending: string | null = null
+    /** The projection last drawn, and the declaration/revision it was drawn for. */
+    private projection: { key: string; outcome: ProjectionOutcome } | null =
+      null
+    /**
+     * The React roots the projection's Markdown is drawn by.
+     *
+     * More than one: a resolved target is drawn block by block, so a projection
+     * block inside it can be resolved in its place (one level), and the prose
+     * around it is still one run per contiguous group.
+     */
+    private projectionRoots: Root[] = []
+    /** The region the current projection is drawn in, so a redraw can keep it. */
+    private projectionDrawn: {
+      key: string
+      outcome: ProjectionOutcome | undefined
+      region: HTMLElement
+    } | null = null
+    /** One nested projection of the current answer, by parent key and block. */
+    private projectionNested = new Map<string, ProjectionOutcome>()
+    /** Nested reads already in flight, so a redraw does not repeat them. */
+    private projectionNestedPending = new Set<string>()
+    /** The parent answer the nested entries belong to. */
+    private projectionNestedKey = ''
+    /** The accepted-revision listener that retries a projection, if any. */
+    private stopProjectionChanges: (() => void) | null = null
     private unsubscribeModel: (() => void) | null = null
     /**
      * Where this tool's own keystroke leaves the caret.
@@ -228,7 +291,55 @@ export function createBlockTool(
 
     constructor(options: BlockToolConstructorOptions) {
       super(options)
+      this.stopProjectionChanges =
+        projections?.subscribe?.(() => this.revisionAccepted()) ?? null
       this.bindGrammar()
+      this.renderModel()
+    }
+
+    /**
+     * The accepted revision moved with no patch of this block: decide what that
+     * means for the projection drawn here.
+     *
+     * A pinned answer is the pin's, so this note's revision cannot change it --
+     * it is left exactly as drawn, which is what keeps a keystroke on a pinned
+     * embed from re-rendering it. A live document answer follows the source's
+     * head, and a read that has not answered at all (a block written locally
+     * but not yet accepted) is retried: both are re-drawn from the new revision.
+     */
+    private revisionAccepted(): void {
+      if (!this.isBound) return
+      const { bridge, blockId } = this.bound()
+      // A commit can be the one that removed this block, before Editor.js has
+      // destroyed its tool: it has nothing to draw then.
+      if (!bridge.session.hasBlock(blockId)) return
+      const current = descriptorFor(
+        registration,
+        bridge.session.blockKind(blockId),
+      )
+      if (current === undefined) return
+      const derived = deriveProjection(
+        current,
+        bridge.session.blockAttrs(blockId),
+      )
+      if (derived.kind !== 'projection') return
+      // A projection drawn by its own owner follows nothing this note's revision
+      // says: the owner reads its target, so a commit here -- this device's or a
+      // remote peer's -- leaves the mounted view, and whatever it is running,
+      // exactly as it is.
+      if (
+        projectionRendererFor(renderers, current.rendererBinding) !== undefined
+      )
+        return
+      const settledPinned =
+        derived.reference.pinnedRevision !== undefined &&
+        this.projection?.outcome.state === 'resolved'
+      if (settledPinned) return
+      this.projection = null
+      this.projectionPending = null
+      // The region a pending read drew would otherwise be reused as "the same
+      // answer", so the retry has to let it go first.
+      this.releaseProjection()
       this.renderModel()
     }
 
@@ -293,6 +404,7 @@ export function createBlockTool(
       const current = descriptorFor(registration, kind)
       if (current === undefined) {
         // A kind this build does not declare: its text, and no editing.
+        this.releaseProjection()
         element.contentEditable = 'false'
         element.textContent = text
         return
@@ -306,17 +418,20 @@ export function createBlockTool(
         element.dataset.level = String(attrs.level)
       else delete element.dataset.level
       if (current.kind === 'divider') {
+        this.releaseProjection()
         element.replaceChildren(document.createElement('hr'))
         return
       }
       if (fieldOfType(current, 'items') !== undefined) {
+        this.releaseProjection()
         element.replaceChildren(
           this.itemsElement(current, text, blockMarks, attrs),
         )
       } else if (current.textBearing) {
+        this.releaseProjection()
         element.replaceChildren(this.textFragment(text, blockMarks))
       } else {
-        element.replaceChildren(this.fieldsElement(current, attrs))
+        element.replaceChildren(this.presenceElement(current, attrs))
       }
       if (held !== null) setCaretOffset(element, held.start)
     }
@@ -384,6 +499,320 @@ export function createBlockTool(
         offset += line.length + 1
       })
       return fragment
+    }
+
+    /**
+     * A bodyless block: its projection when it declares one, else its fields.
+     *
+     * The declaration decides. A projection-class kind reads its source through
+     * the injected host and draws what the route answered; a kind this build
+     * cannot read as a projection still draws exactly what it holds, so a dead
+     * embed or a roster newer than this build is visible rather than blank.
+     */
+    private presenceElement(
+      current: BlockDescriptor,
+      attrs: Readonly<Record<string, unknown>>,
+    ): DocumentFragment | HTMLElement {
+      const derived = deriveProjection(current, attrs)
+      const element = this.element
+      if (derived.kind !== 'projection') {
+        // The declaration no longer names a projection this build reads (an
+        // authored conversion, a newer roster, a malformed source): the
+        // renderer that drew one is let go with the region.
+        this.releaseProjection()
+        if (derived.kind === 'authored') {
+          delete element.dataset.projectionState
+          delete element.dataset.projectionReason
+        } else {
+          element.dataset.projectionState = derived.kind
+          if (derived.kind === 'malformed') {
+            element.dataset.projectionReason = derived.reason
+          } else {
+            delete element.dataset.projectionReason
+          }
+        }
+        return this.fieldsElement(current, attrs)
+      }
+      // A projection whose target another owner reads is drawn by the renderer
+      // installed for the declaration's binding, and the route is never asked
+      // for it: an artifact's source is its own owner's to read, so it cannot
+      // travel as a document projection.
+      const Renderer = projectionRendererFor(renderers, current.rendererBinding)
+      if (Renderer !== undefined)
+        return this.installedRenderer(current, derived, Renderer)
+      if (projections === undefined) {
+        // The seam is mounted but no reader is: say so rather than claim the
+        // source is missing. The fields still show what the block holds.
+        this.releaseProjection()
+        element.dataset.projectionState = 'pending'
+        element.dataset.projectionReason = 'No projection reader is mounted.'
+        return this.fieldsElement(current, attrs)
+      }
+      const key = [
+        current.kind,
+        referenceKey(derived.reference),
+        // A live document follows the head this note is at; a pinned one (and
+        // a collection, which has no source revision yet) does not, so an edit
+        // that does not change the source does not re-read or redraw it.
+        derived.reference.type === 'document' &&
+        derived.reference.pinnedRevision === undefined
+          ? (projections.revision() ?? '')
+          : '',
+      ].join('\u0000')
+      const shown =
+        this.projection?.key === key ? this.projection.outcome : undefined
+      // An unrelated re-render (a mark patch, a neighbour's edit) leaves the
+      // same answer in the same region: the root is not torn down and the
+      // Markdown is not rendered again.
+      if (
+        this.projectionDrawn !== null &&
+        this.projectionDrawn.key === key &&
+        this.projectionDrawn.outcome === shown
+      ) {
+        return this.projectionDrawn.region
+      }
+      if (shown === undefined && this.projectionPending !== key)
+        void this.askProjection(projections, key, derived.reference)
+      return this.projectionFragment(current, derived, shown, key)
+    }
+
+    /** Let go of the region and every React root that drew a projection. */
+    private releaseProjection(): void {
+      for (const root of this.projectionRoots) root.unmount()
+      this.projectionRoots = []
+      this.projectionDrawn = null
+    }
+
+    /**
+     * A projection drawn by its target's own owner.
+     *
+     * The region is keyed by the reference alone, so an unrelated patch -- a
+     * mark elsewhere, a neighbour's edit, a remote change to this note, this
+     * note's own accepted revision -- leaves the mounted view, and whatever it
+     * is running, in place. A different source lets the old region go first.
+     *
+     * Nothing here asks the projection route: the owner reads the target, so
+     * its source never travels as a document projection.
+     */
+    private installedRenderer(
+      current: BlockDescriptor,
+      derived: Extract<ProjectionDerivation, { kind: 'projection' }>,
+      Renderer: ProjectionRenderer,
+    ): HTMLElement {
+      const key = [current.kind, referenceKey(derived.reference)].join('\u0000')
+      const drawn = this.projectionDrawn
+      if (drawn !== null && drawn.key === key) return drawn.region
+      this.releaseProjection()
+      // The route answered nothing, so the block carries no route state: a
+      // stale one from the kind it held before would describe another source.
+      delete this.element.dataset.projectionState
+      delete this.element.dataset.projectionReason
+      const region = document.createElement('span')
+      region.className = 'note-projection note-projection--installed'
+      region.dataset.renderer = current.rendererBinding
+      region.dataset.source = derived.reference.type
+      const root = createRoot(region)
+      this.projectionRoots.push(root)
+      root.render(createElement(Renderer, { reference: derived.reference }))
+      this.projectionDrawn = { key, outcome: undefined, region }
+      return region
+    }
+
+    /** One projection read, drawn only if it is still the one on screen. */
+    private async askProjection(
+      host: NoteProjectionHost,
+      key: string,
+      declared: ProjectionReference,
+    ): Promise<void> {
+      if (!this.isBound) return
+      const { blockId } = this.bound()
+      this.projectionAsk += 1
+      const ask = this.projectionAsk
+      this.projectionPending = key
+      const outcome = await readProjection(host, {
+        documentId: host.documentId,
+        blockId,
+        revision: host.revision(),
+      })
+      if (this.projectionPending === key) this.projectionPending = null
+      // A later ask, or this tool being destroyed, bumped the token: the answer
+      // is about a projection this block no longer shows.
+      if (ask !== this.projectionAsk) return
+      if (this.projectionNestedKey !== key) {
+        this.projectionNestedKey = key
+        this.projectionNested.clear()
+        this.projectionNestedPending.clear()
+      }
+      this.projection = {
+        key,
+        outcome:
+          outcome.state === 'resolved' &&
+          outcome.reference !== undefined &&
+          referenceKey(outcome.reference) !== referenceKey(declared)
+            ? // The route read the block at the revision it has committed, and
+              // that block names another source than the one on screen: the
+              // local edit has not been accepted yet. Drawing the old source
+              // under the new reference would be showing the wrong note.
+              {
+                state: 'pending',
+                reference: declared,
+                pinned: declared.pinnedRevision !== undefined,
+                blocks: [],
+                markdown: '',
+                reason: 'the source has not been saved yet',
+              }
+            : outcome,
+      }
+      this.renderModel()
+    }
+
+    /**
+     * The projection as the route answered it, or as this surface is waiting on it.
+     *
+     * A resolved projection draws its blocks; every other state draws its one
+     * line and carries nothing of the target. `reason` is a title, not body text:
+     * it says why, and never another note's content.
+     */
+    private projectionFragment(
+      current: BlockDescriptor,
+      derived: Extract<ProjectionDerivation, { kind: 'projection' }>,
+      outcome: ProjectionOutcome | undefined,
+      key: string,
+    ): HTMLElement {
+      this.releaseProjection()
+      const region = document.createElement('span')
+      region.className = 'note-projection'
+      region.dataset.field = derived.field
+      region.dataset.kind = current.kind
+      region.dataset.source = derived.reference.type
+      region.dataset.state = outcome?.state ?? 'pending'
+      if (outcome?.pinned === true) region.dataset.pinned = 'true'
+      else delete region.dataset.pinned
+      if (outcome?.reason !== undefined) region.dataset.reason = outcome.reason
+      else delete region.dataset.reason
+      this.element.dataset.projectionState = region.dataset.state
+      if (outcome?.reason !== undefined) {
+        this.element.dataset.projectionReason = outcome.reason
+      } else {
+        delete this.element.dataset.projectionReason
+      }
+
+      const state = document.createElement('span')
+      state.className = 'note-projection__state'
+      state.textContent =
+        outcome === undefined ? 'Reading…' : projectionDiagnosis(outcome).label
+      region.appendChild(state)
+
+      if (outcome?.state === 'resolved') {
+        region.dataset.blocks = String(outcome.blocks.length)
+        if (outcome.blocks.length === 0) {
+          if (outcome.markdown !== '')
+            this.mountMarkdown(region, outcome.markdown)
+        } else {
+          this.mountBlocks(region, outcome, key)
+        }
+      }
+      this.projectionDrawn = { key, outcome, region }
+      return region
+    }
+
+    /**
+     * One resolved target, block by block: prose is a run, a projection block is
+     * resolved in its place (one nested level).
+     *
+     * The nested block's own Markdown is the fence a reader would otherwise see;
+     * asking the route for it at the PARENT's revision is what makes a pinned
+     * source show the block it held then, without a head read.
+     */
+    private mountBlocks(
+      region: HTMLElement,
+      parent: ProjectionOutcome,
+      key: string,
+    ): void {
+      let run: string[] = []
+      const flush = () => {
+        if (run.length === 0) return
+        this.mountMarkdown(region, run.join('\n\n'))
+        run = []
+      }
+      for (const block of parent.blocks) {
+        const declared = descriptorFor(registration, block.kind)
+        const nested =
+          isProjectionKind(declared) &&
+          parent.documentId !== undefined &&
+          parent.revision !== undefined
+        if (!nested) {
+          run.push(block.markdown)
+          continue
+        }
+        flush()
+        region.appendChild(this.nestedRegion(parent, block, key))
+      }
+      flush()
+    }
+
+    /** The note's own read-only renderer, for one run of the target's Markdown. */
+    private mountMarkdown(region: HTMLElement, markdown: string): void {
+      // A projection is Markdown of a note, so it is drawn by the same component
+      // an excerpt is: never raw HTML and never a second Markdown dialect. A
+      // link in it is validated by that renderer's own URL rule.
+      const body = document.createElement('div')
+      body.className = 'note-projection__markdown'
+      region.appendChild(body)
+      const root = createRoot(body)
+      this.projectionRoots.push(root)
+      root.render(createElement(NoteExcerpt, { markdown }))
+    }
+
+    /** One projection block found inside a resolved target, read at its revision. */
+    private nestedRegion(
+      parent: ProjectionOutcome,
+      block: { readonly blockId: string; readonly kind: string },
+      key: string,
+    ): HTMLElement {
+      const nestedKey = `${key}\u0000${block.blockId}`
+      const outcome = this.projectionNested.get(nestedKey)
+      const region = document.createElement('span')
+      region.className = 'note-projection note-projection--nested'
+      region.dataset.nested = block.blockId
+      region.dataset.kind = block.kind
+      region.dataset.state = outcome?.state ?? 'pending'
+      const label = document.createElement('span')
+      label.className = 'note-projection__state'
+      label.textContent =
+        outcome === undefined ? 'Reading…' : projectionDiagnosis(outcome).label
+      region.appendChild(label)
+      if (outcome?.state === 'resolved' && outcome.markdown !== '') {
+        this.mountMarkdown(region, outcome.markdown)
+      }
+      if (
+        outcome === undefined &&
+        !this.projectionNestedPending.has(nestedKey)
+      ) {
+        const host = projections
+        const request = nestedProjectionRequest(parent, block.blockId, [])
+        if (host !== undefined && request !== undefined) {
+          this.projectionNestedPending.add(nestedKey)
+          const ask = this.projectionAsk
+          void readNestedProjection(host, parent, block.blockId, []).then(
+            (answer) => {
+              this.projectionNestedPending.delete(nestedKey)
+              if (
+                answer === undefined ||
+                ask !== this.projectionAsk ||
+                this.projectionNestedKey !== key
+              )
+                return
+              this.projectionNested.set(nestedKey, answer)
+              // The parent answer is the same, so its drawn region would be
+              // reused; the nested one has to be drawn again.
+              this.releaseProjection()
+              this.renderModel()
+            },
+          )
+        }
+      }
+      return region
     }
 
     /** A kind that carries no text: its declared fields, as the document has them. */
@@ -876,6 +1305,15 @@ export function createBlockTool(
     }
 
     override destroy(): void {
+      // An answer that arrives after this tool is gone draws nothing.
+      this.projectionAsk += 1
+      this.projectionPending = null
+      this.projection = null
+      this.stopProjectionChanges?.()
+      this.stopProjectionChanges = null
+      this.projectionNested.clear()
+      this.projectionNestedPending.clear()
+      this.releaseProjection()
       this.menu?.close()
       this.menu = null
       this.referenceMenu?.close()
@@ -894,14 +1332,32 @@ export function createBlockTool(
  * same roster share them (Editor.js copies tool configuration, not classes).
  *
  * `options.references` is what `@` looks objects up in; a host that passes none
- * offers the block menus and no object lookup.
+ * offers the block menus and no object lookup. `options.projections` is the read
+ * a projection block draws its source from; without one, such a block shows its
+ * stored source and says it was not read.
  */
 export function nativeToolsFor(
   registration: BlockRegistration,
-  options: { readonly references?: ReferenceLookup } = {},
+  options: {
+    readonly references?: ReferenceLookup
+    readonly projections?: NoteProjectionHost
+    /**
+     * The renderers installed for projections another owner reads, by the
+     * declaration's `rendererBinding`. Defaults to this build's own table; a
+     * host or a component test mounts its own by passing one.
+     */
+    readonly renderers?: Readonly<Record<string, ProjectionRenderer>>
+  } = {},
 ): NativeToolRegistration[] {
+  const renderers = options.renderers ?? PROJECTION_RENDERERS
   return registration.blocks.map((descriptor) => ({
     kind: descriptor.kind,
-    tool: createBlockTool(descriptor, registration, options.references),
+    tool: createBlockTool(
+      descriptor,
+      registration,
+      options.references,
+      options.projections,
+      renderers,
+    ),
   }))
 }

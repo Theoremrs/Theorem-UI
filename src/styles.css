@@ -571,7 +571,8 @@
    hosted App's toolbar. */
 [data-slot='inline-artifact'][data-layout='inline']
   > [data-host-actions][data-floating],
-[data-slot='inline-artifact'][data-layout='inline'] [data-slot='app-toolbar']:not([data-attention]) {
+[data-slot='inline-artifact'][data-layout='inline']
+  [data-slot='app-toolbar']:not([data-attention]) {
   position: absolute;
   top: 8px;
   z-index: 2;
@@ -596,9 +597,13 @@
   padding-right: 120px;
 }
 @media (hover: hover) {
-  [data-slot='inline-artifact'][data-layout='inline']:not(:hover):not(:focus-within)
+  [data-slot='inline-artifact'][data-layout='inline']:not(:hover):not(
+      :focus-within
+    )
     > [data-host-actions][data-floating],
-  [data-slot='inline-artifact'][data-layout='inline']:not(:hover):not(:focus-within)
+  [data-slot='inline-artifact'][data-layout='inline']:not(:hover):not(
+      :focus-within
+    )
     [data-slot='app-toolbar']:not([data-attention]) {
     opacity: 0;
   }
@@ -2562,6 +2567,37 @@
   font-size: 16px;
   line-height: 1.6;
 }
+/* A block's children are drawn in a region at its foot, as a view of their own
+   (`[data-block-children]`, the binding's). The region sits inside the parent's
+   own content wrapper, so a level starts at the parent's content edge; the sheet
+   adds the indent step and the hairline that make the level read as belonging to
+   the block above it. The region holds a nested editor, whose page column,
+   margins and kind faces would otherwise apply a second time -- they are reset
+   here to the level's own measure, so a level inside a level indents from its
+   own parent. The region itself is never a focus target: a person's keyboard
+   focus stays visible on the block they are typing in, as it is above. */
+.theorem-note.note-engine .loro-children {
+  margin-inline-start: 18px;
+  border-inline-start: 1px solid var(--line-separator);
+  padding-inline-start: 16px;
+  outline: none;
+}
+.theorem-note.note-engine
+  .loro-children[data-block-children]
+  .codex-editor__redactor {
+  margin-inline: 0;
+  padding-bottom: 0;
+}
+.theorem-note.note-engine
+  .loro-children[data-block-children]
+  .ce-block__content,
+.theorem-note.note-engine
+  .loro-children[data-block-children]
+  .ce-toolbar__content {
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: 0;
+}
 /* Paper's faces (artboards 01 and 02): Inter body, Manrope titles. */
 [data-notes-workspace] .theorem-note.note-page.note-engine {
   color: var(--notes-body);
@@ -3131,6 +3167,93 @@
   line-height: 1;
   vertical-align: baseline;
   white-space: nowrap;
+}
+
+/* The composer's input is a block document (the Document Engine profile): the
+   Notes sheet's own kinds at the composer's measure. The redactor's page
+   margins and its long tail belong to a page, not to an input, so they are
+   taken here; everything else (headings, lists, quotes, checklists, the code
+   ground, marks) is the sheet's, unchanged. */
+.theorem-composer.note-engine .codex-editor {
+  padding: 0;
+}
+.theorem-composer.note-engine .codex-editor__redactor {
+  margin: 0;
+  padding: 0;
+}
+.theorem-composer.note-engine .ce-block__content {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+/* Editor.js can reopen the document toolbar on hover even with hideToolbar.
+   The composer has its own controls; never expose the document toolbar here. */
+.theorem-composer-engine .ce-toolbar {
+  display: none;
+}
+.theorem-note.note-engine.theorem-composer .theorem-composer-engine {
+  font: var(--recipe-composer-content);
+  letter-spacing: normal;
+  /* Two lines of room before anything is written, as the text area had, and
+     the text area's old limit before it scrolls. */
+  min-block-size: 3em;
+  max-block-size: min(24rem, 40dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  caret-color: var(--link);
+  position: relative;
+}
+.theorem-composer-engine [data-block-id] {
+  min-block-size: 1.5em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+/* Use the app's palette for both text selection and Editor.js's
+   whole-block selection (select all on an already selected block). */
+.theorem-composer-engine .codex-editor ::selection,
+.theorem-composer-engine .ce-block--selected .ce-block__content {
+  background: var(--redwood-container);
+  color: var(--redwood-ink);
+}
+/* The placeholder is the sheet's hint, over the draft while it is empty. */
+.theorem-note.note-engine.theorem-composer
+  .theorem-composer-engine:not(:has([data-block-id]:not(:empty)))::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  color: color-mix(in oklab, var(--ink-faint) 65%, transparent);
+  pointer-events: none;
+}
+/* A directive the composer wrote (a / tool, a + skill, an @ record or
+   document) reads as a chip of its label, as it does in the sent message. Its
+   text stays in the draft, unseen. */
+.theorem-note.note-engine.theorem-composer [data-chip='true'] {
+  font-size: 0;
+}
+.theorem-note.note-engine.theorem-composer [data-chip='true']::after {
+  content: attr(data-label);
+  display: inline-block;
+  margin-inline: 1px;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.25rem;
+  background: var(--color-secondary);
+  color: var(--color-secondary-foreground);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+/* A code block is the composer's own code: monospace, its own ground, still
+   the composer's width as a row grows. */
+.theorem-note.note-engine.theorem-composer [data-kind='code'] {
+  font: var(--recipe-code);
+  letter-spacing: normal;
+}
+/* Editing an earlier message keeps that input's own measure, and no limit. */
+.aui-edit-composer-input.theorem-composer.note-engine .theorem-composer-engine {
+  min-block-size: 3.5rem;
+  max-block-size: none;
+  padding: 0.5rem 1rem 0;
 }
 
 /* Editing an earlier message keeps that input's own measure, and no limit. */

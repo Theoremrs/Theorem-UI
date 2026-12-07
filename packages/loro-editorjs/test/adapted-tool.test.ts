@@ -264,3 +264,30 @@ describe('AdaptedTool capture', () => {
     expect(bridge.activeListeners).toBe(0)
   })
 })
+
+describe('a change event for a block the document no longer shows', () => {
+  test('is dropped instead of captured, and the block is forgotten', async () => {
+    const { session, bridge, editor } = await mount()
+    const id = presentationBlockId(editor, 0)
+    // Another writer's removal lands first: the document no longer shows the
+    // block, while Editor.js still holds the element the person typed in. (A
+    // block absent from the session's index entirely -- a subtree another peer
+    // removed -- is the harder case of the same rule: before this guard the
+    // capture was queued for it and the tool's own save named a block that was
+    // gone, recorded as a `refused:unknown-block` change event.)
+    session.trashBlock({ block: 'a' })
+    expect(session.hasBlock('a')).toBe(false)
+
+    const saves = CaptionTool.saveCount
+    setToolText(editor, 0, 'typed into a block that is gone')
+    dispatchChange(editor, id)
+    await flush()
+    await flush()
+
+    // A block the document does not show is not an edit: the tool is not asked
+    // to save it, nothing is written, and no refusal is recorded against it.
+    expect(CaptionTool.saveCount).toBe(saves)
+    expect(bridge.conflicts).toEqual([])
+    expect(bridge.metrics.conflicts).toBe(0)
+  })
+})

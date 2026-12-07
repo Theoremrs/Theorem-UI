@@ -4,6 +4,9 @@ import type { CursorAnchor, LoroEditorSession } from './session.ts'
 import { computeMinimalTextDelta, snapToBoundary } from './coordinates.ts'
 import type { IdentityOptions } from './identity.ts'
 import { IdentityMap } from './identity.ts'
+import { CHILDREN_ATTR, ChildrenRegions } from './children.ts'
+import { caretOffsets } from './tools/selection.ts'
+import type { CaretHandoff } from './children.ts'
 import type {
   AdaptedConflict,
   AdaptedPayload,
@@ -65,7 +68,26 @@ export interface EditorJsLike {
   off?(event: string, callback: (payload: unknown) => void): void
   save?(): Promise<unknown>
   render?(data: unknown): Promise<void>
+  destroy?(): void
 }
+
+/** One scope a child view is opened for. */
+export interface ChildViewRequest {
+  readonly block: BlockId
+  readonly holder: HTMLElement
+}
+
+/**
+ * How one bridge opens a view over a block's subtree.
+ *
+ * The binding never constructs Editor.js itself: a host supplies the factory
+ * (the mount does, by recursing into its own `mountEditorJs`), so every level is
+ * configured exactly as the level above it -- the same session, the same
+ * registry-derived tools, the same identity rules.
+ */
+export type ChildViewFactory = (
+  request: ChildViewRequest,
+) => Promise<EditorBridge>
 
 /** A block view owned by a native tool (its own presentation). */
 export interface NativeBlockView {
@@ -142,6 +164,24 @@ export interface BridgeOptions {
   readonly scope?: BlockId | null
   readonly identity?: IdentityOptions
   readonly onConflict?: (conflict: AdaptedConflict) => void
+  /**
+   * The element Editor.js draws this view in.
+   *
+   * Only the keys the binding owns need it (`indent`): they are read at this
+   * element in the capture phase, before Editor.js's own per-block handlers,
+   * so a structural key is the binding's decision rather than the plugin's.
+   */
+  readonly holder?: HTMLElement
+  /**
+   * Open a child view over a block's subtree. Absent = children are not drawn
+   * (nesting is opt-in; a presentation that cannot nest must not be silently
+   * asked to).
+   */
+  readonly childView?: ChildViewFactory
+  /** Caret hand-off shared by every level of one mount. */
+  readonly handoff?: CaretHandoff
+  /** Own Tab/Shift+Tab as indent/outdent of the focused block. */
+  readonly indent?: boolean
 }
 
 /** Structural change event as Editor.js dispatches it (`block changed`). */
@@ -249,8 +289,14 @@ export class EditorBridge {
     caret: number
     cursor: CursorAnchor | null
   } | null = null
+  /** The child views this presentation opens, one per block with children. */
+  private children: ChildrenRegions | null = null
+  /** Caret a structural move took out of this view, shared by every level. */
+  private readonly handoff: CaretHandoff | undefined
   private inboundActive = 0
   private disposed = false
+  /** Presentations a batch took away; Editor.js may have left a placeholder. */
+  private removedPresentations = 0
 
   constructor(options: BridgeOptions) {
     this.editor = options.editor
@@ -266,9 +312,28 @@ export class EditorBridge {
       if (registration.hooks !== undefined)
         this.adaptedHooks.set(registration.kind, registration.hooks)
     }
+    this.handoff = options.handoff
+    if (options.childView !== undefined) {
+      this.children = new ChildrenRegions(
+        this.session,
+        options.childView,
+        options.handoff,
+        (block, error) => this.recordRefusal(block, error, 'child-view'),
+      )
+      this.children.own(this)
+    }
     if (options.slot !== undefined) {
       options.slot.bridge = this
       bindingRegistry.set(options.slot.id, this)
+    }
+    if (options.indent === true && options.holder !== undefined) {
+      const holder = options.holder
+      const onKeyDown = (event: Event) =>
+        this.handleStructureKey(event as KeyboardEvent)
+      holder.addEventListener('keydown', onKeyDown, true)
+      this.unsubscribers.push(() =>
+        holder.removeEventListener('keydown', onKeyDown, true),
+      )
     }
     this.unsubscribers.push(
       this.session.subscribe((batch) => this.onModelBatch(batch)),
@@ -303,23 +368,37 @@ export class EditorBridge {
    * Present the scope's current model state. This is the one hydration read
    * (counted in `session.metrics.fullSnapshots`) and it never uses
    * `editor.render()` or `editor.save()`.
+   *
+   * A scoped view reads its parent's children, never the document: a nested
+   * level is one block's subtree, so mounting k levels costs k bounded reads
+   * rather than k whole-document ones.
    */
   hydrate(): void {
-    const snapshot = this.session.snapshot()
     this.metrics.hydrations += 1
     this.clearUnidentified()
-    let index = 0
-    for (const block of snapshot.blocks) {
-      if (block.parent !== this.scope) continue
-      this.presentInsert(block, index)
-      index += 1
+    if (this.scope === null) {
+      const snapshot = this.session.snapshot()
+      let index = 0
+      for (const block of snapshot.blocks) {
+        if (block.parent !== null) continue
+        this.presentInsert(block, index)
+        index += 1
+      }
+    } else {
+      const children = this.session.childIds(this.scope)
+      children.forEach((block, index) =>
+        this.presentInsert(this.session.blockSnapshot(block), index),
+      )
     }
     this.clearUnidentified()
+    this.reconcileChildren()
   }
 
   /**
    * Remove presentation blocks with no durable identity: Editor.js's initial
-   * placeholder and any leftover from a different model. Bounded to hydration.
+   * placeholder, a block it inserts when the last one it had goes, and any
+   * leftover from a different model. Every block the model holds is presented
+   * under an identity; a block without one is not the document's.
    */
   private clearUnidentified(): void {
     for (
@@ -401,6 +480,21 @@ export class EditorBridge {
       this.applyProjection(patch)
       if (batch.source !== 'local') this.metrics.inboundPatches += 1
     }
+    // Editor.js inserts a block of its own whenever its last one goes, so a
+    // projection that took presentations away may have left one behind. Only a
+    // batch that actually removed one asks the model anything: a keystroke or a
+    // remote text patch does not sweep the editor's blocks, and does not even
+    // read the scope's children.
+    if (this.removedPresentations > 0) {
+      this.removedPresentations = 0
+      const scoped = this.scope === null || this.session.hasBlock(this.scope)
+      if (scoped && this.session.childIds(this.scope).length > 0)
+        this.clearUnidentified()
+    }
+    // Only a change of the tree's shape can change which blocks have children:
+    // a keystroke in one block must not walk the scope (spec §6.1's affected-
+    // block rule).
+    if (batch.patches.some(isStructural)) this.reconcileChildren()
   }
 
   private presented(block: BlockId): boolean {
@@ -429,7 +523,13 @@ export class EditorBridge {
       return
     }
     if (!this.presented(block)) {
-      if (patch.type === 'block-removed') this.removePresentation(block)
+      // A block this view no longer presents stops being drawn here: it was
+      // removed from the document, or it moved to another scope (an indent into
+      // a child view, an outdent back to this one) and the view that holds it
+      // now draws it. Leaving its presentation behind would show one block in
+      // two places and write edits to the wrong parent.
+      if (patch.type === 'block-removed' || patch.type === 'block-moved')
+        this.removePresentation(block)
       return
     }
     switch (patch.type) {
@@ -579,6 +679,18 @@ export class EditorBridge {
   }
 
   private removePresentation(block: BlockId): void {
+    // Whatever this block's children were drawn as goes with it, before its own
+    // holder leaves: a child view is only ever a view of this block's subtree.
+    this.children?.release(block)
+    this.removedPresentations += 1
+    // Read the caret BEFORE the block's DOM goes. Editor.js moves the document's
+    // selection into another block when it deletes the block the selection was
+    // in, so the caret read after the delete would be that other block's.
+    const focus = this.focus
+    if (focus !== null && focus.block === block) {
+      this.focus = null
+      this.attachHandoff(block, focus.caret)
+    }
     const presentationId = this.presentationIdFor(block)
     if (!this.presentedIds.has(presentationId)) {
       this.identity.forget(presentationId)
@@ -598,6 +710,221 @@ export class EditorBridge {
     this.views.delete(block)
     this.adaptedState.delete(block)
     this.identity.forget(presentationId)
+  }
+
+  /**
+   * Remember the caret a structural move takes out of this view.
+   *
+   * A block the document still holds was moved to another scope -- indented into
+   * a child view, outdented back to the parent -- so the same block, the same
+   * caret and the same session are waiting there. View state only: nothing is
+   * written.
+   */
+  private attachHandoff(block: BlockId, caret: number): void {
+    if (this.handoff === undefined) return
+    if (!this.session.hasBlock(block)) return
+    this.handoff.block = block
+    this.handoff.caret = caret
+  }
+
+  // ------------------------------------------------------ children and structure
+
+  /** Every child view this presentation holds (diagnostics and leak checks). */
+  get childViews(): EditorBridge[] {
+    return this.children?.bridges() ?? []
+  }
+
+  /**
+   * Make this scope's children regions agree with the model.
+   *
+   * Runs when the tree's shape changed and after hydration, never per keystroke:
+   * a text, mark or attribute patch cannot change which blocks have children.
+   * It walks only the blocks this view presents -- the scope, not the document.
+   */
+  private reconcileChildren(): void {
+    const regions = this.children
+    if (regions === null) return
+    for (const presentationId of [...this.presentedIds]) {
+      const block = this.identity.durableOf(presentationId)
+      if (block === null) continue
+      if (!this.presented(block)) {
+        regions.release(block)
+        continue
+      }
+      regions.reconcile(
+        block,
+        this.holderOf(block),
+        this.session.childIds(block).length,
+      )
+    }
+    this.restoreHandoff()
+  }
+
+  /** The element Editor.js draws one presented block in. */
+  private holderOf(block: BlockId): HTMLElement | null {
+    const api = this.editor.blocks.getById(this.presentationIdFor(block))
+    return api?.holder ?? null
+  }
+
+  /**
+   * Put the caret in a block this view presents.
+   *
+   * Used when a structural move carried the caret in from another scope: the
+   * block is the same block and the offset is the offset it had. It is the same
+   * caret bookkeeping a projection patch uses, never a new selection of a
+   * different line.
+   */
+  focusBlock(block: BlockId, caret: number): void {
+    if (this.disposed) return
+    const view = this.views.get(block)
+    if (view === undefined) return
+    const text = this.session.blockText(block)
+    const offset = Math.max(0, Math.min(caret, text.length))
+    this.metrics.caretTransforms += 1
+    this.focus = {
+      block,
+      caret: offset,
+      cursor: this.session.captureCursor(block, offset),
+    }
+    this.holderOf(block)?.querySelector<HTMLElement>('[data-block-id]')?.focus()
+    view.setCaret(offset)
+  }
+
+  /**
+   * Take a caret a move handed over, or answer false when another scope has it.
+   *
+   * False is not a failure: the block went to a view this one does not draw (a
+   * grandchild level, or the scope above), and that view claims it when it
+   * exists.
+   */
+  claimFocus(block: BlockId, caret: number): boolean {
+    if (this.disposed) return false
+    if (!this.presented(block)) return false
+    if (this.handoff !== undefined) this.handoff.block = null
+    this.focusBlock(block, caret)
+    return true
+  }
+
+  /** Give a handed-over caret to the view that holds its block now. */
+  private restoreHandoff(): void {
+    const handoff = this.handoff
+    const block = handoff?.block ?? null
+    if (handoff === undefined || block === null) return
+    if (!this.session.hasBlock(block)) {
+      handoff.block = null
+      return
+    }
+    if (this.presented(block)) {
+      this.claimFocus(block, handoff.caret)
+      return
+    }
+    // `claim` walks down into a child view that holds the block, and up through
+    // this view's owner when none of its own levels does (an outdent).
+    if (this.children?.claim(block, handoff.caret) === true)
+      handoff.block = null
+  }
+
+  /**
+   * Tab / Shift+Tab as a structural move, read before Editor.js sees the key.
+   *
+   * Read at the mount's holder in the capture phase, because Editor.js binds its
+   * own Tab on every block holder ("move the caret to the next block") and would
+   * have run it already by the time a key bubbles up. Three keys are not this
+   * view's to take, and each is answered before anything is acted on:
+   *
+   * - a key from a control that is not text (a checklist box, a button, a
+   *   field): it keeps its own focus order;
+   * - a key from a region another view owns -- a child view of this one --
+   *   because that view's binding decides;
+   * - a key that is a tool's own: the deepest editable on the path is not the
+   *   block's element, which is how a tool whose text lives in another editor
+   *   (the composer's CodeMirror code block) keeps its keys;
+   * - a key pressed with a modifier, which is a shortcut's.
+   *
+   * What is left is Tab in one of this scope's blocks: the block moves, and the
+   * key does not also move Editor.js's caret to the next block.
+   */
+  private handleStructureKey(event: KeyboardEvent): void {
+    if (this.disposed) return
+    if (event.key !== 'Tab') return
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    const target = event.target as Element | null
+    if (target === null || typeof target.closest !== 'function') return
+    if (target.closest(CONTROL_SELECTOR) !== null) return
+    const editable = closestEditable(target)
+    if (editable === null || editable !== editable.closest('[data-block-id]'))
+      return
+    if (this.children?.owns(target.closest(`[${CHILDREN_ATTR}]`)) === true)
+      return
+    // The block is the one the key was typed in -- read from the event, not from
+    // whatever this view last believed: a key arrives with its own context, and
+    // a projection taken between the caret moving and the key arriving would
+    // otherwise move the wrong block.
+    const held = editable.getAttribute('data-block-id')
+    if (held === null || !this.presented(held)) return
+    const caret =
+      this.focus?.block === held
+        ? this.focus.caret
+        : (caretOffsets(editable)?.start ?? 0)
+    event.preventDefault()
+    event.stopPropagation()
+    this.moveStructural(held, event.shiftKey === true, caret)
+  }
+
+  /**
+   * Indent (`outdent` false) or outdent the block holding the caret.
+   *
+   * Indenting puts the block last among its previous sibling's children;
+   * outdenting puts it directly after the parent it leaves. Either way it is one
+   * session transaction -- one commit, one undo step -- and the structure is the
+   * canonical tree, so no kind is involved. A move the tree does not allow (a
+   * first sibling has nothing to indent into, a root has nothing to outdent to)
+   * is left undone rather than guessed.
+   */
+  moveFocused(outdent: boolean): boolean {
+    const focus = this.focus
+    if (focus === null || !this.presented(focus.block)) return false
+    return this.moveStructural(focus.block, outdent, focus.caret)
+  }
+
+  private moveStructural(
+    block: BlockId,
+    outdent: boolean,
+    caret: number,
+  ): boolean {
+    if (this.disposed) return false
+    const parent = this.session.parentOf(block)
+    let target: { parent: BlockId | null; index: number } | null = null
+    if (!outdent) {
+      const siblings = this.session.childIds(parent)
+      const at = siblings.indexOf(block)
+      const previous = at > 0 ? siblings[at - 1] : undefined
+      if (previous !== undefined)
+        target = {
+          parent: previous,
+          index: this.session.childIds(previous).length,
+        }
+    } else if (parent !== null) {
+      const grandparent = this.session.parentOf(parent)
+      const siblings = this.session.childIds(grandparent)
+      const at = siblings.indexOf(parent)
+      target = { parent: grandparent, index: at < 0 ? siblings.length : at + 1 }
+    }
+    if (target === null) return false
+    try {
+      // The gesture's own caret, recorded before the move changes any DOM.
+      this.attachHandoff(block, caret)
+      this.metrics.outboundOps += 1
+      this.session.moveBlock(
+        { block, parent: target.parent, index: target.index },
+        { group: `${outdent ? 'outdent' : 'indent'}:${block}` },
+      )
+      return true
+    } catch (error) {
+      if (this.handoff !== undefined) this.handoff.block = null
+      this.recordRefusal(block, error, 'structure')
+      return false
+    }
   }
 
   private withInboundSuppression(
@@ -661,6 +988,14 @@ export class EditorBridge {
     const presentationId = event.detail.target.id
     const block = this.identity.durableOf(presentationId)
     if (block === null) return
+    // A block the document no longer shows (another writer removed or parked it)
+    // can still be in Editor.js's DOM for a moment: its change event is not an
+    // edit to the document, and acting on it would name a block the session does
+    // not hold -- a refusal recorded against a block that is already gone.
+    if (!this.session.hasBlock(block)) {
+      this.identity.forget(presentationId)
+      return
+    }
     if (!this.adaptedKinds.has(event.detail.target.name)) return
     void this.captureAdapted(event.detail.target, block)
   }
@@ -749,6 +1084,10 @@ export class EditorBridge {
     const state = this.ensureAdaptedState(block)
     state.queue = state.queue
       .then(async () => {
+        // The block can be gone by the time the tool's own save resolves (a
+        // capture is queued behind an earlier one): a save for a block the
+        // document no longer holds is dropped, not written against it.
+        if (!this.session.hasBlock(block)) return
         this.metrics.blockSaves += 1
         const saved = await target.save()
         if (this.disposed) return
@@ -1346,12 +1685,21 @@ export class EditorBridge {
 
   /** Live subscriptions this bridge holds (for leak checks and diagnostics). */
   get activeListeners(): number {
-    return this.unsubscribers.length + this.views.size + this.adaptedState.size
+    return (
+      this.unsubscribers.length +
+      this.views.size +
+      this.adaptedState.size +
+      (this.children?.size ?? 0)
+    )
   }
 
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    // Every level under this view goes first: a child view is a view of this
+    // presentation's blocks, and it must not outlive the editor that drew it.
+    this.children?.dispose()
+    this.children = null
     if (this.slot !== undefined) {
       bindingRegistry.delete(this.slot.id)
       this.slot.bridge = null
@@ -1424,6 +1772,41 @@ export function applyTextDeltaAt(
 /** The block a projection patch addresses. */
 export function patchBlockId(patch: ProjectionPatch): BlockId {
   return patch.type === 'block-inserted' ? patch.block.id : patch.block
+}
+
+/**
+ * Whether a projection changed the tree's shape, and so which blocks have
+ * children. Text, mark and attribute patches never do; a kind change can, because
+ * Editor.js's own conversion replaces the block's DOM (and the children region
+ * drawn in it).
+ */
+function isStructural(patch: ProjectionPatch): boolean {
+  return (
+    patch.type === 'block-inserted' ||
+    patch.type === 'block-removed' ||
+    patch.type === 'block-moved' ||
+    patch.type === 'kind'
+  )
+}
+
+/** Elements that keep their own keys: they are not an editor's text. */
+const CONTROL_SELECTOR = 'input, textarea, select, button'
+
+/**
+ * The nearest element the browser treats as editable text.
+ *
+ * Read from the property rather than a `[contenteditable="true"]` selector: a
+ * tool sets it as one (`NativeTool.createContent`), and a DOM implementation is
+ * free not to reflect it into an attribute.
+ */
+function closestEditable(node: Element): HTMLElement | null {
+  let current: Element | null = node
+  while (current !== null) {
+    if ((current as HTMLElement).isContentEditable === true)
+      return current as HTMLElement
+    current = current.parentElement
+  }
+  return null
 }
 
 function previousCodePointStart(text: string, index: number): number {

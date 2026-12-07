@@ -43,7 +43,7 @@ Theorem `74e3b96f0b` (+ earlier `fc771844`/`6379d11d`/`428481ed25`/`79f53cd1f2`/
   which admits a batch only when every added change causally descends from the
   document's accepted history (deps resolve to accepted/connected ops, or the
   change began inside the baseline). Foreign history → `BatchProvenanceError::
-  ForeignHistory` → `projection_mismatch`, store byte-identical. Legitimate
+ForeignHistory` → `projection_mismatch`, store byte-identical. Legitimate
   concurrent-peer, structural, snapshot-growth and first-batch writes still
   commit (6 guard tests + flipped wrong-document refusal + concurrent-peer-after-
   refused-graft). Staging reloads bytes (LoroDoc::clone is a reference clone — a
@@ -199,10 +199,10 @@ size-thresholded (~52+ marked blocks), with re-export after merge also throwing.
 A demonstrated bug blocks regardless of source (REV-004), so the orchestrator
 attempted reproduction at 1.19.1 in the integration worktree:
 
-| Matrix | Conditions | Result |
-|---|---|---|
-| 1 | 40/60/100 marked blocks (bold+italic), divergent text inserts same-block and different-blocks, `import` one-at-a-time vs `importBatch`, snapshot+update re-export | **all ok** — no throw |
-| 2 | 60 blocks, divergent mark/unmark/insert on the same block from one base (3 peers), one-at-a-time + batch + re-export; 120 sequential single-import marked edits with unmarks | **all ok** — no throw |
+| Matrix | Conditions                                                                                                                                                                   | Result                |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| 1      | 40/60/100 marked blocks (bold+italic), divergent text inserts same-block and different-blocks, `import` one-at-a-time vs `importBatch`, snapshot+update re-export            | **all ok** — no throw |
+| 2      | 60 blocks, divergent mark/unmark/insert on the same block from one base (3 peers), one-at-a-time + batch + re-export; 120 sequential single-import marked edits with unmarks | **all ok** — no throw |
 
 **Disposition: claim NOT reproduced** under conditions covering its description.
 The claimant's exact harness was not merged, so its precise sequencing is unavailable;
@@ -300,77 +300,78 @@ validated against the `theorem.trash` marker (authority unchanged). Residual
 (first-park cold scan) surfaced as a schema-free doc-store-hint follow-up (PLAN).
 X2a (registry-owner projection) **LANDED** (Theorem commit; orchestrator re-ran
 `cargo test --lib` 30/30 + `--doc` 1/1): `BlockToolDescriptor`/`BlockRegistration`
-+ `BlockSpec::descriptor()`/`BlockRegistry::registration()`, every field derived
-from the existing per-spec consumers, serde camelCase only, Cargo.toml untouched
-(no ts-rs). Composability test adds a synthetic `callout` extension with no
-per-type code and asserts every field + aggregate follows AND `build()` still
-refuses invalid extensions — TR-B09 readiness at component level (the full row
-needs X2b's route + B5's overlay + UI insert). `version` is a shape tag (digest
-deferred to X2b/B5); nested rule objects keep declaration spelling. The
-pre-existing stale `theorem-surface-registry` fixture test (13/9 vs roster 14/10)
-remains red — X2b's stored-contract migration, not weakened.
-X2b (native block registration route + SDK + UI join key + D1 revision) **LANDED**
-(Theorem `f2fc6e5c7c` + UI commit). Orchestrator re-ran independently (pooled slot-1,
-from `rustyredcore_THG/`): surface-contracts lib **371/0** (`kit_operations_export_is_current`
-passes — the earlier failure was a wrong-cwd stray export dir, removed; `kit_operations`
-unchanged), doc-store `de2_document_updates` **4/4**, server `theorem_document_blocks`
-**4/4** + `theorem_document_updates` **4/4**, SDK **346 pass / 0 fail / 17 skip**,
-UI `src/components/notes/blocks src/lib/theorem` **872/0** with alpha.17 re-vendored
-(`bun install --frozen-lockfile` clean). One effective accessor:
-`theorem-doc-store::registry::{canonical_registry, canonical_registration}` (both
-cached; `note_links`' private copy removed, product/Files take it from there, so
-the vault holds `&'static BlockRegistry` instead of building one per open).
-Route: `GET /api/documents/v2/blocks?schema=<wire>` → `DocumentBlocks`
-(`schema`, `origin`, and the registry's own `BlockRegistration` flattened) —
-read admission, cached registration, camelCase, `origin: "source"` until B5.
-SDK: `client.documents.blocks` generated from `fern/openapi.json` (the block
-components are the one hand-written set in `document_schemas/`, merged by
-`update-environment-contract.mjs`; `theorem-surface-contracts`
-`tests/block_registration.rs` holds them to the roster's real output with
-`additionalProperties: false`, enum coverage, key-set equality, a
-no-drift-negative, and a synthetic `callout` extension that must reach the
-document and still validate — TR-B09 readiness at the wire). Alpha 0.6.0-alpha.17
-packed and re-vendored (`UI:package.json`, `bun.lock`, two-line change). UI:
-`BlockContribution.kind` is the join key onto `blocks[].kind` (deliberately a
-string, not a union: the roster stays the authority); render/insert/available
-roles unchanged; `text-style.ts`/`canonical-outline.ts` still present (B2's
-sunset). Evidence: surface-contracts 371 lib + 7 block_registration + 5
-document_contract; doc-store 49 lib + 4 de2_document_updates; server 4
-`theorem_document_blocks` + 4 `theorem_document_updates` (real router; the route
-cases fail without the route — verified by removing it); theorem-files 78 lib;
-SDK 346 pass / 17 skipped / 0 fail incl. `documents.blocks` 3 and
-`documents.updates` 4; UI `bun test src/components/notes/blocks src/lib/theorem`
-872 pass. Folding in owner decision D1, `DocumentUpdates` gained `revision`
-(the head the pulled bytes produce, i.e. the next transaction's
-`expectedRevision`), additive; the doc-store case proves pull→push closes and
-the server case proves the pair is the head. Not done here: the stale
-`theorem-surface-registry` fixture (superseded for clients by this route, still
-red; refresh-or-retire is a stored-contract decision) and the `text-style.ts` /
-`canonical-outline.ts` deletion.
-**B2 (Theorem adapter) LANDED** (UI `8af443b2`): `TheoremSchemaAdapter` per the
-frozen encoding table, marks GENERATED from the route projection (`referenceKey`
-omitted until D), session lifecycle (snapshot bootstrap + digest verify, incremental
-`transact`, revision verbatim string/BigInt, undo excludes `theorem.inbound.`),
-unknown-kind opaque read-only fallback preserving text+payload, B1 identity fix
-(`adapterId` so TreeID survives reopen), mirror sunset (`text-style.ts` /
-`canonical-outline.ts` deleted, scripts/tests migrated). Orchestrator **CLEAN-INSTALL
-gate**: `rm node_modules` + `bun install --frozen-lockfile` → ONE `loro-crdt` at any
-depth, no `node_modules/@theorem` copies; `bun test packages/document-engine
+
+- `BlockSpec::descriptor()`/`BlockRegistry::registration()`, every field derived
+  from the existing per-spec consumers, serde camelCase only, Cargo.toml untouched
+  (no ts-rs). Composability test adds a synthetic `callout` extension with no
+  per-type code and asserts every field + aggregate follows AND `build()` still
+  refuses invalid extensions — TR-B09 readiness at component level (the full row
+  needs X2b's route + B5's overlay + UI insert). `version` is a shape tag (digest
+  deferred to X2b/B5); nested rule objects keep declaration spelling. The
+  pre-existing stale `theorem-surface-registry` fixture test (13/9 vs roster 14/10)
+  remains red — X2b's stored-contract migration, not weakened.
+  X2b (native block registration route + SDK + UI join key + D1 revision) **LANDED**
+  (Theorem `f2fc6e5c7c` + UI commit). Orchestrator re-ran independently (pooled slot-1,
+  from `rustyredcore_THG/`): surface-contracts lib **371/0** (`kit_operations_export_is_current`
+  passes — the earlier failure was a wrong-cwd stray export dir, removed; `kit_operations`
+  unchanged), doc-store `de2_document_updates` **4/4**, server `theorem_document_blocks`
+  **4/4** + `theorem_document_updates` **4/4**, SDK **346 pass / 0 fail / 17 skip**,
+  UI `src/components/notes/blocks src/lib/theorem` **872/0** with alpha.17 re-vendored
+  (`bun install --frozen-lockfile` clean). One effective accessor:
+  `theorem-doc-store::registry::{canonical_registry, canonical_registration}` (both
+  cached; `note_links`' private copy removed, product/Files take it from there, so
+  the vault holds `&'static BlockRegistry` instead of building one per open).
+  Route: `GET /api/documents/v2/blocks?schema=<wire>` → `DocumentBlocks`
+  (`schema`, `origin`, and the registry's own `BlockRegistration` flattened) —
+  read admission, cached registration, camelCase, `origin: "source"` until B5.
+  SDK: `client.documents.blocks` generated from `fern/openapi.json` (the block
+  components are the one hand-written set in `document_schemas/`, merged by
+  `update-environment-contract.mjs`; `theorem-surface-contracts`
+  `tests/block_registration.rs` holds them to the roster's real output with
+  `additionalProperties: false`, enum coverage, key-set equality, a
+  no-drift-negative, and a synthetic `callout` extension that must reach the
+  document and still validate — TR-B09 readiness at the wire). Alpha 0.6.0-alpha.17
+  packed and re-vendored (`UI:package.json`, `bun.lock`, two-line change). UI:
+  `BlockContribution.kind` is the join key onto `blocks[].kind` (deliberately a
+  string, not a union: the roster stays the authority); render/insert/available
+  roles unchanged; `text-style.ts`/`canonical-outline.ts` still present (B2's
+  sunset). Evidence: surface-contracts 371 lib + 7 block_registration + 5
+  document_contract; doc-store 49 lib + 4 de2_document_updates; server 4
+  `theorem_document_blocks` + 4 `theorem_document_updates` (real router; the route
+  cases fail without the route — verified by removing it); theorem-files 78 lib;
+  SDK 346 pass / 17 skipped / 0 fail incl. `documents.blocks` 3 and
+  `documents.updates` 4; UI `bun test src/components/notes/blocks src/lib/theorem`
+  872 pass. Folding in owner decision D1, `DocumentUpdates` gained `revision`
+  (the head the pulled bytes produce, i.e. the next transaction's
+  `expectedRevision`), additive; the doc-store case proves pull→push closes and
+  the server case proves the pair is the head. Not done here: the stale
+  `theorem-surface-registry` fixture (superseded for clients by this route, still
+  red; refresh-or-retire is a stored-contract decision) and the `text-style.ts` /
+  `canonical-outline.ts` deletion.
+  **B2 (Theorem adapter) LANDED** (UI `8af443b2`): `TheoremSchemaAdapter` per the
+  frozen encoding table, marks GENERATED from the route projection (`referenceKey`
+  omitted until D), session lifecycle (snapshot bootstrap + digest verify, incremental
+  `transact`, revision verbatim string/BigInt, undo excludes `theorem.inbound.`),
+  unknown-kind opaque read-only fallback preserving text+payload, B1 identity fix
+  (`adapterId` so TreeID survives reopen), mirror sunset (`text-style.ts` /
+  `canonical-outline.ts` deleted, scripts/tests migrated). Orchestrator **CLEAN-INSTALL
+  gate**: `rm node_modules` + `bun install --frozen-lockfile` → ONE `loro-crdt` at any
+  depth, no `node_modules/@theorem` copies; `bun test packages/document-engine
 packages/loro-editorjs src/lib/documents src/lib/sync` **270/0**; `packaging.test.ts`
-mutation-checked regression gate (peers-only + source resolution). The first B2 pass
-had a duplicate-WASM packaging defect (file: copies + devDeps) caught only on clean
-install — fixed at the rule, not a manual arrangement. B1 standalone 72/0, TR-B01
-tarball ok. **B3 (mounted Notes slice) LANDED** (UI `4b03fd1b`): `src/components/notes/engine/`
-mounts Editor.js over B2 for a block-tree note (engine-note one rule), through
-`documents.transact` incremental bytes, registry-generated tools (synthetic `callout`
-appears with no code change), TR-B10 grammar (backtick/hyphen/heading/list/checklist/
-quote/formatting-pairs/`/`-menu/Enter-in-list, one undo group each, IME/escape/code-
-literal guards), canonical readback via `canonicalOutline` (never Markdown/`editor.save()`),
-vite source aliases (single instance, packaging alias gate), Notes design parity.
-Orchestrator re-ran `bun test src/components/notes/engine packages/document-engine
+  mutation-checked regression gate (peers-only + source resolution). The first B2 pass
+  had a duplicate-WASM packaging defect (file: copies + devDeps) caught only on clean
+  install — fixed at the rule, not a manual arrangement. B1 standalone 72/0, TR-B01
+  tarball ok. **B3 (mounted Notes slice) LANDED** (UI `4b03fd1b`): `src/components/notes/engine/`
+  mounts Editor.js over B2 for a block-tree note (engine-note one rule), through
+  `documents.transact` incremental bytes, registry-generated tools (synthetic `callout`
+  appears with no code change), TR-B10 grammar (backtick/hyphen/heading/list/checklist/
+  quote/formatting-pairs/`/`-menu/Enter-in-list, one undo group each, IME/escape/code-
+  literal guards), canonical readback via `canonicalOutline` (never Markdown/`editor.save()`),
+  vite source aliases (single instance, packaging alias gate), Notes design parity.
+  Orchestrator re-ran `bun test src/components/notes/engine packages/document-engine
 packages/loro-editorjs` **204/0** + `src/components/notes src/lib/theorem` **1216/0**;
-worker full suite 6677 pass / 23 pre-existing fail (verified on baseline). `@` grammar
-now landed via decision D (see below).
+  worker full suite 6677 pass / 23 pre-existing fail (verified on baseline). `@` grammar
+  now landed via decision D (see below).
 
 **Live rows EXECUTED (orchestrator, 2026-12-02, real stack: built `rustyred-thg-server`
 from HEAD + vite UI :3102 + local OIDC, installed Chrome via `E2E_CHROMIUM`).**
@@ -385,6 +386,7 @@ second module instance beside the app's `base64`) — now import `loro-crdt/base
 everywhere (src+tests), matching the app and the no-alias single-install contract;
 this unblocked BOTH the client mount and the server proxy; (4) TR-B10's seed was a
 single paragraph (Milkdown, not the engine) — now a block tree. Results:
+
 - **TR-B12 PASS (7 steps)** — a real note opens in the engine and saves through
   `transact`: drawn kinds match canonical, typed text reaches canonical storage, the
   save is incremental `updatesBase64` with no Markdown body and no Files write, and
@@ -421,7 +423,7 @@ single paragraph (Milkdown, not the engine) — now a block tree. Results:
      empty) and a caret placed in the block itself. This is what let the third
      backtick land in an empty line at all.
   4. **Bytes typed during a commit were dropped** (`packages/document-engine`
-     `commit`): `pendingUpdates` was cleared *after* the `await`, so a keystroke
+     `commit`): `pendingUpdates` was cleared _after_ the `await`, so a keystroke
      authored while the authority was reading (and while the CSRF token was fetched)
      was discarded — the undo after the fence showed in the DOM and never reached
      storage. Fixed: the queue is taken when the commit is sent, and a refusal puts
@@ -444,31 +446,32 @@ single paragraph (Milkdown, not the engine) — now a block tree. Results:
   `E2E_DATA_DIR` naming a fresh stack data directory. Environmental noise observed
   in both runs (404 dictation, 503 terminals, 404 publish/site, 422
   files/suggestions) is unrelated to the engine.
-Blocked/deferred honestly: nested blocks not drawn (Stage 5), no inbound transport
-(Stage 3), conflict report-only (Stage 3 rebase), Notes chrome (Milkdown toolbox/
-marginalia) not merged. Follow-ups: B1 bridge cursor-anchor left-sticky quirk; a
-multi-item list keeps its items when its empty last line ends the list; the older
-`~/.theorem/e2e` store had grown a 1.9 GB journal (a `/api/documents/v2/documents`
-read took 33 s), which is store hygiene rather than an engine matter and is why the
-re-run used a fresh data directory; `packages/loro-editorjs/examples/
+  Blocked/deferred honestly: nested blocks not drawn (Stage 5), no inbound transport
+  (Stage 3), conflict report-only (Stage 3 rebase), Notes chrome (Milkdown toolbox/
+  marginalia) not merged. Follow-ups: B1 bridge cursor-anchor left-sticky quirk; a
+  multi-item list keeps its items when its empty last line ends the list; the older
+  `~/.theorem/e2e` store had grown a 1.9 GB journal (a `/api/documents/v2/documents`
+  read took 33 s), which is store hygiene rather than an engine matter and is why the
+  re-run used a fresh data directory; `packages/loro-editorjs/examples/
 independent-consumer` now imports `loro-crdt/base64` like the package (the bare
-entry loaded a second WASM build and the tarball consumer refused with `expected
+  entry loaded a second WASM build and the tarball consumer refused with `expected
 instance of LoroDoc`).
-TR-B01 contract oracle met (B1 generic + B2 uses public API).
-**B5 (overlay) + B6 (insert/render integration) LANDED** (Theorem `1d09544e65`,
-`6eb9519fee`): B5 content-addressed extension store + `effective_registration` +
-native door `POST /blocks/extensions` (block_extensions 7/7, server blocks 7/7);
-B6 `effective_registry` Cow + all production insert/render call sites switched to the
-tenant-effective registration (no production `canonical_registry` remains; provenance
-guard intact) + SDK `client.documents.registerBlockExtension` (alpha.18). Orchestrator
-re-ran doc-store **128/128** + server blocks **7/7**; failing-first e2e
-`block_extension_documents` registers a callout → inserts via transact → projection/
-snapshot/block_in/reopen. **TR-B09 server/SDK foundation complete; the live UI
-insert+render e2e oracle remains open** (needs the UI insert path + alpha.18 re-vendor
-+ the B3 runner executed). Follow-ups: snapshot `blocks[].blockKind` classify bucket
-reports an extension as `paragraph` (contract decision; declared kind is in block_in/
-Editor.js); `theorem-sdk-rust` version gate pre-existing. **G2 implementation complete;
-closure awaits live-row execution (server binary + browser). D (@ grammar) landed.**
+  TR-B01 contract oracle met (B1 generic + B2 uses public API).
+  **B5 (overlay) + B6 (insert/render integration) LANDED** (Theorem `1d09544e65`,
+  `6eb9519fee`): B5 content-addressed extension store + `effective_registration` +
+  native door `POST /blocks/extensions` (block_extensions 7/7, server blocks 7/7);
+  B6 `effective_registry` Cow + all production insert/render call sites switched to the
+  tenant-effective registration (no production `canonical_registry` remains; provenance
+  guard intact) + SDK `client.documents.registerBlockExtension` (alpha.18). Orchestrator
+  re-ran doc-store **128/128** + server blocks **7/7**; failing-first e2e
+  `block_extension_documents` registers a callout → inserts via transact → projection/
+  snapshot/block_in/reopen. **TR-B09 server/SDK foundation complete; the live UI
+  insert+render e2e oracle remains open** (needs the UI insert path + alpha.18 re-vendor
+
+* the B3 runner executed). Follow-ups: snapshot `blocks[].blockKind` classify bucket
+  reports an extension as `paragraph` (contract decision; declared kind is in block_in/
+  Editor.js); `theorem-sdk-rust` version gate pre-existing. **G2 implementation complete;
+  closure awaits live-row execution (server binary + browser). D (@ grammar) landed.**
 
 **D (reference mark + `@` grammar) LANDED** (Theorem `36fe29d1a1`, UI `c33310e0`): the
 registry declares a new valued `reference` mark (`InlineToolKind::Reference`, prose
@@ -579,6 +582,69 @@ all TR-S rows stay open for the Stage 3 sync framework (offline durability, cras
 recovery, reconnect/gap-fill, durable outbox). Infra note: the build-cache volume
 filled (ENOSPC); cleaned 150G rebuildable incremental cache to run the server test.
 
+**Mounted Notes and workbench layout.** Notes now keeps authored batches in the
+shared outbox before delivery, pulls through the native `updates` route, and
+polls a visible editor without echoing a remote edit. A projection mismatch on
+a read bootstraps the cursor; on a write it keeps the rejected material without
+retrying it. The layout owner uses the same core with revisioned replacement
+intents; a conflict preserves the account's winner, and a frozen save survives
+an unreachable host. These are local implementation results, not the live
+TR-S01–S10 suite.
+
+**Chrome rerun (local, not REL-01).** `THEOREM_RUN_DE2=1 bun
+scripts/e2e/document-engine.mjs --check TR-B07,TR-B12,TR-B10,TR-B06` passed B07
+(4 steps), B12 (7), B10 (14), and B06 (4) with current UI worktree code and the
+existing pooled slot-4 server binary. B07 uses two browser contexts with separate
+device stores: the peer sees an incremental edit without remounting its unchanged
+block, keeps focus and selection on that block, sends no echo, and sees the edit
+on reopen. This run did not cover scroll retention or use newly built Rust changes.
+
+**Later integration rerun was not green.** On the existing slot-4 server,
+B12 passed again (7 steps), but B10 and B07 timed out and B06's composed text
+did not reach canonical storage. The new same-device TR-S04 run reached the
+offline deliveries but timed out waiting for the first edit in canonical
+storage. This is not evidence that those rows pass on the final tree. Focused
+tests separately cover concurrent append, stale answers, and same-device
+checkpoint import; repeat the Chrome rows on a fresh store with a matched
+server and UI build.
+
+**Independent-peer recheck (local Chrome).** `THEOREM_RUN_DE2=1 bun
+scripts/e2e/document-engine.mjs --check TR-B07` passed all four steps again with
+an isolated browser data directory and the existing slot-4 server. The peer
+preserved focus and selection on the unchanged block, did not echo the edit,
+and read it back on reopen. This recheck did not cover scroll retention, move
+conflicts, or the final Rust build.
+
+**Nested editing and concurrent structure (TR-B05, partial).** The worker ran
+`THEOREM_RUN_DE2=1 bun scripts/e2e/document-engine.mjs --check TR-B05` twice in
+Chrome with fresh browser data directories, the current UI, and the existing
+slot-4 server. Both runs had **26 passed steps, 0 failed steps, and 4 blocked
+steps**; the full row did not pass. Split, indent, edit, undo, reopen, and
+outdent preserved the child's ID. Two independent editors kept both concurrent
+moves after a stale-revision retry, preserved both a move and a text edit of
+one block, and converged with canonical storage in a move/delete race in which
+the block was parked. That observation does not establish delete priority.
+Same-parent reparenting and cycle refusal, restart during a queued structural
+edit, and visible conflict notices remain open, along with a matched build
+rerun. A third run after changing the oracle to read the contested block and
+the rest of the tree from one snapshot again reached the same explicit blocked
+steps without an assertion failure.
+
+Focused UI verification after the local-lock, checkpoint and Code handler
+changes: `bun test src/lib/sync src/components/notes/engine
+src/components/handlers/code src/lib/workbench/layout packages/document-engine
+packages/loro-editorjs` — **466 passed, 0 failed**. The Code handler preserves
+uniform CRLF in its file-owner write; mixed line endings are read-only there.
+
+**TR-S02 partial (local Chrome).** After aborting an attempted delivery,
+`--check TR-S02` reconstructed the edit on reload, retried the same key and
+bytes on reconnect, and observed the edit once in the canonical snapshot.
+Two runs reached the explicit block for the unexecuted crash/ack boundaries
+and OPFS inspection. An earlier run timed out before reconnect delivered; the
+mounted owner now flushes before polling on `online` and keeps its queue usable
+after a callback throws. This does not prove recovery on cold offline sign-in
+or concurrent edits from two tabs sharing the same OPFS head.
+
 ## G4 — Object graph (TR-O01–O09)
 
 _Seam frozen (STAGE-4-GRAPH.md); owner ruled A–H; S4-1 (class system) and S4-2
@@ -591,7 +657,7 @@ UNKNOWN (BlockData.id = TreeID); surfaced the reference-mark and duplicate
 
 **S4-1 (customizable object class system, TR-O01) — LANDED** (Theorem `3b490b81e1`).
 `rustyred-thg-schema` only (`notes_classes` owns the roster).
-Decision C interpreted faithfully: **"system type" means *preinstalled*, not the
+Decision C interpreted faithfully: **"system type" means _preinstalled_, not the
 register's `system: true` flag** — `system: true` is exactly the special-casing C
 forbids (unretirable, validation-exempt, system-only fields), so all 15 starting
 classes (Page, App, Notebook, Collection, Person, Organization, Project, Meeting,
@@ -626,8 +692,9 @@ stays open** (no TR-O row claimed from unit tests).
 
 **S4-2 (multi-support edges + TreeID occurrences, TR-O02/O03/O04) — LANDED**
 (Theorem `bf5d545a4b`; decision-D schema fixture completed in `bb65910c40`).
+
 - **A (edge record, additive):** `LinkedToRecord<V> = Scored(ScoredLinkRecord<V>) |
-  Authored(AuthoredLinkRecord)`. The authored arm structurally carries no
+Authored(AuthoredLinkRecord)`. The authored arm structurally carries no
   score/generator/model_version/receipt/endpoint-policy (`deny_unknown_fields`), so a
   fake scored payload cannot be stored; `ScoredLinkRecord::validate` refuses
   `Authored`. Deserialize keys off the existing `justification` field, so records
@@ -667,7 +734,7 @@ yet true:** `rustyred-thg-schema::relation_edge_writes` still writes an edge lab
 with the field key, not `LINKED_TO`. Unifying them is a **non-additive stored-data
 migration** at the schema owner (a stop-and-report item), deliberately deferred; the
 support set is the shape that migration should write into. Targets are documents; a
-CRM *record* target needs a typed object target and rides with that migration.
+CRM _record_ target needs a typed object target and rides with that migration.
 
 Pre-existing branch failures confirmed **not** caused by S4-2 (whole-diff grep touches
 no recall/memory-projection/embedding/fulltext code): two MCP recall-sidecar tests
@@ -677,11 +744,298 @@ unification (standalone generation path is green). The `block_registration`
 reference-mark schema fixture (decision `36fe29d1a1` declared the mark without
 updating the checked-in enum) was fixed in `bb65910c40`.
 
-S4-3 (transclusion/collection-view), S4-4 (many-cardinality collections) queued behind it.
+**Native editor write path follow-through.** The mounted `@` picker stores a
+reference mark in Loro and sends incremental updates, not the separate
+`referenceIntents` request field. The document-store commit now derives document
+reference intents from the accepted mark runs, in UTF-8 byte coordinates on
+canonical TreeIDs. Explicit snapshot declarations remain compatible; an
+identical marked occurrence is counted once. The existing batch publishes the
+revision, occurrence, resolution and edge together. An unavailable target
+leaves an unresolved occurrence without an edge; it does not make the note
+unwritable. There is still no record-target or legacy backfill claim from this
+path.
+
+The focused substrate and real-router checks live in `session_transaction` and
+`theorem_document_updates`. The substrate ran with the references and
+publication tests (`cargo nextest run --locked -p theorem-doc-store --test
+session_transaction --test references --test de2_publication`, **19/19**).
+That includes a provenance-only revision retaining its canonical mark's support.
+The mounted document-target scenario is separately
+selectable with `THEOREM_RUN_DE2=1 bun scripts/e2e/document-engine.mjs --check
+TR-O03`. That scenario does not replace TR-O03's rename, alias, historical and
+inference oracle. No TR-O row is marked verified by adding these checks.
+
+**S4-3/S4-4 integration.** The registry now declares document and collection
+projection blocks through the same typed source field, and the native SDK
+exposes the projection read and the two receipted membership writes. The
+projection contract carries exact revisions as decimal text. The filing owner
+owns the set of collection memberships; saving through doc-store may retire
+only the legacy memberships doc-store asserted, not a filing edge. A filing
+correction moves its receipt's destination and leaves other shelves in place.
+This does not retire `DocCollection` data or cut typed relation writers over
+to `LINKED_TO`.
+
+TR-O02 now has the compatible edge identity for a declared relation field;
+old unqualified identities and payloads are unchanged. The [expand/contract
+plan](STAGE-4-GRAPH.md) names both existing record writers and the traversal
+compatibility work. No data sweep or writer cutover was run.
+
+The generated SDK route/transport tests ran with `tsx --test
+tests/document-projections.test.ts tests/document-updates.test.ts
+tests/document-session.test.ts` (**15 passed**, including a snapshot query
+that preserves `9007199254740993`). Those tests establish the generated client
+contract, not native-router or mounted projection behavior.
+The doc-store `projection` suite passed **11/11** and the surface-contracts
+`block_registration` and `projection_contract` suites passed **14/14**, all
+with `cargo nextest run --locked`. A twelfth doc-store case for a
+cross-tenant target was added after that run and is unverified. The separate
+`cargo test --locked -p theorem-doc-session --test reference_projection`
+run passed **3/3**, covering stored reference attributes, fenced Markdown
+round-tripping, and rejection of undeclared source kinds. The Notes
+projection/tool and external consumer Bun suites passed **62/62**.
+`cargo test --locked -p rustyred-thg-server --test theorem_document_projection`
+did not reach the tests: the pooled Cargo volume ran out of space during
+compilation. `--check TR-O07` defines the mounted live, pinned and
+missing-document scenario; it has not been run against the new server.
 
 ## G5 — Product migration (TR-U01–U08, TR-P01–P08)
 
-_Not started._
+### TR-U02 composer profile — mounted candidate, legacy default retained
+
+`?composer=engine` opens the Loro/Editor.js profile in `ComposerEditor` and
+keeps it active in that tab across chat navigation and reload. Use
+`?composer=markdown` to switch back. The block editor is imported only in the
+browser. The draft owns the text; the assistant-ui form still owns Send and
+message admission.
+
+**Code blocks are CodeMirror, over the draft.** A code block mounts one
+CodeMirror view of its own, and the draft's block stays the editable authority:
+every change in the view is one text operation on the block (the minimal text
+delta), the view is a projection of the block, and undo/redo in code are the
+draft's. Nothing has a second document and nothing serializes the draft twice
+(`composer-projection` is still the only serializer). The fence, its language
+word, the language picker, copy, Tab indentation, Alt+Down, Control/Cmd+Enter,
+and code pastes (a fenced paste or a semantic `<pre><code>`) all go through it.
+
+**One configuration, one rule, two composers.** `chat/composer-code-mirror`
+holds the CodeMirror theme, the code block's content attributes and the fence
+word's language support, and both composers read it; `chat/code-language-detect`
+is the detection rule itself, with the ProseMirror plugin in
+`chat/code-language` only placing it in the Markdown editor's document.
+
+**The selection's marks and a link's address are the draft's operations.**
+`chat/composer-selection` installs the two controls the composer already had over
+a selection -- the formatting toolbar and the field a link's address is typed
+into -- as a floating layer of the composer, with no second editor and no
+ProseMirror: a press is the session's `mark` operation (one transaction, one undo
+step) over a range the draft anchors, and the block is drawn again from the
+model. (`selectNodeContents` on a block, or a selection a person made over the
+whole line, names an _element_ position: `textOffsetWithin` read any element
+container as the end of the view's text, so such a range reached the toolbar as
+an empty selection -- fixed at the helper, with `test/selection.test.ts`.) The
+layer offers the marks the toolbar already offered (bold, italic, strikethrough,
+inline code, link), narrowed to the ones the roster declares; an address is held
+to an absolute `http`/`https`/`mailto` (the app's own `safeHref` policy, without
+the page-relative forms, which mean nothing in a message) and Enter applies it
+without the form sending.
+
+**A link is written once around the reach it covers.** The projection writes
+`[text](address)` (and `title "…"`), coalescing the runs a link covers across the
+styles over it, so a bold word inside a link is `[**word**](url)` and never two
+links side by side; it also closes an existing gap, where an imported
+`[a](url)` mark kept its words and lost its address on the way to the message.
+The write/import round trip is held by `composer-draft.test.ts`.
+
+**Evidence (real Chrome, this revision).**
+
+- `E2E_CHROMIUM=<Chrome> node scripts/e2e/composer.mjs` — the shipped composer
+  (Markdown/Crepe): **28/28**.
+- `E2E_CHROMIUM=<Chrome> node scripts/e2e/composer.mjs --profile` — the same
+  cases, the same fixtures, through the profile's own gate: **29/29** (the same
+  28, plus one assertion that the profile is what mounted).
+- The two cases that raise the selection toolbar and give a link its address run
+  for both composers: the text is selected where each keeps it, the toolbar's
+  items state their name the same way, and the address is typed into the field
+  each draws (`.composer-link__address` for the profile,
+  `.milkdown-link-edit .input-area` for Crepe). The profile's toolbar and address
+  field are `chat/composer-selection`, landed concurrently with this pass; a
+  control a composer does not put on screen now fails its case by name instead of
+  ending the run at it.
+- The profile run also asserts it is the profile that mounted
+  (`[data-note-engine]` present, `.milkdown` absent), so a silent fallback to
+  the Markdown editor cannot pass as candidate evidence.
+- Focused suites: `bun test src/components/chat src/components/notes/engine`
+  **518 pass / 0 fail** (includes the composer, draft and Notes engine);
+  `bun test packages/loro-editorjs/test` **88 pass / 0 fail**. New focused tests
+  cover the fence and paste rules (`composer-code-mirror.test.ts`), the
+  CodeMirror surface (`composer-code-block.test.ts`), the draft's pasted code
+  block (`composer-draft.test.ts`), a fence typed into the profile opening a
+  code block with its word (`composer-engine.test.tsx`), the selection toolbar
+  and link address (`composer-selection.test.tsx`: offered over a range and not
+  a caret, a press writing the mark, Enter applying the address without
+  submitting, an unfollowable address refused, the words still selected after),
+  and the element-position read (`packages/loro-editorjs/test/selection.test.ts`).
+- Subsequent integration rerun: **619 passed, 0 failed**; `bun run typecheck`
+  also passed. The tree helper tests are not the mounted two-peer oracle.
+
+  ```sh
+  bun test src/components/chat src/components/notes/engine \
+    packages/loro-editorjs/test tests/document-engine-tree.test.mjs
+  ```
+
+**Live evidence: the profile through the product (`e2e:composer-live`).** The
+browser harness above mounts the composer in a page of fixtures.
+`scripts/e2e/composer-live.mjs` takes the same editor through
+the real Theorem chat form on the local test stack — UI `:3115`, API `:8415`,
+OIDC `:8416`, scripted model `:8417`, the test account `claude-e2e`, a disposable
+thread, and its own `E2E_DATA_DIR` — with no IDE, no real provider and no
+preference left behind. Run twice at this revision, **all checks passed** both
+times:
+
+- The composer states the scripted model (`Model: scripted`) **before** each
+  send, and the run record confirms it after (`fixture/scripted`); the run
+  aborts if the composer would send with anything else, so no other provider can
+  be reached. The account's preferences are read first and put back at the end.
+- A draft typed through the editor — `Repair **parser**` (a typed mark pair,
+  drawn as one mark over `parser`) then `Shift+Enter`, a fence line
+  (three backticks and `ts`) opened with Enter, and the code typed into its
+  CodeMirror view — is sent once and stored as exactly this, the only user
+  message in the thread:
+
+  ````text
+  Repair **parser**
+
+  ```ts
+  const parserRepair = `a / b`
+  ```
+  ````
+
+- Reopening the thread renders that message from durable history (the fence with
+  its code, `parser` as strong text) and the stored text is unchanged by the
+  read; the reopened composer is still the profile (asked for by URL, never by
+  default).
+- The existing message editor (`ComposerPrimitive.Edit` over the same
+  `ComposerEditor`) is the profile too; appending ` // edited` to the code line
+  and resubmitting stores the same draft with that line changed, and nothing
+  else.
+- Dictation is **blocked on this stack, not passed**: the request to
+  `/api/chat/v1/dictation/status` answers `404` because the backend does not mount
+  it. Nothing was stubbed to stand in; a live sign-off needs that endpoint.
+- The only other non-2xx seen is this stack's own gap: the workspace's
+  `terminals` probe answers `503` because no terminal host is bound.
+  Both are matched by exact status, method and endpoint, so any other one fails
+  the run.
+
+**Two defects the harness found, fixed at the rule.**
+
+- The draft's import boundary (a reopened message, a transcript, a reset on a
+  thread switch) was an undo step: undo after a reset walked back through the
+  previous draft's blocks. The draft now commits imports under an origin its
+  undo manager excludes.
+- A projection that replaced the only presented block (an undo of a block
+  replacement, a whole-draft replace) let Editor.js insert a block of its own,
+  which then sat in the message and took clicks. The binding now drops
+  presentation blocks with no durable identity after every projection, not only
+  at hydration.
+
+**What this does not establish — the profile is still a candidate.** The exact
+send and edit payloads were observed with the local scripted provider. Dictation
+did not run because `/api/chat/v1/dictation/status` returned `404`. The legacy
+editor remains the default pending maintainer review. The full TR-U02 oracle
+is still open, and Milkdown has not been retired (TR-U08).
+
+### TR-U05 publication — Markdown projection verified in doc-store
+
+The doc-store publisher uses the canonical inline mark writer for prose and
+headings. The Markdown profile keeps its reader-facing block fallbacks, pins
+the output to the hydrated revision, and reports unsupported inline mark kinds
+without exposing the targets carried by reference and mention marks. Existing
+spec-draft callers still receive Markdown.
+
+The worker passed `cargo test -p theorem-doc-store --test de2_publication
+--locked` (3), `cargo test -p theorem-doc-store --lib --locked publish` (2), and
+`cargo test -p theorem-doc-store --test spec_draft --locked` (10). These checks
+cover the doc-store path, not the existing Files-backed `/api/publish/v1`
+surface. That route does not consume this projection. HTML publication, live
+publication privacy and fallback checks, and native export/restore of block
+structure, marks, and revision history remain unverified. The OKF text and
+provenance round-trip does not establish canonical restore.
+
+### TR-U07 legacy native-note migration — mechanism landed, no cutover
+
+The migration mechanism exists as `theorem-doc-store::migration`. Migration is
+**deferred for prerelease**: there is no product caller or flag, no editor
+opens differently because of it, and no user notes were migrated.
+
+**What a legacy note is (traced, one rule).** One paragraph block whose
+`LoroText` holds the note's whole Markdown: `one_paragraph_session`
+(`theorem-doc-store/src/product.rs`) on the Rust side and
+`note-canonical.ts::encodeNote` on the UI side, read back by `engine-note.ts`'s
+`isEditableNote` to choose the Markdown editor. Both readers recognize the old
+writer's one-paragraph layout, but they do not share a predicate: the migration
+walk omits parked nodes and requires non-blank text. Before exposing a migration
+caller, verify that it recognizes known legacy revisions rather than inferring
+legacy ownership from a shape that a native single-paragraph note can share.
+
+**What it reuses.** `theorem_doc_session::import_markdown` (the registry's own
+Markdown rules; no new parser), `load_all`/`export_markdown` (the document), and
+`DocumentProduct::revise` (revision check, idempotency receipt, immutable
+history). It adds no canonical writer and no second Markdown reader.
+
+**The one decision is the projection.** A note migrates only when the blocks it
+parses into export as exactly the bytes the note holds. Constructs the importer
+cannot represent are then caught by the same rule rather than by a second list:
+raw HTML (SPEC 4.6 has no HTML path), a link written against a reference
+definition, a setext heading whose bytes differ from the `#` form, a nested list
+(pulldown flattens nesting), a two-space hard break. A refusal names the first
+byte where the two projections part, with a bounded excerpt of each side.
+
+**One class the projection cannot see, so it is named explicitly.** A
+`theorem-embed` or `live` fence round-trips byte for byte — as a **code block
+with that language**, because the registry declares no kind that projects it. The
+Markdown survives; the _card_ does not, and the engine would draw code where the
+person had an embed. Those notes are therefore refused
+(`legacy_note_unrepresented_block`) rather than migrated into a downgrade. The
+refusal has an explicit deletion condition: it goes when the engine claims the
+fence (a declared kind whose `MarkdownRule` projects it, or a code view for that
+language). Same shape of decision as frontmatter, same reason it is not a silent
+conversion.
+
+**Frontmatter is a named refusal — the open product decision.** A YAML head has
+no block kind to live in (the registry declares none; a note's properties are
+read _from_ its projection), so every note with properties is refused and its
+bytes retained. Migrating those needs either a block kind that projects the head
+or a document attribute exported above the blocks. Until that is decided, a note
+with properties stays in the Markdown editor: TR-U07's "explicit refusal,
+retained bytes", not a silent conversion. This does not block prerelease
+composer review.
+
+**Evidence executed** (Theorem `feat/document-engine-v2`, in-memory graph store;
+no real store touched):
+
+```sh
+cargo nextest run --locked -p theorem-doc-store --manifest-path rustyredcore_THG/Cargo.toml \
+  --test de2_migration              # component evidence, `local_process`
+cargo run --locked -p theorem-doc-store --example legacy-note-preview -- \
+  crates/theorem-doc-store/tests/fixtures/legacy-notes           # store-free preview
+```
+
+`tests/de2_migration.rs` over 25 checked-in notes in
+`tests/fixtures/legacy-notes/`, whose `manifest.json` is the declared outcome
+per note. The worker's focused suite passed **13/13**; the corpus records 15
+migratable, 8 refused, and 2 no-op cases. The invariant test asserts that for **every** note, migrated or
+refused, the projection is byte-identical to what it was and a refusal leaves the
+revision and canonical bytes untouched; separate cases pin the migrated note's
+original revision still reading back, the replay/second-key idempotency, the
+single-paragraph no-churn case, the stale-head `revision_conflict`, and that
+other document kinds (a `spec`) are left alone.
+
+**Not claimed.** TR-U07's live oracle (a _copied_ legacy store, interrupted and
+replayed, reopened independently, with source-file hashes compared) is
+`not_run`: it needs a copied store this unit did not open. TR-U08 is separate
+and unstarted here — the Markdown-string writers this mechanism would retire are
+the ones the composer/notes units are replacing, and no writer is removed by
+this change.
 
 ## G6 — Release (REL-01)
 

@@ -51,6 +51,7 @@ export type {
   TextStyleConfig,
 } from './registry.ts'
 export {
+  checkedPosition,
   DocumentEngineRefusal,
   exactPosition,
   positionHeader,
@@ -74,6 +75,7 @@ export type {
 export { INBOUND_ORIGIN_PREFIX, TheoremDocumentSession } from './session.ts'
 export type {
   CommitResult,
+  HeldDocument,
   OpenTheoremDocumentOptions,
   TheoremDocumentsTransport,
 } from './session.ts'

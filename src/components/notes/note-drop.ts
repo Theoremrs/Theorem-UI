@@ -2,8 +2,13 @@
 //
 // What dragging in the Notes panel lands on, and what the drop does. A section
 // is dragged by its heading to another's place. A row (a folder, a loose note,
-// the agents' folder) is dragged into a section; a note or a folder can also
-// go onto a folder, into it.
+// the agents' folder) is dragged into a section; a note or a folder can also go
+// onto a folder, into it.
+//
+// A note dropped on a folder joins it (S4-4, decision G: a membership is added,
+// nothing is moved), so a note already listed under one folder can be given to a
+// second by dragging it there. The filing stays what `Move to` corrects: a note
+// dropped on a section has that one shelf moved out, and its folders stay.
 import { closestCenter, pointerWithin } from '@dnd-kit/core'
 import type {
   Collision,
@@ -18,18 +23,48 @@ import {
 } from '@/components/handlers/markdown/frontmatter'
 import { canNest } from '@/lib/theorem/note-folders'
 import type { NoteFolder, NoteFolders } from '@/lib/theorem/note-folders'
-import { AGENTS_ITEM, isSectionItem } from './note-sections'
+import { AGENTS_ITEM, isSectionItem, noteItem } from './note-sections'
 import type { SectionId, SectionItem, SectionLayout } from './note-sections'
 
 /** A section's id as a drop target and as something dragged to a new place. */
 export const SECTION = 'section:'
 /** A folder's id as the place a note or folder is dropped into. */
 export const INTO = 'into:'
+/** Between a note's id and the folder its row is shown in. */
+const IN_FOLDER = ':in:'
 
 export const after = (id: UniqueIdentifier, prefix: string) => {
   const text = String(id)
   return text.startsWith(prefix) ? text.slice(prefix.length) : undefined
 }
+
+/**
+ * A note's row as a drag target. A note holds as many folders as it was given,
+ * so it is a row in each of them and each row needs its own id.
+ */
+export const noteRowId = (documentId: string, inFolder?: string) =>
+  inFolder === undefined
+    ? noteItem(documentId)
+    : `${noteItem(documentId)}${IN_FOLDER}${inFolder}`
+
+/** What is being dragged: the row's id, and the note it opens when it is one. */
+export type Dragged = { id: UniqueIdentifier; documentId?: string }
+
+/**
+ * The note a drag carries, read from the row's own data rather than decoded
+ * from its id: an id only has to be unique, a document id has to be exact.
+ */
+export const draggedNote = (data: unknown) =>
+  typeof data === 'object' &&
+  data !== null &&
+  'documentId' in data &&
+  typeof data.documentId === 'string'
+    ? data.documentId
+    : undefined
+
+/** The note `active` is a row of, if it is a note's row at all. */
+const noteOf = (active: Dragged) =>
+  String(active.id).startsWith('note:') ? active.documentId : undefined
 
 /**
  * A section goes to the section nearest its middle. A note or a folder goes
@@ -45,8 +80,10 @@ export const collide: CollisionDetection = (args) => {
     ),
   }
   if (after(args.active.id, SECTION)) return closestCenter(sections)
-  const filing =
-    after(args.active.id, 'note:') || after(args.active.id, 'folder:')
+  // A note's row or a folder's, which can land on a folder as well as a section.
+  const isRow =
+    after(args.active.id, 'note:') !== undefined ||
+    after(args.active.id, 'folder:') !== undefined
   // A keyboard drag has no pointer; the arrow keys centre the dragged row on
   // its target, so the row's middle stands in for one.
   const { collisionRect: r } = args
@@ -55,7 +92,7 @@ export const collide: CollisionDetection = (args) => {
     y: r.top + r.height / 2,
   }
   const hits = pointerWithin({
-    ...(filing ? args : sections),
+    ...(isRow ? args : sections),
     pointerCoordinates,
   })
   const folderFirst = (hit: Collision) => (after(hit.id, INTO) ? 0 : 1)
@@ -65,39 +102,67 @@ export const collide: CollisionDetection = (args) => {
 /** One thing a drop does, in the order it does them. */
 export type DropStep =
   | { kind: 'move-section'; section: SectionId; to: SectionId }
-  | { kind: 'file'; documentId: string; to: string | null }
+  /** The note's filing moved to the top level, out of the shelf it named. */
+  | { kind: 'unfile'; documentId: string }
+  /** One membership asserted beside the note's others (never a move). */
+  | { kind: 'member'; documentId: string; into: string }
   | { kind: 'nest'; folderId: string; into: string | null }
   | { kind: 'place'; item: SectionItem; section: SectionId }
 
-type Filed = Pick<NoteFolders, 'folders' | 'folderOf'>
+type Filed = Pick<NoteFolders, 'folders' | 'foldersOf'>
 
-/** The note filed into `to` (null: out of its folder), unless it is there already. */
-function file(active: UniqueIdentifier, to: string | null, filed: Filed) {
-  const documentId = after(active, 'note:')
-  const from = documentId && filed.folderOf.get(documentId)
-  return documentId && from !== to && (to !== null || from)
-    ? [{ kind: 'file', documentId, to } as const]
+/**
+ * The note joined to `into`, unless it is a member already: a drop onto a folder
+ * adds that one membership and moves nothing (S4-4, decision G). Taking a note
+ * out of a folder is the note's own folder list, not a drag.
+ */
+function member(active: Dragged, into: string, filed: Filed) {
+  const documentId = noteOf(active)
+  if (documentId === undefined) return []
+  return filed.foldersOf.get(documentId)?.includes(into)
+    ? []
+    : [{ kind: 'member', documentId, into } as const]
+}
+
+/**
+ * The note's filing moved to the top level, when a folder is where it is filed.
+ * The correction moves the one shelf the filing names; memberships it added stay.
+ */
+function unfile(active: Dragged, filed: Filed) {
+  const documentId = noteOf(active)
+  return documentId !== undefined && filed.foldersOf.has(documentId)
+    ? [{ kind: 'unfile', documentId } as const]
     : []
 }
 
 /** The folder moved into `into` (null: the top level), where it can go. */
-function nest(active: UniqueIdentifier, into: string | null, filed: Filed) {
-  const folderId = after(active, 'folder:')
+function nest(active: Dragged, into: string | null, filed: Filed) {
+  const folderId = after(active.id, 'folder:')
   return folderId && canNest(filed.folders, folderId, into)
     ? [{ kind: 'nest', folderId, into } as const]
     : []
 }
 
+/** Where a row dropped on a section is recorded: a note by the note, not the row. */
+function placedItem(active: Dragged): SectionItem | undefined {
+  const id = String(active.id)
+  if (id.startsWith('note:')) {
+    const documentId = noteOf(active)
+    return documentId === undefined ? undefined : noteItem(documentId)
+  }
+  return isSectionItem(id) ? id : undefined
+}
+
 /** A row dropped on a section comes out of its folder to sit there. */
 function ontoSection(
-  active: UniqueIdentifier,
+  active: Dragged,
   section: SectionId,
   filed: Filed,
 ): DropStep[] {
-  const item = String(active)
-  if (!isSectionItem(item)) return []
+  const item = placedItem(active)
+  if (item === undefined) return []
   return [
-    ...file(active, null, filed),
+    ...unfile(active, filed),
     ...nest(active, null, filed),
     { kind: 'place', item, section },
   ]
@@ -105,18 +170,19 @@ function ontoSection(
 
 /** What dropping `active` on `over` (null: on nothing) does. */
 export function dropSteps(
-  active: UniqueIdentifier,
+  active: Dragged,
   over: UniqueIdentifier | null,
   filed: Filed,
 ): DropStep[] {
   const section = over === null ? undefined : after(over, SECTION)
   const into = over === null ? undefined : after(over, INTO)
-  const moving = after(active, SECTION)
+  const moving = after(active.id, SECTION)
   if (moving)
     return section
       ? [{ kind: 'move-section', section: moving, to: section }]
       : []
-  if (into) return [...file(active, into, filed), ...nest(active, into, filed)]
+  if (into)
+    return [...member(active, into, filed), ...nest(active, into, filed)]
   return section ? ontoSection(active, section, filed) : []
 }
 
@@ -140,7 +206,10 @@ export function dragNames(
     }
     const note = after(id, 'note:')
     if (note !== undefined) {
-      const found = notes.find((n) => n.opens === note)
+      // A row shown in a folder carries that folder's marker after the note's id.
+      const found = notes.find(
+        (n) => note === n.opens || note.startsWith(`${n.opens}${IN_FOLDER}`),
+      )
       return found ? `the note ${found.title}` : 'the note'
     }
     return id === AGENTS_ITEM ? 'Agent notes' : String(id)

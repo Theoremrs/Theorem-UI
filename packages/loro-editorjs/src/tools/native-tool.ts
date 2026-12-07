@@ -165,19 +165,37 @@ export abstract class NativeTool<
    */
   private ensureCaretLine(): void {
     if (this.readOnly) return
-    if (this.element.isContentEditable !== true) return
-    if (this.element.childNodes.length > 0) return
-    this.element.appendChild(this.element.ownerDocument.createElement('br'))
+    const editable = this.textEditable
+    if (editable === null || editable.isContentEditable !== true) return
+    if (editable.childNodes.length > 0) return
+    editable.appendChild(editable.ownerDocument.createElement('br'))
+  }
+
+  /**
+   * The element this tool's text is read from and written by the browser.
+   *
+   * `this.element` for a tool whose editable is the block's own contenteditable.
+   * A tool that presents a control of its own — the composer's code block, whose
+   * editor is a CodeMirror view — answers `null`: the base then binds no typing
+   * path, no selection caret and no caret line to it, and the tool emits its
+   * operations and applies its projection itself. What every tool still shares
+   * is the model block: the DOM is never the second authority.
+   */
+  protected get textEditable(): HTMLElement | null {
+    return this.element
   }
 
   private caret(): number | null {
-    const offsets = caretOffsets(this.element)
+    const editable = this.textEditable
+    if (editable === null) return null
+    const offsets = caretOffsets(editable)
     if (offsets === null || offsets.start !== offsets.end) return null
     return offsets.start
   }
 
   private setCaret(offset: number): void {
-    setCaretOffset(this.element, offset)
+    const editable = this.textEditable
+    if (editable !== null) setCaretOffset(editable, offset)
   }
 
   // -------------------------------------------------------------- subclass hooks
@@ -211,10 +229,15 @@ export abstract class NativeTool<
   }
 
   private bindDom(): void {
-    if (this.readOnly || this.blockId === null || this.bridge === null) return
+    if (this.readOnly) return
+    if (this.blockId === null || this.bridge === null) return
     const element = this.element
     const blockId = this.blockId
     const bridge = this.bridge
+    // The listeners stay on the block for its whole life, because the block's
+    // kind can change under them (a paragraph becomes a code block). Whether
+    // the browser's typing path is this tool's is asked per event.
+    const mine = () => this.textEditable !== null
     const listen = (
       target: EventTarget,
       type: string,
@@ -225,6 +248,7 @@ export abstract class NativeTool<
     }
 
     listen(element, 'beforeinput', (event) => {
+      if (!mine()) return
       const input = event as InputEvent
       const consumed = bridge.handleBeforeInput({
         blockId,
@@ -237,10 +261,12 @@ export abstract class NativeTool<
     })
 
     listen(element, 'input', () => {
+      if (!mine()) return
       bridge.handleInput({ blockId, text: element.textContent ?? '' })
     })
 
     listen(element, 'compositionstart', () => {
+      if (!mine()) return
       bridge.handleCompositionStart({
         blockId,
         text: element.textContent ?? '',
@@ -248,10 +274,12 @@ export abstract class NativeTool<
     })
 
     listen(element, 'compositionend', () => {
+      if (!mine()) return
       bridge.handleCompositionEnd({ blockId, text: element.textContent ?? '' })
     })
 
     listen(element, 'paste', (event) => {
+      if (!mine()) return
       const clipboard = event as ClipboardEvent
       const text = clipboard.clipboardData?.getData('text/plain') ?? ''
       clipboard.preventDefault()
@@ -264,6 +292,7 @@ export abstract class NativeTool<
     })
 
     listen(element, 'keydown', (event) => {
+      if (!mine()) return
       const key = event as KeyboardEvent
       const consumed = bridge.handleKeyDown({
         key: key.key,
@@ -277,6 +306,7 @@ export abstract class NativeTool<
 
     const ownerDocument = element.ownerDocument
     const onSelectionChange = () => {
+      if (!mine()) return
       const offsets = caretOffsets(element)
       bridge.handleSelectionChange({
         blockId,

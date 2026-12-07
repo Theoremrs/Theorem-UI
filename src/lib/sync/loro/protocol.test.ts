@@ -4,7 +4,8 @@
 // ../../workbench/layout/checkpoint over the fake database, as S1's crash matrix uses it.
 import { beforeEach, describe, expect, test } from 'bun:test'
 import type { Node } from '@rustyreddb/browser'
-import { LoroDoc } from 'loro-crdt'
+import { Theorem } from '@theoremharness/sdk'
+import { LoroDoc } from 'loro-crdt/base64'
 import { createLocalStore } from '../../workbench/layout/checkpoint'
 import { memoryDatabase } from '../../workbench/layout/test-storage'
 import type { SyncScope } from '../adapter'
@@ -57,8 +58,13 @@ interface Device {
   transport: DocumentTransport
 }
 
-function device(here: World, backoff?: SyncBackoff): Device {
-  const doc = new LoroDoc()
+function device(
+  here: World,
+  backoff?: SyncBackoff,
+  /** The live document, when this device opened one: a reload starts empty. */
+  open?: LoroDoc,
+): Device {
+  const doc = open ?? new LoroDoc()
   const session = testSession(doc)
   const transport = createDocumentTransport({
     documentId: DOC,
@@ -279,26 +285,58 @@ describe('a cursor the server can no longer place bootstraps', () => {
   })
 })
 
-describe('a projection the server cannot place with its body bootstraps', () => {
-  test('the head is read whole again, not patched where the mismatch was reported', async () => {
+describe('projection mismatch', () => {
+  test('on a read, bootstrap the head without sending a transaction', async () => {
     const here = world()
     const one = device(here)
     await save(one, 'a')
     await one.sync.flush()
     const bootstraps = snapshots(here.server)
+    const sent = transactions(here.server).length
 
-    await save(one, 'b')
-    here.server.mismatch = true
-    expect(await one.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    here.server.updates = async () => {
+      throw new Theorem.documents.UnprocessableEntityError({
+        schema: SCHEMA,
+        correlationId: 'read-correlation',
+        code: 'projection_mismatch',
+        status: 422,
+        title: 'The read cursor does not match the projection',
+      })
+    }
+    expect(await one.sync.poll()).toMatchObject({ outcome: 'accepted' })
 
-    // A projection mismatch is not a head conflict: the cursor that state was named by is forgotten, so the
-    // next read is a bootstrap rather than a delta.
     expect(snapshots(here.server)).toBe(bootstraps + 1)
+    expect(transactions(here.server)).toHaveLength(sent)
     expect(one.sync.state()).toMatchObject({
       status: 'idle',
       acceptedCursor: cursorOf(here.server.doc),
     })
-    expect(body(here.server.doc)).toBe('ab')
+  })
+
+  test('on a write, retain the rejected material and do not retry it', async () => {
+    const here = world()
+    const one = device(here)
+    await save(one, 'a')
+    await one.sync.flush()
+    const before = here.server.calls.length
+
+    await save(one, 'b')
+    here.server.mismatch = true
+    expect(await one.sync.flush()).toMatchObject({
+      outcome: 'accepted',
+      value: {
+        status: 'refused',
+        segments: { count: 1 },
+        refused: { code: 'projection_mismatch' },
+      },
+    })
+    await one.sync.poll()
+    await one.sync.flush()
+    expect(here.server.calls.slice(before).map((call) => call.method)).toEqual([
+      'transact',
+    ])
+    expect(body(here.server.doc)).toBe('a')
+    expect(body(one.doc)).toBe('ab')
   })
 })
 
@@ -410,4 +448,182 @@ describe('a pull whose history the document lacks is completed', () => {
     expect(body(target)).toBe('')
     expect(here.server.calls).toHaveLength(0)
   })
+})
+
+describe('a device whose only batches are its own can still restore them', () => {
+  test('the head it read at open is the base, and a reload rebuilds the edit from it', async () => {
+    const here = world()
+    // Another writer's head is there before this device reads anything.
+    here.server.write('B')
+    // The host has just opened the document, so the live state IS the head.
+    const first = device(
+      here,
+      undefined,
+      LoroDoc.fromSnapshot(here.server.doc.export({ mode: 'snapshot' })),
+    )
+    // It says so before anything is appended. Without this, the first batch is a
+    // delta from history the device never wrote down.
+    expect(
+      await first.sync.adopt({
+        position: here.server.position,
+        digest: here.server.digest,
+      }),
+    ).toMatchObject({ outcome: 'accepted' })
+    expect(here.server.calls).toHaveLength(0)
+    await save(first, 'a')
+
+    // The reload: a fresh document, the same records, nothing sent.
+    const second = device(here)
+    await second.sync.open()
+    expect(await second.sync.restore()).toMatchObject({ outcome: 'accepted' })
+    expect(body(second.doc)).toBe('Ba')
+
+    // And the push that follows names the head the base was read at.
+    expect(await second.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    const [pushed] = transactions(here.server)
+    expect(pushed?.expectedRevision).toMatchObject({ position: 1n })
+    expect(body(here.server.doc)).toBe('Ba')
+  })
+})
+
+describe('reading the head without sending anything', () => {
+  test('another client’s write arrives, and nothing is pushed for it', async () => {
+    const here = world()
+    const one = device(here)
+    await save(one, 'a')
+    await one.sync.flush()
+    expect(one.sync.state()).toMatchObject({ status: 'idle' })
+    const sent = here.server.calls.length
+
+    // Another client commits while this device is idle.
+    here.server.write('B')
+    const pulled = await one.sync.poll()
+
+    expect(pulled).toMatchObject({ outcome: 'accepted' })
+    // Inbound bytes are in the live document and in the copy; nothing was sent.
+    expect(body(one.doc)).toContain('B')
+    expect(here.server.calls.slice(sent).map((call) => call.method)).toEqual([
+      'updates',
+    ])
+    expect(one.sync.state()).toMatchObject({
+      status: 'idle',
+      acceptedCursor: cursorOf(here.server.doc),
+    })
+    // The next cycle still has nothing to say, and says it.
+    const before = here.server.calls.length
+    await one.sync.flush()
+    expect(here.server.calls).toHaveLength(before)
+  })
+
+  test('a pull that could not be answered does not go on to push', async () => {
+    const here = world()
+    const one = device(here)
+    await save(one, 'a')
+    await one.sync.flush()
+
+    // The head moved, and the read of it is what fails.
+    here.server.write('B')
+    await save(one, 'b')
+    here.server.offline = true
+    expect(await one.sync.poll()).toMatchObject({ outcome: 'accepted' })
+    here.server.offline = false
+    // No transaction was attempted: the head the push would name is the one the
+    // pull just failed to read.
+    expect(transactions(here.server)).toHaveLength(1)
+    expect(one.sync.state().status).toBe('uncertain')
+
+    // A lost answer is waited out, and then the same bytes go out once.
+    expect(await one.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(transactions(here.server)).toHaveLength(1)
+    advance(1000)
+    expect(await one.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(one.sync.state()).toMatchObject({ status: 'idle' })
+    expect(body(here.server.doc)).toContain('b')
+  })
+})
+
+describe('material the authority refused', () => {
+  test('is not re-sent by the next keystroke, and only a batch that supersedes it is', async () => {
+    const here = world()
+    const one = device(here)
+    await save(one, 'a')
+    await one.sync.flush()
+    await save(one, 'b')
+    // The authority refuses the batch whole, with its own reason.
+    here.server.refuse = {
+      code: 'schema_unsupported',
+      status: 422,
+      title: 'This build cannot hold that block',
+    }
+    expect(await one.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(one.sync.state().status).toBe('refused')
+    const refused = transactions(here.server).length
+
+    // A later batch depends on the refused operations: it is kept, and the head
+    // still says what happened rather than turning back to `pending`.
+    await save(one, 'c')
+    expect(one.sync.state().status).toBe('refused')
+    expect(one.sync.state().segments.count).toBeGreaterThan(0)
+    expect(await one.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(transactions(here.server)).toHaveLength(refused)
+    expect(body(here.server.doc)).toBe('a')
+
+    // A domain whose batch replaces the whole value can supersede the refusal:
+    // that is the one way the head is allowed to become pushable again.
+    here.server.refuse = undefined
+    await one.sync.append({ payload: edit(one.doc, 'd'), supersedes: true })
+    expect(one.sync.state().status).toBe('pending')
+    expect(await one.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(one.sync.state()).toMatchObject({ status: 'idle' })
+  })
+})
+
+describe('a coalesced copy still delivers what it folded', () => {
+  test('a coalesce with no push frozen, then a push, reaches the authority', async () => {
+    const here = world()
+    const one = device(here)
+    // The head the device read is its copy's base: one cursor the server named.
+    expect(
+      await one.sync.adopt({
+        position: here.server.position,
+        digest: here.server.digest,
+      }),
+    ).toMatchObject({ outcome: 'accepted' })
+    await save(one, 'a')
+    // Coalesce folds the unaccepted batch into the base and retires its segment,
+    // so a freeze that exported from the base's own vector would have nothing to
+    // say. The delivery is measured from the cursor the server last named.
+    expect(await one.sync.coalesce()).toMatchObject({ outcome: 'accepted' })
+    expect(one.sync.state()).toMatchObject({
+      status: 'pending',
+      segments: { count: 0 },
+    })
+
+    // An idle readback still leaves work folded into the base pending.
+    expect(await one.sync.poll()).toMatchObject({ outcome: 'accepted' })
+    expect(one.sync.state().status).toBe('pending')
+    expect(await one.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(body(here.server.doc)).toBe('a')
+    expect(one.sync.state()).toMatchObject({ status: 'idle' })
+  })
+})
+
+test('a second live tab catches up to its own device checkpoint without sending an echo', async () => {
+  const here = world()
+  const one = device(here)
+  const two = device(here)
+  await one.sync.adopt({
+    position: here.server.position,
+    digest: here.server.digest,
+  })
+  await two.sync.open()
+
+  await save(one, 'shared')
+  expect(await one.sync.flush()).toMatchObject({ outcome: 'accepted' })
+  expect(body(two.doc)).toBe('')
+  expect(await two.sync.poll()).toMatchObject({ outcome: 'accepted' })
+  expect(pulls(here.server).at(-1)?.since).toBe(cursorOf(here.server.doc))
+  expect(body(two.doc)).toBe('shared')
+  expect(two.sync.state().status).toBe('idle')
+  expect(transactions(here.server)).toHaveLength(1)
 })
