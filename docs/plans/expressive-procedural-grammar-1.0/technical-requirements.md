@@ -56,4 +56,27 @@ Decisions taken during the work:
 - **Cables hosts.** `cables.signal` keeps mutable host state, so the temporal admission check refuses it.
 - **Declarations.** Regenerating also absorbed declaration drift for `@theorem/ascii` that already existed at the base. The file is generated, so a conflict with Pass 4 is resolved by running the script again.
 
-Open gates: the mounted rows (A14, A15, A17, A18) and parts of A19 and A20 need the Pass 4 native authoring path. Their `live_test_command` names a script that has not been written yet, `scripts/e2e/expressive-grammar.mjs`. It must drive the Pass 4 candidate and must not use a story loader.
+### Mounted acceptance
+
+`scripts/e2e/expressive-grammar.mjs` runs the mounted rows (A14, A15, A17, A18, and the mounted parts of A19 and A20) against the real application. It is gated: without `THEOREM_RUN_EPG_MOUNTED=1` it prints `NOT RUN` and exits 0, so a skipped run is never a pass.
+
+- **Store.** A `rustyred-thg-server` started for the run: embedded RedCore, `aof_always`, bearer-token auth, tenant allowlist `epg-mounted`, in a temporary directory that is removed afterwards. The binary is built from the Theorem repository (`cargo build --manifest-path rustyredcore_THG/Cargo.toml --locked -p rustyred-thg-server --bin rustyred-thg-server`) at a revision that has `patch_app` in the conversation App operations. The run records its path, `EPG_SERVER_REVISION` and SHA-256 in `report.json`.
+- **UI.** `bunx vite dev` with `THEOREM_API_URL` and `THEOREM_API_TOKEN`. Vite needs the gitignored `src/terminal-wasm/` build output; the run used a copy of the primary checkout's.
+- **Browser.** Google Chrome through `playwright-core` (already a dev dependency), headless, ANGLE on Metal.
+- **Model.** The only double. An OpenAI-compatible server answers each turn with a fixed sequence of tool calls, so the turn loop, catalog, tool executor, SSE stream and page are the product's own. `write_app` is resident. The script finds `patch_app` with `search_tools` and loads it with `describe` before calling it.
+- **Apps.** `scripts/e2e/expressive-grammar/atlas.tsx`, `instrument.tsx` and `extensions.ts` are ordinary App sources, packed by `sources.mjs` and written through `write_app`. The person's page builds and checks them. Nothing is loaded through a story route.
+- **Person.** The run drives the person with the host's own controls:
+  - keyboard Space on the stage, and the Instrument's Step and Seek 0;
+  - a pick on the Atlas;
+  - the inline App's Expand button and the stage's "Show conversation".
+- **Agent.** The agent works through `app__control` `world.*` actions. The library half of those actions is `procedural/live-construction-temporal.ts`; the host half is the construction bridge in `workspace-ui.tsx`. The actions are:
+  - inspect, fenced `set_params` with `writeSet` and `operationKey`;
+  - graph and authored `extract_component`, `install_component`;
+  - `prepare`, `activate`, `advance`, `seek`.
+- **Saved extension.** The agent makes the live extension part of the App's source with `patch_app` on `extensions.ts`. That file carries the extracted component packages, which install verifies by digest again, and the activated plan. `scripts/e2e/expressive-grammar/constructions.test.ts` shows, headless, that an extension added live at tick 30 and one applied before tick 0 reach the same state digest at tick 40. Reopening in a fresh browser context shows the same digest mounted.
+- **Unauthorized writes for A18.** The server holds three more callers: none, a forged token, a read-only member of the tenant and a writer for another tenant. Each tries to retire the Instrument document and must be refused, with its revision unchanged. The owner then sends the same request, which must succeed, so a refusal cannot come from a malformed request.
+- **Fault injection for A19.** A context init script records each GL context a frame creates and which canvases still listen for `webglcontextlost`. The run loses and restores every context. A renderer-owned context must come back, the picture must keep changing (the same comparison taken before the loss is the positive control), and the clock must keep its tick. Contexts nobody listens to belong to disposed renderers (React's development double mount) and are reported, not required.
+
+Recorded run: `~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/` (54 of 54 checks, `report.json` and screenshots), against a server built from Theorem `47e62e4dff` (SHA-256 `c5809f80…aebcd5`) and Chrome 158.0.8127.89. The screenshots are what the human signoff row `EPG-A17-human` reviews.
+
+The mounted run found that the host opens its "Apply to source" element editor over the stage when a person presses a control in a source-built App: every pointerup in the frame reports the element under it. That is existing host policy for every App, so it is recorded per viewport (`elementEditorAfterOperatingStep`) and left to A17's human signoff rather than changed here.

@@ -214,17 +214,19 @@
       "id": "EPG-A14-mounted",
       "requirement": "Source/flow/probe side by side with live output in the mounted application",
       "acceptance": "A14, A17",
-      "status": "blocked",
+      "status": "done",
       "oracle_class": "integration",
-      "implementation_mode": "not_run",
-      "evidence_class": "not_run",
+      "implementation_mode": "integration",
+      "evidence_class": "integration",
       "substitution_allowed": false,
       "live_oracle_required": true,
       "evidence": [
-        "workspace-ui.tsx probe wiring committed in 8877ad29; not exercised in a mounted app"
+        "Mounted run 2026-12-07 (~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/report.json), 54/54 checks: THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs. Real rustyred-thg-server built from Theorem 47e62e4dff (sha256 c5809f80781e18bd643105a76ef224e802bcb37995ce0c256960e5c9c6aebcd5), embedded RedCore aof_always, bearer auth, tenant allowlist epg-mounted; real Vite UI; Google Chrome 158.0.8127.89 headless; only the model provider is scripted (fixed tool-call sequence through the product's own turn loop, catalog and executor).",
+        "A14-mounted.probe-opens-on-pick / source-beside-output / output-stays-visible-with-probe: a pick on the Atlas stage opens the operator probe over the live output with the relief node's source and revision",
+        "A14-mounted.agent-reads-the-person-selection: the next agent turn reads the person's selection through app__control world.inspect",
+        "A17.no-composer-occlusion-of-probe passes on the same stage"
       ],
-      "gate": "Blocked on Pass 4 (thread b605b26a, still running 2026-12-07): native write_app/patch_app/app.control authoring and mounted acceptance. scripts/e2e/expressive-grammar.mjs is not written; it must drive the Pass 4 candidate, not a story loader.",
-      "live_test_command": "THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
     },
     {
       "id": "EPG-A15-component",
@@ -245,15 +247,20 @@
       "id": "EPG-A15-mounted",
       "requirement": "Constructions created through ordinary artifact authoring in an authenticated isolated store",
       "acceptance": "A15, A21, A22",
-      "status": "blocked",
+      "status": "done",
       "oracle_class": "integration",
-      "implementation_mode": "not_run",
-      "evidence_class": "not_run",
+      "implementation_mode": "integration",
+      "evidence_class": "integration",
       "substitution_allowed": false,
       "live_oracle_required": true,
-      "evidence": [],
-      "gate": "Blocked on Pass 4 (thread b605b26a, still running 2026-12-07): native write_app/patch_app/app.control authoring and mounted acceptance. scripts/e2e/expressive-grammar.mjs is not written; it must drive the Pass 4 candidate, not a story loader.",
-      "live_test_command": "THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+      "evidence": [
+        "Mounted run 2026-12-07 (~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/report.json), 54/54 checks: THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs. Real rustyred-thg-server built from Theorem 47e62e4dff (sha256 c5809f80781e18bd643105a76ef224e802bcb37995ce0c256960e5c9c6aebcd5), embedded RedCore aof_always, bearer auth, tenant allowlist epg-mounted; real Vite UI; Google Chrome 158.0.8127.89 headless; only the model provider is scripted (fixed tool-call sequence through the product's own turn loop, catalog and executor).",
+        "A15-mounted.native-write-atlas / native-write-instrument / page-checked-both-writes: both constructions written through write_app, type-checked by the person's page with no problems",
+        "A15-mounted.patch-app-loaded-through-search: patch_app found with search_tools and loaded with describe before use",
+        "component.density-lines@1.0.0 (graph extraction, sha256 digest) and component:atlas.relief extracted from the Atlas; A15-mounted.installed-in-a-different-world installs both in the Instrument",
+        "A15-mounted.reopen-reads-the-store: a fresh browser context reopens the conversation by URL and reads the App from the store"
+      ],
+      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
     },
     {
       "id": "EPG-A16",
@@ -274,52 +281,82 @@
       "id": "EPG-A17",
       "requirement": "Mounted desktop/mobile, light/dark, selected/unselected, keyboard/touch/reduced motion, no composer occlusion, no default new chrome; human signoff separate",
       "acceptance": "A17",
-      "status": "blocked",
+      "status": "done",
+      "oracle_class": "integration",
+      "implementation_mode": "integration",
+      "evidence_class": "integration",
+      "substitution_allowed": false,
+      "live_oracle_required": true,
+      "evidence": [
+        "Mounted run 2026-12-07 (~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/report.json), 54/54 checks: THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs. Real rustyred-thg-server built from Theorem 47e62e4dff (sha256 c5809f80781e18bd643105a76ef224e802bcb37995ce0c256960e5c9c6aebcd5), embedded RedCore aof_always, bearer auth, tenant allowlist epg-mounted; real Vite UI; Google Chrome 158.0.8127.89 headless; only the model provider is scripted (fixed tool-call sequence through the product's own turn loop, catalog and executor).",
+        "Variants desktop-light, mobile-dark, mobile-light-reduced-motion (plus the desktop-dark main flow): draws, keyboard selects and opens the inspector, Step by touch/click, no composer occlusion of controls, no horizontal scroll, reduced motion honoured; A17.no-default-new-chrome",
+        "Observation for signoff: the host's existing pointing policy opens the 'Apply to source' element editor over the stage after the person presses the Instrument's Step (elementEditorAfterOperatingStep true on desktop-light, false on both mobile variants). Host behaviour for every source-built App, not EPG code; recorded, not changed",
+        "Human visual and interaction signoff is the separate row EPG-A17-human"
+      ],
+      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+    },
+    {
+      "id": "EPG-A17-human",
+      "requirement": "Human visual and interaction signoff of the mounted constructions",
+      "acceptance": "A17",
+      "status": "awaiting_human",
       "oracle_class": "integration",
       "implementation_mode": "not_run",
       "evidence_class": "not_run",
       "substitution_allowed": false,
       "live_oracle_required": true,
-      "evidence": [],
-      "gate": "Blocked on Pass 4 (thread b605b26a, still running 2026-12-07): native write_app/patch_app/app.control authoring and mounted acceptance. scripts/e2e/expressive-grammar.mjs is not written; it must drive the Pass 4 candidate, not a story loader. Human visual signoff is a separate gate.",
-      "live_test_command": "THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+      "evidence": [
+        "Screenshots for review: ~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/*.png"
+      ],
+      "gate": "A person reviews the mounted Atlas and Instrument across the recorded viewports and decides whether operating an App control should open the host element editor.",
+      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
     },
     {
       "id": "EPG-A18",
       "requirement": "Integrated agent turn: user interacts while computation advances; agent edits via canonical control; last-good on failed source; reopen",
       "acceptance": "A18",
-      "status": "blocked",
+      "status": "done",
       "oracle_class": "integration",
-      "implementation_mode": "not_run",
-      "evidence_class": "not_run",
+      "implementation_mode": "integration",
+      "evidence_class": "integration",
       "substitution_allowed": false,
       "live_oracle_required": true,
-      "evidence": [],
-      "gate": "Blocked on Pass 4 (thread b605b26a, still running 2026-12-07): native write_app/patch_app/app.control authoring and mounted acceptance. scripts/e2e/expressive-grammar.mjs is not written; it must drive the Pass 4 candidate, not a story loader.",
-      "live_test_command": "THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+      "evidence": [
+        "Mounted run 2026-12-07 (~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/report.json), 54/54 checks: THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs. Real rustyred-thg-server built from Theorem 47e62e4dff (sha256 c5809f80781e18bd643105a76ef224e802bcb37995ce0c256960e5c9c6aebcd5), embedded RedCore aof_always, bearer auth, tenant allowlist epg-mounted; real Vite UI; Google Chrome 158.0.8127.89 headless; only the model provider is scripted (fixed tool-call sequence through the product's own turn loop, catalog and executor).",
+        "A18.clock-advances-while-person-acts, person-seek-and-step-on-the-same-clock, clock-resumes-after-person-acts: the person pauses (Space), seeks, steps and resumes while the agent turn runs",
+        "A18.broken-source-refused + last-good-retained: a broken patch_app candidate fails the page build check, lastGoodRevision equals the revision",
+        "A18.fenced-edit-applied, stale-overlapping-edit-refused ('Write-set conflict on node(s): lines.'), idempotent-replay (already-applied)",
+        "A18.unauthorized-writes-refused: anonymous 401, forged token 401, read-only member 403 tenant_scope, other tenant 404; revision unchanged; the owner's identical retire (positive control) returns 200 retired",
+        "A18.extension-activated-while-running, advance-on-the-one-clock, seek-reports-checkpoint, durable-patch-applied, patched-instrument-draws",
+        "A18.reopen-conversation-from-store, reuse-survives-reopen, reopened-state-matches-at-tick: live and reopened state digest at tick 40 both c06dce2e...74d5"
+      ],
+      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
     },
     {
       "id": "EPG-A19",
       "requirement": "Close releases resources; unsupported backend named degradation; no duplicate coordinator; no per-frame inference",
       "acceptance": "A19",
-      "status": "in_progress",
+      "status": "done",
       "oracle_class": "integration",
-      "implementation_mode": "in_memory",
-      "evidence_class": "in_memory",
+      "implementation_mode": "integration",
+      "evidence_class": "integration",
       "substitution_allowed": false,
       "live_oracle_required": true,
       "evidence": [
-        "world.ts dispose clears temporal state, retained checkpoints, inputs and clock-eligible views; temporal.test.ts A10 shows one coordinator across three views",
-        "All new operators declare supportedBackends ['cpu'] only; no GPU path is claimed"
+        "Mounted run 2026-12-07 (~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/report.json), 54/54 checks: THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs. Real rustyred-thg-server built from Theorem 47e62e4dff (sha256 c5809f80781e18bd643105a76ef224e802bcb37995ce0c256960e5c9c6aebcd5), embedded RedCore aof_always, bearer auth, tenant allowlist epg-mounted; real Vite UI; Google Chrome 158.0.8127.89 headless; only the model provider is scripted (fixed tool-call sequence through the product's own turn loop, catalog and executor).",
+        "A19.close-releases-app-frames / close-releases-app-memory: after GC, frames 3 -> 1, no App frame left, JS heap 139.7 MB -> 86.6 MB",
+        "A19.device-loss-recovers-drawing / keeps-the-clock: every GL context lost via WEBGL_lose_context and restored; both renderer-owned contexts restored, drawing changes before (positive control) and after, ink 0.60, tick 87 -> 135; the third context had no loss listener (disposed renderer from the development double mount) and is reported",
+        "A19.no-per-frame-inference: 0 model calls during 4 s of ticks",
+        "Actual backend reported: WebGL2 (ANGLE Metal) in Chrome 158; new operators declare supportedBackends ['cpu']",
+        "world.ts dispose clears temporal state; temporal.test.ts A10 shows one coordinator across three views"
       ],
-      "gate": "Device loss and mounted resource release need the Pass 4 surface.",
-      "live_test_command": "THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
     },
     {
       "id": "EPG-A20",
       "requirement": "Negative controls: remove visibility test, corrupt aggregate, bypass delay, drop event, fake source trace, bypass native authoring",
       "acceptance": "A20",
-      "status": "in_progress",
+      "status": "done",
       "oracle_class": "in_memory",
       "implementation_mode": "in_memory",
       "evidence_class": "in_memory",
@@ -327,9 +364,9 @@
       "live_oracle_required": false,
       "evidence": [
         "Mutations run and restored 2026-12-07 (each detected): hiddenInterval returns null -> 3 vector tests fail; readProbeSource returns a recorded trace -> operator-probe A14 fails; delay bypass guard removed -> A20 bypass test fails; accepted events dropped -> A20 event test fails; viewport upper edge excluded -> A03 and A06 fail; component digest check skipped -> A02 fails; component instance params ignored -> A15 fails",
-        "expressive-grammar.test.ts 'a corrupted aggregate disagrees with the independent oracle'"
-      ],
-      "gate": "'Bypass native authoring' needs the Pass 4 native path."
+        "expressive-grammar.test.ts 'a corrupted aggregate disagrees with the independent oracle'",
+        "Bypass native authoring (mounted, ~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/report.json): A20.bypass-native-authoring-refused -- the run's admission oracle accepts the natively written Instrument (positive control) and refuses a story-loaded App id with no write receipt"
+      ]
     }
   ]
 }

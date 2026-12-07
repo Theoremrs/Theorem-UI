@@ -45,6 +45,7 @@ import type {
   ArtifactThemeId,
   ExclusionBox,
 } from './interaction-profile'
+import { inspectTemporal, operateTemporal } from './live-construction-temporal'
 import { OperatorProbe, probeAnchors, readProbeSource, resolvePickedProducer } from './operator-probe'
 import { ProceduralPlayCanvasRenderer } from './playcanvas-renderer'
 import type { ProceduralPresentationMode } from './playcanvas-renderer'
@@ -216,6 +217,9 @@ interface TheoremBridge {
           | 'cancel_prepared'
           | 'extract_component'
           | 'install_component'
+          | 'advance'
+          | 'seek'
+          | 'input'
         nodeId?: string
         params?: Record<string, unknown>
         label?: string
@@ -231,6 +235,13 @@ interface TheoremBridge {
         description?: string
         version?: string
         component?: Record<string, unknown>
+        ticks?: number
+        tick?: number
+        event?: { id: string; tick: number; value: number }
+        nodeIds?: Array<string>
+        inputs?: Record<string, unknown>
+        outputs?: Record<string, unknown>
+        parameters?: Record<string, unknown>
       }) => unknown,
     ) => () => void
   }
@@ -672,6 +683,8 @@ export function ProceduralStageView({
         lastRenderReceiptRef.current = receipt
         return receipt
       }
+      const temporal = operateTemporal(world, request, rerenderNow)
+      if (temporal) return temporal
       switch (request.action) {
         case 'inspect': {
           const latest = world.getLatestEvaluation()
@@ -686,6 +699,7 @@ export function ProceduralStageView({
             data: {
               title: world.title,
               timeline: world.getTimeline(),
+              temporal: inspectTemporal(world),
               selectedOutput: probeSelection.current?.instanceId === world.instanceId ? {
                 ...probeSelection.current,
                 status: probeSelection.current.stateDigest === latest.stateDigest &&

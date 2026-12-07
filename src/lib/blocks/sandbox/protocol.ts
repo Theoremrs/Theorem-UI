@@ -217,6 +217,9 @@ export type LiveConstructionAction =
   | 'cancel_prepared'
   | 'extract_component'
   | 'install_component'
+  | 'advance'
+  | 'seek'
+  | 'input'
 
 export interface LiveConstructionRequest {
   action: LiveConstructionAction
@@ -235,6 +238,18 @@ export interface LiveConstructionRequest {
   description?: string
   version?: string
   component?: Record<string, unknown>
+  /** With advance: how many ticks to commit, one at a time. */
+  ticks?: number
+  /** With seek: the tick to replay or run to. */
+  tick?: number
+  /** With input: the event an `event.input` node accepts for a future tick. */
+  event?: { id: string; tick: number; value: number }
+  /** With extract_component: the nodes a graph component is cut from. */
+  nodeIds?: Array<string>
+  /** With a graph extract_component: its exposures, each `{ node, port }`. */
+  inputs?: Record<string, unknown>
+  outputs?: Record<string, unknown>
+  parameters?: Record<string, unknown>
 }
 
 export interface LiveConstructionResult {

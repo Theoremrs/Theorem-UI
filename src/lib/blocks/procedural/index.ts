@@ -122,6 +122,7 @@ export type {
   StageLayoutMetrics,
 } from './interaction-profile'
 
+export { materialSha256 } from './material-contract'
 export * from './point-aggregate'
 export * from './vector-drawing'
 export * from './temporal'

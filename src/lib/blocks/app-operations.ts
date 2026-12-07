@@ -113,7 +113,7 @@ export const APP_OPERATIONS = [
   {
     name: APP_CONTROL,
     description:
-      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params` (supports `expectedRevision`/`expectedBindingRevision`/`writeSet`/`operationKey`), `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`, optional `operationKey`; preserves unrelated human edits, returns `conflict` on overlap), `world.cancel_prepared`, `world.extract_component`, `world.install_component`. Pass `documentId` when multiple Apps are open.",
+      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params` (supports `expectedRevision`/`expectedBindingRevision`/`writeSet`/`operationKey`), `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`, optional `operationKey`; preserves unrelated human edits, returns `conflict` on overlap), `world.cancel_prepared`, `world.extract_component` (an authored `opType`, or a graph component cut from `nodeIds` with `inputs`/`outputs`/`parameters` exposures `{ node, port }`), `world.install_component`. Stateful worlds (positive delays) also take `world.advance` (`ticks`), `world.seek` (`tick`) and `world.input` (`nodeId`, `event` `{ id, tick, value }`, `expectedRevision`); `world.inspect` reports their tick and checkpoint digest. Pass `documentId` when multiple Apps are open.",
     effect: 'presentation',
     inputSchema: {
       type: 'object',
@@ -133,6 +133,9 @@ export const APP_OPERATIONS = [
             'world.cancel_prepared',
             'world.extract_component',
             'world.install_component',
+            'world.advance',
+            'world.seek',
+            'world.input',
           ],
         },
         documentId: {
@@ -162,6 +165,22 @@ export const APP_OPERATIONS = [
         description: { type: 'string', maxLength: 500 },
         version: { type: 'string', maxLength: 64 },
         component: { type: 'object' },
+        ticks: { type: 'integer', minimum: 1, maximum: 512 },
+        tick: { type: 'integer', minimum: 0 },
+        event: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'tick', 'value'],
+          properties: {
+            id: { type: 'string', minLength: 1, maxLength: 200 },
+            tick: { type: 'integer', minimum: 0 },
+            value: { type: 'number' },
+          },
+        },
+        nodeIds: { type: 'array', items: { type: 'string' }, maxItems: 64 },
+        inputs: { type: 'object' },
+        outputs: { type: 'object' },
+        parameters: { type: 'object' },
       },
     },
   },
@@ -419,6 +438,9 @@ const WORLD_ACTIONS = new Set<string>([
   'world.cancel_prepared',
   'world.extract_component',
   'world.install_component',
+  'world.advance',
+  'world.seek',
+  'world.input',
 ])
 
 /** Lists, sets or presses a running App's named controls, or operates on its live procedural construction world. */
@@ -476,6 +498,21 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
         ...(typeof args.version === 'string' && { version: args.version }),
         ...(args.component && typeof args.component === 'object'
           ? { component: args.component as Record<string, unknown> }
+          : {}),
+        ...(typeof args.ticks === 'number' && { ticks: args.ticks }),
+        ...(typeof args.tick === 'number' && { tick: args.tick }),
+        ...(args.event && typeof args.event === 'object'
+          ? { event: args.event as { id: string; tick: number; value: number } }
+          : {}),
+        ...(Array.isArray(args.nodeIds) ? { nodeIds: args.nodeIds.map(String) } : {}),
+        ...(args.inputs && typeof args.inputs === 'object'
+          ? { inputs: args.inputs as Record<string, unknown> }
+          : {}),
+        ...(args.outputs && typeof args.outputs === 'object'
+          ? { outputs: args.outputs as Record<string, unknown> }
+          : {}),
+        ...(args.parameters && typeof args.parameters === 'object'
+          ? { parameters: args.parameters as Record<string, unknown> }
           : {}),
       })
       if (world.status === 'unavailable') {

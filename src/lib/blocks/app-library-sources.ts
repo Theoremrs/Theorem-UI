@@ -95,6 +95,7 @@ import proceduralTemporal from './procedural/temporal.ts?raw'
 import proceduralOperatorProbe from './procedural/operator-probe.tsx?raw'
 import proceduralFieldOperators from './procedural/field-operators.ts?raw'
 import proceduralGraphComponent from './procedural/graph-component.ts?raw'
+import proceduralLiveConstructionTemporal from './procedural/live-construction-temporal.ts?raw'
 import proceduralGeometryOps from './procedural/geometry-ops.ts?raw'
 import proceduralIndex from './procedural/index.ts?raw'
 import proceduralInteractionProfile from './procedural/interaction-profile.ts?raw'
@@ -269,6 +270,7 @@ export const librarySources: Record<string, Record<string, string>> = {
     'operator-probe.tsx': proceduralOperatorProbe,
     'field-operators.ts': proceduralFieldOperators,
     'graph-component.ts': proceduralGraphComponent,
+    'live-construction-temporal.ts': proceduralLiveConstructionTemporal,
     'geometry-ops.ts': proceduralGeometryOps,
     'index.ts': proceduralIndex,
     'interaction-profile.ts': proceduralInteractionProfile,
