@@ -61,10 +61,20 @@ export function SettingsToolbar() {
   )
 }
 
-/** Opens intake from a header, as a native item: hand a photo, file or note to a conversation. */
-export function ShareToolbar({ threadId }: { threadId?: string }) {
+/**
+ * A conversation's header items, as native items in one toolbar: hand it a photo, file or
+ * note, and (`git`) open Git for a checkout, chosen explicitly there.
+ */
+export function ShareToolbar({ threadId, git }: { threadId?: string; git?: boolean }) {
   return (
     <Stack.Toolbar placement="right">
+      {git ? (
+        <Stack.Toolbar.Button
+          icon="arrow.triangle.branch"
+          accessibilityLabel="Git"
+          onPress={() => router.push(threadId ? { pathname: '/git', params: { thread: threadId } } : '/git')}
+        />
+      ) : null}
       <Stack.Toolbar.Button
         icon="paperclip"
         accessibilityLabel={threadId ? 'Add a photo or file to this conversation' : 'Share into a conversation'}
@@ -75,3 +85,4 @@ export function ShareToolbar({ threadId }: { threadId?: string }) {
     </Stack.Toolbar>
   )
 }
+
