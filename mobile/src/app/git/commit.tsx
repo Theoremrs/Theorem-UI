@@ -5,6 +5,8 @@
 // Departures (IMPORT-MANIFEST.md): the request names every selected path and the HEAD, branch and
 // blob ids the person reviewed, so the owner refuses a stale commit; the commit is journaled under
 // a stable operation id and an unconfirmed outcome blocks a second commit until it is checked.
+// "Commit, push & PR" opens the pull request form only after the commit and the push are both
+// confirmed, for the branch the commit landed on; the person writes the title.
 // SOURCING: expo-router params; react-native TextInput, Switch, Pressable; host.ts, use-git.ts.
 import { useEffect, useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Switch, TextInput, View } from 'react-native'
@@ -27,6 +29,7 @@ import {
 } from '@/features/git/commit-draft'
 import { runGitIntent } from '@/features/git/host'
 import { commitFilesFrom } from '@/features/git/model'
+import { usePrRepository } from '@/features/git/pr-repository'
 import { gitScheduler } from '@/features/git/scheduler'
 import { type ScmIntent, describeIntent } from '@/features/git/scm-intents'
 import { targetFor, useAccount, useGit } from '@/features/git/use-git'
@@ -78,7 +81,9 @@ export default function GitCommitScreen() {
   }, [useFeatureBranch])
 
   const [result, setResult] = useState<{ tone: 'error' | 'attention' | 'success'; text: string }>()
-  const thenPush = params.then === 'push'
+  const thenPr = params.then === 'push-pr'
+  const thenPush = params.then === 'push' || thenPr
+  const [repository] = usePrRepository(signedIn, params.workspace)
   const busy = running !== null
   const prepared = commitRequest(draft, state, {
     busy,
@@ -119,10 +124,22 @@ export default function GitCommitScreen() {
           request: { expectedHead: head, expectedBranch: plan.commit.expectedBranch },
           phase: phase++,
         })
-        return { next, pushed }
+        return { next, pushed, branch: plan.commit.expectedBranch }
       })
       .then(
-        ({ stopped, next, pushed, pushNote }: { stopped?: ScmIntent; next: CommitDraft | undefined; pushed?: ScmIntent; pushNote?: string }) => {
+        ({
+          stopped,
+          next,
+          pushed,
+          pushNote,
+          branch,
+        }: {
+          stopped?: ScmIntent
+          next: CommitDraft | undefined
+          pushed?: ScmIntent
+          pushNote?: string
+          branch?: string | null
+        }) => {
           setDraft(next)
           reload()
           if (stopped) {
@@ -134,6 +151,18 @@ export default function GitCommitScreen() {
             setResult({ tone: pushed.state === 'refused' ? 'error' : 'attention', text: `Committed. ${describeIntent(pushed)}` })
             return
           }
+          // Committed and pushed: the pull request form for the branch the commit landed on.
+          if (thenPr && pushed && repository && branch)
+            return router.replace({
+              pathname: '/git/pull-new',
+              params: {
+                workspace: params.workspace,
+                owner: repository.owner,
+                repo: repository.repo,
+                head: branch,
+                ...(snapshot?.defaultBranch ? { base: snapshot.defaultBranch } : {}),
+              },
+            })
           router.back()
         },
         (error: unknown) => setResult({ tone: 'error', text: describeError(error) }),
@@ -146,7 +175,7 @@ export default function GitCommitScreen() {
   const chosen = ready ? selectedFiles(draft, ready.files) : []
   return (
     <Screen scroll>
-      <Stack.Screen options={{ title: thenPush ? 'Commit & push' : 'Commit' }} />
+      <Stack.Screen options={{ title: thenPr ? 'Commit, push & PR' : thenPush ? 'Commit & push' : 'Commit' }} />
       {state.kind === 'loading' ? <Text style={styles.pad} tone="muted">Reading changed files…</Text> : null}
       {state.kind === 'error' ? <Unavailable title="Could not read the checkout" reason={state.message} /> : null}
       {state.kind === 'stale' ? (
@@ -227,7 +256,7 @@ export default function GitCommitScreen() {
           <View style={styles.pad}>
             <Button
               variant="primary"
-              label={`${thenPush ? 'Commit & push' : 'Commit'} ${chosen.length} ${chosen.length === 1 ? 'file' : 'files'}`}
+              label={`${thenPr ? 'Commit, push & PR' : thenPush ? 'Commit & push' : 'Commit'} ${chosen.length} ${chosen.length === 1 ? 'file' : 'files'}`}
               disabled={!prepared.ok}
               busy={busy}
               onPress={submit}

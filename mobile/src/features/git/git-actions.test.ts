@@ -1,8 +1,9 @@
 // UPSTREAM-TESTS: t3code@f07f6bc789a311ef2c6eb441f0f966399f146c82
 //   packages/client-runtime/src/state/gitActions.test.ts ("git action copy") and
 //   apps/mobile/src/features/threads/git/GitConfirmSheet.test.tsx (copy names the checked-out branch).
-// Supports (unit level): MT3-T08 push never becomes force; MT3-T16 stays blocked (no PR owner routes).
-// Theorem additions: no PR provider, unknown counts, and repository state classification.
+// Supports (unit level): MT3-T08 push never becomes force; MT3-T16 (phone side) the PR step appears only
+// with a chosen repository and Theorem's answer about the branch's open pull request.
+// Theorem additions: no PR repository, unknown counts, and repository state classification.
 import { describe, expect, test } from 'bun:test'
 import {
   buildMenuItems,
@@ -80,6 +81,28 @@ describe('Theorem departures', () => {
     expect(getGitActionDisabledReason({ item: pr, status: status({ aheadCount: 1 }), isBusy: false, pr: NO_PR_PROVIDER, hasOriginRemote: true })).toBe(
       NO_PR_PROVIDER.available ? '' : NO_PR_PROVIDER.reason,
     )
+  })
+
+  test('with a repository chosen, the PR step follows the branch: commit, push & PR; push & create; view', () => {
+    expect(resolveQuickAction(status({ hasWorkingTreeChanges: true }), false, GITHUB)).toMatchObject({ action: 'commit_push_pr', label: 'Commit, push & PR' })
+    expect(resolveQuickAction(status({ aheadCount: 2 }), false, GITHUB)).toMatchObject({ action: 'create_pr', label: 'Push & create PR' })
+    expect(resolveQuickAction(status({ hasUpstream: false, upstream: null, aheadCount: 1 }), false, GITHUB)).toMatchObject({ action: 'create_pr' })
+    const withOpen: PullRequestCapability = { available: true, shortLabel: 'PR', openPr: { number: 12, state: 'open' } }
+    // An open pull request for the branch is viewed, never opened twice.
+    expect(resolveQuickAction(status({ aheadCount: 0, aheadOfDefaultCount: 2 }), false, withOpen)).toMatchObject({ kind: 'open_pr', label: 'View PR' })
+    expect(resolveQuickAction(status({ aheadCount: 2 }), false, withOpen)).toMatchObject({ action: 'push' })
+    const menu = buildMenuItems(status({ aheadCount: 0 }), false, withOpen).find((item) => item.id === 'pr')!
+    expect(menu).toMatchObject({ kind: 'open_pr', label: 'View PR', disabled: false })
+    // The default branch never offers a PR step.
+    expect(resolveQuickAction(status({ refName: 'main', isDefaultRef: true, hasWorkingTreeChanges: true }), false, GITHUB)).toMatchObject({ action: 'commit_push' })
+  })
+
+  test('a repository Theorem cannot reach disables the PR item with the server’s reason', () => {
+    const unreachable: PullRequestCapability = { available: false, shortLabel: 'PR', reason: 'Theorem cannot reach this repository with your GitHub access.' }
+    const pr = buildMenuItems(status({ aheadCount: 1 }), false, unreachable).find((item) => item.id === 'pr')!
+    expect(pr.disabled).toBe(true)
+    expect(getGitActionDisabledReason({ item: pr, status: status({ aheadCount: 1 }), isBusy: false, pr: unreachable, hasOriginRemote: true })).toBe(unreachable.reason)
+    expect(resolveQuickAction(status({ hasWorkingTreeChanges: true }), false, unreachable)).toMatchObject({ action: 'commit_push' })
   })
 
   test('unknown counts are not shown as zero, and the owner-guarded push stays available', () => {

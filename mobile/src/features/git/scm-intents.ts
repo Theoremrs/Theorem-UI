@@ -15,11 +15,16 @@
 //   5. Intents are scoped to the account (authority, tenant, principal) and cleared at sign-out.
 import type { GitTarget } from './model'
 import { targetKey } from './model'
+import { type PrOperation, isPrOperation } from './pr-wire'
 
 export type AccountScope = { authority: string; tenantId: string; principalId: string }
 export const accountKey = (account: AccountScope) => JSON.stringify([account.authority, account.tenantId, account.principalId])
 
+/** Git writes on a workspace host (scm-wire.ts). */
 export type ScmOperation = 'commit' | 'branch' | 'checkout' | 'push' | 'pull'
+
+/** What the journal records: host Git writes, and pull-request writes through Theorem to GitHub (pr-wire.ts). */
+export type IntentOperation = ScmOperation | PrOperation
 
 export type ScmIntentState = 'prepared' | 'confirmed' | 'refused' | 'uncertain'
 
@@ -27,7 +32,7 @@ export type ScmIntent = {
   operationId: string
   account: AccountScope
   target: GitTarget
-  operation: ScmOperation
+  operation: IntentOperation
   /** Exactly what was (or will be) sent under this id. Never a credential. */
   request: Record<string, unknown>
   /** A compound action (branch → commit → push) shares one workflow id; `phase` orders it. */
@@ -36,8 +41,8 @@ export type ScmIntent = {
   state: ScmIntentState
   /** The owner's result for a confirmed intent. */
   outcome?: Record<string, unknown>
-  /** The owner's refusal code and message for a refused intent. */
-  refusal?: { code: string; message: string }
+  /** The owner's refusal code and message for a refused intent, with any typed facts it named. */
+  refusal?: { code: string; message: string; facts?: Record<string, unknown> }
   /** Why the outcome is not known, for display. */
   uncertainty?: string
   createdAtMs: number
@@ -58,7 +63,7 @@ export type ScmIntentStore = {
 /** How the transport and owner answered. Produced by scm-client.ts from SDK errors. */
 export type SendResult =
   | { kind: 'ok'; result: Record<string, unknown> }
-  | { kind: 'refused'; code: string; message: string }
+  | { kind: 'refused'; code: string; message: string; facts?: Record<string, unknown> }
   | { kind: 'uncertain'; reason: string }
 
 /** What the owner's receipt says about an operation id (scm.receipt). */
@@ -71,6 +76,8 @@ export type ReceiptRead =
   | { kind: 'unknown' }
   /** The receipt could not be read (offline, older host without receipts). */
   | { kind: 'unreadable'; reason: string }
+  /** Authoritative state was read and does not settle it yet (pull requests, which have no receipt route). */
+  | { kind: 'unsettled'; reason: string }
 
 const unresolvedStates: ReadonlySet<ScmIntentState> = new Set(['prepared', 'uncertain'])
 export const isUnresolved = (intent: ScmIntent) => unresolvedStates.has(intent.state)
@@ -79,7 +86,7 @@ export function newIntent(input: {
   operationId: string
   account: AccountScope
   target: GitTarget
-  operation: ScmOperation
+  operation: IntentOperation
   request: Record<string, unknown>
   workflowId?: string
   phase?: number
@@ -103,7 +110,13 @@ function settle(intent: ScmIntent, result: SendResult, nowMs: number): ScmIntent
     case 'ok':
       return { ...intent, state: 'confirmed', outcome: result.result, uncertainty: undefined, updatedAtMs: nowMs }
     case 'refused':
-      return { ...intent, state: 'refused', refusal: { code: result.code, message: result.message }, uncertainty: undefined, updatedAtMs: nowMs }
+      return {
+        ...intent,
+        state: 'refused',
+        refusal: { code: result.code, message: result.message, ...(result.facts ? { facts: result.facts } : {}) },
+        uncertainty: undefined,
+        updatedAtMs: nowMs,
+      }
     case 'uncertain':
       return { ...intent, state: 'uncertain', uncertainty: result.reason, updatedAtMs: nowMs }
   }
@@ -158,6 +171,9 @@ export function reconcileIntent(store: ScmIntentStore, intent: ScmIntent, receip
     case 'unreadable':
       next = { ...intent, state: 'uncertain', uncertainty: `The outcome could not be checked: ${receipt.reason}`, updatedAtMs: now() }
       break
+    case 'unsettled':
+      next = { ...intent, state: 'uncertain', uncertainty: receipt.reason, updatedAtMs: now() }
+      break
   }
   store.put(next)
   return next
@@ -198,17 +214,29 @@ export function nextWorkflowStep(
 }
 
 /** Plain-language status for an intent's row. */
+const VERBS: Record<IntentOperation, string> = {
+  commit: 'Commit',
+  branch: 'Branch',
+  checkout: 'Checkout',
+  push: 'Push',
+  pull: 'Pull',
+  'pr.create': 'Opening the pull request',
+  'pr.merge': 'Merge',
+  'pr.comment': 'Comment',
+}
+
 export function describeIntent(intent: ScmIntent): string {
-  const verb = { commit: 'Commit', branch: 'Branch', checkout: 'Checkout', push: 'Push', pull: 'Pull' }[intent.operation]
+  const verb = VERBS[intent.operation]
+  const pr = isPrOperation(intent.operation)
   switch (intent.state) {
     case 'prepared':
-      return `${verb} not confirmed: it was recorded on this phone but may not have reached the host.`
+      return `${verb} not confirmed: it was recorded on this phone but may not have reached ${pr ? 'Theorem' : 'the host'}.`
     case 'uncertain':
       return `${verb} not confirmed. ${intent.uncertainty ?? ''}`.trim()
     case 'confirmed':
-      return `${verb} confirmed by the workspace host.`
+      return `${verb} confirmed by ${pr ? 'GitHub' : 'the workspace host'}.`
     case 'refused':
-      return `${verb} refused: ${intent.refusal?.message ?? intent.refusal?.code ?? 'the host declined it'}`
+      return `${verb} refused: ${intent.refusal?.message ?? intent.refusal?.code ?? (pr ? 'Theorem declined it' : 'the host declined it')}`
   }
 }
 

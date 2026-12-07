@@ -113,3 +113,8 @@ export function useUnresolvedIntents(account: AccountScope | undefined, target: 
     [account, target && targetKey(target), refresh],
   )
 }
+
+/** The label of the task the scheduler is running for `key`, or null; re-renders as it changes. */
+export function useRunning(key: string): string | null {
+  return useSyncExternalStore(gitScheduler.subscribe, () => gitScheduler.running(key))
+}

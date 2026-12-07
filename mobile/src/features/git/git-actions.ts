@@ -5,9 +5,10 @@
 //   - gt-i18n message resolution replaced by English strings (Theorem mobile has no i18n layer).
 //   - Counts may be unknown (an older Theorem host omits ahead/behind/upstream). Unknown is
 //     never shown as "0 commits"; a push the owner can refuse safely stays available.
-//   - Pull requests depend on a provider capability. Without one, no "…& create PR" step is
-//     offered as runnable and the PR item names what is missing (spec §3.1: a disabled
-//     control is not parity, but it must not pretend either).
+//   - Pull requests depend on a capability the screen computes: a GitHub repository the person
+//     chose for the checkout, and Theorem's answer about the branch's open pull request. Without
+//     it, no "…& create PR" step is offered as runnable and the PR item names what is missing
+//     (spec §3.1: a disabled control is not parity, but it must not pretend either).
 //   - Theorem's commit requires a message: there is no automatic message generator.
 import type { GitStatusView } from './model'
 
@@ -23,7 +24,7 @@ export type PullRequestCapability =
 export const NO_PR_PROVIDER: PullRequestCapability = {
   available: false,
   shortLabel: 'PR',
-  reason: 'Pull requests need a provider connection that Theorem does not expose for this repository yet.',
+  reason: 'Choose the GitHub repository for this checkout to see and open its pull requests.',
 }
 
 export interface GitActionMenuItem {

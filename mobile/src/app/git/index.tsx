@@ -4,24 +4,28 @@
 // Departures (IMPORT-MANIFEST.md): the repository is an explicit choice from the owner's workspace
 // list, never the thread's folder inferred; every write is journaled (scm-intents.ts) and an
 // unconfirmed one is shown with "Check outcome" and an explicit "Send again" under the same id;
-// pull requests show what the owner is missing instead of a provider client.
-// SOURCING: expo-router params and navigation; react-native Alert; host.ts / use-git.ts.
-import { useState } from 'react'
+// pull requests go through Theorem for a GitHub repository the person names for the checkout, and
+// a "push & create PR" step opens the pull request form only after the push is confirmed.
+// SOURCING: expo-router params, navigation and focus; react-native Alert; host.ts / use-git.ts.
+import { useCallback, useState } from 'react'
 import { Alert, View } from 'react-native'
-import { Stack, router, useLocalSearchParams } from 'expo-router'
+import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import {
   NO_PR_PROVIDER,
+  type PullRequestCapability,
   buildMenuItems,
   getGitActionDisabledReason,
   requiresDefaultBranchConfirmation,
   resolveDefaultBranchActionDialogCopy,
   resolveQuickAction,
 } from '@/features/git/git-actions'
-import { chooseableTargets, runGitIntent, scmIntents } from '@/features/git/host'
+import { chooseableTargets, describePullRequestError, pullRequests, runGitIntent } from '@/features/git/host'
 import { classifyRepository, describeRepositoryState, headFence } from '@/features/git/model'
+import { usePrRepository } from '@/features/git/pr-repository'
+import { repositoryLabel } from '@/features/git/pr-wire'
 import { gitScheduler } from '@/features/git/scheduler'
-import { readReceipt, receiptReadFailure, sendScm } from '@/features/git/scm-client'
-import { type ScmIntent, describeIntent, reconcileIntent, resendIntent } from '@/features/git/scm-intents'
+import { type ScmIntent, describeIntent } from '@/features/git/scm-intents'
+import { UnconfirmedIntents } from '@/features/git/unconfirmed-intents'
 import { targetFor, useAccount, useGit, useUnresolvedIntents } from '@/features/git/use-git'
 import { describeError } from '@/lib/theorem'
 import { useRequest } from '@/lib/use-request'
@@ -43,15 +47,56 @@ export default function GitOverviewScreen() {
   const [refresh, setRefresh] = useState(0)
   const unresolved = useUnresolvedIntents(signedIn, target, refresh)
   const [actionError, setActionError] = useState<string>()
+  const [repository, , reloadRepository] = usePrRepository(signedIn, params.workspace)
+  // Coming back from the pull-request screens: the repository or the journal may have changed.
+  useFocusEffect(
+    useCallback(() => {
+      reloadRepository()
+      setRefresh((value) => value + 1)
+    }, [reloadRepository]),
+  )
 
   const choose = (workspaceId: string) => router.setParams({ workspace: workspaceId })
 
   const snapshot = load.kind === 'ready' ? load.snapshot : load.kind === 'failed' ? load.previous : undefined
   const view = snapshot?.view ?? null
   const busy = running !== null
-  const pr = NO_PR_PROVIDER
+  const branch = view?.refName ?? null
+  // The branch's open pull request, read live from GitHub through Theorem.
+  const openForBranch = useRequest(
+    () =>
+      repository && branch
+        ? pullRequests().list({ owner: repository.owner, repo: repository.repo, state: 'open', head: branch, limit: 1 })
+        : Promise.resolve(undefined),
+    [repository && repositoryLabel(repository), branch, refresh],
+  )
+  const firstOpen = openForBranch.data?.pullRequests[0]
+  const pr: PullRequestCapability = !repository
+    ? NO_PR_PROVIDER
+    : openForBranch.status === 'failed'
+      ? { available: false, shortLabel: 'PR', reason: describePullRequestError(openForBranch.error) }
+      : openForBranch.status === 'loading' && !openForBranch.data
+        ? { available: false, shortLabel: 'PR', reason: 'Reading pull requests from GitHub…' }
+        : { available: true, shortLabel: 'PR', openPr: firstOpen ? { number: Number(firstOpen.number), state: 'open' } : null }
   const quick = resolveQuickAction(view, busy, pr)
   const menu = buildMenuItems(view, busy, pr)
+
+  const openPulls = () =>
+    router.push({
+      pathname: '/git/pulls',
+      params: { workspace: params.workspace, ...(branch ? { head: branch } : {}), ...(snapshot?.defaultBranch ? { base: snapshot.defaultBranch } : {}) },
+    })
+  const openCreatePr = () =>
+    repository
+      ? router.push({
+          pathname: '/git/pull-new',
+          params: { workspace: params.workspace, owner: repository.owner, repo: repository.repo, ...(branch ? { head: branch } : {}), ...(snapshot?.defaultBranch ? { base: snapshot.defaultBranch } : {}) },
+        })
+      : openPulls()
+  const openBranchPr = () =>
+    repository && pr.available && pr.openPr
+      ? router.push({ pathname: '/git/pull', params: { workspace: params.workspace, owner: repository.owner, repo: repository.repo, number: String(pr.openPr.number) } })
+      : openPulls()
 
   const afterWrite = (intent: ScmIntent) => {
     setRefresh((value) => value + 1)
@@ -61,7 +106,8 @@ export default function GitOverviewScreen() {
     else setActionError(undefined)
   }
 
-  const runWrite = (operation: 'push' | 'pull') => {
+  /** `then` runs only once the host confirmed the write (the "& create PR" step). */
+  const runWrite = (operation: 'push' | 'pull', then?: () => void) => {
     if (!host || !target || !signedIn || !view) return
     // The write is fenced on the HEAD and branch shown here; without a reported HEAD it is not sent.
     const fence = headFence(view)
@@ -77,54 +123,43 @@ export default function GitOverviewScreen() {
           request: { expectedHead: fence.expectedHead, expectedBranch: fence.expectedBranch },
         }),
       )
-      .then(afterWrite, (error: unknown) => setActionError(describeError(error)))
+      .then((intent) => {
+        afterWrite(intent)
+        if (intent.state === 'confirmed') then?.()
+      }, (error: unknown) => setActionError(describeError(error)))
   }
 
-  const push = () => {
+  const push = (then?: () => void) => {
     if (!view?.refName) return
-    if (!requiresDefaultBranchConfirmation('push', view.isDefaultRef)) return runWrite('push')
-    const copy = resolveDefaultBranchActionDialogCopy({ action: 'push', branchName: view.refName, includesCommit: false, shortLabel: pr.shortLabel })
+    const action = then ? 'create_pr' : 'push'
+    if (!requiresDefaultBranchConfirmation(action, view.isDefaultRef)) return runWrite('push', then)
+    const copy = resolveDefaultBranchActionDialogCopy({ action, branchName: view.refName, includesCommit: false, shortLabel: pr.shortLabel })
     Alert.alert(copy.title, copy.description, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Create a feature branch', onPress: () => router.push({ pathname: '/git/branches', params: { workspace: params.workspace, create: '1' } }) },
-      { text: copy.continueLabel, onPress: () => runWrite('push') },
+      { text: copy.continueLabel, onPress: () => runWrite('push', then) },
     ])
   }
 
-  const openCommit = (thenPush: boolean) =>
-    router.push({ pathname: '/git/commit', params: { workspace: params.workspace, ...(params.thread ? { thread: params.thread } : {}), ...(thenPush ? { then: 'push' } : {}) } })
+  const openCommit = (then: 'push' | 'push-pr' | undefined) =>
+    router.push({ pathname: '/git/commit', params: { workspace: params.workspace, ...(params.thread ? { thread: params.thread } : {}), ...(then ? { then } : {}) } })
+
+  /** Create PR: push first when the branch has commits the upstream lacks, then open the form. */
+  const createPr = () => {
+    if (!view) return
+    if (view.hasUpstream === false || view.aheadCount === null || view.aheadCount > 0) return push(openCreatePr)
+    openCreatePr()
+  }
 
   const runQuick = () => {
     if (quick.kind === 'run_pull') return runWrite('pull')
+    if (quick.kind === 'open_pr') return openBranchPr()
     if (quick.kind !== 'run_action') return
-    if (quick.action === 'commit' || quick.action === 'commit_push' || quick.action === 'commit_push_pr') return openCommit(quick.action !== 'commit')
+    if (quick.action === 'commit') return openCommit(undefined)
+    if (quick.action === 'commit_push') return openCommit('push')
+    if (quick.action === 'commit_push_pr') return openCommit('push-pr')
     if (quick.action === 'push') return push()
-  }
-
-  const checkOutcome = (intent: ScmIntent) => {
-    if (!host) return
-    void host.receipt(intent.operationId).then(
-      (receipt) => afterWrite(reconcileIntent(scmIntents(), intent, readReceipt(receipt))),
-      (error: unknown) => afterWrite(reconcileIntent(scmIntents(), intent, receiptReadFailure(error))),
-    )
-  }
-
-  const sendAgain = (intent: ScmIntent) => {
-    if (!host) return
-    Alert.alert(
-      'Send the same request again?',
-      'It goes with the same operation id and the same reviewed details, so the host can return the recorded outcome instead of repeating it.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Send again',
-          onPress: () =>
-            void gitScheduler
-              .run(key, 'Send again', () => resendIntent(scmIntents(), intent, (id, request) => sendScm(() => host.write(intent.operation, id, request))))
-              .then(afterWrite, (error: unknown) => setActionError(describeError(error))),
-        },
-      ],
-    )
+    if (quick.action === 'create_pr') return createPr()
   }
 
   return (
@@ -186,19 +221,14 @@ export default function GitOverviewScreen() {
             ) : null}
           </Section>
 
-          {unresolved.length ? (
-            <Section title="Not confirmed">
-              {unresolved.map((intent) => (
-                <View key={intent.operationId}>
-                  <Row wrap title={describeIntent(intent)} detail={`Operation ${intent.operationId.slice(0, 8)}`} detailTone="attention" />
-                  <View style={{ flexDirection: 'row', gap: space.sm, padding: space.md }}>
-                    <Button label="Check outcome" onPress={() => checkOutcome(intent)} disabled={!host} />
-                    <Button label="Send again" variant="quiet" onPress={() => sendAgain(intent)} disabled={!host || busy} />
-                  </View>
-                </View>
-              ))}
-            </Section>
-          ) : null}
+          <UnconfirmedIntents
+            intents={unresolved}
+            host={host}
+            schedulerKey={key}
+            busy={busy}
+            onSettled={afterWrite}
+            onError={(message) => setActionError(message)}
+          />
 
           <Section title="Actions">
             <View style={{ padding: space.md, gap: space.sm }}>
@@ -214,21 +244,23 @@ export default function GitOverviewScreen() {
               {actionError ? <Text tone="error">{actionError}</Text> : null}
             </View>
             {menu.map((item) => {
-              const reason =
-                item.id === 'pr' ? (pr.available ? null : pr.reason) : getGitActionDisabledReason({ item, status: view, isBusy: busy, pr, hasOriginRemote: true })
+              const reason = getGitActionDisabledReason({ item, status: view, isBusy: busy, pr, hasOriginRemote: true })
               return (
                 <Row
                   key={item.id}
                   title={item.label}
                   detail={reason ?? undefined}
+                  wrap
                   onPress={
                     item.disabled || unresolved.length
                       ? undefined
                       : item.id === 'commit'
-                        ? () => openCommit(false)
+                        ? () => openCommit(undefined)
                         : item.id === 'push'
-                          ? push
-                          : undefined
+                          ? () => push()
+                          : item.kind === 'open_pr'
+                            ? openBranchPr
+                            : createPr
                   }
                 />
               )
@@ -247,12 +279,12 @@ export default function GitOverviewScreen() {
               onPress={() => router.push({ pathname: '/git/branches', params: { workspace: params.workspace } })}
             />
             <Row title="Worktrees" detail="Checkouts provisioned for agents" onPress={() => router.push({ pathname: '/git/worktrees', params: { workspace: params.workspace } })} />
+            <Row
+              title="Pull requests"
+              detail={repository ? `${repositoryLabel(repository)} on GitHub` : 'Choose the GitHub repository for this checkout'}
+              onPress={openPulls}
+            />
           </Section>
-
-          <Unavailable
-            title="Pull requests"
-            reason="Theorem has no pull request routes yet: listing, reading, creating and merging need owner support that keeps provider tokens on the server. Push works; open the pull request from the provider."
-          />
         </>
       )}
     </Screen>
