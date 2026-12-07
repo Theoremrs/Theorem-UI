@@ -31,6 +31,7 @@ import { BindingsField, RoutesField } from './connection-fields'
 import {
   FillContext,
   PagePresentationContext,
+  SideCloserContext,
   SideContext,
   Split,
   isArranging,
@@ -39,6 +40,8 @@ import {
 } from './layout-parts'
 import type { PageMetadata, SplitProps } from './layout-parts'
 import { MissingModule, ModuleInstance } from './module-instance'
+import { Menu } from '@base-ui/react/menu'
+import { ChromeMenuPopup, menuItem } from '@/components/shell/chrome-menu'
 import { PanelSlotContext } from './panel-chrome'
 import type { PanelTabMeta } from './panel-chrome'
 import { ResourceField } from './resource-field'
@@ -223,6 +226,7 @@ function Tabs(
   const [tabMeta, setTabMeta] = useState<Partial<Record<TabKey, PanelTabMeta>>>(
     {},
   )
+  const closeSide = useContext(SideCloserContext)
   const tabRefs = useRef<Partial<Record<TabKey, HTMLButtonElement | null>>>({})
 
   const handlePresence = useCallback((key: TabKey, count: number) => {
@@ -317,16 +321,19 @@ function Tabs(
   const isSplit = Boolean(splitOpen && effectiveActive && effectiveSecondary)
 
   const closeTab = (key: TabKey) => {
+    // The last tab takes its group with it when the group sits in a split
+    // side: the side closes, and the tab is there again when it opens.
+    if (openKeys.length === 1 && openKeys[0] === key && closeSide) {
+      setMaximized(false)
+      closeSide()
+      return
+    }
     setClosedKeys((prev) => {
       const next = new Set(prev)
       next.add(key)
       return next
     })
     if (openKeys.length <= 2) setSplitOpen(false)
-  }
-
-  const reopenTab = (key: TabKey) => {
-    activateTab(key)
   }
 
   const onTabListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -351,7 +358,10 @@ function Tabs(
     tabRefs.current[nextKey]?.focus()
   }
 
-  const closedList = candidateKeys.filter((key) => closedKeys.has(key))
+  // The + menu names the kind of panel each slot opens (Editor), not the
+  // document it last reported as its tab title.
+  const kindOf = (key: TabKey) =>
+    allSlots.find((entry) => entry.key === key)!.configuredLabel
 
   return (
     <FillContext.Provider value>
@@ -373,93 +383,114 @@ function Tabs(
           data-slot="panel-tab-bar"
           className="flex h-8 shrink-0 items-center gap-1 border-b border-separator bg-sheet px-1.5 tracking-normal"
         >
-          <div
-            role="tablist"
-            aria-label="Panel views"
-            onKeyDown={onTabListKeyDown}
-            className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto [scrollbar-width:none]"
-          >
-            {openKeys.map((key) => {
-              const slot = allSlots.find((entry) => entry.key === key)!
-              const meta = tabMeta[key]
-              const displayLabel = meta?.label || slot.configuredLabel
-              const selected = key === effectiveActive
-              return (
-                <div
-                  key={key}
-                  className={cn(
-                    'group relative flex h-8 shrink-0 items-center rounded-t-md transition-colors hover:bg-hover',
-                    selected
-                      ? 'text-ink after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:border-b-2 after:border-focus'
-                      : 'text-ink-muted hover:text-ink',
-                  )}
-                >
-                  <button
-                    ref={(node) => {
-                      tabRefs.current[key] = node
-                    }}
-                    type="button"
-                    role="tab"
-                    id={`${groupId}-tab-${key}`}
-                    aria-controls={`${groupId}-panel-${key}`}
-                    aria-selected={selected}
-                    tabIndex={selected ? 0 : -1}
-                    onClick={() => activateTab(key)}
+          <div className="flex min-w-0 flex-1 items-center gap-0.5">
+            <div
+              role="tablist"
+              aria-label="Panel views"
+              onKeyDown={onTabListKeyDown}
+              className="flex min-w-0 items-stretch gap-0.5 overflow-x-auto [scrollbar-width:none]"
+            >
+              {openKeys.map((key) => {
+                const slot = allSlots.find((entry) => entry.key === key)!
+                const meta = tabMeta[key]
+                const displayLabel = meta?.label || slot.configuredLabel
+                const selected = key === effectiveActive
+                return (
+                  <div
+                    key={key}
                     className={cn(
-                      'flex h-full min-w-0 max-w-44 items-center gap-1 ps-2 pe-1 text-xs tracking-normal outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-                      selected && 'font-medium',
-                    )}
-                  >
-                    <span className="min-w-0 truncate">{displayLabel}</span>
-                    {meta?.modified && (
-                      <span
-                        aria-label="Unsaved changes"
-                        className="size-1.5 shrink-0 rounded-full bg-attention"
-                      />
-                    )}
-                    {meta?.readOnly && (
-                      <span className="shrink-0 rounded border border-separator px-1 text-[10px] text-ink-faint">
-                        RO
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Close ${displayLabel}`}
-                    title={`Close ${displayLabel}`}
-                    onClick={() => closeTab(key)}
-                    className={cn(
-                      'me-1 flex size-4 shrink-0 items-center justify-center rounded text-ink-muted transition-opacity hover:bg-ink/10 hover:text-ink hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus',
+                      'group relative flex h-8 shrink-0 items-center rounded-t-md transition-colors hover:bg-hover',
                       selected
-                        ? 'opacity-65'
-                        : 'opacity-0 group-hover:opacity-75 group-focus-within:opacity-75',
+                        ? 'text-ink after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:border-b-2 after:border-focus'
+                        : 'text-ink-muted hover:text-ink',
                     )}
                   >
-                    <X aria-hidden="true" className="size-3" />
-                  </button>
-                </div>
-              )
-            })}
+                    <button
+                      ref={(node) => {
+                        tabRefs.current[key] = node
+                      }}
+                      type="button"
+                      role="tab"
+                      id={`${groupId}-tab-${key}`}
+                      aria-controls={`${groupId}-panel-${key}`}
+                      aria-selected={selected}
+                      tabIndex={selected ? 0 : -1}
+                      onClick={() => activateTab(key)}
+                      className={cn(
+                        'flex h-full min-w-0 max-w-44 items-center gap-1 ps-2 pe-1 text-xs tracking-normal outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                        selected && 'font-medium',
+                      )}
+                    >
+                      <span className="min-w-0 truncate">{displayLabel}</span>
+                      {meta?.modified && (
+                        <span
+                          aria-label="Unsaved changes"
+                          className="size-1.5 shrink-0 rounded-full bg-attention"
+                        />
+                      )}
+                      {meta?.readOnly && (
+                        <span className="shrink-0 rounded border border-separator px-1 text-[10px] text-ink-faint">
+                          RO
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Close ${displayLabel}`}
+                      title={`Close ${displayLabel}`}
+                      onClick={() => closeTab(key)}
+                      className={cn(
+                        'me-1 flex size-4 shrink-0 items-center justify-center rounded text-ink-muted transition-opacity hover:bg-ink/10 hover:text-ink hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus',
+                        selected
+                          ? 'opacity-65'
+                          : 'opacity-0 group-hover:opacity-75 group-focus-within:opacity-75',
+                      )}
+                    >
+                      <X aria-hidden="true" className="size-3" />
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+            {/* One way to open a panel, as a browser's new-tab button: every
+              panel this group can show, open ones brought to the front. */}
+            <Menu.Root>
+              <Menu.Trigger
+                aria-label="Open a panel"
+                title="Open a panel"
+                className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover"
+              >
+                <Plus aria-hidden="true" className="size-3.5" />
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Positioner
+                  side="bottom"
+                  align="start"
+                  sideOffset={4}
+                  className="z-50"
+                >
+                  <ChromeMenuPopup className="min-w-40">
+                    {candidateKeys.map((key) => (
+                      <Menu.Item
+                        key={key}
+                        className={menuItem}
+                        onClick={() => activateTab(key)}
+                      >
+                        <span className="min-w-0 flex-1 truncate">
+                          {kindOf(key)}
+                        </span>
+                        {openKeys.includes(key) && (
+                          <span className="text-xs text-ink-faint">Open</span>
+                        )}
+                      </Menu.Item>
+                    ))}
+                  </ChromeMenuPopup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
-            {closedList.map((key) => {
-              const slot = allSlots.find((entry) => entry.key === key)!
-              const label = tabMeta[key]?.label || slot.configuredLabel
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  aria-label={`Reopen ${label}`}
-                  title={`Reopen ${label}`}
-                  onClick={() => reopenTab(key)}
-                  className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus"
-                >
-                  <Plus aria-hidden="true" className="size-3" />
-                  <span className="hidden xl:inline">{label}</span>
-                </button>
-              )
-            })}
             {openKeys.length >= 2 && (
               <button
                 type="button"
@@ -541,8 +572,7 @@ function Tabs(
             })}
             {openKeys.length === 0 && (
               <div className="flex h-full items-center justify-center p-4 text-xs text-ink-muted">
-                All panels in this group are closed. Use the bar above to reopen
-                one.
+                No panel is open. Open one with +.
               </div>
             )}
           </div>

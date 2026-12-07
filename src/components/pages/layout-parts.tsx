@@ -6,6 +6,7 @@
 import type { PuckContext } from '@puckeditor/core'
 import {
   createContext,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -13,6 +14,12 @@ import {
   useState,
 } from 'react'
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
+import {
+  PanelBottomOpen,
+  PanelLeftOpen,
+  PanelRightOpen,
+  PanelTopOpen,
+} from 'lucide-react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { cn } from '@/lib/utils'
@@ -129,20 +136,46 @@ export function useNothingToShow(empty: boolean) {
   }, [report, empty])
 }
 
-/** What a split was dragged to, per page and split, in this browser. */
+type SplitSide = 'first' | 'second'
+
+/**
+ * What a split was dragged to, and which side the person closed, per page and
+ * split, in this browser.
+ */
 const useSplitSizes = create<{
   sizes: Record<string, number>
+  closed: Record<string, SplitSide>
   set: (key: string, size: number) => void
+  setClosed: (key: string, side: SplitSide | undefined) => void
 }>()(
   persist(
     (set) => ({
       sizes: {},
+      closed: {},
       set: (key, size) =>
         set(({ sizes }) => ({ sizes: { ...sizes, [key]: size } })),
+      setClosed: (key, side) =>
+        set(({ closed }) => {
+          const next = { ...closed }
+          if (side) next[key] = side
+          else delete next[key]
+          return { closed: next }
+        }),
     }),
     { name: 'theorem-ui:split-sizes' },
   ),
 )
+
+/**
+ * Closes the split side something is placed in. A tab group calls it when its
+ * last tab closes, so the group goes with it rather than standing empty.
+ */
+export const SideCloserContext = createContext<(() => void) | null>(null)
+
+const OPEN_ICON = {
+  row: { first: PanelLeftOpen, second: PanelRightOpen },
+  column: { first: PanelTopOpen, second: PanelBottomOpen },
+} as const
 
 /**
  * A slot's content, as Puck hands it to a component. Call it rather than
@@ -200,6 +233,19 @@ export function Split(props: SplitProps) {
   const share = clamp(Number(dragged ?? props.ratio) || 50, 10, 90)
   const size = Math.max(MIN_SIDE, Number(dragged ?? props.size) || 400)
   const folded = !arranging && !!props.fold && nothingSecond
+  const closedSide = useSplitSizes((s) => s.closed[key])
+  const setClosed = useSplitSizes((s) => s.setClosed)
+  // A folded split shows only its first side already; a closed first side
+  // would leave nothing on screen.
+  const closed = arranging || folded ? undefined : closedSide
+  const closeFirst = useCallback(
+    () => setClosed(key, 'first'),
+    [setClosed, key],
+  )
+  const closeSecond = useCallback(
+    () => setClosed(key, 'second'),
+    [setClosed, key],
+  )
   const height = fill
     ? undefined
     : { height: Math.max(160, Number(props.height) || 560) }
@@ -244,6 +290,11 @@ export function Split(props: SplitProps) {
   const resize = (offset: number) => {
     const length = total()
     if (!length) return
+    // Dragged past half the smallest side, a side closes; dragged back in
+    // from the edge, it opens at that size.
+    if (offset < MIN_SIDE / 2) return setClosed(key, 'first')
+    if (offset > length - MIN_SIDE / 2) return setClosed(key, 'second')
+    if (closedSide) setClosed(key, undefined)
     if (fixed === 'none')
       setDragged(key, clamp((offset / length) * 100, 10, 90))
     else {
@@ -277,8 +328,33 @@ export function Split(props: SplitProps) {
     const forth = row ? 'ArrowRight' : 'ArrowDown'
     if (event.key !== back && event.key !== forth) return
     event.preventDefault()
+    if (closed) {
+      // The arrow away from the closed edge brings the side back.
+      if ((closed === 'second') === (event.key === back))
+        setClosed(key, undefined)
+      return
+    }
     resize(firstLength() + (event.key === forth ? 24 : -24))
   }
+  const OpenIcon = closed && OPEN_ICON[row ? 'row' : 'column'][closed]
+  const reopenStrip = OpenIcon && (
+    <div
+      className={cn(
+        'flex shrink-0 items-center',
+        row ? 'w-7 flex-col pt-1' : 'h-7 flex-row ps-1',
+      )}
+    >
+      <button
+        type="button"
+        aria-label="Open the closed panel"
+        title="Open the closed panel"
+        onClick={() => setClosed(key, undefined)}
+        className="flex size-6 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+      >
+        <OpenIcon aria-hidden="true" className="size-3.5" />
+      </button>
+    </div>
+  )
 
   return (
     <FillContext.Provider value>
@@ -294,11 +370,17 @@ export function Split(props: SplitProps) {
         )}
         style={height}
       >
+        {closed === 'first' && reopenStrip}
         <div
           className="flex min-h-0 min-w-0"
-          style={{ flex: folded ? '1 1 0' : flex('first') }}
+          hidden={closed === 'first'}
+          style={{
+            flex: folded || closed === 'second' ? '1 1 0' : flex('first'),
+          }}
         >
-          {props.first({ className: cn(FILL_SLOT, !flush && 'gap-3') })}
+          <SideCloserContext.Provider value={closeFirst}>
+            {props.first({ className: cn(FILL_SLOT, !flush && 'gap-3') })}
+          </SideCloserContext.Provider>
         </div>
         <div
           role="separator"
@@ -326,13 +408,16 @@ export function Split(props: SplitProps) {
         />
         <div
           className="flex min-h-0 min-w-0"
-          hidden={folded}
-          style={{ flex: flex('second') }}
+          hidden={folded || closed === 'second'}
+          style={{ flex: closed === 'first' ? '1 1 0' : flex('second') }}
         >
           <SideContext.Provider value={side}>
-            {props.second({ className: cn(FILL_SLOT, !flush && 'gap-3') })}
+            <SideCloserContext.Provider value={closeSecond}>
+              {props.second({ className: cn(FILL_SLOT, !flush && 'gap-3') })}
+            </SideCloserContext.Provider>
           </SideContext.Provider>
         </div>
+        {closed === 'second' && reopenStrip}
       </div>
     </FillContext.Provider>
   )

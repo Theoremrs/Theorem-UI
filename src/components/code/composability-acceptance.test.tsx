@@ -988,6 +988,117 @@ describe('SPEC-THEOREM-CODE-1.0: 8-row Composability Acceptance Test', () => {
     expect(useFollow.getState().followedRuns).toEqual(['run-active-42'])
   })
 
+  test('Row 6b: one + opens any panel; closing a tab adds no buttons', async () => {
+    const { runtime } = await createInMemoryWorkspaceRuntime(
+      'project:test',
+      'project-test',
+    )
+    const harness = createLivePanelHarness()
+    const view = await renderPage(
+      CODE_TEMPLATE.layout,
+      runtime,
+      harness.override,
+    )
+    await flushAsync()
+
+    const plusButtons = () =>
+      view.container.querySelectorAll('button[aria-label="Open a panel"]')
+    expect(plusButtons().length).toBe(1)
+
+    await act(async () => {
+      view.container
+        .querySelector<HTMLButtonElement>('button[aria-label="Close Review"]')!
+        .click()
+    })
+    await flushAsync()
+    expect(
+      view.container.querySelector('[data-code-module="review"]'),
+    ).toBeNull()
+    // Closing a tab works like closing a tab: no per-panel reopen buttons appear.
+    expect(plusButtons().length).toBe(1)
+    expect(view.container.querySelector('button[aria-label^="Reopen"]')).toBeNull()
+
+    // The one + lists the panels and opens the one chosen.
+    await act(async () => {
+      ;(plusButtons()[0] as HTMLButtonElement).click()
+    })
+    await flushAsync()
+    const items = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ]
+    // The menu names each kind of panel, not whatever document a panel last showed.
+    expect(
+      items.map((item) => item.textContent?.replace(/Open$/, '').trim()),
+    ).toEqual(['Review', 'Editor', 'Files', 'Terminal'])
+    const review = items.find((item) => item.textContent?.includes('Review'))
+    expect(review).toBeDefined()
+    await act(async () => {
+      review!.click()
+    })
+    await flushAsync()
+    expect(
+      view.container.querySelector('[data-code-module="review"]'),
+    ).not.toBeNull()
+    expect(plusButtons().length).toBe(1)
+  })
+
+  test('Row 6c: closing the last tab closes its side, and the side opens again', async () => {
+    const { runtime } = await createInMemoryWorkspaceRuntime(
+      'project:test',
+      'project-test',
+    )
+    const harness = createLivePanelHarness()
+    const view = await renderPage(
+      CODE_TEMPLATE.layout,
+      runtime,
+      harness.override,
+    )
+    await flushAsync()
+
+    const tablist = () =>
+      view.container.querySelector('[role="tablist"][aria-label="Panel views"]')
+    const closers = () => [
+      ...view.container.querySelectorAll<HTMLButtonElement>(
+        '[role="tablist"][aria-label="Panel views"] button[aria-label^="Close "]',
+      ),
+    ]
+    expect(closers().length).toBeGreaterThan(1)
+    expect(
+      view.container.querySelector('button[aria-label="Open the closed panel"]'),
+    ).toBeNull()
+
+    while (closers().length > 0) {
+      const last = closers().length === 1
+      await act(async () => {
+        closers()[0]!.click()
+      })
+      await flushAsync()
+      if (last) break
+    }
+
+    // The side the tabs lived in is closed, with a control to bring it back.
+    expect(tablist()?.closest('[hidden]')).not.toBeNull()
+    const reopen = view.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open the closed panel"]',
+    )
+    expect(reopen).not.toBeNull()
+    // The conversation keeps the room.
+    expect(
+      view.container.querySelector('[data-slot="thread"]')?.closest('[hidden]'),
+    ).toBeNull()
+
+    await act(async () => {
+      reopen!.click()
+    })
+    await flushAsync()
+    expect(tablist()?.closest('[hidden]')).toBeNull()
+    // The tab that was last open comes back with its side.
+    expect(closers().length).toBe(1)
+    expect(
+      view.container.querySelector('button[aria-label="Open the closed panel"]'),
+    ).toBeNull()
+  })
+
   test('Row 7: Connect Review to a different conversation -> feedback reaches ONLY the configured destination', async () => {
     const { runtime } = await createInMemoryWorkspaceRuntime(
       'project:test',
