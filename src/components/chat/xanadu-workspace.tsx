@@ -1,4 +1,4 @@
-// SOURCING: @tanstack/react-query, @tanstack/react-router, @assistant-ui/react, lib/theorem/xanadu (native /api/xanadu/v1/*), and components/chat/xanadu-surface
+// SOURCING: @tanstack/react-query, @tanstack/react-router, @assistant-ui/react, lib/theorem/xanadu (native /api/xanadu/v1/*), lib/theorem/xanadu-expansion (POST /api/xanadu/v1/expansions, C1), and components/chat/xanadu-surface and xanadu-expand
 import {
   useMutation,
   useQueries,
@@ -10,7 +10,12 @@ import { useAuiState } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent, FC, PropsWithChildren } from 'react'
 import { useShell } from '@/components/shell/shell-state'
-import { bootstrap, mutateThread, theorem } from '@/lib/theorem/client'
+import {
+  bootstrap,
+  describeError,
+  mutateThread,
+  theorem,
+} from '@/lib/theorem/client'
 import {
   primaryProjectId,
   useOrganization,
@@ -42,9 +47,27 @@ import type {
   ChatBlockPlacementRecord,
   ThreadTerminalItem,
 } from '@/lib/theorem/xanadu'
+import {
+  cancelExpansionRun,
+  discardPendingExpansion,
+  expandIntoBranch,
+  findPendingExpansion,
+  listPendingExpansions,
+  mintExpansionOperationId,
+  resumeExpansion,
+  XanaduExpansionRefused,
+} from '@/lib/theorem/xanadu-expansion'
+import type {
+  ExpansionInput,
+  ExpansionOutcome,
+  ExpansionSeed,
+  PendingExpansion,
+} from '@/lib/theorem/xanadu-expansion'
 import { connectorPath } from '@/lib/blocks/annotate/paths'
 import { extractAllBlocks } from './response-blocks'
 import type { ResponseBlock, ResponseBlockKind } from './response-blocks'
+import { XanaduExpandTarget, XanaduExpansionStatus } from './xanadu-expand'
+import type { ExpansionStatusView } from './xanadu-expand'
 import {
   ExpressiveTerminalCard,
   XANADU_DRAG_MIME,
@@ -55,6 +78,7 @@ import {
 import type {
   BlockTraceLink,
   DraggingBlockState,
+  ExpandableMessage,
   LineageNavItem,
   MarginPlacement,
   SideThreadMessage,
@@ -62,6 +86,45 @@ import type {
 } from './xanadu-surface'
 
 const DRAG_ACTIVATION_PX = 6
+
+/** What a pointer drag carries: a settled block, or a sent message (expand only). */
+type DragSubject =
+  | { kind: 'chat_block'; block: ResponseBlock }
+  | { kind: 'chat_message'; message: ExpandableMessage }
+
+type DragState = {
+  subject: DragSubject
+  clientX: number
+  clientY: number
+  overDropZone: boolean
+  overExpandTarget: boolean
+}
+
+/** One deliberate expansion, or a resume of one saved for replay. */
+type ExpansionAction = {
+  /** The seed's identity: the same seed is one action until it settles. */
+  key: string
+  sourceThreadId: string
+} & (
+  | { kind: 'expand'; input: ExpansionInput }
+  | { kind: 'resume'; operationId: string }
+)
+
+const seedKey = (seed: ExpansionSeed) =>
+  JSON.stringify(
+    seed.kind === 'chat_block'
+      ? [
+          seed.kind,
+          seed.threadId,
+          seed.messageId,
+          seed.blockId,
+          seed.revisionId,
+        ]
+      : [seed.kind, seed.threadId, seed.messageId],
+  )
+
+const EMPTY_PENDING_EXPANSIONS: readonly PendingExpansion[] = []
+const EMPTY_KEYS: ReadonlySet<string> = new Set()
 
 function dragGhostExcerpt(markdown: string): string {
   const plain = markdown
@@ -146,9 +209,27 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     sideThreadId: string | null
   }>({ parentThreadId: threadId, sideThreadId: null })
   const [isDraggingBlock, setIsDraggingBlock] = useState(false)
-  const [draggingBlock, setDraggingBlock] = useState<DraggingBlockState | null>(
-    null,
+  const [dragState, setDragState] = useState<DragState | null>(null)
+  const draggingBlock = useMemo<DraggingBlockState | null>(
+    () =>
+      dragState?.subject.kind === 'chat_block'
+        ? {
+            block: dragState.subject.block,
+            clientX: dragState.clientX,
+            clientY: dragState.clientY,
+            overDropZone: dragState.overDropZone,
+          }
+        : null,
+    [dragState],
   )
+  const [expansionState, setExpansionState] = useState<{
+    threadId?: string
+    status: ExpansionStatusView | null
+  }>({ threadId, status: null })
+  // The seeds whose expansion is on its way: a second activation is the same action.
+  const inflightExpansionsRef = useRef(new Set<string>())
+  const [inflightExpansionKeys, setInflightExpansionKeys] =
+    useState<ReadonlySet<string>>(EMPTY_KEYS)
   const [overlayDragOver, setOverlayDragOver] = useState(false)
   const [traceCurve, setTraceCurve] = useState<{
     blockId: string
@@ -159,12 +240,18 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   const workspaceRef = useRef<HTMLDivElement | null>(null)
   const sideRailRef = useRef<HTMLDivElement | null>(null)
   const dropOverlayRef = useRef<HTMLDivElement | null>(null)
+  const expandTargetRef = useRef<HTMLDivElement | null>(null)
   const pendingDragRef = useRef<{
-    block: ResponseBlock
+    subject: DragSubject
     startX: number
     startY: number
     active: boolean
   } | null>(null)
+
+  // Expansion needs a project for the new branch and a thread the seed is in.
+  const canExpand = Boolean(threadId && projectId)
+  const expansionStatus =
+    expansionState.threadId === threadId ? expansionState.status : null
 
   const selectedSeeds =
     seedState.threadId === threadId ? seedState.seeds : EMPTY_SEEDS
@@ -366,6 +453,42 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     staleTime: 5_000,
   })
 
+  // A user message can seed an expansion only once Theorem has stored it: an
+  // optimistic message carries a local id until the conversation reloads.
+  const persistedMessagesQuery = useQuery({
+    queryKey: ['xanadu', 'persisted-messages', threadId ?? ''] as const,
+    queryFn: async () => {
+      const snapshot = await theorem().chat.threads.get({
+        threadId: threadId!,
+      })
+      return snapshot.messages
+        .filter((message) => message.role === 'user')
+        .map((message) => message.messageId)
+    },
+    enabled: canExpand,
+    retry: false,
+    staleTime: 30_000,
+  })
+  const persistedMessageIds = useMemo<ReadonlySet<string>>(
+    () => new Set(persistedMessagesQuery.data ?? []),
+    [persistedMessagesQuery.data],
+  )
+
+  // Expansions this identity saved for replay (a 202, or no answer at all).
+  const pendingExpansionsQuery = useQuery({
+    queryKey: ['xanadu', 'pending-expansions', threadId ?? ''] as const,
+    queryFn: () => listPendingExpansions(threadId),
+    enabled: Boolean(threadId),
+    retry: false,
+  })
+  const pendingExpansions = useMemo(
+    () =>
+      (pendingExpansionsQuery.data ?? EMPTY_PENDING_EXPANSIONS).filter(
+        (pending) => !inflightExpansionKeys.has(seedKey(pending.seed)),
+      ),
+    [inflightExpansionKeys, pendingExpansionsQuery.data],
+  )
+
   const invalidateThreadXanadu = useCallback(
     (affectedBlockId?: string) => {
       if (threadId) {
@@ -554,6 +677,155 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       setSeedState({ threadId, seeds: EMPTY_SEEDS })
       setOpenSideThreadId(createdThreadId)
     },
+  })
+
+  const releaseExpansion = useCallback((key: string) => {
+    inflightExpansionsRef.current.delete(key)
+    setInflightExpansionKeys(new Set(inflightExpansionsRef.current))
+  }, [])
+
+  // States are keyed by the thread the action came from, so an answer that
+  // lands after navigating away opens its branch only beside that thread.
+  const { mutate: runExpansion } = useMutation({
+    mutationFn: async (action: ExpansionAction): Promise<ExpansionOutcome> => {
+      if (action.kind === 'resume') return resumeExpansion(action.operationId)
+      // The same request still saved for replay is the same action: continue
+      // it. Only a new deliberate action mints a new operation.
+      const pending = await findPendingExpansion(action.input)
+      return expandIntoBranch({
+        operationId: pending?.operationId ?? mintExpansionOperationId(),
+        ...action.input,
+      })
+    },
+    onMutate: (action) =>
+      setExpansionState({
+        threadId: action.sourceThreadId,
+        status: { phase: 'requesting' },
+      }),
+    onSuccess: (outcome, action) => {
+      if (outcome.status === 'pending') {
+        // Listed with Resume, which replays the same operation.
+        setExpansionState({ threadId: action.sourceThreadId, status: null })
+        return
+      }
+      setExpansionState({
+        threadId: action.sourceThreadId,
+        status: { phase: 'running', runId: outcome.record.runId },
+      })
+      setSideThreadState({
+        parentThreadId: action.sourceThreadId,
+        sideThreadId: outcome.record.threadId,
+      })
+      void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
+    },
+    onError: (error, action) =>
+      setExpansionState({
+        threadId: action.sourceThreadId,
+        status:
+          error instanceof XanaduExpansionRefused
+            ? { phase: 'refused', message: error.reason }
+            : { phase: 'error', message: describeError(error) },
+      }),
+    onSettled: (_outcome, _error, action) => {
+      releaseExpansion(action.key)
+      void queryClient.invalidateQueries({
+        queryKey: ['xanadu', 'pending-expansions', action.sourceThreadId],
+      })
+    },
+  })
+
+  /** One deliberate action, one request: a repeat while it is on its way is ignored. */
+  const requestExpansion = useCallback(
+    (action: ExpansionAction) => {
+      if (inflightExpansionsRef.current.has(action.key)) return
+      inflightExpansionsRef.current.add(action.key)
+      setInflightExpansionKeys(new Set(inflightExpansionsRef.current))
+      runExpansion(action)
+    },
+    [runExpansion],
+  )
+
+  const expandSeed = useCallback(
+    (seed: ExpansionSeed) => {
+      if (!threadId || !projectId) return
+      requestExpansion({
+        kind: 'expand',
+        key: seedKey(seed),
+        sourceThreadId: threadId,
+        input: { projectId, seed, placement: { surface: 'discussion' } },
+      })
+    },
+    [projectId, requestExpansion, threadId],
+  )
+
+  const handleExpandBlock = useCallback(
+    (block: Pick<ResponseBlock, 'blockId' | 'revisionId' | 'messageId'>) => {
+      if (!threadId) return
+      expandSeed({
+        kind: 'chat_block',
+        threadId,
+        messageId: block.messageId,
+        blockId: block.blockId,
+        revisionId: block.revisionId,
+      })
+    },
+    [expandSeed, threadId],
+  )
+
+  const handleExpandMessage = useCallback(
+    (message: ExpandableMessage) => {
+      // Whole stored messages only; an optimistic one has nothing to resolve.
+      if (!threadId || !persistedMessageIds.has(message.messageId)) return
+      expandSeed({
+        kind: 'chat_message',
+        threadId,
+        messageId: message.messageId,
+      })
+    },
+    [expandSeed, persistedMessageIds, threadId],
+  )
+
+  const handleResumeExpansion = useCallback(
+    (operationId: string) => {
+      const pending = pendingExpansions.find(
+        (item) => item.operationId === operationId,
+      )
+      if (!pending) return
+      requestExpansion({
+        kind: 'resume',
+        key: seedKey(pending.seed),
+        sourceThreadId: pending.seed.threadId,
+        operationId,
+      })
+    },
+    [pendingExpansions, requestExpansion],
+  )
+
+  const handleDiscardExpansion = useCallback(
+    (operationId: string) => {
+      discardPendingExpansion(operationId)
+      void queryClient.invalidateQueries({
+        queryKey: ['xanadu', 'pending-expansions', threadId ?? ''],
+      })
+    },
+    [queryClient, threadId],
+  )
+
+  const cancelExpansionMutation = useMutation({
+    mutationFn: (runId: string) => cancelExpansionRun(runId),
+    onSuccess: () => {
+      setExpansionState({ threadId, status: { phase: 'cancelled' } })
+      if (openSideThreadId) {
+        void queryClient.invalidateQueries({
+          queryKey: ['xanadu', 'side-thread', openSideThreadId],
+        })
+      }
+    },
+    onError: (error) =>
+      setExpansionState({
+        threadId,
+        status: { phase: 'error', message: describeError(error) },
+      }),
   })
 
   const participantStateMutation = useMutation({
@@ -837,15 +1109,51 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     return false
   }, [])
 
+  const isPointInExpandTarget = useCallback(
+    (clientX: number, clientY: number) => {
+      const rect = expandTargetRef.current?.getBoundingClientRect()
+      return Boolean(
+        rect &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom,
+      )
+    },
+    [],
+  )
+
   const pullBlockRef = useRef(pullBlockToSideMutation.mutate)
   useEffect(() => {
     pullBlockRef.current = pullBlockToSideMutation.mutate
   }, [pullBlockToSideMutation.mutate])
 
-  const handleStartPointerDrag = useCallback(
-    (block: ResponseBlock, startX: number, startY: number) => {
+  const expandSubjectRef = useRef((_subject: DragSubject) => {})
+  useEffect(() => {
+    expandSubjectRef.current = (subject) =>
+      subject.kind === 'chat_block'
+        ? handleExpandBlock(subject.block)
+        : handleExpandMessage(subject.message)
+  }, [handleExpandBlock, handleExpandMessage])
+
+  const beginPointerDrag = useCallback(
+    (subject: DragSubject, startX: number, startY: number) => {
       if (!threadId) return
-      pendingDragRef.current = { block, startX, startY, active: false }
+      pendingDragRef.current = { subject, startX, startY, active: false }
+
+      // "Expand here" outranks the move zones; only a block has a place to move to.
+      const locate = (clientX: number, clientY: number) => {
+        const overExpandTarget = isPointInExpandTarget(clientX, clientY)
+        return {
+          overExpandTarget,
+          overDropZone:
+            !overExpandTarget &&
+            subject.kind === 'chat_block' &&
+            isPointInDropZone(clientX, clientY),
+        }
+      }
 
       const prevUserSelect = document.body.style.userSelect
       const cleanup = () => {
@@ -855,7 +1163,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         window.removeEventListener('keydown', onKeyDown)
         document.body.style.userSelect = prevUserSelect
         pendingDragRef.current = null
-        setDraggingBlock(null)
+        setDragState(null)
         setIsDraggingBlock(false)
       }
 
@@ -868,28 +1176,30 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
           if (Math.hypot(dx, dy) < DRAG_ACTIVATION_PX) return
           pending.active = true
           document.body.style.userSelect = 'none'
-          setIsDraggingBlock(true)
+          if (subject.kind === 'chat_block') setIsDraggingBlock(true)
         }
-        const overDropZone = isPointInDropZone(event.clientX, event.clientY)
-        setDraggingBlock({
-          block: pending.block,
+        setDragState({
+          subject,
           clientX: event.clientX,
           clientY: event.clientY,
-          overDropZone,
+          ...locate(event.clientX, event.clientY),
         })
       }
 
+      // Only the release decides: over "Expand here" it expands, over a move
+      // zone it places, anywhere else nothing happens.
       const onPointerUp = (event: PointerEvent) => {
-        const pending = pendingDragRef.current
-        const shouldDrop =
-          pending?.active && isPointInDropZone(event.clientX, event.clientY)
-        const droppedBlock = pending?.block
+        const where = pendingDragRef.current?.active
+          ? locate(event.clientX, event.clientY)
+          : null
         cleanup()
-        if (shouldDrop && droppedBlock) {
+        if (where?.overExpandTarget) {
+          expandSubjectRef.current(subject)
+        } else if (where?.overDropZone && subject.kind === 'chat_block') {
           pullBlockRef.current({
-            blockId: droppedBlock.blockId,
-            revisionId: droppedBlock.revisionId,
-            messageId: droppedBlock.messageId,
+            blockId: subject.block.blockId,
+            revisionId: subject.block.revisionId,
+            messageId: subject.block.messageId,
           })
         }
       }
@@ -909,7 +1219,28 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       window.addEventListener('pointercancel', onPointerCancel)
       window.addEventListener('keydown', onKeyDown)
     },
-    [isPointInDropZone, threadId],
+    [isPointInDropZone, isPointInExpandTarget, threadId],
+  )
+
+  const handleStartPointerDrag = useCallback(
+    (block: ResponseBlock, startX: number, startY: number) =>
+      beginPointerDrag({ kind: 'chat_block', block }, startX, startY),
+    [beginPointerDrag],
+  )
+
+  const handleStartMessagePointerDrag = useCallback(
+    (message: ExpandableMessage, startX: number, startY: number) =>
+      beginPointerDrag({ kind: 'chat_message', message }, startX, startY),
+    [beginPointerDrag],
+  )
+
+  // A native drag of a settled block, dropped on "Expand here".
+  const handleExpandTargetDrop = useCallback(
+    (payload: { blockId: string; revisionId: string; messageId: string }) => {
+      setIsDraggingBlock(false)
+      handleExpandBlock(payload)
+    },
+    [handleExpandBlock],
   )
 
   const handleOverlayDragOver = useCallback(
@@ -949,6 +1280,19 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   )
 
   const isDraggingAny = isDraggingBlock || draggingBlock !== null
+  const showExpandTarget =
+    canExpand && (isDraggingAny || dragState?.subject.kind === 'chat_message')
+
+  // The running state names the expansion's run only while it is live.
+  const liveExpansionRunId =
+    expansionStatus?.phase === 'running' &&
+    sideThreadSnapshotQuery.data?.liveRun?.runId === expansionStatus.runId
+      ? expansionStatus.runId
+      : null
+  const shownExpansionStatus =
+    expansionStatus?.phase === 'running' && liveExpansionRunId === null
+      ? null
+      : expansionStatus
 
   const showSideRail =
     openSideThreadId !== null ||
@@ -957,7 +1301,9 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     descendants.length > 0 ||
     selectedSeeds.size > 0 ||
     focusedTracePreview !== null ||
-    terminalViews.length > 0
+    terminalViews.length > 0 ||
+    shownExpansionStatus !== null ||
+    pendingExpansions.length > 0
 
   const showParticipants = participants.length > 0
 
@@ -1077,6 +1423,12 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       onMoveToMargin={threadId ? handleMoveToMargin : undefined}
       onToggleSelectSeed={threadId ? handleToggleSelectSeed : undefined}
       onNavigateDestination={handleOpenDestinationAlongside}
+      onExpandBlock={canExpand ? handleExpandBlock : undefined}
+      onExpandMessage={canExpand ? handleExpandMessage : undefined}
+      onStartMessagePointerDrag={
+        canExpand ? handleStartMessagePointerDrag : undefined
+      }
+      persistedMessageIds={persistedMessageIds}
     >
       <div
         ref={workspaceRef}
@@ -1122,6 +1474,18 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               data-slot="xanadu-side-rail"
               className="xanadu-scroll-hidden flex w-80 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8"
             >
+              <XanaduExpansionStatus
+                status={shownExpansionStatus}
+                pending={pendingExpansions}
+                onResume={handleResumeExpansion}
+                onDiscard={handleDiscardExpansion}
+                onCancelRun={
+                  liveExpansionRunId
+                    ? () => cancelExpansionMutation.mutate(liveExpansionRunId)
+                    : undefined
+                }
+                onDismiss={() => setExpansionState({ threadId, status: null })}
+              />
               <XanaduMarginPanel
                 placements={placements}
                 sideThread={sideThreadView}
@@ -1235,6 +1599,13 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               </p>
             </div>
           )}
+          {showExpandTarget && (
+            <XanaduExpandTarget
+              ref={expandTargetRef}
+              pointerOver={Boolean(dragState?.overExpandTarget)}
+              onDropBlock={handleExpandTargetDrop}
+            />
+          )}
         </div>
         {visibleTraceCurve && (
           <svg
@@ -1258,29 +1629,37 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             />
           </svg>
         )}
-        {draggingBlock && (
+        {dragState && (
           <div
             data-slot="xanadu-drag-ghost"
             aria-hidden="true"
             style={{
-              left: `${draggingBlock.clientX + 14}px`,
-              top: `${draggingBlock.clientY - 18}px`,
+              left: `${dragState.clientX + 14}px`,
+              top: `${dragState.clientY - 18}px`,
             }}
             className={
-              draggingBlock.overDropZone
+              dragState.overDropZone || dragState.overExpandTarget
                 ? 'pointer-events-none fixed z-50 max-w-xs rounded-xl border border-[#b89b6a]/80 bg-sheet/95 px-3.5 py-2.5 text-xs text-ink shadow-lg backdrop-blur-md'
                 : 'pointer-events-none fixed z-50 max-w-xs rounded-xl border border-white/15 bg-sheet/95 px-3.5 py-2.5 text-xs text-ink/90 shadow-lg backdrop-blur-md'
             }
           >
             <p className="line-clamp-2 leading-relaxed">
-              {dragGhostExcerpt(draggingBlock.block.markdown)}
+              {dragGhostExcerpt(
+                dragState.subject.kind === 'chat_block'
+                  ? dragState.subject.block.markdown
+                  : dragState.subject.message.excerpt,
+              )}
             </p>
             <p className="mt-1 text-[11px] text-[#d4b67f]">
-              {draggingBlock.overDropZone
-                ? openSideThreadId
-                  ? 'Release to add to thread'
-                  : 'Release to start a thread'
-                : 'Drag to right side'}
+              {dragState.overExpandTarget
+                ? 'Release to expand into a new branch'
+                : dragState.overDropZone
+                  ? openSideThreadId
+                    ? 'Release to add to thread'
+                    : 'Release to start a thread'
+                  : dragState.subject.kind === 'chat_block'
+                    ? 'Drag to right side'
+                    : 'Drag onto Expand here'}
             </p>
           </div>
         )}

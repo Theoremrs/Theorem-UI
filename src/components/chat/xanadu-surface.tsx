@@ -110,6 +110,13 @@ export type DraggingBlockState = {
   overDropZone: boolean
 }
 
+/** A sent user message, whole, as an expansion seed. */
+export type ExpandableMessage = {
+  messageId: string
+  /** What the drag ghost shows; never sent, as Theorem reads the text itself. */
+  excerpt: string
+}
+
 export type XanaduSurfaceContextValue = {
   enabled: boolean
   tracesByBlockId: ReadonlyMap<string, readonly BlockTraceLink[]>
@@ -127,6 +134,18 @@ export type XanaduSurfaceContextValue = {
   onMoveToMargin?: (block: ResponseBlock) => void
   onToggleSelectSeed?: (block: ResponseBlock) => void
   onNavigateDestination?: (trace: BlockTraceLink) => void
+  /** Deliberate "Expand into new branch" of a settled block: one expansion. */
+  onExpandBlock?: (block: ResponseBlock) => void
+  /** The same action on a persisted user message. */
+  onExpandMessage?: (message: ExpandableMessage) => void
+  /** Pointer drag of a persisted user message; only "Expand here" takes it. */
+  onStartMessagePointerDrag?: (
+    message: ExpandableMessage,
+    startX: number,
+    startY: number,
+  ) => void
+  /** User messages Theorem has stored; only these can seed an expansion. */
+  persistedMessageIds?: ReadonlySet<string>
 }
 
 const INERT_CONTEXT: XanaduSurfaceContextValue = {
@@ -159,6 +178,10 @@ export const XanaduSurfaceProvider: FC<
   onMoveToMargin,
   onToggleSelectSeed,
   onNavigateDestination,
+  onExpandBlock,
+  onExpandMessage,
+  onStartMessagePointerDrag,
+  persistedMessageIds,
 }) => {
   const ctx = useMemo<XanaduSurfaceContextValue>(
     () => ({
@@ -174,6 +197,10 @@ export const XanaduSurfaceProvider: FC<
       onMoveToMargin,
       onToggleSelectSeed,
       onNavigateDestination,
+      onExpandBlock,
+      onExpandMessage,
+      onStartMessagePointerDrag,
+      persistedMessageIds,
     }),
     [
       tracesByBlockId,
@@ -187,6 +214,10 @@ export const XanaduSurfaceProvider: FC<
       onMoveToMargin,
       onToggleSelectSeed,
       onNavigateDestination,
+      onExpandBlock,
+      onExpandMessage,
+      onStartMessagePointerDrag,
+      persistedMessageIds,
     ],
   )
   return (
