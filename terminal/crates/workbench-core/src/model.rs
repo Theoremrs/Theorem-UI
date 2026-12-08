@@ -1197,6 +1197,14 @@ impl Model {
         version: u32,
         state: &Value,
     ) -> (Box<dyn Panel>, bool) {
+        // A document's history is never built as a way to show the live
+        // document: it stays the placeholder that keeps it, read only.
+        if let Some(reason) = self.history_refused(kind, state) {
+            return (
+                Box::new(Unavailable::new(kind.as_str(), reason, state.clone())),
+                false,
+            );
+        }
         match self.unserved(kind, version) {
             None => match self.factories.create(kind, state, version) {
                 Some(panel) => (panel, true),

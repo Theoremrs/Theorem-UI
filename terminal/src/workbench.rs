@@ -4863,6 +4863,232 @@ mod tests {
         assert_eq!(hosted(&source).1, "document");
     }
 
+    /// Answer every `documentOpen` among `effects` with `text`, then draw a frame.
+    fn answer_single_opens(core: &mut Core, effects: Vec<Effect>, text: &str) {
+        use theorem_workbench_core::{
+            Completion, CompletionPayload, EffectBody, Outcome, Revision,
+            completion::DocumentOpened,
+        };
+        for open in effects
+            .iter()
+            .filter(|e| matches!(e.body, EffectBody::DocumentOpen { .. }))
+        {
+            let done = Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
+                .with_revision(Revision::Seq(1))
+                .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+                    text: text.into(),
+                    revision: Revision::Seq(1),
+                    saved_revision: Some(Revision::Seq(1)),
+                    dirty: false,
+                    read_only: None,
+                    pending: vec![],
+                }));
+            let done = match open.generation {
+                Some(g) => done.with_generation(g),
+                None => done,
+            };
+            let _ = core.update(Msg::Completion(done));
+        }
+        core.step(AREA, CELL, Theme::plain());
+    }
+
+    /// /code's Editor module: kind `document` hosted alone from `state`, its
+    /// document answered with `text`.
+    fn single_document(state: &Value, text: &str) -> Core {
+        let mut core = Core::single_panel(Platform::Other, "document", state);
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-1".into(),
+            environment: Some("e1".into()),
+        }));
+        granted(&mut core, &["documents", "files"]);
+        let effects = core.step(AREA, CELL, Theme::plain()).effects;
+        answer_single_opens(&mut core, effects, text);
+        core
+    }
+
+    fn hosted_kind(core: &Core) -> String {
+        core.model
+            .panel_ids()
+            .next()
+            .map(|(_, kind)| kind.as_str().to_owned())
+            .expect("the hosted panel")
+    }
+
+    /// In /code a person reaches the presentations of the hosted document by
+    /// the default chords; a panel with no other way to show it keeps them.
+    #[test]
+    fn a_single_markdown_document_swaps_by_chord_and_other_panels_keep_the_key() {
+        let text = "# Title\n\nbody\n";
+        let mut core = single_document(&json!({ "workspace": "ws-1", "path": "notes/a.md" }), text);
+        assert_eq!(hosted_kind(&core), "document");
+        let (consumed, effects) = core.key(press("Mod+Alt+F8"));
+        assert!(consumed, "the presentation chord is the workbench's here");
+        let mut effects = effects;
+        effects.extend(core.step(AREA, CELL, Theme::plain()).effects);
+        answer_single_opens(&mut core, effects, text);
+        assert_eq!(hosted_kind(&core), "markdown", "shown as the Markdown panel");
+        let (consumed, _) = core.key(press("Mod+Alt+F8"));
+        assert!(consumed);
+        assert_eq!(hosted_kind(&core), "document", "and back");
+
+        // Negative controls: a source file and a terminal keep the chord.
+        let mut source = single_document(
+            &json!({ "workspace": "ws-1", "path": "src/a.rs" }),
+            "fn main() {}\n",
+        );
+        let (consumed, _) = source.key(press("Mod+Alt+F8"));
+        assert!(!consumed, "a source file has no other way: the key is not taken");
+        assert_eq!(hosted_kind(&source), "document");
+        let mut shell = Core::single_panel(
+            Platform::Other,
+            "shell",
+            &json!({ "v": 1, "workspace": "ws-1", "session": "pty-7", "backend": "native" }),
+        );
+        granted(&mut shell, &["environment"]);
+        shell.step(AREA, CELL, Theme::plain());
+        for key in ["Mod+Alt+F7", "Mod+Alt+F8"] {
+            let (consumed, _) = shell.key(press(key));
+            assert!(!consumed, "{key} stays the terminal program's");
+            assert!(!shell.model.focus().modal);
+        }
+        assert_eq!(hosted_kind(&shell), "shell");
+    }
+
+    /// The chooser opens over the hosted panel, a choice swaps it, and Escape
+    /// gives the keys back to the panel with its draft as it was.
+    #[test]
+    fn a_single_panel_chooser_swaps_on_choice_and_escape_returns_to_the_draft() {
+        let text = "# Title\n\nbody\n";
+        let mut core = single_document(&json!({ "workspace": "ws-1", "path": "notes/a.md" }), text);
+        let (consumed, _) = core.key(press("Mod+Alt+F7"));
+        assert!(consumed);
+        assert!(core.model.focus().modal, "the chooser holds the keys");
+        let rows = core
+            .model
+            .picker()
+            .rows(core.model.registry(), core.model.capabilities(), core.model.pinned());
+        let at = rows
+            .iter()
+            .position(|r| r.panel.as_str() == "markdown")
+            .expect("Markdown is listed");
+        let screen = drawn(&core);
+        assert!(screen.contains("Show as"), "{screen}");
+        assert!(screen.contains(&rows[at].title), "{screen}");
+        // Typing narrows the rows to Markdown's; Enter chooses it.
+        for c in rows[at].title.chars().filter(char::is_ascii_alphabetic) {
+            let (consumed, _) = core.key(press(&c.to_string()));
+            assert!(consumed, "the chooser reads what is typed");
+        }
+        let (_, effects) = core.key(press("Enter"));
+        let mut effects = effects;
+        effects.extend(core.step(AREA, CELL, Theme::plain()).effects);
+        answer_single_opens(&mut core, effects, text);
+        assert!(!core.model.focus().modal);
+        assert_eq!(hosted_kind(&core), "markdown");
+
+        // A Visual block typed in, not committed.
+        let _ = core.key(press("Enter"));
+        let _ = core.update(Msg::Text("kept-draft".into()));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(drawn(&core).contains("kept-draft"), "{}", drawn(&core));
+
+        // The chooser opened and closed with Escape leaves the draft, and the
+        // keyboard is the panel's again.
+        core.key(press("Mod+Alt+F7"));
+        assert!(core.model.focus().modal);
+        assert!(!drawn(&core).contains("kept-draft"), "drawn over the panel");
+        core.key(press("Escape"));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(!core.model.focus().modal);
+        let _ = core.update(Msg::Text("+more".into()));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(drawn(&core).contains("kept-draft+more"), "{}", drawn(&core));
+
+        // A way that cannot show the document is refused; panel and draft stay.
+        let id = core.model.panel_ids().next().unwrap().0.as_str().to_owned();
+        let (outcome, _) = core.person_act("panel.presentation.use:shell", Some(&id));
+        assert!(matches!(outcome, AgentOutcome::Refused { .. }), "{outcome:?}");
+        core.step(AREA, CELL, Theme::plain());
+        assert_eq!(hosted_kind(&core), "markdown");
+        assert!(drawn(&core).contains("kept-draft+more"), "{}", drawn(&core));
+
+        // The hosted panel's node offers the ways, as a tab does.
+        let tree = semantics(&core.model);
+        let root = tree.nodes.iter().find(|n| n.id == tree.root).unwrap();
+        let offered = |action: &str| {
+            root.actions
+                .iter()
+                .find(|a| a.id.as_str() == action)
+                .map(|a| a.enabled)
+        };
+        assert_eq!(offered("panel.presentation.use:document"), Some(true));
+        assert_eq!(offered("panel.presentation.use:markdown"), Some(false));
+    }
+
+    /// Unsaved edits in the hosted editor refuse the swap and stay.
+    #[test]
+    fn a_single_panel_swap_with_unsaved_edits_is_refused_and_keeps_them() {
+        let text = "# Title\n\nbody\n";
+        let mut core = single_document(&json!({ "workspace": "ws-1", "path": "notes/a.md" }), text);
+        let _ = core.update(Msg::Text("unsaved ".into()));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(core.model.single_panel_tab_label().unwrap().modified);
+        let tree = semantics(&core.model);
+        let root = tree.nodes.iter().find(|n| n.id == tree.root).unwrap();
+        assert!(
+            root.actions
+                .iter()
+                .any(|a| a.id.as_str() == "panel.presentation.use:markdown" && a.enabled),
+            "{:?}",
+            root.actions
+        );
+        core.model.capture_notices();
+        let (consumed, _) = core.key(press("Mod+Alt+F8"));
+        assert!(consumed);
+        let refused = core.model.take_captured();
+        assert!(
+            refused.iter().any(|n| format!("{n:?}").contains("not saved")),
+            "{refused:?}"
+        );
+        core.step(AREA, CELL, Theme::plain());
+        assert_eq!(hosted_kind(&core), "document");
+        assert!(core.model.single_panel_tab_label().unwrap().modified);
+        assert!(drawn(&core).contains("unsaved # Title"), "{}", drawn(&core));
+    }
+
+    /// A document's history saved with a presentation mounts as what it is:
+    /// the kind asked for, read only, never the live, writable Markdown panel.
+    #[test]
+    fn a_single_panel_history_snapshot_never_remounts_as_a_writable_presentation() {
+        use theorem_workbench_core::EffectBody;
+        let state = json!({
+            "workspace": "ws-1", "repository": "repo", "commit": "abc1234def",
+            "path": "notes/a.md", "revision": true, "presentation": "markdown"
+        });
+        let mut core = Core::single_panel(Platform::Other, "document", &state);
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-1".into(),
+            environment: Some("e1".into()),
+        }));
+        granted(&mut core, &["documents", "files"]);
+        let effects = core.step(AREA, CELL, Theme::plain()).effects;
+        assert_eq!(hosted_kind(&core), "document", "never another presentation");
+        let id = core.model.panel_ids().next().unwrap().0.clone();
+        assert!(core.model.is_unavailable(&id), "read only: no live panel");
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::DocumentOpen { .. })),
+            "the live document is not opened: {effects:?}"
+        );
+        let typed = core.update(Msg::Text("x".into()));
+        assert!(typed.is_empty(), "nothing to write: {typed:?}");
+        assert!(core.model.presentations_of(&id).is_empty());
+        let (consumed, _) = core.key(press("Mod+Alt+F8"));
+        assert!(!consumed, "history has no other way to be shown");
+        assert_eq!(core.model.single_panel_state(), Some(state));
+    }
+
     #[test]
     fn single_panel_files_routes_open_to_host_event_and_roundtrips_selection() {
         use theorem_workbench_core::{

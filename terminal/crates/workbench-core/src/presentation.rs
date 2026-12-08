@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::effect::{Effect, EffectKind};
 use crate::ids::{ActionId, PanelInstanceId, PanelKind, ResourceRef};
 use crate::model::{Entry, Model, Notice};
-use crate::panel::Mode;
+use crate::panel::{Mode, OpenTarget};
 use crate::picker::PickerMsg;
 use crate::registry::{ActionIntent, Availability, PickerRow, PresentationEntry, Refusal};
 
@@ -40,40 +40,100 @@ pub(crate) const PRESENTATION_KEY: &str = "presentation";
 /// The mark on the chooser's row for the way the panel shows the document now.
 const CURRENT_MARK: &str = "\u{25cf}";
 
-/// The document a saved panel state names, by the `{workspace, path}` every
-/// document panel is opened from (`OpenTarget::File`).
-pub(crate) fn document_of_state(state: &Value) -> Option<ResourceRef> {
-    let workspace = state.get("workspace")?.as_str()?;
-    let path = state.get("path")?.as_str()?;
-    if state.get("revision").is_some() || path.is_empty() {
-        return None;
+/// The document a saved panel state names, told apart once from its fields.
+///
+/// Two kinds of state name a document by `{workspace, path}`. A live panel
+/// (the editor, the Markdown panel) writes the document as it is now, and a
+/// number under `revision`: only the revision its view was accepted at, which
+/// restoring clamps to whatever text arrives. A file as it was at a commit
+/// (`OpenTarget::Revision`) is history: its state carries the `commit` it was
+/// read at and a `revision` that is not such a number (`true`). History is
+/// read only, so it is never shown another way and never mounted as a panel
+/// that would read, and could write, the live document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SavedDocument {
+    Live {
+        workspace: String,
+        path: String,
+    },
+    Snapshot {
+        workspace: String,
+        path: String,
+        repository: Option<String>,
+        commit: Option<String>,
+    },
+}
+
+impl SavedDocument {
+    /// The document `state` names, or `None` when it names none.
+    pub(crate) fn of(state: &Value) -> Option<Self> {
+        let workspace = state.get("workspace")?.as_str()?.to_owned();
+        let path = state.get("path")?.as_str()?.to_owned();
+        if path.is_empty() {
+            return None;
+        }
+        let text = |key: &str| state.get(key).and_then(Value::as_str).map(str::to_owned);
+        let historical = state.get("commit").is_some()
+            || state.get("revision").is_some_and(|r| r.as_u64().is_none());
+        Some(if historical {
+            Self::Snapshot {
+                workspace,
+                path,
+                repository: text("repository"),
+                commit: text("commit"),
+            }
+        } else {
+            Self::Live { workspace, path }
+        })
     }
-    Some(ResourceRef::Document {
-        workspace: workspace.to_owned(),
-        resource_id: path.to_owned(),
-    })
+
+    /// The live document, as a panel showing it is bound; `None` for history.
+    pub(crate) fn live(&self) -> Option<ResourceRef> {
+        match self {
+            Self::Live { workspace, path } => Some(ResourceRef::Document {
+                workspace: workspace.clone(),
+                resource_id: path.clone(),
+            }),
+            Self::Snapshot { .. } => None,
+        }
+    }
+
+    /// The target history was opened from, when its state names it whole.
+    fn snapshot_target(&self) -> Option<OpenTarget> {
+        match self {
+            Self::Snapshot {
+                workspace,
+                path,
+                repository: Some(repository),
+                commit: Some(commit),
+            } => Some(OpenTarget::Revision {
+                workspace: workspace.clone(),
+                repository: repository.clone(),
+                commit: commit.clone(),
+                path: path.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The live document a saved panel state names (see [`SavedDocument`]).
+pub(crate) fn document_of_state(state: &Value) -> Option<ResourceRef> {
+    SavedDocument::of(state)?.live()
 }
 
 impl Model {
     /// The kind to mount for a single hosted panel asked for as `kind` from
     /// `state`: the presentation the state was saved from when it and `kind`
-    /// are both declared ways to show the state's document, else `kind`.
+    /// are both declared ways to show the state's live document, else `kind`.
+    /// History is mounted as the kind asked for, never another presentation.
     pub(crate) fn presentation_saved_in(&self, kind: &PanelKind, state: &Value) -> PanelKind {
         let saved = state
             .get(PRESENTATION_KEY)
             .and_then(Value::as_str)
             .map(PanelKind::new)
             .filter(|saved| saved != kind && self.factories.has(saved));
-        // The document's identity alone: a Markdown panel's state also carries
-        // the revision its view was accepted at, which is not a snapshot.
-        let resource = state
-            .get("workspace")
-            .and_then(Value::as_str)
-            .zip(state.get("path").and_then(Value::as_str))
-            .map(|(workspace, path)| ResourceRef::Document {
-                workspace: workspace.to_owned(),
-                resource_id: path.to_owned(),
-            });
+        let resource = SavedDocument::of(state).and_then(|doc| doc.live());
         let (Some(saved), Some(resource)) = (saved, resource) else {
             return kind.clone();
         };
@@ -84,6 +144,47 @@ impl Model {
         } else {
             kind.clone()
         }
+    }
+
+    /// Why a panel of `kind` must not be built from `state`: the state is a
+    /// document's history and `kind` is a way to show the live document that
+    /// does not open that history. Built, it would read the live document
+    /// under the history's name and could write it. `None` otherwise.
+    pub(crate) fn history_refused(&self, kind: &PanelKind, state: &Value) -> Option<String> {
+        let doc = SavedDocument::of(state)?;
+        let SavedDocument::Snapshot {
+            workspace, path, ..
+        } = &doc
+        else {
+            return None;
+        };
+        let target = doc.snapshot_target();
+        if target
+            .as_ref()
+            .and_then(|t| self.factories.opener_of(t))
+            .is_some_and(|opener| opener == kind)
+        {
+            return None;
+        }
+        let document = ResourceRef::Document {
+            workspace: workspace.clone(),
+            resource_id: path.clone(),
+        };
+        let presents = self
+            .registry
+            .presentations_for(&document, &self.caps)
+            .iter()
+            .any(|e| &e.kind == kind);
+        if !presents {
+            return None;
+        }
+        Some(match target {
+            Some(target) => format!(
+                "This build has no panel that can open {}.",
+                target.describe()
+            ),
+            None => format!("This build cannot show \"{path}\" as it was at an earlier revision."),
+        })
     }
 
     /// The document panel `id` shows, or (for a placeholder that kept a

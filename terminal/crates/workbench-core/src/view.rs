@@ -4,6 +4,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Direction, Rect};
 use ratatui::style::Style;
+use ratatui::widgets::{Clear, Widget};
 use theorem_workbench_dock::{
     GroupFrame, PaneControl, Presentation, SolvedFrame, Suppressed, TabFrame,
 };
@@ -11,7 +12,8 @@ use theorem_workbench_dock::{
 use crate::icons::{PlacedIcon, take_icons};
 use crate::ids::PanelInstanceId;
 use crate::model::Model;
-use crate::panel::ViewCtx;
+use crate::panel::{Panel, ViewCtx};
+use crate::panels::PickerPanel;
 use crate::theme::Theme;
 use theorem_workbench_text::visible::{hidden, joins_emoji};
 
@@ -50,6 +52,24 @@ fn draw_frame(model: &Model, area: Rect, buf: &mut Buffer, theme: &Theme) {
                     focused: model.focus().window,
                     panel: Some(id),
                     picker: None,
+                    capabilities: &model.caps,
+                },
+            );
+        }
+        // The presentation chooser, over the panel's body: the picker's own
+        // drawing, where its layout puts it, on a cleared ground.
+        if let Some(picker) = model.picker_view() {
+            Clear.render(area, buf);
+            buf.set_style(area, theme.bg);
+            PickerPanel.view(
+                area,
+                buf,
+                &ViewCtx {
+                    theme,
+                    workspace: &model.workspace,
+                    focused: model.focus().window,
+                    panel: None,
+                    picker: Some(&picker),
                     capabilities: &model.caps,
                 },
             );

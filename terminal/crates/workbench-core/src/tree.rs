@@ -8,7 +8,7 @@ use theorem_workbench_dock::{GroupFrame, GroupId, Role as DockRole, SolvedFrame,
 use crate::caret::escaped;
 use crate::ids::{ActionId, PanelInstanceId, ResourceRef};
 use crate::model::Model;
-use crate::panel::ViewCtx;
+use crate::panel::{Panel, ViewCtx};
 use crate::panels::{ACTION_TAB_CLOSE, ACTION_TAB_FOCUS};
 use crate::registry::Availability;
 use crate::semantics::{Node, NodeAction, NodeId, Role, SemanticTree};
@@ -479,10 +479,11 @@ fn single_panel_semantics(model: &Model, area: Rect) -> SemanticTree {
     if let Some(pid) = model.single_panel_id()
         && let Some(entry) = model.panels.get(pid)
     {
+        // Under the open chooser the panel does not hold the keys.
         let cx = ViewCtx {
             theme: &theme,
             workspace: model.workspace(),
-            focused: window,
+            focused: window && !model.focus().modal,
             panel: Some(pid),
             picker: None,
             capabilities: model.capabilities(),
@@ -499,6 +500,30 @@ fn single_panel_semantics(model: &Model, area: Rect) -> SemanticTree {
         if let Some(binding) = entry.panel.binding() {
             root.binding = binding.resource;
             root.revision = binding.revision;
+        }
+        // The hosted panel's node offers the ways to show its document, as a
+        // tab does in the workbench.
+        describe_presentation(model, pid, &mut root);
+    }
+    // The presentation chooser over the panel, as the picker names itself.
+    if let Some(picker) = model.picker_view() {
+        let cx = ViewCtx {
+            theme: &theme,
+            workspace: model.workspace(),
+            focused: window,
+            panel: None,
+            picker: Some(&picker),
+            capabilities: model.capabilities(),
+        };
+        let chooser = PanelInstanceId::new(crate::panels::PICKER_KIND);
+        let mut picker_nodes = crate::panels::PickerPanel.semantics(area, &cx);
+        if !picker_nodes.is_empty() {
+            for node in &mut picker_nodes {
+                node.id = scoped(&chooser, &node.id);
+                node.children = node.children.iter().map(|c| scoped(&chooser, c)).collect();
+            }
+            root.children.push(picker_nodes[0].id.clone());
+            nodes.extend(picker_nodes);
         }
     }
     nodes.insert(0, root);

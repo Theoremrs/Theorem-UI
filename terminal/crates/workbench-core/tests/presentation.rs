@@ -978,3 +978,242 @@ fn a_panel_with_no_document_has_nothing_to_swap() {
     assert_eq!(kind_of(&only, &id2), "text");
     let _ = id;
 }
+
+// ---- a single hosted panel (/code hosts one panel, no dock) ----------------
+
+/// Mount `text` on `path` as the one hosted panel, with its document settled.
+fn single(path: &str) -> (Model, Log, PanelInstanceId) {
+    let (mut m, log) = model();
+    let effects = m.mount_single_panel(
+        &PanelKind::new("text"),
+        &json!({ "workspace": "w", "path": path }),
+    );
+    for e in effects
+        .iter()
+        .filter(|e| e.kind() == EffectKind::DocumentOpen)
+    {
+        send(
+            &mut m,
+            Msg::Completion(Completion::new(e.id, e.resource.clone(), Outcome::Accepted)),
+        );
+    }
+    let id = m.single_panel_id().cloned().expect("the hosted panel");
+    (m, log, id)
+}
+
+fn chord(text: &str) -> KeyInput {
+    theorem_workbench_core::keys::parse_chord(text, Platform::Other).expect("a chord")
+}
+
+/// The default chords of `panel.presentation` and `panel.presentation.next`.
+const CHOOSE: &str = "Mod+Alt+F7";
+const NEXT: &str = "Mod+Alt+F8";
+
+fn drawn(m: &Model) -> String {
+    let area = Rect::new(0, 0, 200, 50);
+    let mut buf = Buffer::empty(area);
+    theorem_workbench_core::view(m, area, &mut buf, &theorem_workbench_core::Theme::plain());
+    (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_owned())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_single_hosted_panel_swaps_its_presentation_by_chord_only_when_another_way_exists() {
+    let (mut m, log, id) = single("a.md");
+    let next = chord(NEXT);
+    assert!(m.takes_chord(&next), "the chord is the workbench's here");
+    m.capture_notices();
+    send(&mut m, Msg::Key(next.clone()));
+    assert!(refusal(&mut m).is_none());
+    assert_eq!(kind_of(&m, &id), "preview", "shown the next way, in place");
+    assert_eq!(m.single_panel_id(), Some(&id), "the same hosted panel");
+    assert_eq!(binding_of(&m, &id).unwrap().resource, doc("a.md"));
+    assert_eq!(log.borrow().as_slice(), ["teardown text destroy=false"]);
+
+    // Negative control: a document only one way can show keeps the chord for
+    // the panel, and nothing is swapped or refused.
+    let (mut m, log, id) = single("a.rs");
+    assert!(!m.takes_chord(&next), "the panel keeps the key");
+    assert!(m.resolve_key_action(&next, Some(&id)).is_none());
+    assert!(m.resolve_key_action(&chord(CHOOSE), Some(&id)).is_none());
+    m.capture_notices();
+    send(&mut m, Msg::Key(next));
+    assert!(refusal(&mut m).is_none(), "the key went to the panel");
+    assert_eq!(kind_of(&m, &id), "text");
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn a_single_hosted_panel_opens_the_chooser_over_its_body_and_escape_gives_the_keys_back() {
+    let (mut m, _, id) = single("a.md");
+    let effects = send(&mut m, Msg::Key(chord(CHOOSE)));
+    assert!(effects.is_empty());
+    assert!(m.picker().holds_keys(), "the chooser holds the keys");
+    assert_eq!(m.picker().page(), Page::Presentations);
+    assert!(m.focus().modal);
+    let screen = drawn(&m);
+    assert!(screen.contains("Show as"), "drawn over the panel: {screen}");
+    assert!(screen.contains("preview view"), "{screen}");
+    assert!(
+        !screen.lines().next().unwrap_or("").starts_with("text"),
+        "{screen}"
+    );
+
+    // A way that needs an ungranted capability says why; nothing changes.
+    send(&mut m, Msg::Picker(PickerMsg::Select(2)));
+    m.capture_notices();
+    send(&mut m, Msg::Key(KeyInput::new(Key::Enter, Mods::NONE)));
+    assert!(refusal(&mut m).unwrap().contains("rich.render"));
+    assert_eq!(kind_of(&m, &id), "text");
+    assert!(m.picker().is_open());
+
+    // Escape closes it; the keyboard is the panel's again (a typed key edits it).
+    send(&mut m, Msg::Key(KeyInput::new(Key::Esc, Mods::NONE)));
+    assert!(!m.picker().is_open());
+    assert!(!m.focus().modal);
+    assert_eq!(m.focus().panel, Some(id.clone()));
+    assert!(drawn(&m).starts_with("text"), "the panel shows again");
+    type_in(&mut m, 'z');
+    assert_eq!(
+        m.panel(&id).and_then(|p| p.tab_label()).map(|l| l.modified),
+        Some(true)
+    );
+
+    // Chosen with unsaved changes, the swap is refused and the edits stay.
+    send(&mut m, Msg::Key(chord(CHOOSE)));
+    send(&mut m, Msg::Picker(PickerMsg::Select(1)));
+    m.capture_notices();
+    send(&mut m, Msg::Key(KeyInput::new(Key::Enter, Mods::NONE)));
+    assert!(refusal(&mut m).unwrap().contains("not saved"));
+    assert_eq!(kind_of(&m, &id), "text");
+    assert_eq!(
+        m.panel(&id).and_then(|p| p.tab_label()).map(|l| l.modified),
+        Some(true)
+    );
+
+    // A clean panel: a click on the preview row chooses it.
+    let (mut m, _, id) = single("a.md");
+    send(&mut m, Msg::Key(chord(CHOOSE)));
+    let row = semantics(&m)
+        .nodes
+        .into_iter()
+        .find(|n| n.name == "preview view")
+        .expect("the chooser's rows are on the tree");
+    let rect = row.rect.expect("a drawn row");
+    send(
+        &mut m,
+        Msg::Pointer(theorem_workbench_core::Pointer {
+            kind: theorem_workbench_core::PointerKind::Down(theorem_workbench_core::Button::Left),
+            x: rect.x + 1,
+            y: rect.y,
+            mods: Mods::NONE,
+            clicks: 1,
+        }),
+    );
+    assert!(!m.picker().is_open());
+    assert_eq!(kind_of(&m, &id), "preview");
+    assert_eq!(m.focus().panel, Some(id));
+
+    // The picker's other pages stay the workbench's.
+    act(&mut m, "workbench.layouts", None);
+    send(&mut m, Msg::Picker(PickerMsg::Open));
+    assert!(!m.picker().is_open(), "no other page over a hosted panel");
+}
+
+#[test]
+fn a_single_hosted_panel_offers_its_presentations_on_its_node() {
+    let (m, _, _) = single("a.md");
+    let tree = semantics(&m);
+    let root = tree
+        .nodes
+        .iter()
+        .find(|n| n.id == tree.root)
+        .expect("the hosted panel's node");
+    assert_eq!(
+        root.state.description.as_deref(),
+        Some("Shown as text view (version 1)")
+    );
+    let action = |id: &str| {
+        root.actions
+            .iter()
+            .find(|a| a.id.as_str() == id)
+            .unwrap_or_else(|| panic!("{id} is offered"))
+            .clone()
+    };
+    assert!(action("panel.presentation").enabled);
+    assert!(action("panel.presentation.next").enabled);
+    assert!(action("panel.presentation.use:preview").enabled);
+    assert!(
+        !action("panel.presentation.use:text").enabled,
+        "shown this way now"
+    );
+    let rich = action("panel.presentation.use:rich");
+    assert!(!rich.enabled);
+    assert!(rich.reason.unwrap().contains("rich.render"));
+
+    // Negative control: one way only. As on a tab, the node names that way
+    // and offers no other: every presentation action is off, with its reason.
+    let (m, _, _) = single("a.rs");
+    let tree = semantics(&m);
+    let root = tree.nodes.iter().find(|n| n.id == tree.root).unwrap();
+    let offered: Vec<_> = root
+        .actions
+        .iter()
+        .filter(|a| a.id.as_str().starts_with("panel.presentation"))
+        .collect();
+    assert!(
+        offered.iter().all(|a| !a.enabled && a.reason.is_some()),
+        "{offered:?}"
+    );
+    assert!(
+        offered
+            .iter()
+            .all(|a| !a.id.as_str().ends_with(":preview") && !a.id.as_str().ends_with(":rich")),
+        "{offered:?}"
+    );
+}
+
+#[test]
+fn history_saved_with_a_presentation_mounts_as_a_read_only_placeholder_of_its_own_kind() {
+    let (mut m, log) = model();
+    let state = json!({
+        "workspace": "w", "repository": "repo", "commit": "abc1234",
+        "path": "a.md", "revision": true, "presentation": "preview"
+    });
+    let effects = m.mount_single_panel(&PanelKind::new("text"), &state);
+    let id = m.single_panel_id().cloned().unwrap();
+    assert_eq!(kind_of(&m, &id), "text", "never another presentation");
+    assert!(m.is_unavailable(&id), "never a panel on the live document");
+    assert!(
+        effects.iter().all(|e| e.resource != doc("a.md")),
+        "the live document is not opened: {effects:?}"
+    );
+    assert!(m.presentations_of(&id).is_empty());
+    assert_eq!(
+        m.single_panel_state(),
+        Some(state.clone()),
+        "kept as it was"
+    );
+    let typed = send(&mut m, Msg::Text("x".into()));
+    assert!(typed.is_empty());
+    assert!(log.borrow().is_empty());
+
+    // Positive control: the live document's state, which also carries a
+    // revision (the one its view was accepted at), follows its presentation.
+    let (mut m, _) = model();
+    m.mount_single_panel(
+        &PanelKind::new("text"),
+        &json!({ "workspace": "w", "path": "a.md", "revision": 3, "presentation": "preview" }),
+    );
+    let id = m.single_panel_id().cloned().unwrap();
+    assert_eq!(kind_of(&m, &id), "preview");
+    assert!(!m.is_unavailable(&id));
+}

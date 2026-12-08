@@ -510,17 +510,22 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("follow.pause", "Pause Follow the agent", Focus),
             ActionDescriptor::new("follow.resume", "Resume Follow the agent", Focus),
             // Show the document a panel is bound to another way (R48, AC-59):
-            // the panel stays, and so do its place and its binding.
+            // the panel stays, and so do its place and its binding. The chords
+            // act only when the focused panel shows a document another way
+            // can show (`resolve_key_action`); anywhere else, a terminal
+            // program keeps them.
             ActionDescriptor::new(
                 "panel.presentation",
                 "Choose how this document is shown",
                 Focus,
-            ),
+            )
+            .key("Mod+Alt+F7", KeyScope::Global),
             ActionDescriptor::new(
                 "panel.presentation.next",
                 "Show this document the next way",
                 Focus,
-            ),
+            )
+            .key("Mod+Alt+F8", KeyScope::Global),
             // The person's own name for a tab, kept with the layout.
             // No chord: every free one is a key some terminal program wants.
             ActionDescriptor::new("panel.rename", "Rename this tab", Focus),
