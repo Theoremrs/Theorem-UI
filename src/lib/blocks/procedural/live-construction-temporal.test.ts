@@ -83,6 +83,26 @@ describe('EPG-A18 canonical control over explicit temporal state', () => {
     expect(result?.stateDigest).toBe(sequential.getLatestEvaluation().stateDigest)
   })
 
+  test('the committed state digest ignores the session history that reached it', () => {
+    const fresh = instrument()
+    fresh.seekTick(9)
+    const worked = instrument()
+    op(worked, { action: 'advance', ticks: 20 })
+    // An edit and its undo move the revision without changing the graph.
+    worked.setNodeParams('x', { gain: 0.25 })
+    worked.setNodeParams('x', { gain: 0.5 })
+    op(worked, { action: 'seek', tick: 9 })
+    const a = inspectTemporal(fresh)!
+    const b = inspectTemporal(worked)!
+    expect(b.tick).toBe(9)
+    expect(worked.revision).not.toBe(fresh.revision)
+    expect(b.checkpointDigest).not.toBe(a.checkpointDigest)
+    expect(b.committedStateDigest).toBe(a.committedStateDigest)
+    // Positive control: a different committed state is a different digest.
+    fresh.advanceTick()
+    expect(inspectTemporal(fresh)!.committedStateDigest).not.toBe(a.committedStateDigest)
+  })
+
   test('accepted input is idempotent, fenced by revision and delivered at its tick', () => {
     const w = instrument()
     w.seekTick(0)

@@ -10,7 +10,9 @@
  * `acceptTemporalInput`, `extractGraphComponent`), so an agent has no path
  * around their budgets, revision fences or digest checks.
  */
+import { canonicalJson } from '@theorem/runtime'
 import type { ComponentExtraction } from './graph-component'
+import { materialSha256 } from './material-contract'
 import type { ProceduralWorld } from './world'
 
 /**
@@ -56,7 +58,13 @@ export interface TemporalInspection {
   readonly playing: boolean
   readonly fps: number
   readonly seed: number
+  /** The checkpoint record's digest: it binds this session's revision and epoch. */
   readonly checkpointDigest: string
+  /**
+   * The committed state alone (graph, seed, tick and delay queues), so a
+   * fresh process that reaches the same tick reports the same digest (R15).
+   */
+  readonly committedStateDigest: string
   readonly acceptedInputs: number
 }
 
@@ -72,6 +80,9 @@ export function inspectTemporal(world: ProceduralWorld): TemporalInspection | nu
     fps: timeline.fps,
     seed: timeline.seed,
     checkpointDigest: checkpoint.digest,
+    committedStateDigest: materialSha256(
+      canonicalJson({ graphDigest: checkpoint.graphDigest, seed: checkpoint.seed, tick: checkpoint.tick, queues: checkpoint.queues }),
+    ),
     acceptedInputs: checkpoint.inputs.length,
   }
 }
