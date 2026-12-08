@@ -1,0 +1,36 @@
+{
+  "observed_at": "2026-12-08T05:56:01.061Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3102/code [data-code-module=review] [data-prepared-evidence]",
+  "raw": {
+    "review_mounted": true,
+    "section": true,
+    "status": null,
+    "buttons": [
+      "Run now"
+    ],
+    "watches": [
+      {
+        "topic": "deps-2a779dbb",
+        "status": "current",
+        "refused": false,
+        "role": null,
+        "rows": [
+          "topic_document:43d427a7191d53076594ebee71ff9321948fe627f84d9844521e5661766dbf62"
+        ],
+        "links": [
+          "http://127.0.0.1:8487/2a779dbb-a"
+        ],
+        "receipt_id": "dependency_watch_receipt:23f545e2c080cec3820ac09972014f11e7c8f09d27a3014960ffbc30da5a0c51",
+        "receipt": "Receiptdependency_watch_receipt:23f545e2c080cec3820ac09972014f11e7c8f09d27a3014960ffbc30da5a0c51 · generation 2 · automatic runBasiscommitted sha256:88eec · live sha256:88eecCommitted2026-12-08 05:55 UTCEnginelotus@aa81339c813e",
+        "limits": "These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.2 sources evaluated; 2 computed in this run, 0 reused from the previous result.Model: openrouter/deepseek/deepseek-v4-flash-0731.",
+        "ran": null,
+        "run_failed": null,
+        "text": "deps-2a779dbb · deps-2a779dbb.toml\ncurrent\nRun now\n\nCurrent: the committed result answers the current inputs\n\nhttp://127.0.0.1:8487/2a779dbb-a\nkept · topic-fetch:topic_work:ca02b926126ff93f3e9db00d506a89b6917ad5d2a7c5e85ee0229b296f4c624d:0 · sha256:bad7e28d020a8efac9461fc3b478994c83321af1014b5d61596036acbfcdadc2 · fetched 2026-12-08 05:54 UTC\nReceipt\ndependency_watch_receipt:23f545e2c080cec3820ac09972014f11e7c8f09d27a3014960ffbc30da5a0c51 · generation 2 · automatic run\nBasis\ncommitted sha256:88eec · live sha256:88eec\nCommitted\n2026-12-08 05:55 UTC\nEngine\nlotus@aa81339c813e\nThese are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.\n2 sources evaluated; 2 computed in this run, 0 reused from the previous result.\nModel: openrouter/deepseek/deepseek-v4-flash-0731."
+      }
+    ],
+    "diagnostics": null
+  }
+}
