@@ -1,11 +1,14 @@
 # Authoring an immersive publication (WP7 handoff)
 
 Status: Phase A foundation. This is how a Phase B author builds on what exists today. Every API named
-here is in the tree at this branch. Every snippet comes from
+here is in the tree at this branch. Every snippet but one comes from
 `test/fixtures/immersive/reference-publication.html`, which `src/lib/blocks/immersive-library.test.ts`
-type-checks against these APIs ("calls only documented bridge APIs, and type-checks against them"). Nothing below is a launch, a DNS change or a public
-access switch. The contracts are in [CONTRACTS.md](./CONTRACTS.md). What is proven, and how, is in
-[EVIDENCE.md](./EVIDENCE.md).
+type-checks against these APIs ("calls only documented bridge APIs, and type-checks against them").
+The exception is `theorem.surfaces.release`, which the fixture never calls.
+
+Nothing below is a launch, a DNS change or a public access switch. Immersive publications are **off
+unless the Theorem server sets `THEOREM_IMMERSIVE_PUBLICATIONS_ENABLED`** (C2). The contracts are in
+[CONTRACTS.md](./CONTRACTS.md). What is proven, and how, is in [EVIDENCE.md](./EVIDENCE.md).
 
 ## 1. What a publication is
 
@@ -26,8 +29,11 @@ Phase B must ask for each one separately (PLAN.md, Open risks).
 Authority does not live in authored JS. The App asks; the host decides:
 
 - Tenant, durable work and billing are decided by the server.
-- Surfaces are decided by the host broker.
-- Operations are decided by the manifest's `grants.operations` and by the server's own checks.
+- Surfaces are decided by the host page's broker (Theorem's code, outside the frame), which applies
+  the manifest's `grants.surfaces` and `grants.operations` when slots are declared.
+- An operation such as expand is authorized by the server, by owner and seed. The server does not
+  read publication grants yet, so a grant only limits which slots mount. Before slots are bound to
+  real threads, the server must check the grant itself (PLAN.md, Open risks).
 
 ## 2. Manifest
 
@@ -151,6 +157,10 @@ if (encoded.ok) await kept.set('scene', encoded.text)
 const saved = decodeSceneState(kept.get('scene') ?? null) // { ok: true, state } | { ok: false, reset, reason }
 ```
 
+- **In a publication this state lasts for one page load.** The stage lends the frame in-memory App
+  state (`pinnedAppState(null)`, nothing saved), and the opaque-origin frame has no browser storage.
+  A reload starts from the beginning, so the fixture's resume path does nothing there today. Durable
+  visitor state needs a visitor session (GUEST).
 - Decoding never throws. Unreadable or oversized text, an unknown version or a bad shape gives
   `{ ok: false, reset, reason }`:
   - `reset` is the state to continue from;
@@ -178,7 +188,7 @@ const outcome = await theorem.surfaces.declare({
     },
   ],
 })
-if (!outcome.ok) show(outcome.code) // a SURFACE_REFUSALS code
+if (!outcome.ok) show(outcome.code) // a refusal below, or surface_unavailable
 
 theorem.surfaces.onChange((state) => {
   // { epoch, slots: [{ name, status, reason? }] }
@@ -191,10 +201,15 @@ void theorem.surfaces.release({ epoch, name: 'thread' })
 
 - `bounds` is `{ x, y, width, height, unit: 'px' }` in frame CSS pixels. The fixture's `boundsOf`
   clips them to the viewport.
-- There are at most `MAX_SURFACE_SLOTS` (16) slots, each named by `SLOT_NAME`.
-- Each message is at most `MAX_SURFACE_MESSAGE_BYTES` (16 KiB).
-- Refusals are `SURFACE_REFUSALS`: `surface_not_granted`, `surface_kind_unsupported`,
+- There are at most 16 slots, each named by `/^[a-z][a-z0-9-]{0,31}$/`, and each message is at most
+  16 KiB.
+- The refusal codes are `surface_not_granted`, `surface_kind_unsupported`,
   `surface_version_unsupported`, `surface_message_invalid` and `surface_epoch_stale`.
+- These limits and codes are the host's (`src/lib/immersive/surfaces.ts`: `MAX_SURFACE_SLOTS`,
+  `SLOT_NAME`, `MAX_SURFACE_MESSAGE_BYTES`, `SURFACE_REFUSALS`). `@theorem/immersive` deliberately
+  does not serve that module, so an App writes the codes as strings.
+- Each call answers `{ ok: true, result }` or `{ ok: false, code, message }`. `update` gives
+  `updated` or `not-mounted`, and `release` gives `released` or `not-mounted`.
 - When the host lends no surfaces at all (an App opened anywhere but a publication), every surfaces
   call answers `surface_unavailable`. The App must still work there.
 
@@ -262,7 +277,9 @@ bun run dev                              # UI on http://localhost:3000 (vite)
 bun test src/lib/immersive src/components/immersive src/lib/blocks/immersive-library.test.ts \
   src/server/public-hosts.test.ts
 
-# Staging and activating needs a signed-in session. The e2e scenarios keep one at
+# Staging, activating and the public read need the Theorem server started with
+# THEOREM_IMMERSIVE_PUBLICATIONS_ENABLED=1 (without it every immersive path is a 404),
+# and a signed-in session. The e2e scenarios keep one at
 # $E2E_DATA_DIR/browser-state.json for the UI at $E2E_UI_PORT (default 3102).
 node scripts/immersive/publish-reference.mjs \
   --slug reference --document-id doc_… --position 4 --digest sha256:… --dry-run
@@ -280,6 +297,10 @@ to the pointer's `previous`. Repeating it is refused as a stale conflict
 (`publish_activation_conflict`), so a rollback is never applied twice.
 `publish_rollback_unavailable` means there is no previous revision. The owner view
 (`GET /api/publish/v1/immersive/:slug`) shows the pointer and the staged revisions.
+
+Rollback does not withdraw anything. Every revision the slug ever served stays readable at its
+`/revisions/:revision` address, so visitors keep their pinned version. There is no takedown action
+yet: a bad revision, once activated, stays public by that address until one exists.
 
 **Export and import.** `publication-package.ts` writes a `theorem.immersive-package/1` package:
 
@@ -304,6 +325,10 @@ THEOREM_PUBLIC_HOSTS='{"join.theorem.rs":"join"}'
   agrees with the server only for that exact host.
 - An unset variable means no host routing. A malformed variable is refused, logged and also means no
   host routing: it fails closed.
+- **The allowlist names a slug, not a tenant, and slugs are first come, first served across
+  tenants.** Before any host names a slug, the intended tenant must already hold it (stage it first,
+  then check the owner view). Otherwise whoever stages `join` first controls `join.theorem.rs`.
+  Binding the allowlist to tenant and slug is a follow-up (PLAN.md).
 
 Two more things are not in this phase:
 

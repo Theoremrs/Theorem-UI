@@ -187,6 +187,17 @@ sourceDigest, sourceBytes`), `pointer` is `{active, previous, updatedMs}`, `rece
   itself. The document `contentDigest` covers the whole document record and cannot be recomputed
   from the HTML, so readers check `sourceDigest`: the UI stage and package export refuse to build
   from bytes that do not match it.
+- **Off by default.** The server mounts these routes, owner and public alike, only when
+  `THEOREM_IMMERSIVE_PUBLICATIONS_ENABLED` is `1`, `true`, `yes` or `on`. Otherwise every immersive
+  path is an unrouted `404`: nothing can be staged, activated or served, and the UI's `/p/:slug`
+  shows not-found. Merging this code therefore switches on no public access; enabling it is a
+  deployment decision (spec §1, §7).
+- Slugs are claimed first come, first served across tenants. `THEOREM_PUBLIC_HOSTS` maps a host to a
+  slug, not to a tenant, so the slug must already be held by the intended tenant before a host
+  names it.
+- Rollback moves the active pointer only. A revision the slug ever served stays readable at
+  `/revisions/:revision` so visitors keep their pinned version, and there is no withdraw action yet
+  (PLAN.md, Open risks).
 
 ## C3. Composable surfaces — `theorem.immersive-surfaces/1` (SURF)
 
@@ -219,6 +230,15 @@ outside a publication) answers every `surfaces.*` call with `surface_unavailable
 re-parsed and dropped when they name another workspace. A publication's frame runs with
 `LIMITED_SANDBOX` (scripts only, no `allow` features, popups, forms or top navigation).
 
+Each call answers an outcome, not a bare result: `{ ok: true, result }` or
+`{ ok: false, code, message }`, where `code` is one of the refusals above or `surface_unavailable`.
+`declare`'s `result` is the `{ epoch, slots }` shown in the table. For `update` it is
+`{ status: "updated" | "not-mounted" }`, and for `release` `{ status: "released" | "not-mounted" }`.
+`grants.surfaces` and `grants.operations` are enforced here, by the host page's broker, when slots
+are declared. The server does not read a publication's grants: the expand route authorizes by owner
+and seed alone. That holds only while slots are not bound to real threads. Before they are, the
+server must check the grant and the slot binding (PLAN.md, Open risks).
+
 ## C4. Visitor session and claim (GUEST) — contract status: design, not enabled
 
 **Owners extended:** the existing visitor principal (`rustyred-thg-server/src/public_audience.rs`,
@@ -250,7 +270,10 @@ events and asks for a snapshot `{ epoch, cursor, state }`; an envelope from an o
 `origin: "replay"` events update the projection but never produce operation intents. Scroll, frame
 ticks and seeks are local and cannot call any operation.
 
-Narrative: `{ v: 1, chapters: [{ id, beats: [{ id, span: [start, end] /* normalized 0..1 */, layers }] }] }`.
+Narrative: `{ v: 1, chapters: [{ id, beats: [{ id, span: [start, end] /* normalized 0..1 */, layers, camera? }] }] }`.
+`camera` is `{ x, y, z, zoom }` at the beat's end. The beat moves to it from the previous beat's
+camera. The first beat starts from the identity camera, and a beat without a camera holds the
+previous one.
 `beatAt(progress)` and layer state are pure functions of progress, so any seek sequence is reversible.
 Personal scene state is `{ v, beat, choices, overlay }`, serialized with a version and migrated or
 reset (never thrown away silently) when the version is unknown. The ending is a pure function of the

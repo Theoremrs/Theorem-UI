@@ -17,6 +17,7 @@ is in [EVIDENCE.md](EVIDENCE.md).
 | 4     | Surfaces over the bridge; `@theorem/immersive` library; reference fixture | Theorem-UI | `fdb3ed68`  | C3, C5   | SURF-01..03, SCENE-01..03 |
 | 5     | `/p/$slug`, host allowlist, package import/export, publication stage      | Theorem-UI | `5b30738d`  | C2, C3   | PUB-01..04, INT-04        |
 | 6     | Companion records and checklist                                           | both       | this PR     | n/a      | n/a                       |
+| 7     | Spec-review fixes: immersive routes off by default; concurrent-retry test | Theorem    | `e5f27e399` | C2, C1   | PUB-01..03, XAN-02        |
 
 The order was: WP0 baseline, then the contracts, then WP3 alongside the pure WP4 modules, then WP1
 (owner first, then UI) and WP2, then an independent review whose findings were fixed in slices 2a, 3
@@ -68,6 +69,9 @@ and 5. WP5 stopped at design (below). The WP6 mounted journey was not run.
    which let `/P/slug` on Theorem's own host present a publisher's page as the root.
 10. **Luma v10 is compute-only.** The reference fixture relaxes the graph on the GPU and draws it
     with a 2D canvas, with a static 2D fallback. No second GPU pipeline exists.
+11. **Immersive publications are off by default.** The server mounts the C2 routes only when
+    `THEOREM_IMMERSIVE_PUBLICATIONS_ENABLED` is set. The spec forbids a public access switch in this
+    task, and merging to `main` deploys, so mounting them unconditionally would have been that switch.
 
 ## GUEST (WP5): design, not enabled
 
@@ -127,6 +131,22 @@ Proposed design, for decision:
   for a new action, so this only affects hand-made clients.
 - Publication frames can no longer go fullscreen or open links in new tabs. Phase B must ask for each
   one.
+- **Publication grants are enforced in the host page only.** The broker applies `grants.surfaces`
+  and `grants.operations` when slots are declared. The expand route never reads a publication's
+  grants and authorizes by owner and seed. This is safe only while slots stay placeholders. Before
+  a slot binds to a real thread, the server must check the grant and the slot binding.
+- **A host name follows a slug, and slugs are first come, first served.** `THEOREM_PUBLIC_HOSTS`
+  maps host to slug only. Until it binds tenant and slug, the intended tenant must hold a slug before
+  any host names it.
+- **No withdraw.** Rollback moves the pointer, but every revision a slug ever served stays readable
+  by its revision address, so a harmful revision cannot be taken down.
+- **Visitor scene state lasts one page load** in a publication (`pinnedAppState(null)`, opaque-origin
+  frame). Durable personal state waits for GUEST.
+- `initialScene` and `entry.guided` are validated, stored and projected, but nothing reads them yet,
+  and there is no "skip the guided experience" control (WP6).
+- The expansion tests run their turns on the rule lane through a `#[cfg(test)]` seam
+  (`expansion_turn_model`). The production request, which names no model and runs on the front role,
+  is not exercised by any test.
 - Two test-order hazards predate this work and are not fixed here: UI
   `notebook-artifact.test.tsx` leaves a cached CSRF bootstrap that `openui/publication.test.ts` then
   reads, and Rust `theorem_chat_sessions` fails when it shares a process with the chat-turn tests (a
@@ -139,4 +159,7 @@ Proposed design, for decision:
 - A mounted acceptance runner (`scripts/e2e/immersive-publication.mjs`) for PUB-01..03, SURF-01..03,
   XAN-01..03 and SCENE-01..03, extending the `run-immersive-1.1-acceptance.mjs` environment.
 - A workspace event stream owner in Theorem, so `immersiveEvents` can be lent to frames (SCENE-02).
+- A server-side check of a publication's grants and slot binding, before slots bind to real threads.
+- A tenant-bound host allowlist, and a withdraw action for revisions.
+- A consumer for `initialScene` and `entry.guided`, with a skip control.
 - GUEST, after B-GUEST-1..4.
