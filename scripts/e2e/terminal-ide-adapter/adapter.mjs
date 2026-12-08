@@ -377,6 +377,8 @@ async function handle(method, params) {
         stateFile: UI_STATE,
         chrome: CHROME,
         fault: FAULT,
+        // How long the first mount of /code may take (a large store answers its first reads slowly).
+        ...(process.env.THEOREM_IDE_UI_MOUNT_TIMEOUT_MS ? { timeout: Number(process.env.THEOREM_IDE_UI_MOUNT_TIMEOUT_MS) } : {}),
       })
     }
     const out = {
@@ -1030,6 +1032,17 @@ async function handle(method, params) {
     return { ...read, evidence: evidenceOf(['owner'], `owner:${UI_ORIGIN}/graphql triggerTopicsForEvent`, `trigger-${params.node_id}`, read) }
   }
 
+  // Adapter extension: the dependency-watch owner's explicit run (runDependencyWatch), the same mutation
+  // Review's Run now sends (src/lib/theorem/dependency-watch.ts); the owner's answer (stage, commit, view) is
+  // returned as it came, refusals included.
+  if (method === 'owner.watch.run') {
+    if (!fx.mounted) throw new BlockedError(`owner.watch.run ${MOUNT_ONLY}`)
+    const started = Date.now()
+    const read = await fx.mounted.graphql('mutation($topicId: String!) { runDependencyWatch(topicId: $topicId) }', { topicId: String(params.topic_id) }, { mutation: true })
+    const timed = { ...read, started_at_ms: started, answered_at_ms: Date.now() }
+    return { ...timed, evidence: evidenceOf(['owner'], `owner:${UI_ORIGIN}/graphql runDependencyWatch(${params.topic_id})`, `watch-run-${params.topic_id}`, timed) }
+  }
+
   if (method === 'owner.document.edit') {
     const res = params.resource
     const head = await hostOp(fx, res.workspace_id, 'documents.head', { resource_id: res.resource_id }, params.actor_id)
@@ -1105,6 +1118,15 @@ async function handle(method, params) {
       await fx.mounted.navigate(String(params.path))
       return { outcome: 'accepted', operation_id: `nav-${randomUUID()}`, path: 'mounted:page.goto' }
     }
+    // Leaves /code for another page of the app, so no Code module stays mounted (what remains is read back
+    // through observe.location's code_modules, never assumed).
+    if (act === 'code.leave') {
+      if (!fx.mounted) throw new BlockedError(`ui.action code.leave ${MOUNT_ONLY}`)
+      const target = String(params.path ?? '/')
+      if (/^\/code(\/|\?|$)/.test(target)) throw new Error(`code.leave needs a path outside /code, not ${target}`)
+      await fx.mounted.page.goto(new URL(target, UI_ORIGIN).href, { waitUntil: 'domcontentloaded' })
+      return { outcome: 'accepted', operation_id: `leave-${randomUUID()}`, path: 'mounted:page.goto outside /code' }
+    }
     if (act === 'type') {
       if (!fx.mounted) throw new BlockedError(`ui.action type ${MOUNT_ONLY}`)
       await fx.mounted.page.keyboard.type(String(params.text ?? ''), { delay: 20 })
@@ -1121,8 +1143,8 @@ async function handle(method, params) {
     }
     if (act === 'tab.reopen') {
       const instance = mountedView(fx, params.view_id)
-      await fx.mounted.reopenTab(String(params.label), instance)
-      return { outcome: 'accepted', operation_id: `tab-${randomUUID()}`, path: 'mounted:tab bar Reopen' }
+      const via = await fx.mounted.reopenTab(String(params.label), instance, params.kind ? String(params.kind) : undefined)
+      return { outcome: 'accepted', operation_id: `tab-${randomUUID()}`, path: `mounted:${via}` }
     }
     if (act === 'tabs.split' || act === 'tabs.maximize') {
       if (!fx.mounted) throw new BlockedError(`ui.action ${act} ${MOUNT_ONLY}`)
@@ -1345,6 +1367,16 @@ async function handle(method, params) {
       return { outcome: 'accepted', operation_id: opId, path: 'owner-api:host terminal.control' }
     }
 
+    // Adapter extension (not a contract action, not a person's gesture): a file as it was at a Git
+    // revision, revealed through the product's reveal bus (useFollow.requestReveal, historical: true),
+    // the intent Review's "View snapshot" and agents send. What it mounts is read back, never assumed.
+    if (act === 'reveal.historical') {
+      if (!fx.mounted) throw new BlockedError(`ui.action reveal.historical ${MOUNT_ONLY}`)
+      const res = params.resource
+      const ack = await fx.mounted.revealHistorical({ workspaceId: res.workspace_id, path: res.resource_id, revision: String(params.revision) })
+      return { outcome: ack?.ok ? 'accepted' : 'refused', acknowledgement: ack, operation_id: `reveal-${randomUUID()}`, path: 'mounted:useFollow.requestReveal (product reveal bus, historical)' }
+    }
+
     // Adapter extensions (not contract actions) for the prepared-intelligence journey (IDE-015, IDE-072).
     if (act === 'search.rail') {
       if (!fx.mounted) throw new BlockedError(`ui.action search.rail ${MOUNT_ONLY}`)
@@ -1483,12 +1515,14 @@ async function handle(method, params) {
       }
     }
     const m = matches.find((x) => x.shown) ?? matches[0]
+    // A file shown at a revision is historical whichever panel draws it (the Editor shows it in a
+    // separate read-only pane and hides its live panel meanwhile).
     const editorKind =
-      m.panel_kind === 'document'
-        ? m.editor_historical === 'true'
-          ? 'historical'
-          : 'source'
-        : m.panel_kind === 'shell'
+      m.editor_historical === 'true'
+        ? 'historical'
+        : m.panel_kind === 'document'
+          ? 'source'
+          : m.panel_kind === 'shell'
           ? 'terminal'
           : m.panel_kind ?? m.module
     return {
@@ -1506,6 +1540,11 @@ async function handle(method, params) {
       accessible_input: m.input_label,
       rect: m.rect,
       rendered_text: m.rendered_text,
+      module_text: m.module_text,
+      hidden_panels: m.hidden_panels,
+      writable_inputs: m.writable_inputs,
+      readonly_marks: m.readonly_marks,
+      text_fields: m.text_fields,
       evidence: evidenceOf(['dom', 'a11y'], `mounted:${UI_ORIGIN}/code`, `view-${instance}`, raw),
     }
   }
@@ -1533,6 +1572,16 @@ async function handle(method, params) {
     return { ...read, evidence: evidenceOf(['dom'], `mounted:${UI_ORIGIN}/code [data-code-module=review] [data-prepared-evidence]`, 'prepared-evidence', read) }
   }
 
+  if (method === 'observe.presentation') {
+    const instance = mountedView(fx, params.view_id)
+    const read = await fx.mounted.presentation(instance)
+    return {
+      view_id: params.view_id,
+      ...read,
+      evidence: evidenceOf(['dom', 'a11y'], `mounted:${UI_ORIGIN}/code [data-module-instance=${instance}] [data-semantic-overlay] + Accessibility.getFullAXTree`, `presentation-${instance}`, read),
+    }
+  }
+
   if (method === 'observe.watch') {
     const topicId = String(params.topic_id)
     const read = await fx.mounted.graphql('query($topicId: String!) { dependencyWatch(topicId: $topicId) }', { topicId })
@@ -1541,6 +1590,29 @@ async function handle(method, params) {
       watch: read.data?.dependencyWatch ?? null,
       errors: read.errors ?? null,
       evidence: evidenceOf(['owner'], `owner:${UI_ORIGIN}/graphql dependencyWatch(${topicId})`, `watch-${topicId}`, read),
+    }
+  }
+
+  // The loopback source server's own request log (release-notes-pages.mjs appends every request it answers):
+  // which pages the owner fetched, and when, as the publisher saw it.
+  if (method === 'observe.source_requests') {
+    const dir = process.env.THEOREM_SOURCE_PAGES_DIR
+    if (!dir) throw new BlockedError('observe.source_requests needs THEOREM_SOURCE_PAGES_DIR (the loopback page server PAGES_DIR)')
+    const prefix = `/${String(params.page_prefix ?? '')}`
+    const lines = fs.existsSync(path.join(dir, 'requests.ndjson')) ? fs.readFileSync(path.join(dir, 'requests.ndjson'), 'utf8').split('\n').filter(Boolean) : []
+    const requests = lines.map((l) => JSON.parse(l)).filter((r) => String(r.url ?? '').startsWith(prefix))
+    const read = { page_prefix: prefix, requests }
+    return { ...read, evidence: evidenceOf(['fs'], `file:${path.join(dir, 'requests.ndjson')}`, `source-requests-${params.page_prefix}`, read) }
+  }
+
+  if (method === 'observe.topic') {
+    const topicId = String(params.topic_id)
+    const read = await fx.mounted.graphql('query($topicId: String!) { topic(topicId: $topicId) }', { topicId })
+    return {
+      topic_id: topicId,
+      topic: read.data?.topic ?? null,
+      errors: read.errors ?? null,
+      evidence: evidenceOf(['owner'], `owner:${UI_ORIGIN}/graphql topic(${topicId})`, `topic-read-${topicId}`, read),
     }
   }
 
@@ -1673,6 +1745,9 @@ async function handle(method, params) {
       staged: runGit(fx.checkout, ['diff', '--cached', '--name-only', '--', ...names]).split('\n').filter(Boolean),
       unstaged: runGit(fx.checkout, ['diff', '--name-only', '--', ...names]).split('\n').filter(Boolean),
       head_files: headFiles,
+      // The whole checkout's status (paths only), so a journey can show that work it did not ask for edited
+      // nothing in the workspace. The checkout is the fail-closed sandbox clone (assertSandboxed above).
+      worktree_status: runGit(fx.checkout, ['status', '--porcelain=v1', '--untracked-files=all']).split('\n').filter(Boolean).slice(0, 500),
     }
     return { ...read, evidence: evidenceOf(['fs'], `git:${fx.checkout}`, 'git', read) }
   }

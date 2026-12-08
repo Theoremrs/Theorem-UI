@@ -1,0 +1,266 @@
+{
+  "result": "failed",
+  "checks": 9,
+  "failed": [
+    "the page is served the terminal wasm this run is bound to",
+    "a .rs file: the chords open no chooser and show it no other way",
+    "a .md file offers more than one way to be shown (its panel names its presentation)",
+    "ControlOrMeta+Alt+F8 shows the same document the next way, in the same place",
+    "ControlOrMeta+Alt+F7 opens the chooser over the panel listing each way, the current one marked",
+    "the chooser is in Chrome's accessibility tree with its rows, the current one selected"
+  ],
+  "blocked": [
+    "the unsaved-edit refusal"
+  ],
+  "exit": 1,
+  "rows": [
+    {
+      "check": "the page is served the terminal wasm this run is bound to",
+      "ok": false,
+      "served_sha256": "aaa9519786f5d1f7b258a8f2e832be6bb2c2fe5bd8505dc34f7ea51e40cbd724",
+      "served_bytes": 8707249,
+      "checkout_sha256": "aaa9519786f5d1f7b258a8f2e832be6bb2c2fe5bd8505dc34f7ea51e40cbd724",
+      "expected_sha256": "aba344d8c71e78779081ea4441e663f03686e117a2a3b1de923ceee4919e69dc",
+      "source": "http://localhost:3102/src/terminal-wasm/theorem_terminal_bg.wasm"
+    },
+    {
+      "check": "a .rs file: the chords open no chooser and show it no other way",
+      "ok": false,
+      "before": {
+        "presentation": null,
+        "surface_kind": "document",
+        "root_description": null,
+        "chooser": {
+          "open": false
+        },
+        "alerts": [
+          "code-c728b16d.rs  Ln 1, Col 1 (graphemes) | LF | r0"
+        ],
+        "input_focused": true,
+        "ax_focused": {
+          "role": "textbox",
+          "name": "code-c728b16d.rs"
+        }
+      },
+      "after_next": {
+        "presentation": null,
+        "surface_kind": "document",
+        "root_description": null,
+        "chooser": {
+          "open": false
+        },
+        "alerts": [
+          "code-c728b16d.rs  Ln 1, Col 1 (graphemes) | LF | r0"
+        ],
+        "input_focused": true,
+        "ax_focused": {
+          "role": "textbox",
+          "name": "code-c728b16d.rs"
+        }
+      },
+      "after_chooser": {
+        "presentation": null,
+        "surface_kind": "document",
+        "root_description": null,
+        "chooser": {
+          "open": false
+        },
+        "alerts": [
+          "code-c728b16d.rs  Ln 1, Col 1 (graphemes) | LF | r0"
+        ],
+        "input_focused": true,
+        "ax_focused": {
+          "role": "textbox",
+          "name": "code-c728b16d.rs"
+        }
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0074-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0076-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0077-presentation-editor.json"
+      ]
+    },
+    {
+      "check": "a .rs file: the chords leave its text, focus and owner bytes as they were",
+      "ok": true,
+      "text_unchanged": true,
+      "focused": true,
+      "dirty": false,
+      "owner_sha256": "3958e1c2c8363c2d9e17815303ce8e167cf3ec6832e98d7ae5b8306d087fce4f",
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0075-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0078-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0079-file-code-c728b16d.rs.json"
+      ]
+    },
+    {
+      "check": "a .md file offers more than one way to be shown (its panel names its presentation)",
+      "ok": false,
+      "root": {
+        "id": "workbench",
+        "role": "region",
+        "name": "markdown-c728b16d.md",
+        "description": null,
+        "disabled": false,
+        "selected": false
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0299-presentation-editor.json"
+      ]
+    },
+    {
+      "check": "ControlOrMeta+Alt+F8 shows the same document the next way, in the same place",
+      "ok": false,
+      "from": null,
+      "to": null,
+      "presses": [
+        {
+          "shown": null,
+          "alerts": [
+            "markdown-c728b16d.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+          ]
+        },
+        {
+          "shown": null,
+          "alerts": [
+            "markdown-c728b16d.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+          ]
+        },
+        {
+          "shown": null,
+          "alerts": [
+            "markdown-c728b16d.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+          ]
+        },
+        {
+          "shown": null,
+          "alerts": [
+            "markdown-c728b16d.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+          ]
+        }
+      ],
+      "resource": {
+        "kind": "file",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "resource_id": "markdown-c728b16d.md",
+        "path": "markdown-c728b16d.md"
+      },
+      "rect_before": {
+        "x": 768.84375,
+        "y": 35,
+        "width": 668.15625,
+        "height": 862
+      },
+      "rect_after": {
+        "x": 768.84375,
+        "y": 35,
+        "width": 668.15625,
+        "height": 862
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0369-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0370-view-editor.json"
+      ]
+    },
+    {
+      "check": "ControlOrMeta+Alt+F8 again shows it the first way again",
+      "ok": true,
+      "to": null,
+      "presses": [
+        {
+          "shown": null,
+          "alerts": [
+            "markdown-c728b16d.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+          ]
+        },
+        {
+          "shown": null,
+          "alerts": [
+            "markdown-c728b16d.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+          ]
+        },
+        {
+          "shown": null,
+          "alerts": [
+            "markdown-c728b16d.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+          ]
+        },
+        {
+          "shown": null,
+          "alerts": [
+            "markdown-c728b16d.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+          ]
+        }
+      ],
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0439-presentation-editor.json"
+      ]
+    },
+    {
+      "check": "ControlOrMeta+Alt+F7 opens the chooser over the panel listing each way, the current one marked",
+      "ok": false,
+      "chooser": {
+        "open": false
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0456-presentation-editor.json"
+      ]
+    },
+    {
+      "check": "the chooser is in Chrome's accessibility tree with its rows, the current one selected",
+      "ok": false,
+      "chooser": null,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0456-presentation-editor.json"
+      ]
+    },
+    {
+      "check": "Escape closes the chooser, the way is unchanged and the keyboard is the panel input again",
+      "ok": true,
+      "after": {
+        "presentation": null,
+        "surface_kind": "document",
+        "root_description": null,
+        "chooser": {
+          "open": false
+        },
+        "alerts": [
+          "markdown-c728b16d.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+        ],
+        "input_focused": true,
+        "ax_focused": {
+          "role": "textbox",
+          "name": "Editor (markdown-c728b16d.md) input"
+        }
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0457-presentation-editor.json"
+      ]
+    }
+  ],
+  "blocked_rows": [
+    {
+      "blocked": "the unsaved-edit refusal",
+      "reason": "the refuse-c728b16d.md panel never showed the Page way to type an unsaved edit in",
+      "shown": {
+        "presentation": null,
+        "surface_kind": "document",
+        "root_description": null,
+        "chooser": {
+          "open": false
+        },
+        "alerts": [
+          "refuse-c728b16d.md [visual]  heading 1 1/2 | Ln 1, Col 18 (graphemes) | r0"
+        ],
+        "input_focused": true,
+        "ax_focused": {
+          "role": "textbox",
+          "name": "Editor (refuse-c728b16d.md) input"
+        }
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey-fault-prev-wasm/ide-068-markdown-1796707381945-0222-presentation-editor.json"
+      ]
+    }
+  ]
+}

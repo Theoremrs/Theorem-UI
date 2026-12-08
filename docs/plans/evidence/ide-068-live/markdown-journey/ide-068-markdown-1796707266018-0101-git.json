@@ -1,0 +1,23 @@
+{
+  "observed_at": "2026-12-08T05:22:06.070Z",
+  "readback_class": [
+    "fs"
+  ],
+  "source": "git:/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui",
+  "raw": {
+    "head": "324d5e382d7fc72476a2c417dc58b58cdcfcabcf",
+    "index": "bf8d74d9c4ed84a23477f388117b6a9aa75e0a5d",
+    "head_tree": "bf8d74d9c4ed84a23477f388117b6a9aa75e0a5d",
+    "head_subject": "acceptance fixture fx-33e7415f-b3d4-46d4-848a-b5264d9578d3",
+    "head_parent": "a0181fd67fc410b94505a2d32a8ef93476effcb5",
+    "staged": [],
+    "unstaged": [
+      "refuse-cd0473eb.md"
+    ],
+    "head_files": {
+      "markdown-cd0473eb.md": "IyBIZWFkaW5nIGNkMDQ3M2ViCgpGaXJzdCBwYXJhZ3JhcGggY2QwNDczZWIuCg==",
+      "refuse-cd0473eb.md": "IyBSZWZ1c2UgY2QwNDczZWIKCkJvZHkuCg==",
+      "code-cd0473eb.rs": "Zm4gbWFpbigpIHsKICAgIHByaW50bG4hKCJjZDA0NzNlYiIpOwp9Cg=="
+    }
+  }
+}

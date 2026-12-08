@@ -1,0 +1,15 @@
+{
+  "observed_at": "2026-12-08T05:33:18.974Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3102/code [data-code-module=review] [data-prepared-evidence]",
+  "raw": {
+    "review_mounted": true,
+    "section": true,
+    "status": "Prepared evidence could not be read: Unknown field \"dependencyWatch\" on type \"QueryRoot\".",
+    "buttons": [],
+    "watches": [],
+    "diagnostics": null
+  }
+}

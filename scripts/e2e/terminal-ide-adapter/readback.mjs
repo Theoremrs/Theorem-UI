@@ -41,6 +41,13 @@ export const OBSERVATION_READBACK = Object.freeze({
   'observe.review': { classes: ['dom'], requires: 'browser', source: "mounted Review module: data-review-source, its file rows, staged marks and the Commit offer" },
   'observe.prepared_evidence': { classes: ['dom'], requires: 'browser', source: "mounted Review module's prepared-evidence section and the Diagnostics panel" },
   'observe.watch': { classes: ['owner'], requires: 'browser', source: 'dependency-watch owner dependencyWatch(topicId) over the signed-in /graphql' },
+  'observe.source_requests': { classes: ['fs'], requires: 'host', source: "the loopback source server's request log (release-notes-pages.mjs PAGES_DIR/requests.ndjson)" },
+  'observe.topic': { classes: ['owner'], requires: 'browser', source: 'topic owner topic(topicId) over the signed-in /graphql: schedule, event and run sequence fields' },
+  'observe.presentation': {
+    classes: ['dom', 'a11y'],
+    requires: 'browser',
+    source: "mounted /code module's semantic overlay (the hosted panel's own tree: its presentation description, the open chooser and its rows, alerts) and Chrome's accessibility tree (descriptions and focus)",
+  },
   'observe.preview': { classes: ['synthetic'], requires: 'browser', source: 'none: no mounted Markdown preview readback is wired' },
   'observe.network': { classes: ['synthetic'], requires: 'browser', source: 'none: no request capture of the current run is wired' },
 })

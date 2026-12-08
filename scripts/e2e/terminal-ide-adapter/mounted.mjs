@@ -68,9 +68,13 @@ export function readMountsInPage() {
   }
   return [...document.querySelectorAll('[data-code-module]')].map((el) => {
     const rect = rectOf(el)
-    const panel = el.querySelector('[data-ratzilla-panel]')
-    const input = el.querySelector('textarea[aria-label]')
-    const grid = el.querySelector('[data-terminal-grid]')
+    // A module can keep a panel mounted but hidden (the Editor hides its live panel while it shows a file
+    // at a revision): what is read is what is shown, so hidden panels, inputs and grids are skipped.
+    const visible = (c) => Boolean(c) && !c.closest('[hidden]') && (typeof c.checkVisibility !== 'function' || c.checkVisibility())
+    const panels = [...el.querySelectorAll('[data-ratzilla-panel]')]
+    const panel = panels.find(visible) ?? null
+    const input = [...el.querySelectorAll('textarea[aria-label]')].find(visible) ?? null
+    const grid = [...el.querySelectorAll('[data-terminal-grid]')].find(visible) ?? null
     const shown =
       rect.width > 0 &&
       rect.height > 0 &&
@@ -85,12 +89,26 @@ export function readMountsInPage() {
       editor_modified: el.getAttribute('data-editor-modified'),
       editor_historical: el.getAttribute('data-editor-historical'),
       panel_kind: panel?.getAttribute('data-ratzilla-panel') ?? null,
+      hidden_panels: panels.filter((c) => !visible(c)).map((c) => c.getAttribute('data-ratzilla-panel')),
       continuity_key: panel?.getAttribute('data-panel-continuity-key') ?? null,
       input_label: input?.getAttribute('aria-label') ?? null,
       rect,
       shown,
       focused: Boolean(active && el.contains(active)),
       rendered_text: grid ? grid.innerText : null,
+      // The module's own text where it draws no terminal grid (a React pane such as a history view).
+      module_text: grid ? null : (el.innerText ?? '').slice(0, 4000),
+      // Controls inside the module a keypress could write through: text inputs, text areas and editable
+      // regions that are neither disabled, read-only nor marked aria-readonly.
+      writable_inputs: [...el.querySelectorAll('textarea, input:not([type]), input[type="text"], [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')]
+        .filter((c) => visible(c) && !c.disabled && !c.readOnly && c.getAttribute('aria-readonly') !== 'true' && c.getAttribute('aria-disabled') !== 'true')
+        .map((c) => ({ tag: c.tagName.toLowerCase(), label: c.getAttribute('aria-label'), role: c.getAttribute('role') })),
+      readonly_marks: [...el.querySelectorAll('[aria-readonly="true"], [readonly], [contenteditable="false"]')].length,
+      // A text area's text is its value, which innerText leaves out; each shown one is read with its name
+      // and whether it accepts typing.
+      text_fields: [...el.querySelectorAll('textarea')]
+        .filter((c) => visible(c))
+        .map((c) => ({ label: c.getAttribute('aria-label'), read_only: Boolean(c.readOnly || c.disabled), value: (c.value ?? '').slice(0, 4000) })),
     }
   })
 }
@@ -195,6 +213,94 @@ export function readSearchInPage() {
       text: el.innerText.trim(),
       highlighted: el.hasAttribute('data-highlighted'),
     })),
+  }
+}
+
+/**
+ * How one mounted Code module's hosted panel is shown, from its semantic overlay (the DOM the panel's
+ * own semantic tree renders over the cells): the root node's accessible name and description (which
+ * names the current presentation, "Shown as <title> (version <n>)"), the presentation chooser when one
+ * is open over the panel (a `picker/` node of role menu, its rows), and the alert and status nodes.
+ * Runs in the page.
+ */
+export function readPresentationInPage(instance) {
+  const module = [...document.querySelectorAll('[data-code-module]')].find((el) => el.getAttribute('data-module-instance') === instance)
+  if (!module) return { mounted: false }
+  // The shown panel's overlay; a module may keep a hidden panel mounted beside what it shows.
+  const visible = (c) => Boolean(c) && !c.closest('[hidden]') && (typeof c.checkVisibility !== 'function' || c.checkVisibility())
+  const surface = [...module.querySelectorAll('[data-ratzilla-panel]')].find(visible) ?? null
+  const overlay = surface?.querySelector('[data-semantic-overlay]') ?? [...module.querySelectorAll('[data-semantic-overlay]')].find(visible) ?? null
+  const described = (el) => {
+    const ids = (el.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
+    const text = ids.map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim()
+    return text || null
+  }
+  const nodes = overlay ? [...overlay.querySelectorAll('[data-node]')] : []
+  const node = (el) => ({
+    id: el.getAttribute('data-node'),
+    role: el.getAttribute('role'),
+    name: el.getAttribute('aria-label') ?? (el.textContent ?? '').trim().slice(0, 300),
+    description: described(el),
+    disabled: el.getAttribute('aria-disabled') === 'true',
+    selected: el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-current') === 'true',
+  })
+  const root = nodes.find((el) => el.getAttribute('data-node') === 'workbench') ?? null
+  const chooserRoot = nodes.find((el) => el.getAttribute('data-node') === 'picker/picker') ?? null
+  const input = [...module.querySelectorAll('textarea[aria-label]')].find(visible) ?? null
+  return {
+    mounted: true,
+    hidden_panels: [...module.querySelectorAll('[data-ratzilla-panel]')].filter((c) => !visible(c)).map((c) => c.getAttribute('data-ratzilla-panel')),
+    surface_kind: surface?.getAttribute('data-ratzilla-panel') ?? null,
+    overlay: Boolean(overlay),
+    root: root ? node(root) : null,
+    presentation: root ? (described(root)?.match(/Shown as ([^.]+?) \(version (\d+)\)/) ?? null)?.slice(1, 3) ?? null : null,
+    chooser: chooserRoot
+      ? {
+          open: true,
+          ...node(chooserRoot),
+          rows: nodes.filter((el) => /^picker\/row-\d+$/.test(el.getAttribute('data-node') ?? '')).map(node),
+        }
+      : { open: false },
+    alerts: nodes.filter((el) => ['alert', 'status'].includes(el.getAttribute('role'))).map(node),
+    input_focused: Boolean(input && document.activeElement === input),
+    input_label: input?.getAttribute('aria-label') ?? null,
+    input_activedescendant: input?.getAttribute('aria-activedescendant') ?? null,
+    node_count: nodes.length,
+  }
+}
+
+/** Chrome's accessibility tree nodes that carry a description, and the focused node. */
+export async function describedAccessible(page) {
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree')
+    const value = (n, key) => n[key]?.value ?? null
+    const focused = nodes.filter((n) => (n.properties ?? []).some((p) => p.name === 'focused' && p.value?.value === true)).at(-1)
+    return {
+      described: nodes
+        .filter((n) => !n.ignored && value(n, 'description'))
+        .map((n) => ({ role: value(n, 'role'), name: value(n, 'name'), description: value(n, 'description') })),
+      // Each choice list (menu or listbox) with the rows beneath it, as Chrome's tree nests them.
+      choosers: nodes
+        .filter((n) => !n.ignored && ['menu', 'listbox'].includes(value(n, 'role')))
+        .map((n) => {
+          const byId = new Map(nodes.map((x) => [x.nodeId, x]))
+          const rows = []
+          const walk = (ids, depth) => {
+            for (const id of ids ?? []) {
+              const c = byId.get(id)
+              if (!c) continue
+              if (['option', 'menuitem'].includes(value(c, 'role'))) rows.push({ role: value(c, 'role'), name: value(c, 'name'), selected: (c.properties ?? []).some((p) => p.name === 'selected' && p.value?.value === true) })
+              else if (depth < 3) walk(c.childIds, depth + 1)
+            }
+          }
+          walk(n.childIds, 0)
+          return { role: value(n, 'role'), name: value(n, 'name'), rows }
+        }),
+      focused: focused ? { role: value(focused, 'role'), name: value(focused, 'name') } : null,
+    }
+  } finally {
+    await cdp.detach().catch(() => {})
   }
 }
 
@@ -326,9 +432,34 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
       await page.locator(`[data-code-module][data-module-instance=${JSON.stringify(instance)}]`).waitFor({ state: 'detached', timeout: 30_000 })
       return label
     },
-    async reopenTab(label, instance) {
-      await page.getByRole('button', { name: `Reopen ${label}`, exact: true }).first().click()
-      await page.locator(`[data-code-module][data-module-instance=${JSON.stringify(instance)}]`).waitFor({ state: 'attached', timeout: 30_000 })
+    /**
+     * Reopens a closed tab: the tab bar's "Reopen <label>" control where one is offered, else the group's
+     * "Open a panel" launcher (pages/puck-config Tabs), whose rows name each slot's kind ("Editor") and
+     * mark the open ones "Open"; the row for the closed kind is pressed.
+     */
+    async reopenTab(label, instance, kind) {
+      const module = page.locator(`[data-code-module][data-module-instance=${JSON.stringify(instance)}]`)
+      const reopen = page.getByRole('button', { name: `Reopen ${label}`, exact: true })
+      if (await reopen.count()) {
+        await reopen.first().click()
+        await module.waitFor({ state: 'attached', timeout: 30_000 })
+        return 'tab bar Reopen'
+      }
+      const wanted = kind ?? instance.charAt(0).toUpperCase() + instance.slice(1)
+      const launchers = page.getByRole('button', { name: 'Open a panel', exact: true })
+      for (let i = 0; i < (await launchers.count()); i += 1) {
+        await launchers.nth(i).click()
+        // The menu opens asynchronously; its rows are read once it is shown.
+        await page.locator('[data-slot="workbench-launcher-menu"]').first().waitFor({ state: 'visible', timeout: 5_000 }).catch(() => {})
+        const row = page.getByRole('menuitem', { name: new RegExp(`^${wanted}$`) })
+        if (await row.first().waitFor({ state: 'visible', timeout: 2_000 }).then(() => true, () => false)) {
+          await row.first().click()
+          await module.waitFor({ state: 'attached', timeout: 30_000 })
+          return `Open a panel: ${wanted}`
+        }
+        await page.keyboard.press('Escape')
+      }
+      throw new Error(`Neither a Reopen ${label} control nor a closed ${wanted} row in an Open a panel menu was found`)
     },
     async showTab(instance) {
       const tab = await session.tabOf(instance)
@@ -406,6 +537,35 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
         )
         .then(() => true, () => false)
       return { projectId: chosen.id, previousProjectId: chosen.previous, rebound }
+    },
+    /** How the module's hosted panel is shown: its semantic overlay (dom) and the accessibility tree (a11y). */
+    async presentation(instance) {
+      const dom = await page.evaluate(readPresentationInPage, instance)
+      return { ...dom, accessible: await describedAccessible(page) }
+    },
+    /**
+     * A file as it was at a revision, revealed in Code through the product's own reveal bus
+     * (useFollow.requestReveal with historical: true), the intent Review's "View snapshot" and agents
+     * send. Not a person's gesture: no mounted control in /code asks for a Git revision of a file.
+     */
+    async revealHistorical({ workspaceId, path, revision }) {
+      return page.evaluate(
+        async ({ workspaceId, path, revision }) => {
+          const follow = await import('/src/components/ide/follow.ts')
+          const projectId = follow.useFollow.getState().activeProjectId ?? undefined
+          const ack = await follow.useFollow.getState().requestReveal({
+            kind: 'file',
+            workspaceId,
+            ...(projectId ? { projectId } : {}),
+            path,
+            revision,
+            historical: true,
+            preview: true,
+          })
+          return ack ?? null
+        },
+        { workspaceId, path, revision },
+      )
     },
     /** Search Everywhere, read from the page. */
     async search() {
@@ -516,6 +676,8 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
         search: window.location.search,
         hash: window.location.hash,
         history_length: window.history.length,
+        // Code modules mounted on the page now: none once the person has left /code.
+        code_modules: document.querySelectorAll('[data-code-module]').length,
       }))
     },
     async navigate(target) {

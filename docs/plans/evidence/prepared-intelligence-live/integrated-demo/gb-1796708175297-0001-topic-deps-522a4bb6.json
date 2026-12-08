@@ -1,0 +1,108 @@
+{
+  "observed_at": "2026-12-08T05:36:48.098Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner:http://localhost:3102/graphql upsertTopic",
+  "raw": {
+    "data": {
+      "upsertTopic": {
+        "tenant": "claude-e2e",
+        "topic": {
+          "id": "topic_subscription:claude-e2e:deps-522a4bb6",
+          "labels": [
+            "Item",
+            "TopicSubscription"
+          ],
+          "properties": {
+            "kind": "topic_subscription",
+            "title": "Dependency watch (integrated demo)",
+            "body": {
+              "body_kind": "inline",
+              "text": "Observe breaking changes in a project dependency"
+            },
+            "source": "harness:topic",
+            "residency": "hosted",
+            "tags": [
+              "standing-topic"
+            ],
+            "created_at_ms": 1796708207494,
+            "updated_at_ms": 1796708207494,
+            "status": "active",
+            "tenant_slug": "claude-e2e",
+            "topic_id": "deps-522a4bb6",
+            "cadence": {
+              "kind": "interval",
+              "every_seconds": 60
+            },
+            "last_run_at_ms": null,
+            "next_run_at_ms": 1796708267494,
+            "document_count": 0,
+            "destination_count": 0,
+            "run_sequence": 0,
+            "extra": {
+              "subscription": {
+                "id": "deps-522a4bb6",
+                "tenant_slug": "claude-e2e",
+                "name": "Dependency watch (integrated demo)",
+                "intent": "Observe breaking changes in a project dependency",
+                "status": "active",
+                "cadence": {
+                  "kind": "interval",
+                  "every_seconds": 60
+                },
+                "event_triggers": [
+                  {
+                    "labels": [
+                      "DependencySource"
+                    ],
+                    "properties": []
+                  }
+                ],
+                "connectors": [
+                  {
+                    "kind": "site_scope",
+                    "id": "source",
+                    "seeds": [
+                      "http://127.0.0.1:8487/522a4bb6-a",
+                      "http://127.0.0.1:8487/522a4bb6-b",
+                      "http://127.0.0.1:8487/522a4bb6-d"
+                    ]
+                  }
+                ],
+                "scope": {
+                  "allowed_hosts": [
+                    "127.0.0.1"
+                  ],
+                  "allowed_url_prefixes": [],
+                  "excluded_url_prefixes": [],
+                  "max_depth": 0
+                },
+                "budget": {
+                  "work": {
+                    "max_items": 3,
+                    "max_bytes": 1000000,
+                    "max_seconds": 60
+                  },
+                  "max_work_units": 3
+                },
+                "filing_policy": {
+                  "auto_threshold": 0.8,
+                  "flagged_threshold": 0.5
+                },
+                "destinations": [],
+                "sentinels": [],
+                "metadata": {}
+              },
+              "connector_count": 1,
+              "sentinel_count": 0
+            }
+          },
+          "version": 0,
+          "tombstone": false
+        },
+        "receipt_id": "topic_receipt:104e16dc1db057f620e7078865d1c6d86f7a1a08b4f536b49c112cbccad147be"
+      }
+    }
+  }
+}
