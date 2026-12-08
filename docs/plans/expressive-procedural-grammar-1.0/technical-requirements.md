@@ -80,3 +80,14 @@ Decisions taken during the work:
 Recorded run: `~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/` (54 of 54 checks, `report.json` and screenshots), against a server built from Theorem `47e62e4dff` (SHA-256 `c5809f80…aebcd5`) and Chrome 158.0.8127.89. The screenshots are what the human signoff row `EPG-A17-human` reviews.
 
 The mounted run found that the host opens its "Apply to source" element editor over the stage when a person presses a control in a source-built App: every pointerup in the frame reports the element under it. That is existing host policy for every App, so it is recorded per viewport (`elementEditorAfterOperatingStep`) and left to A17's human signoff rather than changed here.
+
+### Live-provider acceptance
+
+The mounted run above scripts the model, so its Apps were written by the test author. A14-mounted, A15-mounted, A17, A18 and A19 close only on `scripts/e2e/expressive-grammar-live.mjs` (gated by `THEOREM_RUN_EPG_LIVE=1`): a real model (`openrouter/anthropic/claude-sonnet-5.5`) builds the Atlas and the Instrument from natural-language asks that name no module, operation or source, a negative control proves the leak check bites, and the person then works the Apps on the stage, asks about a selection, has the agent change the running Instrument, reloads, and opens it on a phone.
+
+- **Credential.** Read from Keychain `theorem-cli`/`openrouter` and put only into the server child's environment; never printed, logged or stored.
+- **Stage.** The expanded App runs under the glass sidebar and composer; the host keeps its own notices clear of its glass with the safe insets, and each notice has a frosted backing. Each App must settle on its newest revision: no host problem and no standby left staging.
+- **Missing App.** A turn that writes no App fails every check that depends on it by name; nothing measures a different App instead.
+- **Dropped provider stream.** A run the provider drops (`agent_model_failed`, reported to the person as recoverable) is asked once more, and the report records the dropped run.
+
+Runs on 2026-12-08: run 9 passed 23 of 23. Run 11 passed 22 of 23: the host's stale-handoff guard ordered handoffs by tick and refused the newest revision of an App whose clock loops; handoffs are now ordered by when they were taken (`temporal-handoff.test.ts`). Run 12 was refused by the provider when the OpenRouter key's spending limit ran out, so there is no full pass yet on the revision with these fixes, and the rows stay open until there is.
