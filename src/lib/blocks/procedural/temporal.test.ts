@@ -104,30 +104,67 @@ describe('Explicit temporal computation', () => {
     expect(retained.exportTemporalCheckpoint()).toEqual(pkg.temporalCheckpoint!)
   })
 
-  test('EPG-A09 generated single-writer graphs match an independent DFS cycle oracle', () => {
+  test('EPG-A09 generated graphs match an independent cycle oracle, including SCCs with a delayed and an undelayed subcycle', () => {
     let seed = 113
     const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0)
-    for (let run = 0; run < 128; run++) {
-      const nodes = Array.from({ length: 6 }, (_, i) =>
+    let mixed = 0
+    let accepted = 0
+    for (let run = 0; run < 256; run++) {
+      const count = 6
+      const nodes = Array.from({ length: count }, (_, i) =>
         node(String(i), next() % 7 < 2 ? 'state.delay' : 'signal.affine'),
       )
-      const edges = nodes.map((n) =>
-        wire(
-          String(next() % nodes.length),
-          'value',
-          n.id,
-          n.opType === 'state.delay' ? 'next' : 'value',
+      // An affine reads two inputs, so one strongly connected component can
+      // hold more than one cycle; a delay reads one, through its `next`.
+      const edges = nodes.flatMap((n) =>
+        (n.opType === 'state.delay' ? ['next'] : ['value', 'offset']).map((port) =>
+          wire(String(next() % count), 'value', n.id, port),
         ),
       )
-      const cyclic = (i: string, chain: readonly string[]): boolean => {
-        if (chain.includes(i)) return true
-        if (nodes[Number(i)]!.opType === 'state.delay') return false
-        return cyclic(edges[Number(i)]!.fromNode, [...chain, i])
+      const into = (id: string) => edges.filter((e) => e.toNode === id)
+      // Independent oracle: a depth-first search over the instantaneous
+      // edges only (an edge into a delay's `next` is read on the next tick).
+      const instantaneous = edges.filter((e) => nodes[Number(e.toNode)]!.opType !== 'state.delay')
+      const colour = new Map<string, number>()
+      const cycleFrom = (id: string): boolean => {
+        colour.set(id, 1)
+        for (const e of instantaneous.filter((x) => x.fromNode === id)) {
+          const c = colour.get(e.toNode) ?? 0
+          if (c === 1 || (c === 0 && cycleFrom(e.toNode))) return true
+        }
+        colour.set(id, 2)
+        return false
       }
-      const rejected = nodes.some((n) => cyclic(n.id, []))
+      const rejected = nodes.some((n) => (colour.get(n.id) ?? 0) === 0 && cycleFrom(n.id))
+      // The hard case: an SCC of the whole graph that holds a delay and also
+      // an instantaneous cycle, i.e. a delayed and an undelayed subcycle.
+      const reach = (from: string, all: typeof edges) => {
+        const seen = new Set([from])
+        const stack = [from]
+        while (stack.length) {
+          const at = stack.pop()
+          for (const e of all) {
+            if (e.fromNode !== at || seen.has(e.toNode)) continue
+            seen.add(e.toNode)
+            stack.push(e.toNode)
+          }
+        }
+        return seen
+      }
+      const sccOf = (id: string) => [...reach(id, edges)].filter((other) => reach(other, edges).has(id))
+      const onInstantCycle = (id: string) => [...reach(id, instantaneous)].some((o) => o !== id && reach(o, instantaneous).has(id)) || instantaneous.some((e) => e.fromNode === id && e.toNode === id)
+      if (nodes.some((n) => onInstantCycle(n.id) && sccOf(n.id).some((m) => nodes[Number(m)]!.opType === 'state.delay' && into(m).length)))
+        mixed++
       if (rejected) expect(() => world(nodes, edges)).toThrow(/cycle/)
-      else expect(() => world(nodes, edges).getLatestEvaluation()).not.toThrow()
+      else {
+        accepted++
+        expect(() => world(nodes, edges).getLatestEvaluation()).not.toThrow()
+      }
     }
+    // Positive controls on the generator itself: it reaches both outcomes and
+    // the two-subcycle case the spec names, or the agreement above proves little.
+    expect(mixed).toBeGreaterThan(10)
+    expect(accepted).toBeGreaterThan(10)
   })
 
   test('EPG-A10 prior reads, multiple views, pause and promotion share one real clock', () => {
