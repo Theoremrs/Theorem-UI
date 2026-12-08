@@ -151,4 +151,93 @@ describe('MixedArtifact real chat -> panel -> canvas integration', () => {
       globalThis.fetch = originalFetch
     }
   })
+
+  test('uploading an image via MixedArtifactSurface calls POST /api/media/v1/assets/upload and updates the slot cache', async () => {
+    let serverRecord: MixedArtifactWire = structuredClone(initialServerWire)
+    let uploadUrlSeen = ''
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/artifacts/v1/mixed/sunset-poster') && method === 'GET') {
+        return new Response(JSON.stringify({ artifact: serverRecord }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url.includes('/api/media/v1/assets/upload') && method === 'POST') {
+        uploadUrlSeen = url
+        serverRecord = {
+          ...serverRecord,
+          revision: serverRecord.revision + 1,
+          mediaSlots: {
+            ...serverRecord.mediaSlots,
+            hero: {
+              slotId: 'hero',
+              assetId: 'asset:sha256:uploaded-photo-1',
+              generationId: 'upload:local-1',
+              prompt: 'Uploaded image: photo.png',
+            },
+          },
+        }
+        return new Response(
+          JSON.stringify({
+            asset: {
+              assetId: 'asset:sha256:uploaded-photo-1',
+              digest: 'uploaded-photo-1',
+              mediaType: 'image/png',
+              byteLength: 4,
+              generationId: 'upload:local-1',
+              modelId: 'user:upload',
+              prompt: 'Uploaded image: photo.png',
+              contentUrl: '/api/media/v1/assets/asset%3Asha256%3Auploaded-photo-1',
+            },
+            contentUrl: '/api/media/v1/assets/asset%3Asha256%3Auploaded-photo-1',
+            artifact: serverRecord,
+            slotId: 'hero',
+          }),
+          { status: 201, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({ error: 'not found' }), { status: 404 })
+    }) as typeof fetch
+
+    try {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      const { container } = await render(
+        <QueryClientProvider client={queryClient}>
+          <LiveMixedArtifact
+            artifactId="sunset-poster"
+            initialWire={initialServerWire}
+          />
+        </QueryClientProvider>,
+      )
+
+      const fileInput = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Upload image into media slot"]',
+      )
+      expect(fileInput).not.toBeNull()
+      const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'photo.png', {
+        type: 'image/png',
+      })
+      Object.defineProperty(fileInput!, 'files', {
+        configurable: true,
+        value: [file],
+      })
+      await act(async () => {
+        fileInput!.dispatchEvent(new Event('change', { bubbles: true }))
+        await new Promise((r) => setTimeout(r, 25))
+      })
+
+      expect(uploadUrlSeen).toContain('artifactId=sunset-poster')
+      expect(uploadUrlSeen).toContain('slotId=hero')
+      expect(
+        container.querySelector('[data-asset-id="asset:sha256:uploaded-photo-1"]'),
+      ).not.toBeNull()
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
 })

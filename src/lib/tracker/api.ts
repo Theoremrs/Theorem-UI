@@ -410,6 +410,43 @@ export function createTrackerClient(opts: ClientOptions = {}) {
         opts,
       )
     },
+
+    uploadMediaAsset(
+      file: Blob | File,
+      params: {
+        artifactId?: string
+        slotId?: string
+        filename?: string
+      } = {},
+    ) {
+      const search = new URLSearchParams()
+      if (params.artifactId) search.set('artifactId', params.artifactId)
+      if (params.slotId) search.set('slotId', params.slotId)
+      const resolvedName =
+        params.filename ?? (file instanceof File ? file.name : undefined)
+      if (resolvedName) search.set('filename', resolvedName)
+      const qs = search.toString()
+      const headers = buildHeaders(
+        opts,
+        true,
+        `media-upload:${params.artifactId ?? 'raw'}:${params.slotId ?? 'slot'}`,
+      )
+      headers['content-type'] = file.type || 'image/png'
+      return requestJson<{
+        asset: MediaAssetWire
+        contentUrl: string
+        artifact?: MixedArtifactWire
+        slotId?: string
+      }>(
+        `/api/media/v1/assets/upload${qs ? `?${qs}` : ''}`,
+        {
+          method: 'POST',
+          headers,
+          body: file,
+        },
+        opts,
+      )
+    },
   }
 }
 

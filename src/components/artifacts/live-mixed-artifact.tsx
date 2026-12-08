@@ -44,6 +44,7 @@ export function LiveMixedArtifact({
     updateParameter,
     regenerateSlot,
     editSlot,
+    uploadSlotImage,
     submitFeedback,
   } = useMixedArtifact(artifactId, initialWire)
 
@@ -154,6 +155,9 @@ export function LiveMixedArtifact({
         }}
         onEditSlot={async (slotId, prompt) => {
           await editSlot(slotId, prompt)
+        }}
+        onUploadSlotImage={async (slotId, file) => {
+          await uploadSlotImage(slotId, file)
         }}
         onSubmitFeedback={async (payload) => {
           await submitFeedback(payload)

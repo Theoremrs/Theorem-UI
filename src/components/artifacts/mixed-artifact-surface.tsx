@@ -59,6 +59,7 @@ export type MixedArtifactSurfaceProps = {
   onUpdateParameter: (key: string, value: string | number) => void
   onRegenerateSlot: (slotId: string, prompt: string) => Promise<void> | void
   onEditSlot?: (slotId: string, prompt: string) => Promise<void> | void
+  onUploadSlotImage?: (slotId: string, file: File) => Promise<void> | void
   onSubmitFeedback?: (payload: { summary: string; slotId?: string }) => Promise<void> | void
   onUpdateInstallationState?: (
     installationId: string,
@@ -74,6 +75,7 @@ export function MixedArtifactSurface({
   onUpdateParameter,
   onRegenerateSlot,
   onEditSlot,
+  onUploadSlotImage,
   onSubmitFeedback,
   onUpdateInstallationState,
 }: MixedArtifactSurfaceProps) {
@@ -81,6 +83,7 @@ export function MixedArtifactSurface({
     Object.fromEntries(artifact.mediaSlots.map((slot) => [slot.slotId, slot.prompt])),
   )
   const [regeneratingSlotId, setRegeneratingSlotId] = useState<string | null>(null)
+  const [dragTargetSlotId, setDragTargetSlotId] = useState<string | null>(null)
   const [inspectedProvenanceSlotId, setInspectedProvenanceSlotId] = useState<string | null>(null)
   const [feedbackDraft, setFeedbackDraft] = useState('')
   const [feedbackSlot, setFeedbackSlot] = useState('')
@@ -111,6 +114,16 @@ export function MixedArtifactSurface({
     setRegeneratingSlotId(slotId)
     try {
       await onEditSlot(slotId, slotPrompts[slotId] ?? '')
+    } finally {
+      setRegeneratingSlotId(null)
+    }
+  }
+
+  async function triggerUpload(slotId: string, file: File) {
+    if (!onUploadSlotImage) return
+    setRegeneratingSlotId(slotId)
+    try {
+      await onUploadSlotImage(slotId, file)
     } finally {
       setRegeneratingSlotId(null)
     }
@@ -170,16 +183,88 @@ export function MixedArtifactSurface({
         </div>
 
         <div className="min-w-0 space-y-3" data-slot="media-slots">
-          <span className="block font-medium">
-            Durable media slots ({artifact.mediaSlots.length})
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium">
+              Durable media slots ({artifact.mediaSlots.length})
+            </span>
+            {onUploadSlotImage ? (
+              <label className="cursor-pointer rounded bg-muted px-2 py-0.5 text-[11px] font-medium hover:bg-hover">
+                Upload image
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  aria-label="Upload image into media slot"
+                  className="sr-only"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    event.target.value = ''
+                    if (!file) return
+                    const targetSlot =
+                      artifact.mediaSlots[0]?.slotId ??
+                      `upload-${artifact.mediaSlots.length + 1}`
+                    void triggerUpload(targetSlot, file)
+                  }}
+                />
+              </label>
+            ) : null}
+          </div>
+          {onUploadSlotImage && artifact.mediaSlots.length === 0 ? (
+            <div
+              data-slot="media-upload-dropzone"
+              onDragOver={(event) => {
+                event.preventDefault()
+                setDragTargetSlotId('__new__')
+              }}
+              onDragLeave={() => setDragTargetSlotId(null)}
+              onDrop={(event) => {
+                event.preventDefault()
+                setDragTargetSlotId(null)
+                const file = Array.from(event.dataTransfer.files).find((f) =>
+                  f.type.startsWith('image/'),
+                )
+                if (file) void triggerUpload('hero', file)
+              }}
+              className={`rounded-lg border border-dashed px-4 py-6 text-center text-[11px] transition-colors ${
+                dragTargetSlotId === '__new__'
+                  ? 'border-ring bg-muted/60 text-ink'
+                  : 'border-border bg-raised/30 text-ink-muted'
+              }`}
+            >
+              Drop a PNG, JPEG, WebP, or GIF here to seed slot <span className="font-mono">hero</span> for iterative editing.
+            </div>
+          ) : null}
           <div className="grid gap-3 @xl:grid-cols-2 @3xl:grid-cols-1">
             {artifact.mediaSlots.map((slot) => (
               <article
                 key={slot.slotId}
                 data-media-slot-id={slot.slotId}
                 data-asset-id={slot.assetId}
-                className="min-w-0 space-y-2.5 overflow-hidden rounded-lg border border-border bg-raised/40 p-3"
+                onDragOver={
+                  onUploadSlotImage
+                    ? (event) => {
+                        event.preventDefault()
+                        setDragTargetSlotId(slot.slotId)
+                      }
+                    : undefined
+                }
+                onDragLeave={
+                  onUploadSlotImage ? () => setDragTargetSlotId(null) : undefined
+                }
+                onDrop={
+                  onUploadSlotImage
+                    ? (event) => {
+                        event.preventDefault()
+                        setDragTargetSlotId(null)
+                        const file = Array.from(event.dataTransfer.files).find((f) =>
+                          f.type.startsWith('image/'),
+                        )
+                        if (file) void triggerUpload(slot.slotId, file)
+                      }
+                    : undefined
+                }
+                className={`min-w-0 space-y-2.5 overflow-hidden rounded-lg border bg-raised/40 p-3 transition-colors ${
+                  dragTargetSlotId === slot.slotId ? 'border-ring bg-muted/50' : 'border-border'
+                }`}
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                   <span className="font-medium">{slot.label}</span>

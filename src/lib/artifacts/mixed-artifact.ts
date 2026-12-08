@@ -227,6 +227,20 @@ export function useMixedArtifact(
     onSuccess: commit,
   })
 
+  const uploadSlotMutation = useMutation({
+    mutationFn: async ({ slotId, file }: { slotId: string; file: File }) => {
+      const response = await client.uploadMediaAsset(file, {
+        artifactId,
+        slotId,
+        filename: file.name,
+      })
+      if (response.artifact) return response.artifact
+      const reloaded = await client.getMixedArtifact(artifactId)
+      return reloaded.artifact
+    },
+    onSuccess: commit,
+  })
+
   const model = useMemo(
     () => (currentWire ? wireToMixedArtifactModel(currentWire) : undefined),
     [currentWire],
@@ -237,7 +251,8 @@ export function useMixedArtifact(
     saveParamMutation.error ??
     regenerateSlotMutation.error ??
     editSlotMutation.error ??
-    feedbackMutation.error
+    feedbackMutation.error ??
+    uploadSlotMutation.error
 
   return {
     wire: currentWire,
@@ -249,7 +264,8 @@ export function useMixedArtifact(
       saveParamMutation.isPending ||
       regenerateSlotMutation.isPending ||
       editSlotMutation.isPending ||
-      feedbackMutation.isPending,
+      feedbackMutation.isPending ||
+      uploadSlotMutation.isPending,
     updateProceduralSource: (nextSource: string) =>
       saveSourceMutation.mutateAsync(nextSource),
     updateParameter: (key: string, value: string | number) =>
@@ -258,6 +274,8 @@ export function useMixedArtifact(
       regenerateSlotMutation.mutateAsync({ slotId, prompt }),
     editSlot: (slotId: string, prompt: string) =>
       editSlotMutation.mutateAsync({ slotId, prompt }),
+    uploadSlotImage: (slotId: string, file: File) =>
+      uploadSlotMutation.mutateAsync({ slotId, file }),
     submitFeedback: (payload: { summary: string; slotId?: string }) =>
       feedbackMutation.mutateAsync(payload),
     refetch: query.refetch,
