@@ -74,6 +74,8 @@ fn draw_frame(model: &Model, area: Rect, buf: &mut Buffer, theme: &Theme) {
                 },
             );
         }
+        // What an operation did or refused, over the panel as over the dock.
+        draw_notice(model, area, buf, theme);
         strip_unsafe(buf);
         return;
     }

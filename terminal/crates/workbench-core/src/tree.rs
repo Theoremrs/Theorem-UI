@@ -101,14 +101,7 @@ pub fn semantics(model: &Model) -> SemanticTree {
             &mut nodes,
         ));
     }
-    // The notice row, by the same words it is drawn with.
-    if let (Some(row), Some(line)) = (model.notice_rect(vp.area), model.notice_line()) {
-        let mut node = Node::new("notice", Role::Status, &line.text, row);
-        node.state.description = Some(if line.persistent {
-            format!("{}, standing", line.severity.word())
-        } else {
-            line.severity.word().to_owned()
-        });
+    if let Some(node) = notice_node(model, vp.area) {
         root.children.push(node.id.clone());
         nodes.push(node);
     }
@@ -466,6 +459,19 @@ fn scoped(panel: &PanelInstanceId, local: &NodeId) -> NodeId {
     NodeId::new(format!("{}/{}", panel.as_str(), local.as_str()))
 }
 
+/// The notice row, by the same words it is drawn with, where it is drawn in a
+/// frame of `area`.
+fn notice_node(model: &Model, area: Rect) -> Option<Node> {
+    let (row, line) = (model.notice_rect(area)?, model.notice_line()?);
+    let mut node = Node::new("notice", Role::Status, &line.text, row);
+    node.state.description = Some(if line.persistent {
+        format!("{}, standing", line.severity.word())
+    } else {
+        line.severity.word().to_owned()
+    });
+    Some(node)
+}
+
 fn single_panel_semantics(model: &Model, area: Rect) -> SemanticTree {
     let theme = Theme::plain();
     let window = model.focus().window;
@@ -525,6 +531,11 @@ fn single_panel_semantics(model: &Model, area: Rect) -> SemanticTree {
             root.children.push(picker_nodes[0].id.clone());
             nodes.extend(picker_nodes);
         }
+    }
+    // What an operation did or refused, as the frame draws it over the panel.
+    if let Some(node) = notice_node(model, area) {
+        root.children.push(node.id.clone());
+        nodes.push(node);
     }
     nodes.insert(0, root);
     title_actions(model, &mut nodes);

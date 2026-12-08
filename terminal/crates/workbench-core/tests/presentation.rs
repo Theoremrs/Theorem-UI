@@ -1181,6 +1181,56 @@ fn a_single_hosted_panel_offers_its_presentations_on_its_node() {
     );
 }
 
+/// The notice the hosted panel's tree carries, as `(name, row, a child of the root)`.
+fn notice_on_tree(m: &Model) -> Option<(String, Option<u16>, bool)> {
+    let tree = semantics(m);
+    let root = tree.nodes.iter().find(|n| n.id == tree.root)?;
+    tree.nodes.iter().find(|n| n.role == Role::Status).map(|n| {
+        (
+            n.name.clone(),
+            n.rect.map(|r| r.y),
+            root.children.contains(&n.id),
+        )
+    })
+}
+
+#[test]
+fn a_single_hosted_panel_says_why_a_swap_was_refused_until_the_next_key() {
+    let (mut m, _, id) = single("a.md");
+    type_in(&mut m, 'z');
+    // Control: nothing is said before anything is refused.
+    assert!(!drawn(&m).contains("not saved"));
+    assert!(notice_on_tree(&m).is_none());
+
+    send(&mut m, Msg::Key(chord(NEXT)));
+    assert_eq!(kind_of(&m, &id), "text", "refused: the edits stay");
+
+    // Drawn on the panel, where the workbench draws a notice: the right end
+    // of the bottom row. The panel's own first row is not covered.
+    let screen = drawn(&m);
+    let bottom = screen.lines().last().unwrap_or("");
+    assert!(
+        bottom.contains("This panel has changes that are not saved."),
+        "{screen}"
+    );
+    assert!(screen.starts_with("text"), "{screen}");
+    // On the tree, by the same words, where it is drawn.
+    let (name, row, under_root) = notice_on_tree(&m).expect("the refusal is on the tree");
+    assert!(name.contains("not saved"), "{name}");
+    assert_eq!(row, Some(49), "the bottom row");
+    assert!(under_root);
+
+    // The next key press has read it: gone from the frame and the tree.
+    send(&mut m, Msg::Key(KeyInput::new(Key::Right, Mods::NONE)));
+    assert!(!drawn(&m).contains("not saved"), "{}", drawn(&m));
+    assert!(notice_on_tree(&m).is_none());
+    assert_eq!(
+        m.panel(&id).and_then(|p| p.tab_label()).map(|l| l.modified),
+        Some(true),
+        "and the edits are still there"
+    );
+}
+
 #[test]
 fn history_saved_with_a_presentation_mounts_as_a_read_only_placeholder_of_its_own_kind() {
     let (mut m, log) = model();

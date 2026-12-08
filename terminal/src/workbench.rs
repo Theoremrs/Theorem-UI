@@ -5056,6 +5056,66 @@ mod tests {
         assert!(drawn(&core).contains("unsaved # Title"), "{}", drawn(&core));
     }
 
+    /// The refusal is told to the person: drawn on the hosted panel and on its
+    /// tree, by the same words, until the next key press has read it. It
+    /// reaches the page in the frame and the tree only, never as a notice of
+    /// its own (the host takes none).
+    #[test]
+    fn a_single_panel_refused_swap_says_why_until_the_next_key() {
+        const WHY: &str = "This panel has changes that are not saved.";
+        // The status on the tree that says it, as a child of the hosted panel's node.
+        let notice = |core: &Core| {
+            let tree = semantics(&core.model);
+            let root = tree.nodes.iter().find(|n| n.id == tree.root).cloned()?;
+            tree.nodes
+                .into_iter()
+                .find(|n| {
+                    n.role == theorem_workbench_core::semantics::Role::Status
+                        && n.name.contains(WHY)
+                })
+                .map(|n| (n.name, root.children.contains(&n.id)))
+        };
+        let text = "# Title\n\nbody\n";
+        let mut core = single_document(&json!({ "workspace": "ws-1", "path": "notes/a.md" }), text);
+        let _ = core.update(Msg::Text("unsaved ".into()));
+        core.step(AREA, CELL, Theme::plain());
+        // Control: nothing is said before anything is refused.
+        assert!(!drawn(&core).contains(WHY));
+        assert_eq!(notice(&core), None);
+
+        let (consumed, _) = core.key(press("Mod+Alt+F8"));
+        assert!(consumed);
+        core.step(AREA, CELL, Theme::plain());
+        assert_eq!(hosted_kind(&core), "document");
+        let screen = drawn(&core);
+        assert!(
+            screen.lines().last().unwrap_or("").contains(WHY),
+            "on the bottom row: {screen}"
+        );
+        assert!(
+            screen.contains("unsaved # Title"),
+            "the draft is not covered: {screen}"
+        );
+        assert_eq!(
+            notice(&core).map(|(_, under_root)| under_root),
+            Some(true),
+            "{:?}",
+            semantics(&core.model).nodes
+        );
+        assert!(
+            core.model.take_notice().is_none(),
+            "nothing queued for the host"
+        );
+
+        // The next key press has read it; the draft stays.
+        let _ = core.key(press("Escape"));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(!drawn(&core).contains(WHY), "{}", drawn(&core));
+        assert_eq!(notice(&core), None);
+        assert!(core.model.single_panel_tab_label().unwrap().modified);
+        assert!(drawn(&core).contains("unsaved # Title"), "{}", drawn(&core));
+    }
+
     /// A document's history saved with a presentation mounts as what it is:
     /// the kind asked for, read only, never the live, writable Markdown panel.
     #[test]
