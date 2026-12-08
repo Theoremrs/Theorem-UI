@@ -124,6 +124,11 @@ function NumberField({
         if (Number.isFinite(next)) set(next)
       }}
       onBlur={() => setDraft(null)}
+      // The field sits in the composer's form: Enter would send the person's
+      // message. Each whole number has already gone to the App as it was typed.
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.preventDefault()
+      }}
       className={cn(
         'min-h-8 w-20 min-w-0 rounded-lg border px-1.5 text-center font-mono text-xs tabular-nums pointer-coarse:min-h-11',
         TONE.field,
@@ -241,7 +246,10 @@ function ControlTool({
         data-app-control={control.name}
         defaultValue={String(control.value ?? '')}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') set(event.currentTarget.value)
+          if (event.key !== 'Enter') return
+          // Enter commits this field to the App; it does not send the message.
+          event.preventDefault()
+          set(event.currentTarget.value)
         }}
         className={cn('min-h-8 min-w-0 flex-1 rounded-lg border px-1.5 text-xs pointer-coarse:min-h-11', tone.field)}
       />

@@ -166,6 +166,10 @@ export const Composer: FC<{
           recordLaunches()
         }}
         onKeyDown={busyInput.onKeyDown}
+        // A running App puts its own fields in this form (its composer tools).
+        // Their values are the App's, not the message's: a number the App
+        // holds off its own step must not make the browser refuse the send.
+        noValidate
         className="aui-composer-root relative flex w-full min-w-0 flex-col"
         data-composer-layout={layout ?? preferredLayout}
         data-appearance-role="composer-form"
