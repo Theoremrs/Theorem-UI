@@ -878,6 +878,24 @@ async function pickInThePicture(page, frame) {
   return { picked: false, reason: 'no point opened the probe', tried }
 }
 
+/**
+ * Points on the stage canvas, nearest its centre first, where the canvas is
+ * the topmost element in its frame, in page coordinates for a touch.
+ */
+async function pictureTouchPoints(frame, canvas) {
+  const host = await (await frame.frameElement()).boundingBox()
+  const box = await canvas.boundingBox()
+  if (!host || !box) return []
+  const inner = await canvas.evaluate((el, fractions) => {
+    const r = el.getBoundingClientRect()
+    return fractions
+      .map(([fx, fy]) => ({ x: r.x + r.width * fx, y: r.y + r.height * fy, d: Math.hypot(fx - 0.5, fy - 0.5) }))
+      .filter((p) => document.elementFromPoint(p.x, p.y) === el)
+      .sort((a, b) => a.d - b.d)
+  }, [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].flatMap((fx) => [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map((fy) => [fx, fy])))
+  return inner.map((p) => ({ x: Math.round(host.x + p.x), y: Math.round(host.y + p.y) }))
+}
+
 /** Walks upstream from the probed node by its input buttons until it reaches authored source. */
 async function walkToAuthoredSource(frame) {
   const path = []
@@ -1112,7 +1130,25 @@ async function turn(view, baseUrl, name, words) {
     unsent,
   }
   console.log(`turn ${name}: ${elapsedMs} ms, run ${runId}, operations ${report.turns[name].operations.join(', ')}`)
-  return { runId, calls, apps }
+  return { runId, calls, apps, events }
+}
+
+/**
+ * The selection a run was given with its ask: the runtime record the App
+ * published for a pick, as the server admitted it beside the App's source.
+ * Null when the ask carried no selection of that App.
+ */
+function admittedSelection(events, documentId) {
+  const created = events.find((e) => e.sourceEventType === 'RUN.CREATED')
+  for (const source of created?.payload?.scope?.admitted_inputs?.sources ?? []) {
+    if (source.documentId !== documentId || !source.requestedSelection?.excerpt) continue
+    try {
+      return JSON.parse(source.requestedSelection.excerpt)?.selection?.state ?? null
+    } catch {
+      return null
+    }
+  }
+  return null
 }
 
 async function main() {
@@ -1363,10 +1399,35 @@ async function main() {
       .filter((c) => c.name === 'app.control' && c.args?.action === 'world.inspect')
       .map((c) => ({ documentId: c.args?.documentId ?? null, selected: worldOf(c.result)?.data?.selectedOutput?.nodeId ?? null, outcome: c.result?.outcome ?? null }))
     report.turns.explain.reads = agentReads
-    check('A18.agent-reads-the-selected-object', Boolean(pickedNode) && agentReads.some((r) => r.documentId === atlas?.documentId && r.selected === pickedNode.id), {
-      picked: pickedNode?.id,
-      reads: agentReads,
-    })
+    // The agent sees the actual object either by reading the running App or
+    // by the record the person's ask carried: the runtime's own selection,
+    // admitted with the App's source. That record must be the one the
+    // runtime reports, read independently: node, world, revision and digest.
+    const pickRecord = report.user.atlasPick?.selected ?? null
+    const given = admittedSelection(explainTurn.events, atlas?.documentId)
+    const sameObject = (rec) =>
+      Boolean(rec && pickRecord) &&
+      ['nodeId', 'worldId', 'instanceId', 'revision', 'stateDigest'].every((k) => rec[k] !== undefined && rec[k] === pickRecord[k])
+    // Negative control: the Instrument's ask carried no selection of the
+    // Atlas, and a record naming another node does not match.
+    const control = {
+      instrumentAskCarriedNone: admittedSelection(instrumentTurn.events, atlas?.documentId) === null,
+      otherNodeRefused: !sameObject(given && { ...given, nodeId: `${given.nodeId}-other` }),
+    }
+    check(
+      'A18.agent-reads-the-selected-object',
+      Boolean(pickedNode) &&
+        control.instrumentAskCarriedNone &&
+        control.otherNodeRefused &&
+        (agentReads.some((r) => r.documentId === atlas?.documentId && r.selected === pickedNode.id) || (given?.nodeId === pickedNode.id && sameObject(given))),
+      {
+        picked: pickedNode?.id,
+        reads: agentReads,
+        given: given && { nodeId: given.nodeId, revision: given.revision, stateDigest: given.stateDigest, worldId: given.worldId },
+        runtime: pickRecord && { nodeId: pickRecord.nodeId, revision: pickRecord.revision, stateDigest: pickRecord.stateDigest, worldId: pickRecord.worldId },
+        control,
+      },
+    )
     const reply = report.turns.explain.reply
     check('A14.agent-names-what-computed-the-pick', Boolean(pickedNode) && [pickedNode.id, pickedNode.label, pickedNode.opType].some((w) => w && reply.includes(w)), {
       picked: pickedNode,
@@ -1520,9 +1581,17 @@ async function main() {
       await sleep(4000)
       await expandNewest(page, instrumentTitle)
       await sleep(2500)
-      const reloaded = (await stagedApp(page))?.frame
-      const reloadedInk = reloaded ? await inkShare(page, reloaded) : 0
-      check('LIVE.instrument-runs-after-reload', reloadedInk > 0.005, { reloadedInk })
+      // After a reload the App is checked again before it runs; wait for it to
+      // draw, within a bound, and record how long that took.
+      const reloadStarted = Date.now()
+      let reloadedInk = 0
+      while (Date.now() - reloadStarted < 90_000) {
+        const reloaded = (await stagedApp(page))?.frame
+        reloadedInk = reloaded ? await inkShare(page, reloaded) : 0
+        if (reloadedInk > 0.005) break
+        await sleep(1500)
+      }
+      check('LIVE.instrument-runs-after-reload', reloadedInk > 0.005, { reloadedInk, drawnAfterMs: reloadedInk > 0.005 ? Date.now() - reloadStarted : null })
       await shot(page, 'live-07-instrument-after-reload')
       await view.context.close()
 
@@ -1663,19 +1732,27 @@ async function main() {
               // A tap is a click: it selects what is under it, or the subject,
               // and the host shows that selection. A double tap is the
               // double-click: it opens the operator probe on the output there.
-              const box = await canvas.boundingBox()
-              if (box) {
-                const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-                await seen.page.touchscreen.tap(at.x, at.y)
+              // Only points where the picture is what a finger lands on: the
+              // App's own captions may sit over part of its stage.
+              const points = await pictureTouchPoints(f, canvas)
+              r.touchPoints = points.length
+              const first = points[0]
+              if (first) {
+                await seen.page.touchscreen.tap(first.x, first.y)
                 await sleep(700)
                 r.touchSelects = (await seen.page.locator('[data-mounted-selection-cap]').count()) > 0
-                await seen.page.touchscreen.tap(at.x, at.y)
-                await sleep(90)
-                await seen.page.touchscreen.tap(at.x, at.y)
-                await sleep(900)
-                const sel = (await inspectWorld(seen.page, app.documentId))?.data?.selectedOutput ?? null
-                r.doubleTapProbes = (await f.locator(PROBE).count()) > 0 && Boolean(sel?.nodeId)
-                r.doubleTapPick = sel?.nodeId ?? null
+                r.doubleTapTried = []
+                for (const at of points.slice(0, 6)) {
+                  await seen.page.touchscreen.tap(at.x, at.y)
+                  await sleep(90)
+                  await seen.page.touchscreen.tap(at.x, at.y)
+                  await sleep(900)
+                  const sel = (await inspectWorld(seen.page, app.documentId))?.data?.selectedOutput ?? null
+                  r.doubleTapTried.push(at)
+                  r.doubleTapProbes = (await f.locator(PROBE).count()) > 0 && Boolean(sel?.nodeId)
+                  r.doubleTapPick = sel?.nodeId ?? null
+                  if (r.doubleTapProbes) break
+                }
               }
             }
           } else {
