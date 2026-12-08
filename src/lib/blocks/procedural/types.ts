@@ -88,6 +88,8 @@ export interface ScalarField2D {
   readonly values: ReadonlyArray<number> | Float64Array
   readonly units?: string
   readonly bounds?: readonly [number, number, number, number]
+  readonly provenance?: string
+  readonly uncertainty?: number | string
 }
 
 export interface SemanticGraphNode {
@@ -96,6 +98,7 @@ export interface SemanticGraphNode {
   readonly value: number
   readonly unit?: string
   readonly provenance?: string
+  readonly uncertainty?: number | string
   readonly [key: string]: unknown
 }
 
@@ -104,7 +107,10 @@ export interface SemanticGraphEdge {
   readonly source: string
   readonly target: string
   readonly weight?: number
+  readonly unit?: string
   readonly label?: string
+  readonly provenance?: string
+  readonly uncertainty?: number | string
   readonly [key: string]: unknown
 }
 
@@ -488,6 +494,112 @@ export interface OperatorContext {
     readonly clone: (stream: SceneGeometryStream) => SceneGeometryStream
     readonly merge: (streams: ReadonlyArray<SceneGeometryStream | null | undefined>) => SceneGeometryStream
     readonly summary: (stream: SceneGeometryStream) => GeometrySummary
+    readonly box?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly width: number
+      readonly height: number
+      readonly depth: number
+      readonly center?: Vec3
+      readonly color?: Vec3 | string
+      readonly fillColor?: Vec3 | string
+      readonly alpha?: number
+      readonly openFront?: boolean
+      readonly openTop?: boolean
+      readonly openBottom?: boolean
+      readonly solid?: boolean
+      readonly baysZ?: number
+      readonly baysX?: number
+      readonly highlight?: boolean
+    }) => SceneGeometryStream
+    readonly cylinder?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly radiusTop: number
+      readonly radiusBottom?: number
+      readonly height: number
+      readonly radialSegments?: number
+      readonly rings?: number
+      readonly verticalRibs?: number
+      readonly axis?: 'x' | 'y' | 'z'
+      readonly center?: Vec3
+      readonly color?: Vec3 | string
+      readonly fillColor?: Vec3 | string
+      readonly alpha?: number
+      readonly solid?: boolean
+      readonly openEnded?: boolean
+      readonly highlight?: boolean
+    }) => SceneGeometryStream
+    readonly grid?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly width: number
+      readonly depth: number
+      readonly divisionsX: number
+      readonly divisionsZ: number
+      readonly y?: number
+      readonly centerX?: number
+      readonly centerZ?: number
+      readonly color?: Vec3 | string
+      readonly alpha?: number
+    }) => SceneGeometryStream
+    readonly curve?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly points: ReadonlyArray<Vec3>
+      readonly color?: Vec3 | string
+      readonly alpha?: number
+      readonly closed?: boolean
+      readonly alphas?: ReadonlyArray<number>
+    }) => SceneGeometryStream
+    readonly pointField?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly points: ReadonlyArray<Vec3>
+      readonly colors?: ReadonlyArray<Vec3>
+      readonly color?: Vec3 | string
+      readonly sizes?: ReadonlyArray<number>
+      readonly size?: number
+      readonly alphas?: ReadonlyArray<number>
+      readonly alpha?: number
+    }) => SceneGeometryStream
+    readonly transform?: (
+      stream: SceneGeometryStream,
+      opts: { translate?: Vec3; rotateY?: number; scale?: Vec3 },
+    ) => SceneGeometryStream
+    readonly hexToRgb?: (hex: string | Vec3 | undefined, fallback?: Vec3) => Vec3
+  }
+  readonly field?: {
+    readonly sobel: (
+      width: number,
+      height: number,
+      values: ReadonlyArray<number>,
+    ) => ReadonlyArray<{
+      readonly x: number
+      readonly y: number
+      readonly gx: number
+      readonly gy: number
+      readonly magnitude: number
+      readonly angle: number
+    }>
+    readonly contour: (
+      width: number,
+      height: number,
+      values: ReadonlyArray<number>,
+      threshold: number,
+    ) => ReadonlyArray<readonly [number, number]>
+    readonly streamline: (spec: {
+      readonly id: string
+      readonly bounds: readonly [number, number, number, number]
+      readonly start: readonly [number, number]
+      readonly vector: readonly [number, number]
+      readonly step: number
+      readonly maxSteps: number
+    }) => {
+      readonly caseId: string
+      readonly points: ReadonlyArray<{ readonly x: number; readonly y: number; readonly t: number }>
+      readonly termination: 'boundary' | 'max-steps' | 'stationary'
+    }
   }
 }
 

@@ -14,7 +14,12 @@ import { materialSha256 } from './material-contract'
  */
 import { CablesPatchHost } from '@theorem/cables'
 import { refuse } from '@theorem/sdk'
-import { createFieldOperators } from './field-operators'
+import {
+  computeSobel3x3,
+  createFieldOperators,
+  extractIsolineContour,
+  traceStreamlineCase,
+} from './field-operators'
 import {
   cloneGeometry,
   createBoxGeometry,
@@ -956,6 +961,18 @@ export function createOperatorContext(given: {
       clone: cloneGeometry,
       merge: mergeGeometry,
       summary: summarizeGeometry,
+      box: createBoxGeometry,
+      cylinder: createCylinderGeometry,
+      grid: createGridGeometry,
+      curve: createCurveGeometry,
+      pointField: createPointFieldGeometry,
+      transform: transformGeometry,
+      hexToRgb,
+    },
+    field: {
+      sobel: computeSobel3x3,
+      contour: extractIsolineContour,
+      streamline: traceStreamlineCase,
     },
   }
 }

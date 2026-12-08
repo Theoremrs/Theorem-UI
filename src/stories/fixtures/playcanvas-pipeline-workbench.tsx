@@ -962,7 +962,28 @@ export function PlayCanvasPipelineWorkbench() {
     return 'shaded'
   })
   const [showDelaunay, setShowDelaunay] = useState(initialParams.get('delaunay') !== '0')
-  const [playing, setPlaying] = useState(initialParams.get('paused') !== '1')
+  const [playing, setPlaying] = useState(() => {
+    if (initialParams.get('paused') === '1') return false
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return false
+    }
+    return true
+  })
+  const [computeBackendStatus, setComputeBackendStatus] = useState<string>('probing-webgpu')
+  const mobileOverflowPopoverId = `pap-mobile-more-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setPlaying(false)
+    }
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
+  }, [])
   const [pulseAmp, setPulseAmp] = useState(1.1)
   const [tentacleSpread, setTentacleSpread] = useState(1.0)
   const [flowSlope, setFlowSlope] = useState(1.0)
@@ -1248,12 +1269,19 @@ export function PlayCanvasPipelineWorkbench() {
               ownsDevice: true,
               count: PLANKTON_COUNT,
             })
+            setComputeBackendStatus('webgpu (@theorem/luma 10.0.0)')
           } else {
             device.destroy()
           }
+        } else if (!disposed) {
+          setComputeBackendStatus(`cpu-fallback (${probe.reason ?? 'webgpu-unavailable'})`)
         }
-      } catch {
-        // WebGPU compute unavailable; stage continues with deterministic field fallback.
+      } catch (err) {
+        if (!disposed) {
+          setComputeBackendStatus(
+            `cpu-fallback (${err instanceof Error ? err.message : 'webgpu-init-failed'})`,
+          )
+        }
       }
     }
 
@@ -1586,24 +1614,17 @@ export function PlayCanvasPipelineWorkbench() {
         })
       }
     } else if (terminalTab === 'execution') {
-      const traceLines =
-        domain === 'network'
-          ? [
-              `// ${currentArtifact.filePath} · following execution (${playing ? 'live' : 'paused'})`,
-              `21  const field = affineField.sample(slope)   // slope ${flowSlope.toFixed(2)} · 20×14`,
-              `22  const contours = isolines.extract(0.42)   // marching-squares`,
-              `23  const vectors = sobel3x3.gradient(field)  // finite differences`,
-              `24  const mesh = delaunay.overlay(nodes)      // ${showDelaunay ? 'visible · non-mutating' : 'hidden'}`,
-              `25  scene.render(camera, selected)            // ${viewMode} · ${activeEntity.id}`,
-            ]
-          : [
-              `// ${currentArtifact.filePath} · following execution (${playing ? 'live' : 'paused'})`,
-              `21  const field = wave.sample(time)           // 20 Hz · gen #${liveWaveGen}`,
-              `22  bell.deform(field, pulseAmp)              // ${activeEntity.reading}`,
-              `23  tentacles.integrate(dt, spread)           // 8 curves · ${tentacleSpread.toFixed(2)} rad`,
-              `24  plankton.update(field)                    // ${PLANKTON_COUNT.toLocaleString()} instances`,
-              `25  scene.render(camera, presentation)        // ${viewMode} · 60 Hz`,
-            ]
+      const sceneCaps = providerRef.current?.getCapabilities()
+      const sceneRes = providerRef.current?.getResourceSnapshot()
+      const asciiCaps = asciiRef.current?.getCapabilities()
+      const traceLines = [
+        `// ${currentArtifact.filePath} · live runtime receipts (${playing ? 'running' : 'paused'})`,
+        `scene      engine=${sceneCaps?.engine ?? 'playcanvas'} ${sceneCaps?.version ?? '2.24.3'} · backend=${sceneCaps?.backend ?? 'webgl2'}`,
+        `resources  meshes=${sceneRes?.meshes ?? 0} · buffers=${sceneRes?.buffers ?? 0} · textures=${sceneRes?.textures ?? 0} · instances=${domain === 'organism' ? PLANKTON_COUNT : 0}`,
+        `compute    ${computeBackendStatus} · gen=${liveWaveGen}`,
+        `ascii      engine=${asciiCaps?.engine ?? 'textmode.js'} ${asciiCaps?.version ?? '0.18.2'} · mode=${viewMode} · grid=${asciiGridSize.cols}×${asciiGridSize.rows}${asciiCaps?.reason ? ` · fallback=${asciiCaps.reason}` : ''}`,
+        `selection  ${activeEntity.id} (${activeEntity.reading}) · delaunay=${showDelaunay ? 'overlay' : 'hidden'}`,
+      ]
       parts.push({
         type: 'code',
         lang: 'tsx',
@@ -1617,11 +1638,12 @@ export function PlayCanvasPipelineWorkbench() {
             ? `${asciiGridSize.cols}×${asciiGridSize.rows} grid`
             : 'shaded viewport'
       const outLines = [
-        `// ${currentArtifact.filePath} · bound output`,
+        `// ${currentArtifact.filePath} · bound output receipt`,
         `selected   ${activeEntity.id} (${activeEntity.label})`,
         `reading    ${activeEntity.reading}`,
         `source     ${activeEntity.provenance}`,
         `glyphCell  ${glyphSummary}`,
+        `compute    ${computeBackendStatus} · gen=${liveWaveGen}`,
       ]
       parts.push({
         type: 'code',
@@ -1648,12 +1670,11 @@ export function PlayCanvasPipelineWorkbench() {
     codePatches,
     domain,
     playing,
-    flowSlope,
+    computeBackendStatus,
     showDelaunay,
     viewMode,
     activeEntity,
     liveWaveGen,
-    tentacleSpread,
     pickedGlyph,
     asciiGridSize,
   ])
@@ -1666,8 +1687,12 @@ export function PlayCanvasPipelineWorkbench() {
 
   const composerToolsNode = useMemo(
     () => (
-      <div className="flex min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto pl-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-ink/15" />
+      <div
+        role="toolbar"
+        aria-label="Artifact stage controls"
+        className="flex min-w-0 flex-nowrap items-center gap-1 pl-0.5"
+      >
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-white/20" />
         {(
           [
             ['shaded', 'Shaded'],
@@ -1680,10 +1705,10 @@ export function PlayCanvasPipelineWorkbench() {
             type="button"
             onClick={() => setViewMode(mode)}
             aria-pressed={viewMode === mode}
-            className={`min-w-0! h-7 shrink-0 whitespace-nowrap rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
+            className={`min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 ${
               viewMode === mode
-                ? 'bg-ink/15 font-medium text-ink'
-                : 'text-ink-muted hover:bg-hover hover:text-ink'
+                ? 'bg-sky-400/22 text-sky-100 ring-1 ring-sky-300/35'
+                : 'text-slate-200 hover:bg-white/12 hover:text-white'
             }`}
           >
             {label}
@@ -1692,8 +1717,7 @@ export function PlayCanvasPipelineWorkbench() {
         <button
           type="button"
           onClick={() => setPlaying((p) => !p)}
-          aria-pressed={playing}
-          className="min-w-0! h-7 shrink-0 whitespace-nowrap rounded-md px-1.5 text-xs text-ink-muted transition hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          className="min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-slate-200 transition hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
         >
           {playing ? 'Pause' : 'Play'}
         </button>
@@ -1708,7 +1732,7 @@ export function PlayCanvasPipelineWorkbench() {
               setSelectedId('organism:bell')
             }
           }}
-          className="min-w-0! h-7 shrink-0 whitespace-nowrap rounded-md px-1.5 text-xs text-ink-muted transition hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          className="hidden min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-slate-200 transition hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-focus sm:inline-flex sm:items-center"
           title="Switch artifact domain"
         >
           {domain === 'organism' ? 'Flow' : 'Organism'}
@@ -1717,10 +1741,10 @@ export function PlayCanvasPipelineWorkbench() {
           type="button"
           onClick={() => setAppearanceExpanded((v) => !v)}
           aria-expanded={appearanceExpanded}
-          className={`min-w-0! h-7 shrink-0 whitespace-nowrap rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
+          className={`hidden min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:inline-flex sm:items-center ${
             appearanceExpanded
-              ? 'bg-ink/15 font-medium text-ink'
-              : 'text-ink-muted hover:bg-hover hover:text-ink'
+              ? 'bg-sky-400/22 text-sky-100 ring-1 ring-sky-300/35'
+              : 'text-slate-200 hover:bg-white/12 hover:text-white'
           }`}
         >
           Style
@@ -1731,17 +1755,74 @@ export function PlayCanvasPipelineWorkbench() {
           onClick={() => setTerminalOpen((o) => !o)}
           aria-expanded={terminalOpen}
           aria-controls="pap-execution-terminal"
-          className={`min-w-0! h-7 shrink-0 whitespace-nowrap rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
+          className={`hidden min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:inline-flex sm:items-center ${
             terminalOpen
-              ? 'bg-ink/15 font-medium text-ink'
-              : 'text-ink-muted hover:bg-hover hover:text-ink'
+              ? 'bg-sky-400/22 text-sky-100 ring-1 ring-sky-300/35'
+              : 'text-slate-200 hover:bg-white/12 hover:text-white'
           }`}
         >
           Terminal
         </button>
+        <button
+          type="button"
+          data-pap-mobile-more=""
+          aria-label="More artifact controls"
+          title="More artifact controls"
+          popoverTarget={mobileOverflowPopoverId}
+          className="inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-lg px-1.5 text-sm font-semibold text-slate-100 hover:bg-white/14 focus-visible:outline-2 focus-visible:outline-focus sm:hidden pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+        >
+          ⋮
+        </button>
+        <div
+          id={mobileOverflowPopoverId}
+          popover="auto"
+          className="m-auto w-56 rounded-2xl border border-white/18 bg-[#0b1220]/96 p-2 text-slate-100 shadow-2xl backdrop-blur-md"
+        >
+          <div className="flex flex-col gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                if (domain === 'organism') {
+                  setDomain('network')
+                  setSelectedId('saddle_core')
+                } else {
+                  setDomain('organism')
+                  setSelectedId('organism:bell')
+                }
+                document.getElementById(mobileOverflowPopoverId)?.hidePopover?.()
+              }}
+              className="flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-slate-100 hover:bg-white/12"
+            >
+              <span>Switch subject</span>
+              <span className="text-sky-200">{domain === 'organism' ? 'Flow' : 'Organism'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAppearanceExpanded((v) => !v)
+                document.getElementById(mobileOverflowPopoverId)?.hidePopover?.()
+              }}
+              className="flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-slate-100 hover:bg-white/12"
+            >
+              <span>Glyph &amp; ramp style</span>
+              <span className="text-sky-200">{appearanceExpanded ? 'On' : 'Off'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTerminalOpen((o) => !o)
+                document.getElementById(mobileOverflowPopoverId)?.hidePopover?.()
+              }}
+              className="flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-slate-100 hover:bg-white/12"
+            >
+              <span>Source &amp; trace terminal</span>
+              <span className="text-sky-200">{terminalOpen ? 'Open' : 'Closed'}</span>
+            </button>
+          </div>
+        </div>
       </div>
     ),
-    [viewMode, playing, domain, appearanceExpanded, terminalOpen],
+    [viewMode, playing, domain, appearanceExpanded, terminalOpen, mobileOverflowPopoverId],
   )
 
   const composerContextNode = useMemo(() => {
@@ -1752,53 +1833,50 @@ export function PlayCanvasPipelineWorkbench() {
         data-pap-semantic-inspector=""
         role="region"
         aria-label="Selected object controls"
-        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/12 bg-[#0f1726]/82 px-3 py-1.5 text-ink shadow-[0_8px_24px_-10px_rgba(0,0,0,0.68)] backdrop-blur-md"
+        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/18 bg-[#0b1220]/90 px-3.5 py-2 text-slate-100 shadow-[0_8px_24px_-10px_rgba(0,0,0,0.72)] backdrop-blur-md"
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-          <span className="truncate font-medium text-ink">{activeEntity.label}</span>
-          <span className="rounded-md bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-sky-200">
-            {activeEntity.id}
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+          <span className="truncate font-semibold text-white">{activeEntity.label}</span>
+          <span className="rounded-md bg-emerald-400/18 px-2 py-0.5 font-mono text-xs tabular-nums text-emerald-200">
+            {activeEntity.reading}
           </span>
           {viewMode === 'semantic-glyphs' && (
-            <span className="rounded-md bg-amber-400/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+            <span className="hidden rounded-md bg-amber-400/18 px-1.5 py-0.5 font-mono text-xs tabular-nums text-amber-200 sm:inline">
               {pickedGlyph && pickedGlyph.id === activeEntity.id
-                ? `'${pickedGlyph.glyph}' @ (${pickedGlyph.col}, ${pickedGlyph.row})`
+                ? `'${pickedGlyph.glyph}' (${pickedGlyph.col},${pickedGlyph.row})`
                 : `${asciiGridSize.cols}×${asciiGridSize.rows}`}
             </span>
           )}
-          <span className="hidden font-mono text-[10.5px] text-emerald-300 sm:inline">
-            {activeEntity.reading}
-          </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
           {domain === 'network' && (
             <button
               type="button"
               onClick={() => setShowDelaunay((v) => !v)}
               aria-pressed={showDelaunay}
-              className={`mr-1 rounded-md px-2 py-1 text-[11px] font-medium transition focus-visible:outline-2 focus-visible:outline-focus ${
+              className={`min-h-8 rounded-lg px-2.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus ${
                 showDelaunay
-                  ? 'bg-sky-400/18 text-sky-200 ring-1 ring-sky-300/30'
-                  : 'text-ink-muted hover:bg-hover hover:text-ink'
+                  ? 'bg-sky-400/22 text-sky-100 ring-1 ring-sky-300/35'
+                  : 'text-slate-200 hover:bg-white/12 hover:text-white'
               }`}
             >
               Delaunay
             </button>
           )}
           {appearanceExpanded && (
-            <div className="mr-1 flex items-center gap-0.5 border-r border-white/12 pr-2 text-[11px]">
+            <div className="mr-1 flex items-center gap-1 border-r border-white/15 pr-2 text-xs">
               <button
                 type="button"
                 onClick={() => setAsciiRampMode((m) => (m === 'default' ? 'alt' : 'default'))}
-                className="rounded px-1.5 py-0.5 text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                className="min-h-8 rounded-lg px-2 text-slate-200 hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
               >
                 {asciiRampMode === 'default' ? 'Std ramp' : 'Dense ramp'}
               </button>
               <button
                 type="button"
                 onClick={() => setAsciiColorMode((m) => (m === 'sampled' ? 'fixed' : 'sampled'))}
-                className="rounded px-1.5 py-0.5 text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                className="min-h-8 rounded-lg px-2 text-slate-200 hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
               >
                 {asciiColorMode === 'sampled' ? 'Sampled' : 'Mono'}
               </button>
@@ -1808,7 +1886,7 @@ export function PlayCanvasPipelineWorkbench() {
             type="button"
             aria-label={`Decrease ${activeEntity.paramLabel}`}
             onClick={() => adjustActiveParam(activeEntity.value - activeEntity.step)}
-            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-sm font-semibold text-ink hover:bg-white/18 focus-visible:outline-2 focus-visible:outline-focus"
+            className="flex min-h-8 min-w-8 items-center justify-center rounded-lg bg-white/14 text-sm font-semibold text-white hover:bg-white/22 focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
             −
           </button>
@@ -1828,13 +1906,13 @@ export function PlayCanvasPipelineWorkbench() {
               const n = Number(e.target.value)
               if (Number.isFinite(n)) adjustActiveParam(n)
             }}
-            className="h-7 w-14 rounded-lg border border-white/16 bg-[#080d18]/90 px-1 text-center font-mono text-xs text-sky-100 focus-visible:outline-2 focus-visible:outline-focus"
+            className="min-h-8 w-16 rounded-lg border border-white/22 bg-[#070c17]/95 px-1.5 text-center font-mono text-xs tabular-nums text-sky-100 focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
           />
           <button
             type="button"
             aria-label={`Increase ${activeEntity.paramLabel}`}
             onClick={() => adjustActiveParam(activeEntity.value + activeEntity.step)}
-            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-sm font-semibold text-ink hover:bg-white/18 focus-visible:outline-2 focus-visible:outline-focus"
+            className="flex min-h-8 min-w-8 items-center justify-center rounded-lg bg-white/14 text-sm font-semibold text-white hover:bg-white/22 focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
             +
           </button>

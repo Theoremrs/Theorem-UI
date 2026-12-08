@@ -416,8 +416,10 @@ const ThreadRoot: FC<{
 
           <ThreadPrimitive.ViewportFooter
             ref={footerRef}
-            // Covers the messages scrolling under it, a hosted App's included.
-            data-runtime-occluder=""
+            // Covers the messages scrolling under it, a hosted App's included,
+            // except when an expanded workspace covers the thread (then this
+            // footer is behind the stage and must not clip it).
+            data-runtime-occluder={covered || concealed ? undefined : ''}
             className={cn(
               'appearance-composer-track aui-thread-viewport-footer flex flex-col overflow-visible pb-4 md:pb-6',
               !isEmpty && 'sticky bottom-0 mt-auto',

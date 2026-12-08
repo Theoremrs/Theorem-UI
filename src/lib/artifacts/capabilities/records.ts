@@ -1645,7 +1645,7 @@ const lumaLib: CapabilityRecord = {
     {
       id: 'use',
       title: 'Using @theorem/luma',
-      body: 'Import `LumaGradientDescentEngine`, `runLumaTabularReduction`, or `runLumaPointCloudTransform` from `@theorem/luma` (pinned to `@luma.gl/{core,engine,graph,shaders}@10.0.0`, MIT). Always check `probeLumaWebGpuReadiness()` first; CPU fallback is never labelled WebGPU.',
+      body: 'Import `Buffer`, `Computation`, `createLumaWebGpuDevice`, `LumaAffineFieldEngine`, `LumaWaveFieldEngine`, `LumaGradientDescentEngine`, `runLumaTabularReduction`, or `runLumaPointCloudTransform` from `@theorem/luma` (pinned to `@luma.gl/{core,engine,graph,shaders}@10.0.0`, MIT). Always check `probeLumaWebGpuReadiness()` first; CPU fallback is never labelled WebGPU.',
     },
   ],
 }
@@ -1707,7 +1707,7 @@ const playcanvasLib: CapabilityRecord = {
     {
       id: 'use',
       title: 'Using @theorem/playcanvas',
-      body: 'Import `PlayCanvasSceneProvider` from `@theorem/playcanvas` (pinned to `playcanvas@2.24.3`, MIT) to render procedural worlds, instanced fields, and articulated 3D structures on a retained PlayCanvas `AppBase` with explicit WebGPU-first / WebGL2-fallback reporting, stable entity picking, and lossless device recovery.',
+      body: 'Import `PlayCanvasSceneProvider` from `@theorem/playcanvas` (pinned to `playcanvas@2.24.3`, MIT) to render procedural worlds, instanced fields, and articulated 3D structures on a retained PlayCanvas `AppBase` (async WebGPU/WebGL2 via `create()`, synchronous WebGL2 via `createWebGL2Sync()` used by `ProceduralPlayCanvasRenderer`), with stable entity picking and lossless device recovery.',
     },
   ],
 }

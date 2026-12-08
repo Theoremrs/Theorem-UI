@@ -143,3 +143,29 @@ test('a notebook selection names the App revision and the cell, point or entity 
   expect(whole.label).toBe('GPU crossover')
   expect(whole.excerpt).toBeUndefined()
 })
+
+test('a procedural view selection with entityLabel, ids, and state qualifies as active selection', async () => {
+  const store = await appDocumentFixture()
+  const app = new AppDocument('app-document', store.api, store.change)
+  const snapshot = await app.load()
+  const selection = {
+    text: '',
+    entityLabel: 'North Cloister',
+    ids: ['north-cloister'],
+    state: {
+      entityId: 'north-cloister',
+      value: 412,
+      unit: 'W/m²',
+      provenance: 'ASHRAE clear-sky model',
+      sourceFrameToken: 'frame:42',
+    },
+  }
+  const ref = appContextReference(snapshot, {
+    source: snapshot.html,
+    revision: snapshot.revision,
+    selection,
+  })
+  expect(ref.label).toBe(`${snapshot.title}: North Cloister (412 W/m²)`)
+  expect(JSON.parse(ref.excerpt!).selection.ids).toEqual(['north-cloister'])
+  expect(JSON.parse(ref.excerpt!).selection.state.sourceFrameToken).toBe('frame:42')
+})
