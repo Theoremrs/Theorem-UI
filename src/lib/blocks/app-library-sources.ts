@@ -87,11 +87,13 @@ import phaserGame from './phaser/game.ts?raw'
 import phaserIndex from './phaser/index.ts?raw'
 import phaserRenderer from './phaser/renderer.ts?raw'
 import proceduralFieldOperators from './procedural/field-operators.ts?raw'
+import proceduralFraming from './procedural/framing.ts?raw'
 import proceduralGeometryOps from './procedural/geometry-ops.ts?raw'
 import proceduralIndex from './procedural/index.ts?raw'
 import proceduralInteractionProfile from './procedural/interaction-profile.ts?raw'
 import proceduralOperators from './procedural/operators.ts?raw'
 import proceduralPlaycanvasRenderer from './procedural/playcanvas-renderer.ts?raw'
+import proceduralStatePersistence from './procedural/state-persistence.ts?raw'
 import proceduralTypes from './procedural/types.ts?raw'
 import proceduralWebglRenderer from './procedural/webgl-renderer.ts?raw'
 import proceduralWorkspaceUi from './procedural/workspace-ui.tsx?raw'
@@ -253,11 +255,13 @@ export const librarySources: Record<string, Record<string, string>> = {
   },
   '@theorem/procedural': {
     'field-operators.ts': proceduralFieldOperators,
+    'framing.ts': proceduralFraming,
     'geometry-ops.ts': proceduralGeometryOps,
     'index.ts': proceduralIndex,
     'interaction-profile.ts': proceduralInteractionProfile,
     'operators.ts': proceduralOperators,
     'playcanvas-renderer.ts': proceduralPlaycanvasRenderer,
+    'state-persistence.ts': proceduralStatePersistence,
     'types.ts': proceduralTypes,
     'webgl-renderer.ts': proceduralWebglRenderer,
     'workspace-ui.tsx': proceduralWorkspaceUi,
