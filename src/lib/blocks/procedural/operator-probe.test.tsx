@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ProceduralWorld } from './world'
-import { OperatorProbe, readProbeSource, resolvePickedProducer } from './operator-probe'
+import { OperatorProbe, readProbeSource, resolvePickedProducer, resolveStagePick } from './operator-probe'
+import type { RenderedFrame } from './operator-probe'
 import { resolveThemeTokens } from './interaction-profile'
 import type { AuthoredOperatorSpec } from './types'
 
@@ -51,6 +52,41 @@ describe('EPG-A14 current evaluation probes', () => {
     expect(resolvePickedProducer(duplicate, mesh.id)).toBeNull()
     const detached = { ...ev, renderScene: { ...ev.renderScene!, geometry: { ...ev.renderScene!.geometry, meshes: [{ ...mesh }] } } }
     expect(resolvePickedProducer(detached, mesh.id)).toBeNull()
+  })
+
+  // A pick reads back from the GPU a frame or more after the person pressed.
+  // On a world whose clock runs, newer frames have been drawn by then.
+  test('a pick on a running world resolves in the frame the person saw, at its tick', () => {
+    const world = makeWorld()
+    const seen = world.evaluateAt(1)
+    const newer = world.evaluateAt(2)
+    const rendered = new Map<string, RenderedFrame>([
+      ['frame-1', { evaluation: seen, tick: 1 }],
+      ['frame-2', { evaluation: newer, tick: 2 }],
+    ])
+    const mesh = seen.renderScene!.geometry.meshes[0]!
+    const pick = resolveStagePick({ status: 'hit', pickedId: mesh.id, binding: { sourceFrameToken: 'frame-1' } }, rendered, world.revision)
+    expect(pick).toEqual({ frame: rendered.get('frame-1')!, token: 'frame-1', producer: { nodeId: 'box', port: 'geometry', subjectId: mesh.id } })
+    // The same part resolves in the newer frame too: time moved, the operator did not.
+    const later = resolveStagePick({ status: 'hit', pickedId: mesh.id, binding: { sourceFrameToken: 'frame-2' } }, rendered, world.revision)
+    expect('producer' in later && later.producer.nodeId).toBe('box')
+    expect('frame' in later && later.frame.tick).toBe(2)
+  })
+
+  test('a pick is refused once the world was edited, its frame was dropped, or it names nothing drawn', () => {
+    const world = makeWorld()
+    const seen = world.evaluateAt(1)
+    const rendered = new Map<string, RenderedFrame>([['frame-1', { evaluation: seen, tick: 1 }]])
+    const mesh = seen.renderScene!.geometry.meshes[0]!
+    const hit = { status: 'hit' as const, pickedId: mesh.id, binding: { sourceFrameToken: 'frame-1' } }
+    // Positive control: the same hit resolves while the world is as it was drawn.
+    expect('producer' in resolveStagePick(hit, rendered, world.revision)).toBe(true)
+    expect(resolveStagePick({ ...hit, binding: { sourceFrameToken: 'frame-0' } }, rendered, world.revision)).toEqual({ refused: 'frame-changed' })
+    expect(resolveStagePick({ ...hit, status: 'stale-frame' }, rendered, world.revision)).toEqual({ refused: 'frame-changed' })
+    expect(resolveStagePick({ ...hit, pickedId: null, status: 'miss' }, rendered, world.revision)).toEqual({ refused: 'no-producer' })
+    world.setNodeParams('box', { size: 2 })
+    expect(world.revision).not.toBe(seen.revision)
+    expect(resolveStagePick(hit, rendered, world.revision)).toEqual({ refused: 'frame-changed' })
   })
 })
 

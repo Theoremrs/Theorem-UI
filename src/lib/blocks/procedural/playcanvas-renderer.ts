@@ -542,7 +542,10 @@ export class ProceduralPlayCanvasRenderer {
   /** DPR-safe semantic picking across Shaded, Raster ASCII, and Semantic Glyphs modes. */
   async pickAt(pixelX: number, pixelY: number): Promise<PlayCanvasPickResult | null> {
     if (!this.playcanvas || this.disposed) return null
-    if (this.presentationMode !== 'shaded' && this.asciiRenderer?.isReady) {
+    // Route by what the last frame showed, not what was asked for: while the
+    // ASCII view is not drawn yet the person sees the shaded fallback, and the
+    // ASCII binding names no frame they saw.
+    if (this.lastEffectiveMode !== 'shaded' && this.asciiRenderer?.isReady) {
       const mapped = this.asciiRenderer.mapDisplayToSource(pixelX, pixelY)
       if (this.presentationMode === 'semantic-glyphs' && mapped.semanticCell && mapped.semanticCell.sampleIds.length > 0) {
         return {

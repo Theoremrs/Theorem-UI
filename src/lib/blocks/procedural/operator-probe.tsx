@@ -46,6 +46,28 @@ export function resolvePickedProducer(frame: GraphEvaluationResult, pickedId: st
   return null
 }
 
+/** A frame the stage drew, with the world's tick when it was drawn. */
+export type RenderedFrame = { readonly evaluation: GraphEvaluationResult; readonly tick: number | null }
+
+/**
+ * What a pick on the stage names: the operator that drew the picked part in the
+ * frame the pick is bound to. A pick resolves a frame or more after the press,
+ * and a running clock has drawn newer frames by then; time moving does not
+ * change which operator drew what the person pressed. An edit to the world
+ * does, and so does a frame the stage no longer holds.
+ */
+export function resolveStagePick(
+  hit: { readonly status: string; readonly pickedId: string | null; readonly binding: { readonly sourceFrameToken: string } },
+  rendered: ReadonlyMap<string, RenderedFrame>,
+  revision: number,
+): { frame: RenderedFrame; token: string; producer: NonNullable<ReturnType<typeof resolvePickedProducer>> } | { refused: 'frame-changed' | 'no-producer' } {
+  const token = hit.binding.sourceFrameToken
+  const frame = token ? rendered.get(token) : undefined
+  if (hit.status === 'stale-frame' || !frame || frame.evaluation.revision !== revision) return { refused: 'frame-changed' }
+  const producer = hit.pickedId ? resolvePickedProducer(frame.evaluation, hit.pickedId) : null
+  return producer ? { frame, token, producer } : { refused: 'no-producer' }
+}
+
 /** Highlight only subjects actually shared with the compositor, in its camera coordinates. */
 export function probeAnchors(frame: GraphEvaluationResult, nodeId: string): Array<{ id: string; point: Vec3 }> {
   const scene = frame.renderScene?.geometry

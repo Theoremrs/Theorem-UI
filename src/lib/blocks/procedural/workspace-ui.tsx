@@ -46,7 +46,8 @@ import type {
   ExclusionBox,
 } from './interaction-profile'
 import { inspectTemporal, operateTemporal } from './live-construction-temporal'
-import { OperatorProbe, probeAnchors, readProbeSource, resolvePickedProducer } from './operator-probe'
+import { OperatorProbe, probeAnchors, readProbeSource, resolveStagePick } from './operator-probe'
+import type { RenderedFrame } from './operator-probe'
 import { ProceduralPlayCanvasRenderer } from './playcanvas-renderer'
 import type { ProceduralPresentationMode } from './playcanvas-renderer'
 import type { ProceduralRenderReceipt } from './webgl-renderer'
@@ -58,6 +59,9 @@ import type {
   ReusableComponentPackage,
   Vec3,
 } from './types'
+
+/** As many drawn frames as the PlayCanvas provider keeps pick bindings for (MAX_PICK_HISTORY). */
+const RENDERED_FRAMES_KEPT = 16
 
 export interface StageDirectHandle {
   readonly id: string
@@ -414,6 +418,9 @@ export function ProceduralStageView({
   const [anchors, setAnchors] = useState<Array<{ id: string; x: number; y: number }>>([])
   const probeSelection = useRef<(Record<string, unknown> & { stateDigest: string }) | null>(null)
   const displayedEvaluation = useRef<GraphEvaluationResult | null>(null)
+  // The frames the stage drew, by token, as many as the renderer still picks
+  // against: a pick resolves in the frame it was taken from.
+  const renderedFrames = useRef(new Map<string, RenderedFrame>())
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dockRef = useRef<HTMLElement | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
@@ -1293,6 +1300,11 @@ export function ProceduralStageView({
       (id) => world.getAsset(id)?.dataUrl,
     )
     displayedEvaluation.current = evaluation
+    if (receipt.sourceFrameToken) {
+      const frames = renderedFrames.current
+      frames.set(receipt.sourceFrameToken, { evaluation, tick: world.currentTick })
+      while (frames.size > RENDERED_FRAMES_KEPT) frames.delete(frames.keys().next().value!)
+    }
     lastRenderReceiptRef.current = receipt
     onRenderReceiptRef.current?.(receipt)
     maybeAnnounceSceneReady(receipt, true)
@@ -2000,40 +2012,39 @@ export function ProceduralStageView({
     }
   }
 
+  // A selection names the frame it was made in, at that frame's tick; when the
+  // clock has moved on, world.inspect reports it as stale rather than refusing it.
   function publishProbeSelection(frame: GraphEvaluationResult, nodeId: string, label: string, detail: Record<string, unknown>) {
-    if (world.getLatestEvaluation() !== frame || world.revision !== frame.revision) {
+    if (world.revision !== frame.revision) {
       notify('The frame changed. Select the value again.')
       return
     }
+    const drawn = [...renderedFrames.current.values()].find((each) => each.evaluation === frame)
     const trace = frame.traces.find(t => t.nodeId === nodeId)
     const authored = readProbeSource(world, nodeId)
     const sourceSpan = authored && { sourceId: authored.id, start: 0, end: authored.source.length, sourceSha256: authored.sourceSha256 }
     const state = { ...detail, nodeId, sourceSpan, resourceId: trace?.resourceId,
       instanceId: world.instanceId, worldId: frame.worldId, runId: frame.runId, revision: frame.revision,
-      activeBindingRevision: frame.activeBindingRevision, time: frame.time, tick: world.currentTick, stateDigest: frame.stateDigest }
+      activeBindingRevision: frame.activeBindingRevision, time: frame.time, tick: drawn ? drawn.tick : world.currentTick, stateDigest: frame.stateDigest }
     probeSelection.current = state
     void getTheoremBridge()?.select?.({ label, ids: typeof detail.subjectId === 'string' ? [detail.subjectId, nodeId] : [nodeId], state })
   }
 
   async function inspectCanvasPoint(x: number, y: number, canvas: HTMLCanvasElement) {
     const renderer = rendererRef.current
-    const frame = displayedEvaluation.current
-    if (!renderer || !frame) return
-    const token = renderer.getTelemetry().sourceFrameToken
+    if (!renderer) return
     const hit = await renderer.pickAt(x, y)
     if (!hit || hit.status === 'unavailable') { notify('Picking is unavailable in this renderer.'); return }
-    if (hit.status === 'stale-frame' || !token || token !== hit.binding.sourceFrameToken ||
-        token !== renderer.getTelemetry().sourceFrameToken || renderer !== rendererRef.current ||
-        displayedEvaluation.current !== frame || world.getLatestEvaluation() !== frame || frame.revision !== world.revision) {
-      notify('The frame changed. Select the subject again.')
+    const pick = renderer === rendererRef.current ? resolveStagePick(hit, renderedFrames.current, world.revision) : { refused: 'frame-changed' as const }
+    if ('refused' in pick) {
+      notify(pick.refused === 'frame-changed' ? 'The frame changed. Select the subject again.' : 'No producing operator resolved at this point.')
       return
     }
-    const producer = hit.pickedId && resolvePickedProducer(frame, hit.pickedId)
-    if (!producer) { notify('No producing operator resolved at this point.'); return }
+    const { frame, token, producer } = pick
     setSelectedNodeId(producer.nodeId)
     setInspectorTab('operator')
     openPanel('inspector', canvas)
-    publishProbeSelection(frame, producer.nodeId, producer.subjectId, { ...producer, sourceFrameToken: token })
+    publishProbeSelection(frame.evaluation, producer.nodeId, producer.subjectId, { ...producer, sourceFrameToken: token })
   }
 
   const commitTimeInput = () => {
