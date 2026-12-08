@@ -1,3 +1,5 @@
+// SOURCING: none: projects surface contour and hatch paths through the existing
+// webgl-renderer view projection; no listed dependency draws hidden-line paths.
 import { emptyGeometry } from './geometry-ops'
 import { materialSha256, spatialMaterial } from './material-contract'
 import { buildViewProjection } from './webgl-renderer'

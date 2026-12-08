@@ -238,6 +238,15 @@ interface UndoSnapshot {
 
 let nextWorldInstanceSeq = 0
 
+/** An authored operator may replace another authored one, never a built-in. */
+function refuseBuiltInReplacement(
+  operators: ReadonlyMap<string, OperatorDefinition>,
+  authored: ReadonlyMap<string, AuthoredOperatorSpec>,
+  opType: string,
+): void {
+  if (operators.has(opType) && !authored.has(opType)) throw new Error('Cannot replace a built-in operator')
+}
+
 export class ProceduralWorld {
   readonly id: string
   title: string
@@ -1144,7 +1153,7 @@ export class ProceduralWorld {
       createdAt: spec.createdAt ?? new Date().toISOString(),
     }
     const def = compileAuthoredOperator(normalized, this.operators)
-    if (this.operators.has(def.opType) && !this.authoredOps.has(def.opType)) throw new Error('Cannot replace a built-in operator')
+    refuseBuiltInReplacement(this.operators, this.authoredOps, def.opType)
     const state = notify ? this.stageGraphEdit({ ...this.graphDefinition(), operators: new Map(this.operators).set(def.opType, def) }, false) : null
     this.authoredOps.set(normalized.opType, normalized)
     this.operators.set(normalized.opType, def)
@@ -1505,7 +1514,7 @@ export class ProceduralWorld {
     if (handle.plan.operator) {
       const spec = structuredClone(handle.plan.operator)
       const def = compileAuthoredOperator(spec, nextOperators)
-      if (nextOperators.has(spec.opType) && !nextAuthored.has(spec.opType)) throw new Error('Cannot replace a built-in operator')
+      refuseBuiltInReplacement(nextOperators, nextAuthored, spec.opType)
       nextAuthored.set(spec.opType, spec)
       nextOperators.set(spec.opType, def)
     }
@@ -2412,7 +2421,7 @@ export class ProceduralWorld {
       if (nextAuthored.has(op.opType)) continue
       try {
         const compiled = compileAuthoredOperator(op, nextOperators)
-        if (nextOperators.has(op.opType)) throw new Error('Cannot replace a built-in operator')
+        refuseBuiltInReplacement(nextOperators, nextAuthored, op.opType)
         nextAuthored.set(op.opType, structuredClone(op))
         nextOperators.set(op.opType, compiled)
       } catch (err) {

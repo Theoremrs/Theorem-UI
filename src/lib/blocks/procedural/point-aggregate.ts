@@ -1,3 +1,5 @@
+// SOURCING: none: chunked point binning that keeps a per-bin provenance ledger
+// for the probe; no dependency in this repository aggregates with that ledger.
 import type { OperatorDefinition, ScalarField2D } from './types'
 import { materialSha256, spatialMaterial } from './material-contract'
 

@@ -1,3 +1,6 @@
+// SOURCING: @noble/hashes sha256 (bundled in material-hash.js) for digests; the
+// port-material compatibility rules are this grammar's own port kinds, which no
+// upstream library defines.
 import type {
   OperatorDefinition,
   PortDataKind,

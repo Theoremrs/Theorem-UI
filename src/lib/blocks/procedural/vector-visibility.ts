@@ -1,3 +1,5 @@
+// SOURCING: none: clip-space depth tests for line visibility over this grammar's
+// geometry stream; no listed dependency tests line occlusion against it.
 import type { Mat4, SceneGeometryStream, Vec2, Vec3 } from './types'
 
 // Computation stays in clip space until all six frustum half-spaces have been

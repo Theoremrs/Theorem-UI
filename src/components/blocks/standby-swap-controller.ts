@@ -389,38 +389,42 @@ export class StandbySwapController<THandle> {
       const seconds = Math.round(within / 100) / 10
       const what = record.revision !== undefined ? `Revision ${record.revision}` : 'The new revision'
       this.abortStandby(
-        `${what} did not become ready within ${seconds} s: ${this.missingReadiness(record)}. Showing the revision before it.`,
+        `${what} did not become ready within ${seconds} s: ${this.unmetReadiness(record) ?? 'it was ready'}. Showing the revision before it.`,
       )
     }, within)
   }
 
-  /** What a candidate has not yet shown, in the terms of its readiness policy. */
-  private missingReadiness(slot: SlotRecord<THandle>): string {
+  /**
+   * What a candidate has not yet shown, in the terms of its readiness policy,
+   * or `undefined` once it is ready to verify. One rule serves both the
+   * advance and the report of a candidate that never got there.
+   */
+  private unmetReadiness(slot: SlotRecord<THandle>): string | undefined {
     if (!slot.connected) return 'its page never connected'
+    if (slot.errors.length > 0) return 'it reported an error'
     const policy = slot.readinessPolicy
     const signal = slot.readySignal
-    if (!policy?.explicitOnly) {
-      return signal ? 'its ready signal reported it was not ready' : 'it never laid out'
-    }
     if (!signal) {
+      if (!policy?.explicitOnly) return slot.layoutReady ? undefined : 'it never laid out'
       return `it never called window.theorem.readyForInteraction (a ${policy.kind ?? 'scene'} App says when its subject is drawn)`
     }
-    const wanted: Array<[keyof FrameReadySignal, boolean]> = policy.requireSceneEvidence
-      ? [
-          ['hydrated', signal.hydrated !== false],
-          ['stateRestored', signal.stateRestored === true],
-          ['subjectRendered', signal.subjectRendered === true],
-          ['firstSubjectRendered', signal.firstSubjectRendered === true],
-          ['shadersReady', signal.shadersReady !== false],
-          ['interactionReady', signal.interactionReady !== false],
-        ]
-      : [
-          ['hydrated', signal.hydrated !== false],
-          ['subjectRendered', signal.subjectRendered !== false],
-          ['interactionReady', signal.interactionReady !== false],
-        ]
+    const wanted: Array<[keyof FrameReadySignal, boolean]> =
+      policy?.explicitOnly && policy.requireSceneEvidence
+        ? [
+            ['hydrated', signal.hydrated !== false],
+            ['stateRestored', signal.stateRestored === true],
+            ['subjectRendered', signal.subjectRendered === true],
+            ['firstSubjectRendered', signal.firstSubjectRendered === true],
+            ['shadersReady', signal.shadersReady !== false],
+            ['interactionReady', signal.interactionReady !== false],
+          ]
+        : [
+            ['hydrated', signal.hydrated !== false],
+            ['subjectRendered', signal.subjectRendered !== false],
+            ['interactionReady', signal.interactionReady !== false],
+          ]
     const missing = wanted.filter(([, ok]) => !ok).map(([name]) => name)
-    return `its ready signal lacked ${missing.join(', ')}`
+    return missing.length ? `its ready signal lacked ${missing.join(', ')}` : undefined
   }
 
   private findSlot(slotId: number): SlotRecord<THandle> | undefined {
@@ -430,34 +434,7 @@ export class StandbySwapController<THandle> {
   }
 
   private isSlotReadyToVerify(slot: SlotRecord<THandle>): boolean {
-    if (!slot.connected || slot.errors.length > 0) return false
-    const policy = slot.readinessPolicy
-    if (policy?.explicitOnly) {
-      if (!slot.readySignal) return false
-      if (policy.requireSceneEvidence) {
-        return (
-          slot.readySignal.hydrated !== false &&
-          slot.readySignal.stateRestored === true &&
-          slot.readySignal.subjectRendered === true &&
-          slot.readySignal.firstSubjectRendered === true &&
-          slot.readySignal.shadersReady !== false &&
-          slot.readySignal.interactionReady !== false
-        )
-      }
-      return (
-        slot.readySignal.hydrated !== false &&
-        slot.readySignal.subjectRendered !== false &&
-        slot.readySignal.interactionReady !== false
-      )
-    }
-    if (slot.readySignal) {
-      return (
-        slot.readySignal.hydrated !== false &&
-        slot.readySignal.subjectRendered !== false &&
-        slot.readySignal.interactionReady !== false
-      )
-    }
-    return slot.layoutReady
+    return this.unmetReadiness(slot) === undefined
   }
 
   private maybeAdvance(slot: SlotRecord<THandle>): void {

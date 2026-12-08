@@ -1,3 +1,5 @@
+// SOURCING: none: the fixed-step clock, input queue and checkpoint state of a
+// ProceduralWorld, bounded by the limits below; it is the world's own contract.
 import type {
   OperatorDefinition,
   OperatorMetadata,

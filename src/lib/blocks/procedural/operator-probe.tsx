@@ -1,3 +1,5 @@
+// SOURCING: React for rendering; the probe reads ProceduralWorld traces, edges
+// and authored sources directly, a shape no upstream inspector component models.
 import type { ProceduralWorld } from './world'
 import { useState } from 'react'
 import { inspectPointBin } from './point-aggregate'

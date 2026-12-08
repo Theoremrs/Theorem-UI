@@ -38,7 +38,7 @@ import { documentAppHost, useDocumentReplica } from '@/lib/blocks/document-app'
 import * as hosted from '@/lib/blocks/hosted-app'
 import { runningApp, trackRunningApp } from '@/lib/blocks/running-apps'
 import type { AppDossier } from '@/lib/blocks/bridge'
-import { hostOverlays } from '@/lib/blocks/presentation'
+import { hostOverlays, overlayExclusions } from '@/lib/blocks/presentation'
 import { safeInsets } from '@/lib/blocks/sandbox/presentation'
 import type { SafeInsets } from '@/lib/blocks/sandbox/presentation'
 import { call } from '@/lib/blocks/sandbox/protocol'
@@ -538,15 +538,6 @@ function AppPreview({
 }
 
 /**
- * Everything a view says about its App, drawn over the frame a holder fills
- * (D2): one stack over the frame's own rectangle and outside its flow, so the
- * frame keeps the whole room rather than being shortened by what the App has to
- * report. What stands between the parts lets a press through to the frame; each
- * part takes its own. The host's own standing control keeps the start corner —
- * the stage publishes its width as `--artifact-host-chrome-inline-size` — so
- * the two cannot cover each other.
- */
-/**
  * How far in each edge the host's glass (sidebar, composer, chips) covers
  * `element`: the same measurement the App's own frame receives, so what the
  * host says about an App stays where a person can read and reach it.
@@ -563,19 +554,7 @@ function useHostSafeInsets(ref: RefObject<HTMLElement | null>): SafeInsets {
       hostOverlays(element).filter((overlay) => !element.contains(overlay))
     const measure = () => {
       const box = element.getBoundingClientRect()
-      const exclusions = outside().flatMap((overlay) => {
-        const rect = overlay.getBoundingClientRect()
-        return rect.width && rect.height
-          ? [
-              {
-                x: Math.round(rect.left - box.left),
-                y: Math.round(rect.top - box.top),
-                width: Math.round(rect.width),
-                height: Math.round(rect.height),
-              },
-            ]
-          : []
-      })
+      const exclusions = overlayExclusions(element, outside())
       const next = safeInsets({
         mode: 'expanded',
         width: box.width,
@@ -604,6 +583,15 @@ function useHostSafeInsets(ref: RefObject<HTMLElement | null>): SafeInsets {
   return insets
 }
 
+/**
+ * Everything a view says about its App, drawn over the frame a holder fills
+ * (D2): one stack over the frame's own rectangle and outside its flow, so the
+ * frame keeps the whole room rather than being shortened by what the App has to
+ * report. What stands between the parts lets a press through to the frame; each
+ * part takes its own. The host's own standing control keeps the start corner —
+ * the stage publishes its width as `--artifact-host-chrome-inline-size` — so
+ * the two cannot cover each other.
+ */
 export function AppFloatingChrome({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const safe = useHostSafeInsets(ref)
@@ -1563,13 +1551,9 @@ export function DocumentAppView({
   const appComposerTools = useMemo(
     () =>
       appControls.length ? (
-        <AppComposerTools
-          controls={appControls}
-          act={actOnAppControl}
-          dark={effectiveStageTone === 'dark'}
-        />
+        <AppComposerTools controls={appControls} act={actOnAppControl} />
       ) : null,
-    [appControls, actOnAppControl, effectiveStageTone],
+    [appControls, actOnAppControl],
   )
 
   const ownsComposerSlotRef = useRef(false)

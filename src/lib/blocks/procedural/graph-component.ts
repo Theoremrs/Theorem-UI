@@ -1,3 +1,6 @@
+// SOURCING: none: cuts a subgraph out of a ProceduralWorld and recompiles it as
+// that world's own reusable-component package; @theorem/runtime canonicalJson
+// supplies the digest encoding. No upstream library models this package format.
 import type { ProceduralWorld } from './world'
 import type {
   AuthoredOperatorSpec,
