@@ -63,7 +63,7 @@ export function AppElement({
     <section
       aria-label="Element"
       data-slot="app-element"
-      className="flex flex-col gap-2 text-xs"
+      className="flex min-w-0 max-w-full flex-col gap-2 text-xs"
     >
       <div className="flex flex-wrap items-baseline gap-2 text-ink-muted">
         <span className="font-mono text-ink">{`<${element.tag}>`}</span>
@@ -77,7 +77,7 @@ export function AppElement({
       </div>
       {fields.length > 0 && (
         <form
-          className="flex flex-col gap-1.5"
+          className="flex min-w-0 flex-col gap-1.5"
           onSubmit={(event) => {
             event.preventDefault()
             if (!edits.length) return
@@ -92,9 +92,10 @@ export function AppElement({
           }}
         >
           {fields.map(({ name, written }) => (
-            <label key={name} className="flex items-center gap-2">
-              <span className="w-24 shrink-0 text-ink-muted">{name}</span>
+            <label key={name} className="flex min-w-0 items-center gap-2">
+              <span className="w-24 shrink-0 truncate text-ink-muted">{name}</span>
               <Input
+                className="min-w-0 flex-1"
                 name={name}
                 value={values[name] ?? written}
                 onChange={(event) =>

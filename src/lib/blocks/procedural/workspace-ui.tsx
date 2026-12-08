@@ -460,6 +460,7 @@ export function ProceduralStageView({
     return getTheoremBridge()?.presentation?.now?.()?.exclusions ?? []
   })
   const [dockHeight, setDockHeight] = useState(52)
+  const [hostMode, setHostMode] = useState<TheoremBridgePresentation['mode']>(undefined)
   const [appearance, setAppearance] = useState<ArtifactAppearanceState>(() => {
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -580,6 +581,7 @@ export function ProceduralStageView({
             const rec = raw as {
               package?: Record<string, unknown>
               presentationMode?: ProceduralPresentationMode
+              liveEdits?: unknown
             }
             const pkg = rec.package
             if (
@@ -591,7 +593,7 @@ export function ProceduralStageView({
             ) {
               const adopted = world.adoptHandoff({
                 schema: 'theorem.procedural-handoff/1',
-                payload: { package: pkg },
+                payload: { package: pkg, ...(Array.isArray(rec.liveEdits) ? { liveEdits: rec.liveEdits } : {}) },
               })
               if (adopted.ok) {
                 lastPersistedKeyRef.current = `${world.revision}:${world.activeBindingRevision}:${rec.presentationMode ?? presentationMode}:${world.listAuthoredOperators().length}`
@@ -638,6 +640,7 @@ export function ProceduralStageView({
         schema: 'theorem.procedural-state/1',
         presentationMode,
         package: pkg,
+        liveEdits: world.exportHandoff().liveEdits,
       })
       void store.set
         ?.('snapshotJson', encoded)
@@ -691,10 +694,18 @@ export function ProceduralStageView({
     if (!bridge?.presentation?.onChange) return
     const current = bridge.presentation.now?.()
     if (current?.exclusions) setHostExclusions(current.exclusions)
+    if (current?.mode) setHostMode(current.mode)
     return bridge.presentation.onChange((p) => {
       setHostExclusions(p.exclusions ?? [])
+      setHostMode(p.mode)
     })
   }, [])
+  // Expanded in Theorem, the host's composer carries this App's registered
+  // controls as its own tools (document-app, artifact-composer-slot): the
+  // composer and the App's controls are one surface, so the App's own dock
+  // stands down rather than repeat them over the picture.
+  const composerCarriesControls =
+    hostMode === 'expanded' && Boolean(getTheoremBridge()?.controls?.register)
 
   // Compute measured composer/viewport layout (zero hardcoded offsets when host exclusions exist)
   const layoutMetrics = useMemo(() => {
@@ -717,10 +728,10 @@ export function ProceduralStageView({
       visualViewportTop: viewport.vvTop,
       visualViewportHeight: viewport.vvHeight,
       exclusions: effectiveExclusions,
-      dockHeight,
+      dockHeight: composerCarriesControls ? 0 : dockHeight,
       layout: layoutComp,
     })
-  }, [hostExclusions, composerClearancePx, viewport, dockHeight, layoutComp])
+  }, [hostExclusions, composerClearancePx, viewport, dockHeight, layoutComp, composerCarriesControls])
 
   const placement = useMemo(
     () => resolveContributionPlacement(contributions, { compact: layoutMetrics.compact }),
@@ -806,6 +817,7 @@ export function ProceduralStageView({
     if (!handoff) return
     const unregExport = handoff.registerExporter?.(() => {
       const latestEval = world.getLatestEvaluation()
+      const taken = world.exportHandoff()
       return {
         schema: 'theorem.procedural-handoff/1',
         required: true,
@@ -814,6 +826,8 @@ export function ProceduralStageView({
         payload: {
           package: world.exportPackage(),
           deltaSeqWatermark: world.currentDeltaSeq,
+          liveEdits: taken.liveEdits,
+          capture: taken.capture,
         },
       }
     })
@@ -2517,6 +2531,7 @@ export function ProceduralStageView({
       )}
 
       {/* Surface 2: ONE shared quiet frosted-glass Artifact Dock directly above the measured composer */}
+      {!composerCarriesControls && (
       <nav
         ref={dockRef}
         data-artifact-dock="true"
@@ -2748,6 +2763,7 @@ export function ProceduralStageView({
           {renderIcon('more', 18)}
         </button>
       </nav>
+      )}
 
       {/* FLOATING PANEL: Artifact Actions Menu (`More`) */}
       {activePanel === 'more' && (

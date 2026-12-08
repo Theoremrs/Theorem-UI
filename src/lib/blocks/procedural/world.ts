@@ -146,10 +146,24 @@ export interface PreparedExtensionHandle {
   readonly preparedAt: string
 }
 
+/** A value the person changed while the world ran: carried across a source swap. */
+export interface LiveEdit {
+  readonly nodeId: string
+  readonly params: Record<string, unknown>
+}
+
 export interface ProceduralHandoffSnapshot {
   readonly schema: 'theorem.procedural-handoff/1'
   readonly package: ProceduralPackage
   readonly deltaSeqWatermark?: number
+  /** The person's live parameter edits; without it every handed-off value counts as one. */
+  readonly liveEdits?: ReadonlyArray<LiveEdit>
+  /**
+   * When the handoff was taken: the exporting world and its own count of
+   * handoffs. Orders two handoffs from one world without reading their ticks,
+   * which go backwards on a loop, a reset or a seek.
+   */
+  readonly capture?: HandoffCapture
   readonly runtime?: {
     readonly selectedSubject?: boolean
     readonly activePanel?: string | null
@@ -157,6 +171,13 @@ export interface ProceduralHandoffSnapshot {
     readonly customState?: Record<string, unknown>
   }
 }
+
+export interface HandoffCapture {
+  readonly source: string
+  readonly seq: number
+}
+
+let worldInstances = 0
 
 export type ProceduralHandoffAdoption =
   | {
@@ -269,6 +290,16 @@ export class ProceduralWorld {
   private readonly listeners = new Set<() => void>()
   private temporalState: TickState | null = null
   private acceptedInputs: TemporalInputEvent[] = []
+  /**
+   * Which handoff this world takes next is decided by when each was taken,
+   * never by its tick: a loop, a reset or a seek moves the tick backwards, and
+   * a replacement autoplaying while it waits never outranks the App it
+   * replaces. `handoffSource`/`handoffSeq` stamp what this world exports;
+   * `adoptedCapture` is the newest stamp it has taken.
+   */
+  private readonly handoffSource = `world-${++worldInstances}-${Math.random().toString(36).slice(2, 10)}`
+  private handoffSeq = 0
+  private adoptedCapture: HandoffCapture | undefined
   private retainedTicks: TickState[] = []
   private clockFraction = 0
   private readonly clockEligibleViews = new Set<string>()
@@ -2318,6 +2349,8 @@ export class ProceduralWorld {
       schema: 'theorem.procedural-handoff/1',
       package: this.exportPackage(),
       deltaSeqWatermark: this.deltaSeq,
+      liveEdits: this.exportDeltasSince(0).map(({ nodeId, params }) => ({ nodeId, params })),
+      capture: { source: this.handoffSource, seq: ++this.handoffSeq },
       ...(runtime ? { runtime } : {}),
     }
   }
@@ -2325,7 +2358,7 @@ export class ProceduralWorld {
   private validateHandoffInput(
     snapshot: { schema?: unknown; payload?: unknown } | ProceduralHandoffSnapshot,
   ):
-    | { readonly ok: true; readonly pkg: AnyProceduralPackage; readonly deltaSeqWatermark: number }
+    | { readonly ok: true; readonly pkg: AnyProceduralPackage; readonly deltaSeqWatermark: number; readonly liveEdits?: ReadonlyArray<LiveEdit>; readonly capture?: HandoffCapture }
     | { readonly ok: false; readonly reason: string } {
     const schema = (snapshot as { schema?: unknown } | null)?.schema
     if (schema !== 'theorem.procedural-handoff/1') {
@@ -2349,7 +2382,21 @@ export class ProceduralWorld {
     const rawWatermark =
       'deltaSeqWatermark' in snapshot ? snapshot.deltaSeqWatermark : payload?.deltaSeqWatermark
     const deltaSeqWatermark = typeof rawWatermark === 'number' && Number.isFinite(rawWatermark) ? rawWatermark : 0
-    return { ok: true, pkg, deltaSeqWatermark }
+    // The person's live edits, when the exporter names them: only these
+    // override the replacement source's own values.
+    const rawEdits = ('liveEdits' in snapshot ? snapshot.liveEdits : undefined) ??
+      (payload as { liveEdits?: unknown } | undefined)?.liveEdits
+    const liveEdits = Array.isArray(rawEdits)
+      ? rawEdits.filter((e): e is LiveEdit =>
+          Boolean(e) && typeof (e as LiveEdit).nodeId === 'string' &&
+          Boolean((e as LiveEdit).params) && typeof (e as LiveEdit).params === 'object')
+      : undefined
+    const rawCapture = (('capture' in snapshot ? snapshot.capture : undefined) ??
+      (payload as { capture?: unknown } | undefined)?.capture) as Partial<HandoffCapture> | undefined
+    const capture = rawCapture && typeof rawCapture.source === 'string' && Number.isSafeInteger(rawCapture.seq)
+      ? { source: rawCapture.source, seq: rawCapture.seq as number }
+      : undefined
+    return { ok: true, pkg, deltaSeqWatermark, ...(liveEdits ? { liveEdits } : {}), ...(capture ? { capture } : {}) }
   }
 
   private mergeHandoffOperators(pkg: AnyProceduralPackage):
@@ -2383,6 +2430,7 @@ export class ProceduralWorld {
   private mergeHandoffGraph(
     pkg: AnyProceduralPackage,
     nextOperators: ReadonlyMap<string, OperatorDefinition>,
+    liveEdits?: ReadonlyArray<LiveEdit>,
   ):
     | {
         readonly ok: true
@@ -2394,6 +2442,21 @@ export class ProceduralWorld {
     const nextNodes = new Map<string, ProceduralNodeSpec>()
     for (const [id, node] of this.nodes) nextNodes.set(id, structuredClone(node))
     const preservedNodeIds: Array<string> = []
+    // Keys the person changed while it ran. Without a list, every handed-off
+    // value is treated as an edit (older exporters).
+    const editedKeys = liveEdits
+      ? liveEdits.reduce((byNode, edit) => {
+          const keys = byNode.get(edit.nodeId) ?? new Set<string>()
+          for (const key of Object.keys(edit.params)) keys.add(key)
+          return byNode.set(edit.nodeId, keys)
+        }, new Map<string, Set<string>>())
+      : null
+    const carried = (incoming: ProceduralNodeSpec): Record<string, unknown> => {
+      if (!editedKeys) return structuredClone(incoming.params)
+      const keys = editedKeys.get(incoming.id)
+      if (!keys) return {}
+      return Object.fromEntries(Object.entries(structuredClone(incoming.params)).filter(([key]) => keys.has(key)))
+    }
     for (const incoming of pkg.nodes) {
       if (!nextOperators.has(incoming.opType)) {
         return { ok: false, reason: `Handed-off node "${incoming.id}" references unregistered operator "${incoming.opType}".` }
@@ -2405,7 +2468,7 @@ export class ProceduralWorld {
           ? {
               ...existing,
               bypass: incoming.bypass ?? existing.bypass,
-              params: { ...existing.params, ...structuredClone(incoming.params) },
+              params: { ...existing.params, ...carried(incoming) },
             }
           : structuredClone(incoming),
       )
@@ -2482,23 +2545,35 @@ export class ProceduralWorld {
     const ops = this.mergeHandoffOperators(validated.pkg)
     if (!ops.ok) return ops
 
-    const graph = this.mergeHandoffGraph(validated.pkg, ops.nextOperators)
+    const graph = this.mergeHandoffGraph(validated.pkg, ops.nextOperators, validated.liveEdits)
     if (!graph.ok) return graph
 
     const checkpoint = validated.pkg.temporalCheckpoint
-    let restored: ReturnType<ProceduralWorld['readTemporalCheckpoint']> | undefined
+    let restored: { state: TickState; inputs: TemporalInputEvent[] } | undefined
+    let temporalNote = ''
     if (checkpoint || this.temporalState) {
       if (!checkpoint) return { ok: false, reason: 'Handoff lacks state for a temporal world' }
       if (postSnapshotDeltas.length) return { ok: false, reason: 'Concurrent temporal controls require a fresh checkpoint handoff' }
-      if (this.temporalState && this.temporalState.tick > checkpoint.tick) return { ok: false, reason: 'Stale temporal handoff tick' }
+      // Older than a handoff this world already took from the same source.
+      // The tick cannot say so: a loop, a reset or a seek moves it backwards.
+      const capture = validated.capture
+      if (capture && this.adoptedCapture?.source === capture.source && this.adoptedCapture.seq > capture.seq) {
+        return { ok: false, reason: 'Stale temporal handoff: taken before one already adopted' }
+      }
       if (this.revision > checkpoint.revision || this.bindingEpoch > checkpoint.epoch) return { ok: false, reason: 'Stale temporal handoff revision' }
       const byId = new Map(checkpoint.inputs.map(e => [e.id, e]))
       if (this.acceptedInputs.some(e => canonicalJson(byId.get(e.id) ?? null) !== canonicalJson(e))) return { ok: false, reason: 'Handoff conflicts with accepted temporal input' }
+      const nextGraph = { nodes: graph.nextNodes, edges: graph.nextEdges, operators: ops.nextOperators }
       try {
-        restored = this.readTemporalCheckpoint(checkpoint, { nodes: graph.nextNodes, edges: graph.nextEdges, operators: ops.nextOperators },
+        restored = this.readTemporalCheckpoint(checkpoint, nextGraph,
           validated.pkg.revision, validated.pkg.schema === 'theorem.procedural-package/2' ? validated.pkg.bindingEpoch : checkpoint.epoch)
       } catch (error) {
-        return { ok: false, reason: String(error) }
+        // The checkpoint belongs to the graph that wrote it. A replacement
+        // with a different graph still opens: its state is rebuilt from the
+        // handed-off run, never refused in favour of the earlier revision.
+        const migrated = this.migrateTemporalHandoff(validated.pkg, nextGraph, String(error))
+        restored = migrated.restored
+        temporalNote = migrated.note
       }
     }
 
@@ -2516,6 +2591,8 @@ export class ProceduralWorld {
       this._bindingEpoch = checkpoint.epoch
       this.clockFraction = 0
       this.lastEvaluation = null
+      this.timeline = { ...this.timeline, currentTime: restored.state.tick / this.timeline.fps }
+      if (validated.capture) this.adoptedCapture = validated.capture
     }
 
     const { appliedDeltaIds } = this.applyHandoffDeltas(postSnapshotDeltas)
@@ -2528,7 +2605,55 @@ export class ProceduralWorld {
       stateDigest: evaluated.stateDigest,
       preservedNodeIds: graph.preservedNodeIds,
       appliedDeltaIds,
-      summary: `Adopted rev ${this._revision} (${graph.preservedNodeIds.length} nodes, ${appliedDeltaIds.length} deltas, t=${this.timeline.currentTime.toFixed(2)}s)`,
+      summary: `Adopted rev ${this._revision} (${graph.preservedNodeIds.length} nodes, ${appliedDeltaIds.length} deltas, t=${this.timeline.currentTime.toFixed(2)}s)${temporalNote ? `; ${temporalNote}` : ''}`,
+    }
+  }
+
+  /**
+   * State for a replacement whose graph differs from the one that wrote the
+   * checkpoint. Same delay shape and input targets: the accepted inputs are
+   * replayed under the new graph to the same tick, so seeking stays exact; a
+   * run too long to replay carries its delay state forward instead. Any other
+   * shape starts again at tick zero. The note says which happened.
+   */
+  private migrateTemporalHandoff(pkg: AnyProceduralPackage, graph: GraphDefinition, reason: string): {
+    restored: { state: TickState; inputs: TemporalInputEvent[] }
+    note: string
+  } {
+    const initial = initialQueues(graph.nodes.values())
+    const restart = (why: string) => ({ restored: { state: initial, inputs: [] }, note: `restarted at tick 0: ${why}` })
+    let previous: { state: TickState; inputs: TemporalInputEvent[] } | null = null
+    try {
+      const writer = ProceduralWorld.fromPackage(pkg)
+      try {
+        if (writer.temporalState) previous = { state: writer.temporalState, inputs: [...writer.acceptedInputs] }
+      } finally {
+        writer.dispose()
+      }
+    } catch (error) {
+      return restart(String(error))
+    }
+    if (!previous) return restart(reason)
+    const writtenBy = new Map(pkg.nodes.map((n) => [n.id, n.opType]))
+    const sameShape = initial.queues.size === previous.state.queues.size && [...initial.queues].every(([id, queue]) =>
+      previous.state.queues.get(id)?.length === queue.length && writtenBy.get(id) === graph.nodes.get(id)?.opType)
+    if (!sameShape) return restart('the new revision keeps different state')
+    if (previous.inputs.some((e) => graph.nodes.get(e.nodeId)?.opType !== 'event.input')) {
+      return restart('the new revision no longer reads the recorded inputs')
+    }
+    const tick = previous.state.tick
+    if (tick > MAX_CATCHUP_TICKS) {
+      return { restored: previous, note: `carried the state of tick ${tick} into the new revision; earlier ticks replay under the new rule` }
+    }
+    const kept = this.acceptedInputs
+    this.acceptedInputs = previous.inputs
+    try {
+      const { state } = this.simulateTicks(graph, initial, tick)
+      return { restored: { state, inputs: previous.inputs }, note: `replayed ${tick} ticks under the new revision` }
+    } catch (error) {
+      return restart(String(error))
+    } finally {
+      this.acceptedInputs = kept
     }
   }
 

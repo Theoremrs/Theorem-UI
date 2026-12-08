@@ -277,6 +277,9 @@ const context = connectToPage().then((port) => {
       outline,
     })
   })
+  /** What a person operates rather than points at: a press or a change acts on the App. */
+  const OPERABLE =
+    'button, a[href], input, select, textarea, summary, label, [contenteditable=""], [contenteditable="true"], [role="button"], [role="slider"], [role="switch"], [role="checkbox"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"], [role="spinbutton"], [role="combobox"]'
   const selection = (event?: Event) => {
     const selected = window.getSelection()
     const node = selected?.anchorNode
@@ -315,10 +318,14 @@ const context = connectToPage().then((port) => {
     markSelectedCell(cell)
     const cellId = cell?.getAttribute('data-cell-id') ?? undefined
     // In an App built from source, the element says where it was written.
-    const source =
-      target
-        ?.closest('[data-theorem-source]')
-        ?.getAttribute('data-theorem-source') ?? undefined
+    // Pressing or changing a control operates the App: it is not pointing at
+    // the control's source, so only a deliberate selection of text carries it.
+    const operated = !text && Boolean(target?.closest(OPERABLE))
+    const source = operated
+      ? undefined
+      : (target
+          ?.closest('[data-theorem-source]')
+          ?.getAttribute('data-theorem-source') ?? undefined)
     // A view's own selection (a brush, a chosen node) stands until the view
     // clears it; a click inside the view does not replace it.
     const chosenEntityId =

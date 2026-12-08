@@ -2,12 +2,13 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
 import { SavedReceipts } from '@/components/artifacts/saved-receipts'
 import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
@@ -37,6 +38,9 @@ import { documentAppHost, useDocumentReplica } from '@/lib/blocks/document-app'
 import * as hosted from '@/lib/blocks/hosted-app'
 import { runningApp, trackRunningApp } from '@/lib/blocks/running-apps'
 import type { AppDossier } from '@/lib/blocks/bridge'
+import { hostOverlays } from '@/lib/blocks/presentation'
+import { safeInsets } from '@/lib/blocks/sandbox/presentation'
+import type { SafeInsets } from '@/lib/blocks/sandbox/presentation'
 import { call } from '@/lib/blocks/sandbox/protocol'
 import type {
   AppSelection,
@@ -75,6 +79,7 @@ import type {
 import { persistenceReceipts } from '@/components/artifacts/artifact-runtime-revisions'
 import type { RuntimeSurface } from '@/components/artifacts/artifact-runtime'
 import { cn } from '@/lib/utils'
+import { AppComposerTools, useAppControls } from './app-composer-tools'
 import { AppElement } from './app-element'
 import { AppProblems } from './app-problems'
 import { BlockFrame, detectExplicitReadinessPolicy } from './block-frame'
@@ -310,6 +315,13 @@ function AppPreview({
   const handleStandbyFailed = useCallback((failure: StandbyFailure) => {
     setStandbyFailure(failure)
   }, [])
+  // A newer revision staging replaces the one that failed: what that one threw
+  // no longer describes the App, so it stops being said. If the newer one
+  // fails too, its own failure is reported in turn.
+  const handleSwapStatus = useCallback((status: SwapStatusSnapshot) => {
+    setSwapStatus(status)
+    if (status.preparing && !status.failedReason) setStandbyFailure(undefined)
+  }, [])
   // What a question names: the revision running, not merely the latest saved.
   useEffect(() => {
     displayedRef.current = {
@@ -517,7 +529,7 @@ function AppPreview({
           documentId={app.documentId}
           onActivated={handleActivated}
           onStandbyFailed={handleStandbyFailed}
-          onSwapStatus={setSwapStatus}
+          onSwapStatus={handleSwapStatus}
           className={fills ? 'absolute inset-0' : undefined}
         />
       )}
@@ -534,15 +546,83 @@ function AppPreview({
  * the stage publishes its width as `--artifact-host-chrome-inline-size` — so
  * the two cannot cover each other.
  */
-function AppFloatingChrome({ children }: { children: ReactNode }) {
+/**
+ * How far in each edge the host's glass (sidebar, composer, chips) covers
+ * `element`: the same measurement the App's own frame receives, so what the
+ * host says about an App stays where a person can read and reach it.
+ */
+function useHostSafeInsets(ref: RefObject<HTMLElement | null>): SafeInsets {
+  const [insets, setInsets] = useState<SafeInsets>({ top: 0, right: 0, bottom: 0, left: 0 })
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return
+    // Only what stands over it from outside: the actions menu it holds is
+    // marked as an overlay for the App's sake, and padding around it would
+    // move it, which would move the padding.
+    const outside = () =>
+      hostOverlays(element).filter((overlay) => !element.contains(overlay))
+    const measure = () => {
+      const box = element.getBoundingClientRect()
+      const exclusions = outside().flatMap((overlay) => {
+        const rect = overlay.getBoundingClientRect()
+        return rect.width && rect.height
+          ? [
+              {
+                x: Math.round(rect.left - box.left),
+                y: Math.round(rect.top - box.top),
+                width: Math.round(rect.width),
+                height: Math.round(rect.height),
+              },
+            ]
+          : []
+      })
+      const next = safeInsets({
+        mode: 'expanded',
+        width: box.width,
+        height: box.height,
+        exclusions,
+      })
+      setInsets((current) =>
+        current.top === next.top &&
+        current.right === next.right &&
+        current.bottom === next.bottom &&
+        current.left === next.left
+          ? current
+          : next,
+      )
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    for (const overlay of outside()) observer.observe(overlay)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [ref])
+  return insets
+}
+
+export function AppFloatingChrome({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const safe = useHostSafeInsets(ref)
   return (
     <div
+      ref={ref}
       data-slot="app-chrome"
-      className="flex flex-col gap-2 overflow-y-auto p-2 [&>*]:pointer-events-auto"
+      // What the host says floats over the App's picture, so each piece that
+      // says something stands on the glass the stage's other floating
+      // controls use; nothing is left as bare text over a running scene.
+      className="flex flex-col items-start gap-2 overflow-y-auto p-2 [&>*]:pointer-events-auto [&>*]:max-w-full [&>*:not(:empty)]:rounded-lg [&>*:not(:empty)]:bg-artifact/85 [&>*:not(:empty)]:backdrop-blur-sm"
       style={{
         position: 'absolute',
         inset: 0,
         insetInlineStart: 'var(--artifact-host-chrome-inline-size, 0px)',
+        paddingTop: safe.top + 8,
+        paddingRight: safe.right + 8,
+        paddingBottom: safe.bottom + 8,
+        paddingLeft: safe.left + 8,
         zIndex: 2,
         pointerEvents: 'none',
       }}
@@ -1474,6 +1554,24 @@ export function DocumentAppView({
     setSelection,
   ])
 
+  // While expanded, the App's own controls are the composer's tools: the
+  // dossier and the composer are one surface (artifact-composer-slot.ts).
+  const { controls: appControls, act: actOnAppControl } = useAppControls(
+    app.documentId,
+    isExpanded && !elsewhere,
+  )
+  const appComposerTools = useMemo(
+    () =>
+      appControls.length ? (
+        <AppComposerTools
+          controls={appControls}
+          act={actOnAppControl}
+          dark={effectiveStageTone === 'dark'}
+        />
+      ) : null,
+    [appControls, actOnAppControl, effectiveStageTone],
+  )
+
   const ownsComposerSlotRef = useRef(false)
   useEffect(() => {
     if (!isExpanded) {
@@ -1488,11 +1586,11 @@ export function DocumentAppView({
       active: true,
       draggable: true,
       stageTone: effectiveStageTone,
-      tools: null,
+      tools: appComposerTools,
       contextBar: mountedSelectionCap,
       bottomInsetPx: inspectorOpen ? Math.round((typeof window !== 'undefined' ? window.innerHeight : 900) * 0.34) + 12 : 0,
     })
-  }, [isExpanded, effectiveStageTone, mountedSelectionCap, inspectorOpen])
+  }, [isExpanded, effectiveStageTone, mountedSelectionCap, appComposerTools, inspectorOpen])
 
   useEffect(() => {
     return () => {

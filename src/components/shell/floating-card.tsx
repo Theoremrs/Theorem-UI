@@ -1,12 +1,14 @@
 // SOURCING: the navigation card moved out of chat-shell so the settings nav wears the same one: glass/liquid-glass (useLiquidGlass, curved on the three edges off the rail from the card's own radius), the appearance policy's material and surface pair, and the panel-lift shadow in styles.css; glass/menu-glass so the menus it opens wear its glass; the shape is the docked column the owner picked on 2026-11-16 (docs/plans/evidence/studies/c-docked-glass-study.png). No library models a card that switches between these materials, so this is the app's own.
-import { useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { MenuGlass } from '@/components/glass/menu-glass'
 import type { LiquidEdges } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { useSurfaceMaterial } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
 import { cn } from '@/lib/utils'
+import { followPanelBox, placePanel, usePanelFloat } from './panel-float'
 
 /** The card's gap from the conversation and its radius, set on whatever holds it. */
 export const FLOATING_CARD_VARS = '[--panel-float:8px] [--panel-radius:15px]'
@@ -21,13 +23,42 @@ const EDGES: LiquidEdges = { top: true, right: true, bottom: true, left: false }
  * glass whatever runs under the page shows through it, blurred; under liquid
  * glass it is a liquid pane.
  */
-export function FloatingCard({ children }: { children: ReactNode }) {
+export function FloatingCard({
+  children,
+  floatOver = false,
+}: {
+  children: ReactNode
+  /**
+   * A focused scene runs under the sheet's whole width: the card leaves its
+   * column for the float host above the stage (panel-float.tsx), over the
+   * same box, so the scene shows through its glass.
+   */
+  floatOver?: boolean
+}) {
   const ref = useRef<HTMLDivElement>(null)
   const material = useSurfaceMaterial('navigation')
   // Both glass choices run the liquid renderer, as the composer's do.
   const liquid = material === 'liquid' || material === 'glass'
   useLiquidGlass(ref, liquid, EDGES)
-  return (
+  // One element for the card's whole life; only its parent changes.
+  const [layer] = useState(() => {
+    const element = document.createElement('div')
+    element.className = `h-full ${FLOATING_CARD_VARS}`
+    return element
+  })
+  const slot = useRef<HTMLDivElement>(null)
+  const float = usePanelFloat()
+  useLayoutEffect(() => {
+    const element = slot.current
+    if (!element) return
+    const placement = { floating: floatOver, layer, slot: element, float }
+    placePanel(placement)
+    return followPanelBox(placement)
+  }, [floatOver, float, layer])
+  return <div ref={slot} className="h-full">{createPortal(card(), layer)}</div>
+
+  function card() {
+    return (
     <div data-panel-float="" className="h-full pe-(--panel-float)">
       <div className="panel-lift h-full rounded-e-(--panel-radius)">
         <div
@@ -50,5 +81,6 @@ export function FloatingCard({ children }: { children: ReactNode }) {
         </div>
       </div>
     </div>
-  )
+    )
+  }
 }

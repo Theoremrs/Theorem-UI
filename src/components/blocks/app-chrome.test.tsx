@@ -169,8 +169,11 @@ test('a filled App that needs the person keeps its row in that same stack (B2)',
         initiallyRunning
         hosted
         // This result is of an older revision: the row stays in view (D4).
+        // A panel fills its frame like the stage; on the expanded stage a newer
+        // revision alone stays in the quiet menu, since a live App's own saves
+        // advance it while the person works.
         pinnedPosition={0}
-        presentation={{ mode: 'expanded', room: room() }}
+        presentation={{ mode: 'panel', room: room() }}
       />,
     )
     const row = await waitFor(() =>

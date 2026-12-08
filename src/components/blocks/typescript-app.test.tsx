@@ -173,6 +173,65 @@ test('a revision that does not build keeps the last one running and says why', a
   }
 }, 90_000)
 
+test('a revision that throws while staging gives way to the next one that runs', async () => {
+  // The agent saves a revision that throws as it starts, then fixes it in the
+  // same turn. The broken one never replaces the running frame; the fixed one
+  // does, and what the broken one threw stops being said about the App.
+  const view = await running(GOOD)
+  const { container } = view
+  const frame = await waitFor(() => container.querySelector('iframe'), 20_000)
+  await revise(view, THROWS)
+  await waitFor(
+    () => container.querySelector('[data-slot="block-frame-standby"] iframe'),
+    20_000,
+  )
+  const broken = await connectAppFrame(
+    container,
+    '[data-slot="block-frame-standby"] iframe',
+  )
+  try {
+    await act(() =>
+      call<PageMethods, 'frame.error'>(broken.rpc, 'frame.error', {
+        name: 'ReferenceError',
+        message: 'Uncaught ReferenceError: __PLACEHOLDER__ is not defined',
+      }),
+    )
+  } finally {
+    broken.close()
+  }
+  await waitFor(() => problems(container).some((text) => text.includes('Running')), 20_000)
+  expect(container.textContent).toContain('Showing the last revision that built')
+  expect(container.querySelector('iframe')).toBe(frame)
+
+  await revise(view, GOOD.replace('Hello', 'Hello again'))
+  await waitFor(
+    () => container.querySelector('[data-slot="block-frame-standby"] iframe'),
+    20_000,
+  )
+  // Staging the newer revision retires what the broken one threw, before
+  // the newer one is ready: it no longer describes the App.
+  await waitFor(() => problems(container).length === 0, 20_000)
+  expect(container.querySelector('iframe')).toBe(frame)
+  const fixed = await connectAppFrame(
+    container,
+    '[data-slot="block-frame-standby"] iframe',
+  )
+  try {
+    await act(() =>
+      call<PageMethods, 'frame.ready'>(fixed.rpc, 'frame.ready', {
+        hydrated: true,
+        subjectRendered: true,
+        interactionReady: true,
+      }),
+    )
+    await waitFor(() => container.querySelector('iframe') !== frame, 20_000)
+    await waitFor(() => problems(container).length === 0, 20_000)
+    expect(container.textContent).not.toContain('Showing the last revision that built')
+  } finally {
+    fixed.close()
+  }
+}, 90_000)
+
 test('a plain HTML revision does not keep an earlier revision on screen', async () => {
   const view = await running(GOOD)
   const { container } = view
