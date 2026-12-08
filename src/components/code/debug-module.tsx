@@ -33,6 +33,7 @@ import { cn } from '@/lib/utils'
 
 /** What the panel is configured to launch. Kept per panel instance in the runtime's panel continuity. */
 export interface DebugForm {
+  /** The debug adapter profile id the store's host binding configures, e.g. `lldb-dap`. */
   adapter: string
   program: string
   stopOnEntry: boolean
@@ -402,7 +403,7 @@ export function DebugPanel({
         setNotice({
           code: 'adapter_required',
           reason:
-            'Set the debug adapter command (for example the path to lldb-dap) before starting.',
+            'Set the debug adapter profile (for example lldb-dap) before starting.',
         })
         return
       }
@@ -424,7 +425,7 @@ export function DebugPanel({
       }
       const cwd = root ?? (await workspaceRoot())
       if (cwd !== root) setRoot(cwd)
-      const attached = await controller.attachAdapter(adapter, [])
+      const attached = await controller.attachAdapter(adapter)
       if (attached.outcome !== 'accepted') {
         setNotice(noticeOf(attached))
         return
@@ -544,11 +545,11 @@ export function DebugPanel({
         }}
       >
         <label className="grid gap-0.5">
-          <span className="text-ink-muted">Adapter command</span>
+          <span className="text-ink-muted">Debug adapter</span>
           <Input
             data-debug-field="adapter"
             value={form.adapter}
-            placeholder="/Library/Developer/CommandLineTools/usr/bin/lldb-dap"
+            placeholder="lldb-dap"
             onChange={(event) => updateForm({ adapter: event.target.value })}
             className="h-6 text-xs md:text-xs"
           />

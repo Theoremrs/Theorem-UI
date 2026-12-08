@@ -37,8 +37,10 @@ describe('createDebugController (IDE-060, G07)', () => {
       },
     })
 
-    const attached = await dbg.attachAdapter('/Library/Developer/CommandLineTools/usr/bin/lldb-dap', [])
+    const attached = await dbg.attachAdapter('lldb-dap')
     expect(attached.outcome).toBe('accepted')
+    // The page names a profile the store configures; it never sends what the host executes.
+    expect(calls[0]?.body).toEqual({ adapter: 'lldb-dap' })
     await dbg.setBreakpoints('/ws/src/main.rs', [{ line: 12 }])
     const trace = await dbg.stackTrace(1)
     expect(trace.outcome).toBe('accepted')

@@ -161,7 +161,7 @@ const debugCalls = (calls: Call[]) =>
   calls.filter((c) => c.path.includes('/debug'))
 
 describe('Debug panel (theorem.code.debug)', () => {
-  test('Start with an empty adapter command is refused on screen and reaches no host', async () => {
+  test('Start with an empty adapter profile is refused on screen and reaches no host', async () => {
     const host = fakeHost()
     // Nothing may be sent once Start is refused.
     const panel = await renderPanel(host, { program: 'dbg/loop' })
@@ -169,7 +169,7 @@ describe('Debug panel (theorem.code.debug)', () => {
     await panel.press('start')
     const notice = panel.container.querySelector('[role="alert"]')
     expect(notice?.getAttribute('data-debug-notice')).toBe('adapter_required')
-    expect(notice?.textContent).toContain('Set the debug adapter command')
+    expect(notice?.textContent).toContain('Set the debug adapter profile')
     expect(host.calls.length).toBe(before)
     expect(host.isAttached()).toBe(false)
   })
@@ -178,7 +178,7 @@ describe('Debug panel (theorem.code.debug)', () => {
     const host = fakeHost()
     const panel = await renderPanel(host)
     await act(async () => {
-      setValue(panel.field('adapter'), '/usr/bin/lldb-dap')
+      setValue(panel.field('adapter'), 'lldb-dap')
       setValue(panel.field('program'), 'dbg/loop')
       setValue(panel.field<HTMLTextAreaElement>('breakpoints'), 'dbg/main.c:4')
     })
@@ -192,10 +192,11 @@ describe('Debug panel (theorem.code.debug)', () => {
     expect(panel.root.getAttribute('data-debug-cwd')).toBe(ROOT)
 
     const attach = host.calls.find((c) => c.path.endsWith('/debug-adapter'))
-    expect(attach?.body).toEqual({ command: '/usr/bin/lldb-dap', args: [] })
+    // The panel names the store's profile; the store, not the page, supplies the executable.
+    expect(attach?.body).toEqual({ adapter: 'lldb-dap' })
     const start = host.calls.find((c) => c.path.endsWith('/debug.start'))
     expect(start?.body.configuration).toEqual({
-      adapter: '/usr/bin/lldb-dap',
+      adapter: 'lldb-dap',
       request: 'launch',
       program: `${ROOT}/dbg/loop`,
       args: [],
@@ -232,7 +233,7 @@ describe('Debug panel (theorem.code.debug)', () => {
   test('Step over sends `next` for the stopped thread and re-reads the stack and variables', async () => {
     const host = fakeHost()
     const panel = await renderPanel(host, {
-      adapter: '/usr/bin/lldb-dap',
+      adapter: 'lldb-dap',
       program: 'dbg/loop',
       breakpoints: 'dbg/main.c:4',
     })
@@ -274,7 +275,7 @@ describe('Debug panel (theorem.code.debug)', () => {
       },
     })
     const panel = await renderPanel(host, {
-      adapter: '/usr/bin/lldb-dap',
+      adapter: 'lldb-dap',
       program: 'dbg/loop',
       breakpoints: 'dbg/main.c:4',
     })
@@ -300,14 +301,14 @@ describe('Debug panel (theorem.code.debug)', () => {
         if (path.endsWith('/debug-adapter')) {
           throw Object.assign(
             new Error(
-              'This environment operation belongs to the host supervisor',
+              'No debug adapter profile with this id is configured for the tenant execution host',
             ),
             {
               statusCode: 403,
               body: {
-                code: 'environment_supervisor_only',
+                code: 'environment_debug_adapter_not_configured',
                 message:
-                  'This environment operation belongs to the host supervisor',
+                  'No debug adapter profile with this id is configured for the tenant execution host',
               },
             },
           )
@@ -319,7 +320,7 @@ describe('Debug panel (theorem.code.debug)', () => {
       <DebugPanel
         controller={controller}
         workspaceRoot={async () => ROOT}
-        initialForm={{ adapter: '/usr/bin/lldb-dap', program: 'dbg/loop' }}
+        initialForm={{ adapter: 'lldb-dap', program: 'dbg/loop' }}
         onOpenFrame={() => {}}
       />,
     )
@@ -332,14 +333,14 @@ describe('Debug panel (theorem.code.debug)', () => {
       view.container.querySelector('[role="alert"]'),
     )
     expect(notice.getAttribute('data-debug-notice')).toBe('forbidden')
-    expect(notice.textContent).toContain('host supervisor')
+    expect(notice.textContent).toContain('No debug adapter profile')
     expect(host.calls.some((c) => c.path.endsWith('/debug.start'))).toBe(false)
   })
 
   test('A remounted panel re-reads the session the host holds instead of assuming none', async () => {
     const host = fakeHost()
     const first = await renderPanel(host, {
-      adapter: '/usr/bin/lldb-dap',
+      adapter: 'lldb-dap',
       program: 'dbg/loop',
       breakpoints: 'dbg/main.c:4',
     })
@@ -395,7 +396,7 @@ describe('Debug panel (theorem.code.debug)', () => {
       invoke: async () => {
         throw new Error('no host call is expected')
       },
-      session: 'debug:/usr/bin/lldb-dap',
+      session: 'debug:lldb-dap',
     })
     const view = await render(
       <DebugPanel

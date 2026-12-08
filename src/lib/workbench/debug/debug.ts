@@ -36,9 +36,12 @@ export interface DebugControllerDeps {
 }
 
 export interface DebugController {
+  /**
+   * Attach the debug adapter profile `adapter` (for example `lldb-dap`). The store's host
+   * binding maps the id to the executable and argument vector; the page never names either.
+   */
   attachAdapter: (
-    command: string,
-    args?: readonly string[],
+    adapter: string,
     requestId?: string,
   ) => Promise<Completion<{ adapter: boolean }>>
   start: (
@@ -122,12 +125,12 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
   }
 
   return {
-    async attachAdapter(command, args = [], requestId = crypto.randomUUID()) {
+    async attachAdapter(adapter, requestId = crypto.randomUUID()) {
       const answers = { workspaceId: deps.workspaceId, requestId }
       try {
         const result = await invoke<{ adapter: boolean }>(
           `${base}/debug-adapter`,
-          { command, args: [...args] },
+          { adapter },
           requestId,
         )
         return accepted(answers, result)

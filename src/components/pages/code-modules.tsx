@@ -1264,7 +1264,7 @@ export const CODE_MODULES: ReadonlyArray<ModuleDefinition> = [
     description:
       "Launch and debug a program through the workspace host's debug adapter: breakpoints, threads, call stack, variables, stepping, pause and continue. The session lives in the host, so moving the panel keeps it.",
     settings: [
-      { name: 'adapter', label: 'Adapter command', kind: 'text', default: '' },
+      { name: 'adapter', label: 'Debug adapter', kind: 'text', default: '' },
       { name: 'program', label: 'Program', kind: 'text', default: '' },
       {
         name: 'stopOnEntry',
