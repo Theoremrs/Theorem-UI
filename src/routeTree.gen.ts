@@ -31,6 +31,7 @@ import { Route as AuthEmailRouteImport } from './routes/auth/email'
 import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
 import { Route as AuthSignOutRouteImport } from './routes/auth/sign-out'
 import { Route as LoginCodeRouteImport } from './routes/login_.code'
+import { Route as PSlugRouteImport } from './routes/p.$slug'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as SettingsAiRouteImport } from './routes/settings/ai'
 import { Route as SettingsAppearanceRouteImport } from './routes/settings/appearance'
@@ -215,6 +216,11 @@ const AuthSignOutRoute = AuthSignOutRouteImport.update({
 const LoginCodeRoute = LoginCodeRouteImport.update({
   id: '/login_/code',
   path: '/login/code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PSlugRoute = PSlugRouteImport.update({
+  id: '/p/$slug',
+  path: '/p/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsIndexRoute = SettingsIndexRouteImport.update({
@@ -643,6 +649,7 @@ export interface FileRoutesByFullPath {
   '/auth/sign-in': typeof AuthSignInRoute
   '/auth/sign-out': typeof AuthSignOutRoute
   '/login/code': typeof LoginCodeRoute
+  '/p/$slug': typeof PSlugRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/companions': typeof SettingsCompanionsRoute
@@ -739,6 +746,7 @@ export interface FileRoutesByTo {
   '/auth/sign-in': typeof AuthSignInRoute
   '/auth/sign-out': typeof AuthSignOutRoute
   '/login/code': typeof LoginCodeRoute
+  '/p/$slug': typeof PSlugRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/companions': typeof SettingsCompanionsRoute
@@ -839,6 +847,7 @@ export interface FileRoutesById {
   '/auth/sign-in': typeof AuthSignInRoute
   '/auth/sign-out': typeof AuthSignOutRoute
   '/login_/code': typeof LoginCodeRoute
+  '/p/$slug': typeof PSlugRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/companions': typeof SettingsCompanionsRoute
@@ -940,6 +949,7 @@ export interface FileRouteTypes {
     | '/auth/sign-in'
     | '/auth/sign-out'
     | '/login/code'
+    | '/p/$slug'
     | '/settings/ai'
     | '/settings/appearance'
     | '/settings/companions'
@@ -1036,6 +1046,7 @@ export interface FileRouteTypes {
     | '/auth/sign-in'
     | '/auth/sign-out'
     | '/login/code'
+    | '/p/$slug'
     | '/settings/ai'
     | '/settings/appearance'
     | '/settings/companions'
@@ -1135,6 +1146,7 @@ export interface FileRouteTypes {
     | '/auth/sign-in'
     | '/auth/sign-out'
     | '/login_/code'
+    | '/p/$slug'
     | '/settings/ai'
     | '/settings/appearance'
     | '/settings/companions'
@@ -1228,6 +1240,7 @@ export interface RootRouteChildren {
   AuthSignInRoute: typeof AuthSignInRoute
   AuthSignOutRoute: typeof AuthSignOutRoute
   LoginCodeRoute: typeof LoginCodeRoute
+  PSlugRoute: typeof PSlugRoute
   StoryAssetsSceneHostDothtmlRoute: typeof StoryAssetsSceneHostDothtmlRoute
   StoryIdRoute: typeof StoryIdRoute
   TheiaSplatRoute: typeof TheiaSplatRoute
@@ -1441,6 +1454,13 @@ declare module '@tanstack/react-router' {
       path: '/login/code'
       fullPath: '/login/code'
       preLoaderRoute: typeof LoginCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/p/$slug': {
+      id: '/p/$slug'
+      path: '/p/$slug'
+      fullPath: '/p/$slug'
+      preLoaderRoute: typeof PSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/': {
@@ -2077,6 +2097,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthSignInRoute: AuthSignInRoute,
   AuthSignOutRoute: AuthSignOutRoute,
   LoginCodeRoute: LoginCodeRoute,
+  PSlugRoute: PSlugRoute,
   StoryAssetsSceneHostDothtmlRoute: StoryAssetsSceneHostDothtmlRoute,
   StoryIdRoute: StoryIdRoute,
   TheiaSplatRoute: TheiaSplatRoute,
