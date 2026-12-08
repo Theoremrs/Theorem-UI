@@ -1691,6 +1691,16 @@ async function handle(method, params) {
     }
   }
 
+  if (method === 'observe.network') {
+    // What the mounted browser requested since it opened (or since `since_ms`, the session clock), as
+    // Chromium reported it, with the page's frames now. Matching is the journey's; nothing is dropped here.
+    const since = Number(params.since_ms ?? 0)
+    const requests = fx.mounted.requests.filter((r) => r.at_ms >= since)
+    const frames = await fx.mounted.frames()
+    const read = { now_ms: Date.now() - fx.mounted.opened, since_ms: since, request_count: requests.length, requests, ...frames }
+    return { ...read, evidence: evidenceOf(['network', 'dom'], 'mounted-browser:context-requests', 'network', read) }
+  }
+
   if (method === 'observe.build') {
     const outPublic = path.join(UI_REPO, '.output', 'public')
     const outServer = path.join(UI_REPO, '.output', 'server')

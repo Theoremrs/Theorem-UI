@@ -350,6 +350,32 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
     if (stateFile) await context.storageState({ path: stateFile })
   }
   if (fault) await context.addInitScript(FAULT_SCRIPTS[fault])
+  // Every request the browser context reports from here on: all pages, their frames and workers. The
+  // record is the browser's own (Chromium request events), read back by observe.network; nothing here
+  // filters or classifies it.
+  const requests = []
+  const opened = Date.now()
+  const record = (request, outcome) => {
+    let frameUrl = null
+    try {
+      frameUrl = request.frame()?.url() ?? null
+    } catch {}
+    const entry = { at_ms: Date.now() - opened, url: request.url(), method: request.method(), resource_type: request.resourceType(), frame_url: frameUrl, outcome }
+    if (outcome === 'failed') entry.failure = request.failure()?.errorText ?? null
+    requests.push(entry)
+    return entry
+  }
+  context.on('request', (request) => record(request, 'sent'))
+  context.on('requestfailed', (request) => record(request, 'failed'))
+  context.on('requestfinished', (request) => {
+    const entry = record(request, 'finished')
+    request
+      .response()
+      .then((response) => {
+        entry.status = response?.status() ?? null
+      })
+      .catch(() => {})
+  })
   const page = await context.newPage()
   page.setDefaultTimeout(30_000)
   const problems = []
@@ -364,6 +390,19 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
     context,
     page,
     problems,
+    requests,
+    opened,
+    /** The page's frames and the iframe elements in its DOM, now. */
+    async frames() {
+      const elements = await page.evaluate(() =>
+        [...document.querySelectorAll('iframe, frame, object[data], embed[src]')].map((el) => ({
+          tag: el.tagName.toLowerCase(),
+          src: el.getAttribute('src') ?? el.getAttribute('data'),
+          title: el.getAttribute('title'),
+        })),
+      )
+      return { frames: page.frames().map((f) => ({ url: f.url(), name: f.name(), main: f === page.mainFrame() })), elements }
+    },
     fault: fault || null,
     workspaceId,
     async mounts() {

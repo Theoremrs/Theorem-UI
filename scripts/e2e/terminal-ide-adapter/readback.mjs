@@ -14,6 +14,7 @@ export const READBACK_CLASSES = Object.freeze([
   'owner', // the canonical owner's HTTP readback (workspace host, document owner)
   'fs', // the backing filesystem or repository objects, read independently
   'process', // a live process's identity (pid, incarnation) read from the process itself
+  'network', // the requests the mounted page's browser itself reported making (Chromium request events), and its frames
   'synthetic', // adapter-internal state or calculation: never admitted
 ])
 
@@ -49,7 +50,11 @@ export const OBSERVATION_READBACK = Object.freeze({
     source: "mounted /code module's semantic overlay (the hosted panel's own tree: its presentation description, the open chooser and its rows, alerts) and Chrome's accessibility tree (descriptions and focus)",
   },
   'observe.preview': { classes: ['synthetic'], requires: 'browser', source: 'none: no mounted Markdown preview readback is wired' },
-  'observe.network': { classes: ['synthetic'], requires: 'browser', source: 'none: no request capture of the current run is wired' },
+  'observe.network': {
+    classes: ['network', 'dom'],
+    requires: 'browser',
+    source: "every request the mounted browser context reported (context 'request'/'requestfinished'/'requestfailed', all pages, frames and workers) since it was opened, plus the page's frames and iframe elements",
+  },
 })
 
 export class BlockedError extends Error {
@@ -61,7 +66,7 @@ export class BlockedError extends Error {
 
 /** Contract `readback_kind` (adapter-contract rev 0.4) for a set of classes. */
 export function readbackKind(classes) {
-  if (classes.some((c) => c === 'dom' || c === 'a11y' || c === 'hit_test')) return 'mounted-browser'
+  if (classes.some((c) => c === 'dom' || c === 'a11y' || c === 'hit_test' || c === 'network')) return 'mounted-browser'
   if (classes.length === 1 && classes[0] === 'fs') return 'filesystem'
   if (classes.includes('pty') || classes.includes('process')) return 'owner-runtime'
   if (classes.includes('owner')) return 'owner-store'

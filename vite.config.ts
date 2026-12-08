@@ -328,8 +328,7 @@ const config = defineConfig({
         : {},
     }),
     // Self-hosted on Bun beside the Theorem authority, or the theorem-ui Worker
-    // on theorem.rs. The IDE frame is the browser-only Theia build in ide/,
-    // served beside the app so it shares this origin, its proxy and its session.
+    // on theorem.rs. Code is the in-app /code route; no separate IDE build is served.
     nitro({
       preset: cloudflare ? 'cloudflare_module' : 'bun',
       minify: cloudflare,

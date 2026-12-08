@@ -86,7 +86,7 @@ function RootDocument({ children }: { children: ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        {/* Theia, served from this origin, keeps its own theme under `theme`. */}
+        {/* The app's theme is stored under its own key, apart from any other app on this origin. */}
         <ThemeProvider
           storageKey="theorem-ui-theme"
           attribute="class"

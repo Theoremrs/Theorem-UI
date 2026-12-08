@@ -48,7 +48,6 @@ test('an unknown observation is blocked before and after it runs', () => {
 
 test('a declared synthetic observation is always blocked, even with every connection', () => {
   blocked(() => requireReal('observe.preview', ALL), /synthetic readback is never answered/)
-  blocked(() => requireReal('observe.network', ALL), /synthetic readback is never answered/)
 })
 
 test('a mounted observation without the browser connection is blocked', () => {
@@ -80,6 +79,7 @@ test('a result missing its source or retained evidence is blocked', () => {
 test('readback_kind follows the classes', () => {
   assert.equal(readbackKind(['dom', 'a11y']), 'mounted-browser')
   assert.equal(readbackKind(['hit_test']), 'mounted-browser')
+  assert.equal(readbackKind(['network']), 'mounted-browser')
   assert.equal(readbackKind(['fs']), 'filesystem')
   assert.equal(readbackKind(['owner']), 'owner-store')
   assert.equal(readbackKind(['pty']), 'owner-runtime')
@@ -101,4 +101,12 @@ test('every observation the adapter answers is declared, and none is declared bu
   for (const gone of ['fx.views', 'fx.blockDocs', 'fx.unsavedBuffers', 'fx.focusTarget', 'fx.viewport', 'fx.composer']) {
     assert.ok(!adapter.includes(gone), `adapter still reads ${gone}`)
   }
+})
+
+test('the network observation reads the mounted browser and is refused without it', () => {
+  blocked(() => requireReal('observe.network', { ...ALL, browser: false }), /needs the browser connection/)
+  assert.equal(requireReal('observe.network', ALL).classes.includes('network'), true)
+  const ok = observed('observe.network', ['network', 'dom'])
+  assert.equal(admitObservation('observe.network', ok), ok)
+  blocked(() => admitObservation('observe.network', observed('observe.network', ['fs'])), /not one this observation is declared to read/)
 })
