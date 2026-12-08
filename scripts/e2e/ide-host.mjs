@@ -83,15 +83,27 @@ export function prepareIdeHost() {
     writeFileSync(TOKEN_FILE, randomBytes(32).toString('hex'), { mode: 0o600 })
   writeFileSync(NO_LANGUAGE_SERVERS, '[]')
   mkdirSync(join(DATA_DIR, 'logs'), { recursive: true, mode: 0o700 })
-  if (!existsSync(HOSTS_FILE)) setPrincipals([])
+  // Keep the principals an earlier run granted; refresh the rest of the binding (its debug adapters).
+  let principals = []
+  try {
+    principals = JSON.parse(readFileSync(HOSTS_FILE, 'utf8'))[ACCOUNT]?.principals ?? []
+  } catch {}
+  setPrincipals(principals)
 }
+
+/**
+ * The debug adapters the binding offers by profile id: the installed lldb-dap (E2E_LLDB_DAP, or the
+ * Command Line Tools copy) when present. The browser names only the id; the host runs this command.
+ */
+const LLDB_DAP = process.env.E2E_LLDB_DAP || '/Library/Developer/CommandLineTools/usr/bin/lldb-dap'
+export const debugAdapters = () => (existsSync(LLDB_DAP) ? { 'lldb-dap': { command: LLDB_DAP, args: [] } } : {})
 
 /** Which principals may use the host. The server reads the file on every request. */
 export function setPrincipals(principals) {
   writeFileSync(
     HOSTS_FILE,
     JSON.stringify({
-      [ACCOUNT]: { url: IDE_HOST, token_file: TOKEN_FILE, principals },
+      [ACCOUNT]: { url: IDE_HOST, token_file: TOKEN_FILE, principals, debug_adapters: debugAdapters() },
     }),
     { mode: 0o600 },
   )
