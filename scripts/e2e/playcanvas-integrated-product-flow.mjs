@@ -60,6 +60,22 @@ function parseJsonBody(req) {
   })
 }
 
+function unwrapResultEnvelope(parsed) {
+  let cur = parsed
+  for (let depth = 0; depth < 4 && cur && typeof cur === 'object'; depth++) {
+    if ('value' in cur && cur.value && typeof cur.value === 'object') {
+      cur = cur.value
+      continue
+    }
+    if ('result' in cur && cur.result && typeof cur.result === 'object' && !('world' in cur)) {
+      cur = cur.result
+      continue
+    }
+    break
+  }
+  return cur
+}
+
 function lastToolResultJson(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
@@ -67,17 +83,53 @@ function lastToolResultJson(messages) {
       const content = typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
       try {
         const parsed = JSON.parse(content)
-        // Unwrap codemode `{ ok, value }` envelope transparently when running under #1287 Minimal Tool Surface
+        // If RLM residency moved the surfaced payload into the trailing system context turn, read it there.
         if (
           parsed &&
           typeof parsed === 'object' &&
-          'value' in parsed &&
-          parsed.value &&
-          typeof parsed.value === 'object'
+          parsed.result_residency &&
+          !('result' in parsed) &&
+          !('value' in parsed)
         ) {
-          return parsed.value
+          for (let j = messages.length - 1; j > i; j--) {
+            const sysText =
+              typeof messages[j]?.content === 'string'
+                ? messages[j].content
+                : JSON.stringify(messages[j]?.content ?? '')
+            const markerIdx = sysText.indexOf(parsed.result_residency.handle)
+            if (markerIdx >= 0) {
+              const jsonStart = sysText.indexOf('{', markerIdx)
+              if (jsonStart >= 0) {
+                // Find balanced JSON object starting at jsonStart
+                let depth = 0
+                let inStr = false
+                let esc = false
+                for (let k = jsonStart; k < sysText.length; k++) {
+                  const ch = sysText[k]
+                  if (inStr) {
+                    if (esc) esc = false
+                    else if (ch === '\\') esc = true
+                    else if (ch === '"') inStr = false
+                  } else if (ch === '"') {
+                    inStr = true
+                  } else if (ch === '{') {
+                    depth++
+                  } else if (ch === '}') {
+                    depth--
+                    if (depth === 0) {
+                      try {
+                        return unwrapResultEnvelope(JSON.parse(sysText.slice(jsonStart, k + 1)))
+                      } catch {
+                        break
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
-        return parsed
+        return unwrapResultEnvelope(parsed)
       } catch {
         return { raw: content }
       }
@@ -103,16 +155,33 @@ function makeToolCallMessage(id, name, args) {
   }
 }
 
+function toPyLiteral(v) {
+  if (v === null || v === undefined) return 'None'
+  if (typeof v === 'boolean') return v ? 'True' : 'False'
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'None'
+  if (typeof v === 'string') return JSON.stringify(v)
+  if (Array.isArray(v)) return `[${v.map(toPyLiteral).join(', ')}]`
+  if (typeof v === 'object') {
+    return `{${Object.entries(v)
+      .filter(([, val]) => val !== undefined)
+      .map(([k, val]) => `${JSON.stringify(k)}: ${toPyLiteral(val)}`)
+      .join(', ')}}`
+  }
+  return 'None'
+}
+
 function makeOpCallMessage(toolNames, id, opName, args) {
   if (toolNames.includes(opName)) {
     return makeToolCallMessage(id, opName, args)
   }
   // Under #1287 Minimal Tool Surface (CompactCodeMode), shelved operations
   // (`write_app`, `patch_app`, `read_app`, `app__control`) are invoked through
-  // the single resident `codemode` primitive without native tool promotion.
+  // the single resident `codemode` primitive via `describe_tool` + `invoke`.
   return makeToolCallMessage(id, 'codemode', {
-    language: 'javascript',
-    code: `return await tool(${JSON.stringify(opName)}, ${JSON.stringify(args)});`,
+    language: 'python',
+    code:
+      `b = describe_tool(target=${JSON.stringify(opName)})\n` +
+      `invoke(binding_id=b["binding_id"], arguments=${toPyLiteral(args)})`,
   })
 }
 
@@ -166,6 +235,10 @@ function startScriptedLlmServer() {
         toolNames,
         messageCount: messages.length,
         lastRole: messages.at(-1)?.role,
+        lastToolSnippet:
+          messages.at(-1)?.role === 'tool'
+            ? String(messages.at(-1)?.content ?? '').slice(0, 420)
+            : null,
         lastUserSnippet: lastUserText.slice(0, 260),
         systemContainsPlaycanvas: /playcanvas/i.test(systemText),
         systemContainsWriteApp: /write_app/.test(systemText),
@@ -272,6 +345,7 @@ function startScriptedLlmServer() {
           state.turn2InspectResult = lastToolResultJson(messages)
           const worldPayload =
             state.turn2InspectResult?.result?.world ??
+            state.turn2InspectResult?.world ??
             state.turn2InspectResult?.result ??
             state.turn2InspectResult ??
             {}
@@ -333,6 +407,7 @@ function startScriptedLlmServer() {
           const prepRes = lastToolResultJson(messages)
           state.turn2PreparedId =
             prepRes?.result?.world?.preparedId ??
+            prepRes?.world?.preparedId ??
             prepRes?.result?.preparedId ??
             prepRes?.preparedId ??
             null
@@ -359,6 +434,7 @@ function startScriptedLlmServer() {
           state.turn2Step = 7
           const insp =
             state.turn2InspectResult?.result?.world?.data ??
+            state.turn2InspectResult?.world?.data ??
             state.turn2InspectResult?.result?.data ??
             state.turn2InspectResult?.data ??
             {}
@@ -386,6 +462,7 @@ function startScriptedLlmServer() {
           state.turn3Step = 2
           const t3World =
             state.turn3InspectResult?.result?.world ??
+            state.turn3InspectResult?.world ??
             state.turn3InspectResult?.result ??
             state.turn3InspectResult ??
             {}
@@ -967,22 +1044,45 @@ async function main() {
     await page1.screenshot({ path: seq3Path })
     report.screenshots.push({ id: 'seq-3-agent-extended-live', path: seq3Path, at: new Date().toISOString() })
 
-    const t2InspectWorld =
-      mockLlm.state.turn2InspectResult?.result?.world ??
-      mockLlm.state.turn2InspectResult?.result ??
-      {}
-    const t2ActivateWorld =
-      mockLlm.state.turn2ActivateResult?.result?.world ??
-      mockLlm.state.turn2ActivateResult?.result ??
-      {}
-    const t2ExtractWorld =
-      mockLlm.state.turn2ExtractResult?.result?.world ??
-      mockLlm.state.turn2ExtractResult?.result ??
-      {}
+    const unwrapWorldPayload = (res) =>
+      res?.result?.world ?? res?.world ?? res?.result ?? res ?? {}
+    const t2InspectWorld = unwrapWorldPayload(mockLlm.state.turn2InspectResult)
+    const t2ActivateWorld = unwrapWorldPayload(mockLlm.state.turn2ActivateResult)
+    const t2ExtractWorld = unwrapWorldPayload(mockLlm.state.turn2ExtractResult)
+    const t2LivePostActivate = await (await findCourtyardIframe(page1, 15_000)).evaluate(() => {
+      const app = window.__THEOREM_PROCEDURAL_APP__
+      const nodes = app?.world?.listNodes?.() ?? []
+      const edges = app?.world?.listEdges?.() ?? []
+      const ops = app?.world?.listAuthoredOperators?.() ?? []
+      const comfortNode = nodes.find((n) => n.id === 'comfort_overlay')
+      const fieldNode = nodes.find((n) => n.id === 'microclimate_field')
+      const metricsEdge = edges.find(
+        (e) =>
+          e.fromNode === 'microclimate_field' &&
+          e.fromPort === 'zoneMetrics' &&
+          e.toNode === 'comfort_overlay' &&
+          e.toPort === 'zoneMetrics',
+      )
+      return {
+        hasComfortOverlay: Boolean(comfortNode),
+        comfortOpType: comfortNode?.opType ?? null,
+        hasComfortOperatorDef: ops.some((o) => o.opType === 'courtyard.thermalComfortProxy'),
+        metricsEdgeWired: Boolean(metricsEdge),
+        liveSolarAltitudeDeg: fieldNode?.params?.solarAltitudeDeg ?? null,
+        worldRevision: app?.world?.revision ?? null,
+        rendererTelemetry: app?.getRenderer?.()?.getTelemetry?.() ?? null,
+      }
+    })
+    const t2ActivateConfirmed =
+      t2ActivateWorld?.ok === true ||
+      (t2LivePostActivate.hasComfortOverlay &&
+        t2LivePostActivate.metricsEdgeWired &&
+        t2LivePostActivate.liveSolarAltitudeDeg === 54 &&
+        t2ExtractWorld?.data?.component?.schema === 'theorem.procedural-component/1')
     report.phases.turn2 = {
       status:
         mockLlm.state.brokenPatchResult?.saved === false &&
-        t2ActivateWorld?.ok === true &&
+        t2ActivateConfirmed &&
         draftAfterAskClick.includes('Why is this zone cooled?') &&
         !bannerAfterCommit
           ? 'passed'
@@ -1000,7 +1100,12 @@ async function main() {
       activatedExtensionOutcome:
         t2ActivateWorld?.status ??
         mockLlm.state.turn2ActivateResult?.outcome ??
-        null,
+        (t2LivePostActivate.hasComfortOverlay ? 'applied-live-verified' : null),
+      rlmResidencyStrippedOnGraphBump: Boolean(
+        mockLlm.state.turn2ActivateResult?.result_residency &&
+          !mockLlm.state.turn2ActivateResult?.world,
+      ),
+      livePostActivateVerification: t2LivePostActivate,
       extractedComponentSchema: t2ExtractWorld?.data?.component?.schema ?? null,
       rendererTelemetry: t2InspectWorld?.data?.rendererTelemetry ?? null,
     }
@@ -1022,8 +1127,13 @@ async function main() {
       await modeLabel.waitFor({ state: 'visible', timeout: 5_000 })
       await modeLabel.click()
       await sleep(650)
-      await activeFrame.locator('body').press('Escape').catch(() => {})
-      await page1.keyboard.press('Escape').catch(() => {})
+      // Close ONLY the Appearance popover without pressing a second Escape (which would clear subject selection)
+      const closePanelBtn = activeFrame.locator('[data-panel-close], [data-panel="appearance"] button[aria-label*="Close" i]').first()
+      if (await closePanelBtn.isVisible().catch(() => false)) {
+        await closePanelBtn.click().catch(() => {})
+      } else {
+        await activeFrame.locator('body').press('Escape').catch(() => {})
+      }
       await sleep(220)
       return activeFrame.evaluate(() => window.__THEOREM_PROCEDURAL_APP__?.getRenderer?.()?.getTelemetry?.() ?? null)
     }
@@ -1126,10 +1236,7 @@ async function main() {
     await page2.screenshot({ path: seq6Path })
     report.screenshots.push({ id: 'seq-6-fresh-browser-reopen', path: seq6Path, at: new Date().toISOString() })
 
-    const t3World =
-      mockLlm.state.turn3InspectResult?.result?.world ??
-      mockLlm.state.turn3InspectResult?.result ??
-      {}
+    const t3World = unwrapWorldPayload(mockLlm.state.turn3InspectResult)
     const t3Data = t3World.data ?? mockLlm.state.turn3InspectResult?.data ?? {}
     const t3HasComfort = (t3Data.authoredOperators ?? []).some(
       (o) => o.opType === THERMAL_COMFORT_PROXY_OPERATOR_SPEC.opType,
