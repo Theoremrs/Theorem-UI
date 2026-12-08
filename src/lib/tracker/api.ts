@@ -328,6 +328,47 @@ export function createTrackerClient(opts: ClientOptions = {}) {
       )
     },
 
+    saveMixedArtifact(payload: {
+      artifactId: string
+      title?: string
+      proceduralSource?: string
+      parameters?: Record<string, unknown>
+      mergeParameters?: boolean
+      expectedRevision?: number
+      summary?: string
+      addressedFeedbackIds?: string[]
+    }) {
+      return requestJson<{ artifact: MixedArtifactWire }>(
+        '/api/artifacts/v1/mixed',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `artifact-upsert:${payload.artifactId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    replaceArtifactMediaSlot(
+      artifactId: string,
+      slotId: string,
+      payload: {
+        assetId: string
+        generationId?: string
+        prompt?: string
+      },
+    ) {
+      return requestJson<{ artifact: MixedArtifactWire }>(
+        `/api/artifacts/v1/mixed/${encodeURIComponent(artifactId)}/slots/${encodeURIComponent(slotId)}`,
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `artifact-slot:${artifactId}:${slotId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
     recordArtifactFeedback(
       artifactId: string,
       payload: {

@@ -7,12 +7,14 @@ import {
   ConnectionLineType,
   ControlButton,
   Controls,
-  ReactFlow,
-  ReactFlowProvider,
   useNodesInitialized,
   useReactFlow,
   useStore,
 } from '@xyflow/react'
+import {
+  SharedCanvasHost,
+  SharedCanvasProvider,
+} from '@/components/canvas-host/shared-canvas-host'
 import '@xyflow/react/dist/style.css'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTheme } from 'next-themes'
@@ -98,6 +100,7 @@ function Flow({
 }) {
   const { resolvedTheme } = useTheme()
   const program = useProgramDoc((doc) => doc.program)!
+  const programNodeId = useProgramDoc((doc) => doc.nodeId)
   const positions = useProgramDoc((doc) => doc.positions)
   const liveness = useProgramDoc((doc) => doc.liveness)
   const layout = useProgramDoc((doc) => doc.layout)
@@ -111,7 +114,8 @@ function Flow({
   // The canvas narrows when a first node brings in the side panel, so it frames again
   // at the new width, until the person has moved the view themselves.
   const width = useStore((state) => state.width)
-  const canvasViewId = `program:${program.name}`
+  const canvasId = programNodeId ?? `program:${program.name}`
+  const canvasViewId = `program-view:${canvasId}`
   const savedViewport = useScopedCanvasViews.getState().views[canvasViewId]?.viewport
   const framedAt = useRef(0)
   const moved = useRef(savedViewport !== undefined)
@@ -442,20 +446,20 @@ function Flow({
   )
 
   return (
-    <ReactFlow
-      defaultViewport={savedViewport}
+    <SharedCanvasHost<CanvasFlowNode, Edge>
+      canvasId={canvasId}
+      canvasViewId={canvasViewId}
+      title={program.name}
+      showHeader={false}
       onMoveStart={(event) => {
         if (event) moved.current = true
-      }}
-      onMoveEnd={(_event, viewport) => {
-        useScopedCanvasViews.getState().setViewport(canvasViewId, viewport)
       }}
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       colorMode={resolvedTheme === 'dark' ? 'dark' : 'light'}
-      connectionLineType={ConnectionLineType.SmoothStep}
+      connectionLineType={ConnectionLineType.Bezier}
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}
@@ -500,35 +504,37 @@ function Flow({
           { x: event.clientX, y: event.clientY },
         )
       }}
+      fitView={false}
       minZoom={0.1}
       maxZoom={2}
-      proOptions={{ hideAttribution: true }}
+      background={<Background variant={BackgroundVariant.Dots} gap={18} size={1.2} />}
+      controls={
+        <Controls position="bottom-left" fitViewOptions={FRAME}>
+          <ControlButton
+            aria-label="Lay the program out again"
+            title="Lay the program out again"
+            onClick={() => {
+              const doc = useProgramDoc.getState()
+              void relayoutProgram(program, doc.layout).then((placed) => {
+                useProgramDoc
+                  .getState()
+                  .applyLayout(placed.positions, placed.groups)
+                requestAnimationFrame(() => void flow.fitView(FRAME))
+              })
+            }}
+          >
+            <Icon.Organize />
+          </ControlButton>
+        </Controls>
+      }
     >
-      <Background variant={BackgroundVariant.Dots} gap={16} size={1.5} />
-      <Controls position="bottom-left" fitViewOptions={FRAME}>
-        <ControlButton
-          aria-label="Lay the program out again"
-          title="Lay the program out again"
-          onClick={() => {
-            const doc = useProgramDoc.getState()
-            void relayoutProgram(program, doc.layout).then((placed) => {
-              useProgramDoc
-                .getState()
-                .applyLayout(placed.positions, placed.groups)
-              requestAnimationFrame(() => void flow.fitView(FRAME))
-            })
-          }}
-        >
-          <Icon.Organize />
-        </ControlButton>
-      </Controls>
       <ProgramHeader />
       <SelectionBar />
       <ProposalReview />
       <Palette />
       <ConnectionToasts />
       <DeleteConfirm />
-    </ReactFlow>
+    </SharedCanvasHost>
   )
 }
 
@@ -538,8 +544,8 @@ export function ProgramCanvas({
   extras: Record<string, Partial<ProgramNodeData>>
 }) {
   return (
-    <ReactFlowProvider>
+    <SharedCanvasProvider>
       <Flow extras={extras} />
-    </ReactFlowProvider>
+    </SharedCanvasProvider>
   )
 }

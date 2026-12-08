@@ -398,12 +398,15 @@ export const ProgramKindMark = {
   view: ViewEye,
 } as const
 
-/** The five port shape classes, each paired with a low-chroma color at the node. */
+/** Semantic port shape classes, each paired with a distinct socket color and glyph. */
 export const PortClassMark = {
   table: Table2,
   graph: Graph,
   value: Hash,
   record: FileText,
+  media: ViewEye,
+  artifact: Compound,
+  text: MessageCircleQuestion,
   other: Circle,
 } as const
 

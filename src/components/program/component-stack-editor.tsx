@@ -427,7 +427,7 @@ export function ComponentStackEditor({
       <dialog
         ref={bundleDialogRef}
         aria-labelledby={bundleHeadingId}
-        className="w-full max-w-xl rounded-lg border p-4 shadow-lg"
+        className="w-full max-w-xl rounded-lg border border-separator bg-raised p-4 text-ink shadow-lg"
       >
         <div className="space-y-3 text-xs">
           <div className="flex items-center justify-between">

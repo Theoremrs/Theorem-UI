@@ -6,17 +6,20 @@
 // positions; only React Flow's nodes are relative to their group.
 import {
   Background,
+  BackgroundVariant,
   ConnectionMode,
   Controls,
   MarkerType,
   MiniMap,
   Panel,
-  ReactFlow,
-  ReactFlowProvider,
   applyEdgeChanges,
   applyNodeChanges,
   useReactFlow,
 } from '@xyflow/react'
+import {
+  SharedCanvasHost,
+  SharedCanvasProvider,
+} from '@/components/canvas-host/shared-canvas-host'
 import type {
   Edge,
   EdgeChange,
@@ -317,7 +320,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
   const openComposer = useComposer((s) => s.open)
   const editing = useCanvasView((s) => s.editing)
   const arriving = useCanvasView((s) => s.arriving)
-  const wrapper = useRef<HTMLDivElement>(null)
+  const wrapper = useRef<HTMLElement>(null)
   const [problem, setProblem] = useState<string>()
   const notice = useCanvasView((s) => s.notice)
   useEffect(() => {
@@ -873,10 +876,18 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
       </p>
     )
 
+  const canvasViewId = `space:${spaceId}`
+  const hasSavedViewport = Boolean(
+    useScopedCanvasViews.getState().views[canvasViewId]?.viewport,
+  )
+
   return (
-    <div
-      ref={wrapper}
-      className="theorem-canvas h-full w-full"
+    <SharedCanvasHost<CanvasNode, Edge>
+      canvasId={spaceId}
+      canvasViewId={canvasViewId}
+      title={space.title}
+      showHeader={false}
+      wrapperRef={wrapper}
       onKeyDown={onKeyDown}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return
@@ -899,160 +910,152 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
             }),
         )
       }}
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={nodeTypes}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      onConnect={onConnect}
+      // Deleting a group is taking the frame away, not what it holds.
+      onBeforeDelete={async ({ nodes: going, edges: lines }) => {
+        const frames = new Set(
+          going.filter((n) => n.type === 'frame').map((n) => n.id),
+        )
+        const kept = going.filter(
+          (n) => n.selected || !n.parentId || !frames.has(n.parentId),
+        )
+        const ids = new Set(kept.map((n) => n.id))
+        return {
+          nodes: kept,
+          edges: lines.filter(
+            (line) =>
+              line.selected || ids.has(line.source) || ids.has(line.target),
+          ),
+        }
+      }}
+      onNodeDoubleClick={(event, node) => {
+        // Inside the editor a double-click selects a word, and a viewer's
+        // controls keep theirs.
+        if (
+          (event.target as Element).closest(`.milkdown, [${BLOCK_CONTROLS}]`)
+        )
+          return
+        activate(node.id)
+      }}
+      onPaneClick={stopTyping}
+      onNodeContextMenu={onNodeContextMenu}
+      onPaneContextMenu={onPaneContextMenu}
+      onSelectionContextMenu={onSelectionContextMenu}
+      onDoubleClick={(event) => {
+        if (!(event.target as Element).classList.contains('react-flow__pane'))
+          return
+        void placeNote(
+          '',
+          flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+          SIZES.text,
+          true,
+        )
+      }}
+      connectionMode={ConnectionMode.Loose}
+      zoomOnDoubleClick={false}
+      onlyRenderVisibleElements
+      minZoom={0.1}
+      maxZoom={2}
+      fitView={!hasSavedViewport}
+      fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
+      colorMode={resolvedTheme === 'dark' ? 'dark' : 'light'}
+      background={<Background variant={BackgroundVariant.Dots} gap={24} size={1.25} />}
+      controls={<Controls showInteractive={false} />}
+      afterFlow={pickers.element}
     >
-      <ReactFlow<CanvasNode, Edge>
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        // Deleting a group is taking the frame away, not what it holds.
-        onBeforeDelete={async ({ nodes: going, edges: lines }) => {
-          const frames = new Set(
-            going.filter((n) => n.type === 'frame').map((n) => n.id),
-          )
-          const kept = going.filter(
-            (n) => n.selected || !n.parentId || !frames.has(n.parentId),
-          )
-          const ids = new Set(kept.map((n) => n.id))
-          return {
-            nodes: kept,
-            edges: lines.filter(
-              (line) =>
-                line.selected || ids.has(line.source) || ids.has(line.target),
-            ),
-          }
-        }}
-        onNodeDoubleClick={(event, node) => {
-          // Inside the editor a double-click selects a word, and a viewer's
-          // controls keep theirs.
-          if (
-            (event.target as Element).closest(`.milkdown, [${BLOCK_CONTROLS}]`)
-          )
-            return
-          activate(node.id)
-        }}
-        onPaneClick={stopTyping}
-        onNodeContextMenu={onNodeContextMenu}
-        onPaneContextMenu={onPaneContextMenu}
-        onSelectionContextMenu={onSelectionContextMenu}
-        onDoubleClick={(event) => {
-          if (!(event.target as Element).classList.contains('react-flow__pane'))
-            return
-          void placeNote(
-            '',
-            flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
-            SIZES.text,
-            true,
-          )
-        }}
-        connectionMode={ConnectionMode.Loose}
-        zoomOnDoubleClick={false}
-        onlyRenderVisibleElements
-        minZoom={0.1}
-        maxZoom={2}
-        defaultViewport={useScopedCanvasViews.getState().views[`space:${spaceId}`]?.viewport}
-        fitView={!useScopedCanvasViews.getState().views[`space:${spaceId}`]?.viewport}
-        fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
-        onMoveEnd={(_event, viewport) => {
-          useScopedCanvasViews.getState().setViewport(`space:${spaceId}`, viewport)
-        }}
-        colorMode={resolvedTheme === 'dark' ? 'dark' : 'light'}
-        proOptions={{ hideAttribution: true }}
+      <MiniMap pannable zoomable className="!bg-raised" />
+      <Panel position="top-center" className="flex items-center gap-1.5">
+        <MultiCanvasBar
+          currentSpaceId={spaceId}
+          currentTitle={space.title}
+          currentRevision={record.data?.revision}
+          onSelectCanvas={(nextSpaceId) => {
+            if (nextSpaceId === spaceId) return
+            useCanvasView.getState().switchTo({
+              spaceId: nextSpaceId,
+              title: nextSpaceId,
+            })
+          }}
+          onError={(message) => useCanvasView.setState({ notice: message })}
+        />
+        <Breadcrumb
+          rootTitle={rootTitle}
+          title={space.title}
+          onRename={(title) => {
+            edit(renameSpace(title))
+            useCanvasView.getState().renameCrumb(spaceId, title)
+          }}
+        />
+        <ExportToFolder title={space.title} space={space} />
+        <JsonCanvasButtons
+          spaceId={spaceId}
+          title={space.title}
+          onError={(message) => useCanvasView.setState({ notice: message })}
+        />
+      </Panel>
+      {selectedConnection && (
+        <Panel position="top-left">
+          <EdgeEditor
+            connection={selectedConnection}
+            onStyle={(next) => edit(restyleEdgeOp(next))}
+            onLabel={(label) => edit(labelEdgeOp(selectedConnection, label))}
+            onDisconnect={() =>
+              edit(disconnectOp(new Set([selectedConnection.id])))
+            }
+          />
+        </Panel>
+      )}
+      {selectedGroup && (
+        <Panel position="top-left">
+          <FrameEditor
+            group={selectedGroup}
+            onChange={(next) => edit(editFrameOp(next))}
+          />
+        </Panel>
+      )}
+      {!!space.groups?.length && (
+        <Panel position="center-left">
+          <FrameList
+            groups={space.groups}
+            selected={selectedFrames}
+            onJump={jumpToFrame}
+          />
+        </Panel>
+      )}
+      <Panel
+        position="top-right"
+        className="flex flex-col items-end gap-1 text-xs"
       >
-        <Background gap={24} size={1.5} />
-        <Controls showInteractive={false} />
-        <MiniMap pannable zoomable className="!bg-raised" />
-        <Panel position="top-center" className="flex items-center gap-1.5">
-          <MultiCanvasBar
-            currentSpaceId={spaceId}
-            currentTitle={space.title}
-            currentRevision={record.data?.revision}
-            onSelectCanvas={(nextSpaceId) => {
-              if (nextSpaceId === spaceId) return
-              useCanvasView.getState().switchTo({
-                spaceId: nextSpaceId,
-                title: nextSpaceId,
-              })
-            }}
-            onError={(message) => useCanvasView.setState({ notice: message })}
-          />
-          <Breadcrumb
-            rootTitle={rootTitle}
-            title={space.title}
-            onRename={(title) => {
-              edit(renameSpace(title))
-              useCanvasView.getState().renameCrumb(spaceId, title)
-            }}
-          />
-          <ExportToFolder title={space.title} space={space} />
-          <JsonCanvasButtons
-            spaceId={spaceId}
-            title={space.title}
-            onError={(message) => useCanvasView.setState({ notice: message })}
-          />
-        </Panel>
-        {selectedConnection && (
-          <Panel position="top-left">
-            <EdgeEditor
-              connection={selectedConnection}
-              onStyle={(next) => edit(restyleEdgeOp(next))}
-              onLabel={(label) => edit(labelEdgeOp(selectedConnection, label))}
-              onDisconnect={() =>
-                edit(disconnectOp(new Set([selectedConnection.id])))
-              }
-            />
-          </Panel>
+        <SaveState spaceId={spaceId} />
+        {pickers.uploading && (
+          <span className="text-ink-muted">
+            Uploading {pickers.uploading}…
+          </span>
         )}
-        {selectedGroup && (
-          <Panel position="top-left">
-            <FrameEditor
-              group={selectedGroup}
-              onChange={(next) => edit(editFrameOp(next))}
-            />
-          </Panel>
+        {(pickers.error ?? problem ?? notice) && (
+          <span className="text-error-ink">
+            {pickers.error ?? problem ?? notice}
+          </span>
         )}
-        {!!space.groups?.length && (
-          <Panel position="center-left">
-            <FrameList
-              groups={space.groups}
-              selected={selectedFrames}
-              onJump={jumpToFrame}
-            />
-          </Panel>
+      </Panel>
+      <Panel
+        position="bottom-center"
+        className="flex flex-col items-center gap-2"
+      >
+        {!nodes.length && (
+          <p className="text-sm text-ink-muted">
+            Double-click for a text card, or drop a file here. Right-click
+            anything to ask Theorem.
+          </p>
         )}
-        <Panel
-          position="top-right"
-          className="flex flex-col items-end gap-1 text-xs"
-        >
-          <SaveState spaceId={spaceId} />
-          {pickers.uploading && (
-            <span className="text-ink-muted">
-              Uploading {pickers.uploading}…
-            </span>
-          )}
-          {(pickers.error ?? problem ?? notice) && (
-            <span className="text-error-ink">
-              {pickers.error ?? problem ?? notice}
-            </span>
-          )}
-        </Panel>
-        <Panel
-          position="bottom-center"
-          className="flex flex-col items-center gap-2"
-        >
-          {!nodes.length && (
-            <p className="text-sm text-ink-muted">
-              Double-click for a text card, or drop a file here. Right-click
-              anything to ask Theorem.
-            </p>
-          )}
-          <NoteKindBar onAction={onBarAction} />
-        </Panel>
-      </ReactFlow>
-      {pickers.element}
-    </div>
+        <NoteKindBar onAction={onBarAction} />
+      </Panel>
+    </SharedCanvasHost>
   )
 }
 
@@ -1075,8 +1078,8 @@ export function Canvas() {
     ? { kind: 'custom', ...crumb }
     : projectSeed(project.projectId, project.title)
   return (
-    <ReactFlowProvider key={seed.spaceId}>
+    <SharedCanvasProvider key={seed.spaceId}>
       <Surface seed={seed} rootTitle={project.title} />
-    </ReactFlowProvider>
+    </SharedCanvasProvider>
   )
 }

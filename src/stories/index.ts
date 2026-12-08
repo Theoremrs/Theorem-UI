@@ -843,6 +843,18 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 1440, height: 900 },
   },
+  {
+    id: 'programmable-canvas-studio',
+    title: 'Programmable Canvas Studio: Real ProgramCanvas + NodeInspector + Registry Palette on SharedCanvasHost (4-pathway heterogeneous graph)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'programmable-canvas-chat-mixed',
+    title: 'Programmable Canvas Mixed Artifact: Live Chat part and Canvas EmbedBlock sharing one canonical server record',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,
     title: `Artifact: ${title}`,

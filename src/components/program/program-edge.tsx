@@ -3,7 +3,12 @@
 // Waypoints: hand-rolled pointer drag over useReactFlow's screenToFlowPosition, since
 // xyflow's Pro edge-routing example is not a package and d3-drag adds nothing here.
 import { useQuery } from '@tanstack/react-query'
-import { Position, getSmoothStepPath, useReactFlow } from '@xyflow/react'
+import {
+  Position,
+  getBezierPath,
+  getSmoothStepPath,
+  useReactFlow,
+} from '@xyflow/react'
 import { useMemo } from 'react'
 import type { Edge, EdgeProps } from '@xyflow/react'
 import { ButtonEdge } from '@/components/button-edge'
@@ -104,7 +109,7 @@ function PlacementButton({
           : `Place a block on this wire: ${count} fit`
       }
       title={`${ends.from?.node ?? ''} to ${ends.to?.node ?? ''}`}
-      className="h-5 gap-1 rounded-full bg-raised px-1.5 text-[10px] font-normal text-ink-muted shadow-sm"
+      className="h-5 gap-1 rounded-full border-separator/80 bg-raised/90 px-1.5 text-[10px] font-normal text-ink-muted opacity-0 shadow-xs transition-opacity hover:opacity-100 focus-visible:opacity-100 group-hover/edge:opacity-100"
       onClick={() => openOnEdge(edgeId, at)}
     >
       <Glyph className="size-3" style={{ color: PORT_COLOR[shape] }} />
@@ -124,28 +129,43 @@ export function ProgramEdgeView({
   targetPosition,
   markerEnd,
   animated,
+  selected,
   data,
 }: EdgeProps<Edge<ProgramEdgeData>>) {
   const route = useProgramDoc((doc) => doc.layout.reroutes?.[id] ?? NO_ROUTE)
-  // Each leg between waypoints is its own smooth step; the middle one holds the button.
-  const stops = [
-    { x: sourceX, y: sourceY },
-    ...route,
-    { x: targetX, y: targetY },
-  ]
-  const legs = stops.slice(1).map((stop, leg) =>
-    getSmoothStepPath({
-      sourceX: stops[leg]!.x,
-      sourceY: stops[leg]!.y,
-      targetX: stop.x,
-      targetY: stop.y,
-      sourcePosition: leg === 0 ? sourcePosition : Position.Right,
-      targetPosition: leg === route.length ? targetPosition : Position.Left,
-      borderRadius: 8,
-    }),
-  )
-  const path = legs.map(([leg]) => leg).join(' ')
-  const [, labelX, labelY] = legs[Math.floor(legs.length / 2)]!
+  // ComfyUI-style organic curved bezier cable when direct; smoothstep legs when manual waypoints exist.
+  const [path, labelX, labelY] = useMemo(() => {
+    if (route.length === 0) {
+      return getBezierPath({
+        sourceX,
+        sourceY,
+        sourcePosition,
+        targetX,
+        targetY,
+        targetPosition,
+        curvature: 0.36,
+      })
+    }
+    const stops = [
+      { x: sourceX, y: sourceY },
+      ...route,
+      { x: targetX, y: targetY },
+    ]
+    const legs = stops.slice(1).map((stop, leg) =>
+      getSmoothStepPath({
+        sourceX: stops[leg]!.x,
+        sourceY: stops[leg]!.y,
+        targetX: stop.x,
+        targetY: stop.y,
+        sourcePosition: leg === 0 ? sourcePosition : Position.Right,
+        targetPosition: leg === route.length ? targetPosition : Position.Left,
+        borderRadius: 10,
+      }),
+    )
+    const combined = legs.map(([leg]) => leg).join(' ')
+    const [, midX, midY] = legs[Math.floor(legs.length / 2)]!
+    return [combined, midX, midY] as const
+  }, [route, sourcePosition, sourceX, sourceY, targetPosition, targetX, targetY])
   const verdict = useProgramDoc((doc) => doc.verdicts[id]?.status)
   const shape = data?.shape ?? 'other'
   const dashed = verdict === 'undetermined' || Boolean(data?.undetermined)
@@ -162,12 +182,16 @@ export function ProgramEdgeView({
       labelX={labelX}
       labelY={labelY}
       markerEnd={markerEnd}
-      style={{ stroke: PORT_COLOR[shape] }}
+      style={{
+        stroke: PORT_COLOR[shape],
+        strokeWidth: selected ? 2.75 : 2,
+      }}
       className={cn(
-        (dashed || data?.ghost) && '[stroke-dasharray:4_4]',
+        'group/edge transition-[stroke-width,opacity]',
+        (dashed || data?.ghost) && '[stroke-dasharray:5_4]',
         data?.ghost && 'opacity-50',
         verdict === 'mismatch' && '!stroke-destructive',
-        animated && 'animate-pulse',
+        animated && '[stroke-dasharray:6_4] animate-pulse',
       )}
       interactionWidth={24}
       along={route.map((point, index) => (

@@ -2,7 +2,7 @@
 // generated image slots) & progressive zero-program -> program-backed App
 // composer with isolated installations (SPEC-THEOREM-PROGRAMMABLE-CANVAS-1.0
 // W-06, W-07, W-08, I-08; CAN-030..032, AC-14, AC-18, AC-27).
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ImageActions } from '@/components/assistant-ui/elements/image'
 
 export type DurableMediaSlot = {
@@ -81,8 +81,21 @@ export function MixedArtifactSurface({
     Object.fromEntries(artifact.mediaSlots.map((slot) => [slot.slotId, slot.prompt])),
   )
   const [regeneratingSlotId, setRegeneratingSlotId] = useState<string | null>(null)
+  const [inspectedProvenanceSlotId, setInspectedProvenanceSlotId] = useState<string | null>(null)
   const [feedbackDraft, setFeedbackDraft] = useState('')
   const [feedbackSlot, setFeedbackSlot] = useState('')
+
+  useEffect(() => {
+    setSlotPrompts((prev) => {
+      const next = { ...prev }
+      for (const slot of artifact.mediaSlots) {
+        if (!(slot.slotId in next)) {
+          next[slot.slotId] = slot.prompt
+        }
+      }
+      return next
+    })
+  }, [artifact.mediaSlots])
 
   async function triggerRegenerate(slotId: string) {
     setRegeneratingSlotId(slotId)
@@ -108,24 +121,24 @@ export function MixedArtifactSurface({
       aria-label={`Mixed editable artifact: ${artifact.title}`}
       data-slot="mixed-artifact-surface"
       data-artifact-id={artifact.artifactId}
-      className="space-y-6 text-xs"
+      className="@container space-y-5 text-xs"
     >
       <header className="flex items-center justify-between gap-2 border-b border-border pb-3">
-        <div>
-          <h3 className="text-sm font-semibold">{artifact.title}</h3>
+        <div className="min-w-0">
+          <h3 className="truncate text-sm font-semibold">{artifact.title}</h3>
           <p className="text-[11px] opacity-75">
             Procedural source &amp; parameters stay editable independently of generated image slots.
           </p>
         </div>
       </header>
 
-      <div className="grid gap-6 md:grid-cols-2">
-        <div className="space-y-4" data-slot="procedural-editor">
+      <div className="grid gap-5 @3xl:grid-cols-2">
+        <div className="min-w-0 space-y-4" data-slot="procedural-editor">
           <label className="block space-y-1.5">
             <span className="font-medium">Procedural / structured source</span>
             <textarea
               aria-label="Procedural source"
-              rows={7}
+              rows={6}
               value={artifact.proceduralSource}
               onChange={(event) => onUpdateProceduralSource(event.target.value)}
               className="w-full rounded-md border border-border bg-raised/50 p-2.5 font-mono text-[11px]"
@@ -136,7 +149,7 @@ export function MixedArtifactSurface({
             <span className="font-medium">Editable parameters</span>
             {Object.entries(artifact.parameters).map(([key, value]) => (
               <label key={key} className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[11px] opacity-80">{key}</span>
+                <span className="truncate font-mono text-[11px] opacity-80">{key}</span>
                 <input
                   aria-label={`Parameter ${key}`}
                   type={typeof value === 'number' ? 'number' : 'text'}
@@ -149,82 +162,110 @@ export function MixedArtifactSurface({
                         : event.target.value,
                     )
                   }
-                  className="w-40 rounded bg-muted/60 px-2 py-1 focus:outline-1 focus:outline-ring"
+                  className="w-40 max-w-[55%] rounded bg-muted/60 px-2 py-1 focus:outline-1 focus:outline-ring"
                 />
               </label>
             ))}
           </div>
         </div>
 
-        <div className="space-y-3" data-slot="media-slots">
+        <div className="min-w-0 space-y-3" data-slot="media-slots">
           <span className="block font-medium">
             Durable media slots ({artifact.mediaSlots.length})
           </span>
-          {artifact.mediaSlots.map((slot) => (
-            <article
-              key={slot.slotId}
-              data-media-slot-id={slot.slotId}
-              data-asset-id={slot.assetId}
-              className="space-y-2.5 rounded-lg border border-border bg-raised/40 p-3"
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-medium">{slot.label}</span>
-                <span className="font-mono text-[10px] opacity-70">
-                  {slot.assetId} · {slot.modelId}
-                </span>
-              </div>
-              <img
-                src={slot.contentUrl}
-                alt={slot.label}
-                className="max-h-44 w-full rounded-md bg-artifact object-contain"
-              />
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] opacity-70">
-                  generation: {slot.generationId}
-                  {slot.originAssetId ? ` · edited from ${slot.originAssetId}` : ''}
-                </span>
-                <ImageActions
-                  part={{
-                    type: 'image',
-                    image: slot.contentUrl,
-                    filename: `${slot.slotId}.png`,
-                  }}
+          <div className="grid gap-3 @xl:grid-cols-2 @3xl:grid-cols-1">
+            {artifact.mediaSlots.map((slot) => (
+              <article
+                key={slot.slotId}
+                data-media-slot-id={slot.slotId}
+                data-asset-id={slot.assetId}
+                className="min-w-0 space-y-2.5 overflow-hidden rounded-lg border border-border bg-raised/40 p-3"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span className="font-medium">{slot.label}</span>
+                  <span className="min-w-0 truncate font-mono text-[10px] opacity-70">
+                    {slot.assetId} · {slot.modelId}
+                  </span>
+                </div>
+                <img
+                  src={slot.contentUrl}
+                  alt={slot.label}
+                  className="max-h-40 w-full rounded-md bg-artifact object-contain"
                 />
-              </div>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  aria-label={`Prompt for ${slot.label}`}
-                  value={slotPrompts[slot.slotId] ?? ''}
-                  onChange={(event) =>
-                    setSlotPrompts((prev) => ({
-                      ...prev,
-                      [slot.slotId]: event.target.value,
-                    }))
-                  }
-                  className="flex-1 rounded bg-muted/60 px-2.5 py-1 focus:outline-1 focus:outline-ring"
-                />
-                <button
-                  type="button"
-                  disabled={regeneratingSlotId === slot.slotId}
-                  onClick={() => void triggerRegenerate(slot.slotId)}
-                  className="shrink-0 whitespace-nowrap rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
-                >
-                  {regeneratingSlotId === slot.slotId ? 'Regenerating…' : 'Regenerate slot'}
-                </button>
-                {onEditSlot ? (
-                  <button
-                    type="button"
-                    disabled={regeneratingSlotId === slot.slotId}
-                    onClick={() => void triggerEdit(slot.slotId)}
-                    className="shrink-0 whitespace-nowrap rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
-                  >
-                    Edit slot
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-[10px] opacity-70" title={slot.generationId}>
+                    gen: {slot.generationId}
+                    {slot.originAssetId ? ` · edited` : ''}
+                  </span>
+                  <ImageActions
+                    part={{
+                      type: 'image',
+                      image: slot.contentUrl,
+                      filename: `${slot.slotId}.png`,
+                    }}
+                    editingAvailable={Boolean(onEditSlot)}
+                    onRegenerate={() => void triggerRegenerate(slot.slotId)}
+                    onEdit={onEditSlot ? () => void triggerEdit(slot.slotId) : undefined}
+                    onInspectProvenance={() =>
+                      setInspectedProvenanceSlotId((current) =>
+                        current === slot.slotId ? null : slot.slotId,
+                      )
+                    }
+                  />
+                </div>
+                {inspectedProvenanceSlotId === slot.slotId ? (
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded bg-artifact px-2.5 py-2 font-mono text-[10px] text-ink-muted">
+                    <dt>Asset</dt>
+                    <dd className="truncate text-ink">{slot.assetId}</dd>
+                    <dt>Model</dt>
+                    <dd className="truncate text-ink">{slot.modelId}</dd>
+                    <dt>Generation</dt>
+                    <dd className="truncate text-ink">{slot.generationId}</dd>
+                    {slot.originAssetId ? (
+                      <>
+                        <dt>Origin</dt>
+                        <dd className="truncate text-ink">{slot.originAssetId}</dd>
+                      </>
+                    ) : null}
+                  </dl>
                 ) : null}
-              </div>
-            </article>
-          ))}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    aria-label={`Prompt for ${slot.label}`}
+                    value={slotPrompts[slot.slotId] ?? ''}
+                    onChange={(event) =>
+                      setSlotPrompts((prev) => ({
+                        ...prev,
+                        [slot.slotId]: event.target.value,
+                      }))
+                    }
+                    className="min-w-36 flex-1 rounded bg-muted/60 px-2.5 py-1 focus:outline-1 focus:outline-ring"
+                  />
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={regeneratingSlotId === slot.slotId}
+                      onClick={() => void triggerRegenerate(slot.slotId)}
+                      className="shrink-0 whitespace-nowrap rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
+                    >
+                      {regeneratingSlotId === slot.slotId ? 'Regenerating…' : 'Regenerate slot'}
+                    </button>
+                    {onEditSlot ? (
+                      <button
+                        type="button"
+                        disabled={regeneratingSlotId === slot.slotId}
+                        onClick={() => void triggerEdit(slot.slotId)}
+                        className="shrink-0 whitespace-nowrap rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
+                      >
+                        Edit slot
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -335,7 +376,7 @@ export function MixedArtifactSurface({
               per-installation state &amp; grants.
             </p>
           </div>
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3 @xl:grid-cols-2">
             {installations.map((inst) => (
               <div
                 key={inst.installationId}

@@ -1,8 +1,34 @@
 // Interactive stories for SPEC-THEOREM-PROGRAMMABLE-CANVAS-1.0 surfaces,
 // rendering the real implemented React components inside Theorem's Sunset Dock theme.
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
+import {
+  AssistantRuntimeProvider,
+  MessagePrimitive,
+  ThreadPrimitive,
+  useExternalStoreRuntime,
+  type ThreadMessageLike,
+} from '@assistant-ui/react'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
 import { SharedCanvasHost, styleForCanvasEdge } from '@/components/canvas-host/shared-canvas-host'
 import { ComponentStackEditor } from '@/components/program/component-stack-editor'
+import { NodeInspector } from '@/components/program/node-inspector'
+import { ProgramCanvas } from '@/components/program/program-canvas'
+import { usePalette } from '@/components/program/palette'
+import { useProgramDoc } from '@/lib/program/store'
+import { MIXED_ARTIFACT_PART } from '@/components/artifacts/artifact-model'
+import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
+import { EmbedBlock } from '@/components/notes/kinds/embed-block'
+import {
+  STUDIO_MIXED_ARTIFACT,
+  STUDIO_POSITIONS,
+  STUDIO_PROGRAM,
+  STUDIO_RECEIPT,
+} from './fixtures/programmable-studio'
 import type { NodeComponentEntry, PromotedParameterPort } from '@/lib/canvas/component-stack'
 import {
   SharedMetricView,
@@ -572,4 +598,184 @@ export function ProgrammableCanvasArtifactsStory() {
       />
     </div>
   )
+}
+
+function StudioInner() {
+  useLayoutEffect(() => {
+    const doc = useProgramDoc.getState()
+    doc.open(
+      {
+        node_id: 'program:studio-4-pathway',
+        content_id: 'program:sha256:studio4pathway',
+        program: STUDIO_PROGRAM,
+        layout: { nodes: STUDIO_POSITIONS },
+      },
+      STUDIO_POSITIONS,
+    )
+    doc.report(STUDIO_RECEIPT)
+    doc.select('mixed')
+    return () => {
+      useProgramDoc.getState().close()
+    }
+  }, [])
+
+  const openPalette = usePalette((state) => state.openAt)
+  const ready = useProgramDoc((doc) => doc.program !== undefined)
+
+  return (
+    <div className="flex h-dvh w-full flex-col bg-sheet text-ink">
+      <div className="flex items-center justify-between gap-3 border-b border-separator bg-raised/90 px-4 py-2 text-xs">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+            THE GRAPH IS THE TOOL
+          </span>
+          <span className="text-separator">/</span>
+          <span className="truncate font-semibold text-ink">
+            Sunset Dock 4-Pathway Artifact Studio
+          </span>
+          <span className="rounded border border-separator bg-sheet px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+            compute · observable · openui · media · html · mixed
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => openPalette({ x: 380, y: 120 }, { x: 420, y: 84 })}
+          className="rounded border border-separator bg-sheet px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-hover"
+        >
+          + Operator Palette
+        </button>
+      </div>
+      <div className="grid min-h-0 flex-1 grid-cols-[1fr_340px]">
+        <div className="relative min-h-0 min-w-0">
+          {ready ? <ProgramCanvas extras={{}} /> : null}
+        </div>
+        <aside
+          aria-label="Operator inspector"
+          className="min-h-0 overflow-y-auto border-l border-separator bg-raised px-3 py-2 text-xs"
+        >
+          <NodeInspector />
+        </aside>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Real mounted ProgramCanvas + NodeInspector + Registry-Driven Palette running on
+ * the single SharedCanvasHost with a live 4-pathway heterogeneous artifact pipeline.
+ */
+export function ProgrammableCanvasStudioStory() {
+  const [router] = useState(() => {
+    const root = createRootRoute({ component: StudioInner })
+    return createRouter({
+      routeTree: root,
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+  })
+  return <RouterProvider router={router} />
+}
+
+function ChatMixedMessage() {
+  return <MessagePrimitive.Parts />
+}
+
+function ChatMixedInner() {
+  const messages: ThreadMessageLike[] = [
+    {
+      id: 'msg-mixed-artifact-1',
+      role: 'assistant',
+      status: { type: 'complete', reason: 'stop' },
+      content: [
+        {
+          type: 'text',
+          text: 'Composed the Sunset Dock poster with durable generated and amber-lantern edited media slots. You can refine prompts, submit feedback, or inspect the exact same server record on the Spaces canvas.',
+        },
+        {
+          type: 'data',
+          name: MIXED_ARTIFACT_PART,
+          data: {
+            type: 'mixed_artifact',
+            partId: 'part-mixed-sunset-1',
+            artifactId: STUDIO_MIXED_ARTIFACT.artifactId,
+            revision: STUDIO_MIXED_ARTIFACT.revision,
+            title: STUDIO_MIXED_ARTIFACT.title,
+            artifact: STUDIO_MIXED_ARTIFACT,
+          },
+        },
+      ],
+    },
+  ]
+
+  const runtime = useExternalStoreRuntime({
+    messages,
+    isRunning: false,
+    onNew: async () => {},
+    convertMessage: (message: ThreadMessageLike) => message,
+  })
+
+  return (
+    <div className="grid h-dvh w-full grid-cols-1 divide-y divide-separator bg-sheet text-ink lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+      <section className="flex min-h-0 flex-col overflow-y-auto p-5">
+        <header className="mb-3 flex items-center justify-between gap-2 border-b border-separator pb-2">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+              Chat Surface · CHAT.MESSAGE.PART (theorem-mixed_artifact)
+            </p>
+            <h2 className="text-sm font-semibold text-ink">
+              Live Assistant Message Renderer
+            </h2>
+          </div>
+          <span className="rounded border border-separator bg-raised px-2 py-0.5 font-mono text-[10px] text-ink-muted">
+            key: [&apos;mixed-artifact&apos;, &apos;sunset-poster&apos;]
+          </span>
+        </header>
+        <AssistantRuntimeProvider runtime={runtime}>
+          <TheoremPartRenderers />
+          <div className="space-y-3 text-sm leading-relaxed">
+            <ThreadPrimitive.Messages
+              components={{ Message: ChatMixedMessage }}
+            />
+          </div>
+        </AssistantRuntimeProvider>
+      </section>
+
+      <section className="flex min-h-0 flex-col overflow-y-auto bg-canvas/40 p-5">
+        <header className="mb-3 flex items-center justify-between gap-2 border-b border-separator pb-2">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+              Canvas / Document Surface · EmbedBlock (kind: mixed_artifact)
+            </p>
+            <h2 className="text-sm font-semibold text-ink">
+              Canonical Reference Sharing One Server Record
+            </h2>
+          </div>
+          <span className="rounded border border-separator bg-raised px-2 py-0.5 font-mono text-[10px] text-ink-muted">
+            /api/artifacts/v1/mixed/sunset-poster
+          </span>
+        </header>
+        <EmbedBlock
+          embed={{
+            kind: 'mixed_artifact',
+            id: STUDIO_MIXED_ARTIFACT.artifactId,
+            title: STUDIO_MIXED_ARTIFACT.title,
+          }}
+        />
+      </section>
+    </div>
+  )
+}
+
+/**
+ * Live side-by-side verification that Chat (`theorem-mixed_artifact`) and Canvas
+ * (`EmbedBlock` `kind: 'mixed_artifact'`) mount the exact same server record.
+ */
+export function ProgrammableCanvasChatMixedStory() {
+  const [router] = useState(() => {
+    const root = createRootRoute({ component: ChatMixedInner })
+    return createRouter({
+      routeTree: root,
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+  })
+  return <RouterProvider router={router} />
 }

@@ -49,6 +49,11 @@ import { describeError } from '@/lib/theorem/client'
 import { callTool, fetchSpill } from '@/lib/theorem/native'
 import { useCodeMirrorTheme } from '@/lib/codemirror-theme'
 import { Affordances, Attachments, NodeDiagnostics } from './node-compute'
+import { ComponentStackEditor } from './component-stack-editor'
+import type {
+  NodeComponentEntry,
+  PromotedParameterPort,
+} from '@/lib/canvas/component-stack'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
 import { AuthorityChoice } from './standing-sections'
 
@@ -829,10 +834,75 @@ export function NodeInspector() {
           <Derivation derivationId={derivationId} />
         </Section>
       )}
+      <Section title="Component stack & port promotion">
+        <NodeComponentStackPanel node={node} />
+      </Section>
       <Section title="Contract">
         <p className="text-ink">{node.contract.description}</p>
         <Json value={node.contract.capabilities} />
       </Section>
     </div>
+  )
+}
+
+function NodeComponentStackPanel({ node }: { node: ProgramNode }) {
+  const promoteParameter = useProgramDoc((doc) => doc.promoteParameter)
+  const demoteParameter = useProgramDoc((doc) => doc.demoteParameter)
+  const program = useProgramDoc((doc) => doc.program)
+  const contentId = useProgramDoc((doc) => doc.contentId)
+  const declared = useMemo(() => declaredParameters(node), [node])
+
+  const [components, setComponents] = useState<NodeComponentEntry[]>(() =>
+    declared.map((param, index) => ({
+      id: `param:${param.name}`,
+      slot: 'parameter',
+      label: param.title,
+      enabled: true,
+      displayOrder: index,
+      config: {
+        value: node.parameters?.[param.name] ?? param.defaultValue ?? '',
+        shape: param.portShape ?? 'theorem.value.v1',
+      },
+    })),
+  )
+
+  const promotedPorts: PromotedParameterPort[] = useMemo(
+    () =>
+      declared
+        .filter((param) => node.inputs.some((input) => input.id === param.name))
+        .map((param) => ({
+          portId: `port:param:${param.name}`,
+          direction: 'input' as const,
+          parameterPath: `components.param:${param.name}.value`,
+          componentId: `param:${param.name}`,
+          shapeId: param.portShape ?? 'theorem.value.v1',
+          suppliedBy: 'connection' as const,
+        })),
+    [declared, node.inputs],
+  )
+
+  return (
+    <ComponentStackEditor
+      nodeId={node.id}
+      nodeLabel={node.contract.name || node.id}
+      nestingKind={node.kind === 'compound' ? 'executable_composition' : 'visual_group'}
+      programContentId={contentId ?? `program:${program?.name ?? 'draft'}`}
+      definitionDefaults={{}}
+      instanceOverrides={
+        (node.parameters as Record<string, unknown> | undefined) ?? {}
+      }
+      components={components}
+      promotedPorts={promotedPorts}
+      sealedPolicy={{ sealedFields: [], compiledReplicationFloor: 1 }}
+      onChangeComponents={setComponents}
+      onPromoteParameter={(port) => {
+        const paramName = port.componentId.replace(/^param:/, '')
+        promoteParameter(node.id, paramName, port.shapeId)
+      }}
+      onDemotePort={(portId) => {
+        const paramName = portId.replace(/^port:param:/, '')
+        demoteParameter(node.id, paramName)
+      }}
+    />
   )
 }

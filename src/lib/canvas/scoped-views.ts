@@ -53,11 +53,14 @@ function storageKey(canvasId: string, viewId: string): string {
   return `theorem:canvas-view:v1:${encodeURIComponent(canvasId)}:${encodeURIComponent(viewId)}`
 }
 
-function loadPersistedViewport(canvasId: string, viewId: string): CanvasViewport {
-  if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_VIEWPORT
+export function readPersistedViewport(
+  canvasId: string,
+  viewId: string,
+): CanvasViewport | undefined {
+  if (typeof window === 'undefined' || !window.localStorage) return undefined
   try {
     const raw = window.localStorage.getItem(storageKey(canvasId, viewId))
-    if (!raw) return DEFAULT_VIEWPORT
+    if (!raw) return undefined
     const parsed = JSON.parse(raw) as Partial<CanvasViewport>
     if (
       typeof parsed.x === 'number' &&
@@ -73,7 +76,11 @@ function loadPersistedViewport(canvasId: string, viewId: string): CanvasViewport
   } catch {
     // Corrupted local storage falls back cleanly without failing mount.
   }
-  return DEFAULT_VIEWPORT
+  return undefined
+}
+
+function loadPersistedViewport(canvasId: string, viewId: string): CanvasViewport {
+  return readPersistedViewport(canvasId, viewId) ?? DEFAULT_VIEWPORT
 }
 
 function savePersistedViewport(canvasId: string, viewId: string, viewport: CanvasViewport): void {

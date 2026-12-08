@@ -8,7 +8,6 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { NodeProps } from '@xyflow/react'
 import type { ReactNode } from 'react'
 import { BaseHandle } from '@/components/base-handle'
-import { Badge } from '@/components/coss/badge'
 import { Button } from '@/components/ui/button'
 import {
   BaseNode,
@@ -48,20 +47,49 @@ import { AFFORDANCE_BLOCK, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
 import { ComboControl, ParameterWidgets } from './parameter-widgets'
 
-/** Silhouette per kind: the shape reads at any zoom, and without color. */
+/**
+ * ComfyUI / TouchDesigner operator tile framing: crisp 1px neutral border, uniform
+ * subtle geometry, zero left-hand highlight rails, and clear family badge in header.
+ */
 const SILHOUETTE: Record<string, string> = {
-  external_endpoint: 'rounded-sm border-2',
-  source: 'rounded-l-[20px] rounded-r-lg',
-  sentinel: 'rounded-lg border-dotted border-2',
-  rule: 'rounded-sm',
-  stochastic: 'rounded-lg border-dashed',
-  verify: 'rounded-lg border-double border-4',
-  fold: 'rounded-lg border-x-4',
-  human_input: 'rounded-2xl',
-  sink: 'rounded-r-[20px] rounded-l-lg',
+  external_endpoint: 'rounded-lg',
+  source: 'rounded-lg',
+  sentinel: 'rounded-lg border-dashed',
+  rule: 'rounded-lg',
+  stochastic: 'rounded-lg',
+  verify: 'rounded-lg',
+  fold: 'rounded-lg',
+  human_input: 'rounded-lg',
+  sink: 'rounded-lg',
   compound:
-    'rounded-lg shadow-[4px_4px_0_-1px_var(--surface-raised),4px_4px_0_0_var(--line-separator)]',
-  view: 'rounded-t-2xl rounded-b-lg',
+    'rounded-lg shadow-[3px_3px_0_-1px_var(--surface-raised),3px_3px_0_0_var(--line-separator)]',
+  view: 'rounded-lg',
+}
+
+function operatorFamilyBadge(node: ProgramNode): { tag: string; tone: string } {
+  const id = node.block_id.toLowerCase()
+  if (id.includes('.media.') || id.includes('image')) {
+    return { tag: 'MEDIA', tone: 'text-rose-400 bg-rose-500/10' }
+  }
+  if (id.includes('.artifact.') || id.includes('observable') || id.includes('openui') || id.includes('html') || id.includes('mixed')) {
+    return { tag: 'ART', tone: 'text-sky-400 bg-sky-500/10' }
+  }
+  if (id.includes('.compute.') || id.includes('.code.') || node.kind === 'rule') {
+    return { tag: 'COMP', tone: 'text-emerald-400 bg-emerald-500/10' }
+  }
+  if (node.kind === 'compound') {
+    return { tag: 'SUB', tone: 'text-violet-400 bg-violet-500/10' }
+  }
+  if (node.kind === 'source') {
+    return { tag: 'SRC', tone: 'text-amber-400 bg-amber-500/10' }
+  }
+  if (node.kind === 'verify') {
+    return { tag: 'CHK', tone: 'text-cyan-400 bg-cyan-500/10' }
+  }
+  if (node.kind === 'view') {
+    return { tag: 'VIEW', tone: 'text-sky-400 bg-sky-500/10' }
+  }
+  return { tag: 'OP', tone: 'text-ink-muted bg-artifact' }
 }
 
 const LIVENESS: Record<
@@ -131,9 +159,12 @@ function portHandle(port: ProgramPort, direction: 'in' | 'out') {
     icon: (
       <Glyph className="size-3 shrink-0" style={{ color: PORT_COLOR[shape] }} />
     ),
-    className: 'h-full justify-start gap-2 px-3 text-xs',
-    labelClassName: 'min-w-0 truncate px-0 text-ink-muted',
-    handleClassName: '!size-2.5 !border-2 !border-raised transition-transform',
+    className: isInput
+      ? 'h-full justify-start gap-2 px-3 text-xs'
+      : 'h-full justify-end gap-2 px-3 text-xs',
+    labelClassName: 'min-w-0 truncate px-0 font-mono text-[11px] text-ink-muted',
+    handleClassName:
+      '!size-3 !border-2 !border-raised transition-transform hover:scale-125',
     style: { background: PORT_COLOR[shape] },
   }
 }
@@ -249,6 +280,7 @@ function NodeFrame({
   const select = useProgramDoc((doc) => doc.select)
   const outcome = useProgramDoc((doc) => doc.outcomes[id])
   const Mark = ProgramKindMark[node.kind]
+  const family = operatorFamilyBadge(node)
   const state = liveness === 'dormant' ? undefined : LIVENESS[liveness]
   // Only when the handles move: React Flow measures a new node itself.
   const mounted = useRef(false)
@@ -259,16 +291,17 @@ function NodeFrame({
   return (
     <BaseNode
       className={cn(
-        'w-62 border-separator bg-raised text-ink transition-colors hover:ring-0',
+        'w-64 border border-separator bg-raised text-ink shadow-xs transition-colors hover:border-ink-faint/60 hover:ring-0',
         SILHOUETTE[node.kind],
         (node.bypassed || node.muted) && 'opacity-55',
         (undetermined || unknown || ghost) && 'border-dashed',
         ghost && 'opacity-50',
         (refused || unknown || proposed === 'removed') && 'border-destructive',
         proposed === 'changed' && 'border-primary',
-        selected && 'outline-2 outline-offset-2 outline-primary',
+        selected && 'border-focus ring-1 ring-focus',
       )}
       data-kind={node.kind}
+      data-family={family.tag}
       data-liveness={liveness}
       data-undetermined={undetermined || undefined}
       data-ghost={ghost || undefined}
@@ -281,23 +314,39 @@ function NodeFrame({
           style={{ backgroundImage: node.muted ? MUTED_HATCH : BYPASSED_HATCH }}
         />
       )}
-      <BaseNodeHeader className="-mb-0 h-10 justify-start gap-1.5 py-0">
+      <BaseNodeHeader className="-mb-0 h-9 justify-start gap-1.5 bg-raised/90 px-2.5 py-0">
+        {!ghost && (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={collapsed ? `Expand ${id}` : `Collapse ${id}`}
+            aria-expanded={!collapsed}
+            className="nodrag -ml-1 size-5 text-ink-muted"
+            onClick={() => setCollapsed(id, !collapsed)}
+          >
+            {collapsed ? (
+              <Icon.ChevronRight className="size-3" />
+            ) : (
+              <Icon.ChevronDown className="size-3" />
+            )}
+          </Button>
+        )}
         <span
           className={cn(
-            'grid size-6 shrink-0 place-items-center rounded-md border border-separator bg-artifact',
+            'grid size-5 shrink-0 place-items-center rounded bg-artifact text-ink-muted',
             state?.ring,
-            !state && outcome === 'cached' && 'border-dashed border-ink-muted',
-            !state && outcome === 'done' && 'text-ink-muted',
+            !state && outcome === 'cached' && 'text-emerald-400',
+            !state && outcome === 'done' && 'text-emerald-400',
           )}
         >
-          <Mark className="size-4" />
+          <Mark className="size-3.5" />
         </span>
-        <BaseNodeHeaderTitle className="min-w-0 truncate text-sm font-medium">
-          {id}
+        <BaseNodeHeaderTitle className="min-w-0 truncate text-xs font-medium tracking-tight text-ink">
+          {node.contract?.name || id}
         </BaseNodeHeaderTitle>
         {pinned && (
           <Icon.Pin
-            className={cn('size-3.5 shrink-0', stale && 'text-amber-500')}
+            className={cn('size-3 shrink-0', stale && 'text-amber-500')}
             aria-label={stale ? 'Pinned output is stale' : 'Output pinned'}
           />
         )}
@@ -311,35 +360,24 @@ function NodeFrame({
           />
         )}
         {outcome && (
-          <Badge
-            variant="outline"
-            size="sm"
-            className="nodrag"
-            title="Open what this node produced"
-            render={<button type="button" onClick={() => select(id)} />}
+          <button
+            type="button"
+            className="nodrag inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400 hover:bg-emerald-500/20"
+            title="Inspect node output"
+            onClick={() => select(id)}
           >
+            <span className="size-1.5 rounded-full bg-emerald-400" />
             {outcome}
-          </Badge>
+          </button>
         )}
-        <Badge variant="outline" size="sm" className="text-ink-muted">
-          {node.kind.replaceAll('_', ' ')}
-        </Badge>
-        {!ghost && (
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={collapsed ? `Expand ${id}` : `Collapse ${id}`}
-            aria-expanded={!collapsed}
-            className="nodrag"
-            onClick={() => setCollapsed(id, !collapsed)}
-          >
-            {collapsed ? (
-              <Icon.ChevronDown className="size-3" />
-            ) : (
-              <Icon.ChevronUp className="size-3" />
-            )}
-          </Button>
-        )}
+        <span
+          className={cn(
+            'shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wider',
+            family.tone,
+          )}
+        >
+          {family.tag}
+        </span>
       </BaseNodeHeader>
       {state && (
         <p className="flex items-center gap-1.5 px-3 pb-1 text-[11px] text-ink-muted">
@@ -438,10 +476,162 @@ export const ProgramNodeView = memo(function ProgramNodeView({
         </ul>
         <ChosenAffordance node={node} />
         <ParameterWidgets node={node} />
+        <NodeOutputPreview nodeId={id} />
       </BaseNodeContent>
     </NodeFrame>
   )
 })
+
+/**
+ * ComfyUI Save-Image / TouchDesigner live operator viewer: renders persisted
+ * durable image thumbnails, mini computed sparkline bars, or published
+ * Observable/OpenUI/HTML/Mixed artifact readouts right inside the node tile.
+ */
+function NodeOutputPreview({ nodeId }: { nodeId: string }) {
+  const outputRef = useProgramDoc(
+    (doc) => doc.receipt?.inspections[nodeId]?.outputs,
+  )
+  const raw =
+    outputRef && 'value' in outputRef && outputRef.value && typeof outputRef.value === 'object'
+      ? (outputRef.value as Record<string, unknown>)
+      : undefined
+  if (!raw) return null
+
+  // 1. Direct durable media asset preview (image_generate / image_edit)
+  const directContentUrl =
+    typeof raw.contentUrl === 'string' ? raw.contentUrl : undefined
+  const directAssetId = typeof raw.assetId === 'string' ? raw.assetId : undefined
+  if (directContentUrl) {
+    const origin =
+      typeof raw.originAssetId === 'string' ? raw.originAssetId : undefined
+    return (
+      <div
+        data-slot="node-output-preview"
+        className="border-t border-separator/80 px-2.5 py-2"
+      >
+        <div className="overflow-hidden rounded border border-separator/70 bg-sheet">
+          <img
+            src={directContentUrl}
+            alt={directAssetId ?? nodeId}
+            className="max-h-32 w-full object-cover"
+          />
+        </div>
+        <p className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-ink-muted">
+          <span className="truncate">{directAssetId ?? 'durable asset'}</span>
+          {origin ? <span className="shrink-0 text-amber-400">edited</span> : null}
+        </p>
+      </div>
+    )
+  }
+
+  // 2. MixedEditableArtifact preview (shows first bound media slot thumbnail + revision)
+  const mixedArt =
+    raw.artifact && typeof raw.artifact === 'object'
+      ? (raw.artifact as Record<string, unknown>)
+      : undefined
+  if (mixedArt && typeof mixedArt.artifactId === 'string') {
+    const slots =
+      mixedArt.mediaSlots && typeof mixedArt.mediaSlots === 'object'
+        ? Object.values(
+            mixedArt.mediaSlots as Record<string, Record<string, unknown>>,
+          )
+        : []
+    const firstSlot = slots[0]
+    const slotAssetId =
+      typeof firstSlot?.assetId === 'string' ? firstSlot.assetId : undefined
+    const slotSrc =
+      typeof firstSlot?.contentUrl === 'string'
+        ? firstSlot.contentUrl
+        : slotAssetId
+          ? `/api/media/v1/assets/${encodeURIComponent(slotAssetId)}`
+          : undefined
+    const rev =
+      typeof mixedArt.revision === 'number' ? mixedArt.revision : undefined
+    const feedbackCount = Array.isArray(mixedArt.feedback)
+      ? mixedArt.feedback.length
+      : 0
+    return (
+      <div
+        data-slot="node-output-preview"
+        className="border-t border-separator/80 px-2.5 py-2"
+      >
+        {slotSrc ? (
+          <div className="mb-1.5 overflow-hidden rounded border border-separator/70 bg-sheet">
+            <img
+              src={slotSrc}
+              alt={String(mixedArt.title ?? mixedArt.artifactId)}
+              className="max-h-32 w-full object-cover"
+            />
+          </div>
+        ) : null}
+        <div className="flex items-center justify-between gap-2 text-[10px] text-ink-muted">
+          <span className="truncate font-medium text-ink">
+            {String(mixedArt.title ?? mixedArt.artifactId)}
+          </span>
+          <span className="shrink-0 font-mono">
+            rev {rev ?? 1}
+            {feedbackCount > 0 ? ` · ${feedbackCount} fb` : ''}
+          </span>
+        </div>
+      </div>
+    )
+  }
+
+  // 3. Published Observable / OpenUI / HTML App artifact preview
+  if (typeof raw.form === 'string' && typeof raw.artifactId === 'string') {
+    return (
+      <div
+        data-slot="node-output-preview"
+        className="border-t border-separator/80 bg-sheet/60 px-2.5 py-2 text-[10px]"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="rounded bg-sky-500/12 px-1.5 py-0.5 font-mono uppercase text-sky-400">
+            {raw.form}
+          </span>
+          <span className="font-mono text-ink-faint">
+            rev {typeof raw.revision === 'number' ? raw.revision : 1}
+          </span>
+        </div>
+        <p className="mt-1 truncate font-medium text-ink">
+          {String(raw.title ?? raw.artifactId)}
+        </p>
+      </div>
+    )
+  }
+
+  // 4. Deterministic Compute Metrics mini sparkline viewer (TouchDesigner CHOP style)
+  if (Array.isArray(raw.series) && raw.series.length > 0) {
+    const items = raw.series as Array<Record<string, unknown>>
+    const nums = items
+      .map((item) => (typeof item.value === 'number' ? item.value : 0))
+      .slice(0, 8)
+    const maxVal = Math.max(...nums, 1)
+    return (
+      <div
+        data-slot="node-output-preview"
+        className="border-t border-separator/80 bg-sheet/60 px-2.5 py-2"
+      >
+        <div className="flex h-9 items-end gap-1" aria-label="Computed metrics preview">
+          {nums.map((val, idx) => (
+            <span
+              key={idx}
+              className="flex-1 rounded-t-xs bg-emerald-400/75"
+              style={{ height: `${Math.max(15, Math.round((val / maxVal) * 100))}%` }}
+            />
+          ))}
+        </div>
+        <p className="mt-1 flex items-center justify-between font-mono text-[10px] text-ink-muted">
+          <span>n={typeof raw.count === 'number' ? raw.count : nums.length}</span>
+          {typeof raw.mean === 'number' ? (
+            <span>mean {raw.mean.toFixed(1)}</span>
+          ) : null}
+        </p>
+      </div>
+    )
+  }
+
+  return null
+}
 
 /** What an Affordance node runs, on its face, so the graph reads without opening each node. */
 function ChosenAffordance({ node }: { node: ProgramNode }) {

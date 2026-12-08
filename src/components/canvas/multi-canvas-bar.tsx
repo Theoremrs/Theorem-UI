@@ -238,7 +238,7 @@ export function MultiCanvasBar({
       <dialog
         ref={createDialogRef}
         aria-labelledby={createHeadingId}
-        className="rounded-lg border p-4 shadow-lg"
+        className="rounded-lg border border-separator bg-raised p-4 text-ink shadow-lg"
       >
         <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-3 text-xs">
           <h3 id={createHeadingId} className="text-sm font-semibold">
@@ -273,7 +273,7 @@ export function MultiCanvasBar({
       <dialog
         ref={duplicateDialogRef}
         aria-labelledby={duplicateHeadingId}
-        className="rounded-lg border p-4 shadow-lg"
+        className="rounded-lg border border-separator bg-raised p-4 text-ink shadow-lg"
       >
         <form onSubmit={(e) => void handleDuplicateSubmit(e)} className="space-y-3 text-xs">
           <h3 id={duplicateHeadingId} className="text-sm font-semibold">

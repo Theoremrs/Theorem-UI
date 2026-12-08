@@ -44,9 +44,12 @@ import { ToolFallback } from '@/components/assistant-ui/elements/tool-fallback.a
 import { thingProps, toolState } from '@/lib/face/things'
 import {
   ARTIFACT_PART,
+  MIXED_ARTIFACT_PART,
   readArtifact,
+  readMixedArtifactPart,
 } from '@/components/artifacts/artifact-model'
 import { ArtifactMessage } from '@/components/artifacts/artifact-message'
+import { LiveMixedArtifact } from '@/components/artifacts/live-mixed-artifact'
 import { DELEGATION_RENDERERS } from '@/components/chat/delegation-parts'
 import { ContextManifestPart } from '@/components/crm/context-manifest-part'
 import { SkillLoadPart } from '@/components/chat/skill-load-part'
@@ -122,6 +125,22 @@ const ArtifactPart: DataMessagePartComponent = ({ data }) => {
     />
   ) : (
     <PartNotice name="theorem-artifact" />
+  )
+}
+
+const MixedArtifactPart: DataMessagePartComponent = ({ data }) => {
+  const parsed = readMixedArtifactPart(data)
+  return parsed ? (
+    <div className="my-2">
+      <LiveMixedArtifact
+        key={parsed.artifactId}
+        artifactId={parsed.artifactId}
+        initialWire={parsed.mixedArtifact}
+        title={parsed.title}
+      />
+    </div>
+  ) : (
+    <PartNotice name={MIXED_ARTIFACT_PART} />
   )
 }
 
@@ -1240,6 +1259,7 @@ const ReviewAnswerPart: DataMessagePartComponent = ({ data }) => {
 const RENDERERS = (
   [
     [ARTIFACT_PART, ArtifactPart],
+    [MIXED_ARTIFACT_PART, MixedArtifactPart],
     [SCENE_PART, ScenePart],
     ['theorem-review_answer', ReviewAnswerPart],
     ['theorem-reasoning_summary', ReasoningSummaryPart],
