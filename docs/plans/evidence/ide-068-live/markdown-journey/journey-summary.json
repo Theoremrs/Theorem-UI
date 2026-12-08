@@ -1,21 +1,19 @@
 {
-  "result": "failed",
+  "result": "held-except-blocked",
   "checks": 27,
-  "failed": [
-    "unsaved edits: the refusal says why (not saved), on the panel"
-  ],
+  "failed": [],
   "blocked": [
     "the single-panel wasm Snapshot state (\"revision\": true) mounted from /code"
   ],
-  "exit": 1,
+  "exit": 0,
   "rows": [
     {
       "check": "the page is served the terminal wasm this run is bound to",
       "ok": true,
-      "served_sha256": "aba344d8c71e78779081ea4441e663f03686e117a2a3b1de923ceee4919e69dc",
-      "served_bytes": 8712465,
-      "checkout_sha256": "aba344d8c71e78779081ea4441e663f03686e117a2a3b1de923ceee4919e69dc",
-      "expected_sha256": "aba344d8c71e78779081ea4441e663f03686e117a2a3b1de923ceee4919e69dc",
+      "served_sha256": "90cf375ea2a3ab1485d083202b90f961e7bce84b64898598bb885604731aeb37",
+      "served_bytes": 8713488,
+      "checkout_sha256": "90cf375ea2a3ab1485d083202b90f961e7bce84b64898598bb885604731aeb37",
+      "expected_sha256": "90cf375ea2a3ab1485d083202b90f961e7bce84b64898598bb885604731aeb37",
       "source": "http://localhost:3102/src/terminal-wasm/theorem_terminal_bg.wasm"
     },
     {
@@ -32,12 +30,12 @@
           "open": false
         },
         "alerts": [
-          "code-cd0473eb.rs  Ln 1, Col 1 (graphemes) | LF | r0"
+          "code-105d841e.rs  Ln 1, Col 1 (graphemes) | LF | r0"
         ],
         "input_focused": true,
         "ax_focused": {
           "role": "textbox",
-          "name": "code-cd0473eb.rs"
+          "name": "code-105d841e.rs"
         }
       },
       "after_next": {
@@ -51,12 +49,12 @@
           "open": false
         },
         "alerts": [
-          "code-cd0473eb.rs  Ln 1, Col 1 (graphemes) | LF | r0"
+          "code-105d841e.rs  Ln 1, Col 1 (graphemes) | LF | r0"
         ],
         "input_focused": true,
         "ax_focused": {
           "role": "textbox",
-          "name": "code-cd0473eb.rs"
+          "name": "code-105d841e.rs"
         }
       },
       "after_chooser": {
@@ -70,18 +68,18 @@
           "open": false
         },
         "alerts": [
-          "code-cd0473eb.rs  Ln 1, Col 1 (graphemes) | LF | r0"
+          "code-105d841e.rs  Ln 1, Col 1 (graphemes) | LF | r0"
         ],
         "input_focused": true,
         "ax_focused": {
           "role": "textbox",
-          "name": "code-cd0473eb.rs"
+          "name": "code-105d841e.rs"
         }
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0002-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0004-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0005-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0004-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0006-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0007-presentation-editor.json"
       ]
     },
     {
@@ -90,11 +88,11 @@
       "text_unchanged": true,
       "focused": true,
       "dirty": false,
-      "owner_sha256": "01041c6bb0efe35b396fc111a6e5c1c9f3ab282ad2f03ac502319c4e9bc28054",
+      "owner_sha256": "49e48bfb3227a200e68c3b2cba9483ede3d9b9ba37fcf6dd990952c1ddf1a2bf",
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0003-view-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0006-view-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0007-file-code-cd0473eb.rs.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0005-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0008-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0009-file-code-105d841e.rs.json"
       ]
     },
     {
@@ -111,12 +109,12 @@
           "open": false
         },
         "alerts": [
-          "refuse-cd0473eb.md  Ln 1, Col 1 (graphemes) | LF | r0"
+          "refuse-105d841e.md  Ln 1, Col 1 (graphemes) | LF | r0"
         ],
         "input_focused": true,
         "ax_focused": {
           "role": "textbox",
-          "name": "refuse-cd0473eb.md"
+          "name": "refuse-105d841e.md"
         }
       },
       "after": {
@@ -130,42 +128,44 @@
           "open": false
         },
         "alerts": [
-          "refuse-cd0473eb.md [modified]  Ln 1, Col 18 (graphemes) | LF | r17"
+          "refuse-105d841e.md  Ln 1, Col 1 (graphemes) | LF | r0",
+          "This panel has changes that are not saved. Save or discard them before showing the document another way."
         ],
         "input_focused": true,
         "ax_focused": {
           "role": "textbox",
-          "name": "refuse-cd0473eb.md"
+          "name": "refuse-105d841e.md"
         }
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0012-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0025-view-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0042-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0013-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0024-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0025-presentation-editor.json"
       ]
     },
     {
       "check": "unsaved edits: the refusal says why (not saved), on the panel",
-      "ok": false,
+      "ok": true,
       "alerts": [
-        "refuse-cd0473eb.md [modified]  Ln 1, Col 18 (graphemes) | LF | r17"
+        "refuse-105d841e.md  Ln 1, Col 1 (graphemes) | LF | r0",
+        "This panel has changes that are not saved. Save or discard them before showing the document another way."
       ],
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0042-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0043-view-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0025-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0026-view-editor.json"
       ]
     },
     {
       "check": "unsaved edits: the draft is kept in the view and the owner, and the disk is untouched",
       "ok": true,
       "dirty": true,
-      "owner_sha256": "07fc5354de7e281831c94123673eab5204a9c715b48c8e41d6c505c354bd55e6",
-      "disk_sha256": "9731b36da6b60d25253add860ac9bda9213f6a53c06ecac41bdeff22564be0ae",
+      "owner_sha256": "87b7f3042659d5c1c9a0a3d611bba8c2523c23a3642afc524708bd5af7c832ad",
+      "disk_sha256": "37b8d42f47baab107db4aff9b29849dce05f6e31bd108cde3105050f096bec8c",
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0043-view-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0024-file-refuse-cd0473eb.md.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0044-file-refuse-cd0473eb.md.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0045-disk-refuse-cd0473eb.md.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0026-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0023-file-refuse-105d841e.md.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0027-file-refuse-105d841e.md.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0028-disk-refuse-105d841e.md.json"
       ]
     },
     {
@@ -174,13 +174,13 @@
       "root": {
         "id": "workbench",
         "role": "region",
-        "name": "markdown-cd0473eb.md",
+        "name": "markdown-105d841e.md",
         "description": "Shown as Markdown (version 1). Other actions: Show this document the next way; Show as document; Show as markdown (unavailable: Already shown this way.)",
         "disabled": false,
         "selected": false
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0049-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0034-presentation-editor.json"
       ]
     },
     {
@@ -192,15 +192,15 @@
         {
           "shown": "Page",
           "alerts": [
-            ""
+            "markdown-105d841e.md. Opening the document..."
           ]
         }
       ],
       "resource": {
         "kind": "file",
         "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
-        "resource_id": "markdown-cd0473eb.md",
-        "path": "markdown-cd0473eb.md"
+        "resource_id": "markdown-105d841e.md",
+        "path": "markdown-105d841e.md"
       },
       "rect_before": {
         "x": 768.84375,
@@ -215,8 +215,8 @@
         "height": 862
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0052-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0053-view-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0037-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0038-view-editor.json"
       ]
     },
     {
@@ -227,7 +227,8 @@
         {
           "shown": "Page",
           "alerts": [
-            "markdown-cd0473eb.md  Ln 1, Col 1 (graphemes) | LF | r0"
+            "markdown-105d841e.md  Ln 1, Col 1 (graphemes) | LF | r0",
+            "This panel is still waiting on the document. Try again when it has settled."
           ]
         },
         {
@@ -238,7 +239,7 @@
         }
       ],
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0072-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0056-presentation-editor.json"
       ]
     },
     {
@@ -260,7 +261,7 @@
         ]
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0074-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0057-presentation-editor.json"
       ]
     },
     {
@@ -283,7 +284,7 @@
         ]
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0074-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0057-presentation-editor.json"
       ]
     },
     {
@@ -300,16 +301,16 @@
           "open": false
         },
         "alerts": [
-          "markdown-cd0473eb.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+          "markdown-105d841e.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
         ],
         "input_focused": true,
         "ax_focused": {
           "role": "textbox",
-          "name": "Editor (markdown-cd0473eb.md) input"
+          "name": "Editor (markdown-105d841e.md) input"
         }
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0076-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0058-presentation-editor.json"
       ]
     },
     {
@@ -336,17 +337,17 @@
           "open": false
         },
         "alerts": [
-          "markdown-cd0473eb.md  Ln 1, Col 1 (graphemes) | LF | r0"
+          ""
         ],
         "input_focused": true,
         "ax_focused": {
           "role": "textbox",
-          "name": "markdown-cd0473eb.md"
+          "name": "Editor (markdown-105d841e.md) input"
         }
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0079-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0081-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0060-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0061-presentation-editor.json"
       ]
     },
     {
@@ -373,17 +374,17 @@
           "open": false
         },
         "alerts": [
-          "markdown-cd0473eb.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+          "markdown-105d841e.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
         ],
         "input_focused": true,
         "ax_focused": {
           "role": "textbox",
-          "name": "Editor (markdown-cd0473eb.md) input"
+          "name": "Editor (markdown-105d841e.md) input"
         }
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0084-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0086-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0063-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0065-presentation-editor.json"
       ]
     },
     {
@@ -394,15 +395,15 @@
         "1"
       ],
       "status": [
-        "markdown-cd0473eb.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
+        "markdown-105d841e.md [visual]  heading 1 1/2 | Ln 1, Col 19 (graphemes) | r0"
       ],
       "owner_holds_draft": false,
       "disk_holds_draft": false,
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0087-view-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0088-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0089-file-markdown-cd0473eb.md.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0090-disk-markdown-cd0473eb.md.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0066-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0067-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0068-file-markdown-105d841e.md.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0069-disk-markdown-105d841e.md.json"
       ]
     },
     {
@@ -410,8 +411,8 @@
       "ok": true,
       "chooser_opened": true,
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0092-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0093-view-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0071-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0072-view-editor.json"
       ]
     },
     {
@@ -430,8 +431,8 @@
         "height": 862
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0094-view-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0095-view-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0073-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0074-view-editor.json"
       ]
     },
     {
@@ -443,8 +444,8 @@
       ],
       "draft_drawn": true,
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0096-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0095-view-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0075-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0074-view-editor.json"
       ]
     },
     {
@@ -457,13 +458,13 @@
         "resource": {
           "kind": "file",
           "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
-          "resource_id": "markdown-cd0473eb.md",
-          "path": "markdown-cd0473eb.md"
+          "resource_id": "markdown-105d841e.md",
+          "path": "markdown-105d841e.md"
         }
       },
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0097-view-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0099-view-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0076-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0078-view-editor.json"
       ]
     },
     {
@@ -474,7 +475,7 @@
         "1"
       ],
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0098-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0077-presentation-editor.json"
       ]
     },
     {
@@ -482,10 +483,10 @@
       "ok": true,
       "draft_drawn": true,
       "owner_holds_draft": false,
-      "rendered_excerpt": "[Visual Alt+1] [Source Alt+2] [Split Alt+3] [Preview Alt+4]                             \n▏# Heading cd0473eb                                                                     \n▏kept-draft-cd0473eb+more                                                               \n                                                                                        \nFirst paragraph cd0473eb.                                                               \n                                                                                        \n                                                                  ",
+      "rendered_excerpt": "[Visual Alt+1] [Source Alt+2] [Split Alt+3] [Preview Alt+4]                             \n▏# Heading 105d841e                                                                     \n▏kept-draft-105d841e+more                                                               \n                                                                                        \nFirst paragraph 105d841e.                                                               \n                                                                                        \n                                                                  ",
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0099-view-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0100-file-markdown-cd0473eb.md.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0078-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0079-file-markdown-105d841e.md.json"
       ]
     },
     {
@@ -498,15 +499,15 @@
       "writable_inputs": [],
       "readonly_marks": 1,
       "history_field": {
-        "label": "Source editor for markdown-cd0473eb.md",
+        "label": "Source editor for markdown-105d841e.md",
         "read_only": true,
-        "value": "# Heading cd0473eb\n\nFirst paragraph cd0473eb.\n"
+        "value": "# Heading 105d841e\n\nFirst paragraph 105d841e.\n"
       },
       "banner_names_revision": true,
-      "text_excerpt": "markdown-cd0473eb.md\nRead-only · 324d5e382d7fc72476a2c417dc58b58cdcfcabcf\nEdit current working copy\nAdd to chat\nHistorical snapshot (324d5e382d7fc72476a2c417dc58b58cdcfcabcf) is read-only. Editing the current working copy targets the live checkout, which may differ from this snapshot.\n1\n2\n3\n4",
+      "text_excerpt": "markdown-105d841e.md\nRead-only · 1a3e634dc9ed07e12f376e02ddc950dab509877d\nEdit current working copy\nAdd to chat\nHistorical snapshot (1a3e634dc9ed07e12f376e02ddc950dab509877d) is read-only. Editing the current working copy targets the live checkout, which may differ from this snapshot.\n1\n2\n3\n4",
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0101-git.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0104-view-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0080-git.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0083-view-editor.json"
       ]
     },
     {
@@ -517,8 +518,8 @@
         "document"
       ],
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0104-view-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0105-presentation-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0083-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0084-presentation-editor.json"
       ]
     },
     {
@@ -529,10 +530,10 @@
       "typed_drawn": false,
       "presentation": null,
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0106-view-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0107-presentation-editor.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0108-file-markdown-cd0473eb.md.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0109-disk-markdown-cd0473eb.md.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0085-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0086-presentation-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0087-file-markdown-105d841e.md.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0088-disk-markdown-105d841e.md.json"
       ]
     },
     {
@@ -540,7 +541,7 @@
       "ok": true,
       "editor_kind": "source",
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0110-view-editor.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0089-view-editor.json"
       ]
     },
     {
@@ -554,7 +555,7 @@
           "open": false
         },
         "alerts": [
-          "hc-25129c4f-c327-42da-ae78-5b8b180b6a60 | Herdr | epoch 1"
+          "hc-63512ea0-d2d0-40d3-8222-6a3dfc85b67e | Herdr | epoch 1"
         ],
         "input_focused": true,
         "ax_focused": {
@@ -570,7 +571,7 @@
           "open": false
         },
         "alerts": [
-          "hc-25129c4f-c327-42da-ae78-5b8b180b6a60 | Herdr | epoch 1"
+          "hc-63512ea0-d2d0-40d3-8222-6a3dfc85b67e | Herdr | epoch 1"
         ],
         "input_focused": true,
         "ax_focused": {
@@ -580,9 +581,9 @@
       },
       "editor_kind": "terminal",
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0111-presentation-terminal.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0113-presentation-terminal.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0116-view-terminal.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0090-presentation-terminal.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0092-presentation-terminal.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0095-view-terminal.json"
       ]
     },
     {
@@ -591,11 +592,11 @@
       "lines_before": 0,
       "lines_after": 1,
       "typed_line": [
-        "\"after-chord-cd0473eb\""
+        "\"after-chord-105d841e\""
       ],
       "evidence": [
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0112-terminal-recorder.json",
-        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796707266018-0115-terminal-recorder.json"
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0091-terminal-recorder.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/markdown-journey/ide-068-markdown-1796710017149-0094-terminal-recorder.json"
       ]
     }
   ],
