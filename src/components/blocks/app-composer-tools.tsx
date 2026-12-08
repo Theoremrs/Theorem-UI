@@ -6,6 +6,7 @@
 // controls (stories/fixtures/playcanvas-pipeline-workbench.tsx); the popover is
 // the platform's `popover` attribute, as that workbench's overflow is.
 import { useCallback, useEffect, useId, useState } from 'react'
+import type { ReactNode } from 'react'
 import { runningApp } from '@/lib/blocks/running-apps'
 import { call } from '@/lib/blocks/sandbox/protocol'
 import type { ControlAct, ControlState, SandboxMethods } from '@/lib/blocks/sandbox/protocol'
@@ -22,13 +23,14 @@ const NONE: ReadonlyArray<ControlState> = []
  */
 export function useAppControls(documentId: string, active: boolean) {
   const [controls, setControls] = useState<ReadonlyArray<ControlState>>([])
-  const read = useCallback(async () => {
+  // A read that fails (the frame between revisions) keeps the last list.
+  const read = useCallback(async (): Promise<ReadonlyArray<ControlState> | null> => {
     const rpc = runningApp(documentId)
     if (!rpc) return []
     try {
       return await call<SandboxMethods, 'controls.list'>(rpc, 'controls.list', {})
     } catch {
-      return []
+      return null
     }
   }, [documentId])
   useEffect(() => {
@@ -37,7 +39,7 @@ export function useAppControls(documentId: string, active: boolean) {
     let last = ''
     const refresh = async () => {
       const next = await read()
-      if (!alive) return
+      if (!alive || next === null) return
       const key = JSON.stringify(next)
       if (key === last) return
       last = key
@@ -68,45 +70,88 @@ const inline = (control: ControlState) =>
   control.kind === 'action' ||
   (control.kind === 'choice' && (control.options?.length ?? 0) <= 3)
 
+/** What a press asks of the App; failures are the caller's to say. */
+type Operate = (request: ControlAct) => void
+
 const TOOL =
   'min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-45 pointer-coarse:min-h-11'
 
-function toneOf(dark: boolean) {
-  return {
-    rest: dark ? 'text-slate-200 hover:bg-white/12 hover:text-white' : 'text-ink-muted hover:bg-hover hover:text-ink',
-    on: dark ? 'bg-sky-400/22 text-sky-100 ring-1 ring-sky-300/35' : 'bg-selected text-ink ring-1 ring-control',
-    rule: dark ? 'bg-white/20' : 'bg-separator',
-    field: dark
-      ? 'border-white/22 bg-[#070c17]/95 text-sky-100'
-      : 'border-control bg-raised text-ink',
-    sheet: dark
-      ? 'border-white/15 bg-[#0b1220]/95 text-slate-100'
-      : 'border-separator bg-raised text-ink',
-  }
+/**
+ * Semantic roles only. Over a dark stage the composer's host carries
+ * `data-stage-tone="dark"`, which points these same roles at the obsidian
+ * palette (styles.css), so the tools need no palette of their own.
+ */
+const TONE = {
+  rest: 'text-ink-muted hover:bg-hover hover:text-ink',
+  on: 'bg-selected text-ink ring-1 ring-control',
+  rule: 'bg-separator',
+  field: 'border-control bg-raised text-ink',
+  sheet: 'border-separator bg-raised text-ink',
+}
+
+/**
+ * A number the person types into. While they type, the field keeps their text:
+ * an empty or half-written number is a step on the way, not a value, and the
+ * App's reply to the previous keystroke must not overwrite the next one. Each
+ * whole number is sent as it is typed; leaving the field shows the App's value.
+ */
+function NumberField({
+  control,
+  set,
+  disabled,
+}: {
+  control: ControlState
+  set: (value: number) => void
+  disabled: boolean
+}) {
+  const value = typeof control.value === 'number' ? control.value : 0
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <input
+      type="number"
+      inputMode="decimal"
+      aria-label={control.label}
+      disabled={disabled}
+      data-app-control={control.name}
+      value={draft ?? String(value)}
+      min={control.min}
+      max={control.max}
+      step={control.step ?? 1}
+      onChange={(event) => {
+        const text = event.target.value
+        setDraft(text)
+        const next = text.trim() === '' ? Number.NaN : Number(text)
+        if (Number.isFinite(next)) set(next)
+      }}
+      onBlur={() => setDraft(null)}
+      className={cn(
+        'min-h-8 w-20 min-w-0 rounded-lg border px-1.5 text-center font-mono text-xs tabular-nums pointer-coarse:min-h-11',
+        TONE.field,
+      )}
+    />
+  )
 }
 
 function ControlTool({
   control,
-  act,
-  dark,
+  operate,
   wide = false,
 }: {
   control: ControlState
-  act: (request: ControlAct) => Promise<void>
-  dark: boolean
+  operate: Operate
   /** In the overflow sheet: a labelled row rather than a compact tool. */
   wide?: boolean
 }) {
-  const tone = toneOf(dark)
+  const tone = TONE
   const disabled = Boolean(control.disabled)
-  const set = (value: unknown) => void act({ name: control.name, action: 'set', value }).catch(() => {})
+  const set = (value: unknown) => operate({ name: control.name, action: 'set', value })
   if (control.kind === 'action')
     return (
       <button
         type="button"
         disabled={disabled}
         data-app-control={control.name}
-        onClick={() => void act({ name: control.name, action: 'invoke' }).catch(() => {})}
+        onClick={() => operate({ name: control.name, action: 'invoke' })}
         className={cn(TOOL, tone.rest)}
       >
         {control.label}
@@ -175,24 +220,7 @@ function ControlTool({
           >
             −
           </button>
-          <input
-            type="number"
-            aria-label={control.label}
-            disabled={disabled}
-            data-app-control={control.name}
-            value={value}
-            min={control.min}
-            max={control.max}
-            step={step}
-            onChange={(event) => {
-              const next = Number(event.target.value)
-              if (Number.isFinite(next)) set(next)
-            }}
-            className={cn(
-              'min-h-8 w-20 min-w-0 rounded-lg border px-1.5 text-center font-mono text-xs tabular-nums pointer-coarse:min-h-11',
-              tone.field,
-            )}
-          />
+          <NumberField control={control} set={set} disabled={disabled} />
           <button
             type="button"
             disabled={disabled}
@@ -236,15 +264,32 @@ function ControlTool({
 export function AppComposerTools({
   controls,
   act,
-  dark,
 }: {
   controls: ReadonlyArray<ControlState>
   act: (request: ControlAct) => Promise<void>
-  dark: boolean
 }) {
   const sheet = useId().replace(/:/g, '')
-  const tone = toneOf(dark)
+  const tone = TONE
+  // The last press the App refused, said where the person pressed it.
+  const [failure, setFailure] = useState<string | null>(null)
+  const operate = useCallback<Operate>(
+    (request) => {
+      act(request).then(
+        () => setFailure(null),
+        (error: unknown) => {
+          const label = controls.find((each) => each.name === request.name)?.label ?? request.name
+          setFailure(`${label}: ${error instanceof Error ? error.message : String(error)}`)
+        },
+      )
+    },
+    [act, controls],
+  )
   if (!controls.length) return null
+  const said: ReactNode = failure ? (
+    <span role="status" data-app-controls-failure="" className="min-w-0 truncate text-xs text-error-ink" title={failure}>
+      {failure}
+    </span>
+  ) : null
   const row = controls.filter(inline)
   return (
     <div
@@ -256,7 +301,7 @@ export function AppComposerTools({
       <span aria-hidden="true" className={cn('mx-0.5 h-4 w-px shrink-0', tone.rule)} />
       <span className="hidden min-w-0 items-center gap-1 overflow-hidden sm:flex">
         {row.map((control) => (
-          <ControlTool key={control.name} control={control} act={act} dark={dark} />
+          <ControlTool key={control.name} control={control} operate={operate} />
         ))}
       </span>
       <button
@@ -269,6 +314,7 @@ export function AppComposerTools({
       >
         ⋯
       </button>
+      {said}
       <div
         id={sheet}
         popover="auto"
@@ -281,7 +327,7 @@ export function AppComposerTools({
       >
         <div className="flex max-h-[50vh] flex-col gap-2 overflow-y-auto">
           {controls.map((control) => (
-            <ControlTool key={control.name} control={control} act={act} dark={dark} wide />
+            <ControlTool key={control.name} control={control} operate={operate} wide />
           ))}
         </div>
       </div>

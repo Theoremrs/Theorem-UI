@@ -5,6 +5,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { hostOverlays } from '@/lib/blocks/presentation'
+import { FloatingCard } from './floating-card'
 import { PanelFloatHost, placePanel } from './panel-float'
 
 afterEach(cleanup)
@@ -55,4 +56,29 @@ test('a card with no box stays in its column', () => {
   slot.append(layer)
   expect(placePanel({ floating: true, layer, slot, float: host })).toBe(false)
   expect(layer.parentElement).toBe(slot)
+})
+
+test('a floated card that unmounts leaves the float host empty, so nothing is left over the page', async () => {
+  const sizes = spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    () => new DOMRect(3, 3, 280, 694),
+  )
+  try {
+    const view = await render(
+      <div>
+        <FloatingCard floatOver>
+          <nav data-nav="" />
+        </FloatingCard>
+        <PanelFloatHost />
+      </div>,
+    )
+    const host = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-panel-float-host]')
+      return element?.querySelector('[data-nav]') ? element : null
+    })
+    expect(host.childElementCount).toBe(1)
+    await view.unmount()
+    expect(host.childElementCount).toBe(0)
+  } finally {
+    sizes.mockRestore()
+  }
 })

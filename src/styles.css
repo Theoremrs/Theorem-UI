@@ -1249,8 +1249,10 @@
   --popover: #0f1726;
   --popover-foreground: #f1f5f9;
   --surface-hover: rgb(255 255 255 / 0.1);
+  --surface-selected: rgb(56 189 248 / 0.22);
   --hover: rgb(255 255 255 / 0.1);
   --line-control: rgb(255 255 255 / 0.16);
+  --error-ink: #fca5a5;
   --line-separator: rgb(255 255 255 / 0.12);
   --ink: #f8fafc;
   --ink-muted: #d6e2f0;

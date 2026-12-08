@@ -55,6 +55,9 @@ export function FloatingCard({
     placePanel(placement)
     return followPanelBox(placement)
   }, [floatOver, float, layer])
+  // Unmounting takes the element out of wherever it stands: left in the float
+  // host, it would keep that fixed, clickable layer showing over the page.
+  useLayoutEffect(() => () => layer.remove(), [layer])
   return <div ref={slot} className="h-full">{createPortal(card(), layer)}</div>
 
   function card() {
