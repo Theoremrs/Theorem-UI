@@ -1,0 +1,15 @@
+{
+  "observed_at": "2026-12-08T06:35:17.975Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3102 window.location",
+  "raw": {
+    "href": "http://localhost:3102/code?file=no-theia-32e0e5c5.txt",
+    "pathname": "/code",
+    "search": "?file=no-theia-32e0e5c5.txt",
+    "hash": "",
+    "history_length": 3,
+    "code_modules": 4
+  }
+}

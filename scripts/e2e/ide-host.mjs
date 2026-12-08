@@ -83,12 +83,11 @@ export function prepareIdeHost() {
     writeFileSync(TOKEN_FILE, randomBytes(32).toString('hex'), { mode: 0o600 })
   writeFileSync(NO_LANGUAGE_SERVERS, '[]')
   mkdirSync(join(DATA_DIR, 'logs'), { recursive: true, mode: 0o700 })
-  // Keep the principals an earlier run granted; refresh the rest of the binding (its debug adapters).
-  let principals = []
-  try {
-    principals = JSON.parse(readFileSync(HOSTS_FILE, 'utf8'))[ACCOUNT]?.principals ?? []
-  } catch {}
-  setPrincipals(principals)
+  // Keep the principals exactly as an earlier run left them; refresh the rest of the binding (its
+  // debug adapters). An absent list means anyone signed in to the tenant, so absent stays absent;
+  // a new file starts with no one granted, as before.
+  if (!existsSync(HOSTS_FILE)) setPrincipals([])
+  else setPrincipals(JSON.parse(readFileSync(HOSTS_FILE, 'utf8'))[ACCOUNT]?.principals)
 }
 
 /**
@@ -98,7 +97,10 @@ export function prepareIdeHost() {
 const LLDB_DAP = process.env.E2E_LLDB_DAP || '/Library/Developer/CommandLineTools/usr/bin/lldb-dap'
 export const debugAdapters = () => (existsSync(LLDB_DAP) ? { 'lldb-dap': { command: LLDB_DAP, args: [] } } : {})
 
-/** Which principals may use the host. The server reads the file on every request. */
+/**
+ * Which principals may use the host; `undefined` omits the list (anyone signed in to the tenant).
+ * The server reads the file on every request.
+ */
 export function setPrincipals(principals) {
   writeFileSync(
     HOSTS_FILE,

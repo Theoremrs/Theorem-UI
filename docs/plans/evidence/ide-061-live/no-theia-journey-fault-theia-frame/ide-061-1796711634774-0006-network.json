@@ -1,0 +1,2251 @@
+{
+  "observed_at": "2026-12-08T06:35:22.509Z",
+  "readback_class": [
+    "network",
+    "dom"
+  ],
+  "source": "mounted-browser:context-requests",
+  "raw": {
+    "now_ms": 86043,
+    "since_ms": 83049,
+    "request_count": 262,
+    "requests": [
+      {
+        "at_ms": 83092,
+        "url": "http://localhost:3102/theia/",
+        "method": "GET",
+        "resource_type": "document",
+        "frame_url": "http://localhost:3102/code?file=no-theia-32e0e5c5.txt",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83104,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/scm.status",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code?file=no-theia-32e0e5c5.txt",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83105,
+        "url": "http://localhost:3102/theia/",
+        "method": "GET",
+        "resource_type": "document",
+        "frame_url": "http://localhost:3102/code?file=no-theia-32e0e5c5.txt",
+        "outcome": "finished",
+        "status": 307
+      },
+      {
+        "at_ms": 83105,
+        "url": "http://localhost:3102/theia",
+        "method": "GET",
+        "resource_type": "document",
+        "frame_url": "http://localhost:3102/code?file=no-theia-32e0e5c5.txt",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83414,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/terminal.list",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code?file=no-theia-32e0e5c5.txt",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83460,
+        "url": "http://localhost:3102/assets/styles-DK9nu3EN.css",
+        "method": "GET",
+        "resource_type": "stylesheet",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/styles-DK9nu3EN.css",
+        "method": "GET",
+        "resource_type": "stylesheet",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/index-CspcnNSm.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/index-CspcnNSm.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/rolldown-runtime-Bjp52BOI.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/rolldown-runtime-Bjp52BOI.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/react-oZKmjzt7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/react-oZKmjzt7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/client-BAmSxPe0.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/client-BAmSxPe0.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/react-dom-BkHzm-9A.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/react-dom-BkHzm-9A.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/sign-in-B3Wrz995.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83462,
+        "url": "http://localhost:3102/assets/sign-in-B3Wrz995.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83465,
+        "url": "http://localhost:3102/assets/useMatch-D9mONvuP.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83465,
+        "url": "http://localhost:3102/assets/useMatch-D9mONvuP.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83465,
+        "url": "http://localhost:3102/assets/useSelector-C4ll6qbT.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83465,
+        "url": "http://localhost:3102/assets/useSelector-C4ll6qbT.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83465,
+        "url": "http://localhost:3102/assets/with-selector-C_sTpG4p.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83465,
+        "url": "http://localhost:3102/assets/with-selector-C_sTpG4p.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83465,
+        "url": "http://localhost:3102/assets/useQuery-DAg-__9q.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83465,
+        "url": "http://localhost:3102/assets/useQuery-DAg-__9q.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83465,
+        "url": "http://localhost:3102/assets/jsx-runtime-CndCZlyt.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83465,
+        "url": "http://localhost:3102/assets/jsx-runtime-CndCZlyt.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/atom-CsaMUDV6.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/atom-CsaMUDV6.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/shell-state-DfEG-eiD.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/shell-state-DfEG-eiD.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/react-hlLPbwtQ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/react-hlLPbwtQ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/middleware-Bz5vmH4E.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/middleware-Bz5vmH4E.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/utils-BdBZFh6Y.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/utils-BdBZFh6Y.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/link-U06ENU6O.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/link-U06ENU6O.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/fileRoute-Dv9QuCCh.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/fileRoute-Dv9QuCCh.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/useParams-DeCquduj.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/useParams-DeCquduj.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/useSearch-CbM_gVoy.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83466,
+        "url": "http://localhost:3102/assets/useSearch-CbM_gVoy.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/useNavigate-Bsn5Oeoc.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/useNavigate-Bsn5Oeoc.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/dist-NfmkmOqC.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/dist-NfmkmOqC.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/useLocation-D2TH8uMX.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/useLocation-D2TH8uMX.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/connections-Brc1-W2Y.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/connections-Brc1-W2Y.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/lazyRouteComponent-BZHLISYc.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/lazyRouteComponent-BZHLISYc.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/client-C5qfj-D3.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/client-C5qfj-D3.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/preload-helper-BEyK2XXa.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/preload-helper-BEyK2XXa.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/button-BWaRkanG.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/button-BWaRkanG.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/floating-ui.utils.dom-Bga_OvHD.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/floating-ui.utils.dom-Bga_OvHD.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/useRenderElement-DXwFSIH1.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/useRenderElement-DXwFSIH1.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/utils-CU6PfZxJ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/utils-CU6PfZxJ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/alert-DkNQYwL4.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/alert-DkNQYwL4.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/connections-DodoKUET.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83475,
+        "url": "http://localhost:3102/assets/connections-DodoKUET.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/queryOptions-Dfvzj6n2.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/queryOptions-Dfvzj6n2.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/useInfiniteQuery-Dy7wV42-.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/useInfiniteQuery-Dy7wV42-.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/useMutation-CIDM8l1n.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/useMutation-CIDM8l1n.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/passthrough-CpK68Guy.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/passthrough-CpK68Guy.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/examples-CPhsjUC6.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/examples-CPhsjUC6.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/useAui-D7tSqoZZ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83476,
+        "url": "http://localhost:3102/assets/useAui-D7tSqoZZ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83477,
+        "url": "http://localhost:3102/assets/user-round-dwyREEjJ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83477,
+        "url": "http://localhost:3102/assets/user-round-dwyREEjJ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83477,
+        "url": "http://localhost:3102/assets/icons-Bq8pDhgN.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83477,
+        "url": "http://localhost:3102/assets/icons-Bq8pDhgN.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83477,
+        "url": "http://localhost:3102/assets/host-Dhd0vWu7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83478,
+        "url": "http://localhost:3102/assets/host-Dhd0vWu7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83478,
+        "url": "http://localhost:3102/assets/dist-CnXsRsvz.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83478,
+        "url": "http://localhost:3102/assets/dist-CnXsRsvz.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83478,
+        "url": "http://localhost:3102/assets/theorem-actions-CwSXU6j-.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83478,
+        "url": "http://localhost:3102/assets/theorem-actions-CwSXU6j-.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83482,
+        "url": "http://localhost:3102/assets/debounce-K2329kZH.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83482,
+        "url": "http://localhost:3102/assets/debounce-K2329kZH.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83482,
+        "url": "http://localhost:3102/assets/async-mutex-d6JMCmQR.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83482,
+        "url": "http://localhost:3102/assets/async-mutex-d6JMCmQR.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83482,
+        "url": "http://localhost:3102/assets/pathe.M-eThtNZ-BEjdhHZu.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83482,
+        "url": "http://localhost:3102/assets/pathe.M-eThtNZ-BEjdhHZu.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83482,
+        "url": "http://localhost:3102/assets/types-Br0r1rOE.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83482,
+        "url": "http://localhost:3102/assets/types-Br0r1rOE.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/open-Dim6WSw7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/open-Dim6WSw7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/notes-CVacWlfC.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/notes-CVacWlfC.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/note-canonical-DRR1fS9G.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/note-canonical-DRR1fS9G.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/base64-C782eQTP.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/base64-C782eQTP.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/lib-CnRNchmA.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/lib-CnRNchmA.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/lib-Bppkcvl0.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/lib-Bppkcvl0.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/micromark-extension-gfm-NOtpXVRs.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/micromark-extension-gfm-NOtpXVRs.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/ccount-CyGsA0u7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/ccount-CyGsA0u7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/lib-BFKw_YWq.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/lib-BFKw_YWq.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/zwitch-656t1L3N.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83483,
+        "url": "http://localhost:3102/assets/zwitch-656t1L3N.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/dist-CfAnCs8t.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/dist-CfAnCs8t.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/w3c-keyname-BOAvb0qz.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/w3c-keyname-BOAvb0qz.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/format-_yqpCtsU.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/format-_yqpCtsU.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/circle-alert-_85Azcyf.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/circle-alert-_85Azcyf.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/dist-VGMDJ5mk.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/dist-VGMDJ5mk.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/last-run-DzvLswro.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/last-run-DzvLswro.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/__vite-browser-external-Dfaa5_gb.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83484,
+        "url": "http://localhost:3102/assets/__vite-browser-external-Dfaa5_gb.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83485,
+        "url": "http://localhost:3102/assets/registry-i6U5hm_x.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83485,
+        "url": "http://localhost:3102/assets/registry-i6U5hm_x.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83485,
+        "url": "http://localhost:3102/assets/src-B6KVJV0w.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83486,
+        "url": "http://localhost:3102/assets/src-B6KVJV0w.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83486,
+        "url": "http://localhost:3102/assets/milkdown-DmjtwC3X.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83486,
+        "url": "http://localhost:3102/assets/milkdown-DmjtwC3X.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83493,
+        "url": "http://localhost:3102/assets/tools-2l3JHKtI.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83493,
+        "url": "http://localhost:3102/assets/tools-2l3JHKtI.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83493,
+        "url": "http://localhost:3102/assets/language-BUv1l4BA.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83493,
+        "url": "http://localhost:3102/assets/language-BUv1l4BA.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83493,
+        "url": "http://localhost:3102/assets/dist-B3NVEJxl.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83493,
+        "url": "http://localhost:3102/assets/dist-B3NVEJxl.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83493,
+        "url": "http://localhost:3102/assets/file-status-B4cLsOw7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83493,
+        "url": "http://localhost:3102/assets/file-status-B4cLsOw7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83493,
+        "url": "http://localhost:3102/assets/kind-DuxBaULg.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83493,
+        "url": "http://localhost:3102/assets/kind-DuxBaULg.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83494,
+        "url": "http://localhost:3102/assets/appearance-D1QiMqyq.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83494,
+        "url": "http://localhost:3102/assets/appearance-D1QiMqyq.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83494,
+        "url": "http://localhost:3102/assets/terminal-roles-CpDN6qkw.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83494,
+        "url": "http://localhost:3102/assets/terminal-roles-CpDN6qkw.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83494,
+        "url": "http://localhost:3102/assets/appearance-policy-C6Lu5exC.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83494,
+        "url": "http://localhost:3102/assets/appearance-policy-C6Lu5exC.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83494,
+        "url": "http://localhost:3102/assets/github-dark-default-DTJqetkD.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83494,
+        "url": "http://localhost:3102/assets/github-dark-default-DTJqetkD.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83494,
+        "url": "http://localhost:3102/assets/vitesse-dark-CkYPx_tm.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83494,
+        "url": "http://localhost:3102/assets/vitesse-dark-CkYPx_tm.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/schemas-Dq1JZYLc.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/schemas-Dq1JZYLc.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/terminal-appearance-ByRK4Dtl.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/terminal-appearance-ByRK4Dtl.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/login-R2KKLQ8Y.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/login-R2KKLQ8Y.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/login_.code-CPRYMtqw.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/login_.code-CPRYMtqw.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/appearance-DwBr08dr.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/appearance-DwBr08dr.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/use-copy-to-clipboard-CErIrC1o.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/use-copy-to-clipboard-CErIrC1o.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/select-cl8pG6ZE.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/select-cl8pG6ZE.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/SelectScrollUpArrow-_P2TS1WC.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83495,
+        "url": "http://localhost:3102/assets/SelectScrollUpArrow-_P2TS1WC.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/useCompositeListItem-DbLO-olj.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/useCompositeListItem-DbLO-olj.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/floating-ui.utils-Danm-2_E.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/floating-ui.utils-Danm-2_E.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/floating-ui.react-dom-C4R93WIS.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/floating-ui.react-dom-C4R93WIS.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/visuallyHidden-CmQ9ItcI.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/visuallyHidden-CmQ9ItcI.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/styles-Cy_IVGaq.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/styles-Cy_IVGaq.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83496,
+        "url": "http://localhost:3102/assets/ToolbarRootContext-DGQKBfY1.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83500,
+        "url": "http://localhost:3102/assets/ToolbarRootContext-DGQKBfY1.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83500,
+        "url": "http://localhost:3102/assets/useOpenChangeComplete-sOFImUNz.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83500,
+        "url": "http://localhost:3102/assets/useOpenChangeComplete-sOFImUNz.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83500,
+        "url": "http://localhost:3102/assets/useBaseUiId-Co8MvB4c.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83500,
+        "url": "http://localhost:3102/assets/useBaseUiId-Co8MvB4c.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83500,
+        "url": "http://localhost:3102/assets/useTimeout-CZ-b-EZP.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83500,
+        "url": "http://localhost:3102/assets/useTimeout-CZ-b-EZP.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/reason-parts-BMghgtVj.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/reason-parts-BMghgtVj.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/useValueChanged-CawIRv__.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/useValueChanged-CawIRv__.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/isElementDisabled-KSuuBj8D.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/isElementDisabled-KSuuBj8D.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/useSetFieldFocused-B8zSyChr.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/useSetFieldFocused-B8zSyChr.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/FormContext-r4ntuOvr.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/FormContext-r4ntuOvr.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/CSPContext-xMcNa0Y8.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/CSPContext-xMcNa0Y8.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/number-field-DLdGX6VL.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/number-field-DLdGX6VL.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/minus-BOosQMmI.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/minus-BOosQMmI.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/stringifyLocale-CkHjdQTJ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83501,
+        "url": "http://localhost:3102/assets/stringifyLocale-CkHjdQTJ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/switch-Cv_hvpIg.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/switch-Cv_hvpIg.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/useAriaLabelledBy-CErNEEtZ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/useAriaLabelledBy-CErNEEtZ.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/textarea-CizL35_T.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/textarea-CizL35_T.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/Input-BgXBJFh7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/Input-BgXBJFh7.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/segmented-control-B9BuMm4T.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/segmented-control-B9BuMm4T.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/useRender-4OPhJzQq.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/useRender-4OPhJzQq.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/terminal-appearance-editor-CaGewFk0.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/terminal-appearance-editor-CaGewFk0.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/PrehydrationScript-D4B6BEqi.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/PrehydrationScript-D4B6BEqi.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/input-CzKVdGlR.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/input-CzKVdGlR.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/collapsible-aDexr-C3.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/collapsible-aDexr-C3.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/CollapsiblePanel-D0Y0M_DX.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/CollapsiblePanel-D0Y0M_DX.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83506,
+        "url": "http://localhost:3102/assets/settings-frame-DVhuvVVv.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83513,
+        "url": "http://localhost:3102/assets/settings-frame-DVhuvVVv.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83513,
+        "url": "http://localhost:3102/assets/sections-Cu11urb2.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83513,
+        "url": "http://localhost:3102/assets/sections-Cu11urb2.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83513,
+        "url": "http://localhost:3102/assets/live-terminal-theme-BEX1Geqb.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83513,
+        "url": "http://localhost:3102/assets/live-terminal-theme-BEX1Geqb.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/story._id-B8KbdOO4.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/story._id-B8KbdOO4.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/s._shareId._entryId-c2pzyw_Y.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/s._shareId._entryId-c2pzyw_Y.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/site._slug._-8NieHgCs.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/site._slug._-8NieHgCs.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/runs._runId-Bmjfp6EP.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/runs._runId-Bmjfp6EP.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/theia",
+        "method": "GET",
+        "resource_type": "document",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 404
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/ibm-plex-sans-latin-wght-normal-IvpUvPa2.woff2",
+        "method": "GET",
+        "resource_type": "font",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/ibm-plex-sans-latin-wght-normal-IvpUvPa2.woff2",
+        "method": "GET",
+        "resource_type": "font",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/manrope-latin-wght-normal-DHIcAJRg.woff2",
+        "method": "GET",
+        "resource_type": "font",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/manrope-latin-wght-normal-DHIcAJRg.woff2",
+        "method": "GET",
+        "resource_type": "font",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/paper-mono-wght-C37UQ3VR.woff2",
+        "method": "GET",
+        "resource_type": "font",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/paper-mono-wght-C37UQ3VR.woff2",
+        "method": "GET",
+        "resource_type": "font",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/live-terminal-theme-BP-feraO.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/live-terminal-theme-BP-feraO.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/paper-texture-CoWUFZoD.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 83514,
+        "url": "http://localhost:3102/assets/paper-texture-CoWUFZoD.js",
+        "method": "GET",
+        "resource_type": "script",
+        "frame_url": "http://localhost:3102/theia",
+        "outcome": "finished",
+        "status": 200
+      }
+    ],
+    "frames": [
+      {
+        "url": "http://localhost:3102/theia",
+        "name": "",
+        "main": true
+      }
+    ],
+    "elements": []
+  }
+}

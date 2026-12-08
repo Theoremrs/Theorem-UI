@@ -17,6 +17,18 @@ const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
  * mounts; `wrong-focus` moves focus out of the Editor whenever the Editor takes it.
  */
 const FAULT_SCRIPTS = {
+  // The legacy IDE frame coming back: once /code mounts, an iframe loading /theia/ is added beside it.
+  // The IDE-061 journey must fail under it (a request under /theia and a frame from it).
+  'theia-frame': () => {
+    const add = () => {
+      if (!document.querySelector('[data-code-module]') || document.querySelector('iframe[data-fault-theia]')) return
+      const frame = document.createElement('iframe')
+      frame.setAttribute('data-fault-theia', '')
+      frame.src = '/theia/index.html'
+      document.body.append(frame)
+    }
+    new MutationObserver(add).observe(document, { childList: true, subtree: true })
+  },
   'duplicate-view': () => {
     const dup = () => {
       for (const el of document.querySelectorAll('[data-code-module="editor"]:not([data-fault-clone])')) {
