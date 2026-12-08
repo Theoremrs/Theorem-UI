@@ -31,7 +31,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 
 if (process.env.THEOREM_RUN_EPG_LIVE !== '1') {
@@ -48,6 +48,16 @@ const EVIDENCE =
   join(process.env.HOME ?? tmpdir(), 'epg-evidence', `live-${new Date().toISOString().replace(/[:.]/g, '-')}`)
 const TENANT = 'epg-live'
 const OWNER_TOKEN = `epg-live-owner-${randomBytes(8).toString('hex')}`
+// Callers that must not write the App: a member who may only read, and a
+// caller from another tenant.
+const READER_TOKEN = `epg-live-reader-${randomBytes(8).toString('hex')}`
+const OUTSIDER_TOKEN = `epg-live-outsider-${randomBytes(8).toString('hex')}`
+// One set of keys for the store's whole life, so a restarted server process
+// reads what the first one wrote.
+const SESSION_KEY_HEX = randomBytes(32).toString('hex')
+const PUBLICATION_KEY_HEX = randomBytes(32).toString('hex')
+// The worker the agent's own JavaScript cells run in, built beside the server.
+const JS_CELL = process.env.EPG_JS_CELL_BIN ?? join(dirname(SERVER_BIN), 'theorem-js-cell')
 const KEYCHAIN_ACCOUNT = process.env.EPG_LIVE_KEYCHAIN_ACCOUNT ?? 'openrouter'
 const MODEL = process.env.EPG_LIVE_MODEL ?? 'openrouter/anthropic/claude-sonnet-5.5'
 const TURN_MS = Number(process.env.EPG_LIVE_TURN_MS ?? 900_000)
@@ -158,8 +168,8 @@ async function spawnUntilReady(name, command, args, opts, url, ms) {
   throw new Error(`${name} did not become ready at ${url}: ${logs}`)
 }
 
-async function spawnBackend(dataDir) {
-  const port = await freePort()
+async function spawnBackend(dataDir, port) {
+  port ??= await freePort()
   const manifest = join(dataDir, 'offline-search.jsonl')
   await writeFile(manifest, '')
   const variable = credentialVariable(KEYCHAIN_ACCOUNT)
@@ -170,13 +180,17 @@ async function spawnBackend(dataDir) {
     RUSTY_RED_STORAGE_MODE: 'embedded',
     RUSTY_RED_DURABILITY: 'aof_always',
     RUSTY_RED_REQUIRE_AUTH: 'true',
-    RUSTY_RED_API_TOKENS: `${OWNER_TOKEN}=tenant:${TENANT}|tenant:read|tenant:write|graph:write|models:invoke`,
+    RUSTY_RED_API_TOKENS: [
+      `${OWNER_TOKEN}=tenant:${TENANT}|tenant:read|tenant:write|graph:write|models:invoke`,
+      `${READER_TOKEN}=tenant:${TENANT}|tenant:read`,
+      `${OUTSIDER_TOKEN}=tenant:epg-outsider|tenant:read|tenant:write`,
+    ].join(','),
     RUSTY_RED_MCP_DEFAULT_TENANT: TENANT,
     RUSTY_RED_PREWARM_TENANTS: TENANT,
     RUSTY_RED_TENANT_ADMISSION: 'allowlist',
     RUSTY_RED_TENANT_ALLOWLIST: TENANT,
-    RUSTY_RED_SESSION_SIGNING_KEY_HEX: randomBytes(32).toString('hex'),
-    THEOREM_PUBLICATION_SIGNING_KEY_HEX: randomBytes(32).toString('hex'),
+    RUSTY_RED_SESSION_SIGNING_KEY_HEX: SESSION_KEY_HEX,
+    THEOREM_PUBLICATION_SIGNING_KEY_HEX: PUBLICATION_KEY_HEX,
     RUSTYWEB_SEARCH_PROVIDERS: 'offline',
     RUSTYWEB_OFFLINE_SEARCH_MANIFEST: manifest,
     THEOREMWEB_CHAT_MODEL: MODEL,
@@ -186,10 +200,11 @@ async function spawnBackend(dataDir) {
   }
   delete env.THEOREM_DISABLE_KEYCHAIN
   delete env.THEOREM_MODELS_JSON
+  if (existsSync(JS_CELL)) env.THEOREM_JS_CELL = JS_CELL
   const baseUrl = `http://127.0.0.1:${port}`
   try {
     const backend = await spawnUntilReady('rustyred-thg-server', SERVER_BIN, [], { env }, `${baseUrl}/ready`, 90_000)
-    return { ...backend, baseUrl }
+    return { ...backend, baseUrl, port }
   } finally {
     delete env[variable]
   }
@@ -278,36 +293,83 @@ async function runEvents(baseUrl, runId) {
   return events
 }
 
-/** The tool calls a run made and what each answered, by operation name. */
+/**
+ * The tool calls a run made and what each answered, by operation name. A
+ * tool's answer arrives as its own part, named only by the call's id; an
+ * operation the page answers (`app.control`, `app.check`) is answered in its
+ * own event, named by the request. Both are joined to the call here.
+ */
 function toolsOf(events) {
-  const calls = []
+  const calls = new Map()
+  const answers = new Map()
+  const add = (key, call) => {
+    if (!calls.has(key)) calls.set(key, call)
+    return calls.get(key)
+  }
   for (const event of events) {
     const kind = String(event.sourceEventType ?? event.eventType ?? event.kind ?? '')
     const payload = event.payload ?? event.data ?? {}
-    for (const part of objects(payload)) {
-      const name = part.toolName ?? part.tool_name ?? part.sourceTool
-      if (typeof name !== 'string') continue
-      const result = part.safeOutput ?? part.result ?? part.output ?? null
-      calls.push({ kind, name, result, type: part.type ?? null })
+    if (kind === 'CHAT.CLIENT_OPERATION.ANSWERED') {
+      answers.set(payload.requestRef, payload.receipt ?? null)
+      continue
+    }
+    const part = payload.part
+    if (!part || typeof part !== 'object') continue
+    if (part.type === 'tool_call' && part.toolCallId) {
+      const call = add(part.toolCallId, { kind, name: part.toolName, args: null, result: null, status: null })
+      call.name ??= part.toolName
+      call.args = part.safeArguments ?? call.args
+      call.status = part.status ?? call.status
+    } else if (part.type === 'tool_result' && part.toolCallId) {
+      const call = add(part.toolCallId, { kind, name: null, args: null, result: null, status: null })
+      call.result = part.safeOutput ?? null
+      call.status = part.status ?? call.status
+    } else if (part.type === 'client_operation' && part.requestRef) {
+      const call = add(part.requestRef, { kind, name: part.operation, args: part.args ?? null, result: null, status: null })
+      call.args = part.args ?? call.args
+      call.status = part.state ?? call.status
     }
   }
-  return calls
+  for (const [ref, receipt] of answers) add(ref, { kind: 'CHAT.CLIENT_OPERATION.ANSWERED', name: 'client-operation', args: null, result: null }).result = receipt
+  return [...calls.values()].filter((call) => call.name)
 }
 
-/** The Apps a run saved: their document id and revision, from the operation receipts. */
+/** The `world` an `app.control` answer carries. */
+const worldOf = (receipt) => receipt?.result?.world ?? receipt?.world ?? null
+
+/** A write of the agent's that its check refused: the App kept its last good revision. */
+const failedWritesOf = (calls) =>
+  calls
+    .filter((call) => /^(write_app|patch_app)$/.test(call.name))
+    .flatMap((call) => [...objects(call.result)])
+    .filter((found) => typeof found.documentId === 'string' && (found.saved === false || found.outcomes?.buildCheck === 'failed'))
+    .map((found) => ({
+      documentId: found.documentId,
+      saved: found.saved ?? null,
+      buildCheck: found.outcomes?.buildCheck ?? null,
+      lastGoodRevision: found.lastGoodRevision ?? null,
+      candidateFailed: found.candidateFailed ?? null,
+      problems: (found.check?.problems ?? []).length,
+    }))
+
+/** The Apps a run saved: their document id and revision, from the write receipts and the Apps it emitted. */
 function savedApps(calls) {
   const apps = new Map()
   for (const call of calls) {
+    // Only a write saves an App; a read or a control answer also names one.
+    if (!/^(write_app|patch_app|artifact)$/.test(call.name)) continue
     for (const found of objects(call.result)) {
       if (typeof found.documentId !== 'string') continue
-      const revision = typeof found.revision === 'number' ? found.revision : found.revision?.position
       if (found.saved === false) continue
+      const revision = typeof found.revision === 'number' ? found.revision : found.revision?.position
+      const before = apps.get(found.documentId) ?? {}
       apps.set(found.documentId, {
         documentId: found.documentId,
-        revision: revision ?? null,
-        by: call.name,
-        title: found.title ?? null,
-        buildCheck: found.outcomes?.buildCheck ?? null,
+        revision: revision ?? before.revision ?? null,
+        by: before.by ?? call.name,
+        title: found.title ?? before.title ?? null,
+        buildCheck: found.outcomes?.buildCheck ?? before.buildCheck ?? null,
+        problems: Array.isArray(found.check?.problems) ? found.check.problems.length : (before.problems ?? null),
       })
     }
   }
@@ -331,16 +393,55 @@ async function appSource(baseUrl, documentId) {
 const COMPOSER = '[data-appearance-part="composer"] .ProseMirror, .ProseMirror[contenteditable="true"]'
 const SEND = 'button.aui-composer-send, button[aria-label*="Send" i]'
 
-async function newPage(browser, ui, { path = '/', viewport = { width: 1440, height: 900 }, colorScheme = 'dark', isMobile = false, hasTouch = false } = {}) {
-  const context = await browser.newContext({ viewport, colorScheme, isMobile, hasTouch, deviceScaleFactor: 1 })
+async function newPage(
+  browser,
+  ui,
+  { path = '/', viewport = { width: 1440, height: 900 }, colorScheme = 'dark', reducedMotion = 'no-preference', isMobile = false, hasTouch = false } = {},
+) {
+  const context = await browser.newContext({ viewport, colorScheme, reducedMotion, isMobile, hasTouch, deviceScaleFactor: 1 })
+  // Fault injection for device loss: every GL context a frame makes is kept
+  // where the run can lose and restore it, as a GPU reset would. No product
+  // code changes; a canvas whose owner still listens for loss is one a
+  // renderer holds.
+  await context.addInitScript(() => {
+    const created = (globalThis.__epgGl = [])
+    const original = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+      const ctx = original.call(this, kind, ...rest)
+      if (ctx && (kind === 'webgl2' || kind === 'webgl') && !created.includes(ctx)) created.push(ctx)
+      return ctx
+    }
+    const listening = (globalThis.__epgLossListeners = new WeakMap())
+    const add = HTMLCanvasElement.prototype.addEventListener
+    const remove = HTMLCanvasElement.prototype.removeEventListener
+    HTMLCanvasElement.prototype.addEventListener = function (type, ...rest) {
+      if (type === 'webglcontextlost') listening.set(this, (listening.get(this) ?? 0) + 1)
+      return add.call(this, type, ...rest)
+    }
+    HTMLCanvasElement.prototype.removeEventListener = function (type, ...rest) {
+      if (type === 'webglcontextlost') listening.set(this, Math.max(0, (listening.get(this) ?? 0) - 1))
+      return remove.call(this, type, ...rest)
+    }
+  })
   const page = await context.newPage()
   page.setDefaultTimeout(60_000)
   const problems = []
   const runs = []
+  // Every request the page makes to the API, with when it was made: an App
+  // that asked a model once a frame would show here as a stream of posts.
+  const network = []
+  // Every chat post and what the server answered, so an ask that starts no
+  // run says whether it reached the server.
+  const chatPosts = []
   page.on('pageerror', (e) => problems.push(String(e).slice(0, 300)))
+  page.on('request', (r) => {
+    const url = r.url()
+    if (url.includes('/api/')) network.push({ at: Date.now(), method: r.method(), path: new URL(url).pathname })
+  })
   page.on('response', async (r) => {
     const url = r.url()
     if (!url.includes('/api/chat/v1/') || r.request().method() !== 'POST') return
+    chatPosts.push({ at: Date.now(), path: new URL(url).pathname.slice(0, 90), status: r.status() })
     try {
       const body = await r.json()
       for (const found of objects(body)) {
@@ -358,7 +459,7 @@ async function newPage(browser, ui, { path = '/', viewport = { width: 1440, heig
     ready = await page.waitForSelector(COMPOSER, { timeout: 120_000 }).then(() => true).catch(() => false)
   }
   if (!ready) throw new Error(`No composer at ${page.url()}: ${problems.join(' | ')}`)
-  return { context, page, problems, runs }
+  return { context, page, problems, runs, network, chatPosts }
 }
 
 async function runStatus(baseUrl, runId) {
@@ -374,7 +475,7 @@ const TERMINAL = new Set(['closed', 'failed', 'cancelled'])
  * (it went away while a write was still streaming its source).
  */
 async function ask(view, baseUrl, words) {
-  const { page, runs } = view
+  const { page, runs, chatPosts } = view
   const before = runs.length
   await page.locator(COMPOSER).first().click()
   await page.keyboard.type(words, { delay: 2 })
@@ -382,9 +483,41 @@ async function ask(view, baseUrl, words) {
     const b = document.querySelector(sel)
     return Boolean(b && !b.hasAttribute('disabled'))
   }, SEND)
+  const sendLabel = await page.locator(SEND).first().getAttribute('aria-label').catch(() => null)
   await page.locator(SEND).first().click()
   const started = Date.now()
-  while (runs.length === before && Date.now() - started < 60_000) await sleep(250)
+  const waitForRun = async (ms) => {
+    const from = Date.now()
+    while (runs.length === before && Date.now() - from < ms) await sleep(250)
+  }
+  await waitForRun(15_000)
+  // A send that starts no run is recorded with what the page showed — the
+  // button it pressed, the draft still in the composer, any notice — and
+  // sent once more by the composer's own key, so a lost click is told apart
+  // from a send the page refused.
+  const unsent = []
+  if (runs.length === before) {
+    const seen = await page.evaluate(
+      ({ composer, send }) => ({
+        draft: (document.querySelector(composer)?.textContent ?? '').slice(0, 120),
+        send: document.querySelector(send)?.getAttribute('aria-label') ?? null,
+        disabled: document.querySelector(send)?.hasAttribute('disabled') ?? null,
+        notices: [...document.querySelectorAll('[role="status"], [role="alert"], [data-toast], [data-sonner-toast]')]
+          .map((el) => (el.textContent ?? '').trim())
+          .filter(Boolean),
+        focused: document.activeElement?.tagName ?? null,
+      }),
+      { composer: COMPOSER, send: SEND },
+    )
+    const posts = chatPosts.filter((p) => p.at >= started - 1000).map(({ at, ...p }) => ({ t: at - started, ...p }))
+    unsent.push({ at: Date.now() - started, sendLabel, ...seen, posts })
+    await shot(page, `live-unsent-${Date.now()}`)
+    if (seen.draft.trim()) {
+      await page.locator(COMPOSER).first().click()
+      await page.keyboard.press('Enter')
+      await waitForRun(45_000)
+    }
+  }
   const runId = runs.length > before ? runs.at(-1) : null
   let status = null
   let timedOut = false
@@ -402,7 +535,7 @@ async function ask(view, baseUrl, words) {
   // The page settles after the run: its reply and any App frame render.
   await page.waitForFunction(() => !document.querySelector('button.aui-composer-cancel'), undefined, { timeout: 60_000 }).catch(() => {})
   await sleep(2000)
-  return { runId, elapsedMs: Date.now() - started, timedOut, status }
+  return { runId, elapsedMs: Date.now() - started, timedOut, status, unsent }
 }
 
 /** Every App frame in the page that has drawn into a canvas, with what it is. */
@@ -596,14 +729,16 @@ async function operateAComposerControl(page, frame) {
 }
 
 /** Drawn share of a frame's first canvas, from a screenshot crop of what is shown. */
-async function inkShare(page, frame) {
+async function inkShare(page, frame, selector = 'canvas') {
   const host = await frame.frameElement()
   const outer = await host.boundingBox()
-  const inner = await frame.evaluate(() => {
-    const r = document.querySelector('canvas').getBoundingClientRect()
+  const inner = await frame.evaluate((sel) => {
+    const el = document.querySelector(sel)
+    if (!el) return null
+    const r = el.getBoundingClientRect()
     return { x: r.x, y: r.y, width: r.width, height: r.height }
-  })
-  if (!outer || inner.width < 4 || inner.height < 4) return 0
+  }, selector)
+  if (!outer || !inner || inner.width < 4 || inner.height < 4) return 0
   const clip = {
     x: Math.max(0, outer.x + inner.x),
     y: Math.max(0, outer.y + inner.y),
@@ -649,6 +784,286 @@ const overflowingInputs = (frame) =>
       .filter((r) => r.width > 0 && (r.left < -1 || r.right > width + 1))
   })
 
+
+/** Whether a frame's picture changes on its own over `ms`. */
+async function stillDrawing(page, frame, ms = 1200) {
+  const a = await frameFingerprint(page, frame)
+  await sleep(ms)
+  const b = await frameFingerprint(page, frame)
+  return a !== b
+}
+
+/**
+ * Operates a running App's world from the host page, through the same frame
+ * bridge `app.control` reaches: an independent reading of the runtime, not
+ * the agent's. Node parameters are cut to their numbers so a large field
+ * does not travel back.
+ */
+async function operateWorld(page, documentId, request) {
+  return page.evaluate(
+    async ({ documentId, request }) => {
+      const { runningApp } = await import('/src/lib/blocks/running-apps.ts')
+      const rpc = runningApp(documentId)
+      if (!rpc) return { ok: false, status: 'not-running', reason: `App ${documentId} is not running on the page` }
+      try {
+        const result = await rpc.request('world.operate', request)
+        const data = result?.data
+        if (data && Array.isArray(data.nodes)) {
+          data.nodes = data.nodes.map((n) => ({
+            id: n.id,
+            opType: n.opType,
+            family: n.family,
+            label: n.label,
+            bypass: n.bypass,
+            numbers: Object.fromEntries(Object.entries(n.params ?? {}).filter(([, v]) => typeof v === 'number').slice(0, 8)),
+          }))
+        }
+        if (data && Array.isArray(data.traces)) {
+          data.traces = data.traces.map((t) => ({ nodeId: t.nodeId, opType: t.opType, label: t.label, summary: String(t.summary ?? '').slice(0, 160) }))
+        }
+        if (data && Array.isArray(data.edges)) data.edges = data.edges.slice(0, 80)
+        delete data?.timeline
+        return result
+      } catch (error) {
+        return { ok: false, status: 'error', reason: String(error?.message ?? error).slice(0, 300) }
+      }
+    },
+    { documentId, request },
+  )
+}
+const inspectWorld = (page, documentId) => operateWorld(page, documentId, { action: 'inspect' })
+
+/** Every App the page is running, by document: what `app.control` can reach. */
+const runningOnPage = (page) =>
+  page.evaluate(async () => (await import('/src/lib/blocks/running-apps.ts')).runningApps()).catch(() => [])
+
+const STAGE_CANVAS = 'canvas[aria-label*="Double-click"]'
+const PROBE = 'section[aria-label="Live operator probe"]'
+const INSPECTOR = '[aria-label$=" inspector"]'
+
+/** The probe as the person sees it: which node, at which revision, and its text. */
+const readProbe = (frame) =>
+  frame.evaluate((sel) => {
+    const probe = document.querySelector(sel)
+    if (!probe) return null
+    const source = probe.querySelector('[data-probe-source] pre[aria-label="Authored operator source"]')
+    return {
+      node: probe.getAttribute('data-probe-node'),
+      revision: Number(probe.getAttribute('data-probe-revision')),
+      text: (probe.innerText ?? '').slice(0, 600),
+      inputs: [...probe.querySelectorAll('button')].map((b) => b.textContent?.trim()).filter((t) => /\S\.\S/.test(t ?? '')),
+      sourceId: probe.querySelector('[data-probe-source]')?.getAttribute('data-probe-source') ?? null,
+      source: source?.textContent ?? null,
+    }
+  }, PROBE)
+
+/**
+ * A person double-clicks the picture where it is drawn, at a few points
+ * near its middle, until the stage opens the probe on what is there.
+ */
+async function pickInThePicture(page, frame) {
+  const canvas = frame.locator(STAGE_CANVAS).first()
+  if (!(await canvas.count())) return { picked: false, reason: 'the App draws no procedural stage canvas' }
+  const box = await canvas.boundingBox()
+  if (!box) return { picked: false, reason: 'the stage canvas is not shown' }
+  const tried = []
+  for (const [fx, fy] of [[0.5, 0.45], [0.42, 0.4], [0.58, 0.55], [0.35, 0.6], [0.65, 0.35], [0.5, 0.65]]) {
+    const at = { x: Math.round(box.x + box.width * fx), y: Math.round(box.y + box.height * fy) }
+    tried.push(at)
+    await page.mouse.dblclick(at.x, at.y)
+    await sleep(900)
+    const probe = await readProbe(frame)
+    if (probe) return { picked: true, at, tried, probe }
+  }
+  return { picked: false, reason: 'no point opened the probe', tried }
+}
+
+/** Walks upstream from the probed node by its input buttons until it reaches authored source. */
+async function walkToAuthoredSource(frame) {
+  const path = []
+  for (let step = 0; step < 8; step++) {
+    const probe = await readProbe(frame)
+    if (!probe) break
+    path.push(probe.node)
+    if (probe.source) return { path, probe }
+    const next = probe.inputs.find((label) => !path.includes(label.split('.')[0]))
+    if (!next) break
+    await frame.locator(`${PROBE} button`, { hasText: next }).first().click()
+    await sleep(700)
+  }
+  return { path, probe: null }
+}
+
+const sha256Hex = (text) => createHash('sha256').update(text).digest('hex')
+const squash = (text) => String(text ?? '').replace(/\s+/g, '')
+
+/** Overlap in px² between host chrome and the box of an element inside an App frame. */
+async function chromeOverlap(page, frame, selector) {
+  const host = await (await frame.frameElement()).boundingBox()
+  const inner = await frame.evaluate((sel) => {
+    const el = document.querySelector(sel)
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: r.x, y: r.y, width: r.width, height: r.height }
+  }, selector)
+  const composer = await page.locator('[data-appearance-part="composer"]').first().boundingBox().catch(() => null)
+  if (!host || !inner || !composer) return { overlap: null, host, inner, composer }
+  const a = { x: host.x + inner.x, y: host.y + inner.y, width: inner.width, height: inner.height }
+  const w = Math.max(0, Math.min(a.x + a.width, composer.x + composer.width) - Math.max(a.x, composer.x))
+  const h = Math.max(0, Math.min(a.y + a.height, composer.y + composer.height) - Math.max(a.y, composer.y))
+  return { overlap: Math.round(w * h), element: a, composer }
+}
+
+/**
+ * The App's own text and controls that sit under host chrome: the composer,
+ * the navigation, the host's actions and the selection cap. The picture may
+ * run beneath glass; what a person reads or presses may not.
+ */
+async function appUnderChrome(page, frame) {
+  const chrome = await page.evaluate(() =>
+    [
+      '[data-appearance-part="composer"]',
+      '[data-appearance-part="navigation"]',
+      '[data-host-actions]',
+      '[data-mounted-selection-cap]',
+    ].flatMap((sel) =>
+      [...document.querySelectorAll(sel)]
+        .map((el, idx) => ({ el, idx }))
+        .filter(({ el }) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+        .map(({ el, idx }) => {
+          const r = el.getBoundingClientRect()
+          return { sel, idx, x: r.x, y: r.y, right: r.right, bottom: r.bottom }
+        })
+        .filter((r) => r.right - r.x > 0 && r.bottom - r.y > 0),
+    ),
+  )
+  // Chrome is over a part only where it is the topmost thing at that point.
+  // A visible chrome element can sit behind the stage (another App's host
+  // actions further up the thread); the browser's own hit test says which.
+  const onTop = (points) =>
+    page.evaluate(
+      (points) =>
+        points.map(({ sel, idx, x, y }) => {
+          const el = document.querySelectorAll(sel)[idx]
+          const hit = document.elementFromPoint(x, y)
+          return Boolean(el && hit && el.contains(hit))
+        }),
+      points,
+    )
+  // Positive control: at its own centre each chrome element is on top, or
+  // the hit test is not measuring anything.
+  const control = await onTop(chrome.map((c) => ({ sel: c.sel, idx: c.idx, x: (c.x + c.right) / 2, y: (c.y + c.bottom) / 2 })))
+  const host = await (await frame.frameElement()).boundingBox()
+  if (!host) return { covered: [], chrome, reason: 'the App frame is not shown' }
+  const parts = await frame.evaluate(() => {
+    const out = []
+    const visible = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    for (const el of document.querySelectorAll('button, input, select, textarea, label, a, [role="button"], [role="slider"], [contenteditable="true"]')) {
+      if (!visible(el)) continue
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) out.push({ what: el.tagName.toLowerCase(), text: (el.textContent ?? el.getAttribute('aria-label') ?? '').trim().slice(0, 40), x: r.x, y: r.y, right: r.right, bottom: r.bottom })
+    }
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent?.trim() || !node.parentElement || !visible(node.parentElement)) continue
+      if (node.parentElement.closest('svg, canvas, [aria-hidden="true"]')) continue
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const r = range.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) out.push({ what: 'text', text: node.textContent.trim().slice(0, 40), x: r.x, y: r.y, right: r.right, bottom: r.bottom })
+    }
+    return out.slice(0, 400)
+  })
+  const overlaps = []
+  for (const part of parts) {
+    const a = { x: host.x + part.x, y: host.y + part.y, right: host.x + part.right, bottom: host.y + part.bottom }
+    // Only what the frame actually shows: an element scrolled outside it is not under anything.
+    if (a.bottom <= host.y || a.y >= host.y + host.height || a.right <= host.x || a.x >= host.x + host.width) continue
+    for (const c of chrome) {
+      const left = Math.max(a.x, c.x)
+      const top = Math.max(a.y, c.y)
+      const w = Math.min(a.right, c.right) - left
+      const h = Math.min(a.bottom, c.bottom) - top
+      if (w > 2 && h > 2) overlaps.push({ part, c, x: left + w / 2, y: top + h / 2 })
+    }
+  }
+  const topmost = await onTop(overlaps.map(({ c, x, y }) => ({ sel: c.sel, idx: c.idx, x, y })))
+  const covered = overlaps.filter((_, i) => topmost[i]).map(({ part, c }) => ({ ...part, under: c.sel }))
+  return {
+    covered: covered.slice(0, 20),
+    measured: parts.length,
+    chrome: chrome.length,
+    chromeOnTopAtCentre: control.filter(Boolean).length,
+    behindStage: overlaps.length - covered.length,
+  }
+}
+
+const pageMetrics = async (page) => {
+  const cdp = await page.context().newCDPSession(page)
+  // Released memory shows only after a collection; the counters lag without one.
+  await cdp.send('HeapProfiler.collectGarbage').catch(() => {})
+  await cdp.send('Performance.enable')
+  const { metrics } = await cdp.send('Performance.getMetrics')
+  await cdp.detach()
+  return {
+    liveFrames: page.frames().length,
+    ...Object.fromEntries(metrics.filter((m) => ['JSEventListeners', 'Nodes', 'JSHeapUsedSize'].includes(m.name)).map((m) => [m.name, m.value])),
+  }
+}
+
+/**
+ * Retire attempts against the store by callers that must not write it, then
+ * the owner against a revision that is no longer current, and last the owner
+ * at the current revision as the positive control (which retires the App, so
+ * this runs at the very end).
+ */
+async function refusesUnauthorizedWrites(baseUrl, documentId) {
+  const at = `${baseUrl}/api/documents/v2/documents/${encodeURIComponent(documentId)}`
+  const auth = (bearer) => (bearer ? { authorization: `Bearer ${bearer}` } : {})
+  const read = async () => {
+    const r = await fetch(`${at}?schema=theorem-document%2F2`, { headers: auth(OWNER_TOKEN) })
+    return { status: r.status, summary: (await r.json().catch(() => ({}))).summary }
+  }
+  const csrf = async (bearer) =>
+    (await fetch(`${baseUrl}/api/chat/v1/bootstrap`, { headers: auth(bearer) }).catch(() => undefined))?.headers.get('x-csrf-token') ?? undefined
+  const ownerCsrf = await csrf(OWNER_TOKEN)
+  const before = await read()
+  const revision = before.summary?.revision
+  const retire = async (name, bearer, expected = revision) => {
+    const key = `epg-live-retire-${name}`
+    const r = await fetch(`${at}/retirements`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-csrf-token': (bearer && (await csrf(bearer))) || ownerCsrf || '',
+        'idempotency-key': key,
+        'if-match': `"${expected?.position}"`,
+        ...auth(bearer),
+      },
+      body: JSON.stringify({ schema: 'theorem-document/2', idempotencyKey: key, documentId, expectedRevision: expected }),
+    })
+    const body = await r.json().catch(() => ({}))
+    return { status: r.status, code: body.code, retired: body.document?.retired }
+  }
+  const attempts = {
+    anonymous: await retire('anonymous', null),
+    wrongToken: await retire('wrong-token', `epg-forged-${randomBytes(8).toString('hex')}`),
+    readOnlyMember: await retire('reader', READER_TOKEN),
+    otherTenant: await retire('outsider', OUTSIDER_TOKEN),
+  }
+  const stale =
+    typeof revision?.position === 'number' && revision.position > 1
+      ? await retire('owner-stale', OWNER_TOKEN, { ...revision, position: revision.position - 1 })
+      : { status: null, reason: 'the App has one revision; there is no older one to name' }
+  const after = await read()
+  const unchanged =
+    after.summary?.revision?.position === revision?.position &&
+    after.summary?.revision?.contentDigest === revision?.contentDigest &&
+    after.summary?.retired !== true
+  const owner = await retire('owner', OWNER_TOKEN)
+  return { ownerRead: before.status, revision, attempts, stale, unchanged, owner }
+}
+
 // ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
@@ -672,7 +1087,7 @@ async function turn(view, baseUrl, name, words) {
     attempt = await ask(view, baseUrl, words)
     events = attempt.runId ? await runEvents(baseUrl, attempt.runId) : []
   }
-  const { runId, elapsedMs, timedOut, status } = attempt
+  const { runId, elapsedMs, timedOut, status, unsent } = attempt
   if (timedOut) await shot(view.page, `live-${name}-still-running`)
   await writeFile(join(EVIDENCE, `events-${name}.json`), JSON.stringify(events, null, 2))
   const calls = toolsOf(events)
@@ -692,7 +1107,9 @@ async function turn(view, baseUrl, name, words) {
     lastEvent: last ? { type: last.sourceEventType, diagnostic: last.payload?.diagnostic ?? last.payload?.error ?? null } : null,
     operations: [...new Set(calls.map((c) => c.name))],
     apps,
+    failedWrites: failedWritesOf(calls),
     providerDropped: dropped,
+    unsent,
   }
   console.log(`turn ${name}: ${elapsedMs} ms, run ${runId}, operations ${report.turns[name].operations.join(', ')}`)
   return { runId, calls, apps }
@@ -768,7 +1185,7 @@ async function main() {
       }
       await writeFile(join(EVIDENCE, `${name}.source.txt`), stored.source)
       check(`LIVE.${name}-built-with-the-procedural-grammar`, report.apps[name].usesProceduralGrammar, { modules: report.apps[name].modules })
-      check(`LIVE.${name}-page-check-passed`, app.buildCheck === 'passed' || app.buildCheck === null, { buildCheck: app.buildCheck })
+      check(`LIVE.${name}-page-check-passed`, app.buildCheck === 'passed', { buildCheck: app.buildCheck })
     }
 
     // --- The person: the Instrument on the stage. The scene runs under the
@@ -807,11 +1224,21 @@ async function main() {
     check('LIVE.composer-control-operates-the-app', report.user.composerControl.operated, report.user.composerControl)
     }
 
-    // --- The person: the Atlas on the stage, then a pick in the picture.
+    // --- The person: the Atlas on the stage, then a pick in the picture (A14).
+    const failAll = (ids, reason) => ids.forEach((id) => check(id, false, { reason }))
+    const A14_IDS = [
+      'A17.no-default-chrome-before-a-pick',
+      'A14.pick-opens-the-probe-on-the-picked-node',
+      'A14.probe-matches-the-runtime-read-independently',
+      'A14.probe-reaches-authored-source-in-the-app',
+      'A14.source-span-correct',
+      'A14.probe-clear-of-the-composer',
+      'A14.stale-pick-reported',
+      'A14.selection-attached-to-the-ask',
+    ]
+    let pickedNode = null
     if (!atlas) {
-      for (const id of ['atlas-stage-runs-its-newest-revision', 'atlas-draws', 'atlas-text-entry-fits']) {
-        check(`LIVE.${id}`, false, { reason: 'the atlas turn wrote no App' })
-      }
+      failAll(['LIVE.atlas-stage-runs-its-newest-revision', 'LIVE.atlas-draws', 'LIVE.atlas-text-entry-fits', ...A14_IDS], 'the atlas turn wrote no App')
     } else {
     await expandNewest(page, atlas.title ?? report.apps.atlas?.storedTitle)
     await sleep(2500)
@@ -821,42 +1248,191 @@ async function main() {
     const atlasStaged = (await stagedApp(page))?.frame
     const atlasInk = atlasStaged ? await inkShare(page, atlasStaged) : 0
     check('LIVE.atlas-draws', atlasInk > 0.01, { atlasInk })
-    if (atlasStaged) {
-      // A person points at the picture: a pointer press where the picture is
-      // on the screen, landing on whatever the App put there.
-      const outer = await (await atlasStaged.frameElement()).boundingBox()
-      if (outer) {
-        const at = { x: outer.x + outer.width * 0.5, y: outer.y + outer.height * 0.45 }
-        await page.mouse.click(at.x, at.y)
-        await sleep(400)
-        await page.mouse.dblclick(at.x, at.y)
-        await sleep(900)
-        report.user.atlasPick = at
-      }
-      await shot(page, 'live-05-atlas-picked')
-    }
     const atlasOverflow = atlasStaged ? await overflowingInputs(atlasStaged) : undefined
     check('LIVE.atlas-text-entry-fits', atlasOverflow?.length === 0, { overflow: atlasOverflow ?? 'no staged App frame' })
+    if (!atlasStaged) {
+      failAll(A14_IDS, 'no staged Atlas frame')
+    } else {
+      // The stage shows the picture and nothing else until the person asks for more.
+      const chromeBefore = await atlasStaged.evaluate(
+        (sel) => ({ inspector: document.querySelectorAll(sel).length, network: document.querySelectorAll('[aria-label="Construction operator network"]').length }),
+        INSPECTOR,
+      )
+      check('A17.no-default-chrome-before-a-pick', chromeBefore.inspector === 0 && chromeBefore.network === 0, chromeBefore)
+      // A running clock moves every value; the person stops it first, with
+      // Space on the picture, so what the probe shows can be compared.
+      const atlasBefore = await inspectWorld(page, atlas.documentId)
+      let paused = false
+      if (atlasBefore?.data?.temporal?.playing) {
+        await atlasStaged.locator(STAGE_CANVAS).first().focus().catch(() => {})
+        await page.keyboard.press('Space')
+        await sleep(500)
+        paused = (await inspectWorld(page, atlas.documentId))?.data?.temporal?.playing === false
+      }
+      report.user.atlasPaused = { temporal: Boolean(atlasBefore?.data?.temporal), paused }
+      const pick = await pickInThePicture(page, atlasStaged)
+      await shot(page, 'live-05-atlas-picked')
+      const read = await inspectWorld(page, atlas.documentId)
+      const selected = read?.data?.selectedOutput ?? null
+      const node = (read?.data?.nodes ?? []).find((n) => n.id === pick.probe?.node)
+      const trace = (read?.data?.traces ?? []).find((t) => t.nodeId === pick.probe?.node)
+      pickedNode = node ?? (pick.probe ? { id: pick.probe.node } : null)
+      report.user.atlasPick = { pick, selected, node, trace, revision: read?.revision, telemetry: read?.data?.rendererTelemetry ?? null }
+      check('A14.pick-opens-the-probe-on-the-picked-node', Boolean(pick.picked && selected && selected.nodeId === pick.probe.node), {
+        picked: pick.picked,
+        reason: pick.reason,
+        probeNode: pick.probe?.node,
+        selectedNode: selected?.nodeId,
+      })
+      // Read independently, through the frame bridge: the same node, the
+      // same revision, its kind and label, and, with the clock stopped, the
+      // same summary the probe shows.
+      const summaryShown = trace?.summary ? pick.probe?.text.includes(trace.summary.slice(0, 40)) : null
+      check(
+        'A14.probe-matches-the-runtime-read-independently',
+        Boolean(
+          pick.picked &&
+            node &&
+            pick.probe.revision === selected?.revision &&
+            selected?.revision === read?.revision &&
+            pick.probe.text.includes(node.opType) &&
+            (!node.label || pick.probe.text.includes(node.label)) &&
+            (summaryShown !== false || !paused),
+        ),
+        { probeRevision: pick.probe?.revision, selectedRevision: selected?.revision, worldRevision: read?.revision, opType: node?.opType, label: node?.label, summaryShown, paused },
+      )
+      // The selected record's span, where the picked node is authored: it
+      // names the source the probe shows, whole and unchanged.
+      const spanOf = (sel, probe) =>
+        sel?.sourceSpan && probe?.source
+          ? {
+              sourceId: sel.sourceSpan.sourceId,
+              matchesProbe: sel.sourceSpan.sourceId === probe.sourceId,
+              length: sel.sourceSpan.end - sel.sourceSpan.start === probe.source.length,
+              sha: String(sel.sourceSpan.sourceSha256 ?? '').replace(/^sha256:/, '') === sha256Hex(probe.source),
+            }
+          : null
+      let span = spanOf(selected, pick.probe)
+      // Upstream to the first authored operator, by the probe's own input links.
+      const walked = await walkToAuthoredSource(atlasStaged)
+      await shot(page, 'live-05b-atlas-probe-source')
+      const stored = await appSource(backend.baseUrl, atlas.documentId)
+      const words = [...new Set((walked.probe?.source ?? '').match(/[A-Za-z_][A-Za-z0-9_]{3,}/g) ?? [])]
+      const found = words.filter((w) => stored.source.includes(w))
+      const coverage = words.length ? found.length / words.length : 0
+      if (!span && walked.probe) {
+        const again = await inspectWorld(page, atlas.documentId)
+        span = spanOf(again?.data?.selectedOutput?.nodeId === walked.probe.node ? again.data.selectedOutput : null, walked.probe)
+      }
+      report.user.atlasSource = { path: walked.path, sourceId: walked.probe?.sourceId, bytes: walked.probe?.source?.length ?? 0, coverage, missing: words.filter((w) => !found.includes(w)).slice(0, 12), span }
+      check('A14.probe-reaches-authored-source-in-the-app', Boolean(walked.probe?.source) && coverage >= 0.9 && squash(stored.source).length > 0, report.user.atlasSource)
+      check('A14.source-span-correct', Boolean(span?.matchesProbe && span.length && span.sha), { span, reason: span ? undefined : 'no selected record carries a span for the authored node the probe reached' })
+      const overlap = await chromeOverlap(page, atlasStaged, INSPECTOR)
+      check('A14.probe-clear-of-the-composer', overlap.overlap === 0, overlap)
+      // The clock runs again: the pick named a frame that is gone, and the
+      // record says so rather than passing it off as current.
+      if (paused) {
+        await atlasStaged.locator(STAGE_CANVAS).first().focus().catch(() => {})
+        await page.keyboard.press('Space')
+      }
+      await sleep(1500)
+      const later = await inspectWorld(page, atlas.documentId)
+      const moved = later?.data?.temporal?.tick !== read?.data?.temporal?.tick || later?.stateDigest !== read?.stateDigest
+      report.user.atlasStale = { moved, status: later?.data?.selectedOutput?.status, tick: later?.data?.temporal?.tick }
+      check(
+        'A14.stale-pick-reported',
+        moved ? later?.data?.selectedOutput?.status === 'stale-frame' : later?.data?.selectedOutput?.status === 'current',
+        report.user.atlasStale,
+      )
+      // The person asks about it: the selection goes with the next ask.
+      const askAbout = page.locator('[data-mounted-selection-cap] [data-ask-selection-btn]').first()
+      const attached = (await askAbout.isVisible().catch(() => false)) && (await askAbout.click().then(() => true).catch(() => false))
+      await sleep(600)
+      check('A14.selection-attached-to-the-ask', attached, { attached })
+    }
     }
 
-    // --- Turn 3: the person asks about what they picked.
+    // --- Turn 3: the person asks about what they picked. The agent reads the
+    // pick from the running App and names what computed it.
     const explainTurn = await turn(view, backend.baseUrl, 'explain', ASK.explain)
     report.turns.explain.reply = await page.evaluate(() => {
       const messages = document.querySelectorAll('[data-role="assistant"], .aui-assistant-message-root')
       return (messages[messages.length - 1]?.textContent ?? '').slice(0, 1200)
     })
-    check('LIVE.agent-answers-about-the-selection', explainTurn.calls.length > 0 || report.turns.explain.reply.length > 40, {
-      operations: report.turns.explain.operations,
+    const agentReads = explainTurn.calls
+      .filter((c) => c.name === 'app.control' && c.args?.action === 'world.inspect')
+      .map((c) => ({ documentId: c.args?.documentId ?? null, selected: worldOf(c.result)?.data?.selectedOutput?.nodeId ?? null, outcome: c.result?.outcome ?? null }))
+    report.turns.explain.reads = agentReads
+    check('A18.agent-reads-the-selected-object', Boolean(pickedNode) && agentReads.some((r) => r.documentId === atlas?.documentId && r.selected === pickedNode.id), {
+      picked: pickedNode?.id,
+      reads: agentReads,
+    })
+    const reply = report.turns.explain.reply
+    check('A14.agent-names-what-computed-the-pick', Boolean(pickedNode) && [pickedNode.id, pickedNode.label, pickedNode.opType].some((w) => w && reply.includes(w)), {
+      picked: pickedNode,
+      reply: reply.slice(0, 400),
     })
 
-    // --- Turn 4: reuse inside the running Instrument, kept after a reload.
-    const reuseTurn = await turn(view, backend.baseUrl, 'reuse', ASK.reuse)
+    // --- Turn 4: reuse inside the running Instrument while the person keeps using it.
+    const instrumentTitle = instrument?.title ?? report.apps.instrument?.storedTitle
+    let instrumentFrame = null
+    if (instrumentTitle) {
+      await expandNewest(page, instrumentTitle)
+      await sleep(2500)
+      instrumentFrame = (await stagedApp(page))?.frame ?? null
+    }
+    const instrumentBefore = instrument ? await inspectWorld(page, instrument.documentId) : null
+    report.user.instrumentBefore = { nodes: instrumentBefore?.data?.nodes?.map((n) => n.id), temporal: instrumentBefore?.data?.temporal, telemetry: instrumentBefore?.data?.rendererTelemetry }
+    // Space on the stage stops and starts the one clock.
+    const spaceToggles = async () => {
+      if (!instrument || !instrumentFrame) return { toggled: false, reason: 'no staged Instrument' }
+      const before = (await inspectWorld(page, instrument.documentId))?.data?.temporal?.playing
+      await instrumentFrame.locator(STAGE_CANVAS).first().focus().catch(() => {})
+      await page.keyboard.press('Space')
+      await sleep(500)
+      const after = (await inspectWorld(page, instrument.documentId))?.data?.temporal?.playing
+      await page.keyboard.press('Space')
+      await sleep(500)
+      const restored = (await inspectWorld(page, instrument.documentId))?.data?.temporal?.playing
+      return { before, after, restored, toggled: typeof before === 'boolean' && after === !before && restored === before }
+    }
+    report.user.instrumentSpace = await spaceToggles()
+    check('A17.keyboard-space-toggles-the-clock', report.user.instrumentSpace.toggled, report.user.instrumentSpace)
+
+    const runsBefore = view.runs.length
+    const reusing = turn(view, backend.baseUrl, 'reuse', ASK.reuse)
+    const during = []
+    {
+      const sent = Date.now()
+      while (view.runs.length === runsBefore && Date.now() - sent < 90_000) await sleep(250)
+      const runId = view.runs.at(-1)
+      // While the agent works the person reads the clock and stops and starts
+      // it; each reading is the running world's own, through the frame bridge.
+      for (let i = 0; i < 12 && instrument; i++) {
+        const status = runId ? await runStatus(backend.baseUrl, runId).catch(() => null) : null
+        if (TERMINAL.has(status)) break
+        const w = await inspectWorld(page, instrument.documentId)
+        during.push({ at: Date.now() - sent, status, ok: w?.ok, tick: w?.data?.temporal?.tick ?? null, playing: w?.data?.temporal?.playing ?? null, revision: w?.revision })
+        if (i === 2) during.push({ space: await spaceToggles() })
+        await sleep(2500)
+      }
+    }
+    const reuseTurn = await reusing
+    report.user.duringReuse = during
+    const ticks = during.filter((d) => typeof d.tick === 'number' && d.status && !TERMINAL.has(d.status)).map((d) => d.tick)
+    check(
+      'A18.person-operates-while-the-agent-works',
+      ticks.length >= 2 && ticks.at(-1) > ticks[0] && during.some((d) => d.space?.toggled),
+      { ticks, space: during.find((d) => d.space)?.space ?? null },
+    )
+    const WORLD_WRITES = /^world\.(set_params|prepare|activate|install_component|input)$/
+    const liveWrites = reuseTurn.calls
+      .filter((c) => c.name === 'app.control' && WORLD_WRITES.test(String(c.args?.action ?? '')))
+      .map((c) => ({ action: c.args.action, documentId: c.args.documentId ?? null, ok: worldOf(c.result)?.ok ?? null, status: worldOf(c.result)?.status ?? c.result?.outcome ?? null }))
+    report.turns.reuse.liveWrites = liveWrites
+    check('A18.agent-extends-the-running-world-by-the-canonical-control', liveWrites.some((w) => w.ok === true && w.documentId === instrument?.documentId), { liveWrites })
     const changedInstrument = reuseTurn.apps.some((a) => a.documentId === instrument?.documentId)
-    const operatedLive = reuseTurn.calls.some((c) => /control/i.test(c.name))
-    check('LIVE.agent-changed-the-running-instrument', changedInstrument || operatedLive, {
-      operations: report.turns.reuse.operations,
-      apps: reuseTurn.apps,
-    })
+    check('A18.reuse-kept-as-a-revision', changedInstrument, { apps: reuseTurn.apps })
     if (instrument) {
       const after = await appSource(backend.baseUrl, instrument.documentId)
       report.apps.instrumentAfterReuse = {
@@ -866,50 +1442,282 @@ async function main() {
       }
       await writeFile(join(EVIDENCE, 'instrument.after-reuse.source.txt'), after.source)
     }
-    // The changed Instrument, on the stage, as its newest revision.
-    await expandNewest(page, instrument?.title ?? report.apps.instrument?.storedTitle ?? undefined)
-    await sleep(2500)
-    report.user.instrumentAfterReuseHost = await settledHostProblems(page)
-    check('LIVE.changed-instrument-runs-its-newest-revision', report.user.instrumentAfterReuseHost.problems.length === 0 && report.user.instrumentAfterReuseHost.staging === 0, report.user.instrumentAfterReuseHost)
-    await shot(page, 'live-06-after-reuse')
-
-    const conversationPath = new URL(page.url()).pathname
-    report.conversationPath = conversationPath
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.waitForSelector(COMPOSER, { timeout: 120_000 })
-    await sleep(4000)
-    await expandNewest(page, instrument?.title ?? report.apps.instrument?.storedTitle ?? undefined)
-    await sleep(2500)
-    const reloaded = (await stagedApp(page))?.frame
-    const reloadedInk = reloaded ? await inkShare(page, reloaded) : 0
-    check('LIVE.instrument-runs-after-reload', reloadedInk > 0.005, { reloadedInk })
-    await shot(page, 'live-07-instrument-after-reload')
-
-    // --- Light and a phone: the same conversation.
-    const light = await newPage(browser, ui.baseUrl, { path: conversationPath, colorScheme: 'light' })
-    await sleep(3000)
-    await expandNewest(light.page, instrument?.title ?? report.apps.instrument?.storedTitle ?? undefined)
-    await sleep(2500)
-    report.user.lightLayout = await stageLayout(light.page)
-    await shot(light.page, 'live-08-instrument-stage-desktop-light')
-    await light.context.close()
-
-    const phone = await newPage(browser, ui.baseUrl, {
-      path: conversationPath,
-      viewport: { width: 390, height: 844 },
-      isMobile: true,
-      hasTouch: true,
+    // Every write of the agent's that its check refused, across the run: the
+    // App kept its last good revision on the stage.
+    const failedWrites = Object.entries(report.turns).flatMap(([name, t]) => (t.failedWrites ?? []).map((w) => ({ turn: name, ...w })))
+    report.failedWrites = failedWrites
+    check('A18.last-good-kept-on-a-failed-source', failedWrites.length > 0 && failedWrites.every((w) => w.saved === false || w.lastGoodRevision !== null), {
+      failedWrites,
+      reason: failedWrites.length ? undefined : 'not exercised: no write of the agent failed its check in this run',
     })
-    await sleep(3000)
-    await expandNewest(phone.page, instrument?.title ?? report.apps.instrument?.storedTitle ?? undefined)
-    await sleep(2500)
-    await shot(phone.page, 'live-09-instrument-stage-mobile')
-    const phoneFrame = (await appFrames(phone.page)).filter(({ info }) => info.width > 200).at(-1)?.frame
-    if (phoneFrame) {
-      const overflow = await overflowingInputs(phoneFrame)
-      check('LIVE.mobile-text-entry-fits', overflow.length === 0, { overflow })
+
+    const RESTART_IDS = [
+      'LIVE.changed-instrument-runs-its-newest-revision',
+      'A15.reused-component-has-identity-and-version',
+      'A15.parameter-changes-stay-independent',
+      'LIVE.instrument-runs-after-reload',
+      'A18.reopen-conversation-from-store',
+      'A15.reuse-survives-a-fresh-process',
+      'A15.checkpoint-matches-after-restart',
+      'A19.device-loss-named-degradation',
+      'A19.device-loss-recovers-drawing',
+      'A19.device-loss-keeps-the-clock',
+      'A19.one-renderer-per-canvas',
+      'A19.backend-reported',
+      'A19.no-per-frame-inference',
+      'A19.close-releases-app-frames',
+      'A19.close-releases-app-memory',
+    ]
+    if (!instrumentTitle || !instrument) {
+      failAll(RESTART_IDS, 'the instrument turn wrote no App')
+    } else {
+      await expandNewest(page, instrumentTitle)
+      await sleep(2500)
+      report.user.instrumentAfterReuseHost = await settledHostProblems(page)
+      check('LIVE.changed-instrument-runs-its-newest-revision', report.user.instrumentAfterReuseHost.problems.length === 0 && report.user.instrumentAfterReuseHost.staging === 0, report.user.instrumentAfterReuseHost)
+      await shot(page, 'live-06-after-reuse')
+
+      const reused = await inspectWorld(page, instrument.documentId)
+      const components = reused?.data?.reusableComponents ?? []
+      check('A15.reused-component-has-identity-and-version', components.length > 0 && components.every((c) => c.id && c.version), { components })
+
+      // Independent instances: the person changes a number on a node the
+      // Instrument shares with the Atlas; the Atlas keeps its own value.
+      const atlasNow = atlas ? await inspectWorld(page, atlas.documentId) : null
+      const atlasNodes = atlasNow?.data?.nodes ?? []
+      const shared = (reused?.data?.nodes ?? [])
+        .filter((n) => Object.keys(n.numbers ?? {}).length)
+        .map((n) => ({ n, twin: atlasNodes.find((a) => a.id === n.id) ?? atlasNodes.find((a) => a.opType === n.opType) }))
+        .find(({ n, twin }) => twin && Object.keys(n.numbers).some((k) => k in (twin.numbers ?? {})))
+      if (!shared) {
+        check('A15.parameter-changes-stay-independent', false, { reason: atlasNow?.ok ? 'no node of the Instrument shares a numeric parameter with the Atlas' : 'the Atlas is not running beside the Instrument', atlas: atlasNow?.status })
+      } else {
+        const key = Object.keys(shared.n.numbers).find((k) => k in shared.twin.numbers)
+        const value = shared.n.numbers[key] * 1.25 + 0.01
+        const set = await operateWorld(page, instrument.documentId, { action: 'set_params', nodeId: shared.n.id, params: { [key]: value } })
+        const inst = (await inspectWorld(page, instrument.documentId))?.data?.nodes?.find((n) => n.id === shared.n.id)?.numbers?.[key]
+        const twinAfter = (await inspectWorld(page, atlas.documentId))?.data?.nodes?.find((n) => n.id === shared.twin.id)?.numbers?.[key]
+        const independent = { node: shared.n.id, twin: shared.twin.id, key, set: set?.ok, instrument: inst, wanted: value, atlasBefore: shared.twin.numbers[key], atlasAfter: twinAfter }
+        // The person puts the number back, so the checkpoint compared across
+        // the restart below is the world the agent wrote, not this probe.
+        const restore = await operateWorld(page, instrument.documentId, { action: 'set_params', nodeId: shared.n.id, params: { [key]: shared.n.numbers[key] } })
+        report.user.independentParams = { ...independent, restored: restore?.ok ?? null }
+        check('A15.parameter-changes-stay-independent', set?.ok === true && Math.abs(inst - value) < 1e-9 && twinAfter === shared.twin.numbers[key], independent)
+      }
+      const SEEK = 40
+      const seek = await operateWorld(page, instrument.documentId, { action: 'seek', tick: SEEK })
+      const live = {
+        nodes: (reused?.data?.nodes ?? []).map((n) => n.id).sort(),
+        components: components.map((c) => `${c.id}@${c.version}`).sort(),
+        seek: { ok: seek?.ok, status: seek?.status, tick: seek?.data?.temporal?.tick, digest: seek?.data?.temporal?.committedStateDigest ?? null, checkpoint: seek?.data?.temporal?.checkpointDigest ?? null },
+      }
+      report.user.instrumentLive = live
+
+      const conversationPath = new URL(page.url()).pathname
+      report.conversationPath = conversationPath
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.waitForSelector(COMPOSER, { timeout: 120_000 })
+      await sleep(4000)
+      await expandNewest(page, instrumentTitle)
+      await sleep(2500)
+      const reloaded = (await stagedApp(page))?.frame
+      const reloadedInk = reloaded ? await inkShare(page, reloaded) : 0
+      check('LIVE.instrument-runs-after-reload', reloadedInk > 0.005, { reloadedInk })
+      await shot(page, 'live-07-instrument-after-reload')
+      await view.context.close()
+
+      // --- A fresh server process on the same store, and a fresh browser
+      // with nothing local: the conversation, the reuse and the clock's
+      // checkpoint all come back from what was written.
+      await backend.stop()
+      backend = await spawnBackend(work, backend.port)
+      const fresh = await newPage(browser, ui.baseUrl, { path: conversationPath })
+      check('A18.reopen-conversation-from-store', new URL(fresh.page.url()).pathname === conversationPath, { conversationPath, at: new URL(fresh.page.url()).pathname })
+      await sleep(3000)
+      await expandNewest(fresh.page, instrumentTitle)
+      await sleep(3000)
+      const reopened = await inspectWorld(fresh.page, instrument.documentId)
+      const reSeek = await operateWorld(fresh.page, instrument.documentId, { action: 'seek', tick: SEEK })
+      const back = {
+        nodes: (reopened?.data?.nodes ?? []).map((n) => n.id).sort(),
+        components: (reopened?.data?.reusableComponents ?? []).map((c) => `${c.id}@${c.version}`).sort(),
+        seek: { ok: reSeek?.ok, tick: reSeek?.data?.temporal?.tick, digest: reSeek?.data?.temporal?.committedStateDigest ?? null, checkpoint: reSeek?.data?.temporal?.checkpointDigest ?? null },
+      }
+      report.user.instrumentAfterRestart = back
+      check(
+        'A15.reuse-survives-a-fresh-process',
+        reopened?.ok === true && live.components.length > 0 && JSON.stringify(back.nodes) === JSON.stringify(live.nodes) && JSON.stringify(back.components) === JSON.stringify(live.components),
+        { live: { nodes: live.nodes, components: live.components }, back: { nodes: back.nodes, components: back.components } },
+      )
+      check('A15.checkpoint-matches-after-restart', Boolean(live.seek.digest) && back.seek.digest === live.seek.digest && back.seek.tick === SEEK, { live: live.seek, back: back.seek })
+      await shot(fresh.page, 'live-08-instrument-after-restart')
+
+      // --- Device loss on the reopened Instrument: the browser takes its GL
+      // contexts and gives them back; the stage names the loss while it
+      // lasts, draws again after, and the clock keeps its place.
+      const frame = (await stagedApp(fresh.page))?.frame
+      if (!frame) {
+        failAll(RESTART_IDS.filter((id) => id.startsWith('A19.')), 'no staged Instrument after the restart')
+      } else {
+        let w = await inspectWorld(fresh.page, instrument.documentId)
+        if (w?.data?.temporal && !w.data.temporal.playing) {
+          await frame.locator(STAGE_CANVAS).first().focus().catch(() => {})
+          await fresh.page.keyboard.press('Space')
+          await sleep(500)
+          w = await inspectWorld(fresh.page, instrument.documentId)
+        }
+        const drawingBefore = await stillDrawing(fresh.page, frame)
+        const tickBefore = w?.data?.temporal?.tick ?? null
+        const lost = await frame.evaluate(async () => {
+          const contexts = (globalThis.__epgGl ?? []).filter((gl) => !gl.isContextLost())
+          const exts = contexts.map((gl) => gl.getExtension('WEBGL_lose_context')).filter(Boolean)
+          globalThis.__epgLost = exts
+          for (const ext of exts) ext.loseContext()
+          await new Promise((r) => setTimeout(r, 600))
+          return {
+            contexts: contexts.length,
+            canvases: document.querySelectorAll('canvas').length,
+            owned: contexts.filter((gl) => (globalThis.__epgLossListeners?.get(gl.canvas) ?? 0) > 0).length,
+            wasLost: contexts.length > 0 && contexts.every((gl) => gl.isContextLost()),
+          }
+        })
+        const duringLoss = (await inspectWorld(fresh.page, instrument.documentId))?.data?.rendererTelemetry ?? null
+        await frame.evaluate(async () => {
+          for (const ext of globalThis.__epgLost ?? []) ext.restoreContext()
+          await new Promise((r) => setTimeout(r, 2500))
+        })
+        const afterRead = await inspectWorld(fresh.page, instrument.documentId)
+        const afterLoss = afterRead?.data?.rendererTelemetry ?? null
+        const drawingAfter = await stillDrawing(fresh.page, frame)
+        const inkAfter = await inkShare(fresh.page, frame)
+        const tickAfter = afterRead?.data?.temporal?.tick ?? null
+        report.resources = { deviceLoss: { ...lost, duringLoss, afterLoss, drawingBefore, drawingAfter, inkAfter, tickBefore, tickAfter } }
+        check('A19.device-loss-named-degradation', lost.wasLost && Boolean(duringLoss?.deviceLost === true || duringLoss?.degradedReason), report.resources.deviceLoss)
+        // drawingBefore is the positive control: the comparison sees motion at all.
+        check('A19.device-loss-recovers-drawing', lost.wasLost && drawingBefore && drawingAfter && inkAfter > 0.005 && afterLoss?.deviceLost !== true, report.resources.deviceLoss)
+        check('A19.device-loss-keeps-the-clock', typeof tickBefore === 'number' && tickAfter > tickBefore, { tickBefore, tickAfter })
+        // A shown canvas is a 2D compositor; the renderer behind it holds its
+        // scene device and, for ASCII, a glyph device on canvases of its own.
+        // A live context no renderer listens on is one a disposed renderer
+        // left behind; more than two per shown canvas is a duplicate renderer.
+        check('A19.one-renderer-per-canvas', lost.owned >= 1 && lost.contexts === lost.owned && lost.owned <= 2 * lost.canvases, { ...lost, leaked: lost.contexts - lost.owned })
+        check('A19.backend-reported', Boolean(afterLoss?.engine && afterLoss?.backend), { telemetry: afterLoss })
+
+        // No inference per frame: the clock runs and the page asks nothing of the API.
+        const quietFrom = Date.now()
+        const tickQuiet = (await inspectWorld(fresh.page, instrument.documentId))?.data?.temporal?.tick
+        await sleep(5000)
+        const tickQuietAfter = (await inspectWorld(fresh.page, instrument.documentId))?.data?.temporal?.tick
+        const posts = fresh.network.filter((n) => n.at >= quietFrom && n.method !== 'GET')
+        report.resources.idle = { ticks: [tickQuiet, tickQuietAfter], posts }
+        check('A19.no-per-frame-inference', tickQuietAfter > tickQuiet && posts.length === 0, report.resources.idle)
+
+        // Leaving the conversation lets the App frames and their memory go.
+        const withApps = await pageMetrics(fresh.page)
+        await fresh.page.goto(`${ui.baseUrl}/`, { waitUntil: 'domcontentloaded' })
+        await fresh.page.waitForSelector(COMPOSER)
+        await sleep(2000)
+        const closed = await pageMetrics(fresh.page)
+        const stillRunning = await runningOnPage(fresh.page)
+        report.resources.close = { withApps, closed, stillRunning }
+        check('A19.close-releases-app-frames', closed.liveFrames < withApps.liveFrames && stillRunning.length === 0, report.resources.close)
+        check('A19.close-releases-app-memory', closed.JSHeapUsedSize < withApps.JSHeapUsedSize, report.resources.close)
+      }
+      await fresh.context.close()
+
+      // --- A17: the agent's Apps across viewports, themes, motion and input.
+      const variants = [
+        { name: 'desktop-light', viewport: { width: 1440, height: 900 }, colorScheme: 'light' },
+        { name: 'mobile-dark', viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true },
+        { name: 'mobile-light-reduced-motion', viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true, reducedMotion: 'reduce' },
+      ]
+      report.variants = {}
+      for (const v of variants) {
+        const seen = await newPage(browser, ui.baseUrl, { ...v, path: conversationPath })
+        const out = (report.variants[v.name] = {})
+        for (const [name, app] of [['atlas', atlas], ['instrument', instrument]]) {
+          if (!app) continue
+          await expandNewest(seen.page, app.title ?? report.apps[name]?.storedTitle)
+          await sleep(3000)
+          const f = (await stagedApp(seen.page))?.frame
+          await shot(seen.page, `live-${v.name}-${name}`)
+          if (!f) {
+            out[name] = { reason: 'no staged App frame' }
+            continue
+          }
+          const r = { ink: await inkShare(seen.page, f) }
+          r.reducedMotion = await f.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+          r.horizontalScroll = await seen.page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+          r.overflow = await overflowingInputs(f)
+          r.underChrome = await appUnderChrome(seen.page, f)
+          // Keyboard: focus the picture and press Enter; the inspector opens.
+          const canvas = f.locator(STAGE_CANVAS).first()
+          if (await canvas.count()) {
+            await canvas.focus()
+            await seen.page.keyboard.press('Enter')
+            await sleep(700)
+            r.enterOpensInspector = (await f.locator(INSPECTOR).count()) > 0
+            await seen.page.keyboard.press('Escape').catch(() => {})
+            await sleep(300)
+            if (v.hasTouch) {
+              // A tap is a click: it selects what is under it, or the subject,
+              // and the host shows that selection. A double tap is the
+              // double-click: it opens the operator probe on the output there.
+              const box = await canvas.boundingBox()
+              if (box) {
+                const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+                await seen.page.touchscreen.tap(at.x, at.y)
+                await sleep(700)
+                r.touchSelects = (await seen.page.locator('[data-mounted-selection-cap]').count()) > 0
+                await seen.page.touchscreen.tap(at.x, at.y)
+                await sleep(90)
+                await seen.page.touchscreen.tap(at.x, at.y)
+                await sleep(900)
+                const sel = (await inspectWorld(seen.page, app.documentId))?.data?.selectedOutput ?? null
+                r.doubleTapProbes = (await f.locator(PROBE).count()) > 0 && Boolean(sel?.nodeId)
+                r.doubleTapPick = sel?.nodeId ?? null
+              }
+            }
+          } else {
+            r.enterOpensInspector = false
+            r.reason = 'the App draws no procedural stage canvas'
+          }
+          out[name] = r
+          check(`A17.${v.name}-${name}-draws`, r.ink > 0.005, { ink: r.ink })
+          check(`A17.${v.name}-${name}-keyboard-opens-the-inspector`, r.enterOpensInspector === true, r)
+          if (v.hasTouch) check(`A17.${v.name}-${name}-touch-selects`, r.touchSelects === true, r)
+          if (v.hasTouch) check(`A17.${v.name}-${name}-double-tap-opens-the-probe`, r.doubleTapProbes === true, r)
+          check(`A17.${v.name}-${name}-no-horizontal-scroll`, r.horizontalScroll <= 1, { horizontalScroll: r.horizontalScroll })
+          check(`A17.${v.name}-${name}-reduced-motion-honoured`, r.reducedMotion === (v.reducedMotion === 'reduce'), { reducedMotion: r.reducedMotion })
+          check(`A17.${v.name}-${name}-text-and-controls-clear-of-chrome`, r.underChrome.covered.length === 0 && r.underChrome.measured > 0 && r.underChrome.chromeOnTopAtCentre > 0, r.underChrome)
+          check(`A17.${v.name}-${name}-text-entry-fits`, r.overflow.length === 0, { overflow: r.overflow })
+        }
+        await seen.context.close()
+      }
     }
-    await phone.context.close()
+
+    // Positive controls for the geometry checks: each sees a fault it is meant to see.
+    {
+      const probe = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      await probe.setContent('<body style="margin:0"><input style="width:600px"><p style="width:900px">wide</p></body>')
+      const caught = await overflowingInputs(probe.mainFrame())
+      const scroll = await probe.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+      check('LIVE.positive-control-overflow-is-seen', caught.length === 1 && scroll > 1, { caught, scroll })
+      await probe.close()
+    }
+
+    // --- Last of all: writes the store must refuse, and the owner's own
+    // current-revision write as the positive control (it retires the App).
+    if (instrument) {
+      const writes = await refusesUnauthorizedWrites(backend.baseUrl, instrument.documentId)
+      report.writes = writes
+      const denied = Object.values(writes.attempts).every((a) => [401, 403, 404].includes(a.status))
+      check('A18.unauthorized-writes-refused', denied && writes.unchanged, writes)
+      check('A18.stale-write-refused', [409, 412].includes(writes.stale.status), { stale: writes.stale })
+      check('A18.owner-write-positive-control', writes.owner.status >= 200 && writes.owner.status < 300, { owner: writes.owner })
+    } else {
+      failAll(['A18.unauthorized-writes-refused', 'A18.stale-write-refused', 'A18.owner-write-positive-control'], 'the instrument turn wrote no App')
+    }
     report.pageProblems = view.problems.slice(0, 40)
   } finally {
     report.finishedAt = new Date().toISOString()
