@@ -614,4 +614,17 @@ describe('EPG-A20 negative controls: each defeated mechanism is detected', () =>
     ).toThrow(/digest/)
     w.dispose()
   })
+
+  test('an authored source installed without a digest carries the sha256 of its bytes', () => {
+    // A span names exactly what computed a pick, so the source an agent
+    // writes without a digest gets one from its own bytes (EPG-A14).
+    const w = atlas()
+    const source = TRAJECTORY_SOURCE + '\n// unhashed'
+    const { sourceSha256: _given, ...unhashed } = trajectories
+    w.installAuthoredOperator({ ...unhashed, opType: 'atlas.unhashed', id: 'atlas.unhashed', source })
+    const installed = w.listAuthoredOperators().find((op) => op.opType === 'atlas.unhashed')
+    expect(installed?.sourceSha256).toBe(materialSha256(source))
+    expect(installed?.sourceSha256).not.toBe(materialSha256(TRAJECTORY_SOURCE))
+    w.dispose()
+  })
 })

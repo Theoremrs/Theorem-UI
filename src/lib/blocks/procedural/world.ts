@@ -1145,11 +1145,13 @@ export class ProceduralWorld {
     if (!isRealSha) {
       delete (cloned as { sourceSha256?: string }).sourceSha256
     }
+    // Every installed operator carries the sha256 of its own source, so a
+    // selection's span names the exact bytes that computed it (EPG-R14). A
+    // supplied digest was already checked against the source by the compiler.
     const normalized: AuthoredOperatorSpec = {
       ...cloned,
-      ...(isRealSha
-        ? { sourceSha256: spec.sourceSha256 }
-        : { legacyDigest: spec.legacyDigest ?? `fnv1a32:${fnv1aHex(spec.source)}` }),
+      sourceSha256: isRealSha ? spec.sourceSha256 : materialSha256(spec.source),
+      ...(spec.legacyDigest ? { legacyDigest: spec.legacyDigest } : {}),
       createdAt: spec.createdAt ?? new Date().toISOString(),
     }
     const def = compileAuthoredOperator(normalized, this.operators)
