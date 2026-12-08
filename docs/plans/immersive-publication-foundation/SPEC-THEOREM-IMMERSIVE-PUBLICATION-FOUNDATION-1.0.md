@@ -1,7 +1,7 @@
 # SPEC-THEOREM-IMMERSIVE-PUBLICATION-FOUNDATION-1.0
 
 Date: 2026-12-07
-Status: user-authorized implementation brief (preparation phase only); implementation/evidence pending.
+Status: user-authorized implementation brief (preparation phase only); partially implemented. Per-ID status is in [EVIDENCE.md](EVIDENCE.md); the completion gate (§7) is **not** met.
 Authorization: Travis authorized implementation of the preparation phase (Phase A) only, 2026-12-07. No merge, deploy, DNS change, public enablement or production credential use.
 
 Companion documents in this directory (one authored home each):
@@ -9,6 +9,7 @@ Companion documents in this directory (one authored home each):
 | Document                                               | Job                                                                                     |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | [technical-requirements.md](technical-requirements.md) | Normative requirement records (PUB/SURF/XAN/SCENE/GUEST/INT IDs) and their verification |
+| [CONTRACTS.md](CONTRACTS.md)                           | Versioned wire contracts C1–C5 and their amendments, the one home of each shape         |
 | [BASELINE.md](BASELINE.md)                             | WP0 pinned revisions, owner inventory, baseline test results                            |
 | [WIRING-REGISTER.md](WIRING-REGISTER.md)               | Producer/consumer paths for each §6 wiring chain, as found in source                    |
 | [PLAN.md](PLAN.md)                                     | Slices, sequencing, approved decisions and explicit deviations                          |

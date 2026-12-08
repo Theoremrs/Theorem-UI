@@ -92,6 +92,9 @@ Named failures (problem+json `code`), as implemented:
 Amendment (2026-12-08, implementation): `xanadu_seed_forbidden` is not used; a foreign seed is
 indistinguishable from a missing one (`404 xanadu_seed_not_found`), matching every existing chat read.
 `xanadu_expansion_send_refused` was added so a permanent refusal is never presented as resumable.
+A completed receipt is read (request hash, owner principal included) **before** turn admission runs,
+so a lost response replays as `200 reused` even when admission would now refuse a new turn
+(Theorem `1771b6ccc`).
 
 Moving or undoing a placement stays on the existing placement routes and never calls this route.
 Cancel uses the existing `POST /api/chat/v1/runs/:runId/cancel`.
@@ -157,6 +160,34 @@ Named failures: `publish_manifest_unsupported`, `publish_manifest_invalid`, `pub
 Hostname resolution is a UI-server (Worker) concern: `THEOREM_PUBLIC_HOSTS` maps an allowlisted
 `Host` to an immersive slug. Unset ⇒ no hostname resolves (default). No DNS is changed by this work.
 
+**Amendment 1 (as implemented, Theorem `997d6747d`, `theorem_publish_immersive.rs`).** These fill in
+what the table above left open; where they differ from it, they win.
+
+- Every owner write answers `{record, pointer, receipt}`: `record` summarises the revision
+  (`revision, title, stagedMs, activated, artifact{documentId, position, contentDigest},
+sourceDigest, sourceBytes`), `pointer` is `{active, previous, updatedMs}`, `receipt` is
+  `{operation, slug, revision, reused}`. Stage answers `201`, or `200` with `reused: true` for
+  content already staged; activating the active revision again is `reused`.
+- `GET /api/publish/v1/immersive/:slug` (tenant read) answers `{slug, pointer, revisions}`, newest
+  first, never the source.
+- Statuses: `422` for `publish_manifest_unsupported`, `publish_manifest_invalid`,
+  `publish_grant_unsupported`, `publish_dependency_missing`, `publish_dependency_mismatch`,
+  `publish_artifact_too_large`; `409` for `publish_slug_taken`, `publish_activation_conflict` (with
+  `expected` and `observed`), `publish_rollback_unavailable`; `404` for `publish_revision_not_found`.
+  The existing `publish_not_found` (404, a slug the caller does not hold or nothing active) and
+  `publish_request_invalid` (400, malformed activate/rollback body) are reused.
+- `expectedActive` must be present (it may be `null`). Repeating a rollback is refused as a stale
+  conflict, so it is never applied twice. The `Idempotency-Key` is required and, as for the other
+  publish writes, not stored: content addressing makes stage idempotent.
+- Only html-app revisions publish (the form `theorem.artifact-runtime/1` hosts); another form is
+  `publish_dependency_mismatch`.
+- Immersive slugs are a namespace of their own (`publish-immersive-slug:{slug}`), independent of
+  notes-site slugs; one tenant holds a slug, claimed once by insert-if-absent.
+- The public projection's `artifact` also carries **`sourceDigest`**, the `sha256:` of `source`
+  itself. The document `contentDigest` covers the whole document record and cannot be recomputed
+  from the HTML, so readers check `sourceDigest`: the UI stage and package export refuse to build
+  from bytes that do not match it.
+
 ## C3. Composable surfaces — `theorem.immersive-surfaces/1` (SURF)
 
 **Owner extended:** the existing sandbox bridge (`src/lib/blocks/sandbox/app-bridge.ts`, JSON-RPC over
@@ -180,6 +211,13 @@ oversize or malformed message `surface_message_invalid`; a request carrying a pr
 `surface_epoch_stale`. Handles are opaque and epoch-scoped; the frame never receives thread, branch,
 workspace, tenant or principal IDs, and cannot name one to bind. The host resolves each handle to an
 instance it owns (the visitor's or signed-in person's own thread/branch).
+
+**Amendment 1 (as implemented, UI `fdb3ed68`).** A frame whose host lends no surfaces (every App
+outside a publication) answers every `surfaces.*` call with `surface_unavailable`. The frame SDK is
+`window.theorem.surfaces.{declare, update, release, onChange}`; scene events arrive through
+`window.theorem.immersive.onEvent` (method `immersive.watch`, notification `immersive.event`) and are
+re-parsed and dropped when they name another workspace. A publication's frame runs with
+`LIMITED_SANDBOX` (scripts only, no `allow` features, popups, forms or top navigation).
 
 ## C4. Visitor session and claim (GUEST) — contract status: design, not enabled
 
