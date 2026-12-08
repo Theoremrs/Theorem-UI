@@ -28,6 +28,11 @@ export interface DebugControllerDeps {
   csrfToken: () => string | Promise<string>
   offers?: (operation: string) => Promise<boolean>
   invoke?: <T>(path: string, body: Record<string, unknown>, requestId: string) => Promise<T>
+  /**
+   * The host's session for this workspace's adapter (`debug:<adapter>`), when one was started
+   * before this controller existed: a remounted panel passes the one it kept.
+   */
+  session?: string
 }
 
 export interface DebugController {
@@ -69,6 +74,8 @@ export interface DebugController {
   continueThread: (threadId: number, requestId?: string) => Promise<Completion<Record<string, unknown>>>
   pauseThread: (threadId: number, requestId?: string) => Promise<Completion<Record<string, unknown>>>
   terminate: (requestId?: string) => Promise<Completion<Record<string, unknown>>>
+  /** The session `debug.start` was answered with, or was given; every `debug.request` carries it. */
+  session: () => string | undefined
 }
 
 export function createDebugController(deps: DebugControllerDeps): DebugController {
@@ -86,6 +93,8 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
       }))
 
   const base = `/api/environment/v1/workspaces/${encodeURIComponent(deps.workspaceId)}`
+  // The host's `debug.request` refuses a request with no session (theorem-ide-runtime debug::request).
+  let session = deps.session
 
   const sendRequest = async <T extends Record<string, unknown>>(
     command: string,
@@ -103,7 +112,7 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
     try {
       const result = await invoke<T>(
         `${base}/operations/debug.request`,
-        { command, arguments: args },
+        { command, arguments: args, ...(session ? { session } : {}) },
         requestId,
       )
       return accepted(answers, result)
@@ -141,6 +150,7 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
           { configuration },
           requestId,
         )
+        if (typeof result.session === 'string' && result.session) session = result.session
         return accepted(answers, result)
       } catch (error) {
         return failure(answers, error, true)
@@ -179,7 +189,11 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
     continueThread: (threadId, requestId) =>
       sendRequest('continue', { threadId }, requestId),
     pauseThread: (threadId, requestId) => sendRequest('pause', { threadId }, requestId),
-    terminate: (requestId) =>
-      sendRequest('disconnect', { terminateDebuggee: true }, requestId),
+    async terminate(requestId) {
+      const ended = await sendRequest('disconnect', { terminateDebuggee: true }, requestId)
+      if (ended.outcome === 'accepted') session = undefined
+      return ended
+    },
+    session: () => session,
   }
 }

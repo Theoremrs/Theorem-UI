@@ -64,4 +64,41 @@ describe('createDebugController (IDE-060, G07)', () => {
       '/api/environment/v1/workspaces/ws-dbg/operations/debug.request',
     ])
   })
+
+  test('debug.request carries the session the host answered debug.start with (theorem-ide-runtime debug::request requires it)', async () => {
+    const bodies: Array<Record<string, unknown>> = []
+    const dbg = createDebugController({
+      workspaceId: 'ws-dbg',
+      csrfToken: () => 'csrf',
+      offers: async () => true,
+      invoke: async (path, body) => {
+        bodies.push(body)
+        if (path.endsWith('/debug.start')) {
+          return { session: 'debug:/usr/bin/lldb-dap', state: 'starting', events: [] } as never
+        }
+        return { accepted: true, body: {}, events: [] } as never
+      },
+    })
+    expect(dbg.session()).toBeUndefined()
+    await dbg.start({ adapter: '/usr/bin/lldb-dap', request: 'launch', program: '/ws/app' })
+    expect(dbg.session()).toBe('debug:/usr/bin/lldb-dap')
+    await dbg.threads()
+    expect(bodies.at(-1)).toEqual({ command: 'threads', arguments: {}, session: 'debug:/usr/bin/lldb-dap' })
+    await dbg.terminate()
+    expect(dbg.session()).toBeUndefined()
+
+    // A controller given the session a panel kept (a remounted panel) carries it without a start.
+    const kept = createDebugController({
+      workspaceId: 'ws-dbg',
+      csrfToken: () => 'csrf',
+      offers: async () => true,
+      session: 'debug:/usr/bin/lldb-dap',
+      invoke: async (_path, body) => {
+        bodies.push(body)
+        return { accepted: true, body: {}, events: [] } as never
+      },
+    })
+    await kept.stackTrace(7)
+    expect(bodies.at(-1)).toEqual({ command: 'stackTrace', arguments: { threadId: 7 }, session: 'debug:/usr/bin/lldb-dap' })
+  })
 })

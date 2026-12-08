@@ -17,6 +17,7 @@ import {
 } from '@/components/chat/composer-references'
 import type { ComposerReference } from '@/components/chat/composer-references'
 import { CodeEditorPane } from '@/components/code/code-editor-pane'
+import { DebugModule } from '@/components/code/debug-module'
 import type { EditorTarget } from '@/components/code/code-editor-pane'
 import { CodeReviewPanel } from '@/components/code/code-review-panel'
 import { PreparedEvidence } from '@/components/code/prepared-evidence'
@@ -53,7 +54,7 @@ import { isItem, isReference } from '@/lib/modules/values'
 import { useHasEventRoute, useModuleAction } from './page-runtime'
 import { usePanelSlot, useReportPanelTab } from './panel-chrome'
 
-function Empty({ children }: { children: string }) {
+export function Empty({ children }: { children: string }) {
   return <p className="p-3 text-sm text-ink-muted">{children}</p>
 }
 
@@ -64,11 +65,15 @@ function basenameOf(path: string): string {
   return parts.at(-1) ?? path
 }
 
-function isSafeWorkspacePath(path: string): boolean {
+export function isSafeWorkspacePath(path: string): boolean {
   return Boolean(path) && !path.startsWith('/') && !path.split('/').includes('..')
 }
 
-function fileItem(workspaceId: string, path: string, line?: number): Item {
+export function fileItem(
+  workspaceId: string,
+  path: string,
+  line?: number,
+): Item {
   return {
     id: path,
     label: basenameOf(path),
@@ -141,7 +146,7 @@ function toFileReference(
   }
 }
 
-function useCodeWorkspace() {
+export function useCodeWorkspace() {
   const { project } = useActiveProject()
   const { runtime, access, loading } = useWorkspaceRuntime(project?.projectId)
   const projectId = runtime?.projectId ?? project?.projectId
@@ -151,7 +156,7 @@ function useCodeWorkspace() {
   return { projectId, workspaceId, projectTitle, runtime, access, loading }
 }
 
-function WorkspaceUnavailable({
+export function WorkspaceUnavailable({
   access,
   loading,
 }: {
@@ -1252,6 +1257,24 @@ export const CODE_MODULES: ReadonlyArray<ModuleDefinition> = [
       'Workspace diagnostics list over the shared runtime. Opening an entry jumps to its file and line.',
     events: [itemPort('opened', 'Opened a diagnostic')],
     Component: DiagnosticsModule,
+  }),
+  builtin({
+    id: 'theorem.code.debug',
+    label: 'Debug',
+    description:
+      "Launch and debug a program through the workspace host's debug adapter: breakpoints, threads, call stack, variables, stepping, pause and continue. The session lives in the host, so moving the panel keeps it.",
+    settings: [
+      { name: 'adapter', label: 'Adapter command', kind: 'text', default: '' },
+      { name: 'program', label: 'Program', kind: 'text', default: '' },
+      {
+        name: 'stopOnEntry',
+        label: 'Stop on entry',
+        kind: 'boolean',
+        default: false,
+      },
+    ],
+    events: [itemPort('opened', 'Opened a stack frame')],
+    Component: DebugModule,
   }),
   builtin({
     id: 'theorem.workbench',
