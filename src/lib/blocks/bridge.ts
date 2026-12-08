@@ -5,6 +5,14 @@
 import { autoType, csvParse } from 'd3-dsv'
 import picomatch from 'picomatch'
 import { z } from 'zod'
+import { jsonBytes } from '@/lib/immersive/bounds'
+import { parseImmersiveEvent } from '@/lib/immersive/events'
+import { MAX_SURFACE_MESSAGE_BYTES } from '@/lib/immersive/surfaces'
+import type {
+  DeclareOutcome,
+  ReleaseOutcome,
+  UpdateOutcome,
+} from '@/lib/immersive/surfaces'
 import type { AppCompute } from '@/lib/theorem/app-compute'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import type { Capabilities } from './declarations'
@@ -45,6 +53,11 @@ import type {
   RunRequestResult,
   SandboxMethods,
   AppSelection,
+  SurfaceDeclareOutcome,
+  SurfaceRefusal,
+  SurfaceReleaseOutcome,
+  SurfaceUpdateOutcome,
+  SurfacesState,
 } from './sandbox/protocol'
 
 /** Shared state collections, as the page keeps them for a workspace. */
@@ -155,6 +168,61 @@ export interface BridgeHost {
   capability?: AppCapabilities
   /** Theorem's computations (theorem/app-compute.ts). Absent where no Theorem backend is reached. */
   compute?: AppCompute
+  /**
+   * The composable surfaces an immersive publication's frame may declare
+   * (CONTRACTS.md C3). Absent: every surfaces call is `surface_unavailable`.
+   */
+  surfaces?: ImmersiveSurfacesHost
+  /** Scene events for the frame's workspace (C5). Absent: `immersive.watch` says none are available. */
+  immersiveEvents?: ImmersiveEventSource
+}
+
+/**
+ * The host side of `surfaces.declare/update/release` for one frame: normally
+ * that frame's broker (immersive/surfaces.ts `createSurfaceBroker`), whose
+ * outcomes cross the bridge as they are. It alone resolves a handle to an
+ * instance the host owns.
+ */
+export interface ImmersiveSurfacesHost {
+  declare: (params: unknown) => DeclareOutcome | Promise<DeclareOutcome>
+  update: (params: unknown) => UpdateOutcome | Promise<UpdateOutcome>
+  release: (params: unknown) => ReleaseOutcome | Promise<ReleaseOutcome>
+  /** The host's own changes (a new epoch, a slot taken back), told once the frame has declared. */
+  subscribe?: (listener: (state: SurfacesState) => void) => () => void
+}
+
+/**
+ * Scene events for one workspace, from the host adapter
+ * (immersive/host-events.ts). The bridge validates each envelope again and
+ * forwards only a valid one for `workspace`; anything else is dropped.
+ */
+export interface ImmersiveEventSource {
+  /** The opaque workspace handle the frame is shown; another workspace's envelope is dropped. */
+  workspace: string
+  subscribe: (listener: (event: unknown) => void) => () => void
+}
+
+/** What every surfaces call answers where the host lends no surfaces. */
+const SURFACES_UNAVAILABLE: SurfaceRefusal = Object.freeze({
+  ok: false,
+  code: 'surface_unavailable',
+  message: 'This App is not shown where a host lends surfaces.',
+})
+
+/**
+ * A surfaces message is measured before anything parses it: at most
+ * `MAX_SURFACE_MESSAGE_BYTES` of JSON. What has no JSON form (a cycle, a
+ * function, bytes) is refused the same way.
+ */
+function surfaceMessageRefusal(raw: unknown): SurfaceRefusal | null {
+  const bytes = jsonBytes(raw)
+  return bytes !== null && bytes <= MAX_SURFACE_MESSAGE_BYTES
+    ? null
+    : {
+        ok: false,
+        code: 'surface_message_invalid',
+        message: `a surfaces message is JSON of at most ${MAX_SURFACE_MESSAGE_BYTES} bytes`,
+      }
 }
 
 /**
@@ -730,7 +798,69 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     return host.recording(params.trace.parse(raw))
   })
 
+  // Surfaces (C3): measured here, parsed by the host's broker, whose strict
+  // schemas refuse any key the contract does not list (a thread, branch,
+  // workspace, tenant or principal ID among them).
+  let surfacesWatch: (() => void) | undefined
+  const tellSurfaces = (state: SurfacesState) => {
+    void call<SandboxMethods, 'surfaces.changed'>(
+      rpc,
+      'surfaces.changed',
+      state,
+    ).catch(() => {})
+  }
+  serve<PageMethods, 'surfaces.declare'>(
+    rpc,
+    'surfaces.declare',
+    async (raw) => {
+      const lent = host.surfaces
+      if (!lent) return SURFACES_UNAVAILABLE
+      const refused = surfaceMessageRefusal(raw)
+      if (refused) return refused
+      const outcome: SurfaceDeclareOutcome = await lent.declare(raw)
+      if (outcome.ok && lent.subscribe)
+        surfacesWatch ??= lent.subscribe(tellSurfaces)
+      return outcome
+    },
+  )
+  serve<PageMethods, 'surfaces.update'>(rpc, 'surfaces.update', async (raw) => {
+    if (!host.surfaces) return SURFACES_UNAVAILABLE
+    const outcome: SurfaceUpdateOutcome =
+      surfaceMessageRefusal(raw) ?? (await host.surfaces.update(raw))
+    return outcome
+  })
+  serve<PageMethods, 'surfaces.release'>(
+    rpc,
+    'surfaces.release',
+    async (raw) => {
+      if (!host.surfaces) return SURFACES_UNAVAILABLE
+      const outcome: SurfaceReleaseOutcome =
+        surfaceMessageRefusal(raw) ?? (await host.surfaces.release(raw))
+      return outcome
+    },
+  )
+
+  // Scene events (C5): the host never forwards an envelope that does not
+  // parse, or one for a workspace other than the frame's.
+  let eventsWatch: (() => void) | undefined
+  serve<PageMethods, 'immersive.watch'>(rpc, 'immersive.watch', () => {
+    const source = host.immersiveEvents
+    if (!source) return { available: false }
+    eventsWatch ??= source.subscribe((raw) => {
+      const parsed = parseImmersiveEvent(raw)
+      if (!parsed.ok || parsed.event.workspace !== source.workspace) return
+      void call<SandboxMethods, 'immersive.event'>(
+        rpc,
+        'immersive.event',
+        parsed.event,
+      ).catch(() => {})
+    })
+    return { available: true }
+  })
+
   return () => {
+    surfacesWatch?.()
+    eventsWatch?.()
     watching?.()
     for (const unsubscribe of subscriptions.values()) unsubscribe()
     subscriptions.clear()
@@ -872,6 +1002,28 @@ export function createAuthoritativeHost(
           return host.compute!.call(request)
         },
         output: (job, outputName) => host.compute!.output(job, outputName),
+      },
+    }),
+    // A standby frame shares its publication's broker: it may not declare,
+    // move or release the active frame's surfaces. It may still be told of them.
+    ...(host.surfaces && {
+      surfaces: {
+        declare: (declaration) => {
+          requireAuthority('surfaces.declare')
+          return host.surfaces!.declare(declaration)
+        },
+        update: (change) => {
+          requireAuthority('surfaces.update')
+          return host.surfaces!.update(change)
+        },
+        release: (release) => {
+          requireAuthority('surfaces.release')
+          return host.surfaces!.release(release)
+        },
+        ...(host.surfaces.subscribe && {
+          subscribe: (listener: (state: SurfacesState) => void) =>
+            host.surfaces!.subscribe!(listener),
+        }),
       },
     }),
     onSelection: (selection) => {

@@ -154,9 +154,15 @@ export function libraryDeclarations(): Record<string, Record<string, string>> {
     const luma = write('@theorem/luma', libraryFiles('@theorem/luma', 'luma', closurePaths))
     const cables = write('@theorem/cables', libraryFiles('@theorem/cables', 'cables', closurePaths))
     const procedural = write('@theorem/procedural', libraryFiles('@theorem/procedural', 'procedural', { ...written }))
+    // Its modules are the host's own pure contracts, kept beside the host-only ones in src/lib/immersive.
+    const immersive = write(
+      '@theorem/immersive',
+      libraryFiles('@theorem/immersive', '../immersive'),
+    )
     return {
       '@theorem/annotate': annotate,
       '@theorem/cables': cables,
+      '@theorem/immersive': immersive,
       '@theorem/luma': luma,
       '@theorem/phaser': phaser,
       '@theorem/procedural': procedural,
