@@ -27,6 +27,7 @@
     "e2e:app-ts": "node scripts/e2e/app-ts.mjs",
     "e2e:spatial": "node scripts/e2e/spatial.mjs",
     "e2e:glass": "node scripts/e2e/glass.mjs",
+    "e2e:design-projection": "node scripts/e2e/design-projection.mjs",
     "e2e:geometry": "node scripts/e2e/geometry.mjs",
     "e2e:presentation": "node scripts/e2e/presentation.mjs",
     "e2e:presentation-notebook": "node scripts/e2e/presentation-notebook.mjs",
