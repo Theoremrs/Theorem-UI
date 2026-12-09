@@ -5,6 +5,7 @@ import {
   formatContext,
   formatPrice,
   modelTurnOptions,
+  modelStub,
   parseModelEntry,
   parseModelList,
   resolvedModel,
@@ -97,6 +98,14 @@ describe('parseModelEntry', () => {
       parseModelEntry({ ref: 'anthropic/claude-opus-4-1', name: 'Claude Opus 4.1', source: 'catalog' })
         ?.source,
     ).toBe('catalog')
+  })
+
+  test('native model ids use the provider family without changing the request ref', () => {
+    const ref = 'anthropic/claude-opus-4-1'
+    expect(parseModelEntry({ ref, name: 'Claude Opus 4.1', source: 'catalog' }))
+      .toMatchObject({ ref, vendor: 'anthropic' })
+    expect(modelStub(ref)).toMatchObject({ ref, vendor: 'anthropic' })
+    expect(modelStub('')).toMatchObject({ ref: '', vendor: '' })
   })
 
   test('keeps a ref that already names its provider', () => {

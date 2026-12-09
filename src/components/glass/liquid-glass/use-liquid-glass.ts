@@ -87,6 +87,12 @@ function readMaterial(element: Element) {
   const thin = value('--lg-backdrop') === 'none' ? 1 - seen : 1
   const show = thin === 1 ? seen : 0
   const body = number('--lg-body', 0.7) * thin
+  const backdropMode: 'sheet' | 'live-backdrop' =
+    backdropBlur && value('--lg-backdrop-mode') === 'live-backdrop'
+      ? 'live-backdrop'
+      : 'sheet'
+  const rimAlphaDefault =
+    backdropMode === 'live-backdrop' ? Math.max(0, Math.min(1, 1 - show)) : 1
   return {
     // A pane attached on one side squares those corners; the others carry
     // its radius.
@@ -113,34 +119,41 @@ function readMaterial(element: Element) {
       stroke: number('--lg-stroke', 0.1),
       shade: number('--lg-shade', 0.2),
       show,
+      rimAlpha: number('--lg-rim-alpha', rimAlphaDefault),
+      backdropMode,
     },
     fillet: number('--lg-fillet', 0),
   }
 }
 
-/** WebGL, and a person who has not asked for less transparency. */
-function available() {
-  if (typeof window === 'undefined') return false
-  if (window.matchMedia('(prefers-reduced-transparency: reduce)').matches)
-    return false
-  return true
+/** The optical canvas must give way to the accessible solid material. */
+const SOLID_MEDIA = [
+  '(prefers-reduced-transparency: reduce)',
+  '(forced-colors: active)',
+] as const
+
+function solidMaterialRequested() {
+  return (
+    typeof window !== 'undefined' &&
+    SOLID_MEDIA.some((query) => window.matchMedia(query).matches)
+  )
 }
 
-/** Whether the person currently asks for less transparency, live: a change
- *  while a pane is mounted must take effect, not only at activation. */
+function available() {
+  return typeof window !== 'undefined' && !solidMaterialRequested()
+}
+
 function useReducedTransparency(): boolean {
-  const [reduced, setReduced] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-transparency: reduce)').matches,
-  )
+  const [reduced, setReduced] = useState(solidMaterialRequested)
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const query = window.matchMedia('(prefers-reduced-transparency: reduce)')
-    const onChange = () => setReduced(query.matches)
+    const queries = SOLID_MEDIA.map((query) => window.matchMedia(query))
+    const onChange = () => setReduced(queries.some((query) => query.matches))
     onChange()
-    query.addEventListener('change', onChange)
-    return () => query.removeEventListener('change', onChange)
+    for (const query of queries) query.addEventListener('change', onChange)
+    return () => {
+      for (const query of queries) query.removeEventListener('change', onChange)
+    }
   }, [])
   return reduced
 }
@@ -203,6 +216,17 @@ class Glass {
     if (!entry) return
     entry.join = join
     entry.key = ''
+  }
+
+  refreshMaterials() {
+    this.theme++
+    for (const [element, entry] of this.entries) {
+      entry.stopGeometry?.()
+      entry.stopGeometry = null
+      Object.assign(entry, readMaterial(element), { key: '' })
+      this.observe(element)
+    }
+    this.wake()
   }
 
   remove(element: HTMLElement) {
@@ -305,7 +329,14 @@ class Glass {
     for (const target of targets)
       mutation.observe(target, {
         attributes: true,
-        attributeFilter: ['class', 'style', 'hidden'],
+        attributeFilter: [
+          'class',
+          'style',
+          'hidden',
+          'data-stage-tone',
+          'data-navigation-floating',
+          'data-composer-float',
+        ],
         ...(target === element ? {} : { childList: true }),
       })
     // Structure and attributes alone miss a container that grows in place:
@@ -482,6 +513,11 @@ class Glass {
 }
 
 let glass: Glass | undefined
+
+/** Re-read computed CSS material tokens for every live liquid glass pane. */
+export function refreshLiquidGlass() {
+  glass?.refreshMaterials()
+}
 
 /**
  * Makes `ref`'s element liquid glass: the Life field and the sheet behind

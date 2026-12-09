@@ -22,6 +22,7 @@ import { cleanup, render, waitFor } from '../../../test/workspace'
 import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
 import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
+import { useGenerationOverrides } from './generation'
 import {
   bootstrap,
   mutateThread,
@@ -60,6 +61,7 @@ type Send = {
 }
 
 let sends: Send[] = []
+let refusedGenerationWrites: Array<{ effort?: string }> | undefined
 let bootstrapFailures = 0
 let bootstrapRequests = 0
 let bootstrapTokens: string[] = []
@@ -293,6 +295,13 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
         { status: 201 },
       )
     )
+  }
+  if (refusedGenerationWrites && request.method === 'PATCH' && /\/threads\/[^/]+$/.test(path)) {
+    const body = await request.clone().json() as { generation?: { effort?: string } }
+    if (body.generation) {
+      refusedGenerationWrites.push(body.generation)
+      return Response.json({ code: 'unsupported_generation', detail: 'Generation settings unavailable' }, { status: 400 })
+    }
   }
   if (path.endsWith('/projects')) return Response.json({ items: [] })
   if (foregroundCreateId && path.endsWith('/threads') && request.method === 'POST') {
@@ -1153,6 +1162,24 @@ async function sendFromComposer(
   )
   await waitFor(() => sends.length === 1)
 }
+
+test('a composer effort choice reaches the actual SDK send when thread persistence is unavailable', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  const previous = useGenerationOverrides.getState()
+  refusedGenerationWrites = []
+  try {
+    await sendFromComposer(threadId, () => {
+      useGenerationOverrides.getState().change(threadId, { effort: 'high' })
+    })
+    expect(refusedGenerationWrites).toEqual([{ effort: 'high' }])
+    expect(sends[0]?.effort).toBe('high')
+    expect(JSON.parse(wireSends[0]!.body).effort).toBe('high')
+    expect(useGenerationOverrides.getState().unsaved[threadId]).toBe(true)
+  } finally {
+    refusedGenerationWrites = undefined
+    useGenerationOverrides.setState({ byThread: previous.byThread, unsaved: previous.unsaved })
+  }
+})
 
 test('a send with the default connections carries no toolSelection', async () => {
   await sendFromComposer(`thread-${crypto.randomUUID()}`)
