@@ -91,7 +91,7 @@ export function parseModelEntry(raw: unknown): ModelOption | undefined {
     ref,
     // OpenRouter prefixes names with the maker ("Anthropic: Claude"); the vendor mark says that already.
     name: name.replace(/^[^:]+:\s*/, ''),
-    vendor: model.split('/')[0] ?? '',
+    vendor: model.includes('/') ? model.split('/')[0] ?? '' : resolvedModel(ref).provider,
     source: entry.source === 'catalog' ? 'catalog' : 'openrouter',
     inputs: strings(architecture?.input_modalities),
     tools: parameters.includes('tools'),
@@ -118,7 +118,7 @@ export function modelStub(ref: string, name?: string): ModelOption {
   return {
     ref,
     name: name ?? (model.split('/').at(-1) || ref),
-    vendor: model.split('/')[0] ?? '',
+    vendor: model.includes('/') ? model.split('/')[0] ?? '' : resolvedModel(ref).provider,
     source: 'catalog',
     inputs: [],
     tools: false,

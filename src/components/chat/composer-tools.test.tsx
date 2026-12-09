@@ -597,29 +597,32 @@ const FLASH = {
 }
 const OPUS = { ref: 'anthropic/claude-opus-5', name: 'Claude Opus 5', source: 'catalog' }
 
-// Effort is a separate first-class composer control, not a nested model menu.
+// Model and effort are one first-class composer control.
 const effortNow = () =>
-  document.querySelector<HTMLButtonElement>('[data-slot="reasoning-effort-trigger"]')
+  document.querySelector<HTMLElement>('[data-slot="model-picker-effort-label"]')
 const effortPanel = () => document.querySelector<HTMLElement>('[data-slot="reasoning-effort-panel"]')
 const effortButtons = () =>
   [...(effortPanel()?.querySelectorAll<HTMLButtonElement>('[data-effort-level]') ?? [])]
 async function openEffort(container: HTMLElement) {
   const trigger = await waitFor(() =>
-    container.querySelector<HTMLButtonElement>('[data-slot="reasoning-effort-trigger"]'),
+    container.querySelector<HTMLButtonElement>('[data-model-picker-trigger]'),
   )
   if (!effortPanel()) await act(() => trigger.click())
   await waitFor(effortPanel)
-  return trigger
+  return effortNow() ?? trigger
 }
 
-test("the composer exposes the default model's effort directly and a pick updates the next send", async () => {
+test("the single composer picker exposes the default model's effort and a pick updates the next send", async () => {
   modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
   const sent: AppendMessage[] = []
   const { container } = await mount(<Harness text="Think hard" sent={sent} />)
   const trigger = await waitFor(effortNow)
   expect(container.contains(trigger)).toBe(true)
   expect(trigger.textContent).toBe('Low')
-  expect(trigger.getAttribute('aria-label')).toBe('Reasoning effort: Low')
+  expect(container.querySelectorAll('[data-model-picker-trigger]')).toHaveLength(1)
+  expect(container.querySelector('[data-model-picker-trigger]')?.getAttribute('aria-label')).toBe('Model: DeepSeek V4 Flash (default), reasoning effort: Low')
+  expect(container.querySelector('[data-model-picker-trigger]')?.getAttribute('title')).toContain('DeepSeek V4 Flash')
+  expect(container.querySelector('[data-slot="reasoning-effort-trigger"]')).toBeNull()
   expect(document.querySelector('.appearance-model-popup')).toBeNull()
   await openEffort(container)
   expect(effortButtons().map((item) => item.textContent)).toEqual(['Low', 'High', 'Max'])
@@ -633,16 +636,20 @@ test("the composer exposes the default model's effort directly and a pick update
   expect(sent).toHaveLength(0)
 })
 
-test('a model whose route sends no effort has no selector, and a previous request is retained', async () => {
+test('a route with no supported effort keeps the model control and retains the previous request', async () => {
   modelsBody = { defaultRef: OPUS.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
   useGenerationOverrides.setState({ byThread: { [DRAFT]: { effort: 'high' } } })
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
   expect(effortNow()).toBeNull()
+  expect(container.querySelector('[data-model-picker-trigger]')).not.toBeNull()
+  await openEffort(container)
+  expect(effortPanel()?.textContent).toContain('No effort levels exposed')
+  expect(effortButtons()).toHaveLength(0)
   expect(generationTurnOptions().effort).toBe('high')
   await act(() => usePickedModels.getState().select(FLASH.ref))
   await waitFor(effortNow)
   expect(effortNow()?.textContent).toBe('High')
-  expect(container.querySelectorAll('[data-slot="reasoning-effort-trigger"]')).toHaveLength(1)
+  expect(container.querySelectorAll('[data-model-picker-trigger]')).toHaveLength(1)
 })
 
 const NARROW = { ref: 'openrouter/vendor/narrow', name: 'Narrow', source: 'catalog', effort_levels: ['low', 'high'], effort_default: 'low' }
@@ -703,6 +710,40 @@ test('the effort panel offers no limits reset while the conversation has none of
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
   await openEffort(container)
   expect(buttonNamed(effortPanel()!, 'Use account response limits')).toBeUndefined()
+})
+
+test('model selection and effort share one open popup; changing family does not change the model', async () => {
+  modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS, NARROW], openrouter: { status: 'live' } }
+  usePickedModels.getState().setStarred([FLASH.ref])
+  const sent: AppendMessage[] = []
+  const { container } = await mount(<Harness text="Keep this draft" sent={sent} />)
+  await openEffort(container)
+  const sidebar = document.querySelector('[data-model-picker-sidebar]')!
+  const favorite = sidebar.querySelector<HTMLButtonElement>('[aria-label="Favorites"]')!
+  expect(favorite.getAttribute('aria-pressed')).toBe('true')
+  await act(() => sidebar.querySelector<HTMLButtonElement>('[aria-label="anthropic"]')!.click())
+  expect(usePickedModels.getState().selected).toBeUndefined()
+  expect(effortButtons().map((item) => item.textContent)).toEqual(['Low', 'High', 'Max'])
+  const opus = await waitFor(() => [...document.querySelectorAll<HTMLElement>('[data-model-picker-option]')].find((item) => item.textContent.includes('Claude Opus 5')))
+  await act(() => opus.click())
+  expect(usePickedModels.getState().selected).toBe(OPUS.ref)
+  expect(effortPanel()?.textContent).toContain('No effort levels exposed')
+  expect(effortNow()).toBeNull()
+  const search = document.querySelector<HTMLInputElement>('[aria-label="Search models"]')!
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Narrow')
+    search.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'Narrow' }))
+  })
+  const narrow = await waitFor(() => [...document.querySelectorAll<HTMLElement>('[data-model-picker-option]')].find((item) => item.textContent.includes('Narrow')))
+  await act(() => narrow.click())
+  expect(usePickedModels.getState().selected).toBe(NARROW.ref)
+  expect(effortButtons().map((item) => item.textContent)).toEqual(['Low', 'High'])
+  await act(() => effortButtons()[1]!.click())
+  expect(generationTurnOptions().effort).toBe('high')
+  expect(effortNow()?.textContent).toBe('High')
+  expect(document.querySelectorAll('.appearance-model-popup')).toHaveLength(1)
+  expect(composerText()).toBe('Keep this draft')
+  expect(sent).toHaveLength(0)
 })
 
 test('output settings open only through a slash command and preserve conversation overrides', async () => {

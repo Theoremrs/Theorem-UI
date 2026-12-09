@@ -1914,3 +1914,39 @@
     stroke: CanvasText;
   }
 }
+
+/* One docked model/effort popover, adapted from T3 Code. The rail and two
+   columns share a fixed desktop height; the narrow layout stacks the effort
+   column so all controls remain reachable without horizontal scrolling. */
+.theorem-model-picker-frame {
+  inline-size: min(35rem, calc(100vw - 2rem), calc(var(--available-width, 100vw) - 2px));
+  container-type: inline-size;
+}
+.theorem-model-picker-layout {
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr) minmax(0, 10.75rem);
+  block-size: min(22rem, var(--available-height, 22rem));
+  min-inline-size: 0;
+  overflow: hidden;
+}
+.theorem-model-picker-rail {
+  border-inline-end: 1px solid var(--line-separator);
+}
+.theorem-model-picker-effort {
+  border-inline-start: 1px solid var(--line-separator);
+}
+@container (max-width: 29rem) {
+  .theorem-model-picker-layout {
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+    grid-template-rows: minmax(0, 12rem) auto;
+    block-size: auto;
+    max-block-size: var(--available-height, 26rem);
+    overflow-y: auto;
+  }
+  .theorem-model-picker-effort {
+    grid-column: 1 / -1;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--line-separator);
+    max-block-size: 14rem;
+  }
+}

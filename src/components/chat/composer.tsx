@@ -27,7 +27,6 @@ import {
 import { ComposerPlus } from '@/components/chat/composer-plus'
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
 import { ModelPicker } from '@/components/chat/model-picker'
-import { EffortPicker } from '@/components/chat/effort-picker'
 import {
   RunInputStatus,
   useBusyComposerInput,
@@ -288,7 +287,6 @@ export const ComposerTools: FC = () => (
 export const ComposerSettings: FC = () => (
   <>
     <ModelPicker />
-    <EffortPicker />
     <AuiIf condition={(s) => s.thread.capabilities.dictation}>
       <AuiIf condition={(s) => s.composer.dictation == null}>
         <ComposerPrimitive.Dictate

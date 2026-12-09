@@ -1,0 +1,9 @@
+# Unified composer model and reasoning-effort menu
+
+Direction: owner-provided T3 Code menu screenshot (2026-12-09), with Theorem's model-family icon retained and only the requested effort word visible beside it. The full model name remains available in the trigger's title and accessible label. Upstream T3 Code reference: pingdotgg/t3code at 5b581ee233492dc084833795b7ef4d48dc0670d6, apps/web/src/components/chat/{ProviderModelPicker,ModelPickerContent,ModelPickerSidebar,ComposerModelEffort}.tsx (MIT). Theorem uses its own catalog and generation state; no T3 orchestration stores or permissions controls were ported.
+
+The attached screenshots are from a local Chromium component fixture using the actual ModelPicker, Base UI primitives, application styles, a seeded model catalog, and an illustrative composer frame. They are not screenshots of the authenticated production application or a test of a provider. Flat composer material was selected for the fixture; the actual component continues to attach the existing menu-glass renderer for glass and liquid materials.
+
+Desktop, 1100 x 760 (light and dark): popup bounds x=271, y=313, w=562, h=354; three grid columns. Narrow, 390 x 740 (light): x=5, y=229, w=360, h=418; two columns with effort stacked below. No horizontal overflow or page errors. The browser fixture searched across families, selected DeepSeek V4, chose Max, checked the trigger, and dismissed with Escape without closing the picker during model or effort selection. A first run found an off-viewport popup because the animated COSS viewport measured its size-contained child at zero width; the final implementation uses the same Base UI popover without that animated size viewport. Manual inspection verified hierarchy and readable layout. Mobile lists scroll independently when necessary.
+
+Tests use the existing Composer/SDK test harness. Production/provider acceptance and full-app visual acceptance remain open.
