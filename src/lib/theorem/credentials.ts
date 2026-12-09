@@ -7,22 +7,13 @@ import { theoremJson } from './passthrough'
 export type Credential = {
   provider: string
   name: string
-  kind?: 'api_key' | 'endpoint'
   configured: boolean
   /** `personal` is the person's own key; `deployment` is the operator's. */
   source: 'personal' | 'deployment' | null
   last4?: string | null
-  endpointUrl?: string | null
   updatedAtMs?: number | null
   verified?: boolean
 }
-
-export type SaveCredentialInput =
-  | string
-  | {
-      apiKey?: string
-      endpointUrl?: string
-    }
 
 const credentialsKey = ['theorem', 'credentials'] as const
 
@@ -37,9 +28,8 @@ export const credentialsQuery = queryOptions({
 export const useCredentials = () => useQuery(credentialsQuery)
 
 /**
- * Saves a key or verified GPU worker endpoint (Theorem checks it with the
- * provider first) or removes the person's own. Either can change which models
- * or pipelines the person can run, so the picker's list is read again too.
+ * Saves a key (Theorem checks it with the provider first) or removes the person's own.
+ * Either can change which models the person can run, so the picker's list is read again too.
  */
 export function useCredentialMutations(provider: string) {
   const queryClient = useQueryClient()
@@ -50,22 +40,10 @@ export function useCredentialMutations(provider: string) {
     ])
   const path = `/api/chat/v1/credentials/${encodeURIComponent(provider)}`
   const save = useMutation({
-    mutationFn: (input: SaveCredentialInput) => {
-      const body =
-        typeof input === 'string'
-          ? { apiKey: input }
-          : {
-              ...(input.endpointUrl !== undefined
-                ? { endpointUrl: input.endpointUrl }
-                : {}),
-              ...(input.apiKey !== undefined && input.apiKey.length > 0
-                ? { apiKey: input.apiKey }
-                : {}),
-            }
-      return mutate((headers) =>
-        theoremJson<Credential>(path, { method: 'PUT', headers, body }),
-      )
-    },
+    mutationFn: (apiKey: string) =>
+      mutate((headers) =>
+        theoremJson<Credential>(path, { method: 'PUT', headers, body: { apiKey } }),
+      ),
     onSettled: settle,
   })
   const remove = useMutation({

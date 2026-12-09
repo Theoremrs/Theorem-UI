@@ -1,7 +1,12 @@
 // SOURCING: @xyflow/react Panel, coss ui Group, Popover and Tooltip. Names the open
 // program and its lineage, and holds the canvas commands that are not about a selection. A blank canvas offers the
 // palette and the templates in place, since it is a place to start, not an error.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Panel, useReactFlow, useStoreApi } from '@xyflow/react'
 import { Field, FieldDescription, FieldLabel } from '@/components/coss/field'
@@ -23,11 +28,15 @@ import { Button } from '@/components/ui/button'
 import {
   forkProgram,
   listPrograms,
+  programAuthorization,
   programKeys,
   programNames,
+  requestApproval,
   saveProgram,
 } from '@/lib/program/api'
-import { useProgramDoc } from '@/lib/program/store'
+import { startProgramRun } from '@/lib/program/run'
+import { sameDocument, useProgramDoc } from '@/lib/program/store'
+import { describeError } from '@/lib/theorem/client'
 import { freeName } from './new-graph'
 import { AddNoteMenu } from './program-annotations'
 import { usePalette } from './palette'
@@ -42,11 +51,42 @@ export function ProgramHeader() {
   const addNote = useProgramDoc((doc) => doc.addNote)
   const setIdentity = useProgramDoc((doc) => doc.setIdentity)
   const nodeId = useProgramDoc((doc) => doc.nodeId)
+  const run = useProgramDoc((doc) => doc.run)
   const openPalette = usePalette((palette) => palette.openAt)
   const flow = useReactFlow()
   const store = useStoreApi()
   const navigate = useNavigate()
   const client = useQueryClient()
+  const startRun = useMutation({
+    mutationKey: programKeys.run(),
+    mutationFn: async () => {
+      const { program: current, layout, tweaks, setRunFailure } =
+        useProgramDoc.getState()
+      if (!current || current.nodes.length === 0) return
+      const still = sameDocument()
+      try {
+        let authorization = await programAuthorization(current)
+        if (!authorization) {
+          await requestApproval(current)
+          authorization = await programAuthorization(current)
+        }
+        if (!still()) return
+        if (authorization) {
+          await startProgramRun(
+            { pinned_nodes: layout.pins ?? {}, tweaks },
+            authorization,
+          )
+        } else {
+          setRunFailure('This graph needs approval before it runs.')
+        }
+      } catch (failure) {
+        if (still()) setRunFailure(describeError(failure))
+      }
+    },
+  })
+  const running =
+    Boolean(run?.active) ||
+    useIsMutating({ mutationKey: programKeys.run() }) > 0
   const fork = useMutation({
     mutationFn: async () => {
       const doc = useProgramDoc.getState()
@@ -146,6 +186,7 @@ export function ProgramHeader() {
           </Popover>
           <GroupSeparator />
           <Button
+            type="button"
             size="sm"
             variant="outline"
             onClick={() => {
@@ -156,6 +197,24 @@ export function ProgramHeader() {
             <Icon.AddNode className="size-4" />
             Add node
           </Button>
+          {program.nodes.length > 0 && (
+            <>
+              <GroupSeparator />
+              <Button
+                type="button"
+                size="sm"
+                disabled={running}
+                onClick={() => {
+                  if (client.isMutating({ mutationKey: programKeys.run() }) > 0)
+                    return
+                  startRun.mutate()
+                }}
+              >
+                <Icon.Play className="size-3.5" />
+                {running ? 'Running' : 'Run'}
+              </Button>
+            </>
+          )}
           <GroupSeparator />
           <Tooltip>
             <TooltipTrigger
@@ -195,8 +254,8 @@ export function ProgramHeader() {
       </Panel>
       {program.nodes.length === 0 && (
         <StartPanel
-          message="This canvas is blank."
-          action="Add the first node"
+          message="Start a graph"
+          action="Add node"
           onAction={() => {
             const { anchor, screen } = center()
             openPalette(anchor, screen)
