@@ -447,7 +447,289 @@ export function createTrackerClient(opts: ClientOptions = {}) {
         opts,
       )
     },
+
+    getImageCapability(modelId: string) {
+      return requestJson<{ capability: ReconciledImageCapabilityWire }>(
+        `/api/media/v1/capabilities/${modelId.split('/').map(encodeURIComponent).join('/')}`,
+        { method: 'GET', headers: buildHeaders(opts, false) },
+        opts,
+      )
+    },
+
+    listSpatialScenes() {
+      return requestJson<{ scenes: SpatialSceneWire[] }>(
+        '/api/media/v1/conditioning/scenes',
+        { method: 'GET', headers: buildHeaders(opts, false) },
+        opts,
+      )
+    },
+
+    getSpatialScene(sceneId: string) {
+      return requestJson<{ scene: SpatialSceneWire }>(
+        `/api/media/v1/conditioning/scenes/${encodeURIComponent(sceneId)}`,
+        { method: 'GET', headers: buildHeaders(opts, false) },
+        opts,
+      )
+    },
+
+    saveSpatialScene(payload: {
+      sceneId: string
+      title?: string
+      authoritativeKind: 'cad_architecture' | 'fictional_articulated_rig' | 'generic_scene'
+      coordinateFrame?: 'right_handed_y_up_meters' | 'right_handed_z_up_meters'
+      nativeSourceRef?: string
+      editableParameters?: Record<string, unknown>
+      expectedRevision?: number
+    }) {
+      return requestJson<{ scene: SpatialSceneWire }>(
+        '/api/media/v1/conditioning/scenes',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `spatial-scene:${payload.sceneId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    renderSpatialScene(
+      sceneId: string,
+      payload: {
+        camera?: SpatialCameraWire
+        passes?: SpatialPassKindWire[]
+        exportGltf?: boolean
+      } = {},
+    ) {
+      return requestJson<SpatialRenderBundleWire>(
+        `/api/media/v1/conditioning/scenes/${encodeURIComponent(sceneId)}/render`,
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `spatial-render:${sceneId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    executeSpatialConditioning(payload: {
+      sceneId: string
+      sceneRevision?: number
+      camera?: SpatialCameraWire
+      requestedMode: ConditioningModeWire
+      authorizedDowngradeMode?: ConditioningModeWire | null
+      modelId: string
+      prompt: string
+      aspectRatio?: string
+      requiredReferenceIds?: string[]
+      optionalReferenceIds?: string[]
+      spatialPasses?: SpatialPassWire[]
+      targetArtifactId?: string
+      targetSlotId?: string
+    }) {
+      return requestJson<{
+        receipt: ConditioningReceiptWire
+        artifact?: MixedArtifactWire
+      }>(
+        '/api/media/v1/conditioning/execute',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `spatial-exec:${payload.sceneId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    recordPortraitParticipantReview(payload: {
+      referenceId: string
+      candidateAssetIds: string[]
+      preferredCandidateAssetId?: string
+      feelsRepresentative: boolean
+      qualitativeNotes: string
+    }) {
+      return requestJson<{ review: PortraitParticipantReviewWire }>(
+        '/api/media/v1/conditioning/reviews',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `portrait-review:${payload.referenceId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    getLearningPolicy() {
+      return requestJson<{ policy: TenantLearningPolicyWire }>(
+        '/api/media/v1/conditioning/learning-policy',
+        { method: 'GET', headers: buildHeaders(opts, false) },
+        opts,
+      )
+    },
+
+    updateLearningPolicy(payload: {
+      experienceOptOut: boolean
+      allowPrivatePortraitTraining?: boolean
+    }) {
+      return requestJson<{ policy: TenantLearningPolicyWire }>(
+        '/api/media/v1/conditioning/learning-policy',
+        {
+          method: 'PUT',
+          headers: buildHeaders(opts, true, 'learning-policy'),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
   }
+}
+
+export type SpatialPassKindWire =
+  | 'shaded_scene'
+  | 'depth'
+  | 'normal'
+  | 'silhouette'
+  | 'edges'
+  | 'object_region'
+  | 'pose_landmarks'
+
+export type SpatialCameraWire = {
+  cameraId: string
+  revision: number
+  position: [number, number, number]
+  target: [number, number, number]
+  up: [number, number, number]
+  projection:
+    | { kind: 'perspective'; fov_y_deg: number }
+    | { kind: 'orthographic'; height_m: number }
+  extent: [number, number]
+  crop?: [number, number, number, number] | null
+  nearM: number
+  farM: number
+  exposureEv?: number
+}
+
+export type SpatialSceneWire = {
+  sceneId: string
+  tenantId: string
+  revision: number
+  title: string
+  authoritativeKind: 'cad_architecture' | 'fictional_articulated_rig' | 'generic_scene'
+  coordinateFrame: 'right_handed_y_up_meters' | 'right_handed_z_up_meters'
+  nativeSourceRef?: string | null
+  editableParameters: Record<string, unknown>
+  gltfProjectionAssetId?: string | null
+  updatedAtMs: number
+}
+
+export type SpatialPassWire = {
+  passId: string
+  kind: SpatialPassKindWire
+  assetId: string
+  contentUrl?: string
+  sceneId: string
+  sceneRevision: number
+  cameraId: string
+  cameraRevision: number
+  coordinateFrame: string
+  extent: [number, number]
+  semanticTag: string
+}
+
+export type ContactPlausibilityWire = {
+  sceneId: string
+  sceneRevision: number
+  preset: string
+  pelvisToSeatClearanceM?: number | null
+  leftFootToFloorM: number
+  rightFootToFloorM: number
+  maxPenetrationDepthM: number
+  seatContactSupported: boolean
+  floorContactSupported: boolean
+  unsupportedFloating: boolean
+  penetrationDetected: boolean
+  centerOfMassOverSupport: boolean
+  physicsSimulated: boolean
+  unsupportedPhysicsNotes?: string[]
+  diagnostics?: string[]
+}
+
+export type SpatialRenderBundleWire = {
+  scene: SpatialSceneWire
+  camera: SpatialCameraWire
+  passes: SpatialPassWire[]
+  gltfAssetId?: string | null
+  gltfRoundtripVerified?: boolean
+  contactPlausibility?: ContactPlausibilityWire | null
+  paidInferenceInvoked: boolean
+}
+
+export type ConditioningModeWire =
+  | { mode: 'deterministic' }
+  | { mode: 'reference_only' }
+  | { mode: 'dedicated_structural'; required_channels: string[] }
+  | { mode: 'combined'; required_channels: string[] }
+
+export type ReconciledImageCapabilityWire = {
+  modelId: string
+  providerSlug: string
+  supportsGeneration: boolean
+  supportsReferenceEditing: boolean
+  effectiveMaxReferences: number
+  verifiedStructuralControls: string[]
+  supportsCombinedMode: boolean
+  discrepancies: Array<{
+    field: string
+    publicCatalogValue: string
+    endpointValue: string
+    reconciledValue: string
+  }>
+  adapterRevision: string
+}
+
+export type ConditioningReceiptWire = {
+  receiptId: string
+  requestId: string
+  tenantId: string
+  sceneId: string
+  sceneRevision: number
+  cameraId: string
+  cameraRevision: number
+  requestedMode: ConditioningModeWire
+  effectiveMode?: ConditioningModeWire | null
+  downgraded: boolean
+  provider: string
+  modelId: string
+  adapterRevision: string
+  effectiveMaxReferences: number
+  outputAssetId?: string | null
+  outputByteLength?: number | null
+  estimatedCostUsd: number
+  errorKind?: string | null
+  errorDetail?: string | null
+  finishReason?: string | null
+  adherenceAssessed: boolean
+  staleFenced: boolean
+  learningEligible: boolean
+  createdAtMs: number
+}
+
+export type PortraitParticipantReviewWire = {
+  reviewId: string
+  tenantId: string
+  participantPrincipal: string
+  referenceId: string
+  candidateAssetIds: string[]
+  preferredCandidateAssetId?: string | null
+  feelsRepresentative: boolean
+  qualitativeNotes: string
+  createdAtMs: number
+}
+
+export type TenantLearningPolicyWire = {
+  tenantId: string
+  experienceOptOut: boolean
+  allowPrivatePortraitTraining: boolean
+  updatedAtMs: number
 }
 
 export type ArtifactFeedbackWire = {

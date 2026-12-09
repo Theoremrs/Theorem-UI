@@ -7,6 +7,7 @@ import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { useActiveProject } from '@/components/shell/projects'
 import {
+  mixedArtifactKeys,
   placeArtifactOnCanvas,
   useMixedArtifact,
 } from '@/lib/artifacts/mixed-artifact'
@@ -161,6 +162,11 @@ export function LiveMixedArtifact({
         }}
         onSubmitFeedback={async (payload) => {
           await submitFeedback(payload)
+        }}
+        onRefreshArtifact={() => {
+          void queryClient.invalidateQueries({
+            queryKey: mixedArtifactKeys.detail(model.artifactId),
+          })
         }}
       />
     </div>

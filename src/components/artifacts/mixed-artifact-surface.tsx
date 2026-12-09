@@ -4,6 +4,7 @@
 // W-06, W-07, W-08, I-08; CAN-030..032, AC-14, AC-18, AC-27).
 import { useEffect, useState } from 'react'
 import { ImageActions } from '@/components/assistant-ui/elements/image'
+import { SpatialConditioningPanel } from './spatial-conditioning-panel'
 
 export type DurableMediaSlot = {
   slotId: string
@@ -61,6 +62,7 @@ export type MixedArtifactSurfaceProps = {
   onEditSlot?: (slotId: string, prompt: string) => Promise<void> | void
   onUploadSlotImage?: (slotId: string, file: File) => Promise<void> | void
   onSubmitFeedback?: (payload: { summary: string; slotId?: string }) => Promise<void> | void
+  onRefreshArtifact?: () => void
   onUpdateInstallationState?: (
     installationId: string,
     key: string,
@@ -77,6 +79,7 @@ export function MixedArtifactSurface({
   onEditSlot,
   onUploadSlotImage,
   onSubmitFeedback,
+  onRefreshArtifact,
   onUpdateInstallationState,
 }: MixedArtifactSurfaceProps) {
   const [slotPrompts, setSlotPrompts] = useState<Record<string, string>>(() =>
@@ -446,6 +449,17 @@ export function MixedArtifactSurface({
           ) : null}
         </div>
       ) : null}
+
+      <SpatialConditioningPanel
+        artifactId={artifact.artifactId}
+        mediaSlots={artifact.mediaSlots}
+        initialSceneId={
+          typeof artifact.parameters.sceneId === 'string'
+            ? artifact.parameters.sceneId
+            : undefined
+        }
+        onArtifactUpdated={onRefreshArtifact}
+      />
 
       {installations.length > 0 ? (
         <div
