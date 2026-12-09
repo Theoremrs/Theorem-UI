@@ -523,6 +523,8 @@ export function createTrackerClient(opts: ClientOptions = {}) {
       requiredReferenceIds?: string[]
       optionalReferenceIds?: string[]
       spatialPasses?: SpatialPassWire[]
+      providerOptions?: Record<string, unknown>
+      seed?: number
       targetArtifactId?: string
       targetSlotId?: string
     }) {
@@ -701,6 +703,7 @@ export type ConditioningReceiptWire = {
   modelId: string
   adapterRevision: string
   effectiveMaxReferences: number
+  controlConsumed?: boolean
   outputAssetId?: string | null
   outputByteLength?: number | null
   estimatedCostUsd: number

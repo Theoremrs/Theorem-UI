@@ -68,6 +68,9 @@ const SILHOUETTE: Record<string, string> = {
 
 function operatorFamilyBadge(node: ProgramNode): { tag: string; tone: string } {
   const id = node.block_id.toLowerCase()
+  if (id.includes('.spatial.')) {
+    return { tag: '3D', tone: 'text-cyan-400 bg-cyan-500/10' }
+  }
   if (id.includes('.media.') || id.includes('image')) {
     return { tag: 'MEDIA', tone: 'text-rose-400 bg-rose-500/10' }
   }
@@ -497,13 +500,46 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
       : undefined
   if (!raw) return null
 
-  // 1. Direct durable media asset preview (image_generate / image_edit)
+  // 1a. Spatial passes preview (Fuse 3D Rig / Render Deterministic Spatial Passes)
+  const spatialPasses = Array.isArray(raw.passes)
+    ? (raw.passes as Array<Record<string, unknown>>).filter(
+        (pass) => typeof pass.assetId === 'string' && typeof pass.kind === 'string',
+      )
+    : []
+  if (spatialPasses.length > 0) {
+    return <SpatialPassNodePreview nodeId={nodeId} raw={raw} passes={spatialPasses} />
+  }
+
+  // 1b. Direct durable media asset preview (image_generate / image_edit / condition_image / observe_subject)
   const directContentUrl =
-    typeof raw.contentUrl === 'string' ? raw.contentUrl : undefined
+    typeof raw.contentUrl === 'string'
+      ? raw.contentUrl
+      : typeof raw.previewContentUrl === 'string'
+        ? raw.previewContentUrl
+        : undefined
   const directAssetId = typeof raw.assetId === 'string' ? raw.assetId : undefined
   if (directContentUrl) {
     const origin =
       typeof raw.originAssetId === 'string' ? raw.originAssetId : undefined
+    const receipt =
+      raw.receipt && typeof raw.receipt === 'object'
+        ? (raw.receipt as Record<string, unknown>)
+        : undefined
+    const controlConsumed =
+      typeof raw.controlConsumed === 'boolean'
+        ? raw.controlConsumed
+        : typeof receipt?.controlConsumed === 'boolean'
+          ? receipt.controlConsumed
+          : undefined
+    const effectiveMode =
+      receipt?.effectiveMode && typeof receipt.effectiveMode === 'object'
+        ? String((receipt.effectiveMode as Record<string, unknown>).mode ?? '')
+        : undefined
+    const obsCount = Array.isArray(raw.observationIds)
+      ? raw.observationIds.length
+      : undefined
+    const vertexCount =
+      typeof raw.vertexCount === 'number' ? raw.vertexCount : undefined
     return (
       <div
         data-slot="node-output-preview"
@@ -513,11 +549,32 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
           <img
             src={directContentUrl}
             alt={directAssetId ?? nodeId}
-            className="max-h-32 w-full object-cover"
+            loading="lazy"
+            className="max-h-36 w-full object-contain"
           />
         </div>
+        {controlConsumed !== undefined ? (
+          <p className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px]">
+            <span
+              className={
+                controlConsumed
+                  ? 'rounded bg-emerald-500/12 px-1.5 py-0.5 text-emerald-400'
+                  : 'rounded bg-amber-500/12 px-1.5 py-0.5 text-amber-400'
+              }
+            >
+              {controlConsumed ? '3D control active' : 'control off'}
+            </span>
+            {effectiveMode ? (
+              <span className="truncate text-ink-muted">{effectiveMode}</span>
+            ) : null}
+          </p>
+        ) : null}
         <p className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-ink-muted">
-          <span className="truncate">{directAssetId ?? 'durable asset'}</span>
+          <span className="truncate">
+            {obsCount !== undefined
+              ? `${obsCount} view${obsCount === 1 ? '' : 's'}${vertexCount ? ` · ${vertexCount.toLocaleString()} verts` : ''}`
+              : (directAssetId ?? 'durable asset')}
+          </span>
           {origin ? <span className="shrink-0 text-amber-400">edited</span> : null}
         </p>
       </div>
@@ -631,6 +688,71 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
   }
 
   return null
+}
+
+function SpatialPassNodePreview({
+  nodeId,
+  raw,
+  passes,
+}: {
+  nodeId: string
+  raw: Record<string, unknown>
+  passes: Array<Record<string, unknown>>
+}) {
+  const defaultKind =
+    passes.find((p) => p.kind === 'depth')?.kind ?? passes[0]?.kind ?? 'depth'
+  const [activeKind, setActiveKind] = useState(String(defaultKind))
+  const current =
+    passes.find((p) => String(p.kind) === activeKind) ?? passes[0]!
+  const passAssetId = String(current.assetId)
+  const passUrl =
+    typeof current.contentUrl === 'string'
+      ? current.contentUrl
+      : `/api/media/v1/assets/${encodeURIComponent(passAssetId)}`
+  const gltfId =
+    typeof raw.gltfAssetId === 'string' ? raw.gltfAssetId : undefined
+  return (
+    <div
+      data-slot="node-output-preview"
+      className="nodrag border-t border-separator/80 px-2.5 py-2"
+    >
+      <div className="overflow-hidden rounded border border-separator/70 bg-sheet">
+        <img
+          src={passUrl}
+          alt={`${nodeId} ${String(current.kind)} pass`}
+          loading="lazy"
+          className="max-h-36 w-full object-contain"
+        />
+      </div>
+      {passes.length > 1 ? (
+        <div className="mt-1.5 flex flex-wrap gap-1" role="group" aria-label="Spatial pass channels">
+          {passes.slice(0, 6).map((pass) => {
+            const kind = String(pass.kind)
+            const active = kind === String(current.kind)
+            return (
+              <button
+                key={String(pass.passId ?? kind)}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setActiveKind(kind)}
+                className={
+                  active
+                    ? 'rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] text-cyan-300'
+                    : 'rounded bg-sheet px-1.5 py-0.5 font-mono text-[9px] text-ink-muted hover:text-ink'
+                }
+              >
+                {kind.replaceAll('_', ' ')}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+      <p className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-ink-muted">
+        <span className="truncate">{passes.length} pass{passes.length === 1 ? '' : 'es'}</span>
+        {gltfId ? <span className="shrink-0 text-cyan-400">glTF</span> : null}
+      </p>
+    </div>
+  )
 }
 
 /** What an Affordance node runs, on its face, so the graph reads without opening each node. */

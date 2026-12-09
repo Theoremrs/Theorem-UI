@@ -142,8 +142,10 @@ export function SpatialConditioningPanel({
   const [activePassKind, setActivePassKind] = useState<SpatialPassKindWire>('shaded_scene')
   const [isRendering, setIsRendering] = useState(false)
 
-  const [modelId, setModelId] = useState('qwen/qwen-image-3')
+  const [modelId, setModelId] = useState('Qwen/Qwen-Image-2.1')
   const [modeChoice, setModeChoice] = useState<ModeChoice>('deterministic')
+  const [controlContextScale, setControlContextScale] = useState(1.0)
+  const [seed, setSeed] = useState(42)
   const [conditioningPrompt, setConditioningPrompt] = useState(
     'Warm daylight studio photograph matching the exact camera framing and geometry.',
   )
@@ -271,6 +273,7 @@ export function SpatialConditioningPanel({
       }
 
       const targetSlotId = mediaSlots[0]?.slotId ?? 'spatial_candidate'
+      const isStructural = modeChoice === 'dedicated_structural' || modeChoice === 'combined'
       const result = await client.executeSpatialConditioning({
         sceneId: currentScene.sceneId,
         sceneRevision: currentScene.revision,
@@ -279,6 +282,10 @@ export function SpatialConditioningPanel({
         modelId,
         prompt: conditioningPrompt,
         spatialPasses: currentPasses,
+        providerOptions: isStructural
+          ? { control_context_scale: controlContextScale }
+          : undefined,
+        seed,
         targetArtifactId: artifactId,
         targetSlotId,
       })
@@ -515,6 +522,7 @@ export function SpatialConditioningPanel({
                     onChange={(event) => void handleInspectCapability(event.target.value)}
                     className="w-full rounded border border-border bg-muted/60 px-2 py-1 text-xs"
                   >
+                    <option value="Qwen/Qwen-Image-2.1">Qwen/Qwen-Image-2.1 (ControlNet-Union)</option>
                     <option value="qwen/qwen-image-3">qwen/qwen-image-3</option>
                     <option value="qwen/qwen-image-3-pro">qwen/qwen-image-3-pro</option>
                     <option value="black-forest-labs/flux-3-1-image">
@@ -524,6 +532,34 @@ export function SpatialConditioningPanel({
                       google/gemini-nano-banana-3
                     </option>
                   </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="font-mono text-[10px] opacity-80">controlContextScale</span>
+                  <input
+                    aria-label="Control context scale"
+                    type="number"
+                    step="0.05"
+                    min="0"
+                    max="2"
+                    value={controlContextScale}
+                    onChange={(event) => setControlContextScale(Number(event.target.value))}
+                    className="w-full rounded bg-muted/60 px-2 py-1 focus:outline-1 focus:outline-ring"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-mono text-[10px] opacity-80">seed</span>
+                  <input
+                    aria-label="Generation seed"
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={seed}
+                    onChange={(event) => setSeed(Number(event.target.value))}
+                    className="w-full rounded bg-muted/60 px-2 py-1 focus:outline-1 focus:outline-ring"
+                  />
                 </label>
               </div>
 
@@ -700,6 +736,8 @@ export function SpatialConditioningPanel({
                     <dd className="truncate text-ink">{receipt.receiptId}</dd>
                     <dt>Model</dt>
                     <dd className="truncate text-ink">{receipt.modelId}</dd>
+                    <dt>Control consumed</dt>
+                    <dd className="text-ink">{String(receipt.controlConsumed ?? false)}</dd>
                     <dt>Stale fenced</dt>
                     <dd className="text-ink">{String(receipt.staleFenced)}</dd>
                     <dt>Learning</dt>

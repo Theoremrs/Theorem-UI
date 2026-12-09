@@ -24,6 +24,7 @@ import type {
 } from './api'
 import { validateEdge } from './api'
 import { nodeIdFor } from './flow'
+import { declaredParameters } from './parameters'
 
 type Positions = Record<string, { x: number; y: number }>
 type Sizes = Record<string, { width: number; height: number }>
@@ -709,11 +710,13 @@ function kindFields(entry: CatalogEntry): Record<string, unknown> {
     case 'source':
       return {
         kind,
-        // A page fetch reads the web; every other source reads a table of this tenant.
+        // A page fetch reads the web; photo references read media assets; other sources read a tenant table.
         selector:
           entry.group === 'monitor'
             ? { plane: 'rusty_web', label: '', predicates: { op: entry.id } }
-            : { plane: 'tenant_graph', label: '', predicates: {} },
+            : entry.id === 'theorem.media.photo_references'
+              ? { plane: 'tenant_graph', label: 'TheoremMediaAsset', predicates: {} }
+              : { plane: 'tenant_graph', label: '', predicates: {} },
       }
     case 'sentinel':
       return {
@@ -723,7 +726,12 @@ function kindFields(entry: CatalogEntry): Record<string, unknown> {
         target_derivation_id: '',
       }
     case 'rule':
-      return { kind, expression_root: '' }
+      return {
+        kind,
+        expression_root: entry.id.startsWith('theorem.')
+          ? `expr:sha256:${entry.id}`
+          : '',
+      }
     case 'verify':
       return { kind, verifier_id: entry.id }
     case 'fold':
@@ -763,6 +771,15 @@ export function nodeFromEntry(
   entry: CatalogEntry,
 ): ProgramNode {
   const id = nodeIdFor(program, entry.class_name ?? entry.id)
+  const defaultParameters: Record<string, JsonValue> = {}
+  if (entry.contract) {
+    const tempNode = { contract: entry.contract } as ProgramNode
+    for (const parameter of declaredParameters(tempNode)) {
+      if (parameter.defaultValue !== undefined) {
+        defaultParameters[parameter.name] = parameter.defaultValue as JsonValue
+      }
+    }
+  }
   return {
     id,
     block_id: entry.id,
@@ -771,6 +788,9 @@ export function nodeFromEntry(
     outputs: entry.output_ports,
     bypassed: false,
     muted: false,
+    ...(Object.keys(defaultParameters).length > 0
+      ? { parameters: defaultParameters }
+      : {}),
     ...kindFields(entry),
     // A monitor sentinel records its conclusion under a target of its own.
     ...(entry.node_kind === 'sentinel' && entry.group === 'monitor'

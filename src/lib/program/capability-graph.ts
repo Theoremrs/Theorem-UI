@@ -123,7 +123,10 @@ export function capabilityNodeToCatalogEntry(
           name: node.toolName ?? node.id,
           description: node.summary,
           input_schema: (node.parameterSchema ?? { type: 'object' }) as JsonValue,
-          has_side_effects: node.effectClass !== 'read' && node.effectClass !== 'none',
+          has_side_effects:
+            node.effectClass !== 'read' &&
+            node.effectClass !== 'none' &&
+            node.effectClass !== 'reversible',
         },
       ],
     },

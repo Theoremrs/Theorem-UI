@@ -55,6 +55,7 @@ import type {
   PromotedParameterPort,
 } from '@/lib/canvas/component-stack'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
+import { ParameterWidgets } from './parameter-widgets'
 import { AuthorityChoice } from './standing-sections'
 
 const SEMIRINGS = [
@@ -217,7 +218,13 @@ function LongParameter({
 
 function KindFields({ node }: { node: ProgramNode }) {
   const patchNode = useProgramDoc((doc) => doc.patchNode)
-  const long = declaredParameters(node).filter(isLongParameter)
+  const declared = declaredParameters(node)
+  const long = declared.filter(isLongParameter)
+  const inlineCount = declared.filter(
+    (parameter) =>
+      !isLongParameter(parameter) &&
+      !node.inputs.some((port) => port.id === parameter.name),
+  ).length
   const {
     id: _id,
     block_id: _block,
@@ -233,13 +240,20 @@ function KindFields({ node }: { node: ProgramNode }) {
     pinned_content_id: _pinned,
     ...rest
   } = node as unknown as Record<string, unknown>
-  // These blocks are set through their own editors; what they run is theirs, not a raw field.
+  // Declared parameters are edited through their typed widgets; keep raw fields for everything else.
   const fields = Object.entries(rest).filter(
     ([name]) =>
-      long.length === 0 || (name !== 'affordance_id' && name !== 'parameters'),
+      (declared.length === 0 || name !== 'parameters') &&
+      (long.length === 0 || name !== 'affordance_id') &&
+      !(
+        (node.block_id.startsWith('theorem.spatial.') ||
+          node.block_id.startsWith('theorem.media.')) &&
+        (name === 'expression_root' || name === 'selector' || name === 'sink_id')
+      ),
   )
   return (
     <>
+      {inlineCount > 0 && <ParameterWidgets node={node} compact={false} />}
       {fields.map(([name, value]) => (
         <FieldEditor
           key={`${node.id}:${name}`}
@@ -354,6 +368,54 @@ function ValueView({ value }: { value: ProgramValueRef }) {
   )
 }
 
+function OutputMediaSummary({ value }: { value: ProgramValueRef }) {
+  if (value.storage !== 'inline' || !value.value || typeof value.value !== 'object') {
+    return null
+  }
+  const raw = value.value as Record<string, unknown>
+  const contentUrl =
+    typeof raw.contentUrl === 'string'
+      ? raw.contentUrl
+      : typeof raw.previewContentUrl === 'string'
+        ? raw.previewContentUrl
+        : undefined
+  const receipt =
+    raw.receipt && typeof raw.receipt === 'object'
+      ? (raw.receipt as Record<string, unknown>)
+      : undefined
+  const controlConsumed =
+    typeof raw.controlConsumed === 'boolean'
+      ? raw.controlConsumed
+      : typeof receipt?.controlConsumed === 'boolean'
+        ? receipt.controlConsumed
+        : undefined
+  const effectiveMode =
+    receipt?.effectiveMode && typeof receipt.effectiveMode === 'object'
+      ? String((receipt.effectiveMode as Record<string, unknown>).mode ?? '')
+      : undefined
+  if (!contentUrl && controlConsumed === undefined) return null
+  return (
+    <div className="flex flex-col gap-1.5 rounded-md border border-separator bg-sheet p-2">
+      {contentUrl ? (
+        <img
+          src={contentUrl}
+          alt={typeof raw.assetId === 'string' ? raw.assetId : 'Node output preview'}
+          loading="lazy"
+          className="max-h-56 w-full rounded object-contain"
+        />
+      ) : null}
+      {controlConsumed !== undefined ? (
+        <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+          <Badge variant={controlConsumed ? 'secondary' : 'outline'} size="sm">
+            {controlConsumed ? 'control_consumed: true' : 'control_consumed: false'}
+          </Badge>
+          {effectiveMode ? <span className="text-ink-muted">{effectiveMode}</span> : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function Output({ inspection }: { inspection: ProgramNodeInspection }) {
   const pins = useProgramDoc((doc) => doc.layout.pins)
   const setPins = useProgramDoc((doc) => doc.setPins)
@@ -362,6 +424,7 @@ function Output({ inspection }: { inspection: ProgramNodeInspection }) {
   const output = inspection.outputs
   return (
     <>
+      {output && <OutputMediaSummary value={output} />}
       {output && <ValueView value={output} />}
       {inspection.stale && (
         <Notice variant="warning">

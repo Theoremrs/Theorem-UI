@@ -85,8 +85,9 @@ export type PortClass =
  * sockets & wires; the glyph carries the same distinction without relying on hue alone.
  */
 export function portClass(shapeId: string, tabular = false): PortClass {
-  if (/media|image|asset|png|picture/i.test(shapeId)) return 'media'
-  if (/artifact|observable|openui|html|mixed/i.test(shapeId)) return 'artifact'
+  if (/media|image|asset|png|picture|photo/i.test(shapeId)) return 'media'
+  if (/artifact|observable|openui|html|mixed|spatial|passes|observations|scene/i.test(shapeId))
+    return 'artifact'
   if (/text|prompt|conditioning/i.test(shapeId)) return 'text'
   if (tabular || /tabular|variables|columns|table|metrics|data/i.test(shapeId))
     return 'table'
@@ -116,7 +117,10 @@ export const PORT_COLOR: Record<PortClass, string> = {
  */
 export const showsSchema = (node: ProgramNode) =>
   node.kind === 'compound' ||
-  (node.kind === 'source' && node.selector.plane === 'tenant_graph') ||
+  (node.kind === 'source' &&
+    node.selector.plane === 'tenant_graph' &&
+    !node.block_id.startsWith('theorem.media.') &&
+    !node.block_id.startsWith('theorem.spatial.')) ||
   [...node.inputs, ...node.outputs].some((port) => port.column_contract)
 
 /** Programs run left to right, with room between columns for their wires. */

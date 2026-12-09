@@ -6,11 +6,14 @@ import type { ProgramNode } from './contracts'
 export type Parameter = {
   name: string
   title: string
-  control: 'code' | 'combo' | 'json' | 'number' | 'text' | 'toggle'
+  control: 'code' | 'combo' | 'json' | 'media_assets' | 'number' | 'text' | 'toggle'
   /** The language a code parameter is written in. */
   language?: string
   options: Array<string>
   defaultValue: unknown
+  minimum?: number
+  maximum?: number
+  step?: number
   /** The shape an input port takes when this parameter arrives on one. */
   portShape?: string
 }
@@ -20,8 +23,11 @@ type Declaration = {
   title?: string
   enum?: Array<unknown>
   default?: unknown
+  minimum?: number
+  maximum?: number
+  step?: number
   'x-port-shape'?: string
-  'x-control'?: 'code' | 'json'
+  'x-control'?: 'code' | 'json' | 'media_assets'
   'x-language'?: string
 }
 
@@ -59,6 +65,9 @@ export function declaredParameters(node: ProgramNode): Array<Parameter> {
             language: declaration['x-language'],
             options: (declaration.enum ?? []).map(String),
             defaultValue: declaration.default,
+            minimum: declaration.minimum,
+            maximum: declaration.maximum,
+            step: declaration.step,
             portShape: declaration['x-port-shape'],
           },
         ]
