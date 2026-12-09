@@ -335,9 +335,11 @@ Two more things are not in this phase:
 - **No DNS change was made.** Pointing `join.theorem.rs` at the Worker is a separate, reviewed
   operation.
 - The sign-up layer is not part of the publication. The publication ends at its own surfaces. Account
-  creation, guest claim and checkout belong to the identity owner (Django-Theorem `theorem_control`,
-  `apps/identity` / `apps/tenancy` / `apps/billing`). C4 is **design, not enabled**: no guest session,
-  no claim and no cross-domain cookie exist. See PLAN.md "GUEST" and blockers B-GUEST-1..4.
+  creation, guest claim and checkout belong to the identity owner (Django-Theorem `theorem_control`).
+  Guest work is owned by Django-Theorem `apps.guests`, and the UI server holds the guest cookie
+  (C4). Both are off by default, and Rust does not yet run a guest's turn or copy a claimed
+  workspace, so a publication cannot start guest work yet. There is no cross-domain cookie. See
+  PLAN.md "GUEST".
 
 ## 6. What Phase B adds, and what it must not do
 
@@ -347,7 +349,7 @@ Phase B adds:
 - the `join` slug;
 - requests for any extra frame permission, one at a time;
 - the live-model run on authorized test credentials (INT-01, INT-03);
-- the guest path, once the identity owner provides it.
+- the guest path, once Rust runs a guest's turn and copies a claimed workspace (PLAN.md §GUEST).
 
 Phase B must not:
 

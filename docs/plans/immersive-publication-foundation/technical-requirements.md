@@ -71,13 +71,13 @@ The wording is the brief's, unchanged. "Oracle" is the class that closes the ID.
 
 ## Traceability
 
-| WP                          | IDs                    | Contract | Owners extended (paths in [WIRING-REGISTER.md](WIRING-REGISTER.md))                                         |
-| --------------------------- | ---------------------- | -------- | ----------------------------------------------------------------------------------------------------------- |
-| WP0 Baseline                | all (regression floor) | n/a      | [BASELINE.md](BASELINE.md)                                                                                  |
-| WP1 PUB                     | PUB-01..04             | C2       | `theorem_publish.rs` + `theorem_publish_immersive.rs`, `conversation_apps.rs`, UI publish proxy, `/p/$slug` |
-| WP2 SURF                    | SURF-01..03            | C3       | `lib/blocks/bridge.ts`, `sandbox/protocol.ts`, `sandbox/app-bridge.ts`, `lib/immersive/surfaces.ts`         |
-| WP3 XAN                     | XAN-01..03             | C1       | `theorem_xanadu.rs`, `theorem_chat_xanadu.rs`, `theorem_chat_turns.rs`, `lib/theorem/xanadu-expansion.ts`   |
-| WP4 SCENE                   | SCENE-01..03           | C5       | `lib/immersive/{events,work-projection,narrative,ending,scene-state,host-events}.ts`                        |
-| WP5 GUEST                   | GUEST-01..06           | C4       | design only: `public_audience.rs`, `src/server/theorem-auth.ts` ([PLAN.md](PLAN.md) §GUEST)                 |
-| WP6 Reference + integration | INT-01..03             | all      | `test/fixtures/immersive/reference-publication.html`, `scripts/immersive/publish-reference.mjs`             |
-| WP7 Handoff                 | INT-04                 | all      | [AUTHORING-SDK.md](AUTHORING-SDK.md)                                                                        |
+| WP                          | IDs                    | Contract | Owners extended (paths in [WIRING-REGISTER.md](WIRING-REGISTER.md))                                                                   |
+| --------------------------- | ---------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| WP0 Baseline                | all (regression floor) | n/a      | [BASELINE.md](BASELINE.md)                                                                                                            |
+| WP1 PUB                     | PUB-01..04             | C2       | `theorem_publish.rs` + `theorem_publish_immersive.rs`, `conversation_apps.rs`, UI publish proxy, `/p/$slug`                           |
+| WP2 SURF                    | SURF-01..03            | C3       | `lib/blocks/bridge.ts`, `sandbox/protocol.ts`, `sandbox/app-bridge.ts`, `lib/immersive/surfaces.ts`                                   |
+| WP3 XAN                     | XAN-01..03             | C1       | `theorem_xanadu.rs`, `theorem_chat_xanadu.rs`, `theorem_chat_turns.rs`, `lib/theorem/xanadu-expansion.ts`                             |
+| WP4 SCENE                   | SCENE-01..03           | C5       | `lib/immersive/{events,work-projection,narrative,ending,scene-state,host-events}.ts`                                                  |
+| WP5 GUEST                   | GUEST-01..06           | C4       | Django-Theorem `apps.guests`; UI `server/guest-session.ts`; next: `public_audience.rs`, `theorem-auth.ts` ([PLAN.md](PLAN.md) §GUEST) |
+| WP6 Reference + integration | INT-01..03             | all      | `test/fixtures/immersive/reference-publication.html`, `scripts/immersive/publish-reference.mjs`                                       |
+| WP7 Handoff                 | INT-04                 | all      | [AUTHORING-SDK.md](AUTHORING-SDK.md)                                                                                                  |

@@ -36,20 +36,20 @@ Rust paths are under `rustyredcore_THG/crates/`. UI paths are under `src/`.
 
 ## 3. Auth callback → … → same working session (GUEST)
 
-| #   | Hop                                    | Status                                                                                                                                                         |
-| --- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 3.1 | Auth callback → identity/control plane | Exists for sign-in only: `server/theorem-auth.ts` (OIDC, exact issuer check), Django `apps/identity`. No claim step.                                           |
-| 3.2 | → claim coordinator                    | **Not built.** It needs the authority decision in BASELINE.md.                                                                                                 |
-| 3.3 | → graph/thread/artifact/storage owners | **Not built.** Visitors live in the owner's tenant today, and each tenant has its own store. A claim across tenants would need a journaled copy (PLAN §GUEST). |
-| 3.4 | → receipt + rebind/restore             | **Not built.**                                                                                                                                                 |
+| #   | Hop                                    | Status                                                                                                                                                                         |
+| --- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 3.1 | Auth callback → identity/control plane | Sign-in exists: `server/theorem-auth.ts` (OIDC, exact issuer check), Django `apps/identity`. **The callback does not yet redeem a claim ticket.**                              |
+| 3.2 | → claim coordinator                    | **Owner built:** Django-Theorem `apps.guests` `issue_continuation` / `claim` / `complete_claim` / `abandon_claim` (`/internal/guest/claims…`), Postgres-tested. No caller yet. |
+| 3.3 | → graph/thread/artifact/storage owners | **Not built.** The guest tenant's store must copy the workspace into the account's tenant and report the id mapping to `complete` (PLAN §GUEST, next slice 3).                 |
+| 3.4 | → receipt + rebind/restore             | Partial: `complete` stores the mapping and a receipt and revokes the credential (epoch bump). No subscription rebind; no UI restore.                                           |
 
 ## 4. Budget → admission + reservation → dispatch → reconciliation (GUEST)
 
-| #   | Hop                                         | Status                                                                                                                                                         |
-| --- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 4.1 | Budget → owner admission                    | Partial, by reuse: `admit_routed_turn` (model scope, credentials, delegated actor) and the visitor global cap of 4 runs. No per-visitor budget or reservation. |
-| 4.2 | Reservation across retries/tools/subagents  | **Not built.**                                                                                                                                                 |
-| 4.3 | Usage reconciliation; expiry/cancel fan-out | **Not built.** Cancel reuses `POST /api/chat/v1/runs/:runId/cancel` (`cancelExpansionRun`).                                                                    |
+| #   | Hop                                         | Status                                                                                                                                                                                                            |
+| --- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 4.1 | Budget → owner admission                    | **Owner built:** Django-Theorem `reserve` (per-guest $10, concurrency, global daily cap; fail closed). **Rust does not call it yet**; today's visitor runs still use `admit_routed_turn` and the global cap of 4. |
+| 4.2 | Reservation across retries/tools/subagents  | Retries: idempotent by `runKey` (owner, Postgres-tested). Tools/subagents: not built (they must draw on the same hold in Rust).                                                                                   |
+| 4.3 | Usage reconciliation; expiry/cancel fan-out | Owner: `settle`/`release`; the expiry sweep revokes and releases holds; `/purges` lists store work. Rust settle and the store purge are not built. Cancel reuses `POST /api/chat/v1/runs/:runId/cancel`.          |
 
 ## Cross-repo schema checks
 

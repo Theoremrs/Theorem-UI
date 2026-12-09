@@ -239,12 +239,40 @@ are declared. The server does not read a publication's grants: the expand route 
 and seed alone. That holds only while slots are not bound to real threads. Before they are, the
 server must check the grant and the slot binding (PLAN.md, Open risks).
 
-## C4. Visitor session and claim (GUEST) — contract status: design, not enabled
+## C4. Visitor session and claim (GUEST) — contract status: owner built, off by default
 
-**Owners extended:** the existing visitor principal (`rustyred-thg-server/src/public_audience.rs`,
-`audience:public` bearer + visitor id), the UI server session layer (`src/server/theorem-auth.ts`,
-iron-session) and the existing OIDC sign-in. Recorded in PLAN.md §GUEST with its blockers; no route
-is enabled by default and every entry point fails closed without explicit configuration.
+**Owners:** Django-Theorem `apps.guests` (decided 2026-12-08; full rules in its `docs/guests.md`) and
+the UI server's `server/guest-session.ts`. The Rust guest principal, its reservation calls and the
+claim copy are not built (PLAN.md §GUEST).
+
+Browser ↔ UI server (`/api/guest/v1/session`, no ids ever reach the browser):
+
+| Call   | Answer                                                                                                                                                                 |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `{guest: null}` with no cookie (no call, no allocation); `{guest: {state, expiresAt, budget}}`; `{guest: null, ended: true}` and the cookie cleared when it is refused |
+| `POST` | Same-origin JSON only. `201 {guest, resumed: false}` + `Set-Cookie` on a new start; `200 {guest, resumed: true}` when the cookie still resolves; `409 guest_signed_in` |
+
+`budget` is `{limitMicros, spentMicros, heldMicros, remainingMicros}`. Refusals are `{code}`: the
+control plane's own `guest_*` codes pass through; anything else, and any missing configuration, is
+`503 guest_unavailable` with no cookie. The cookie is `__Host-theorem_guest` (production: `Secure`,
+`HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`).
+
+Trusted servers ↔ Django-Theorem (`/internal/guest`, a `guest:admit` key minted for the guest tenant):
+
+| Route                                    | Caller    | Purpose                                                                                       |
+| ---------------------------------------- | --------- | --------------------------------------------------------------------------------------------- |
+| `POST /workspaces`                       | UI server | Start: `{workspaceId, tenantSlug, projectSlug, state, epoch, expiresAt, budget, credential}`  |
+| `POST /workspaces/resolve`               | UI server | `{credential}` → the workspace without its credential; every unusable credential is `401`     |
+| `POST /reservations`                     | Rust      | `{workspaceId, epoch, runKey}` → hold; `201` new, `200` replay; `402`/`429`/`503`/`409`/`410` |
+| `POST /reservations/{id}/settle`         | Rust      | `{costMicros}`; idempotent for the same cost                                                  |
+| `POST /reservations/{id}/release`        | Rust      | Return the hold unspent                                                                       |
+| `POST /claims/continuations`             | UI server | `{credential}` → single-use `{continuation, expiresAt}`                                       |
+| `POST /claims`                           | UI server | `{continuation, credential, workosUserId, tenantSlug}` → `{claimId, state, source, target}`   |
+| `POST /claims/{id}/complete`, `/abandon` | Rust      | `{mapping, receipt}` (one-to-one) revokes the credential; abandon unfreezes                   |
+| `GET /purges`, `POST /purges/{id}`       | Rust      | Expired workspaces whose store data must be removed                                           |
+
+Bearer secrets (`thg_…` credential, `thc_…` ticket) travel only in bodies and cookies, are stored
+only as digests, and are never logged. Money is integer micros.
 
 ## C5. Scene events and narrative — `theorem.immersive-events/1`, `theorem.immersive-scene/1` (SCENE)
 

@@ -6,22 +6,25 @@ is in [EVIDENCE.md](EVIDENCE.md).
 
 ## Slices delivered (draft PRs, never merged)
 
-| Order | Slice                                                                     | Repo       | Commit      | Contract | IDs advanced              |
-| ----- | ------------------------------------------------------------------------- | ---------- | ----------- | -------- | ------------------------- |
-| 0     | Spec and versioned contracts recorded                                     | Theorem-UI | `67d3cee8`  | C1–C5    | all (definition)          |
-| 1     | Pure scene, event and surface modules                                     | Theorem-UI | `2f108ca7`  | C3, C5   | SURF-03, SCENE-01..03     |
-| 2     | Expand a settled passage into a branch (UI)                               | Theorem-UI | `911c817f`  | C1       | XAN-01..03                |
-| 2     | Expand as one durable server operation                                    | Theorem    | `4db27142d` | C1       | XAN-01..03                |
-| 2a    | Replay a completed expansion before admission                             | Theorem    | `1771b6ccc` | C1       | XAN-02                    |
-| 3     | Immersive publication owner (records, CAS pointer, public projection)     | Theorem    | `997d6747d` | C2       | PUB-01..03                |
-| 4     | Surfaces over the bridge; `@theorem/immersive` library; reference fixture | Theorem-UI | `fdb3ed68`  | C3, C5   | SURF-01..03, SCENE-01..03 |
-| 5     | `/p/$slug`, host allowlist, package import/export, publication stage      | Theorem-UI | `5b30738d`  | C2, C3   | PUB-01..04, INT-04        |
-| 6     | Companion records and checklist                                           | both       | this PR     | n/a      | n/a                       |
-| 7     | Spec-review fixes: immersive routes off by default; concurrent-retry test | Theorem    | `e5f27e399` | C2, C1   | PUB-01..03, XAN-02        |
+| Order | Slice                                                                     | Repo           | Commit      | Contract | IDs advanced              |
+| ----- | ------------------------------------------------------------------------- | -------------- | ----------- | -------- | ------------------------- |
+| 0     | Spec and versioned contracts recorded                                     | Theorem-UI     | `67d3cee8`  | C1–C5    | all (definition)          |
+| 1     | Pure scene, event and surface modules                                     | Theorem-UI     | `2f108ca7`  | C3, C5   | SURF-03, SCENE-01..03     |
+| 2     | Expand a settled passage into a branch (UI)                               | Theorem-UI     | `911c817f`  | C1       | XAN-01..03                |
+| 2     | Expand as one durable server operation                                    | Theorem        | `4db27142d` | C1       | XAN-01..03                |
+| 2a    | Replay a completed expansion before admission                             | Theorem        | `1771b6ccc` | C1       | XAN-02                    |
+| 3     | Immersive publication owner (records, CAS pointer, public projection)     | Theorem        | `997d6747d` | C2       | PUB-01..03                |
+| 4     | Surfaces over the bridge; `@theorem/immersive` library; reference fixture | Theorem-UI     | `fdb3ed68`  | C3, C5   | SURF-01..03, SCENE-01..03 |
+| 5     | `/p/$slug`, host allowlist, package import/export, publication stage      | Theorem-UI     | `5b30738d`  | C2, C3   | PUB-01..04, INT-04        |
+| 6     | Companion records and checklist                                           | both           | this PR     | n/a      | n/a                       |
+| 7     | Spec-review fixes: immersive routes off by default; concurrent-retry test | Theorem        | `e5f27e399` | C2, C1   | PUB-01..03, XAN-02        |
+| 8     | Guest owner: workspaces, budget reservations, claim journal, expiry       | Django-Theorem | `a2b3eef`   | C4       | GUEST-01..06              |
+| 9     | UI server guest session (cookie on deliberate start; passive read)        | Theorem-UI     | `430439a3`  | C4       | GUEST-01                  |
 
 The order was: WP0 baseline, then the contracts, then WP3 alongside the pure WP4 modules, then WP1
 (owner first, then UI) and WP2, then an independent review whose findings were fixed in slices 2a, 3
-and 5. WP5 stopped at design (below). The WP6 mounted journey was not run.
+and 5. WP5 stopped at design until Travis's decisions of 2026-12-08 (below); slices 8 and 9 build its
+owner and the UI session. The WP6 mounted journey was not run.
 
 ## How D1–D6 were applied
 
@@ -35,8 +38,9 @@ and 5. WP5 stopped at design (below). The WP6 mounted journey was not run.
 - **D3.** Three states are kept apart: the immutable revision (Rust), visitor work (canonical chat
   owners, through C1), and narrative/camera/layout state (`narrative.ts`, `scene-state.ts`, pure and
   reversible). `origin: "replay"` events never produce intents (property-tested).
-- **D4.** No auth surface was added. Public reads are credential-free. Guest work is design only and
-  fails closed (below).
+- **D4.** No sign-in surface was added. Public reads are credential-free. Guest decisions (budget,
+  claim, expiry) live in the Django-Theorem owner; the UI server holds only the cookie, and neither
+  authored code nor the browser names a workspace. Every guest entry point fails closed (below).
 - **D5.** Expand is a separate, deliberate operation (drop on the drag-only "Expand here" target, the
   block menu, the `e` key, or the user-message button). Hover, drag-start and reposition send nothing.
   One action mints one operation id. A pending one is resumed, never re-minted.
@@ -73,51 +77,58 @@ and 5. WP5 stopped at design (below). The WP6 mounted journey was not run.
     `THEOREM_IMMERSIVE_PUBLICATIONS_ENABLED` is set. The spec forbids a public access switch in this
     task, and merging to `main` deploys, so mounting them unconditionally would have been that switch.
 
-## GUEST (WP5): design, not enabled
+## GUEST (WP5): owner built, off by default
 
-Nothing in WP5 is enabled. No route, cookie or config was added, so every entry point is closed by
-construction.
+### Decisions (Travis, 2026-12-08)
 
-What exists to reuse (BASELINE.md):
+| Blocker                | Decision                                                                                                                         |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| B-GUEST-1 Authority    | **Django-Theorem** owns guest workspaces, budgets and the claim journal                                                          |
+| B-GUEST-2 Guest tenant | **Approved:** one dedicated guest tenant in Postgres                                                                             |
+| B-GUEST-3 Economics    | **$10 per guest**, funded by the existing OpenRouter key; guest spend never counts against the account's own limit after sign-up |
+| B-GUEST-4 Privacy text | **Open.** No wording approved yet                                                                                                |
 
-- The visitor principal: an `audience:public` bearer plus `X-Theorem-Visitor`. The visitor id is
-  honoured only for a bearer with that scope. The UI proxy (`src/server/theorem-proxy.ts`) forwards the
-  signed-in person's own bearer, so a browser-sent visitor header has no effect there.
-- Visitor runs drop tools. Expansion refuses visitors (`xanadu_expansion_visitor_unsupported`),
-  because a visitor send drops its context references.
+The other limits the spec names (hold per run, global daily cap, concurrency, TTL, new workspaces per
+day, claim ticket lifetime) have no approved value. They are configuration with no default; any one
+missing refuses every guest request and names the setting.
 
-Proposed design, for decision:
+### Built (slices 8 and 9)
 
-1. **Credential.** At the first deliberate interaction, the UI server mints an opaque, host-only,
-   `HttpOnly`, `Secure`, `SameSite=Lax` cookie (no `Domain` attribute, so no broad domain cookie) from
-   a server-side visitor record. The UI server, not the browser, derives `X-Theorem-Visitor` from that
-   record. A client-sent visitor header is always dropped.
-2. **Isolation.** Each visitor gets a workspace in a **dedicated guest tenant** named by config, not
-   the founder's tenant. That makes cross-tenant isolation structural, and founder data and connected
-   accounts unreachable.
-3. **Budget.** A reservation owner admits each run against configured per-visitor and global limits
-   (turns, tokens, cost, time, storage, concurrency, TTL) before dispatch. Tools and subagents draw
-   from the same reservation, and usage is reconciled at settle. A missing limit refuses (fail closed).
-   No numbers are invented here.
-4. **Claim.** Explicit "keep what you started", then a checkpoint, then the existing OIDC sign-in
-   (same-origin callback, state-bound continuation, no token in a URL), then a server-validated claim.
-   Each tenant has its own store, so the claim is a **journaled copy with a complete id mapping** into
-   the account's tenant: one claim per visitor, idempotent for the rightful account, refused for a
-   second. Writes freeze during the claim, and in-flight runs drain or are cancelled with a receipt.
-   The guest credential is revoked on success.
-5. **Cleanup.** An owner-controlled expiry job removes unclaimed guest workspaces and their derived
-   state. Telemetry carries no prompt text.
+- **Django-Theorem `apps.guests`** (`docs/guests.md` there). A workspace is a project in the guest
+  tenant, never a tenant or machine of its own. The visitor credential is 32 random bytes stored as a
+  SHA-256 digest. A run holds money before dispatch under a workspace-then-day row lock (per-guest
+  budget, concurrency, global daily cap), idempotent by `runKey`; settle records real cost. "Keep what
+  you started" issues a single-use ticket; a claim needs the ticket, the credential and an account the
+  UI server asserts from its own sign-in; one claim per workspace, replayable by the rightful account
+  and refused (`409`) to any other. Writes freeze during the claim; completion waits for in-flight
+  holds, needs a one-to-one id mapping and revokes the credential. An expiry sweep revokes unclaimed
+  workspaces past TTL and releases their holds. Guest spend lives only on the guest ledger, so the
+  account's `credit_usd_micros` allowance is untouched by a claim (tested). Routes admit only a
+  `guest:admit` key minted for the guest tenant itself. Off unless `GUEST_ENABLED`.
+- **Theorem-UI `server/guest-session.ts`** (`/api/guest/v1/session`). `GET` never allocates. `POST` is
+  the deliberate start: same-origin and JSON only, refused for a signed-in person, and a reload with
+  the cookie resumes the same workspace. The credential travels only in a host-only `HttpOnly` cookie
+  (`__Host-theorem_guest` in production). Off unless `THEOREM_GUESTS_ENABLED`,
+  `THEOREM_CONTROL_API_URL` and `THEOREM_GUEST_ADMIT_KEY` are set.
 
-**Decisions needed before any of this is built (blockers):**
+### Not built (the next GUEST slices, in order)
 
-- **B-GUEST-1 Authority.** Which owner records guest workspaces, budgets and the claim journal: the
-  Rust control plane (where admission and stores live) or Django-Theorem `apps/tenancy`/`apps/billing`.
-  The authorization forbids rewriting the ownership model to pick one.
-- **B-GUEST-2 Guest tenant.** Approval to provision one dedicated guest tenant and its store, plus
-  where its config lives.
-- **B-GUEST-3 Economics.** The configured limits and who funds guest model spend. None are invented.
-- **B-GUEST-4 Privacy text.** The notice shown before the first submit: persistence, expiry, model
-  processing.
+1. **Rust guest principal.** The UI server resolves the cookie and asserts the workspace (id, epoch)
+   to Rust beside the existing `audience:public` bearer; Rust scopes the run to the guest tenant's
+   store and the workspace's project, never the founder's tenant. A browser-sent assertion is dropped,
+   as `X-Theorem-Visitor` is today.
+2. **Reservation hook.** Before a guest run dispatches, Rust calls `POST /internal/guest/reservations`
+   with the run's idempotency key; after it settles, `settle` with its cost (or `release`). The run's
+   max tokens are bounded to `GUEST_RUN_HOLD_USD`. Tools and subagents draw on the same hold.
+3. **Claim at sign-in.** The UI server stores the ticket in its sealed sign-in state (never a URL),
+   and its callback redeems it with the signed-in account. The Rust stores then copy the workspace's
+   threads, branches, revisions, receipts and placements into the account's tenant, journal the id
+   mapping, and call `complete`; any failure calls `abandon` and returns the visitor to the same work.
+4. **Store purge** of expired workspaces (`/internal/guest/purges`), an alert on budget refusals, and
+   the approved privacy notice before the first submit.
+5. **Operator setup** (not done; no production change was made): `manage.py create_guest_tenant <slug>
+--mint-key`, `provision_tenant_store <slug>`, then the `GUEST_*` settings on Django-Theorem and the
+   three `THEOREM_*` settings on the UI Worker.
 
 ## Open risks
 
@@ -162,4 +173,4 @@ Proposed design, for decision:
 - A server-side check of a publication's grants and slot binding, before slots bind to real threads.
 - A tenant-bound host allowlist, and a withdraw action for revisions.
 - A consumer for `initialScene` and `entry.guided`, with a skip control.
-- GUEST, after B-GUEST-1..4.
+- GUEST slices 1–5 above, and the privacy wording (B-GUEST-4).
