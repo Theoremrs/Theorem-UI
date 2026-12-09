@@ -87,6 +87,12 @@ function readMaterial(element: Element) {
   const thin = value('--lg-backdrop') === 'none' ? 1 - seen : 1
   const show = thin === 1 ? seen : 0
   const body = number('--lg-body', 0.7) * thin
+  const backdropMode: 'sheet' | 'live-backdrop' =
+    backdropBlur && value('--lg-backdrop-mode') === 'live-backdrop'
+      ? 'live-backdrop'
+      : 'sheet'
+  const rimAlphaDefault =
+    backdropMode === 'live-backdrop' ? Math.max(0, Math.min(1, 1 - show)) : 1
   return {
     // A pane attached on one side squares those corners; the others carry
     // its radius.
@@ -113,6 +119,8 @@ function readMaterial(element: Element) {
       stroke: number('--lg-stroke', 0.1),
       shade: number('--lg-shade', 0.2),
       show,
+      rimAlpha: number('--lg-rim-alpha', rimAlphaDefault),
+      backdropMode,
     },
     fillet: number('--lg-fillet', 0),
   }
@@ -207,8 +215,12 @@ class Glass {
 
   refreshMaterials() {
     this.theme++
-    for (const [element, entry] of this.entries)
+    for (const [element, entry] of this.entries) {
+      entry.stopGeometry?.()
+      entry.stopGeometry = null
       Object.assign(entry, readMaterial(element), { key: '' })
+      this.observe(element)
+    }
     this.wake()
   }
 
@@ -312,7 +324,14 @@ class Glass {
     for (const target of targets)
       mutation.observe(target, {
         attributes: true,
-        attributeFilter: ['class', 'style', 'hidden'],
+        attributeFilter: [
+          'class',
+          'style',
+          'hidden',
+          'data-stage-tone',
+          'data-navigation-floating',
+          'data-composer-float',
+        ],
         ...(target === element ? {} : { childList: true }),
       })
     // Structure and attributes alone miss a container that grows in place:

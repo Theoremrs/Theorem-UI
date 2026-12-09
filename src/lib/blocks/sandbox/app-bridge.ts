@@ -13,6 +13,7 @@ import type { ControlSpec } from './controls'
 import { Databases } from './db'
 import { collectDesignObservations } from './design-collector'
 import {
+  detectRenderedBackdropTone,
   lookNow,
   markSelectedCell,
   observeHeight,
@@ -39,7 +40,13 @@ import type {
   PageMethods,
   SandboxMethods,
 } from './protocol'
-import { applyPresentation, onPresentation, presentationNow } from './presentation'
+import {
+  applyPresentation,
+  chromeInsetsNow,
+  onChromeInsets,
+  onPresentation,
+  presentationNow,
+} from './presentation'
 import { THEME_EVENT, applyAppTheme, applyTheme } from './theme'
 
 type ModuleListener = (values: ModuleValues) => void
@@ -112,10 +119,26 @@ const readMetaReadinessPolicy = (): FrameReadinessPolicy | undefined => {
   return undefined
 }
 
+let explicitStageTone: 'dark' | 'light' | undefined
+let lastAutoStageTone: 'dark' | 'light' | undefined
+
+function scheduleAutoStageTone(rpc: ReturnType<typeof rpcOver>): void {
+  const probe = () => {
+    if (explicitStageTone !== undefined) return
+    const tone = detectRenderedBackdropTone()
+    if (!tone || tone === lastAutoStageTone) return
+    lastAutoStageTone = tone
+    void call<PageMethods, 'frame.stage'>(rpc, 'frame.stage', { tone }).catch(() => {})
+  }
+  setTimeout(probe, 320)
+  setTimeout(probe, 1400)
+}
+
 const context = connectToPage().then((port) => {
   const rpc = rpcOver(port)
   const cells = new CellContext(rpc, { show: () => {}, clear: () => {} })
   const databases = new Databases(rpc)
+  scheduleAutoStageTone(rpc)
   serve<SandboxMethods, 'db.changed'>(rpc, 'db.changed', ({ id, outcome }) => {
     databases.changed(id, outcome)
     return null
@@ -159,6 +182,7 @@ const context = connectToPage().then((port) => {
   })
   serve<SandboxMethods, 'presentation.changed'>(rpc, 'presentation.changed', (presentation) => {
     applyPresentation(presentation)
+    scheduleAutoStageTone(rpc)
     return null
   })
   serve<SandboxMethods, 'controls.list'>(rpc, 'controls.list', () => listControls())
@@ -609,6 +633,7 @@ const theorem = {
     title?: string
     degradedReason?: string
   }) => {
+    if (info.tone !== undefined) explicitStageTone = info.tone
     await call<PageMethods, 'frame.stage'>((await context).cells.rpc, 'frame.stage', {
       ...(info.tone !== undefined && { tone: info.tone }),
       ...(info.presentationMode !== undefined && {
@@ -645,6 +670,10 @@ const theorem = {
     now: presentationNow,
     /** Calls `listener` with the presentation now, if any, and after each change. */
     onChange: onPresentation,
+    /** Current host chrome safe-area insets (sidebar, composer, top bar). */
+    chromeInsets: chromeInsetsNow,
+    /** Calls `listener` immediately and whenever host chrome moves or resizes. */
+    onChromeInsets,
   },
   /**
    * Declare that this App requires explicit renderer/state readiness instead of

@@ -28,8 +28,15 @@ export type { DockProps, StageProps, StageSize } from './stage'
 export { fitPicture, StageCanvas } from './canvas'
 export type { StageCanvasProps } from './canvas'
 export type { DockCorner } from './dock'
-export { onPresentation, presentationNow } from './presentation'
-export type { FramePresentation } from './presentation'
+export {
+  chromeInsetsNow,
+  onChromeInsets,
+  onPresentation,
+  presentationNow,
+  useChromeInsets,
+  usePresentation,
+} from './presentation'
+export type { ChromeInsets, FramePresentation } from './presentation'
 export { keepClear, keepClearRegions, onKeepClearChange } from './obstacles'
 export { mount } from './mount'
 

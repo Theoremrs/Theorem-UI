@@ -109,14 +109,17 @@ function paletteForEmphasis(
   emphasis: SceneryButtonEmphasis,
   dark: boolean,
 ): ButtonPalette {
+  // Cohesive Theorem interaction palette (matching Dusk / Pearl translucent
+  // stage grammar — calm, atmospheric, WCAG AA >= 4.5:1 text & >= 3:1 edge
+  // contrast without imposing a glaring white/royal-blue form pill over art).
   if (dark) {
     switch (emphasis) {
       case 'primary':
         return {
-          baseColor: '#2563eb',
-          stroke: '#60a5fa',
-          text: '#ffffff',
-          disabledColor: '#1e3a5f',
+          baseColor: '#d8c8f8',
+          stroke: 'rgba(216, 200, 248, 0.72)',
+          text: '#181422',
+          disabledColor: '#4c4660',
         }
       case 'danger':
         return {
@@ -127,28 +130,28 @@ function paletteForEmphasis(
         }
       case 'ghost':
         return {
-          baseColor: '#1a2230',
-          stroke: '#334155',
-          text: '#cbd5e1',
-          disabledColor: '#161d29',
+          baseColor: 'rgba(26, 28, 38, 0.72)',
+          stroke: 'rgba(255, 255, 255, 0.14)',
+          text: '#d4dae6',
+          disabledColor: 'rgba(22, 24, 34, 0.5)',
         }
       case 'secondary':
       default:
         return {
-          baseColor: '#1e293b',
-          stroke: '#475569',
+          baseColor: 'rgba(34, 36, 48, 0.88)',
+          stroke: 'rgba(255, 255, 255, 0.16)',
           text: '#f1f5f9',
-          disabledColor: '#172030',
+          disabledColor: 'rgba(24, 26, 36, 0.65)',
         }
     }
   }
   switch (emphasis) {
     case 'primary':
       return {
-        baseColor: '#1d4ed8',
-        stroke: '#1e40af',
-        text: '#ffffff',
-        disabledColor: '#93c5fd',
+        baseColor: '#252633',
+        stroke: '#3a3b4d',
+        text: '#f8fafc',
+        disabledColor: '#94a3b8',
       }
     case 'danger':
       return {
@@ -159,17 +162,17 @@ function paletteForEmphasis(
       }
     case 'ghost':
       return {
-        baseColor: '#f8fafc',
-        stroke: '#cbd5e1',
+        baseColor: 'rgba(241, 243, 248, 0.76)',
+        stroke: 'rgba(15, 23, 42, 0.12)',
         text: '#334155',
         disabledColor: '#f1f5f9',
       }
     case 'secondary':
     default:
       return {
-        baseColor: '#ffffff',
-        stroke: '#cbd5e1',
-        text: '#0f172a',
+        baseColor: 'rgba(255, 255, 255, 0.84)',
+        stroke: 'rgba(15, 23, 42, 0.14)',
+        text: '#1e202b',
         disabledColor: '#f1f5f9',
       }
   }
@@ -268,7 +271,7 @@ export function createSceneryActionButton(
   let currentLabel = options.label
   let disposed = false
 
-  const dark = detectSurfaceDarkTheme()
+  const dark = detectSurfaceDarkTheme(surface.container)
   const resolvedFontSize = Math.max(
     SCENERY_CONTROL_TOKENS.metaFontPx,
     Math.round(
@@ -561,7 +564,7 @@ export function createSceneryActionBar(
   } = options
 
   const parent = options.parent ?? surface.root
-  const dark = detectSurfaceDarkTheme()
+  const dark = detectSurfaceDarkTheme(surface.container)
 
   let currentPrimary: SceneryActionSpec = options.primary
   let currentSecondary: ReadonlyArray<SceneryActionSpec> = options.secondary ?? []
@@ -580,16 +583,16 @@ export function createSceneryActionBar(
   const disclosurePropId = registerOwnedResource('property', surface.artifactId)
 
   const barBg = new Rectangle(0, 0, barWidth, barHeight, 14, 14, {
-    fill: dark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.92)',
-    stroke: dark ? 'rgba(148, 163, 184, 0.24)' : 'rgba(148, 163, 184, 0.42)',
+    fill: dark ? 'rgba(20, 21, 30, 0.86)' : 'rgba(248, 249, 252, 0.88)',
+    stroke: dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.13)',
     lineWidth: 1,
     pickable: false,
   })
   const buttonsLayer = new Node()
 
   const popoverBg = new Rectangle(0, 0, 180, 64, 12, 12, {
-    fill: dark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.96)',
-    stroke: dark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(148, 163, 184, 0.48)',
+    fill: dark ? 'rgba(20, 21, 30, 0.94)' : 'rgba(248, 249, 252, 0.96)',
+    stroke: dark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(15, 23, 42, 0.16)',
     lineWidth: 1,
     pickable: false,
   })

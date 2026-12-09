@@ -70,7 +70,10 @@ export function placeComposer({
   const writing =
     active instanceof HTMLElement && layer.contains(active) ? active : null
   const move = (parent: HTMLElement) => {
-    if (layer.parentElement !== parent) parent.append(layer)
+    if (layer.parentElement !== parent) {
+      parent.append(layer)
+      refreshLiquidGlass()
+    }
     writing?.focus()
   }
   if (!floating || !float) {

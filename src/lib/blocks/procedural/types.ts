@@ -237,6 +237,18 @@ export interface SceneAtmosphere {
   readonly groundShadowY?: number
   /** Soft ground shadow darkening strength (0..0.65). */
   readonly shadowStrength?: number
+  /** Optional medium surface elevation Y (e.g. water surface or valley rim) below which depth-dependent spectral absorption applies. */
+  readonly waterSurfaceY?: number
+  /** Beer-Lambert depth attenuation coefficient (0 = off, 0.08..0.30 typical for underwater or dense basin haze). */
+  readonly depthAttenuation?: number
+  /** Deep medium scattering RGB color blended at depth (0..1). */
+  readonly depthTintColor?: Vec3
+  /** Dappled animated caustic / canopy-filtered light projection strength on upward surfaces (0..0.65). */
+  readonly causticIntensity?: number
+  /** Spatial frequency of caustic / dappled light bands (default 1.15). */
+  readonly causticScale?: number
+  /** Phase angle driving caustic / dappled light drift (pass simulation time `t`). */
+  readonly causticPhase?: number
 }
 
 export interface ProceduralMesh {
@@ -683,6 +695,42 @@ export interface OperatorContext {
       readonly colorA?: Vec3 | string
       readonly colorB?: Vec3 | string
       readonly specular?: number
+    }) => SceneGeometryStream
+    /** Multi-tier branching organic growth (layered foliage canopy, kelp stipes with lateral blades, ferns, bamboo, coral fans). */
+    readonly layeredCanopy?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly base: Vec3
+      readonly height: number
+      readonly radius?: number
+      readonly tiers?: number
+      readonly bladesPerTier?: number
+      readonly bladeLength?: number
+      readonly bladeWidth?: number
+      readonly sway?: number
+      readonly time?: number
+      readonly seed?: number
+      readonly flowVector?: readonly [number, number]
+      readonly stemColor?: Vec3 | string
+      readonly baseColor?: Vec3 | string
+      readonly tipColor?: Vec3 | string
+      readonly specular?: number
+    }) => SceneGeometryStream
+    /** Depth-varied 3D suspended particulate & micro-drift field advected by any velocity field (marine snow, bubbles, pollen, mist, dust). */
+    readonly particulateField?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly boundsMin: Vec3
+      readonly boundsMax: Vec3
+      readonly count?: number
+      readonly time?: number
+      readonly seed?: number
+      readonly velocityAt?: (x: number, y: number, z: number, t: number) => Vec3
+      readonly streakLength?: number
+      readonly colorA?: Vec3 | string
+      readonly colorB?: Vec3 | string
+      readonly alpha?: number
+      readonly size?: number
     }) => SceneGeometryStream
   }
   readonly field?: {

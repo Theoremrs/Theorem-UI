@@ -138,6 +138,12 @@ function buildSolidMeshBranch(
   const gndCol = atmosphere?.groundBounceColor ?? [0.44, 0.45, 0.49]
   const fogCol = atmosphere?.fogColor ?? atmosphere?.skyHorizonColor ?? [0.74, 0.82, 0.88]
   const fogDensity = Math.max(0, atmosphere?.fogDensity ?? 0)
+  const waterSurfaceY = atmosphere?.waterSurfaceY
+  const depthAtten = Math.max(0, atmosphere?.depthAttenuation ?? 0)
+  const depthTint = atmosphere?.depthTintColor ?? fogCol
+  const causticStrength = Math.max(0, Math.min(0.8, atmosphere?.causticIntensity ?? 0))
+  const causticScale = Math.max(0.15, atmosphere?.causticScale ?? 1.15)
+  const causticPhase = atmosphere?.causticPhase ?? 0
   const cam = cameraPos ?? [0, 8, 16]
 
   const shadeVertex = (
@@ -164,6 +170,23 @@ function buildSolidMeshBranch(
     let g = base[1] * (hemiG * 0.56 + keyFactor * sunCol[1] + rimFactor * 0.88) * heightAo
     let b = base[2] * (hemiB * 0.58 + keyFactor * sunCol[2] + rimFactor * 1.05) * heightAo
 
+    // Dappled caustic / canopy-filtered sunlight projection on upward-facing surfaces
+    if (causticStrength > 1e-4 && nny > 0.08) {
+      const px = pt[0] * causticScale
+      const pz = pt[2] * causticScale
+      const w1 = Math.sin(px + causticPhase * 1.15) * Math.cos(pz * 1.13 - causticPhase * 0.85)
+      const w2 = Math.sin((px * 0.72 - pz * 0.88) * 1.4 - causticPhase * 0.72)
+      const rawBand = Math.max(0, (w1 * 0.58 + w2 * 0.42 + 0.55) * 0.62)
+      const depthFade =
+        waterSurfaceY !== undefined && depthAtten > 0
+          ? Math.exp(-Math.max(0, waterSurfaceY - pt[1]) * depthAtten * 0.55)
+          : 1
+      const cTerm = Math.pow(rawBand, 2.1) * causticStrength * Math.min(1, nny * 1.25) * depthFade
+      r += sunCol[0] * cTerm * 0.75
+      g += sunCol[1] * cTerm * 0.92
+      b += sunCol[2] * cTerm * 0.96
+    }
+
     if (specular > 0.01) {
       const vx = cam[0] - pt[0]
       const vy = cam[1] - pt[1]
@@ -178,6 +201,18 @@ function buildSolidMeshBranch(
       r += sunCol[0] * specTerm
       g += sunCol[1] * specTerm
       b += sunCol[2] * specTerm
+    }
+
+    // Depth-dependent Beer-Lambert spectral absorption (submerged / deep basin lighting)
+    if (waterSurfaceY !== undefined && depthAtten > 1e-4 && pt[1] < waterSurfaceY) {
+      const depth = Math.max(0, waterSurfaceY - pt[1])
+      const tr = Math.exp(-depth * depthAtten * 2.1)
+      const tg = Math.exp(-depth * depthAtten * 0.88)
+      const tb = Math.exp(-depth * depthAtten * 0.44)
+      const scatter = 1 - Math.exp(-depth * depthAtten * 0.68)
+      r = r * tr + depthTint[0] * scatter * 0.55
+      g = g * tg + depthTint[1] * scatter * 0.72
+      b = b * tb + depthTint[2] * scatter * 0.82
     }
 
     if (fogDensity > 1e-4) {

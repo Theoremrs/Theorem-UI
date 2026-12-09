@@ -51,9 +51,88 @@ export function controlTargetHeight(viewportWidth: number): number {
     : SCENERY_CONTROL_TOKENS.desktopHeightPx
 }
 
-/** Shared dark-surface theme detector across all Scenery UI components. */
-export function detectSurfaceDarkTheme(): boolean {
+function parseRgbColor(value: string): [number, number, number, number] | null {
+  const m = value.match(
+    /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i,
+  )
+  if (!m) return null
+  return [
+    Number(m[1]),
+    Number(m[2]),
+    Number(m[3]),
+    m[4] !== undefined ? Number(m[4]) : 1,
+  ]
+}
+
+function parseHexColor(value: string): [number, number, number] | null {
+  const clean = value.trim().replace(/^#/, '')
+  if (clean.length === 3) {
+    return [
+      Number.parseInt(clean[0]! + clean[0]!, 16),
+      Number.parseInt(clean[1]! + clean[1]!, 16),
+      Number.parseInt(clean[2]! + clean[2]!, 16),
+    ]
+  }
+  if (clean.length === 6 || clean.length === 8) {
+    return [
+      Number.parseInt(clean.slice(0, 2), 16),
+      Number.parseInt(clean.slice(2, 4), 16),
+      Number.parseInt(clean.slice(4, 6), 16),
+    ]
+  }
+  return null
+}
+
+function srgbRelativeLuminance(r: number, g: number, b: number): number {
+  const lin = (c: number) => {
+    const s = c / 255
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+/**
+ * Inspects a CSS color string or element computed background to determine if
+ * the stage backdrop is dark (WCAG relative luminance < 0.30).
+ */
+export function isDarkCssColor(value: string | null | undefined): boolean | null {
+  if (!value) return null
+  const trimmed = value.trim()
+  if (!trimmed || trimmed === 'transparent') return null
+  const hex = parseHexColor(trimmed)
+  if (hex) return srgbRelativeLuminance(hex[0], hex[1], hex[2]) < 0.3
+  const rgb = parseRgbColor(trimmed)
+  if (rgb && rgb[3] > 0.2) {
+    return srgbRelativeLuminance(rgb[0], rgb[1], rgb[2]) < 0.3
+  }
+  return null
+}
+
+/**
+ * Shared dark-surface theme detector across all Scenery UI components.
+ * Checks actual rendered surface/stage background luminance first (so a dark
+ * underwater or night Scenery scene never renders a glaring bright-white pill
+ * even when the host shell is in light mode), then falls back to document theme.
+ */
+export function detectSurfaceDarkTheme(container?: HTMLElement | null): boolean {
   if (typeof document === 'undefined') return false
+  const candidates: Array<Element | null> = [
+    container ?? null,
+    document.querySelector('[data-theorem-scenery-host]'),
+    document.body,
+    document.documentElement,
+  ]
+  for (const el of candidates) {
+    if (!el) continue
+    if (el instanceof HTMLElement && el.dataset.surfaceTone) {
+      return el.dataset.surfaceTone === 'dark'
+    }
+    const bg =
+      (el instanceof HTMLElement ? el.style.backgroundColor : '') ||
+      getComputedStyle(el).backgroundColor
+    const dark = isDarkCssColor(bg)
+    if (dark !== null) return dark
+  }
   const root = document.documentElement
   return (
     root.classList.contains('dark') ||
@@ -64,6 +143,34 @@ export function detectSurfaceDarkTheme(): boolean {
       root.dataset.theme !== 'light' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches)
   )
+}
+
+export interface SceneryChromeInsets {
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly left: number
+  readonly clearRect: SceneryRect
+}
+
+/**
+ * Computes host-chrome safe-area insets (top, right, bottom, left) and usable
+ * `clearRect` directly from `surface.exclusions` so full-bleed Scenery scenes
+ * keep labels and essential controls clear of the sidebar, rail, and composer.
+ */
+export function computeSceneryChromeInsets(
+  viewport: { width: number; height: number },
+  exclusions: ReadonlyArray<SceneryRect>,
+  padding = SCENERY_CONTROL_TOKENS.edgeInsetPx,
+): SceneryChromeInsets {
+  const clearRect = computeClearFrameRect(viewport, exclusions, padding)
+  return {
+    top: clearRect.y,
+    left: clearRect.x,
+    right: Math.max(padding, Math.round(viewport.width - (clearRect.x + clearRect.width))),
+    bottom: Math.max(padding, Math.round(viewport.height - (clearRect.y + clearRect.height))),
+    clearRect,
+  }
 }
 
 export function rectOverlapArea(a: SceneryRect, b: SceneryRect): number {

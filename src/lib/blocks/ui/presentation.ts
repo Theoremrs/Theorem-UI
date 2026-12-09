@@ -31,13 +31,34 @@ export interface FramePresentation {
   visible?: boolean
 }
 
+/** Host-provided safe-area insets around floating shell chrome (sidebar, rail, composer). */
+export interface ChromeInsets {
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly left: number
+  readonly clearRect: Box
+  readonly exclusions: ReadonlyArray<Box>
+}
+
 interface Bridge {
   presentation?: {
     now: () => FramePresentation | undefined
     onChange: (
       listener: (presentation: FramePresentation) => void,
     ) => () => void
+    chromeInsets?: () => ChromeInsets
+    onChromeInsets?: (listener: (insets: ChromeInsets) => void) => () => void
   }
+}
+
+const DEFAULT_INSETS: ChromeInsets = {
+  top: 12,
+  right: 12,
+  bottom: 12,
+  left: 12,
+  clearRect: { x: 12, y: 12, width: 1000, height: 744 },
+  exclusions: [],
 }
 
 // Read each time, not held: a frame's bridge is made before the App's own
@@ -58,4 +79,20 @@ export function onPresentation(
 /** The presentation now, and again after each change. */
 export function usePresentation(): FramePresentation | undefined {
   return useSyncExternalStore(onPresentation, presentationNow)
+}
+
+/** Current host chrome safe-area insets (sidebar, rail, composer). */
+export const chromeInsetsNow = (): ChromeInsets =>
+  bridge()?.chromeInsets?.() ?? DEFAULT_INSETS
+
+/** Calls `listener` with current chrome insets and whenever host chrome moves/resizes. */
+export function onChromeInsets(
+  listener: (insets: ChromeInsets) => void,
+): () => void {
+  return bridge()?.onChromeInsets?.(listener) ?? (() => {})
+}
+
+/** Reactive React hook returning live host chrome safe-area insets. */
+export function useChromeInsets(): ChromeInsets {
+  return useSyncExternalStore(onChromeInsets, chromeInsetsNow)
 }

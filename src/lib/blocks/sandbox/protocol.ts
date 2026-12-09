@@ -646,10 +646,29 @@ export interface PageAttributes {
 }
 
 /**
+ * Host-provided safe-area insets derived from live floating chrome (sidebar,
+ * navigation rail, composer, top bar) so full-bleed artifacts can keep their
+ * scene edge-to-edge while authored labels and essential controls avoid chrome.
+ */
+export interface ChromeInsets {
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly left: number
+  readonly clearRect: {
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+  }
+  readonly exclusions: ReadonlyArray<PresentationExclusion>
+}
+
+/**
  * Cheap numerical visual-composition diagnostics measured on the live sandbox
  * document during `frame.look` so agents catch blank canvases, narrow-strip
- * framing, and overlapping text annotations without requiring an expensive
- * vision call on every edit.
+ * framing, chrome occlusion, and overlapping text annotations without requiring
+ * an expensive vision call on every edit.
  */
 export interface VisualSummary {
   readonly viewport: { readonly width: number; readonly height: number }
@@ -665,6 +684,15 @@ export interface VisualSummary {
   readonly canvasCoverageRatio: number
   readonly textOverlapCount: number
   readonly overlappingLabels: ReadonlyArray<string>
+  readonly chromeOccludedCount?: number
+  readonly chromeOccludedLabels?: ReadonlyArray<string>
+  readonly backdropTone?: 'dark' | 'light'
+  readonly chromeInsets?: {
+    readonly top: number
+    readonly right: number
+    readonly bottom: number
+    readonly left: number
+  }
   readonly framebufferCaptured: boolean
   readonly warnings: ReadonlyArray<string>
 }

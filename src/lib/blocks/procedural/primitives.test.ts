@@ -8,7 +8,9 @@ import {
   createFrondGeometry,
   createHeightfieldGeometry,
   createLatheGeometry,
+  createLayeredCanopyGeometry,
   createOrganicClusterGeometry,
+  createParticulateFieldGeometry,
   createSemanticProbe,
   createSweptSurfaceGeometry,
   createWaterSurfaceGeometry,
@@ -96,6 +98,30 @@ describe('composable procedural visual, field, and semantic primitives', () => {
       seed: 9,
     })
     expect(cluster.meshes[0]!.triangles.length).toBeGreaterThan(100)
+
+    const layered = createLayeredCanopyGeometry({
+      id: 'kelp-stipe',
+      base: [0, -2, 0],
+      height: 5.5,
+      tiers: 5,
+      bladesPerTier: 4,
+      time: 1.4,
+      flowVector: [1.1, 0.2],
+    })
+    expect(layered.meshes[0]!.triangles.length).toBeGreaterThan(160)
+    expect(layered.meshes[0]!.triangles[0]!.normals).toHaveLength(3)
+
+    const particulates = createParticulateFieldGeometry({
+      id: 'marine-snow',
+      boundsMin: [-6, -2, -6],
+      boundsMax: [6, 4, 6],
+      count: 90,
+      time: 2.0,
+      velocityAt: () => [0.8, 0.05, 0.1],
+      streakLength: 0.25,
+    })
+    expect(particulates.points[0]!.points).toHaveLength(90)
+    expect(particulates.curves.length).toBeGreaterThan(20)
   })
 
   test('computational field primitives advect particles and solve 2D advection-diffusion from one numerical authority', () => {
@@ -184,11 +210,13 @@ describe('composable procedural visual, field, and semantic primitives', () => {
             const ground = ctx.geometry.heightfield({ id: 'g', width: 10, depth: 10, segmentsX: 8, segmentsZ: 8, heightAt: (x, z) => Math.sin(x * 0.4) * 0.25 });
             const water = ctx.geometry.waterSurface({ id: 'w', width: 4, depth: 3, segmentsX: 6, segmentsZ: 6, center: [0, 0.1, 0], time: t, waveAmplitude: 0.05 * breeze });
             const frond = ctx.geometry.frond({ id: 'f', base: [-2, 0, 0], height: 2.2, time: t, flowVector: [breeze, 0] });
+            const canopy = ctx.geometry.layeredCanopy({ id: 'c', base: [2, 0, 0], height: 3.4, tiers: 4, bladesPerTier: 3, time: t, flowVector: [breeze, 0.2] });
+            const dust = ctx.geometry.particulateField({ id: 'p', boundsMin: [-4, 0, -4], boundsMax: [4, 3, 4], count: 40, time: t, velocityAt: () => [breeze * 0.4, 0, 0] });
             const adv = ctx.field.advectParticles({ id: 'air', seeds: [[-3, 1, 0]], velocityAt: () => [breeze, 0, 0], steps: 6, time: t });
             const diff = ctx.field.diffuseGrid({ id: 'cool', width: 8, height: 8, bounds: [-4, -4, 4, 4], initial: () => 25, sourceAt: (x, z) => Math.hypot(x, z) < 1.5 ? -2 : 0, steps: 8, units: '°C', provenance: 'Test model' });
             const probeVal = ctx.field.sampleField(diff.field, 0, 0).value;
             return {
-              geometry: ctx.geometry.merge([ground, water, frond, adv.geometry]),
+              geometry: ctx.geometry.merge([ground, water, frond, canopy, dust, adv.geometry]),
               semantic: { nodes: [ctx.semantic.probe({ id: 'w', label: 'Basin', value: probeVal, unit: '°C', provenance: 'Test model' })], edges: [] },
             };
           `,
@@ -214,6 +242,12 @@ describe('composable procedural visual, field, and semantic primitives', () => {
               edgeAlphaScale: 0.2,
               groundShadowY: 0,
               shadowStrength: 0.35,
+              waterSurfaceY: 2.4,
+              depthAttenuation: 0.16,
+              depthTintColor: [0.04, 0.18, 0.26],
+              causticIntensity: 0.38,
+              causticScale: 1.2,
+              causticPhase: 1.0,
             },
           },
         },
@@ -225,10 +259,13 @@ describe('composable procedural visual, field, and semantic primitives', () => {
       ],
     })
     const ev = world.evaluateAt(1.0)
-    expect(ev.renderScene?.geometry.meshes.length).toBeGreaterThanOrEqual(3)
-    expect(ev.renderScene?.geometry.curves.length).toBe(1)
+    expect(ev.renderScene?.geometry.meshes.length).toBeGreaterThanOrEqual(4)
+    expect(ev.renderScene?.geometry.curves.length).toBeGreaterThanOrEqual(1)
+    expect(ev.renderScene?.geometry.points.length).toBeGreaterThanOrEqual(2)
     expect(ev.renderScene?.atmosphere?.sunElevationDeg).toBe(38)
     expect(ev.renderScene?.atmosphere?.groundShadowY).toBe(0)
     expect(ev.renderScene?.atmosphere?.edgeAlphaScale).toBe(0.2)
+    expect(ev.renderScene?.atmosphere?.depthAttenuation).toBe(0.16)
+    expect(ev.renderScene?.atmosphere?.causticIntensity).toBe(0.38)
   })
 })

@@ -22,8 +22,12 @@ import type { ReactNode } from 'react'
 import { Bounds2 } from 'scenerystack/dot'
 import { Display, Node } from 'scenerystack/scenery'
 import { ensureSceneryRealm, incrementRealmDisplayCount } from './init'
-import { findComposerRect } from './layout'
-import type { SceneryRect } from './layout'
+import {
+  computeSceneryChromeInsets,
+  findComposerRect,
+  isDarkCssColor,
+} from './layout'
+import type { SceneryChromeInsets, SceneryRect } from './layout'
 import {
   markInstanceDisposed,
   registerDisplayInstance,
@@ -146,8 +150,12 @@ export interface ScenerySurfaceHandle {
   readonly container: HTMLElement
   readonly transform: SceneTransform
   readonly disposed: boolean
-  /** Stage-local CSS-pixel rectangles occupied by host overlays (e.g. composer). */
+  /** Stage-local CSS-pixel rectangles occupied by host overlays (e.g. composer, sidebar). */
   readonly exclusions: ReadonlyArray<SceneryRect>
+  /** Host-provided safe-area insets and clear rectangle excluding sidebar, rail, and composer. */
+  readonly chromeInsets: SceneryChromeInsets
+  /** Usable clear stage rectangle excluding host chrome (sidebar, rail, composer). */
+  readonly clearRect: SceneryRect
   /** Convenience rect for the primary bottom-half floating composer, if present. */
   readonly composerRect: SceneryRect | null
   /** Subscribes to stage-local exclusion updates without resetting the Display or gestures. */
@@ -203,6 +211,18 @@ export function mountSceneryDisplay(
   })
 
   const root = new Node({ tagName: 'div', accessibleName: 'Interactive artifact stage' })
+  const bgToneDark = isDarkCssColor(options.backgroundColor)
+  if (bgToneDark !== null) {
+    container.dataset.surfaceTone = bgToneDark ? 'dark' : 'light'
+    const bridgeStage = (
+      globalThis as unknown as {
+        theorem?: { stage?: (info: { tone: 'dark' | 'light' }) => Promise<void> }
+      }
+    ).theorem?.stage
+    if (typeof bridgeStage === 'function') {
+      void bridgeStage({ tone: bgToneDark ? 'dark' : 'light' }).catch(() => {})
+    }
+  }
   const display = new Display(root, {
     width: initialW,
     height: initialH,
@@ -545,6 +565,12 @@ export function mountSceneryDisplay(
     },
     get exclusions() {
       return currentExclusions
+    },
+    get chromeInsets() {
+      return computeSceneryChromeInsets(transform.viewport, currentExclusions)
+    },
+    get clearRect() {
+      return computeSceneryChromeInsets(transform.viewport, currentExclusions).clearRect
     },
     get composerRect() {
       return findComposerRect(transform.viewport, currentExclusions)

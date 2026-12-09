@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import type { Display } from './cell'
 import { outlineOf } from './outline'
+import { chromeInsetsNow, presentationNow } from './presentation'
 import {
   MAX_PAGE_ATTRIBUTES,
   MAX_SNAPSHOT,
@@ -186,6 +187,126 @@ function isCanvasNonBlank(canvas: HTMLCanvasElement): boolean {
   }
 }
 
+function linearizeSrgb(channel: number): number {
+  const c = channel / 255
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+  return (
+    0.2126 * linearizeSrgb(r) +
+    0.7152 * linearizeSrgb(g) +
+    0.0722 * linearizeSrgb(b)
+  )
+}
+
+function parseRgbString(color: string): [number, number, number, number] | null {
+  const match = color.match(
+    /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i,
+  )
+  if (!match) return null
+  return [
+    Number(match[1]),
+    Number(match[2]),
+    Number(match[3]),
+    match[4] !== undefined ? Number(match[4]) : 1,
+  ]
+}
+
+/**
+ * Measures the actual rendered backdrop luminance of the live artifact
+ * (primary canvas pixels under the sidebar/composer edges first, falling back
+ * to visible SVG backdrop rect or computed document/scenery background) so the
+ * host shell adapts glass tint and ink contrast accurately for dark oceans,
+ * night scenes, and bright daylight scenes alike.
+ */
+export function detectRenderedBackdropTone(): 'dark' | 'light' | null {
+  if (typeof document === 'undefined') return null
+  const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1024)
+  const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 768)
+
+  // 1. Sample primary visible <canvas> along sidebar (left) and composer (bottom) zones.
+  const canvases = [...document.querySelectorAll('canvas')].filter(
+    (el) => !el.hasAttribute('hidden') && getComputedStyle(el).display !== 'none',
+  )
+  let primaryCanvas: HTMLCanvasElement | null = null
+  let bestArea = 0
+  for (const canvas of canvases) {
+    const rect = canvas.getBoundingClientRect()
+    const area = Math.max(0, rect.width) * Math.max(0, rect.height)
+    if (area > bestArea && area >= vw * vh * 0.25) {
+      bestArea = area
+      primaryCanvas = canvas
+    }
+  }
+  if (primaryCanvas && primaryCanvas.width > 0 && primaryCanvas.height > 0) {
+    try {
+      const probe = document.createElement('canvas')
+      probe.width = 24
+      probe.height = 18
+      const ctx = probe.getContext('2d', { willReadFrequently: true })
+      if (ctx) {
+        ctx.drawImage(primaryCanvas, 0, 0, 24, 18)
+        const { data } = ctx.getImageData(0, 0, 24, 18)
+        // Sample left strip (under sidebar) and bottom strip (under composer) + corners.
+        let lumSum = 0
+        let count = 0
+        for (let y = 0; y < 18; y++) {
+          for (let x = 0; x < 24; x++) {
+            if (x <= 4 || y >= 13 || y <= 2) {
+              const idx = (y * 24 + x) * 4
+              const a = data[idx + 3] ?? 0
+              if (a > 24) {
+                lumSum += relativeLuminance(data[idx]!, data[idx + 1]!, data[idx + 2]!)
+                count += 1
+              }
+            }
+          }
+        }
+        if (count >= 8) {
+          const avg = lumSum / count
+          if (avg < 0.26) return 'dark'
+          if (avg > 0.34) return 'light'
+          return avg < 0.3 ? 'dark' : 'light'
+        }
+      }
+    } catch {
+      // Cross-origin or non-readable WebGL buffer: fall through to DOM/SVG check.
+    }
+  }
+
+  // 2. Fall back to full-bleed SVG background fill or element computed background.
+  const candidates: Array<Element | null> = [
+    document.querySelector('[data-theorem-scenery-host]'),
+    document.querySelector('[data-procedural-stage]'),
+    document.body,
+    document.documentElement,
+  ]
+  for (const el of candidates) {
+    if (!el) continue
+    const parsed = parseRgbString(getComputedStyle(el).backgroundColor)
+    if (parsed && parsed[3] > 0.2) {
+      const lum = relativeLuminance(parsed[0], parsed[1], parsed[2])
+      return lum < 0.3 ? 'dark' : 'light'
+    }
+  }
+
+  // 3. Check first large opaque <rect> inside an SVG (common in ScenerySurface ocean/sky backdrops).
+  const svgRects = document.querySelectorAll('svg rect')
+  for (const rectEl of svgRects) {
+    const r = rectEl.getBoundingClientRect()
+    if (r.width * r.height < vw * vh * 0.25) continue
+    const fill = getComputedStyle(rectEl).fill
+    const parsed = parseRgbString(fill)
+    if (parsed && parsed[3] > 0.2) {
+      const lum = relativeLuminance(parsed[0], parsed[1], parsed[2])
+      return lum < 0.3 ? 'dark' : 'light'
+    }
+  }
+
+  return null
+}
+
 function collectVisualSummary(capturedCanvasCount: number): VisualSummary {
   const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1024)
   const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 768)
@@ -261,6 +382,32 @@ function collectVisualSummary(capturedCanvasCount: number): VisualSummary {
     }
   }
 
+  // Detect authored overlays/labels occluded by host chrome (sidebar/composer/top pill).
+  const exclusions = presentationNow()?.exclusions ?? []
+  const insets = chromeInsetsNow()
+  const chromeOccludedLabels: Array<string> = []
+  let chromeOccludedCount = 0
+  if (exclusions.length > 0) {
+    for (const item of boxes) {
+      const r = item.rect
+      const area = Math.max(1, r.width * r.height)
+      for (const ex of exclusions) {
+        if (ex.width <= 0 || ex.height <= 0) continue
+        const ox = Math.min(r.right, ex.x + ex.width) - Math.max(r.left, ex.x)
+        const oy = Math.min(r.bottom, ex.y + ex.height) - Math.max(r.top, ex.y)
+        if (ox > 4 && oy > 4 && ox * oy > area * 0.2) {
+          chromeOccludedCount += 1
+          if (chromeOccludedLabels.length < 6) {
+            chromeOccludedLabels.push(item.label)
+          }
+          break
+        }
+      }
+    }
+  }
+
+  const backdropTone = detectRenderedBackdropTone() ?? undefined
+
   const warnings: Array<string> = []
   if (canvases.length > 0 && nonBlankCanvasCount === 0) {
     warnings.push('All visible <canvas> elements appear uniform/blank — verify WebGL/2D draw loop ran.')
@@ -275,6 +422,11 @@ function collectVisualSummary(capturedCanvasCount: number): VisualSummary {
       `${textOverlapCount} overlapping text/label pair(s) detected (${overlappingLabels.slice(0, 3).join('; ')}) — separate or progressively disclose annotations.`,
     )
   }
+  if (chromeOccludedCount > 0) {
+    warnings.push(
+      `${chromeOccludedCount} authored label/control(s) are occluded by host chrome (${chromeOccludedLabels.slice(0, 3).join('; ')}) — offset overlays with CSS var(--theorem-chrome-left/${insets.left}px, --theorem-chrome-top/${insets.top}px, --theorem-chrome-bottom/${insets.bottom}px) or surface.clearRect.`,
+    )
+  }
 
   return {
     viewport: { width: vw, height: vh },
@@ -284,6 +436,15 @@ function collectVisualSummary(capturedCanvasCount: number): VisualSummary {
     canvasCoverageRatio,
     textOverlapCount,
     overlappingLabels,
+    chromeOccludedCount,
+    chromeOccludedLabels,
+    ...(backdropTone && { backdropTone }),
+    chromeInsets: {
+      top: insets.top,
+      right: insets.right,
+      bottom: insets.bottom,
+      left: insets.left,
+    },
     framebufferCaptured: capturedCanvasCount > 0,
     warnings,
   }

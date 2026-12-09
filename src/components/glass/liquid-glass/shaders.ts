@@ -84,6 +84,13 @@ uniform float u_sheen;
 uniform float u_stroke;
 uniform float u_shade;
 uniform float u_show;
+// Independent Design-IR rim transmission (0..1) and backdrop mode:
+// 0.0 = sheet (samples u_scene/u_blur for the Life field + sheet gradient),
+// 1.0 = live-backdrop (floats over an artifact or live DOM layer where CSS
+// backdrop-filter provides real blurred transmission; never mixes synthetic
+// sheet gradients into body or rim).
+uniform float u_rimAlpha;
+uniform float u_backdropMode;
 
 varying vec2 v_uv;
 
@@ -182,23 +189,41 @@ void main() {
   float t = clamp(inside / z, 0.0, 1.0);
   float rim = (1.0 - t) * (1.0 - t);
 
-  // What lies behind, bent where the surface curves: the rim gathers in
-  // what lies just past the edge, as a convex edge does.
-  vec2 at = local + N.xy * u_refract;
-  vec2 uv = (at + half_ + u_margin) / u_sceneSize;
-  uv.y = 1.0 - uv.y;
-  vec3 sharp = texture2D(u_scene, uv).rgb;
-  vec3 soft = texture2D(u_blur, uv).rgb;
-  vec3 col = mix(soft, sharp, rim * u_clarity);
-
-  float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = mix(vec3(lum), col, u_saturate);
   // The body can be clearer low on the pane: it eases from u_body to
   // u_bodyLow across a band around u_split (0 top, 1 bottom).
   float down = clamp((local.y + half_.y) / u_size.y, 0.0, 1.0);
   float body = mix(u_body, u_bodyLow, smoothstep(u_split - 0.1, u_split + 0.1, down));
-  col = mix(col, u_tone, mix(body, u_rimBody, rim));
-  col += u_lift;
+
+  vec3 col;
+  float alpha;
+  if (u_backdropMode >= 0.5) {
+    // Live-backdrop optical glass (Design-IR separation): the browser's native
+    // backdrop-filter transmits and blurs the real underlying artifact/canvas.
+    // This shader contributes pure material tint, subtle bevel absorption,
+    // and independently controlled edge illumination without ever compositing
+    // a synthetic sheet gradient into either the interior or the rim.
+    col = u_tone + u_lift;
+    float bodyAlpha = clamp(1.0 - u_show, 0.0, 1.0);
+    // Keep body clarity modulation (upper vs lower third on navigation panels).
+    float verticalWeight = u_body > 0.001 ? clamp(body / u_body, 0.2, 1.0) : 1.0;
+    float interiorAlpha = bodyAlpha * verticalWeight;
+    float edgeAlpha = clamp(u_rimAlpha, 0.0, 1.0);
+    alpha = mask * mix(interiorAlpha, edgeAlpha, rim);
+  } else {
+    // Sheet + Life-field refraction mode: bend and blur the captured field.
+    vec2 at = local + N.xy * u_refract;
+    vec2 uv = (at + half_ + u_margin) / u_sceneSize;
+    uv.y = 1.0 - uv.y;
+    vec3 sharp = texture2D(u_scene, uv).rgb;
+    vec3 soft = texture2D(u_blur, uv).rgb;
+    vec3 sampled = mix(soft, sharp, rim * u_clarity);
+
+    float lum = dot(sampled, vec3(0.2126, 0.7152, 0.0722));
+    sampled = mix(vec3(lum), sampled, u_saturate);
+    col = mix(sampled, u_tone, mix(body, u_rimBody, rim)) + u_lift;
+    float rimClose = mix(1.0 - u_show, clamp(u_rimAlpha, 0.0, 1.0), rim);
+    alpha = mask * rimClose;
+  }
 
   vec3 L = normalize(vec3(-0.42, -0.78, 0.62));
   vec2 toward = normalize(L.xy);
@@ -212,10 +237,7 @@ void main() {
 
   float lit = dot(outward, toward);
 
-  // The reflection rides the steep outer part of the curve where it faces
-  // the light, brightest toward the near corner; a dimmer return where the
-  // light leaves through the far side. The broad sheen lifts the whole
-  // curve on the lit side.
+  // Edge illumination is independently controlled via u_light, u_sheen, u_stroke.
   float steep = rim * rim * rim;
   col += u_light * steep * smoothstep(0.0, 1.0, lit) * (0.2 + 0.8 * near * near);
   col += u_light * 0.35 * steep * smoothstep(0.0, 1.0, -lit) * far * far;
@@ -224,24 +246,32 @@ void main() {
   float contour = 1.0 - smoothstep(0.0, 1.0 + u_px, inside);
   col += contour * u_stroke * (0.3 + 0.7 * smoothstep(-0.2, 1.0, lit));
   col *= 1.0 - contour * u_shade * smoothstep(-0.1, 1.0, -lit);
+  // Subtle lower-bevel depth in live-backdrop mode without whitening any edge.
+  if (u_backdropMode >= 0.5) {
+    col *= 1.0 - rim * u_shade * 0.35 * smoothstep(-0.1, 1.0, -lit);
+  }
 
-  // Across the body the pane thins by u_show, so what the browser's own
-  // backdrop blur sees, the conversation with the field, comes through
-  // softened; toward the edge it closes, and the rim is all the pane's.
   // A fillet's bevel and lines fade as it turns up into the surface it
   // joins, whose side is no edge, so the two meet as one surface.
   float join = shape.y * smoothstep(
     half_.x - max(u_fillet.x, u_fillet.y), half_.x, local.x
   );
   if (join > 0.0) {
-    vec2 plain = (local + half_ + u_margin) / u_sceneSize;
-    plain.y = 1.0 - plain.y;
-    vec3 flat_ = texture2D(u_blur, plain).rgb;
-    flat_ = mix(vec3(dot(flat_, vec3(0.2126, 0.7152, 0.0722))), flat_, u_saturate);
-    flat_ = mix(flat_, u_tone, body) + u_lift;
-    col = mix(col, flat_, join);
+    if (u_backdropMode >= 0.5) {
+      col = mix(col, u_tone + u_lift, join);
+    } else {
+      vec2 plain = (local + half_ + u_margin) / u_sceneSize;
+      plain.y = 1.0 - plain.y;
+      vec3 flat_ = texture2D(u_blur, plain).rgb;
+      flat_ = mix(vec3(dot(flat_, vec3(0.2126, 0.7152, 0.0722))), flat_, u_saturate);
+      flat_ = mix(flat_, u_tone, body) + u_lift;
+      col = mix(col, flat_, join);
+    }
   }
 
-  float alpha = mask * (1.0 - u_show * (1.0 - rim) * (1.0 - contour));
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
+  if (u_backdropMode < 0.5) {
+    // Preserve full contour opacity only when stroke/shade contour is drawn over sheet.
+    alpha = mask * mix(alpha / max(mask, 1e-5), clamp(u_rimAlpha, 0.0, 1.0), contour);
+  }
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 1.0));
 }`

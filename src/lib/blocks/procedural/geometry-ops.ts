@@ -1239,3 +1239,254 @@ export function createOrganicClusterGeometry(p: OrganicClusterGeometryParams): S
     metadata: { primitive: 'organicCluster', count },
   }
 }
+
+export interface LayeredCanopyGeometryParams {
+  readonly id?: string
+  readonly groupId?: string
+  readonly base: Vec3
+  readonly height: number
+  readonly radius?: number
+  readonly tiers?: number
+  readonly bladesPerTier?: number
+  readonly bladeLength?: number
+  readonly bladeWidth?: number
+  readonly sway?: number
+  readonly time?: number
+  readonly seed?: number
+  readonly flowVector?: readonly [number, number]
+  readonly stemColor?: Vec3 | string
+  readonly baseColor?: Vec3 | string
+  readonly tipColor?: Vec3 | string
+  readonly specular?: number
+}
+
+/**
+ * Multi-tier branching organic growth primitive: central tapered flexible stalk
+ * plus golden-angle radiating lateral fronds/leaf blades across height tiers,
+ * with vertical color grading and coherent flow/wind sway. Domain-independent
+ * (kelp stipes, maple canopies, ferns, bamboo, coral fans, reeds).
+ */
+export function createLayeredCanopyGeometry(p: LayeredCanopyGeometryParams): SceneGeometryStream {
+  const [bx, by, bz] = p.base
+  const h = Math.max(0.4, Number(p.height) || 4.0)
+  const stemR = Math.max(0.03, Number(p.radius ?? Math.min(0.18, h * 0.035)))
+  const tiers = Math.max(2, Math.min(10, Math.floor(Number(p.tiers) || 5)))
+  const bladesPerTier = Math.max(2, Math.min(8, Math.floor(Number(p.bladesPerTier) || 4)))
+  const bladeLen = Math.max(0.25, Number(p.bladeLength ?? h * 0.28))
+  const bladeW = Math.max(0.06, Number(p.bladeWidth ?? bladeLen * 0.26))
+  const sway = Number(p.sway ?? 0.35)
+  const t = Number(p.time ?? 0)
+  const seed = Math.floor(Number(p.seed ?? 19))
+  const fvx = p.flowVector?.[0] ?? 0.7
+  const fvz = p.flowVector?.[1] ?? 0.2
+  const stemColor = hexToRgb(p.stemColor, [0.22, 0.34, 0.20])
+  const baseColor = hexToRgb(p.baseColor, [0.16, 0.42, 0.24])
+  const tipColor = hexToRgb(p.tipColor, [0.46, 0.72, 0.34])
+  const specular = typeof p.specular === 'number' ? p.specular : 0.18
+
+  const parts: Array<SceneGeometryStream> = []
+  const spineSegs = Math.max(6, tiers + 2)
+  const spinePts: Array<Vec3> = []
+  for (let i = 0; i <= spineSegs; i++) {
+    const u = i / spineSegs
+    const bend = u * u
+    const wave = Math.sin(t * 1.65 + seed * 0.7 + u * 2.4) * sway * bend
+    spinePts.push([
+      bx + fvx * (0.28 * bend * h + wave),
+      by + h * u * (1 - 0.08 * bend),
+      bz + fvz * (0.28 * bend * h + wave),
+    ])
+  }
+
+  // Central flexible stem built from tapered swept segments
+  const ringSegs = 6
+  const stemTris: Array<SolidTriangle> = []
+  for (let i = 0; i < spineSegs; i++) {
+    const u0 = i / spineSegs
+    const u1 = (i + 1) / spineSegs
+    const p0 = spinePts[i]!
+    const p1 = spinePts[i + 1]!
+    const r0 = stemR * (1 - u0 * 0.65)
+    const r1 = stemR * (1 - u1 * 0.65)
+    const cStem = lerpRgb(stemColor, tipColor, u0 * 0.35)
+    for (let s = 0; s < ringSegs; s++) {
+      const a0 = (s / ringSegs) * Math.PI * 2
+      const a1 = ((s + 1) / ringSegs) * Math.PI * 2
+      const ca0 = Math.cos(a0), sa0 = Math.sin(a0)
+      const ca1 = Math.cos(a1), sa1 = Math.sin(a1)
+      const v00: Vec3 = [p0[0] + ca0 * r0, p0[1], p0[2] + sa0 * r0]
+      const v10: Vec3 = [p0[0] + ca1 * r0, p0[1], p0[2] + sa1 * r0]
+      const v11: Vec3 = [p1[0] + ca1 * r1, p1[1], p1[2] + sa1 * r1]
+      const v01: Vec3 = [p1[0] + ca0 * r1, p1[1], p1[2] + sa0 * r1]
+      const n0: Vec3 = [ca0, 0.15, sa0]
+      const n1: Vec3 = [ca1, 0.15, sa1]
+      stemTris.push(
+        { a: v00, b: v10, c: v11, fillColor: cStem, alpha: 1, normals: [n0, n1, n1], specular: specular * 0.7 },
+        { a: v00, b: v11, c: v01, fillColor: cStem, alpha: 1, normals: [n0, n1, n0], specular: specular * 0.7 },
+      )
+    }
+  }
+  parts.push({
+    kind: 'geometry',
+    meshes: [{ id: `${p.id ?? 'canopy'}-stem`, groupId: p.groupId ?? p.id ?? 'canopy', triangles: stemTris, edges: [] }],
+    curves: [],
+    points: [],
+    metadata: {},
+  })
+
+  // Radiating tiered blades/fronds using golden-angle phyllotaxis
+  const goldenAngle = 2.399963229728653
+  for (let tier = 0; tier < tiers; tier++) {
+    const frac = 0.24 + (tier / Math.max(1, tiers - 1)) * 0.72
+    const idx = Math.min(spineSegs, Math.round(frac * spineSegs))
+    const anchor = spinePts[idx]!
+    const tierScale = 0.72 + Math.sin(frac * Math.PI) * 0.42
+    const tierBaseCol = lerpRgb(baseColor, tipColor, frac * 0.55)
+    const tierTipCol = lerpRgb(baseColor, tipColor, Math.min(1, frac * 0.65 + 0.35))
+    for (let b = 0; b < bladesPerTier; b++) {
+      const k = tier * bladesPerTier + b
+      const yaw = seed * 1.13 + k * goldenAngle + (seededUnit(seed * 17 + k) - 0.5) * 0.45
+      parts.push(
+        createFrondGeometry({
+          id: `${p.id ?? 'canopy'}-t${tier}-b${b}`,
+          groupId: p.groupId ?? p.id ?? 'canopy',
+          base: anchor,
+          height: bladeLen * tierScale * (0.85 + seededUnit(seed * 29 + k) * 0.3),
+          width: bladeW * tierScale,
+          segments: 6,
+          yaw,
+          lean: 0.72 + frac * 0.35,
+          sway: sway * (0.65 + frac * 0.55),
+          phase: seed * 0.5 + k * 0.8,
+          time: t,
+          flowVector: [fvx, fvz],
+          baseColor: tierBaseCol,
+          tipColor: tierTipCol,
+          specular,
+        }),
+      )
+    }
+  }
+
+  const merged = mergeGeometry(parts)
+  const allTris = merged.meshes.flatMap((m) => m.triangles)
+  return {
+    kind: 'geometry',
+    meshes: [
+      {
+        id: p.id ?? 'layeredCanopy',
+        groupId: p.groupId ?? p.id ?? 'layeredCanopy',
+        triangles: allTris,
+        edges: [],
+      },
+    ],
+    curves: [],
+    points: [],
+    metadata: { primitive: 'layeredCanopy', tiers, bladesPerTier },
+  }
+}
+
+export interface ParticulateFieldGeometryParams {
+  readonly id?: string
+  readonly groupId?: string
+  readonly boundsMin: Vec3
+  readonly boundsMax: Vec3
+  readonly count?: number
+  readonly time?: number
+  readonly seed?: number
+  readonly velocityAt?: (x: number, y: number, z: number, t: number) => Vec3
+  readonly streakLength?: number
+  readonly colorA?: Vec3 | string
+  readonly colorB?: Vec3 | string
+  readonly alpha?: number
+  readonly size?: number
+}
+
+/**
+ * Depth-varied 3D suspended particulate & micro-drift field wrapped continuously
+ * inside `[boundsMin, boundsMax]` and advected by any velocity field (marine snow,
+ * bubbles, silt, courtyard pollen, mist droplets, atmospheric dust).
+ */
+export function createParticulateFieldGeometry(
+  p: ParticulateFieldGeometryParams,
+): SceneGeometryStream {
+  const count = Math.max(12, Math.min(400, Math.floor(Number(p.count) || 120)))
+  const t = Number(p.time ?? 0)
+  const seed = Math.floor(Number(p.seed ?? 41))
+  const colorA = hexToRgb(p.colorA, [0.72, 0.90, 0.96])
+  const colorB = hexToRgb(p.colorB, [0.94, 0.97, 0.88])
+  const alpha = typeof p.alpha === 'number' ? p.alpha : 0.62
+  const size = typeof p.size === 'number' ? p.size : 2.6
+  const streakLen = Math.max(0, Number(p.streakLength ?? 0.22))
+  const spanX = Math.max(0.5, p.boundsMax[0] - p.boundsMin[0])
+  const spanY = Math.max(0.5, p.boundsMax[1] - p.boundsMin[1])
+  const spanZ = Math.max(0.5, p.boundsMax[2] - p.boundsMin[2])
+
+  const wrap = (val: number, min: number, span: number) =>
+    min + ((((val - min) % span) + span) % span)
+
+  const points: Array<Vec3> = []
+  const colors: Array<Vec3> = []
+  const sizes: Array<number> = []
+  const alphas: Array<number> = []
+  const curves: Array<ProceduralCurve> = []
+
+  for (let i = 0; i < count; i++) {
+    const s = seed * 37 + i * 13
+    const x0 = p.boundsMin[0] + seededUnit(s + 1) * spanX
+    const y0 = p.boundsMin[1] + seededUnit(s + 2) * spanY
+    const z0 = p.boundsMin[2] + seededUnit(s + 3) * spanZ
+    const vel: Vec3 = p.velocityAt
+      ? p.velocityAt(x0, y0, z0, t)
+      : [0.45, 0.08 * Math.sin(t + i), 0.12]
+    const drift = 0.65 + seededUnit(s + 4) * 0.7
+    const px = wrap(x0 + vel[0] * t * drift, p.boundsMin[0], spanX)
+    const py = wrap(
+      y0 + vel[1] * t * drift + Math.sin(t * 1.2 + i * 0.9) * 0.12,
+      p.boundsMin[1],
+      spanY,
+    )
+    const pz = wrap(z0 + vel[2] * t * drift, p.boundsMin[2], spanZ)
+    const depthFrac = Math.max(0, Math.min(1, (py - p.boundsMin[1]) / spanY))
+    const col = lerpRgb(colorA, colorB, 0.35 * seededUnit(s + 5) + 0.65 * depthFrac)
+    const pAlpha = alpha * (0.45 + 0.55 * depthFrac)
+    points.push([px, py, pz])
+    colors.push(col)
+    sizes.push(size * (0.7 + 0.6 * seededUnit(s + 6)))
+    alphas.push(pAlpha)
+
+    if (streakLen > 0.02 && i % 3 === 0) {
+      const speed = Math.hypot(vel[0], vel[1], vel[2])
+      if (speed > 0.05) {
+        const scale = Math.min(streakLen * 1.8, streakLen * speed) / speed
+        curves.push({
+          id: `${p.id ?? 'particulate'}-streak-${i}`,
+          groupId: p.groupId ?? p.id ?? 'particulate',
+          points: [
+            [px - vel[0] * scale, py - vel[1] * scale, pz - vel[2] * scale],
+            [px, py, pz],
+          ],
+          color: col,
+          alpha: pAlpha * 0.68,
+        })
+      }
+    }
+  }
+
+  return {
+    kind: 'geometry',
+    meshes: [],
+    curves,
+    points: [
+      {
+        id: p.id ?? 'particulateField',
+        groupId: p.groupId ?? p.id ?? 'particulateField',
+        points,
+        colors,
+        sizes,
+        alphas,
+      },
+    ],
+    metadata: { primitive: 'particulateField', count },
+  }
+}

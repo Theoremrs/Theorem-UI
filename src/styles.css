@@ -1409,7 +1409,10 @@
     var(--ink-muted)
   );
   --liquid-see-blur: 6px;
+  --liquid-see-saturate: 1;
   --lg-show: 0.55;
+  --lg-rim-alpha: 1;
+  --lg-backdrop-mode: sheet;
 }
 
 .dark {
@@ -1564,11 +1567,21 @@
     --foreground: var(--glass-ink);
     --muted-foreground: var(--glass-ink-muted);
     background-color: transparent;
-    /* What shows through the thinned body (--lg-show), the conversation
-       with the field, softened by the browser. */
-    -webkit-backdrop-filter: blur(var(--liquid-see-blur));
-    backdrop-filter: blur(var(--liquid-see-blur));
+    /* What shows through the thinned body (--lg-show), the conversation or
+       underlying artifact, softened and colour-preserved by the browser. */
+    -webkit-backdrop-filter: blur(var(--liquid-see-blur))
+      saturate(var(--liquid-see-saturate, 1));
+    backdrop-filter: blur(var(--liquid-see-blur))
+      saturate(var(--liquid-see-saturate, 1));
     border-color: transparent;
+  }
+
+  @media (forced-colors: active) {
+    border: 1px solid CanvasText;
+    background-color: Canvas;
+    color: CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   /* A file held over the composer shows the drop state, not the glass. */
@@ -1845,35 +1858,96 @@
   box-shadow: none;
 }
 
-/* When the desktop sidebar floats over a full-bleed expanded artifact, keep the
-   liquid glass clearly translucent so the live scene shows through behind the
-   navigation column while preserving high-contrast legibility. */
-[data-navigation-float][data-stage-tone='dark']
-  [data-surface-role='navigation'].surface-liquid {
-  --composer-glass-tone: #0c1424;
-  --lg-tone: #0c1424;
-  --lg-body: 0.44;
-  --lg-body-low: 0.16;
-  --lg-show: 0.56;
-  --liquid-see-blur: 8px;
-  --liquid-fallback: rgb(12 20 36 / 0.52);
-  box-shadow:
-    inset -1px 0 0 rgb(255 255 255 / 0.16),
-    0 16px 40px -12px rgb(0 0 0 / 0.58);
+/* When the desktop sidebar or floating composer floats over a full-bleed
+   expanded artifact, switch Liquid Glass to Design-IR `live-backdrop` mode:
+   the browser's backdrop-filter transmits the actual underlying artifact
+   without ever painting the synthetic light-mode `--sheet-top`/`--sheet-shade`
+   gradient into the interior or the 23px bevel rim (preventing the pale
+   acrylic halo and desaturated milky wash). Body transmission, blur, tint,
+   rim opacity, bevel shade, and elevation shadow remain independently controlled. */
+[data-composer-float] [data-surface-role='composer'].surface-liquid,
+[data-navigation-float] [data-surface-role='navigation'].surface-liquid {
+  --lg-backdrop-mode: live-backdrop;
+  --lg-light: 0;
+  --lg-sheen: 0;
+  --lg-stroke: 0;
+  --liquid-see-blur: 18px;
+  --liquid-see-saturate: 1.35;
+}
+
+/* Light-backdrop artifact (e.g. sunlit courtyard, daylight canvas): neutral
+   cool-warm optical glass tint in oklab with cohesive rim transmission. */
+[data-composer-float]:not([data-stage-tone='dark'])
+  [data-surface-role='composer'].surface-liquid {
+  --composer-glass-tone: color-mix(in oklab, #ffffff 84%, #e8eef4);
+  --lg-tone: color-mix(in oklab, #ffffff 84%, #e8eef4);
+  --lg-show: 0.64;
+  --lg-rim-alpha: 0.42;
+  --lg-shade: 0.08;
+  --glass-ink: #0f172a;
+  --glass-ink-muted: #334155;
+  --glass-ink-faint: #475569;
+  --liquid-fallback: rgb(248 250 252 / 0.72);
+  --liquid-elevation:
+    0 0 0 1px rgb(15 23 42 / 0.11),
+    0 2px 6px -1px rgb(15 23 42 / 0.08),
+    0 14px 32px -12px rgb(15 23 42 / 0.22);
 }
 
 [data-navigation-float]:not([data-stage-tone='dark'])
   [data-surface-role='navigation'].surface-liquid {
-  --lg-show: 0.6;
-  --liquid-see-blur: 10px;
-  --liquid-fallback: color-mix(
-    in oklab,
-    var(--surface-composer) 58%,
-    transparent
-  );
+  --composer-glass-tone: color-mix(in oklab, #ffffff 84%, #e8eef4);
+  --lg-tone: color-mix(in oklab, #ffffff 84%, #e8eef4);
+  --lg-body: 0.44;
+  --lg-body-low: 0.24;
+  --lg-show: 0.62;
+  --lg-rim-alpha: 0.42;
+  --lg-shade: 0.08;
+  --glass-ink: #0f172a;
+  --glass-ink-muted: #334155;
+  --glass-ink-faint: #475569;
+  --liquid-fallback: rgb(248 250 252 / 0.7);
   box-shadow:
-    inset -1px 0 0 rgb(var(--shadow-tint) / 0.14),
-    0 14px 32px -12px rgb(var(--shadow-tint) / 0.24);
+    inset -1px 0 0 rgb(15 23 42 / 0.12),
+    0 14px 32px -12px rgb(15 23 42 / 0.2);
+}
+
+/* Dark-backdrop artifact (e.g. underwater kelp reef, dusk/night 3D canvas):
+   smoked obsidian optical glass with cohesive edge transmission and crisp
+   light ink (>= 7:1 contrast), zero light-mode halo. */
+[data-composer-float][data-stage-tone='dark']
+  [data-surface-role='composer'].surface-liquid {
+  --composer-glass-tone: #0c1320;
+  --lg-tone: #0c1320;
+  --lg-show: 0.6;
+  --lg-rim-alpha: 0.44;
+  --lg-shade: 0.24;
+  --glass-ink: #f8fafc;
+  --glass-ink-muted: #dbe5f2;
+  --glass-ink-faint: #c2d0e2;
+  --liquid-fallback: rgb(12 19 32 / 0.72);
+  --liquid-elevation:
+    0 0 0 1px rgb(255 255 255 / 0.11),
+    0 2px 6px rgb(0 0 0 / 0.36),
+    0 16px 36px -12px rgb(0 0 0 / 0.62);
+}
+
+[data-navigation-float][data-stage-tone='dark']
+  [data-surface-role='navigation'].surface-liquid {
+  --composer-glass-tone: #0b1220;
+  --lg-tone: #0b1220;
+  --lg-body: 0.48;
+  --lg-body-low: 0.24;
+  --lg-show: 0.56;
+  --lg-rim-alpha: 0.44;
+  --lg-shade: 0.22;
+  --glass-ink: #f8fafc;
+  --glass-ink-muted: #dbe5f2;
+  --glass-ink-faint: #c2d0e2;
+  --liquid-fallback: rgb(11 18 32 / 0.66);
+  box-shadow:
+    inset -1px 0 0 rgb(255 255 255 / 0.12),
+    0 16px 40px -12px rgb(0 0 0 / 0.58);
 }
 
 /* The composer's + menu opens off it and wears the colour it renders in. In

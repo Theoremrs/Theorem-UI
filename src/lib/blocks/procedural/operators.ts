@@ -29,7 +29,9 @@ import {
   createGridGeometry,
   createHeightfieldGeometry,
   createLatheGeometry,
+  createLayeredCanopyGeometry,
   createOrganicClusterGeometry,
+  createParticulateFieldGeometry,
   createPointFieldGeometry,
   createSweptSurfaceGeometry,
   createWaterSurfaceGeometry,
@@ -823,7 +825,7 @@ update();`,
         pointScale: 1.0,
         focalWorldPoint: [0, 2.3, -15.5],
       },
-      evaluate: (inputs, params) => {
+      evaluate: (inputs, params, ctx) => {
         const geometry =
           inputs.geometry && (inputs.geometry as SceneGeometryStream).kind === 'geometry'
             ? (inputs.geometry as SceneGeometryStream)
@@ -859,6 +861,18 @@ update();`,
               ...(typeof rawAtmo.edgeAlphaScale === 'number' && { edgeAlphaScale: rawAtmo.edgeAlphaScale }),
               ...(typeof rawAtmo.groundShadowY === 'number' && { groundShadowY: rawAtmo.groundShadowY }),
               ...(typeof rawAtmo.shadowStrength === 'number' && { shadowStrength: rawAtmo.shadowStrength }),
+              ...(typeof rawAtmo.waterSurfaceY === 'number' && { waterSurfaceY: rawAtmo.waterSurfaceY }),
+              ...(typeof rawAtmo.depthAttenuation === 'number' && { depthAttenuation: rawAtmo.depthAttenuation }),
+              ...(rawAtmo.depthTintColor !== undefined && {
+                depthTintColor: hexToRgb(rawAtmo.depthTintColor as string | Vec3, [0.04, 0.16, 0.24]),
+              }),
+              ...(typeof rawAtmo.causticIntensity === 'number' && { causticIntensity: rawAtmo.causticIntensity }),
+              ...(typeof rawAtmo.causticScale === 'number' && { causticScale: rawAtmo.causticScale }),
+              ...(typeof rawAtmo.causticPhase === 'number'
+                ? { causticPhase: rawAtmo.causticPhase }
+                : typeof rawAtmo.causticIntensity === 'number' && rawAtmo.causticIntensity > 0
+                  ? { causticPhase: ctx.time.time }
+                  : {}),
             }
           : undefined
         const payload: RenderScenePayload = {
@@ -1029,6 +1043,8 @@ export function createOperatorContext(given: {
       frond: createFrondGeometry,
       sweptSurface: createSweptSurfaceGeometry,
       organicCluster: createOrganicClusterGeometry,
+      layeredCanopy: createLayeredCanopyGeometry,
+      particulateField: createParticulateFieldGeometry,
     },
     field: {
       sobel: computeSobel3x3,
