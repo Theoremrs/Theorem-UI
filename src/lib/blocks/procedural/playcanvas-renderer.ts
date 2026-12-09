@@ -23,6 +23,7 @@ import type {
   CompositeOutput,
   Mat4,
   RenderScenePayload,
+  SceneAtmosphere,
   Vec3,
 } from './types'
 import {
@@ -107,55 +108,115 @@ function resolveRetainedRevision(
 function buildSolidMeshBranch(
   mesh: RenderScenePayload['geometry']['meshes'][number],
   cache: Map<string, BranchState>,
+  atmosphere?: SceneAtmosphere,
+  cameraPos?: Vec3,
 ): PlayCanvasMeshBranchInput | null {
   const triPos: Array<number> = []
   const triCol: Array<number> = []
-  // Directional warm key light + cool sky zenith hemisphere + warm ground bounce + vertical contact AO
-  const keyX = 0.46
-  const keyY = 0.78
-  const keyZ = 0.42
-  const keyNorm = Math.hypot(keyX, keyY, keyZ)
-  const rimX = -0.58
+
+  const hasAtmo = atmosphere !== undefined
+  const elevRad = (((atmosphere?.sunElevationDeg ?? 48) * Math.PI) / 180)
+  const azimRad = (((atmosphere?.sunAzimuthDeg ?? 42) * Math.PI) / 180)
+  const keyX = hasAtmo ? Math.cos(elevRad) * Math.cos(azimRad) : 0.46
+  const keyY = hasAtmo ? Math.max(0.08, Math.sin(elevRad)) : 0.78
+  const keyZ = hasAtmo ? Math.cos(elevRad) * Math.sin(azimRad) : 0.42
+  const keyNorm = Math.hypot(keyX, keyY, keyZ) || 1
+  const lx = keyX / keyNorm
+  const ly = keyY / keyNorm
+  const lz = keyZ / keyNorm
+
+  const rimX = -lx * 0.75
   const rimY = 0.35
-  const rimZ = -0.73
-  const rimNorm = Math.hypot(rimX, rimY, rimZ)
+  const rimZ = -lz * 0.75
+  const rimNorm = Math.hypot(rimX, rimY, rimZ) || 1
+  const rx = rimX / rimNorm
+  const ry = rimY / rimNorm
+  const rz = rimZ / rimNorm
+
+  const sunCol = atmosphere?.sunColor ?? [1.06, 1.01, 0.93]
+  const skyCol = atmosphere?.skyZenithColor ?? [0.66, 0.76, 0.94]
+  const gndCol = atmosphere?.groundBounceColor ?? [0.44, 0.45, 0.49]
+  const fogCol = atmosphere?.fogColor ?? atmosphere?.skyHorizonColor ?? [0.74, 0.82, 0.88]
+  const fogDensity = Math.max(0, atmosphere?.fogDensity ?? 0)
+  const cam = cameraPos ?? [0, 8, 16]
+
+  const shadeVertex = (
+    pt: Vec3,
+    n: Vec3,
+    base: Vec3,
+    specular: number,
+  ): readonly [number, number, number] => {
+    const nl = Math.hypot(n[0], n[1], n[2]) || 1
+    const nnx = n[0] / nl
+    const nny = n[1] / nl
+    const nnz = n[2] / nl
+
+    const rawKey = nnx * lx + nny * ly + nnz * lz
+    const keyFactor = Math.max(0, rawKey) * 0.72 + Math.max(0, rawKey * 0.5 + 0.5) * 0.24
+    const rimFactor = Math.max(0, nnx * rx + nny * ry + nnz * rz) * 0.22
+    const hemiT = Math.max(0, Math.min(1, nny * 0.5 + 0.5))
+    const hemiR = gndCol[0] * (1 - hemiT) + skyCol[0] * hemiT
+    const hemiG = gndCol[1] * (1 - hemiT) + skyCol[1] * hemiT
+    const hemiB = gndCol[2] * (1 - hemiT) + skyCol[2] * hemiT
+    const heightAo = 0.84 + 0.16 * Math.max(0, Math.min(1, (pt[1] + 0.5) / 4.0))
+
+    let r = base[0] * (hemiR * 0.56 + keyFactor * sunCol[0] + rimFactor * 0.78) * heightAo
+    let g = base[1] * (hemiG * 0.56 + keyFactor * sunCol[1] + rimFactor * 0.88) * heightAo
+    let b = base[2] * (hemiB * 0.58 + keyFactor * sunCol[2] + rimFactor * 1.05) * heightAo
+
+    if (specular > 0.01) {
+      const vx = cam[0] - pt[0]
+      const vy = cam[1] - pt[1]
+      const vz = cam[2] - pt[2]
+      const vl = Math.hypot(vx, vy, vz) || 1
+      const hx = vx / vl + lx
+      const hy = vy / vl + ly
+      const hz = vz / vl + lz
+      const hl = Math.hypot(hx, hy, hz) || 1
+      const ndoth = Math.max(0, (nnx * hx + nny * hy + nnz * hz) / hl)
+      const specTerm = Math.pow(ndoth, 28) * specular * 0.65
+      r += sunCol[0] * specTerm
+      g += sunCol[1] * specTerm
+      b += sunCol[2] * specTerm
+    }
+
+    if (fogDensity > 1e-4) {
+      const dist = Math.hypot(cam[0] - pt[0], cam[1] - pt[1], cam[2] - pt[2])
+      const fogT = 1 - Math.exp(-Math.max(0, dist - 6) * fogDensity)
+      r = r * (1 - fogT) + fogCol[0] * fogT
+      g = g * (1 - fogT) + fogCol[1] * fogT
+      b = b * (1 - fogT) + fogCol[2] * fogT
+    }
+
+    return [Math.max(0, Math.min(1, r)), Math.max(0, Math.min(1, g)), Math.max(0, Math.min(1, b))]
+  }
+
   for (const t of mesh.triangles) {
     if (t.alpha < 0.08) continue
-    const ux = t.b[0] - t.a[0]
-    const uy = t.b[1] - t.a[1]
-    const uz = t.b[2] - t.a[2]
-    const vx = t.c[0] - t.a[0]
-    const vy = t.c[1] - t.a[1]
-    const vz = t.c[2] - t.a[2]
-    const nx = uy * vz - uz * vy
-    const ny = uz * vx - ux * vz
-    const nz = ux * vy - uy * vx
-    const nl = Math.hypot(nx, ny, nz) || 1
-    const nnx = nx / nl
-    const nny = ny / nl
-    const nnz = nz / nl
-
-    // Half-Lambert directional key (distinguishes sunlit vs shadowed planes cleanly without crushed black)
-    const rawKey = (nnx * keyX + nny * keyY + nnz * keyZ) / keyNorm
-    const keyFactor = Math.max(0, rawKey) * 0.72 + Math.max(0, rawKey * 0.5 + 0.5) * 0.24
-    const rimFactor = Math.max(0, (nnx * rimX + nny * rimY + nnz * rimZ) / rimNorm) * 0.22
-    // Hemisphere sky-vs-ground blend from vertical normal component
-    const hemiT = Math.max(0, Math.min(1, nny * 0.5 + 0.5))
-    const hemiR = 0.44 * (1 - hemiT) + 0.66 * hemiT
-    const hemiG = 0.45 * (1 - hemiT) + 0.76 * hemiT
-    const hemiB = 0.49 * (1 - hemiT) + 0.94 * hemiT
-    // Gentle ground-contact AO lift on elevated surfaces
-    const avgY = (t.a[1] + t.b[1] + t.c[1]) / 3
-    const heightAo = 0.84 + 0.16 * Math.max(0, Math.min(1, (avgY + 0.5) / 4.0))
-
-    const shadeR = (hemiR * 0.56 + keyFactor * 1.06 + rimFactor * 0.78) * heightAo
-    const shadeG = (hemiG * 0.56 + keyFactor * 1.01 + rimFactor * 0.88) * heightAo
-    const shadeB = (hemiB * 0.58 + keyFactor * 0.93 + rimFactor * 1.05) * heightAo
-    const r = Math.min(1, t.fillColor[0] * shadeR)
-    const g = Math.min(1, t.fillColor[1] * shadeG)
-    const b = Math.min(1, t.fillColor[2] * shadeB)
-    triPos.push(t.a[0], t.a[1], t.a[2], t.b[0], t.b[1], t.b[2], t.c[0], t.c[1], t.c[2])
-    triCol.push(r, g, b, 1, r, g, b, 1, r, g, b, 1)
+    const spec = t.specular ?? 0
+    if (t.normals) {
+      const cA = shadeVertex(t.a, t.normals[0], t.fillColor, spec)
+      const cB = shadeVertex(t.b, t.normals[1], t.fillColor, spec)
+      const cC = shadeVertex(t.c, t.normals[2], t.fillColor, spec)
+      triPos.push(t.a[0], t.a[1], t.a[2], t.b[0], t.b[1], t.b[2], t.c[0], t.c[1], t.c[2])
+      triCol.push(cA[0], cA[1], cA[2], 1, cB[0], cB[1], cB[2], 1, cC[0], cC[1], cC[2], 1)
+    } else {
+      const ux = t.b[0] - t.a[0]
+      const uy = t.b[1] - t.a[1]
+      const uz = t.b[2] - t.a[2]
+      const vx = t.c[0] - t.a[0]
+      const vy = t.c[1] - t.a[1]
+      const vz = t.c[2] - t.a[2]
+      const fn: Vec3 = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
+      const mid: Vec3 = [
+        (t.a[0] + t.b[0] + t.c[0]) / 3,
+        (t.a[1] + t.b[1] + t.c[1]) / 3,
+        (t.a[2] + t.b[2] + t.c[2]) / 3,
+      ]
+      const c = shadeVertex(mid, fn, t.fillColor, spec)
+      triPos.push(t.a[0], t.a[1], t.a[2], t.b[0], t.b[1], t.b[2], t.c[0], t.c[1], t.c[2])
+      triCol.push(c[0], c[1], c[2], 1, c[0], c[1], c[2], 1, c[0], c[1], c[2], 1)
+    }
   }
   if (triPos.length < 9) return null
   const digest = computeBranchDigest('tri', triPos, triCol)
@@ -173,18 +234,77 @@ function buildSolidMeshBranch(
   }
 }
 
+function buildGroundShadowBranch(
+  scene: RenderScenePayload,
+  cache: Map<string, BranchState>,
+): PlayCanvasMeshBranchInput | null {
+  const atmo = scene.atmosphere
+  if (!atmo || atmo.groundShadowY === undefined) return null
+  const strength = Math.max(0, Math.min(0.75, atmo.shadowStrength ?? 0.38))
+  if (strength <= 0.01) return null
+  const groundY = atmo.groundShadowY
+  const elevRad = Math.max(0.14, ((atmo.sunElevationDeg ?? 48) * Math.PI) / 180)
+  const azimRad = ((atmo.sunAzimuthDeg ?? 42) * Math.PI) / 180
+  const lx = Math.cos(elevRad) * Math.cos(azimRad)
+  const ly = Math.max(0.15, Math.sin(elevRad))
+  const lz = Math.cos(elevRad) * Math.sin(azimRad)
+  const invLy = 1 / ly
+
+  const gnd = atmo.groundBounceColor ?? [0.22, 0.28, 0.22]
+  const sr = gnd[0] * (1 - strength * 0.72)
+  const sg = gnd[1] * (1 - strength * 0.72)
+  const sb = gnd[2] * (1 - strength * 0.65)
+  const shadowY = groundY + 0.018
+
+  const pos: Array<number> = []
+  const col: Array<number> = []
+  const project = (pt: Vec3): Vec3 => {
+    const h = Math.max(0, pt[1] - groundY)
+    return [pt[0] - lx * h * invLy, shadowY, pt[2] - lz * h * invLy]
+  }
+  for (const mesh of scene.geometry.meshes) {
+    for (const t of mesh.triangles) {
+      if (t.alpha < 0.25) continue
+      if (t.a[1] <= groundY + 0.12 && t.b[1] <= groundY + 0.12 && t.c[1] <= groundY + 0.12) continue
+      const pa = project(t.a)
+      const pb = project(t.b)
+      const pc = project(t.c)
+      pos.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2], pc[0], pc[1], pc[2])
+      col.push(sr, sg, sb, 1, sr, sg, sb, 1, sr, sg, sb, 1)
+    }
+  }
+  if (pos.length < 9) return null
+  const id = '__atmosphere_ground_shadows__'
+  const digest = computeBranchDigest('shadow', pos, col, strength)
+  return {
+    id,
+    branchId: id,
+    revision: resolveRetainedRevision(cache, id, digest),
+    digest,
+    positions: pos,
+    colors: col,
+    primitiveType: 'triangles',
+    unlit: true,
+    doubleSided: true,
+    pickable: false,
+  }
+}
+
 function buildEdgeMeshBranch(
   mesh: RenderScenePayload['geometry']['meshes'][number],
   lineBrightness: number,
   cache: Map<string, BranchState>,
+  edgeAlphaScale = 1,
 ): { branch: PlayCanvasMeshBranchInput | null; edgeCount: number } {
   const edgePos: Array<number> = []
   const edgeCol: Array<number> = []
   const lineBoost = Math.max(0.2, lineBrightness)
   let edgeCount = 0
+  if (edgeAlphaScale <= 0.004) return { branch: null, edgeCount: 0 }
   for (const e of mesh.edges) {
-    if (e.alpha < 0.004) continue
-    const boost = (e.highlight ? 1.28 : 1.0) * lineBoost * Math.max(0.35, e.alpha)
+    const effAlpha = e.alpha * edgeAlphaScale
+    if (effAlpha < 0.004) continue
+    const boost = (e.highlight ? 1.28 : 1.0) * lineBoost * Math.max(0.35, effAlpha)
     const r = Math.min(1, e.color[0] * boost)
     const g = Math.min(1, e.color[1] * boost)
     const b = Math.min(1, e.color[2] * boost)
@@ -693,14 +813,21 @@ export class ProceduralPlayCanvasRenderer {
     const seenIds = new Set<string>()
     const sigParts: Array<string> = []
 
+    const edgeScale = scene.atmosphere?.edgeAlphaScale ?? 1
+    const shadowBranch = buildGroundShadowBranch(scene, this.branchCache)
+    if (shadowBranch) {
+      meshes.push(shadowBranch)
+      seenIds.add(shadowBranch.id)
+      sigParts.push(`${shadowBranch.id}:${shadowBranch.digest}`)
+    }
     for (const mesh of scene.geometry.meshes) {
-      const solid = buildSolidMeshBranch(mesh, this.branchCache)
+      const solid = buildSolidMeshBranch(mesh, this.branchCache, scene.atmosphere, scene.camera.position)
       if (solid) {
         meshes.push(solid)
         seenIds.add(solid.id)
         sigParts.push(`${solid.id}:${solid.digest}`)
       }
-      const edgeRes = buildEdgeMeshBranch(mesh, scene.lineBrightness, this.branchCache)
+      const edgeRes = buildEdgeMeshBranch(mesh, scene.lineBrightness, this.branchCache, edgeScale)
       drawnEdgesCount += edgeRes.edgeCount
       if (edgeRes.branch) {
         meshes.push(edgeRes.branch)
@@ -812,13 +939,29 @@ export class ProceduralPlayCanvasRenderer {
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = 1
     ctx.drawImage(drawnSource, 0, 0, pw, ph)
-    // Subtle studio zenith-to-horizon atmosphere tint in shaded mode so 3D subjects
-    // sit inside a legible spatial depth field rather than an unlit black void.
+    // Atmospheric zenith-to-horizon tint in shaded mode so 3D subjects sit inside
+    // a legible daylight or studio depth field rather than an unlit void.
     if (this.lastEffectiveMode === 'shaded') {
       const skyGrad = ctx.createLinearGradient(0, 0, 0, ph)
-      skyGrad.addColorStop(0, 'rgba(64, 98, 156, 0.16)')
-      skyGrad.addColorStop(0.55, 'rgba(26, 40, 68, 0.04)')
-      skyGrad.addColorStop(1, 'rgba(10, 14, 22, 0.14)')
+      const zc = scene.atmosphere?.skyZenithColor
+      const hc = scene.atmosphere?.skyHorizonColor
+      if (zc || hc) {
+        const z = zc ?? [0.35, 0.55, 0.78]
+        const h = hc ?? [0.76, 0.84, 0.88]
+        skyGrad.addColorStop(
+          0,
+          `rgba(${Math.round(z[0] * 255)}, ${Math.round(z[1] * 255)}, ${Math.round(z[2] * 255)}, 0.22)`,
+        )
+        skyGrad.addColorStop(
+          0.55,
+          `rgba(${Math.round(h[0] * 255)}, ${Math.round(h[1] * 255)}, ${Math.round(h[2] * 255)}, 0.1)`,
+        )
+        skyGrad.addColorStop(1, 'rgba(18, 22, 20, 0.08)')
+      } else {
+        skyGrad.addColorStop(0, 'rgba(64, 98, 156, 0.16)')
+        skyGrad.addColorStop(0.55, 'rgba(26, 40, 68, 0.04)')
+        skyGrad.addColorStop(1, 'rgba(10, 14, 22, 0.14)')
+      }
       ctx.globalCompositeOperation = 'screen'
       ctx.fillStyle = skyGrad
       ctx.fillRect(0, 0, pw, ph)
@@ -897,9 +1040,16 @@ export class ProceduralPlayCanvasRenderer {
       this.lastGeometrySignature = geometrySignature
     }
 
-    const bgR = Math.max(0.045, scene.backgroundColor[0])
-    const bgG = Math.max(0.062, scene.backgroundColor[1])
-    const bgB = Math.max(0.095, scene.backgroundColor[2])
+    const skyBg = scene.atmosphere?.skyHorizonColor
+    const bgR = skyBg
+      ? Math.max(0.045, Math.min(1, scene.backgroundColor[0] * 0.4 + skyBg[0] * 0.6))
+      : Math.max(0.045, scene.backgroundColor[0])
+    const bgG = skyBg
+      ? Math.max(0.062, Math.min(1, scene.backgroundColor[1] * 0.4 + skyBg[1] * 0.6))
+      : Math.max(0.062, scene.backgroundColor[1])
+    const bgB = skyBg
+      ? Math.max(0.095, Math.min(1, scene.backgroundColor[2] * 0.4 + skyBg[2] * 0.6))
+      : Math.max(0.095, scene.backgroundColor[2])
     const pcReceipt = pc.renderScene({
       sceneRevision: this.sceneRevision,
       backgroundColor: [bgR, bgG, bgB, 1],

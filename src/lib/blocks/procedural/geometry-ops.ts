@@ -39,6 +39,14 @@ export function cloneGeometry(stream: SceneGeometryStream): SceneGeometryStream 
         c: [...t.c] as Vec3,
         fillColor: [...t.fillColor] as Vec3,
         alpha: t.alpha,
+        ...(t.normals && {
+          normals: [
+            [...t.normals[0]] as Vec3,
+            [...t.normals[1]] as Vec3,
+            [...t.normals[2]] as Vec3,
+          ] as const,
+        }),
+        ...(t.specular !== undefined && { specular: t.specular }),
       })),
       edges: m.edges.map((e) => ({
         a: [...e.a] as Vec3,
@@ -663,5 +671,571 @@ export function summarizeGeometry(stream: SceneGeometryStream): GeometrySummary 
     boundsMin: hasAny ? [minX, minY, minZ] : [0, 0, 0],
     boundsMax: hasAny ? [maxX, maxY, maxZ] : [0, 0, 0],
     groups: [...groups].sort(),
+  }
+}
+
+function normalize3(x: number, y: number, z: number): Vec3 {
+  const len = Math.hypot(x, y, z)
+  return len > 1e-6 ? [x / len, y / len, z / len] : [0, 1, 0]
+}
+
+function lerpRgb(a: Vec3, b: Vec3, t: number): Vec3 {
+  const u = Math.max(0, Math.min(1, t))
+  return [
+    a[0] + (b[0] - a[0]) * u,
+    a[1] + (b[1] - a[1]) * u,
+    a[2] + (b[2] - a[2]) * u,
+  ]
+}
+
+function seededUnit(seed: number): number {
+  let x = (seed | 0) ^ 0x6d2b79f5
+  x = Math.imul(x ^ (x >>> 15), x | 1)
+  x ^= x + Math.imul(x ^ (x >>> 7), x | 61)
+  return ((x ^ (x >>> 14)) >>> 0) / 4294967296
+}
+
+export interface HeightfieldGeometryParams {
+  readonly id?: string
+  readonly groupId?: string
+  readonly width: number
+  readonly depth: number
+  readonly segmentsX?: number
+  readonly segmentsZ?: number
+  readonly center?: Vec3
+  readonly heightAt: (x: number, z: number) => number
+  readonly colorAt?: (x: number, y: number, z: number, slope: number) => Vec3 | string
+  readonly lowColor?: Vec3 | string
+  readonly highColor?: Vec3 | string
+  readonly steepColor?: Vec3 | string
+  readonly edgeColor?: Vec3 | string
+  readonly edgeAlpha?: number
+  readonly specular?: number
+}
+
+/** Smooth-normal 3D heightfield mesh (terrain, seabed, riverbed, garden moss, topography). */
+export function createHeightfieldGeometry(p: HeightfieldGeometryParams): SceneGeometryStream {
+  const w = Math.max(0.1, Number(p.width) || 10)
+  const d = Math.max(0.1, Number(p.depth) || 10)
+  const sx = Math.max(2, Math.min(64, Math.floor(Number(p.segmentsX) || 24)))
+  const sz = Math.max(2, Math.min(64, Math.floor(Number(p.segmentsZ) || 24)))
+  const [cx, cy, cz] = p.center ?? [0, 0, 0]
+  const lowColor = hexToRgb(p.lowColor, [0.22, 0.34, 0.24])
+  const highColor = hexToRgb(p.highColor, [0.46, 0.56, 0.36])
+  const steepColor = hexToRgb(p.steepColor, [0.42, 0.4, 0.37])
+  const edgeColor = hexToRgb(p.edgeColor, [0.28, 0.34, 0.28])
+  const edgeAlpha = typeof p.edgeAlpha === 'number' ? p.edgeAlpha : 0.08
+  const specular = typeof p.specular === 'number' ? p.specular : 0.06
+
+  const pts: Array<Array<Vec3>> = []
+  let minY = Number.POSITIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (let iz = 0; iz <= sz; iz++) {
+    const row: Array<Vec3> = []
+    const z = cz - d * 0.5 + (d * iz) / sz
+    for (let ix = 0; ix <= sx; ix++) {
+      const x = cx - w * 0.5 + (w * ix) / sx
+      const raw = p.heightAt(x, z)
+      const y = cy + (Number.isFinite(raw) ? raw : 0)
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+      row.push([x, y, z])
+    }
+    pts.push(row)
+  }
+
+  const normals: Array<Array<Vec3>> = []
+  const dx = w / sx
+  const dz = d / sz
+  for (let iz = 0; iz <= sz; iz++) {
+    const row: Array<Vec3> = []
+    for (let ix = 0; ix <= sx; ix++) {
+      const hL = pts[iz]![Math.max(0, ix - 1)]![1]
+      const hR = pts[iz]![Math.min(sx, ix + 1)]![1]
+      const hD = pts[Math.max(0, iz - 1)]![ix]![1]
+      const hU = pts[Math.min(sz, iz + 1)]![ix]![1]
+      const spanX = ix === 0 || ix === sx ? dx : dx * 2
+      const spanZ = iz === 0 || iz === sz ? dz : dz * 2
+      row.push(normalize3(-(hR - hL) / spanX, 1, -(hU - hD) / spanZ))
+    }
+    normals.push(row)
+  }
+
+  const ySpan = Math.max(1e-4, maxY - minY)
+  const triangles: Array<SolidTriangle> = []
+  const edges: Array<EdgeSegment> = []
+
+  const sampleColor = (v: Vec3, n: Vec3): Vec3 => {
+    const slope = Math.max(0, Math.min(1, 1 - n[1]))
+    if (p.colorAt) return hexToRgb(p.colorAt(v[0], v[1], v[2], slope), lowColor)
+    const elevT = (v[1] - minY) / ySpan
+    const base = lerpRgb(lowColor, highColor, elevT)
+    return lerpRgb(base, steepColor, Math.min(1, slope * 2.2))
+  }
+
+  for (let iz = 0; iz < sz; iz++) {
+    for (let ix = 0; ix < sx; ix++) {
+      const p00 = pts[iz]![ix]!
+      const p10 = pts[iz]![ix + 1]!
+      const p11 = pts[iz + 1]![ix + 1]!
+      const p01 = pts[iz + 1]![ix]!
+      const n00 = normals[iz]![ix]!
+      const n10 = normals[iz]![ix + 1]!
+      const n11 = normals[iz + 1]![ix + 1]!
+      const n01 = normals[iz + 1]![ix]!
+
+      const cA = sampleColor(
+        [(p00[0] + p10[0] + p11[0]) / 3, (p00[1] + p10[1] + p11[1]) / 3, (p00[2] + p10[2] + p11[2]) / 3],
+        normalize3(n00[0] + n10[0] + n11[0], n00[1] + n10[1] + n11[1], n00[2] + n10[2] + n11[2]),
+      )
+      const cB = sampleColor(
+        [(p00[0] + p11[0] + p01[0]) / 3, (p00[1] + p11[1] + p01[1]) / 3, (p00[2] + p11[2] + p01[2]) / 3],
+        normalize3(n00[0] + n11[0] + n01[0], n00[1] + n11[1] + n01[1], n00[2] + n11[2] + n01[2]),
+      )
+      triangles.push(
+        { a: p00, b: p10, c: p11, fillColor: cA, alpha: 1, normals: [n00, n10, n11], specular },
+        { a: p00, b: p11, c: p01, fillColor: cB, alpha: 1, normals: [n00, n11, n01], specular },
+      )
+      if (edgeAlpha > 0.01 && (iz === 0 || iz === sz - 1 || ix === 0 || ix === sx - 1)) {
+        if (iz === 0) edges.push({ a: p00, b: p10, color: edgeColor, alpha: edgeAlpha })
+        if (iz === sz - 1) edges.push({ a: p01, b: p11, color: edgeColor, alpha: edgeAlpha })
+        if (ix === 0) edges.push({ a: p00, b: p01, color: edgeColor, alpha: edgeAlpha })
+        if (ix === sx - 1) edges.push({ a: p10, b: p11, color: edgeColor, alpha: edgeAlpha })
+      }
+    }
+  }
+
+  return {
+    kind: 'geometry',
+    meshes: [{ id: p.id ?? 'heightfield', groupId: p.groupId ?? p.id ?? 'heightfield', triangles, edges }],
+    curves: [],
+    points: [],
+    metadata: { primitive: 'heightfield', width: w, depth: d, minY, maxY },
+  }
+}
+
+export interface WaterSurfaceGeometryParams {
+  readonly id?: string
+  readonly groupId?: string
+  readonly width: number
+  readonly depth: number
+  readonly segmentsX?: number
+  readonly segmentsZ?: number
+  readonly center?: Vec3
+  readonly time?: number
+  readonly waveAmplitude?: number
+  readonly waveFrequency?: number
+  readonly flowDirection?: readonly [number, number]
+  readonly deepColor?: Vec3 | string
+  readonly shallowColor?: Vec3 | string
+  readonly crestColor?: Vec3 | string
+  readonly alpha?: number
+  readonly specular?: number
+  readonly maskAt?: (x: number, z: number) => boolean
+}
+
+/** Animated multi-wave 3D water surface with smooth normals, depth tint, and sun glint specular. */
+export function createWaterSurfaceGeometry(p: WaterSurfaceGeometryParams): SceneGeometryStream {
+  const w = Math.max(0.1, Number(p.width) || 8)
+  const d = Math.max(0.1, Number(p.depth) || 8)
+  const sx = Math.max(4, Math.min(56, Math.floor(Number(p.segmentsX) || 22)))
+  const sz = Math.max(4, Math.min(56, Math.floor(Number(p.segmentsZ) || 22)))
+  const [cx, cy, cz] = p.center ?? [0, 0, 0]
+  const t = Number(p.time ?? 0)
+  const amp = Math.max(0, Number(p.waveAmplitude ?? 0.08))
+  const freq = Math.max(0.05, Number(p.waveFrequency ?? 1.15))
+  const fdx = p.flowDirection?.[0] ?? 1
+  const fdz = p.flowDirection?.[1] ?? 0.35
+  const fl = Math.hypot(fdx, fdz) || 1
+  const fx = fdx / fl
+  const fz = fdz / fl
+  const deepColor = hexToRgb(p.deepColor, [0.1, 0.32, 0.44])
+  const shallowColor = hexToRgb(p.shallowColor, [0.24, 0.56, 0.64])
+  const crestColor = hexToRgb(p.crestColor, [0.76, 0.9, 0.96])
+  const alpha = typeof p.alpha === 'number' ? Math.max(0.15, Math.min(1, p.alpha)) : 0.92
+  const specular = typeof p.specular === 'number' ? p.specular : 0.72
+
+  const waveY = (x: number, z: number): number => {
+    const along = x * fx + z * fz
+    const across = -x * fz + z * fx
+    const w1 = Math.sin(along * freq - t * 2.1) * amp
+    const w2 = Math.sin(across * freq * 1.45 + along * 0.45 - t * 1.65) * amp * 0.45
+    const w3 = Math.cos((along - across) * freq * 2.2 - t * 2.9) * amp * 0.2
+    return w1 + w2 + w3
+  }
+
+  const pts: Array<Array<Vec3>> = []
+  const normals: Array<Array<Vec3>> = []
+  const eps = 0.08
+  for (let iz = 0; iz <= sz; iz++) {
+    const row: Array<Vec3> = []
+    const nrow: Array<Vec3> = []
+    const z = cz - d * 0.5 + (d * iz) / sz
+    for (let ix = 0; ix <= sx; ix++) {
+      const x = cx - w * 0.5 + (w * ix) / sx
+      const y = cy + waveY(x, z)
+      row.push([x, y, z])
+      const dhdX = (waveY(x + eps, z) - waveY(x - eps, z)) / (2 * eps)
+      const dhdZ = (waveY(x, z + eps) - waveY(x, z - eps)) / (2 * eps)
+      nrow.push(normalize3(-dhdX, 1, -dhdZ))
+    }
+    pts.push(row)
+    normals.push(nrow)
+  }
+
+  const triangles: Array<SolidTriangle> = []
+  const edges: Array<EdgeSegment> = []
+  for (let iz = 0; iz < sz; iz++) {
+    for (let ix = 0; ix < sx; ix++) {
+      const p00 = pts[iz]![ix]!
+      const p10 = pts[iz]![ix + 1]!
+      const p11 = pts[iz + 1]![ix + 1]!
+      const p01 = pts[iz + 1]![ix]!
+      const mx = (p00[0] + p11[0]) * 0.5
+      const mz = (p00[2] + p11[2]) * 0.5
+      if (p.maskAt && !p.maskAt(mx, mz)) continue
+      const n00 = normals[iz]![ix]!
+      const n10 = normals[iz]![ix + 1]!
+      const n11 = normals[iz + 1]![ix + 1]!
+      const n01 = normals[iz + 1]![ix]!
+      const edgeDist = Math.max(
+        Math.abs((mx - cx) / Math.max(0.1, w * 0.5)),
+        Math.abs((mz - cz) / Math.max(0.1, d * 0.5)),
+      )
+      const crestT = amp > 1e-4 ? Math.max(0, Math.min(1, ((p00[1] + p11[1]) * 0.5 - cy) / (amp * 1.5) * 0.5 + 0.5)) : 0.5
+      const base = lerpRgb(deepColor, shallowColor, Math.min(1, edgeDist * 0.85 + crestT * 0.25))
+      const fill = lerpRgb(base, crestColor, Math.max(0, (crestT - 0.65) * 1.4))
+      triangles.push(
+        { a: p00, b: p10, c: p11, fillColor: fill, alpha, normals: [n00, n10, n11], specular },
+        { a: p00, b: p11, c: p01, fillColor: fill, alpha, normals: [n00, n11, n01], specular },
+      )
+    }
+  }
+
+  return {
+    kind: 'geometry',
+    meshes: [{ id: p.id ?? 'water', groupId: p.groupId ?? p.id ?? 'water', triangles, edges }],
+    curves: [],
+    points: [],
+    metadata: { primitive: 'waterSurface', width: w, depth: d, waveAmplitude: amp },
+  }
+}
+
+export interface LatheGeometryParams {
+  readonly id?: string
+  readonly groupId?: string
+  readonly profile: ReadonlyArray<readonly [number, number]>
+  readonly radialSegments?: number
+  readonly center?: Vec3
+  readonly color?: Vec3 | string
+  readonly fillColor?: Vec3 | string
+  readonly edgeAlpha?: number
+  readonly specular?: number
+  readonly alpha?: number
+}
+
+/** Smooth revolved 3D solid from a [radius, y] profile (lanterns, basins, pillars, stones, vessels, organisms). */
+export function createLatheGeometry(p: LatheGeometryParams): SceneGeometryStream {
+  const profile = p.profile.length >= 2 ? p.profile : [[0.5, 0], [0.5, 1]]
+  const segs = Math.max(6, Math.min(48, Math.floor(Number(p.radialSegments) || 16)))
+  const [cx, cy, cz] = p.center ?? [0, 0, 0]
+  const fillColor = hexToRgb(p.fillColor, [0.58, 0.56, 0.52])
+  const edgeColor = hexToRgb(p.color, [0.78, 0.76, 0.72])
+  const edgeAlpha = typeof p.edgeAlpha === 'number' ? p.edgeAlpha : 0.14
+  const specular = typeof p.specular === 'number' ? p.specular : 0.22
+  const alpha = typeof p.alpha === 'number' ? p.alpha : 1
+
+  const rings: Array<Array<Vec3>> = []
+  const ringNormals: Array<Array<Vec3>> = []
+  for (let r = 0; r < profile.length; r++) {
+    const [rad, py] = profile[r]!
+    const prev = profile[Math.max(0, r - 1)]!
+    const next = profile[Math.min(profile.length - 1, r + 1)]!
+    const dr = next[0] - prev[0]
+    const dy = next[1] - prev[1]
+    const nRad = dy
+    const nY = -dr
+    const ptsRow: Array<Vec3> = []
+    const nRow: Array<Vec3> = []
+    for (let s = 0; s < segs; s++) {
+      const ang = (s / segs) * Math.PI * 2
+      const ca = Math.cos(ang)
+      const sa = Math.sin(ang)
+      ptsRow.push([cx + ca * rad, cy + py, cz + sa * rad])
+      nRow.push(normalize3(ca * nRad, nY, sa * nRad))
+    }
+    rings.push(ptsRow)
+    ringNormals.push(nRow)
+  }
+
+  const triangles: Array<SolidTriangle> = []
+  const edges: Array<EdgeSegment> = []
+  for (let r = 0; r < profile.length - 1; r++) {
+    const r0 = rings[r]!
+    const r1 = rings[r + 1]!
+    const n0 = ringNormals[r]!
+    const n1 = ringNormals[r + 1]!
+    for (let s = 0; s < segs; s++) {
+      const sn = (s + 1) % segs
+      const p00 = r0[s]!
+      const p10 = r0[sn]!
+      const p11 = r1[sn]!
+      const p01 = r1[s]!
+      triangles.push(
+        { a: p00, b: p10, c: p11, fillColor, alpha, normals: [n0[s]!, n0[sn]!, n1[sn]!], specular },
+        { a: p00, b: p11, c: p01, fillColor, alpha, normals: [n0[s]!, n1[sn]!, n1[s]!], specular },
+      )
+      if (edgeAlpha > 0.01 && (r === 0 || r === profile.length - 2)) {
+        edges.push({ a: p00, b: p10, color: edgeColor, alpha: edgeAlpha })
+      }
+    }
+  }
+
+  return {
+    kind: 'geometry',
+    meshes: [{ id: p.id ?? 'lathe', groupId: p.groupId ?? p.id ?? 'lathe', triangles, edges }],
+    curves: [],
+    points: [],
+    metadata: { primitive: 'lathe', rings: profile.length, radialSegments: segs },
+  }
+}
+
+export interface FrondGeometryParams {
+  readonly id?: string
+  readonly groupId?: string
+  readonly base: Vec3
+  readonly height: number
+  readonly width?: number
+  readonly segments?: number
+  readonly yaw?: number
+  readonly lean?: number
+  readonly sway?: number
+  readonly phase?: number
+  readonly time?: number
+  readonly flowVector?: readonly [number, number]
+  readonly baseColor?: Vec3 | string
+  readonly tipColor?: Vec3 | string
+  readonly specular?: number
+}
+
+/** Articulated curved organic frond/blade/branch ribbon with flow or breeze sway. */
+export function createFrondGeometry(p: FrondGeometryParams): SceneGeometryStream {
+  const [bx, by, bz] = p.base
+  const h = Math.max(0.1, Number(p.height) || 2)
+  const w0 = Math.max(0.03, Number(p.width ?? 0.35))
+  const segs = Math.max(4, Math.min(24, Math.floor(Number(p.segments) || 10)))
+  const yaw = Number(p.yaw ?? 0)
+  const lean = Number(p.lean ?? 0.25)
+  const sway = Number(p.sway ?? 0.35)
+  const phase = Number(p.phase ?? 0)
+  const t = Number(p.time ?? 0)
+  const fvx = p.flowVector?.[0] ?? 1
+  const fvz = p.flowVector?.[1] ?? 0
+  const baseColor = hexToRgb(p.baseColor, [0.18, 0.42, 0.22])
+  const tipColor = hexToRgb(p.tipColor, [0.52, 0.72, 0.28])
+  const specular = typeof p.specular === 'number' ? p.specular : 0.16
+
+  const sideX = -Math.sin(yaw)
+  const sideZ = Math.cos(yaw)
+  const fwdX = Math.cos(yaw)
+  const fwdZ = Math.sin(yaw)
+
+  const leftPts: Array<Vec3> = []
+  const rightPts: Array<Vec3> = []
+  const norms: Array<Vec3> = []
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs
+    const bend = u * u
+    const wave = Math.sin(t * 1.9 + phase + u * 2.8) * sway * bend
+    const cx = bx + (fwdX * lean + fvx * 0.45) * bend * h + fvx * wave
+    const cy = by + h * u * (1 - 0.12 * bend)
+    const cz = bz + (fwdZ * lean + fvz * 0.45) * bend * h + fvz * wave
+    const halfW = w0 * Math.sin(Math.min(1, u * 0.92 + 0.08) * Math.PI) * 0.55 + w0 * 0.08 * (1 - u)
+    leftPts.push([cx - sideX * halfW, cy, cz - sideZ * halfW])
+    rightPts.push([cx + sideX * halfW, cy, cz + sideZ * halfW])
+    norms.push(normalize3(fwdX * 0.45, 0.78, fwdZ * 0.45))
+  }
+
+  const triangles: Array<SolidTriangle> = []
+  for (let i = 0; i < segs; i++) {
+    const u = (i + 0.5) / segs
+    const fill = lerpRgb(baseColor, tipColor, u)
+    const l0 = leftPts[i]!
+    const r0 = rightPts[i]!
+    const r1 = rightPts[i + 1]!
+    const l1 = leftPts[i + 1]!
+    const n0 = norms[i]!
+    const n1 = norms[i + 1]!
+    triangles.push(
+      { a: l0, b: r0, c: r1, fillColor: fill, alpha: 1, normals: [n0, n0, n1], specular },
+      { a: l0, b: r1, c: l1, fillColor: fill, alpha: 1, normals: [n0, n1, n1], specular },
+    )
+  }
+
+  return {
+    kind: 'geometry',
+    meshes: [{ id: p.id ?? 'frond', groupId: p.groupId ?? p.id ?? 'frond', triangles, edges: [] }],
+    curves: [],
+    points: [],
+    metadata: { primitive: 'frond', height: h, segments: segs },
+  }
+}
+
+export interface SweptSurfaceGeometryParams {
+  readonly id?: string
+  readonly groupId?: string
+  readonly spine: ReadonlyArray<Vec3>
+  readonly crossSection: ReadonlyArray<readonly [number, number]>
+  readonly closedProfile?: boolean
+  readonly color?: Vec3 | string
+  readonly fillColor?: Vec3 | string
+  readonly edgeAlpha?: number
+  readonly specular?: number
+}
+
+/** Curved extruded/swept 3D shell along a spine curve and 2D cross-section (eaves, arches, bridges, terraces). */
+export function createSweptSurfaceGeometry(p: SweptSurfaceGeometryParams): SceneGeometryStream {
+  if (p.spine.length < 2 || p.crossSection.length < 2) return emptyGeometry()
+  const fillColor = hexToRgb(p.fillColor, [0.34, 0.28, 0.24])
+  const edgeColor = hexToRgb(p.color, [0.62, 0.56, 0.48])
+  const edgeAlpha = typeof p.edgeAlpha === 'number' ? p.edgeAlpha : 0.22
+  const specular = typeof p.specular === 'number' ? p.specular : 0.14
+
+  const rings: Array<Array<Vec3>> = []
+  for (let i = 0; i < p.spine.length; i++) {
+    const cur = p.spine[i]!
+    const prev = p.spine[Math.max(0, i - 1)]!
+    const next = p.spine[Math.min(p.spine.length - 1, i + 1)]!
+    const tx = next[0] - prev[0]
+    const ty = next[1] - prev[1]
+    const tz = next[2] - prev[2]
+    const tangent = normalize3(tx, ty, tz)
+    const upRef: Vec3 = Math.abs(tangent[1]) > 0.92 ? [0, 0, 1] : [0, 1, 0]
+    // right = normalize(cross(tangent, upRef))
+    const right = normalize3(
+      tangent[1] * upRef[2] - tangent[2] * upRef[1],
+      tangent[2] * upRef[0] - tangent[0] * upRef[2],
+      tangent[0] * upRef[1] - tangent[1] * upRef[0],
+    )
+    // up = cross(right, tangent)
+    const up = normalize3(
+      right[1] * tangent[2] - right[2] * tangent[1],
+      right[2] * tangent[0] - right[0] * tangent[2],
+      right[0] * tangent[1] - right[1] * tangent[0],
+    )
+    const ring: Array<Vec3> = p.crossSection.map(([sx, sy]) => [
+      cur[0] + right[0] * sx + up[0] * sy,
+      cur[1] + right[1] * sx + up[1] * sy,
+      cur[2] + right[2] * sx + up[2] * sy,
+    ])
+    rings.push(ring)
+  }
+
+  const triangles: Array<SolidTriangle> = []
+  const edges: Array<EdgeSegment> = []
+  const profCount = p.crossSection.length
+  const segCount = p.closedProfile ? profCount : profCount - 1
+  for (let i = 0; i < rings.length - 1; i++) {
+    const r0 = rings[i]!
+    const r1 = rings[i + 1]!
+    for (let j = 0; j < segCount; j++) {
+      const jn = (j + 1) % profCount
+      const p00 = r0[j]!
+      const p10 = r0[jn]!
+      const p11 = r1[jn]!
+      const p01 = r1[j]!
+      triangles.push(
+        { a: p00, b: p10, c: p11, fillColor, alpha: 1, specular },
+        { a: p00, b: p11, c: p01, fillColor, alpha: 1, specular },
+      )
+      if (edgeAlpha > 0.01 && (j === 0 || j === segCount - 1)) {
+        edges.push({ a: p00, b: p01, color: edgeColor, alpha: edgeAlpha })
+      }
+    }
+  }
+
+  return {
+    kind: 'geometry',
+    meshes: [{ id: p.id ?? 'swept', groupId: p.groupId ?? p.id ?? 'swept', triangles, edges }],
+    curves: [],
+    points: [],
+    metadata: { primitive: 'sweptSurface', spinePoints: p.spine.length },
+  }
+}
+
+export interface OrganicClusterGeometryParams {
+  readonly id?: string
+  readonly groupId?: string
+  readonly center: Vec3
+  readonly count: number
+  readonly spreadX: number
+  readonly spreadY?: number
+  readonly spreadZ: number
+  readonly radiusMin?: number
+  readonly radiusMax?: number
+  readonly squashY?: number
+  readonly seed?: number
+  readonly colorA?: Vec3 | string
+  readonly colorB?: Vec3 | string
+  readonly specular?: number
+}
+
+/** Seeded cluster of smooth organic rounded volumes (foliage canopy, moss mounds, boulders, reef organisms). */
+export function createOrganicClusterGeometry(p: OrganicClusterGeometryParams): SceneGeometryStream {
+  const count = Math.max(1, Math.min(48, Math.floor(Number(p.count) || 8)))
+  const [cx, cy, cz] = p.center
+  const spreadY = Number(p.spreadY ?? p.spreadX * 0.45)
+  const rMin = Math.max(0.05, Number(p.radiusMin ?? 0.35))
+  const rMax = Math.max(rMin, Number(p.radiusMax ?? 0.85))
+  const squashY = Math.max(0.25, Math.min(2.5, Number(p.squashY ?? 0.72)))
+  const baseSeed = Math.floor(Number(p.seed ?? 42))
+  const colorA = hexToRgb(p.colorA, [0.24, 0.48, 0.24])
+  const colorB = hexToRgb(p.colorB, [0.58, 0.28, 0.16])
+  const specular = typeof p.specular === 'number' ? p.specular : 0.14
+
+  const parts: Array<SceneGeometryStream> = []
+  for (let i = 0; i < count; i++) {
+    const s = baseSeed * 31 + i * 17
+    const ox = (seededUnit(s + 1) - 0.5) * 2 * p.spreadX
+    const oy = (seededUnit(s + 2) - 0.5) * 2 * spreadY
+    const oz = (seededUnit(s + 3) - 0.5) * 2 * p.spreadZ
+    const rad = rMin + seededUnit(s + 4) * (rMax - rMin)
+    const tint = lerpRgb(colorA, colorB, seededUnit(s + 5))
+    const h = rad * squashY
+    const profile: Array<readonly [number, number]> = [
+      [0.02 * rad, -h],
+      [0.72 * rad, -h * 0.68],
+      [rad, 0],
+      [0.76 * rad, h * 0.66],
+      [0.02 * rad, h],
+    ]
+    parts.push(
+      createLatheGeometry({
+        id: `${p.id ?? 'cluster'}-${i}`,
+        groupId: p.groupId ?? p.id ?? 'cluster',
+        profile,
+        radialSegments: 10,
+        center: [cx + ox, cy + oy, cz + oz],
+        fillColor: tint,
+        edgeAlpha: 0,
+        specular,
+      }),
+    )
+  }
+  const merged = mergeGeometry(parts)
+  const allTris = merged.meshes.flatMap((m) => m.triangles)
+  return {
+    kind: 'geometry',
+    meshes: [
+      {
+        id: p.id ?? 'cluster',
+        groupId: p.groupId ?? p.id ?? 'cluster',
+        triangles: allTris,
+        edges: [],
+      },
+    ],
+    curves: [],
+    points: [],
+    metadata: { primitive: 'organicCluster', count },
   }
 }

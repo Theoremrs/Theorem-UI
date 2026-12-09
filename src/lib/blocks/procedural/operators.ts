@@ -10,9 +10,14 @@
 import { CablesPatchHost } from '@theorem/cables'
 import { refuse } from '@theorem/sdk'
 import {
+  advectParticles3D,
+  compareSemanticProbes,
   computeSobel3x3,
   createFieldOperators,
+  createSemanticProbe,
   extractIsolineContour,
+  sampleScalarField2D,
+  solveAdvectionDiffusion2D,
   traceStreamlineCase,
 } from './field-operators'
 import {
@@ -20,8 +25,14 @@ import {
   createBoxGeometry,
   createCurveGeometry,
   createCylinderGeometry,
+  createFrondGeometry,
   createGridGeometry,
+  createHeightfieldGeometry,
+  createLatheGeometry,
+  createOrganicClusterGeometry,
   createPointFieldGeometry,
+  createSweptSurfaceGeometry,
+  createWaterSurfaceGeometry,
   emptyGeometry,
   hexToRgb,
   instanceGeometry,
@@ -36,6 +47,7 @@ import type {
   OperatorContext,
   OperatorDefinition,
   RenderScenePayload,
+  SceneAtmosphere,
   SceneGeometryStream,
   TimingSignal,
   Vec3,
@@ -745,10 +757,33 @@ update();`,
       },
       evaluate: (inputs, params, ctx) => {
         const t = asNumber(inputs.time, ctx.time.time)
-        const target = asVec3(params.target, [0, 3.5, 0])
+        const target =
+          Array.isArray(params.target) && params.target.length === 3
+            ? asVec3(params.target, [0, 3.5, 0])
+            : params.targetX !== undefined ||
+                params.targetY !== undefined ||
+                params.targetZ !== undefined
+              ? ([
+                  asNumber(params.targetX, 0),
+                  asNumber(params.targetY, 3.5),
+                  asNumber(params.targetZ, 0),
+                ] as Vec3)
+              : ([0, 3.5, 0] as Vec3)
         const radius = Math.max(1, asNumber(params.radius, 13.5))
         const elevation = asNumber(params.elevation, 4.5)
-        const angDeg = asNumber(params.startAngleDeg, 20) + t * asNumber(params.angularSpeedDeg, 28)
+        const startDeg =
+          params.startAngleDeg !== undefined
+            ? asNumber(params.startAngleDeg, 20)
+            : params.azimuth !== undefined
+              ? (asNumber(params.azimuth, 0.35) * 180) / Math.PI
+              : 20
+        const angularSpeed =
+          params.angularSpeedDeg !== undefined
+            ? asNumber(params.angularSpeedDeg, 28)
+            : params.speed !== undefined
+              ? (asNumber(params.speed, 0) * 180) / Math.PI
+              : 28
+        const angDeg = startDeg + t * angularSpeed
         const rad = (angDeg * Math.PI) / 180
         return {
           camera: {
@@ -797,6 +832,35 @@ update();`,
           inputs.camera && (inputs.camera as CameraPose).kind === 'camera'
             ? (inputs.camera as CameraPose)
             : sampleCameraWaypoints([], 0)
+        const rawAtmo =
+          params.atmosphere && typeof params.atmosphere === 'object'
+            ? (params.atmosphere as Record<string, unknown>)
+            : undefined
+        const atmosphere: SceneAtmosphere | undefined = rawAtmo
+          ? {
+              ...(typeof rawAtmo.sunElevationDeg === 'number' && { sunElevationDeg: rawAtmo.sunElevationDeg }),
+              ...(typeof rawAtmo.sunAzimuthDeg === 'number' && { sunAzimuthDeg: rawAtmo.sunAzimuthDeg }),
+              ...(rawAtmo.sunColor !== undefined && {
+                sunColor: hexToRgb(rawAtmo.sunColor as string | Vec3, [1, 0.96, 0.88]),
+              }),
+              ...(rawAtmo.skyZenithColor !== undefined && {
+                skyZenithColor: hexToRgb(rawAtmo.skyZenithColor as string | Vec3, [0.32, 0.52, 0.78]),
+              }),
+              ...(rawAtmo.skyHorizonColor !== undefined && {
+                skyHorizonColor: hexToRgb(rawAtmo.skyHorizonColor as string | Vec3, [0.76, 0.84, 0.9]),
+              }),
+              ...(rawAtmo.groundBounceColor !== undefined && {
+                groundBounceColor: hexToRgb(rawAtmo.groundBounceColor as string | Vec3, [0.34, 0.36, 0.3]),
+              }),
+              ...(rawAtmo.fogColor !== undefined && {
+                fogColor: hexToRgb(rawAtmo.fogColor as string | Vec3, [0.74, 0.82, 0.88]),
+              }),
+              ...(typeof rawAtmo.fogDensity === 'number' && { fogDensity: rawAtmo.fogDensity }),
+              ...(typeof rawAtmo.edgeAlphaScale === 'number' && { edgeAlphaScale: rawAtmo.edgeAlphaScale }),
+              ...(typeof rawAtmo.groundShadowY === 'number' && { groundShadowY: rawAtmo.groundShadowY }),
+              ...(typeof rawAtmo.shadowStrength === 'number' && { shadowStrength: rawAtmo.shadowStrength }),
+            }
+          : undefined
         const payload: RenderScenePayload = {
           kind: 'render',
           geometry,
@@ -807,6 +871,7 @@ update();`,
           lineBrightness: Math.max(0.1, asNumber(inputs.lineBrightness, asNumber(params.lineBrightness, 1.0))),
           pointScale: Math.max(0.2, asNumber(params.pointScale, 1.0)),
           focalWorldPoint: asVec3(params.focalWorldPoint, [0, 2.3, -15.5]),
+          ...(atmosphere && { atmosphere }),
         }
         return { render: payload }
       },
@@ -958,11 +1023,24 @@ export function createOperatorContext(given: {
       pointField: createPointFieldGeometry,
       transform: transformGeometry,
       hexToRgb,
+      heightfield: createHeightfieldGeometry,
+      waterSurface: createWaterSurfaceGeometry,
+      lathe: createLatheGeometry,
+      frond: createFrondGeometry,
+      sweptSurface: createSweptSurfaceGeometry,
+      organicCluster: createOrganicClusterGeometry,
     },
     field: {
       sobel: computeSobel3x3,
       contour: extractIsolineContour,
       streamline: traceStreamlineCase,
+      advectParticles: advectParticles3D,
+      diffuseGrid: solveAdvectionDiffusion2D,
+      sampleField: sampleScalarField2D,
+    },
+    semantic: {
+      probe: createSemanticProbe,
+      compare: compareSemanticProbes,
     },
   }
 }

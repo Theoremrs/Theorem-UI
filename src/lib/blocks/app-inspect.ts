@@ -32,6 +32,7 @@ import type {
   FrameError,
   PageAttributes,
   SandboxMethods,
+  VisualSummary,
 } from './sandbox/protocol'
 import { readAppTheme } from './sandbox/theme'
 import type { AppTheme } from './sandbox/theme'
@@ -88,6 +89,8 @@ export interface AppInspection {
   picture?: AppPicture
   /** Optional measurements of the live sandbox DOM, with explicit coverage. */
   design?: AppDesignFeedback
+  /** Cheap numerical visual-composition diagnostics (surface kind, canvas coverage, blankness, label overlap). */
+  visualSummary?: VisualSummary
 }
 
 export interface InspectOptions {
@@ -124,6 +127,25 @@ const LOOK_MS = 2_000
 const DESIGN_MS = 5_000
 /** What a frame answers when asked what it shows. It is the App's word, so it is checked. */
 const attributes = z.record(z.string().max(80), z.string())
+const visualSchema = z.object({
+  viewport: z.object({ width: z.number(), height: z.number() }),
+  surfaceKind: z.enum([
+    'procedural-playcanvas',
+    'scenery',
+    'webgl-canvas',
+    'canvas-2d',
+    'svg',
+    'dom',
+  ]),
+  canvasCount: z.number(),
+  nonBlankCanvasCount: z.number(),
+  canvasCoverageRatio: z.number(),
+  textOverlapCount: z.number(),
+  overlappingLabels: z.array(z.string()),
+  framebufferCaptured: z.boolean(),
+  warnings: z.array(z.string()),
+})
+
 const looked = z.object({
   html: z.string().max(MAX_SNAPSHOT),
   outline: z.string().max(MAX_OUTLINE),
@@ -134,6 +156,7 @@ const looked = z.object({
       background: z.string().regex(PAGE_BACKGROUND).optional(),
     })
     .optional(),
+  visual: visualSchema.optional(),
 })
 /** The most problems one check reports, and the most text of the rendered page. */
 export const MAX_PROBLEMS = 40
@@ -265,6 +288,7 @@ async function run(
   rendered?: AppInspection['rendered']
   picture?: AppPicture
   design?: AppDesignFeedback
+  visualSummary?: VisualSummary
 }> {
   const problems: Array<AppProblem> = []
   // How each cell first settled, and the moment every one has.
@@ -280,6 +304,7 @@ async function run(
   // What the App's root and body carried when it was last looked at.
   let carried: PageAttributes | undefined
   let outline: string | undefined
+  let visualSummary: VisualSummary | undefined
   let design: AppDesignFeedback | undefined = designed
     ? unavailableDesign('The App did not connect for design measurement.')
     : undefined
@@ -358,6 +383,7 @@ async function run(
         snapshot = last.data.html
         outline = last.data.outline
         carried = last.data.page
+        visualSummary = last.data.visual
       }
       if (designed) {
         // Measured in the scheme the page shows, then in the other one: an
@@ -450,6 +476,7 @@ async function run(
         ? await pictureOf(snapshot, height, carried)
         : undefined,
     ...(design ? { design } : {}),
+    ...(visualSummary ? { visualSummary } : {}),
   }
 }
 
@@ -552,6 +579,7 @@ export async function inspectApp(
     inspection.rendered = ran.rendered
     if (ran.picture) inspection.picture = ran.picture
     if (ran.design) inspection.design = ran.design
+    if (ran.visualSummary) inspection.visualSummary = ran.visualSummary
   }
   return finish()
 }

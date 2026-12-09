@@ -586,7 +586,12 @@ export interface SandboxMethods {
    */
   'frame.look': {
     params: Record<string, never>
-    result: { html: string; outline: string; page?: PageAttributes } | null
+    result: {
+      html: string
+      outline: string
+      page?: PageAttributes
+      visual?: VisualSummary
+    } | null
   }
   /**
    * Live DOM measurements, validated by the host before evaluation: in the
@@ -638,6 +643,30 @@ export interface PageAttributes {
    * told. Absent where the root has its own or neither has one.
    */
   background?: string
+}
+
+/**
+ * Cheap numerical visual-composition diagnostics measured on the live sandbox
+ * document during `frame.look` so agents catch blank canvases, narrow-strip
+ * framing, and overlapping text annotations without requiring an expensive
+ * vision call on every edit.
+ */
+export interface VisualSummary {
+  readonly viewport: { readonly width: number; readonly height: number }
+  readonly surfaceKind:
+    | 'procedural-playcanvas'
+    | 'scenery'
+    | 'webgl-canvas'
+    | 'canvas-2d'
+    | 'svg'
+    | 'dom'
+  readonly canvasCount: number
+  readonly nonBlankCanvasCount: number
+  readonly canvasCoverageRatio: number
+  readonly textOverlapCount: number
+  readonly overlappingLabels: ReadonlyArray<string>
+  readonly framebufferCaptured: boolean
+  readonly warnings: ReadonlyArray<string>
 }
 
 /** What a computed colour looks like; nothing else is drawn with. */

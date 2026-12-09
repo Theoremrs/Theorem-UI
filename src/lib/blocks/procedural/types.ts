@@ -208,6 +208,35 @@ export interface SolidTriangle {
   readonly c: Vec3
   readonly fillColor: Vec3
   readonly alpha: number
+  /** Optional smooth per-vertex normals [na, nb, nc] for organic/curved surfaces. */
+  readonly normals?: readonly [Vec3, Vec3, Vec3]
+  /** Optional Blinn-Phong specular sheen strength (0..1) for water, ceramic, glass, wet stone. */
+  readonly specular?: number
+}
+
+export interface SceneAtmosphere {
+  /** Directional sunlight elevation in degrees above horizon (default 48). */
+  readonly sunElevationDeg?: number
+  /** Directional sunlight azimuth in degrees around Y (default 42). */
+  readonly sunAzimuthDeg?: number
+  /** Directional sunlight RGB tint (0..1). */
+  readonly sunColor?: Vec3
+  /** Upper sky hemisphere / backdrop zenith RGB tint (0..1). */
+  readonly skyZenithColor?: Vec3
+  /** Lower horizon / atmospheric backdrop RGB tint (0..1). */
+  readonly skyHorizonColor?: Vec3
+  /** Ground bounce hemisphere RGB tint (0..1). */
+  readonly groundBounceColor?: Vec3
+  /** Aerial perspective mist RGB color (0..1). */
+  readonly fogColor?: Vec3
+  /** Exponential aerial perspective fog density (0 = off, 0.01..0.04 typical). */
+  readonly fogDensity?: number
+  /** Scale multiplier for mesh wireframe/edge overlay alpha (default 1; 0.15..0.35 for soft natural scenes). */
+  readonly edgeAlphaScale?: number
+  /** Optional horizontal plane Y for analytic directional ground shadows. */
+  readonly groundShadowY?: number
+  /** Soft ground shadow darkening strength (0..0.65). */
+  readonly shadowStrength?: number
 }
 
 export interface ProceduralMesh {
@@ -283,6 +312,7 @@ export interface RenderScenePayload {
   readonly lineBrightness: number
   readonly pointScale: number
   readonly focalWorldPoint?: Vec3
+  readonly atmosphere?: SceneAtmosphere
 }
 
 export interface CompositeOutput {
@@ -556,6 +586,104 @@ export interface OperatorContext {
       opts: { translate?: Vec3; rotateY?: number; scale?: Vec3 },
     ) => SceneGeometryStream
     readonly hexToRgb?: (hex: string | Vec3 | undefined, fallback?: Vec3) => Vec3
+    /** Sculpted 3D heightfield surface (terrain, seabed, riverbed, courtyard earth) with smooth normals and elevation/slope colors. */
+    readonly heightfield?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly width: number
+      readonly depth: number
+      readonly segmentsX?: number
+      readonly segmentsZ?: number
+      readonly center?: Vec3
+      readonly heightAt: (x: number, z: number) => number
+      readonly colorAt?: (x: number, y: number, z: number, slope: number) => Vec3 | string
+      readonly lowColor?: Vec3 | string
+      readonly highColor?: Vec3 | string
+      readonly steepColor?: Vec3 | string
+      readonly edgeColor?: Vec3 | string
+      readonly edgeAlpha?: number
+      readonly specular?: number
+    }) => SceneGeometryStream
+    /** Animated multi-wave 3D water surface (basin, stream, reef, coastal pool) with smooth wave normals and specular sheen. */
+    readonly waterSurface?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly width: number
+      readonly depth: number
+      readonly segmentsX?: number
+      readonly segmentsZ?: number
+      readonly center?: Vec3
+      readonly time?: number
+      readonly waveAmplitude?: number
+      readonly waveFrequency?: number
+      readonly flowDirection?: readonly [number, number]
+      readonly deepColor?: Vec3 | string
+      readonly shallowColor?: Vec3 | string
+      readonly crestColor?: Vec3 | string
+      readonly alpha?: number
+      readonly specular?: number
+      readonly maskAt?: (x: number, z: number) => boolean
+    }) => SceneGeometryStream
+    /** Revolved 3D solid from [radius, y] profile (lanterns, basins, pillars, boulders, vessels, domes, organisms). */
+    readonly lathe?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly profile: ReadonlyArray<readonly [number, number]>
+      readonly radialSegments?: number
+      readonly center?: Vec3
+      readonly color?: Vec3 | string
+      readonly fillColor?: Vec3 | string
+      readonly edgeAlpha?: number
+      readonly specular?: number
+      readonly alpha?: number
+    }) => SceneGeometryStream
+    /** Articulated curved organic blade/frond/branch ribbon driven by flow or wind sway (kelp, maple branches, bamboo, reeds). */
+    readonly frond?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly base: Vec3
+      readonly height: number
+      readonly width?: number
+      readonly segments?: number
+      readonly yaw?: number
+      readonly lean?: number
+      readonly sway?: number
+      readonly phase?: number
+      readonly time?: number
+      readonly flowVector?: readonly [number, number]
+      readonly baseColor?: Vec3 | string
+      readonly tipColor?: Vec3 | string
+      readonly specular?: number
+    }) => SceneGeometryStream
+    /** Curved extruded/swept 3D structural shell (pavilion eaves, arched bridges, terraces, vaulted roofs, channels). */
+    readonly sweptSurface?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly spine: ReadonlyArray<Vec3>
+      readonly crossSection: ReadonlyArray<readonly [number, number]>
+      readonly closedProfile?: boolean
+      readonly color?: Vec3 | string
+      readonly fillColor?: Vec3 | string
+      readonly edgeAlpha?: number
+      readonly specular?: number
+    }) => SceneGeometryStream
+    /** Seeded cluster of sculpted organic volumes (foliage canopy, moss mounds, stones, boulders, reef organisms). */
+    readonly organicCluster?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly center: Vec3
+      readonly count: number
+      readonly spreadX: number
+      readonly spreadY?: number
+      readonly spreadZ: number
+      readonly radiusMin?: number
+      readonly radiusMax?: number
+      readonly squashY?: number
+      readonly seed?: number
+      readonly colorA?: Vec3 | string
+      readonly colorB?: Vec3 | string
+      readonly specular?: number
+    }) => SceneGeometryStream
   }
   readonly field?: {
     readonly sobel: (
@@ -588,6 +716,76 @@ export interface OperatorContext {
       readonly points: ReadonlyArray<{ readonly x: number; readonly y: number; readonly t: number }>
       readonly termination: 'boundary' | 'max-steps' | 'stationary'
     }
+    /** Deterministic RK2 3D velocity-field advection ribbons & tracer particles with optional obstacle deflection. */
+    readonly advectParticles?: (spec: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly seeds: ReadonlyArray<Vec3>
+      readonly velocityAt: (x: number, y: number, z: number, t: number) => Vec3
+      readonly time?: number
+      readonly steps?: number
+      readonly dt?: number
+      readonly slowColor?: Vec3 | string
+      readonly fastColor?: Vec3 | string
+      readonly alpha?: number
+      readonly pointSize?: number
+    }) => {
+      readonly geometry: SceneGeometryStream
+      readonly meanSpeed: number
+      readonly maxSpeed: number
+      readonly sampleCount: number
+    }
+    /** Stable 2D advection-diffusion grid solver returning a typed ScalarField2D with units and provenance. */
+    readonly diffuseGrid?: (spec: {
+      readonly id: string
+      readonly width: number
+      readonly height: number
+      readonly bounds: readonly [number, number, number, number]
+      readonly initial?: (x: number, z: number) => number
+      readonly velocityAt?: (x: number, z: number) => readonly [number, number]
+      readonly sourceAt?: (x: number, z: number) => number
+      readonly diffusivity?: number
+      readonly decay?: number
+      readonly steps?: number
+      readonly dt?: number
+      readonly units?: string
+      readonly provenance?: string
+      readonly uncertainty?: number | string
+    }) => {
+      readonly field: ScalarField2D
+      readonly min: number
+      readonly max: number
+      readonly mean: number
+    }
+    /** Bilinear scalar field probe + gradient from a single typed ScalarField2D authority. */
+    readonly sampleField?: (
+      field: ScalarField2D,
+      x: number,
+      z: number,
+    ) => { readonly value: number; readonly gx: number; readonly gz: number }
+  }
+  readonly semantic?: {
+    readonly probe: (spec: {
+      readonly id: string
+      readonly label: string
+      readonly value: number
+      readonly unit: string
+      readonly provenance: string
+      readonly uncertainty?: number | string
+      readonly position?: Vec3
+      readonly metadata?: Record<string, unknown>
+    }) => SemanticGraphNode
+    readonly compare: (
+      baseline: ReadonlyArray<SemanticGraphNode>,
+      current: ReadonlyArray<SemanticGraphNode>,
+    ) => ReadonlyArray<{
+      readonly id: string
+      readonly label: string
+      readonly baseline: number
+      readonly current: number
+      readonly delta: number
+      readonly unit?: string
+    }>
   }
 }
 

@@ -114,6 +114,12 @@ export const APP_OPERATIONS = [
           description:
             "With library: read multiple declaration files in a single call (or ['*'] for all files up to 96 KB) instead of one call per file.",
         },
+        packet: {
+          type: 'string',
+          enum: ['procedural-3d', 'scenery-2d', 'compute-luma'],
+          description:
+            'Return a single compact, version-bound capability packet (exact verified APIs, composable primitives, and runnable skeleton) for the target artifact class instead of paging through raw .d.ts files.',
+        },
       },
     },
   },
@@ -184,6 +190,89 @@ const declarationsOf = (library: string): Record<string, string> | undefined =>
 
 const MAX_BATCH_DECLARATION_BYTES = 96 * 1024
 
+export type CapabilityPacketId = 'procedural-3d' | 'scenery-2d' | 'compute-luma'
+
+/** Compact version-bound capability packet stamped with the live declaration digest. */
+export interface AppCapabilityPacket {
+  readonly packet: CapabilityPacketId
+  readonly libraries: ReadonlyArray<string>
+  readonly digest: string
+  readonly summary: string
+  readonly contract: string
+}
+
+const CAPABILITY_PACKET_SPECS: Record<
+  CapabilityPacketId,
+  {
+    readonly libraries: ReadonlyArray<string>
+    readonly summary: string
+    readonly contract: string
+  }
+> = {
+  'procedural-3d': {
+    libraries: ['@theorem/procedural', '@theorem/playcanvas', '@theorem/ascii'],
+    summary:
+      'Composable 3D procedural DAG + PlayCanvas 2.24.3 atmospheric renderer + Raster ASCII/Semantic Glyphs + direct handles + semantic probes.',
+    contract: [
+      'Imports: `ProceduralWorld`, `ProceduralStageView` (and types `AuthoredOperatorSpec`, `StageDirectHandle`) from `@theorem/procedural`.',
+      'Built-in ops: `time.clock` (out `time`), `camera.orbit` (params `{ target:[x,y,z], radius, elevation, startAngleDeg, angularSpeedDeg, fovDeg }`), `render.lineScene` (params `{ backgroundColor, lineBrightness, pointScale, atmosphere:{ sunElevationDeg, sunAzimuthDeg, sunColor, skyZenithColor, skyHorizonColor, groundBounceColor, fogColor, fogDensity, edgeAlphaScale, groundShadowY, shadowStrength } }`), `geom.merge`.',
+      'Visual construction (`ctx.geometry` inside `AuthoredOperatorSpec.source`): `heightfield({ id, width, depth, segmentsX, segmentsZ, heightAt, lowColor, highColor, steepColor })`, `waterSurface({ id, width, depth, center, time, waveAmplitude, flowDirection, deepColor, shallowColor, crestColor })`, `lathe({ id, profile:[[r,y]...], center, fillColor, specular })`, `frond({ id, base, height, width, yaw, lean, sway, time, flowVector, baseColor, tipColor })`, `sweptSurface({ id, spine, crossSection, fillColor })`, `organicCluster({ id, center, count, spreadX, spreadY, spreadZ, radiusMin, radiusMax, colorA, colorB })`, `box`, `cylinder`, `curve`, `pointField`, `merge`.',
+      'Computational fields (`ctx.field`): `advectParticles({ id, seeds, velocityAt, time, steps, dt, slowColor, fastColor })` -> `{ geometry, meanSpeed, maxSpeed }`; `diffuseGrid({ id, width, height, bounds, initial, velocityAt, sourceAt, diffusivity, steps, units, provenance })` -> `{ field, min, max, mean }`; `sampleField(field, x, z)` -> `{ value, gx, gz }`; `contour`, `sobel`, `streamline`.',
+      'Semantic probes (`ctx.semantic`): `probe({ id, label, value, unit, provenance, uncertainty, position, metadata })`, `compare(baseline, current)`. Keep `id` / `groupId` on meshes matching semantic probe `id` so clicking picks that object cleanly.',
+      'Stage & direct manipulation: `<ProceduralStageView world={world} autoPlay resolveHandles={(_ev, w) => StageDirectHandle[]} />` owns lighting, orbit/pan/zoom, entity picking, Shaded/ASCII/Glyphs toggle, Artifact Dock, and durable persistence automatically.',
+    ].join('\n'),
+  },
+  'scenery-2d': {
+    libraries: ['@theorem/scenery', '@theorem/sdk'],
+    summary:
+      '2D direct-manipulation SceneryStack 3.0.0 stage + @theorem/sdk Construction/operations with zero sliders and auto-fitted subject.',
+    contract: [
+      'Imports: `ScenerySurface`, `SceneryGrabHandle`, `createSceneryActionBar`, `createSceneryProbeGate`, `createSceneryCompareKeep` from `@theorem/scenery`; `Construction`, `MASS_DEFINITION`, `massMove`, `instrument` from `@theorem/sdk`; `Bounds2`, `Vector2` from `scenerystack/dot`; `Circle`, `Node`, `Path`, `Rectangle`, `Text` from `scenerystack/scenery`.',
+      'Construction: `c.instantiate({ id, definition: { id: DEF.id, version: DEF.version }, args })` — pass `args` (passed to `DEF.initial(args)`), NEVER `state`.',
+      'Transforms & Scenery: call `surface.transform.fitSubject(bounds, { padding: 28, exclusions: surface.exclusions })` on mount and exclusion changes; convert domain `(x,y)` with `surface.transform.modelToViewXY(x, y)` inside `surface.transform.subscribe(redraw)`. Use `node.setTranslation(x, y)` or `new Vector2(x, y)` (never pass a single number where `Vector2` is required).',
+    ].join('\n'),
+  },
+  'compute-luma': {
+    libraries: ['@theorem/luma', '@theorem/procedural'],
+    summary:
+      'Pinned @luma.gl/*@10.0.0 WebGPU compute (Buffer, Computation, LumaAffineFieldEngine, LumaWaveFieldEngine) with explicit CPU fallback honesty.',
+    contract: [
+      'Imports: `probeLumaWebGpuReadiness`, `createLumaWebGpuDevice`, `LumaAffineFieldEngine`, `LumaWaveFieldEngine`, `evaluateAffineFieldCpuReference`, `evaluateWaveFieldCpuReference`, `runLumaTabularReduction`, `runLumaPointCloudTransform` from `@theorem/luma`.',
+      'Always probe `await probeLumaWebGpuReadiness()`; await real GPU readback on WebGPU, and label CPU paths explicitly as CPU reference.',
+    ].join('\n'),
+  },
+}
+
+const LIBRARY_DEFAULT_PACKET: Record<string, CapabilityPacketId> = {
+  '@theorem/procedural': 'procedural-3d',
+  '@theorem/playcanvas': 'procedural-3d',
+  '@theorem/ascii': 'procedural-3d',
+  '@theorem/scenery': 'scenery-2d',
+  '@theorem/sdk': 'scenery-2d',
+  '@theorem/luma': 'compute-luma',
+}
+
+/** Builds a compact, version-bound capability packet stamped with the exact live declaration digest. */
+export async function readCapabilityPacket(
+  packet: CapabilityPacketId,
+): Promise<AppCapabilityPacket> {
+  const spec = CAPABILITY_PACKET_SPECS[packet]
+  const encoder = new TextEncoder()
+  const bundle: Record<string, Record<string, string>> = {}
+  for (const lib of spec.libraries) {
+    const decls = declarationsOf(lib)
+    if (decls) bundle[lib] = decls
+  }
+  const digest = await digestBytes(encoder.encode(canonicalJson(bundle)))
+  return {
+    packet,
+    libraries: spec.libraries,
+    digest,
+    summary: spec.summary,
+    contract: spec.contract,
+  }
+}
+
 /** What `app.check` with `library` answers: the library's files, its identity, and the text asked for. */
 export interface AppLibraryRead {
   library: string
@@ -191,6 +280,7 @@ export interface AppLibraryRead {
   files: Array<{ name: string; bytes: number }>
   file: string
   text: string
+  packet?: AppCapabilityPacket
   contents?: Record<string, string>
   truncated?: boolean
   remainingFiles?: Array<string>
@@ -269,14 +359,22 @@ export async function readAppLibrary(
     return {
       missing: `${library} has no file ${file}; it has ${Object.keys(files).join(', ')}.`,
     }
+  const defaultPacketId =
+    file === 'index.d.ts' ? LIBRARY_DEFAULT_PACKET[library] : undefined
+  const packet = defaultPacketId
+    ? await readCapabilityPacket(defaultPacketId)
+    : undefined
   return {
     library,
     digest,
     files: listing,
     file,
     text: files[file]!,
+    ...(packet && { packet }),
     ...(listing.length > 1 && {
-      tip: "Pass files: ['a.d.ts', 'b.d.ts'] or file: '*' to read multiple declaration files in one app.check call.",
+      tip: packet
+        ? 'Use the compact version-bound `packet` above directly; only read extra .d.ts files (via `files: [...]` or `file: "*"`) if you need a low-level type.'
+        : "Pass files: ['a.d.ts', 'b.d.ts'] or file: '*' to read multiple declaration files in one app.check call.",
     }),
   }
 }
@@ -373,6 +471,7 @@ export interface AppAnswer {
         visible?: unknown
       })
     | AppLibraryRead
+    | AppCapabilityPacket
 }
 
 /**
@@ -590,6 +689,21 @@ export async function answerAppRequest(
       outcome: 'rejected',
       reason: `This page has no operation ${request.operation}.`,
     }
+  if (request.args.packet !== undefined) {
+    const packet = request.args.packet
+    if (
+      packet !== 'procedural-3d' &&
+      packet !== 'scenery-2d' &&
+      packet !== 'compute-luma'
+    ) {
+      return {
+        outcome: 'rejected',
+        reason:
+          'Unknown capability packet; pass procedural-3d, scenery-2d, or compute-luma.',
+      }
+    }
+    return { outcome: 'applied', result: await readCapabilityPacket(packet) }
+  }
   if (request.args.library !== undefined) {
     const { library, file, files } = request.args
     if (typeof library !== 'string' || !library)

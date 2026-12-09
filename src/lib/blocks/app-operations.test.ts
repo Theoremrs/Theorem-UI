@@ -289,11 +289,33 @@ describe('answering a check', () => {
       'library',
       'file',
       'files',
+      'packet',
     ])
     // The server refuses a declaration whose description is over 1024 bytes.
     expect(
       new TextEncoder().encode(check.description).length,
     ).toBeLessThanOrEqual(1024)
+  })
+
+  test('compact version-bound capability packets return digest-stamped contracts in one call', async () => {
+    const answer = await answerAppRequest(
+      request({ packet: 'procedural-3d' }),
+      host().host,
+    )
+    expect(answer.outcome).toBe('applied')
+    if (!answer.result || !('packet' in answer.result)) {
+      throw new Error('Expected AppCapabilityPacket result')
+    }
+    const res = answer.result
+    expect(res.packet).toBe('procedural-3d')
+    expect(res.digest).toMatch(/^sha256:[0-9a-f]{64}$/)
+    expect(res.libraries).toContain('@theorem/procedural')
+    expect(res.contract).toContain('heightfield')
+    expect(res.contract).toContain('waterSurface')
+    expect(res.contract).toContain('advectParticles')
+
+    const bad = await answerAppRequest(request({ packet: 'unknown' }), host().host)
+    expect(bad.outcome).toBe('rejected')
   })
 
   const rainfall = {

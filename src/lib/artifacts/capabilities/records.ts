@@ -1506,7 +1506,7 @@ const sceneryLib: CapabilityRecord = {
         '  const construction = useMemo(() => {',
         '    const c = new Construction({ definitions: [MASS_DEFINITION], source: SOURCE })',
         '    c.define(massMove)',
-        "    c.instantiate({ id: 'point:1', definition: { id: MASS_DEFINITION.id, version: MASS_DEFINITION.version }, state: { position: { x: 0, y: 0 }, mass: 1 } })",
+        "    c.instantiate({ id: 'point:1', definition: { id: MASS_DEFINITION.id, version: MASS_DEFINITION.version }, args: { x: 0, y: 0 } })",
         '    return c',
         '  }, [])',
         '',

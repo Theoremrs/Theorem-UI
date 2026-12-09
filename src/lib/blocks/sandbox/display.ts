@@ -15,7 +15,7 @@ import {
   PAGE_ATTRIBUTE,
   TRANSPARENT,
 } from './protocol'
-import type { PageAttributes } from './protocol'
+import type { PageAttributes, VisualSummary } from './protocol'
 
 /** Shows displayed values in `container`, each in its own element. */
 export function createDisplay(container: HTMLElement): Display {
@@ -77,10 +77,26 @@ export function snapshotHtml(): string {
         option.toggleAttribute('selected', i === element.selectedIndex)
     } else if (element instanceof HTMLCanvasElement) {
       const image = document.createElement('img')
-      image.width = element.width
-      image.height = element.height
+      const rect = element.getBoundingClientRect()
+      const cssW = Math.round(rect.width) || element.clientWidth || element.width
+      const cssH = Math.round(rect.height) || element.clientHeight || element.height
+      image.width = cssW
+      image.height = cssH
+      if (element.className) image.className = element.className
+      const inlineStyle = element.getAttribute('style')
+      image.setAttribute(
+        'style',
+        `${inlineStyle ? `${inlineStyle};` : ''}width:${cssW}px;height:${cssH}px;display:block;object-fit:contain;`,
+      )
       try {
-        image.src = element.toDataURL()
+        let dataUrl = element.toDataURL('image/png')
+        if (dataUrl.length > Math.floor(MAX_SNAPSHOT * 0.55)) {
+          const jpeg = element.toDataURL('image/jpeg', 0.84)
+          if (jpeg.startsWith('data:image/jpeg') && jpeg.length < dataUrl.length) {
+            dataUrl = jpeg
+          }
+        }
+        image.src = dataUrl
       } catch {
         // A canvas that drew something it may not read back stays blank.
       }
@@ -126,6 +142,153 @@ function leaveOutUndisplayed(live: Element, copy: Element) {
   }
 }
 
+function isCanvasNonBlank(canvas: HTMLCanvasElement): boolean {
+  if (canvas.width <= 0 || canvas.height <= 0) return false
+  try {
+    const probe = document.createElement('canvas')
+    const pw = 24
+    const ph = 18
+    probe.width = pw
+    probe.height = ph
+    const ctx = probe.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return true
+    ctx.drawImage(canvas, 0, 0, pw, ph)
+    const { data } = ctx.getImageData(0, 0, pw, ph)
+    let firstR = -1
+    let firstG = -1
+    let firstB = -1
+    let firstA = -1
+    let varied = 0
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i]!
+      const g = data[i + 1]!
+      const b = data[i + 2]!
+      const a = data[i + 3]!
+      if (firstR < 0) {
+        firstR = r
+        firstG = g
+        firstB = b
+        firstA = a
+      } else if (
+        Math.abs(r - firstR) +
+          Math.abs(g - firstG) +
+          Math.abs(b - firstB) +
+          Math.abs(a - firstA) >
+        18
+      ) {
+        varied += 1
+        if (varied >= 4) return true
+      }
+    }
+    return false
+  } catch {
+    return canvas.width > 0 && canvas.height > 0
+  }
+}
+
+function collectVisualSummary(capturedCanvasCount: number): VisualSummary {
+  const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1024)
+  const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 768)
+  const viewportArea = vw * vh
+  const canvases = [...document.querySelectorAll('canvas')].filter(
+    (el) => !el.hasAttribute('hidden') && getComputedStyle(el).display !== 'none',
+  )
+  let nonBlankCanvasCount = 0
+  let maxSurfaceArea = 0
+  for (const canvas of canvases) {
+    const rect = canvas.getBoundingClientRect()
+    const area = Math.max(0, rect.width) * Math.max(0, rect.height)
+    if (area > maxSurfaceArea) maxSurfaceArea = area
+    if (isCanvasNonBlank(canvas)) nonBlankCanvasCount += 1
+  }
+  const svgs = [...document.querySelectorAll('svg')].filter(
+    (el) => !el.hasAttribute('hidden') && getComputedStyle(el).display !== 'none',
+  )
+  for (const svg of svgs) {
+    const rect = svg.getBoundingClientRect()
+    const area = Math.max(0, rect.width) * Math.max(0, rect.height)
+    if (area > maxSurfaceArea) maxSurfaceArea = area
+  }
+  const canvasCoverageRatio = Number(Math.min(1, maxSurfaceArea / viewportArea).toFixed(3))
+
+  const hasProcedural =
+    document.querySelector('[data-procedural-stage], [data-artifact-dock]') !== null
+  const hasScenery =
+    document.querySelector(
+      '[data-theorem-scenery-host], [data-scenery-surface], .scenery-display, [class*="scenery"]',
+    ) !== null ||
+    svgs.some((s) => s.getAttribute('class')?.includes('scenery') || (s.querySelector('g') !== null && canvases.length > 0))
+  const surfaceKind: VisualSummary['surfaceKind'] = hasProcedural
+    ? 'procedural-playcanvas'
+    : hasScenery
+      ? 'scenery'
+      : canvases.length > 0
+        ? 'canvas-2d'
+        : svgs.length > 0
+          ? 'svg'
+          : 'dom'
+
+  // Detect overlapping visible text annotations (SVG <text> and small label nodes).
+  const boxes: Array<{ label: string; rect: DOMRect }> = []
+  const textNodes = document.querySelectorAll('svg text, [data-label], [role="status"], figcaption, button')
+  for (const el of textNodes) {
+    if (boxes.length >= 60) break
+    const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+    if (!text) continue
+    const style = getComputedStyle(el)
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
+    const rect = el.getBoundingClientRect()
+    if (rect.width < 4 || rect.height < 4) continue
+    boxes.push({ label: text.slice(0, 32), rect })
+  }
+  let textOverlapCount = 0
+  const overlappingLabels: Array<string> = []
+  for (let i = 0; i < boxes.length; i++) {
+    const a = boxes[i]!.rect
+    for (let j = i + 1; j < boxes.length; j++) {
+      const b = boxes[j]!.rect
+      const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+      const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+      if (ox > 4 && oy > 4) {
+        const minArea = Math.min(a.width * a.height, b.width * b.height)
+        if (ox * oy > minArea * 0.22) {
+          textOverlapCount += 1
+          if (overlappingLabels.length < 6) {
+            overlappingLabels.push(`${boxes[i]!.label} <> ${boxes[j]!.label}`)
+          }
+        }
+      }
+    }
+  }
+
+  const warnings: Array<string> = []
+  if (canvases.length > 0 && nonBlankCanvasCount === 0) {
+    warnings.push('All visible <canvas> elements appear uniform/blank — verify WebGL/2D draw loop ran.')
+  }
+  if ((canvases.length > 0 || svgs.length > 0) && canvasCoverageRatio < 0.35) {
+    warnings.push(
+      `Primary visual fills only ${Math.round(canvasCoverageRatio * 100)}% of the viewport — fit the subject to fill the stage cleanly.`,
+    )
+  }
+  if (textOverlapCount > 0) {
+    warnings.push(
+      `${textOverlapCount} overlapping text/label pair(s) detected (${overlappingLabels.slice(0, 3).join('; ')}) — separate or progressively disclose annotations.`,
+    )
+  }
+
+  return {
+    viewport: { width: vw, height: vh },
+    surfaceKind,
+    canvasCount: canvases.length,
+    nonBlankCanvasCount,
+    canvasCoverageRatio,
+    textOverlapCount,
+    overlappingLabels,
+    framebufferCaptured: capturedCanvasCount > 0,
+    warnings,
+  }
+}
+
 /**
  * The page as it is now: a snapshot and its outline, or null when the copy is
  * too large to send. The outline is read from the live page, which knows what
@@ -135,10 +298,17 @@ export function lookNow(): {
   html: string
   outline: string
   page: PageAttributes
+  visual: VisualSummary
 } | null {
   const html = snapshotHtml()
   if (html.length > MAX_SNAPSHOT) return null
-  return { html, outline: outlineOf(document.body), page: pageAttributes() }
+  const capturedCanvasCount = (html.match(/<img\b[^>]*src="data:image\/(?:png|jpeg);base64,/g) ?? []).length
+  return {
+    html,
+    outline: outlineOf(document.body),
+    page: pageAttributes(),
+    visual: collectVisualSummary(capturedCanvasCount),
+  }
 }
 
 function carried(element: Element): Record<string, string> {

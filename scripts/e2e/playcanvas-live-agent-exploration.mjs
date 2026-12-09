@@ -39,6 +39,9 @@ const REQUESTED_MODEL =
   process.env.PAP_LIVE_MODEL || 'openrouter/google/gemini-2.5-flash'
 const REQUESTED_EFFORT = (process.env.PAP_LIVE_EFFORT || '').trim().toLowerCase()
 const TURN_TIMEOUT_MS = Number(process.env.PAP_LIVE_TURN_TIMEOUT_MS || 540_000)
+const MAX_TURNS = Math.max(1, Math.min(4, Number(process.env.PAP_LIVE_MAX_TURNS || 4)))
+const PER_REQUEST_WALL_SECS = (process.env.PAP_LIVE_PER_REQUEST_WALL_SECS || '').trim()
+const BENCHMARK_ARM = (process.env.PAP_BENCHMARK_ARM || 'theorem-pass6').trim()
 
 const PROMPT_TURN_1 =
   process.env.PAP_LIVE_PROMPT_1 ||
@@ -158,6 +161,7 @@ async function spawnLiveBackend({ dataDir, modelRef, keychainAccount }) {
     RUSTY_RED_MCP_DEFAULT_TENANT: TENANT,
     RUSTY_RED_PREWARM_TENANTS: TENANT,
     RUSTY_RED_TENANT_ADMISSION: 'allowlist',
+    ...(PER_REQUEST_WALL_SECS ? { THEOREM_PER_REQUEST_WALL_SECS: PER_REQUEST_WALL_SECS } : {}),
     RUSTY_RED_TENANT_ALLOWLIST: TENANT,
     RUSTY_RED_SESSION_SIGNING_KEY_HEX: randomBytes(32).toString('hex'),
     THEOREM_PUBLICATION_SIGNING_KEY_HEX: randomBytes(32).toString('hex'),
@@ -810,7 +814,7 @@ async function inspectRenderedArtifactFrame(page) {
         const canvases = Array.from(document.querySelectorAll('canvas'))
         const svgs = Array.from(document.querySelectorAll('svg'))
         const stageEl = document.querySelector('[data-procedural-stage]')
-        const sceneryEl = document.querySelector('[data-scenery-surface]')
+        const sceneryEl = document.querySelector('[data-theorem-scenery-host], [data-scenery-surface]')
         const canvasMetrics = canvases.map((c) => {
           const rect = c.getBoundingClientRect()
           let nonEmptyPixels = null
@@ -1155,6 +1159,91 @@ async function main() {
       threadUrl: page1.url(),
     }
 
+    report.benchmarkArm = BENCHMARK_ARM
+    report.maxTurns = MAX_TURNS
+    const computeMilestones = ({
+      t1,
+      t1Problems,
+      t1FrameInfo,
+      t2,
+      t3,
+      t4,
+      interaction,
+      reopenFrameInfo,
+      reopenProblems,
+    }) => {
+      const hasCanvasOrSvg = Boolean(
+        t1FrameInfo &&
+          ((t1FrameInfo.canvasCount ?? 0) > 0 || (t1FrameInfo.svgCount ?? 0) > 0),
+      )
+      const nonBlankCanvas = Boolean(
+        t1FrameInfo?.canvasMetrics?.some((m) => (m.distinctColorBuckets ?? 0) > 2),
+      )
+      const firstRender = Boolean(hasCanvasOrSvg || (t1FrameInfo?.textLength ?? 0) > 20)
+      const t1Completed = Boolean(t1?.completion?.terminal && t1.completion.status === 'completed')
+      const zeroBlockingProblems = (t1Problems?.reportedCount ?? 0) === 0
+      const firstValidRender = Boolean(
+        firstRender &&
+          t1Completed &&
+          zeroBlockingProblems &&
+          (t1FrameInfo?.canvasCount === 0 || nonBlankCanvas),
+      )
+      const anyPatchRefinement = Boolean(
+        t1?.summary?.toolCalls?.some((c) => /patch_app/i.test(c.toolName || '')) ||
+          (t1?.summary?.toolCalls?.filter((c) => /write_app/i.test(c.toolName || '')).length ?? 0) >= 2,
+      )
+      const observedVisualCheck = Boolean(
+        t1?.summary?.toolCalls?.some(
+          (c) =>
+            /app__check/i.test(c.toolName || '') ||
+            (/write_app|patch_app/i.test(c.toolName || '') &&
+              Boolean(c.resultSnippet && /visualSummary|framebufferCaptured|picture/i.test(c.resultSnippet))),
+        ),
+      )
+      const primaryInteractionWorked = Boolean(
+        interaction?.adjustedSlider ||
+          interaction?.adjustedHandle ||
+          interaction?.clickedControlButton ||
+          interaction?.clickedCanvas ||
+          interaction?.clickedSvg,
+      )
+      const firstUsableArtifact = Boolean(firstValidRender && primaryInteractionWorked)
+      const firstUsefulArtifact = Boolean(
+        firstUsableArtifact &&
+          (Boolean(interaction?.stateChangedAfterInput) ||
+            Boolean(interaction?.selectionCapText) ||
+            Boolean(t2?.completion?.terminal && t2.completion.status === 'completed')),
+      )
+      // Strict honesty: refinedArtifact requires actual visual observation AND a refinement edit
+      // (a single pass with 0 TS errors is firstValidRender, not refinedArtifact). Visual quality
+      // itself is still audited by inspecting the screenshots directly.
+      const refinedArtifact = Boolean(
+        firstValidRender && observedVisualCheck && anyPatchRefinement,
+      )
+      const durableArtifact = Boolean(
+        firstValidRender &&
+          reopenFrameInfo &&
+          (reopenProblems?.reportedCount ?? 0) === 0 &&
+          Boolean(t4?.completion?.terminal && t4.completion.status === 'completed'),
+      )
+      return {
+        firstRender,
+        firstValidRender,
+        firstUsableArtifact,
+        firstUsefulArtifact,
+        refinedArtifact,
+        durableArtifact,
+        passedCount: [
+          firstRender,
+          firstValidRender,
+          firstUsableArtifact,
+          firstUsefulArtifact,
+          refinedArtifact,
+          durableArtifact,
+        ].filter(Boolean).length,
+      }
+    }
+
     if (
       t1Comp.status === 'failed' ||
       t1Comp.status.startsWith('timeout:') ||
@@ -1162,11 +1251,137 @@ async function main() {
     ) {
       logProgress(`Turn 1 did not finish cleanly (status=${t1Comp.status}); stopping run to preserve diagnostics`)
       report.earlyStopReason = `turn1_failed:${t1Comp.status}`
+      report.milestones = computeMilestones({
+        t1: report.turns.turn1,
+        t1Problems: t1HostProblems,
+        t1FrameInfo: t1Frame?.info ?? null,
+      })
+      report.totalUsage = t1Summary.usage
       report.backendStderrTail = backend.getStderr().slice(-8000)
       report.completedAt = new Date().toISOString()
       const reportPath = join(EVIDENCE_DIR, 'live-agent-report.json')
       await writeFile(reportPath, JSON.stringify(report, null, 2), 'utf8')
-      console.log(JSON.stringify({ status: 'turn1_failed', reportPath, runId1, t1Comp, toolCalls: t1Summary.toolCalls, errors: t1Summary.errors, modelRequests: t1ModelReqs }, null, 2))
+      console.log(JSON.stringify({ status: 'turn1_failed', reportPath, runId1, t1Comp, milestones: report.milestones, toolCalls: t1Summary.toolCalls, errors: t1Summary.errors, modelRequests: t1ModelReqs }, null, 2))
+      return
+    }
+
+    if (MAX_TURNS === 1) {
+      // Single-turn benchmark mode: test live primary interaction and verify observable state change
+      const interactionLog1 = {
+        clickedCanvas: false,
+        clickedSvg: false,
+        adjustedSlider: false,
+        adjustedHandle: false,
+        clickedControlButton: null,
+        selectionCapText: null,
+        stateChangedAfterInput: false,
+      }
+      if (t1Frame?.frame) {
+        const snapshotFrame = async () =>
+          t1Frame.frame
+            .evaluate(() => {
+              const text = (document.body?.innerText || '').trim().slice(0, 600)
+              const c = document.querySelector('canvas')
+              let pixelSum = 0
+              try {
+                if (c && c.width > 0 && c.height > 0) {
+                  const p = document.createElement('canvas')
+                  p.width = 24
+                  p.height = 24
+                  const ctx = p.getContext('2d')
+                  if (ctx) {
+                    ctx.drawImage(c, 0, 0, 24, 24)
+                    const d = ctx.getImageData(0, 0, 24, 24).data
+                    for (let i = 0; i < d.length; i += 4) {
+                      pixelSum += d[i] + d[i + 1] * 2 + d[i + 2] * 3
+                    }
+                  }
+                }
+              } catch {
+                // ignore
+              }
+              return { text, pixelSum }
+            })
+            .catch(() => ({ text: '', pixelSum: 0 }))
+
+        const before = await snapshotFrame()
+        const slider = t1Frame.frame.locator('input[type="range"]').first()
+        if (await slider.isVisible().catch(() => false)) {
+          await slider
+            .evaluate((el) => {
+              const min = Number(el.min || 0)
+              const max = Number(el.max || 100)
+              const cur = Number(el.value || (min + max) / 2)
+              const next = cur > (min + max) / 2 ? min + (max - min) * 0.25 : min + (max - min) * 0.8
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+              if (setter) setter.call(el, String(next))
+              else el.value = String(next)
+              el.dispatchEvent(new Event('input', { bubbles: true }))
+              el.dispatchEvent(new Event('change', { bubbles: true }))
+            })
+            .catch(() => {})
+          interactionLog1.adjustedSlider = true
+          await sleep(600)
+        }
+        const canvasEl = t1Frame.frame.locator('canvas').first()
+        if (await canvasEl.isVisible().catch(() => false)) {
+          const box = await canvasEl.boundingBox()
+          if (box) {
+            await page1.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.48)
+            interactionLog1.clickedCanvas = true
+            await sleep(500)
+          }
+        }
+        const handleBtn = t1Frame.frame.locator('[data-spatial-handle], button').first()
+        if (await handleBtn.isVisible().catch(() => false)) {
+          interactionLog1.clickedControlButton = ((await handleBtn.textContent().catch(() => '')) || '').trim().slice(0, 40)
+          await handleBtn.click().catch(() => {})
+          interactionLog1.adjustedHandle = true
+          await sleep(600)
+        }
+        const cap = page1.locator('[data-selection-cap]').first()
+        if (await cap.isVisible().catch(() => false)) {
+          interactionLog1.selectionCapText = ((await cap.textContent().catch(() => '')) || '').trim().slice(0, 160)
+        }
+        const after = await snapshotFrame()
+        interactionLog1.stateChangedAfterInput =
+          before.text !== after.text || Math.abs(before.pixelSum - after.pixelSum) > 400
+        const shot1b = join(EVIDENCE_DIR, 'live-02-after-interaction.png')
+        await page1.screenshot({ path: shot1b })
+        report.screenshots.push({ id: 'live-02-after-interaction', path: shot1b })
+      }
+      report.turns.turn1Interaction = interactionLog1
+      report.milestones = computeMilestones({
+        t1: report.turns.turn1,
+        t1Problems: t1HostProblems,
+        t1FrameInfo: t1Frame?.info ?? null,
+        interaction: interactionLog1,
+      })
+      report.totalUsage = t1Summary.usage
+      report.backendStderrTail = backend.getStderr().slice(-6000)
+      report.completedAt = new Date().toISOString()
+      const reportPath = join(EVIDENCE_DIR, 'live-agent-report.json')
+      await writeFile(reportPath, JSON.stringify(report, null, 2), 'utf8')
+      console.log(JSON.stringify({
+        status: 'completed_single_turn',
+        benchmarkArm: BENCHMARK_ARM,
+        reportPath,
+        model: chosenRef,
+        effort: REQUESTED_EFFORT || 'default',
+        milestones: report.milestones,
+        totalUsage: report.totalUsage,
+        turn1Status: t1Comp.status,
+        elapsedMs: t1Comp.elapsedMs,
+        firstUsefulFrameMs: t1Comp.firstUsefulFrameMs,
+        toolCount: t1Summary.toolCalls.length,
+        hostProblems: t1HostProblems.reportedCount,
+        surface: {
+          isProceduralStage: t1Frame?.info?.isProceduralStage ?? false,
+          isScenerySurface: t1Frame?.info?.isScenerySurface ?? false,
+          renderEngine: t1Frame?.info?.renderEngine ?? null,
+          canvasMetrics: t1Frame?.info?.canvasMetrics ?? [],
+        },
+      }, null, 2))
       return
     }
 
@@ -1415,6 +1630,17 @@ async function main() {
       (t2Summary.usage?.outputTokens ?? 0) +
       (t3Summary.usage?.outputTokens ?? 0) +
       (t4Summary.usage?.outputTokens ?? 0)
+    report.milestones = computeMilestones({
+      t1: report.turns.turn1,
+      t1Problems: t1HostProblems,
+      t1FrameInfo: t1Frame?.info ?? null,
+      t2: report.turns.turn2,
+      t3: report.turns.turn3,
+      t4: report.turns.turn4,
+      interaction: interactionLog,
+      reopenFrameInfo: reopenFrame?.info ?? null,
+      reopenProblems: reopenHostProblems,
+    })
     report.totalUsage = {
       inputTokens: totalInput,
       outputTokens: totalOutput,

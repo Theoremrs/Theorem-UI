@@ -15,7 +15,15 @@
  *  - Ordered 4x4 Bayer dithering in linear normalized luminance (`image.dither`)
  *  - Recorded-band linear-interpolation & explicit-time modulation (`signal.recordedModulation`)
  */
-import type { OperatorDefinition, ScalarField2D, VisualTopologyOverlay } from './types'
+import type {
+  OperatorDefinition,
+  ScalarField2D,
+  SceneGeometryStream,
+  SemanticGraphNode,
+  Vec3,
+  VisualTopologyOverlay,
+} from './types'
+import { createCurveGeometry, createPointFieldGeometry, hexToRgb, mergeGeometry } from './geometry-ops'
 
 const EPSILON = 1e-9
 
@@ -969,4 +977,308 @@ export function createFieldOperators(): Array<OperatorDefinition> {
     makeImageDitherOp(),
     makeRecordedModulationOp(),
   ]
+}
+
+export interface AdvectParticlesSpec {
+  readonly id?: string
+  readonly groupId?: string
+  readonly seeds: ReadonlyArray<Vec3>
+  readonly velocityAt: (x: number, y: number, z: number, t: number) => Vec3
+  readonly time?: number
+  readonly steps?: number
+  readonly dt?: number
+  readonly slowColor?: Vec3 | string
+  readonly fastColor?: Vec3 | string
+  readonly alpha?: number
+  readonly pointSize?: number
+}
+
+/** Deterministic RK2 3D velocity-field advection emitting tapered streamline ribbons + moving tracer particles and speed metrics. */
+export function advectParticles3D(spec: AdvectParticlesSpec): {
+  readonly geometry: SceneGeometryStream
+  readonly meanSpeed: number
+  readonly maxSpeed: number
+  readonly sampleCount: number
+} {
+  const steps = Math.max(2, Math.min(64, Math.floor(Number(spec.steps ?? 16))))
+  const dt = Math.max(0.01, Math.min(2, Number(spec.dt ?? 0.22)))
+  const t0 = Number(spec.time ?? 0)
+  const slowColor = hexToRgb(spec.slowColor, [0.35, 0.72, 0.92])
+  const fastColor = hexToRgb(spec.fastColor, [0.98, 0.78, 0.34])
+  const baseAlpha = typeof spec.alpha === 'number' ? spec.alpha : 0.78
+  const pointSize = typeof spec.pointSize === 'number' ? spec.pointSize : 3.2
+
+  const parts: Array<SceneGeometryStream> = []
+  const tracerPts: Array<Vec3> = []
+  const tracerCols: Array<Vec3> = []
+  const tracerAlphas: Array<number> = []
+  let speedSum = 0
+  let maxSpeed = 0
+  let sampleCount = 0
+
+  for (let si = 0; si < spec.seeds.length; si++) {
+    let [x, y, z] = spec.seeds[si]!
+    const trail: Array<Vec3> = [[x, y, z]]
+    const trailAlphas: Array<number> = [baseAlpha * 0.25]
+    let trailSpeedSum = 0
+    for (let k = 0; k < steps; k++) {
+      const tk = t0 + k * dt
+      const v1 = spec.velocityAt(x, y, z, tk)
+      const mx = x + v1[0] * dt * 0.5
+      const my = y + v1[1] * dt * 0.5
+      const mz = z + v1[2] * dt * 0.5
+      const v2 = spec.velocityAt(mx, my, mz, tk + dt * 0.5)
+      const spd = Math.hypot(v2[0], v2[1], v2[2])
+      if (!Number.isFinite(spd)) break
+      speedSum += spd
+      trailSpeedSum += spd
+      if (spd > maxSpeed) maxSpeed = spd
+      sampleCount += 1
+      x += v2[0] * dt
+      y += v2[1] * dt
+      z += v2[2] * dt
+      trail.push([x, y, z])
+      const u = (k + 1) / steps
+      trailAlphas.push(baseAlpha * Math.sin(u * Math.PI) * 0.9 + baseAlpha * 0.1)
+    }
+    const avgSpd = trail.length > 1 ? trailSpeedSum / (trail.length - 1) : 0
+    const spdT = Math.max(0, Math.min(1, avgSpd / Math.max(0.25, maxSpeed || 2.5)))
+    const col: Vec3 = [
+      slowColor[0] + (fastColor[0] - slowColor[0]) * spdT,
+      slowColor[1] + (fastColor[1] - slowColor[1]) * spdT,
+      slowColor[2] + (fastColor[2] - slowColor[2]) * spdT,
+    ]
+    if (trail.length >= 2) {
+      parts.push(
+        createCurveGeometry({
+          id: `${spec.id ?? 'advect'}-ribbon-${si}`,
+          groupId: spec.groupId ?? spec.id ?? 'advect',
+          points: trail,
+          color: col,
+          alpha: baseAlpha,
+          alphas: trailAlphas,
+        }),
+      )
+      const phase = ((t0 * (0.45 + avgSpd * 0.2) + si * 0.17) % 1 + 1) % 1
+      const fIdx = phase * (trail.length - 1)
+      const i0 = Math.floor(fIdx)
+      const i1 = Math.min(trail.length - 1, i0 + 1)
+      const frac = fIdx - i0
+      const p0 = trail[i0]!
+      const p1 = trail[i1]!
+      tracerPts.push([
+        p0[0] + (p1[0] - p0[0]) * frac,
+        p0[1] + (p1[1] - p0[1]) * frac,
+        p0[2] + (p1[2] - p0[2]) * frac,
+      ])
+      tracerCols.push(col)
+      tracerAlphas.push(Math.min(1, baseAlpha + 0.18))
+    }
+  }
+
+  if (tracerPts.length > 0) {
+    parts.push(
+      createPointFieldGeometry({
+        id: `${spec.id ?? 'advect'}-tracers`,
+        groupId: spec.groupId ?? spec.id ?? 'advect',
+        points: tracerPts,
+        colors: tracerCols,
+        size: pointSize,
+        alphas: tracerAlphas,
+      }),
+    )
+  }
+
+  return {
+    geometry: mergeGeometry(parts),
+    meanSpeed: sampleCount > 0 ? speedSum / sampleCount : 0,
+    maxSpeed,
+    sampleCount,
+  }
+}
+
+export interface DiffuseGridSpec {
+  readonly id: string
+  readonly width: number
+  readonly height: number
+  readonly bounds: readonly [number, number, number, number]
+  readonly initial?: (x: number, z: number) => number
+  readonly velocityAt?: (x: number, z: number) => readonly [number, number]
+  readonly sourceAt?: (x: number, z: number) => number
+  readonly diffusivity?: number
+  readonly decay?: number
+  readonly steps?: number
+  readonly dt?: number
+  readonly units?: string
+  readonly provenance?: string
+  readonly uncertainty?: number | string
+}
+
+/** Explicit stable 2D advection-diffusion solver returning one typed ScalarField2D authority. */
+export function solveAdvectionDiffusion2D(spec: DiffuseGridSpec): {
+  readonly field: ScalarField2D
+  readonly min: number
+  readonly max: number
+  readonly mean: number
+} {
+  const w = Math.max(4, Math.min(64, Math.floor(spec.width)))
+  const h = Math.max(4, Math.min(64, Math.floor(spec.height)))
+  const [minX, minZ, maxX, maxZ] = spec.bounds
+  const dx = Math.max(1e-4, (maxX - minX) / Math.max(1, w - 1))
+  const dz = Math.max(1e-4, (maxZ - minZ) / Math.max(1, h - 1))
+  const diff = Math.max(0, Number(spec.diffusivity ?? 0.12))
+  const decay = Math.max(0, Number(spec.decay ?? 0))
+  const steps = Math.max(0, Math.min(80, Math.floor(Number(spec.steps ?? 16))))
+  const maxStableDt = 0.22 * Math.min(dx * dx, dz * dz) / Math.max(diff, 1e-4)
+  const dt = Math.min(Math.max(1e-4, Number(spec.dt ?? 0.08)), maxStableDt)
+
+  let cur = new Float64Array(w * h)
+  let next = new Float64Array(w * h)
+  const xs = new Float64Array(w)
+  const zs = new Float64Array(h)
+  for (let ix = 0; ix < w; ix++) xs[ix] = minX + ix * dx
+  for (let iz = 0; iz < h; iz++) zs[iz] = minZ + iz * dz
+
+  for (let iz = 0; iz < h; iz++) {
+    for (let ix = 0; ix < w; ix++) {
+      const v = spec.initial ? spec.initial(xs[ix]!, zs[iz]!) : 0
+      cur[iz * w + ix] = Number.isFinite(v) ? v : 0
+    }
+  }
+
+  for (let s = 0; s < steps; s++) {
+    for (let iz = 0; iz < h; iz++) {
+      for (let ix = 0; ix < w; ix++) {
+        const idx = iz * w + ix
+        const c = cur[idx]!
+        const cL = cur[iz * w + Math.max(0, ix - 1)]!
+        const cR = cur[iz * w + Math.min(w - 1, ix + 1)]!
+        const cD = cur[Math.max(0, iz - 1) * w + ix]!
+        const cU = cur[Math.min(h - 1, iz + 1) * w + ix]!
+        const lap = (cL - 2 * c + cR) / (dx * dx) + (cD - 2 * c + cU) / (dz * dz)
+        let adv = 0
+        if (spec.velocityAt) {
+          const [vx, vz] = spec.velocityAt(xs[ix]!, zs[iz]!)
+          const dcdx = vx >= 0 ? (c - cL) / dx : (cR - c) / dx
+          const dcdz = vz >= 0 ? (c - cD) / dz : (cU - c) / dz
+          adv = -(vx * dcdx + vz * dcdz)
+        }
+        const src = spec.sourceAt ? spec.sourceAt(xs[ix]!, zs[iz]!) : 0
+        next[idx] = c + dt * (diff * lap + adv + src - decay * c)
+      }
+    }
+    const tmp = cur
+    cur = next
+    next = tmp
+  }
+
+  const values = Array.from(cur)
+  let min = Number.POSITIVE_INFINITY
+  let max = Number.NEGATIVE_INFINITY
+  let sum = 0
+  for (const v of values) {
+    if (v < min) min = v
+    if (v > max) max = v
+    sum += v
+  }
+  return {
+    field: {
+      kind: 'field',
+      id: spec.id,
+      width: w,
+      height: h,
+      values,
+      bounds: spec.bounds,
+      ...(spec.units && { units: spec.units }),
+      ...(spec.provenance && { provenance: spec.provenance }),
+      ...(spec.uncertainty !== undefined && { uncertainty: spec.uncertainty }),
+    },
+    min: Number.isFinite(min) ? min : 0,
+    max: Number.isFinite(max) ? max : 0,
+    mean: values.length ? sum / values.length : 0,
+  }
+}
+
+/** Bilinearly samples a ScalarField2D plus its local spatial gradient [gx, gz]. */
+export function sampleScalarField2D(
+  field: ScalarField2D,
+  x: number,
+  z: number,
+): { readonly value: number; readonly gx: number; readonly gz: number } {
+  const [minX, minZ, maxX, maxZ] = field.bounds ?? [0, 0, field.width - 1, field.height - 1]
+  const u = Math.max(0, Math.min(1, (x - minX) / Math.max(1e-6, maxX - minX))) * (field.width - 1)
+  const v = Math.max(0, Math.min(1, (z - minZ) / Math.max(1e-6, maxZ - minZ))) * (field.height - 1)
+  const x0 = Math.floor(u)
+  const z0 = Math.floor(v)
+  const x1 = Math.min(field.width - 1, x0 + 1)
+  const z1 = Math.min(field.height - 1, z0 + 1)
+  const tx = u - x0
+  const tz = v - z0
+  const at = (ix: number, iz: number) => field.values[iz * field.width + ix] ?? 0
+  const v00 = at(x0, z0)
+  const v10 = at(x1, z0)
+  const v01 = at(x0, z1)
+  const v11 = at(x1, z1)
+  const value =
+    v00 * (1 - tx) * (1 - tz) +
+    v10 * tx * (1 - tz) +
+    v01 * (1 - tx) * tz +
+    v11 * tx * tz
+  const cellX = Math.max(1e-4, (maxX - minX) / Math.max(1, field.width - 1))
+  const cellZ = Math.max(1e-4, (maxZ - minZ) / Math.max(1, field.height - 1))
+  const gx = ((v10 - v00) * (1 - tz) + (v11 - v01) * tz) / cellX
+  const gz = ((v01 - v00) * (1 - tx) + (v11 - v10) * tx) / cellZ
+  return { value, gx, gz }
+}
+
+/** Builds a standardized semantic probe node with explicit units, provenance, and uncertainty. */
+export function createSemanticProbe(spec: {
+  readonly id: string
+  readonly label: string
+  readonly value: number
+  readonly unit: string
+  readonly provenance: string
+  readonly uncertainty?: number | string
+  readonly position?: Vec3
+  readonly metadata?: Record<string, unknown>
+}): SemanticGraphNode {
+  return {
+    id: spec.id,
+    label: spec.label,
+    value: Number(spec.value.toFixed(3)),
+    unit: spec.unit,
+    provenance: spec.provenance,
+    uncertainty: spec.uncertainty ?? 'illustrative model assumption',
+    ...(spec.position && { position: spec.position }),
+    ...(spec.metadata ?? {}),
+  }
+}
+
+/** Compares two semantic probe sets by stable id, returning explicit deltas. */
+export function compareSemanticProbes(
+  baseline: ReadonlyArray<SemanticGraphNode>,
+  current: ReadonlyArray<SemanticGraphNode>,
+): ReadonlyArray<{
+  readonly id: string
+  readonly label: string
+  readonly baseline: number
+  readonly current: number
+  readonly delta: number
+  readonly unit?: string
+}> {
+  const byId = new Map(baseline.map((node) => [node.id, node]))
+  return current.flatMap((node) => {
+    const prev = byId.get(node.id)
+    if (!prev) return []
+    return [
+      {
+        id: node.id,
+        label: node.label ?? node.id,
+        baseline: prev.value,
+        current: node.value,
+        delta: Number((node.value - prev.value).toFixed(4)),
+        ...(node.unit && { unit: node.unit }),
+      },
+    ]
+  })
 }
