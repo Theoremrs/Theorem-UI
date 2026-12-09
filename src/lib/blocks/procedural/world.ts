@@ -2472,29 +2472,21 @@ export class ProceduralWorld {
       if (!nextOperators.has(incoming.opType)) {
         return { ok: false, reason: `Handed-off node "${incoming.id}" references unregistered operator "${incoming.opType}".` }
       }
+      // The replacement's source says what the world is made of. A node the
+      // running world has and the new revision does not (removed, renamed, or
+      // added live and never written to source) is not carried: a reload or a
+      // fresh process would not have it either.
       const existing = nextNodes.get(incoming.id)
-      nextNodes.set(
-        incoming.id,
-        existing
-          ? {
-              ...existing,
-              bypass: incoming.bypass ?? existing.bypass,
-              params: { ...existing.params, ...carried(incoming) },
-            }
-          : structuredClone(incoming),
-      )
+      if (!existing) continue
+      nextNodes.set(incoming.id, {
+        ...existing,
+        bypass: incoming.bypass ?? existing.bypass,
+        params: { ...existing.params, ...carried(incoming) },
+      })
       preservedNodeIds.push(incoming.id)
     }
     const nextEdges = new Map<string, ProceduralEdgeSpec>()
     for (const [id, edge] of this.edges) nextEdges.set(id, { ...edge })
-    for (const incomingEdge of pkg.edges) {
-      if (!nextNodes.has(incomingEdge.fromNode) || !nextNodes.has(incomingEdge.toNode)) continue
-      if (nextEdges.has(incomingEdge.id)) continue
-      const targetBound = [...nextEdges.values()].some(
-        (e) => e.toNode === incomingEdge.toNode && e.toPort === incomingEdge.toPort,
-      )
-      if (!targetBound) nextEdges.set(incomingEdge.id, { ...incomingEdge })
-    }
     try {
       validateCandidateGraph(nextNodes, nextEdges, nextOperators)
     } catch (error) {

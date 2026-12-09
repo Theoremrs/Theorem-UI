@@ -153,3 +153,22 @@ test('a world refuses a handoff it exported itself before its own later edits', 
   world.setNodeParams('relief', { scale: 4 }, 'a later edit')
   expect(world.adoptHandoff(earlier)).toMatchObject({ ok: false })
 })
+
+test('a node the new revision does not have is not carried: the swap shows what a reopen shows', () => {
+  // Live run 22: the agent activated an extension live (node "mark" here),
+  // then wrote the same idea into the source under other ids. The running
+  // session kept the live node beside the new ones, and a fresh process did not.
+  const onScreen = running(3)
+  onScreen.addNode({ ...node('mark', 'time.clock'), family: 'TIMING' } as ProceduralNodeSpec)
+  onScreen.setNodeParams('relief', { scale: 5 }, 'person drags the relief scale')
+  const replacement = instrument({ steps: 3, scale: 1 })
+  const outcome = replacement.adoptHandoff(onScreen.exportHandoff())
+  expect(outcome).toMatchObject({ ok: true })
+  const reopened = instrument({ steps: 3, scale: 1 })
+  const ids = (w: ProceduralWorld) => w.listNodes().map((n) => n.id).sort()
+  expect(ids(replacement)).toEqual(ids(reopened))
+  expect(replacement.getNode('mark')).toBeUndefined()
+  expect(replacement.exportPackage().edges.map((e) => e.id).sort()).toEqual(reopened.exportPackage().edges.map((e) => e.id).sort())
+  // Positive control: the person's edit on a node the revision keeps still carries.
+  expect(replacement.getNode('relief')?.params.scale).toBe(5)
+})
