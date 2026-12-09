@@ -1249,28 +1249,31 @@
   --popover: #0f1726;
   --popover-foreground: #f1f5f9;
   --surface-hover: rgb(255 255 255 / 0.1);
+  --surface-selected: rgb(56 189 248 / 0.22);
   --hover: rgb(255 255 255 / 0.1);
   --line-control: rgb(255 255 255 / 0.16);
+  --error-ink: #fca5a5;
   --line-separator: rgb(255 255 255 / 0.12);
-  --ink: #f1f5f9;
-  --ink-muted: #cbd5e1;
-  --ink-faint: #94a3b8;
-  --foreground: #f1f5f9;
-  --muted-foreground: #cbd5e1;
+  --ink: #f8fafc;
+  --ink-muted: #d6e2f0;
+  --ink-faint: #b6c4d8;
+  --foreground: #f8fafc;
+  --muted-foreground: #d6e2f0;
   --focus: #7dd3fc;
   --link: #7dd3fc;
+  --composer-glass-tone: #0f1726;
   --lg-tone: #0f1726;
-  --lg-body: 0.58;
-  --lg-rim-body: 0.24;
-  --lg-shade: 0.32;
+  --lg-body: 0.64;
+  --lg-rim-body: 0.26;
+  --lg-shade: 0.36;
   --lg-light: 0;
   --lg-sheen: 0;
   --lg-stroke: 0;
-  --lg-show: 0.4;
+  --lg-show: 0.42;
   --glass-ink: #f8fafc;
-  --glass-ink-muted: #cbd5e1;
-  --glass-ink-faint: #94a3b8;
-  --liquid-fallback: rgb(15 23 38 / 0.82);
+  --glass-ink-muted: #dbe5f2;
+  --glass-ink-faint: #c2d0e2;
+  --liquid-fallback: rgb(15 23 38 / 0.88);
   --liquid-fallback-solid: rgb(15 23 38 / 0.96);
   --liquid-contact:
     0 1px 2px rgb(0 0 0 / 0.55), 0 4px 10px -4px rgb(0 0 0 / 0.65);
@@ -1586,6 +1589,35 @@
   --lg-stroke: var(--composer-glass-stroke);
   --lg-light: var(--composer-glass-light);
   --lg-sheen: var(--composer-glass-sheen);
+}
+
+/* Preserve crisp obsidian Liquid Glass over dark artifact stages even when the
+   surrounding shell is in dark mode (where `.dark` sets a warm composer tone)
+   or light mode. */
+[data-stage-tone='dark']
+  :is(
+    [data-surface-role='composer'],
+    [data-surface-role='navigation']
+  ).surface-liquid {
+  --composer-glass-tone: #0f1726;
+  --lg-tone: #0f1726;
+}
+
+/* Legible frosted obsidian pills for floating host chrome (`Show conversation`,
+   `App actions`) over dark artifact canvases in both light and dark shells. */
+[data-stage-tone='dark'] [data-stage-pill] {
+  background: rgb(12 18 32 / 0.82);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  color: #f1f5f9;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+@media (hover: hover) {
+  [data-stage-tone='dark'] [data-stage-pill]:hover {
+    background: rgb(22 32 52 / 0.92);
+    border-color: rgb(255 255 255 / 0.28);
+    color: #ffffff;
+  }
 }
 
 /* The panel is attached to the rail and the window, so it keeps its own lift

@@ -38,6 +38,7 @@ export interface ProceduralPlayCanvasRendererOptions {
   readonly presentationMode?: ProceduralPresentationMode
   readonly enableDefaultLight?: boolean
   readonly onAsciiReady?: () => void
+  readonly onDeviceLossChange?: (status: { readonly lost: boolean; readonly reason?: string }) => void
 }
 
 export interface ProceduralPlayCanvasTelemetry {
@@ -45,6 +46,9 @@ export interface ProceduralPlayCanvasTelemetry {
   readonly backend: string
   readonly version: string
   readonly presentationMode: ProceduralPresentationMode
+  readonly effectivePresentationMode: ProceduralPresentationMode
+  readonly degradedReason?: string
+  readonly deviceLost: boolean
   readonly drawnPrimitives: number
   readonly retainedMeshes: number
   readonly retainedBuffers: number
@@ -403,6 +407,22 @@ export class ProceduralPlayCanvasRenderer {
   private lastFrameMs = 0
   private lastAsciiCols = 0
   private lastAsciiRows = 0
+  private lastEffectiveMode: ProceduralPresentationMode = 'shaded'
+  private lastDegradedReason: string | undefined = undefined
+  private deviceLost = false
+  private readonly onDeviceLossChange?: (status: { readonly lost: boolean; readonly reason?: string }) => void
+  private readonly handlePcContextLost = (event: Event): void => {
+    event.preventDefault()
+    this.deviceLost = true
+    this.lastDegradedReason = 'playcanvas-webgl-context-lost'
+    this.onDeviceLossChange?.({ lost: true, reason: this.lastDegradedReason })
+  }
+  private readonly handlePcContextRestored = (): void => {
+    this.deviceLost = false
+    this.lastDegradedReason = undefined
+    this.branchCache.clear()
+    this.onDeviceLossChange?.({ lost: false })
+  }
   private disposed = false
 
   constructor(
@@ -411,11 +431,14 @@ export class ProceduralPlayCanvasRenderer {
   ) {
     this.outputCanvas = canvas
     this.presentationMode = options.presentationMode ?? 'shaded'
+    this.lastEffectiveMode = this.presentationMode
     this.onAsciiReady = options.onAsciiReady
+    this.onDeviceLossChange = options.onDeviceLossChange
 
     let pc: PlayCanvasSceneProvider | null = null
     let pcCanvas: HTMLCanvasElement | null = null
     let ctx2d: CanvasRenderingContext2D | null = null
+    let initError: string | undefined
     try {
       ctx2d = canvas.getContext('2d')
       if (!ctx2d) throw new Error('2D compositor context unavailable.')
@@ -427,7 +450,8 @@ export class ProceduralPlayCanvasRenderer {
         antialias: true,
         enableDefaultLight: options.enableDefaultLight ?? false,
       })
-    } catch {
+    } catch (err) {
+      initError = err instanceof Error ? err.message : 'playcanvas-webgl2-init-failed'
       pc = null
       pcCanvas = null
     }
@@ -436,10 +460,14 @@ export class ProceduralPlayCanvasRenderer {
       this.playcanvas = pc
       this.pcCanvas = pcCanvas
       this.ctx2d = ctx2d
+      pcCanvas.addEventListener('webglcontextlost', this.handlePcContextLost)
+      pcCanvas.addEventListener('webglcontextrestored', this.handlePcContextRestored)
     } else {
       this.playcanvas = null
       this.pcCanvas = null
       this.ctx2d = null
+      this.lastEffectiveMode = 'shaded'
+      this.lastDegradedReason = initError ?? 'playcanvas-unavailable:webgl2-fallback'
       this.fallback = new ProceduralWebGLRenderer(canvas)
     }
   }
@@ -479,6 +507,9 @@ export class ProceduralPlayCanvasRenderer {
       backend: this.getBackend(),
       version: this.playcanvas?.version ?? 'webgl2-legacy',
       presentationMode: this.presentationMode,
+      effectivePresentationMode: this.lastEffectiveMode,
+      ...(this.lastDegradedReason ? { degradedReason: this.lastDegradedReason } : {}),
+      deviceLost: this.deviceLost || Boolean(this.playcanvas && !this.playcanvas.isReady()),
       drawnPrimitives: this.lastPcReceipt?.drawnPrimitives ?? 0,
       retainedMeshes: snap?.meshes ?? 0,
       retainedBuffers: snap?.buffers ?? 0,
@@ -489,10 +520,32 @@ export class ProceduralPlayCanvasRenderer {
     }
   }
 
+  async handleDeviceLoss(
+    mode: 'recoverable-webgpu' | 'recoverable-webgl' | 'unavailable-after-loss' | 'failed-restoration',
+  ): Promise<{ readonly recovered: boolean; readonly reason?: string }> {
+    if (!this.playcanvas) {
+      return { recovered: false, reason: this.lastDegradedReason ?? 'playcanvas-unavailable' }
+    }
+    this.deviceLost = true
+    this.onDeviceLossChange?.({ lost: true, reason: `device-loss:${mode}` })
+    const res = await this.playcanvas.handleDeviceLoss(mode)
+    const recovered = res.status === 'recovered'
+    this.deviceLost = !recovered
+    this.lastDegradedReason = recovered ? undefined : (res.reason ?? `device-loss-unrecovered:${mode}`)
+    if (recovered) {
+      this.branchCache.clear()
+    }
+    this.onDeviceLossChange?.({ lost: this.deviceLost, reason: this.lastDegradedReason })
+    return { recovered, ...(this.lastDegradedReason ? { reason: this.lastDegradedReason } : {}) }
+  }
+
   /** DPR-safe semantic picking across Shaded, Raster ASCII, and Semantic Glyphs modes. */
   async pickAt(pixelX: number, pixelY: number): Promise<PlayCanvasPickResult | null> {
     if (!this.playcanvas || this.disposed) return null
-    if (this.presentationMode !== 'shaded' && this.asciiRenderer?.isReady) {
+    // Route by what the last frame showed, not what was asked for: while the
+    // ASCII view is not drawn yet the person sees the shaded fallback, and the
+    // ASCII binding names no frame they saw.
+    if (this.lastEffectiveMode !== 'shaded' && this.asciiRenderer?.isReady) {
       const mapped = this.asciiRenderer.mapDisplayToSource(pixelX, pixelY)
       if (this.presentationMode === 'semantic-glyphs' && mapped.semanticCell && mapped.semanticCell.sampleIds.length > 0) {
         return {
@@ -597,6 +650,9 @@ export class ProceduralPlayCanvasRenderer {
       engine: 'playcanvas',
       backend: this.getBackend(),
       presentationMode: this.presentationMode,
+      effectivePresentationMode: this.lastEffectiveMode,
+      ...(this.lastDegradedReason ? { degradedReason: this.lastDegradedReason } : {}),
+      deviceLost: this.deviceLost,
     }
   }
 
@@ -654,12 +710,20 @@ export class ProceduralPlayCanvasRenderer {
     scene: RenderScenePayload,
     pcCanvas: HTMLCanvasElement,
     pcReceipt: PlayCanvasFrameReceipt,
-  ): HTMLCanvasElement {
+  ): { readonly canvas: HTMLCanvasElement; readonly effectiveMode: ProceduralPresentationMode; readonly degradedReason?: string } {
     this.lastAsciiCols = 0
     this.lastAsciiRows = 0
-    if (this.presentationMode === 'shaded') return pcCanvas
+    if (this.presentationMode === 'shaded') {
+      return { canvas: pcCanvas, effectiveMode: 'shaded' }
+    }
     const ascii = this.ensureAsciiRenderer()
-    if (!ascii || !this.asciiCanvas) return pcCanvas
+    if (!ascii || !this.asciiCanvas) {
+      return {
+        canvas: pcCanvas,
+        effectiveMode: 'shaded',
+        degradedReason: 'ascii-renderer-unavailable',
+      }
+    }
 
     ascii.setStyle({
       backgroundColor: [
@@ -682,9 +746,13 @@ export class ProceduralPlayCanvasRenderer {
       if (receipt.ready) {
         this.lastAsciiCols = receipt.columns
         this.lastAsciiRows = receipt.rows
-        return this.asciiCanvas
+        return { canvas: this.asciiCanvas, effectiveMode: 'raster-ascii' }
       }
-      return pcCanvas
+      return {
+        canvas: pcCanvas,
+        effectiveMode: 'shaded',
+        degradedReason: ascii.getCapabilities().reason ?? 'ascii-raster-not-ready',
+      }
     }
     ascii.setMode('semantic-glyphs')
     const samples = collectSemanticGlyphSamples(
@@ -697,9 +765,13 @@ export class ProceduralPlayCanvasRenderer {
     if (receipt.ready) {
       this.lastAsciiCols = receipt.columns
       this.lastAsciiRows = receipt.rows
-      return this.asciiCanvas
+      return { canvas: this.asciiCanvas, effectiveMode: 'semantic-glyphs' }
     }
-    return pcCanvas
+    return {
+      canvas: pcCanvas,
+      effectiveMode: 'shaded',
+      degradedReason: ascii.getCapabilities().reason ?? 'ascii-semantic-not-ready',
+    }
   }
 
   private compositeToStage(
@@ -747,11 +819,20 @@ export class ProceduralPlayCanvasRenderer {
     assetLookup?: (id: string) => string | undefined,
   ): ProceduralRenderReceipt {
     if (this.fallback) {
+      const fb = this.fallback.render(composite, assetLookup)
+      this.lastEffectiveMode = 'shaded'
       return {
-        ...this.fallback.render(composite, assetLookup),
+        ...fb,
         engine: 'webgl2-fallback',
         backend: 'webgl2-fallback',
-        presentationMode: 'shaded',
+        presentationMode: this.presentationMode,
+        effectivePresentationMode: 'shaded',
+        degradedReason:
+          fb.degradedReason ??
+          this.lastDegradedReason ??
+          (this.presentationMode !== 'shaded'
+            ? 'playcanvas-unavailable:ascii-disabled-in-webgl2-fallback'
+            : 'playcanvas-unavailable:webgl2-fallback'),
       }
     }
 
@@ -797,8 +878,10 @@ export class ProceduralPlayCanvasRenderer {
     })
     this.lastPcReceipt = pcReceipt
 
-    const drawnSource = this.renderAsciiPresentation(scene, pcCanvas, pcReceipt)
-    const hasCompositeImage = this.compositeToStage(ctx, drawnSource, composite, scene, pw, ph, assetLookup)
+    const asciiPass = this.renderAsciiPresentation(scene, pcCanvas, pcReceipt)
+    this.lastEffectiveMode = asciiPass.effectiveMode
+    this.lastDegradedReason = asciiPass.degradedReason
+    const hasCompositeImage = this.compositeToStage(ctx, asciiPass.canvas, composite, scene, pw, ph, assetLookup)
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now()
     this.lastFrameMs = Math.max(0, t1 - t0)
     const drawnPrimitives = pcReceipt.drawnTriangles + drawnEdgesCount + drawnCurvesCount + pcReceipt.drawnPoints
@@ -817,6 +900,9 @@ export class ProceduralPlayCanvasRenderer {
       engine: 'playcanvas',
       backend: this.getBackend(),
       presentationMode: this.presentationMode,
+      effectivePresentationMode: asciiPass.effectiveMode,
+      ...(asciiPass.degradedReason ? { degradedReason: asciiPass.degradedReason } : {}),
+      deviceLost: this.deviceLost,
       sourceFrameToken: pcReceipt.sourceFrameToken,
       frameMs: this.lastFrameMs,
     }
@@ -830,6 +916,10 @@ export class ProceduralPlayCanvasRenderer {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    if (this.pcCanvas) {
+      this.pcCanvas.removeEventListener('webglcontextlost', this.handlePcContextLost)
+      this.pcCanvas.removeEventListener('webglcontextrestored', this.handlePcContextRestored)
+    }
     this.asciiRenderer?.dispose()
     this.asciiRenderer = null
     this.asciiCanvas = null

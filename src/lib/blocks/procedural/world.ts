@@ -24,6 +24,10 @@
  */
 import { canonicalJson, digestBytes } from '@theorem/runtime'
 import { PreparedActivationCoordinator, refuse } from '@theorem/sdk'
+import { extractGraphComponent, verifyGraphComponent, type ComponentExtraction } from './graph-component'
+import { materialSha256, validateMaterialInputs, validateMaterialOutputs, validateMaterialWiring } from './material-contract'
+import { checkedStateValue, initialQueues, isDelay, MAX_CATCHUP_TICKS, MAX_INPUT_EVENTS, validateEvent } from './temporal'
+import type { DelayValue, TemporalCheckpoint, TemporalInputEvent, TickOptions, TickState } from './temporal'
 import { summarizeGeometry } from './geometry-ops'
 import {
   CablesNodePool,
@@ -142,10 +146,24 @@ export interface PreparedExtensionHandle {
   readonly preparedAt: string
 }
 
+/** A value the person changed while the world ran: carried across a source swap. */
+export interface LiveEdit {
+  readonly nodeId: string
+  readonly params: Record<string, unknown>
+}
+
 export interface ProceduralHandoffSnapshot {
   readonly schema: 'theorem.procedural-handoff/1'
   readonly package: ProceduralPackage
   readonly deltaSeqWatermark?: number
+  /** The person's live parameter edits; without it every handed-off value counts as one. */
+  readonly liveEdits?: ReadonlyArray<LiveEdit>
+  /**
+   * When the handoff was taken: the exporting world and its own count of
+   * handoffs. Orders two handoffs from one world without reading their ticks,
+   * which go backwards on a loop, a reset or a seek.
+   */
+  readonly capture?: HandoffCapture
   readonly runtime?: {
     readonly selectedSubject?: boolean
     readonly activePanel?: string | null
@@ -153,6 +171,13 @@ export interface ProceduralHandoffSnapshot {
     readonly customState?: Record<string, unknown>
   }
 }
+
+export interface HandoffCapture {
+  readonly source: string
+  readonly seq: number
+}
+
+let worldInstances = 0
 
 export type ProceduralHandoffAdoption =
   | {
@@ -191,6 +216,18 @@ interface NodeCacheEntry {
   readonly resourceId: string
 }
 
+interface EvaluationStore {
+  readonly cache: Map<string, NodeCacheEntry>
+  readonly counts: Map<string, number>
+  readonly resources: Map<string, string>
+}
+
+interface GraphDefinition {
+  readonly nodes: ReadonlyMap<string, ProceduralNodeSpec>
+  readonly edges: ReadonlyMap<string, ProceduralEdgeSpec>
+  readonly operators: ReadonlyMap<string, OperatorDefinition>
+}
+
 interface UndoSnapshot {
   readonly nodes: Array<ProceduralNodeSpec>
   readonly edges: Array<ProceduralEdgeSpec>
@@ -200,6 +237,15 @@ interface UndoSnapshot {
 }
 
 let nextWorldInstanceSeq = 0
+
+/** An authored operator may replace another authored one, never a built-in. */
+function refuseBuiltInReplacement(
+  operators: ReadonlyMap<string, OperatorDefinition>,
+  authored: ReadonlyMap<string, AuthoredOperatorSpec>,
+  opType: string,
+): void {
+  if (operators.has(opType) && !authored.has(opType)) throw new Error('Cannot replace a built-in operator')
+}
 
 export class ProceduralWorld {
   readonly id: string
@@ -251,6 +297,21 @@ export class ProceduralWorld {
   private readonly editedNodesByRevision = new Map<number, Set<string>>()
   private readonly undoStack: Array<UndoSnapshot> = []
   private readonly listeners = new Set<() => void>()
+  private temporalState: TickState | null = null
+  private acceptedInputs: TemporalInputEvent[] = []
+  /**
+   * Which handoff this world takes next is decided by when each was taken,
+   * never by its tick: a loop, a reset or a seek moves the tick backwards, and
+   * a replacement autoplaying while it waits never outranks the App it
+   * replaces. `handoffSource`/`handoffSeq` stamp what this world exports;
+   * `adoptedCapture` is the newest stamp it has taken.
+   */
+  private readonly handoffSource = `world-${++worldInstances}-${Math.random().toString(36).slice(2, 10)}`
+  private handoffSeq = 0
+  private adoptedCapture: HandoffCapture | undefined
+  private retainedTicks: TickState[] = []
+  private clockFraction = 0
+  private readonly clockEligibleViews = new Set<string>()
   private readonly mountedViews = new Set<string>()
   private readonly viewStates = new Map<string, { cameraOffset: Vec3; selectedId: string | null }>()
   private clockOwnerId: string | null = null
@@ -259,9 +320,9 @@ export class ProceduralWorld {
   private readonly presenters = new Map<string, ArtifactCompatiblePresenter>()
   private readonly pendingContributions = new Map<string, number>()
 
-  private readonly nodeCache = new Map<string, NodeCacheEntry>()
-  private readonly nodeEvalCounts = new Map<string, number>()
-  private readonly nodeResourceIds = new Map<string, string>()
+  private nodeCache = new Map<string, NodeCacheEntry>()
+  private nodeEvalCounts = new Map<string, number>()
+  private nodeResourceIds = new Map<string, string>()
 
   private readonly deltaJournal: Array<ProceduralMutationDelta> = []
   private deltaSeq = 0
@@ -330,10 +391,19 @@ export class ProceduralWorld {
       this.assets.set(asset.id, { ...asset })
     }
     for (const node of init.nodes ?? []) {
+      if (this.nodes.has(node.id)) throw refuse('duplicate-node', 'Duplicate procedural node ' + node.id)
       this.nodes.set(node.id, structuredClone(node))
     }
     for (const edge of init.edges ?? []) {
+      if (this.edges.has(edge.id)) throw refuse('duplicate-edge', 'Duplicate procedural edge ' + edge.id)
       this.edges.set(edge.id, { ...edge })
+    }
+    validateCandidateGraph(this.nodes, this.edges, this.operators)
+    const initial = initialQueues(this.nodes.values())
+    if (initial.queues.size) {
+      this.validateTimebase()
+      this.temporalState = initial
+      if (this.timeline.currentTime !== 0) throw new Error('Initialize a temporal world at tick zero and use seekTick or a canonical checkpoint')
     }
   }
 
@@ -475,18 +545,20 @@ export class ProceduralWorld {
   // ── Multi-View Mounting & Single Clock Owner (PAP-T10) ───────────────────
 
   /** Register a mounted view; multiple views share one clock & never multiply ticks (LCR-05 / PAP-T10). */
-  mountView(viewId: string): () => void {
+  mountView(viewId: string, clockEligible = true): () => void {
     this.mountedViews.add(viewId)
     if (!this.viewStates.has(viewId)) {
       this.viewStates.set(viewId, { cameraOffset: [0, 0, 0], selectedId: null })
     }
-    if (this.clockOwnerId === null) {
+    if (clockEligible) this.clockEligibleViews.add(viewId)
+    if (clockEligible && this.clockOwnerId === null) {
       this.clockOwnerId = viewId
     }
     return () => {
       this.mountedViews.delete(viewId)
+      this.clockEligibleViews.delete(viewId)
       if (this.clockOwnerId === viewId) {
-        const nextOwner = this.mountedViews.values().next().value
+        const nextOwner = this.clockEligibleViews.values().next().value
         this.clockOwnerId = nextOwner ?? null
       }
     }
@@ -505,8 +577,10 @@ export class ProceduralWorld {
     if (this.clockOwnerId !== null && callerViewId !== this.clockOwnerId) {
       return this.getLatestEvaluation()
     }
+    if (this.temporalState && (!this.timeline.playing || callerViewId !== this.clockOwnerId)) return this.getLatestEvaluation()
+    const result = this.advanceClock(dtSeconds, loop)
     this.coordinatorTicks += 1
-    return this.advanceClock(dtSeconds, loop)
+    return result
   }
 
   getViewState(viewId: string): ViewPresentationState {
@@ -768,6 +842,7 @@ export class ProceduralWorld {
     const clamped = this.timeline.continuous
       ? Math.max(0, Number(time) || 0)
       : Math.max(0, Math.min(this.timeline.duration, Number(time) || 0))
+    if (this.temporalState) return this.seekTick(Math.round(clamped * this.timeline.fps))
     this.timeline = { ...this.timeline, currentTime: clamped }
     const res = this.evaluateAt(clamped, this.timeline.seed)
     this.notify()
@@ -781,6 +856,24 @@ export class ProceduralWorld {
 
   /** Advance the single shared timeline clock by `dtSeconds` (owned by one coordinator, never per view). */
   advanceClock(dtSeconds: number, loop = true): GraphEvaluationResult {
+    if (this.temporalState) {
+      if (!Number.isFinite(dtSeconds) || dtSeconds < 0) throw new Error('Invalid coordinator interval')
+      const elapsed = dtSeconds * this.timeline.fps + this.clockFraction
+      const steps = Math.floor(elapsed + Number.EPSILON * Math.max(1, elapsed))
+      if (!steps) {
+        const result = this.getLatestEvaluation()
+        this.clockFraction = elapsed
+        return result
+      }
+      let target = this.temporalState.tick + steps
+      if (!this.timeline.continuous) {
+        const last = Math.round(this.timeline.duration * this.timeline.fps)
+        target = loop && target > last ? target % (last + 1) : Math.min(last, target)
+      }
+      const result = this.seekTick(target)
+      this.clockFraction = Math.max(0, elapsed - steps)
+      return result
+    }
     const raw = this.timeline.currentTime + Math.max(0, dtSeconds)
     const next =
       this.timeline.continuous
@@ -795,13 +888,11 @@ export class ProceduralWorld {
   setNodeParams(nodeId: string, patch: Record<string, unknown>, label = `Edit ${nodeId}`): void {
     const node = this.nodes.get(nodeId)
     if (!node) throw refuse('unknown-node', `Node "${nodeId}" does not exist.`)
+    const { edited, state } = this.stagedParamEdit(node, patch)
     this.pushUndo(label)
-    const clonedPatch = structuredClone(patch)
-    this.nodes.set(nodeId, {
-      ...node,
-      params: { ...node.params, ...clonedPatch },
-    })
-    this.recordDelta(nodeId, clonedPatch, label)
+    this.nodes.set(nodeId, edited)
+    this.installTemporalEdit(state)
+    this.recordDelta(nodeId, structuredClone(patch), label)
     this.bumpRevision([nodeId])
   }
 
@@ -892,10 +983,16 @@ export class ProceduralWorld {
     if (preconditionFailure) return preconditionFailure
 
     const label = options.label ?? `Edit ${nodeId}`
+    let staged: ReturnType<ProceduralWorld['stagedParamEdit']>
+    try {
+      staged = this.stagedParamEdit(node, patch)
+    } catch (error) {
+      return { status: 'failed', reason: String(error), revision: this.revision, activeBindingRevision: this.activeBindingRevision }
+    }
     this.pushUndo(label)
-    const clonedPatch = structuredClone(patch)
-    this.nodes.set(nodeId, { ...node, params: { ...node.params, ...clonedPatch } })
-    const delta = this.recordDelta(nodeId, clonedPatch, label, options.operationKey)
+    this.nodes.set(nodeId, staged.edited)
+    this.installTemporalEdit(staged.state)
+    const delta = this.recordDelta(nodeId, structuredClone(patch), label, options.operationKey)
     this.bumpRevision([nodeId])
 
     const receipt: NodeMutationReceipt = {
@@ -949,11 +1046,10 @@ export class ProceduralWorld {
       if (this.appliedDeltaIds.has(delta.deltaId)) continue
       const node = this.nodes.get(delta.nodeId)
       if (!node) continue
+      const staged = this.stagedParamEdit(node, delta.params)
       this.appliedDeltaIds.add(delta.deltaId)
-      this.nodes.set(delta.nodeId, {
-        ...node,
-        params: { ...node.params, ...structuredClone(delta.params) },
-      })
+      this.nodes.set(delta.nodeId, staged.edited)
+      this.installTemporalEdit(staged.state)
       this.deltaSeq = Math.max(this.deltaSeq, delta.seq)
       this.bumpRevision([delta.nodeId])
       applied.push(delta.deltaId)
@@ -964,6 +1060,8 @@ export class ProceduralWorld {
   setNodeBypass(nodeId: string, bypass: boolean): void {
     const node = this.nodes.get(nodeId)
     if (!node) throw refuse('unknown-node', `Node "${nodeId}" does not exist.`)
+    const state = this.stageGraphEdit({ ...this.graphDefinition(), nodes: new Map(this.nodes).set(nodeId, { ...node, bypass }) }, false)
+    this.installTemporalEdit(state)
     this.pushUndo(`${bypass ? 'Bypass' : 'Enable'} ${nodeId}`)
     this.nodes.set(nodeId, { ...node, bypass })
     this.bumpRevision([nodeId])
@@ -973,7 +1071,9 @@ export class ProceduralWorld {
     if (!this.operators.has(node.opType)) {
       throw refuse('unknown-operator', `Operator "${node.opType}" is not registered.`)
     }
+    const state = this.stageGraphEdit({ ...this.graphDefinition(), nodes: new Map(this.nodes).set(node.id, node) }, false)
     this.pushUndo(`Add node ${node.id}`)
+    this.installTemporalEdit(state)
     this.nodes.set(node.id, structuredClone(node))
     this.bumpRevision([node.id])
   }
@@ -988,37 +1088,52 @@ export class ProceduralWorld {
       candidateEdges.set(id, { ...existing })
     }
     candidateEdges.set(edge.id, { ...edge })
-    validateCandidateGraph(this.nodes, candidateEdges, this.operators)
+    const state = this.stageGraphEdit({ ...this.graphDefinition(), edges: candidateEdges }, false)
 
     this.pushUndo(`Connect ${edge.fromNode}.${edge.fromPort} -> ${edge.toNode}.${edge.toPort}`)
     this.edges = candidateEdges
+    this.installTemporalEdit(state)
     this.bumpRevision([edge.fromNode, edge.toNode])
   }
 
   disconnect(edgeId: string): boolean {
     const existing = this.edges.get(edgeId)
     if (!existing) return false
+    const candidate = new Map(this.edges)
+    candidate.delete(edgeId)
+    const state = this.stageGraphEdit({ ...this.graphDefinition(), edges: candidate }, false)
     this.pushUndo(`Disconnect ${edgeId}`)
-    this.edges.delete(edgeId)
+    this.edges = candidate
+    this.installTemporalEdit(state)
     this.bumpRevision([existing.fromNode, existing.toNode])
     return true
   }
 
   undo(): boolean {
-    const snap = this.undoStack.pop()
+    const snap = this.undoStack.at(-1)
     if (!snap) return false
     const touched = new Set<string>()
     for (const id of this.nodes.keys()) touched.add(id)
     for (const n of snap.nodes) touched.add(n.id)
 
-    this.nodes.clear()
-    for (const n of snap.nodes) this.nodes.set(n.id, n)
-    this.edges.clear()
-    for (const e of snap.edges) this.edges.set(e.id, e)
-    this.authoredOps.clear()
-    for (const o of snap.authoredOperators) this.installAuthoredOperator(o, false)
+    const nodes = new Map(snap.nodes.map(n => [n.id, n]))
+    const edges = new Map(snap.edges.map(e => [e.id, e]))
+    const operators = createBuiltinOperators(this.cablesPool)
+    const authored = new Map<string, AuthoredOperatorSpec>()
+    for (const op of snap.authoredOperators) {
+      operators.set(op.opType, compileAuthoredOperator(op, operators))
+      authored.set(op.opType, op)
+    }
+    const state = this.stageGraphEdit({ nodes, edges, operators }, false)
+    this.undoStack.pop()
+    this.nodes = nodes
+    this.edges = edges
+    this.operators.clear()
+    for (const [id, op] of operators) this.operators.set(id, op)
+    this.authoredOps = authored
     this.outputNodeId = snap.outputNodeId
-    this.nodeCache.clear()
+    this.installTemporalEdit(state)
+    if (!state) this.nodeCache.clear()
     this.bumpRevision([...touched])
     return true
   }
@@ -1030,17 +1145,24 @@ export class ProceduralWorld {
     if (!isRealSha) {
       delete (cloned as { sourceSha256?: string }).sourceSha256
     }
+    // Every installed operator carries the sha256 of its own source, so a
+    // selection's span names the exact bytes that computed it (EPG-R14). A
+    // supplied digest was already checked against the source by the compiler.
     const normalized: AuthoredOperatorSpec = {
       ...cloned,
-      ...(isRealSha
-        ? { sourceSha256: spec.sourceSha256 }
-        : { legacyDigest: spec.legacyDigest ?? `fnv1a32:${fnv1aHex(spec.source)}` }),
+      sourceSha256: isRealSha ? spec.sourceSha256 : materialSha256(spec.source),
+      ...(spec.legacyDigest ? { legacyDigest: spec.legacyDigest } : {}),
       createdAt: spec.createdAt ?? new Date().toISOString(),
     }
-    const def = compileAuthoredOperator(normalized)
+    const def = compileAuthoredOperator(normalized, this.operators)
+    refuseBuiltInReplacement(this.operators, this.authoredOps, def.opType)
+    const state = notify ? this.stageGraphEdit({ ...this.graphDefinition(), operators: new Map(this.operators).set(def.opType, def) }, false) : null
     this.authoredOps.set(normalized.opType, normalized)
     this.operators.set(normalized.opType, def)
-    if (notify) this.notify()
+    if (notify) {
+      this.installTemporalEdit(state)
+      this.bumpRevision([...this.nodes.values()].filter(n => n.opType === def.opType).map(n => n.id))
+    }
     return def
   }
 
@@ -1069,7 +1191,7 @@ export class ProceduralWorld {
    */
   prepareExtension(plan: ExtensionEditPlan): PreparedExtensionHandle {
     if (plan.operator) {
-      compileAuthoredOperator(plan.operator)
+      compileAuthoredOperator(plan.operator, this.operators)
     }
     // Validate staged graph eagerly before admitting the preparation
     const previewHandle: PreparedExtensionHandle = {
@@ -1081,7 +1203,7 @@ export class ProceduralWorld {
       preparedAt: '',
     }
     const previewStaged = this.stageExtensionPlan(previewHandle)
-    validateCandidateGraph(previewStaged.nextNodes, previewStaged.nextEdges, previewStaged.nextOperators)
+    this.stageGraphEdit({ nodes: previewStaged.nextNodes, edges: previewStaged.nextEdges, operators: previewStaged.nextOperators })
 
     const targetSlot =
       plan.targetSlot ??
@@ -1213,7 +1335,7 @@ export class ProceduralWorld {
 
     const { handle, concurrentTouched, extensionTargets } = check
     const staged = this.stageExtensionPlan(handle)
-    validateCandidateGraph(staged.nextNodes, staged.nextEdges, staged.nextOperators)
+    this.stageGraphEdit({ nodes: staged.nextNodes, edges: staged.nextEdges, operators: staged.nextOperators })
     const nextBindingEpoch = this._bindingEpoch + 1
     const nextResourceMap = this.computeNextResourceMap(extensionTargets, nextBindingEpoch)
 
@@ -1393,7 +1515,8 @@ export class ProceduralWorld {
 
     if (handle.plan.operator) {
       const spec = structuredClone(handle.plan.operator)
-      const def = compileAuthoredOperator(spec)
+      const def = compileAuthoredOperator(spec, nextOperators)
+      refuseBuiltInReplacement(nextOperators, nextAuthored, spec.opType)
       nextAuthored.set(spec.opType, spec)
       nextOperators.set(spec.opType, def)
     }
@@ -1443,6 +1566,7 @@ export class ProceduralWorld {
     extensionTargets: Set<string>,
     successStatus: 'applied' | 'activated',
   ): ActivationOutcome {
+    const state = this.stageGraphEdit({ nodes: staged.nextNodes, edges: staged.nextEdges, operators: staged.nextOperators })
     const livePrep =
       handle.expectedConstructionRevision === this._revision
         ? handle.preparedId
@@ -1484,6 +1608,7 @@ export class ProceduralWorld {
     this.operators.clear()
     for (const [k, v] of staged.nextOperators) this.operators.set(k, v)
 
+    this.installTemporalEdit(state)
     this._bindingEpoch += 1
     this.preparedStatus.set(handle.preparedId, 'activated')
     this.trimSettledPreparedPlans()
@@ -1547,41 +1672,22 @@ export class ProceduralWorld {
     if (pkg.schema !== 'theorem.procedural-component/1') {
       throw refuse('invalid-component', `Unsupported component schema: ${String((pkg as { schema?: unknown }).schema)}`)
     }
+    verifyGraphComponent(pkg)
+    const def = this.installAuthoredOperator(pkg.operator, true)
     this.reusableComponents.set(pkg.id, structuredClone(pkg))
-    return this.installAuthoredOperator(pkg.operator, true)
+    return def
   }
 
-  private topologicalOrder(): Array<string> {
-    const inDeg = new Map<string, number>()
-    const adj = new Map<string, Array<string>>()
-    for (const id of this.nodes.keys()) {
-      inDeg.set(id, 0)
-      adj.set(id, [])
-    }
-    for (const e of this.edges.values()) {
-      if (!this.nodes.has(e.fromNode) || !this.nodes.has(e.toNode)) continue
-      adj.get(e.fromNode)!.push(e.toNode)
-      inDeg.set(e.toNode, (inDeg.get(e.toNode) ?? 0) + 1)
-    }
-    const queue: Array<string> = []
-    for (const [id, deg] of inDeg) {
-      if (deg === 0) queue.push(id)
-    }
-    queue.sort()
-    const order: Array<string> = []
-    while (queue.length > 0) {
-      const id = queue.shift()!
-      order.push(id)
-      for (const next of adj.get(id) ?? []) {
-        const d = (inDeg.get(next) ?? 1) - 1
-        inDeg.set(next, d)
-        if (d === 0) queue.push(next)
-      }
-    }
-    if (order.length !== this.nodes.size) {
-      throw refuse('cyclic-graph', 'Procedural operator graph contains an instantaneous cycle.')
-    }
-    return order
+  /**
+   * Extract a connected selection of built-in pure primitives as one versioned
+   * graph component with typed exposed ports (EPG-R04). The package is stored
+   * beside authored-operator components and installs through the same owner.
+   */
+  extractGraphComponent(request: ComponentExtraction): ReusableComponentPackage {
+    const pkg = extractGraphComponent(this, request)
+    this.reusableComponents.set(pkg.id, structuredClone(pkg))
+    this.notify()
+    return pkg
   }
 
   private isNodeTimeDependent(node: ProceduralNodeSpec, def: OperatorDefinition | undefined): boolean {
@@ -1598,7 +1704,25 @@ export class ProceduralWorld {
    * and retained `resourceId` without re-evaluating (`PAP-T03`).
    */
   evaluateAt(time = this.timeline.currentTime, seed = this.timeline.seed): GraphEvaluationResult {
-    const order = this.topologicalOrder()
+    if (this.temporalState) {
+      if (time !== this.temporalState.tick / this.timeline.fps || seed !== this.timeline.seed) throw new Error('Use seekTick for explicit temporal replay')
+      return this.lastEvaluation ?? this.runToTick(this.temporalState.tick)
+    }
+    const result = this.evaluateFrame(time, seed, this.graphDefinition(), this.evaluationStore())
+    this.lastEvaluation = result
+    return result
+  }
+
+  private graphDefinition(): GraphDefinition {
+    return { nodes: this.nodes, edges: this.edges, operators: this.operators }
+  }
+
+  private evaluationStore(): EvaluationStore {
+    return { cache: this.nodeCache, counts: this.nodeEvalCounts, resources: this.nodeResourceIds }
+  }
+
+  private evaluateFrame(time: number, seed: number, graph: GraphDefinition, store: EvaluationStore, frame?: TickState, visit?: () => void): GraphEvaluationResult {
+    const order = instantaneousOrder(graph.nodes, graph.edges)
     const timing: TimingSignal = {
       time,
       duration: this.timeline.duration,
@@ -1612,14 +1736,15 @@ export class ProceduralWorld {
     const traces: Array<NodeEvaluationTrace> = []
 
     for (const nodeId of order) {
-      const node = this.nodes.get(nodeId)!
-      const def = this.operators.get(node.opType)
+      visit?.()
+      const node = graph.nodes.get(nodeId)!
+      const def = graph.operators.get(node.opType)
       const t0 = typeof performance !== 'undefined' ? performance.now() : 0
 
       const inputs: Record<string, unknown> = {}
       const upstreamSignatureParts: Array<string> = []
-      const incomingEdges = [...this.edges.values()]
-        .filter((e) => e.toNode === nodeId)
+      const incomingEdges = [...graph.edges.values()]
+        .filter((e) => e.toNode === nodeId && !isDelay(node.opType))
         .sort((a, b) => a.toPort.localeCompare(b.toPort))
 
       for (const e of incomingEdges) {
@@ -1627,7 +1752,7 @@ export class ProceduralWorld {
         if (upstream && Object.hasOwn(upstream, e.fromPort)) {
           inputs[e.toPort] = upstream[e.fromPort]
           upstreamSignatureParts.push(
-            `${e.toPort}=${e.fromNode}:${e.fromPort}:${this.nodeResourceIds.get(e.fromNode) ?? 'none'}`,
+            `${e.toPort}=${e.fromNode}:${e.fromPort}:${store.resources.get(e.fromNode) ?? 'none'}`,
           )
         }
       }
@@ -1645,7 +1770,7 @@ export class ProceduralWorld {
             feather: 0.1,
           }
         const resId = `res:${nodeId}:bypass:${fnv1aHex(upstreamSignatureParts.join('|'))}`
-        this.nodeResourceIds.set(nodeId, resId)
+        store.resources.set(nodeId, resId)
         nodeOutputs.set(nodeId, passThrough)
         traces.push({
           nodeId,
@@ -1680,20 +1805,24 @@ export class ProceduralWorld {
         continue
       }
 
+      const delayed = frame?.queues.get(nodeId)?.[0]
+      const accepted = node.opType === 'event.input' && frame ? this.acceptedInputs.filter((e) => e.tick === frame.tick && e.nodeId === nodeId).map(({ id, tick, value }) => ({ id, tick, value })) : undefined
       const timeDep = this.isNodeTimeDependent(node, def)
       const signature = JSON.stringify({
         opType: node.opType,
         source: def.source ?? '',
         params: node.params,
+        defaults: frame ? def.defaultParams : undefined,
         upstream: upstreamSignatureParts,
+        delayed, accepted,
         seed,
         time: timeDep ? Number(time.toFixed(6)) : 'static',
       })
 
-      const cached = this.nodeCache.get(nodeId)
+      const cached = store.cache.get(nodeId)
       if (cached && cached.signature === signature) {
         nodeOutputs.set(nodeId, cached.outputs)
-        this.nodeResourceIds.set(nodeId, cached.resourceId)
+        store.resources.set(nodeId, cached.resourceId)
         traces.push({ ...cached.trace, cached: true, durationMs: 0 })
         continue
       }
@@ -1701,11 +1830,22 @@ export class ProceduralWorld {
       try {
         const mergedParams = { ...def.defaultParams, ...node.params }
         const ctx = createOperatorContext({ time: timing, seed, nodeId })
-        const out = def.evaluate(inputs, mergedParams, ctx)
-        const evalCount = (this.nodeEvalCounts.get(nodeId) ?? 0) + 1
-        this.nodeEvalCounts.set(nodeId, evalCount)
+        let out: Record<string, unknown>
+        if (delayed !== undefined) {
+          out = { value: structuredClone(delayed) }
+        } else if (accepted) {
+          out = { events: { kind: 'events', events: accepted } }
+        } else {
+          validateMaterialInputs(def, inputs, mergedParams)
+          out = frame && def.authored
+            ? def.evaluate(structuredClone(inputs), structuredClone(mergedParams), ctx)
+            : def.evaluate(inputs, mergedParams, ctx)
+        }
+        validateMaterialOutputs(def, out)
+        const evalCount = (store.counts.get(nodeId) ?? 0) + 1
+        store.counts.set(nodeId, evalCount)
         const resourceId = `res:${nodeId}:b${this._bindingEpoch}:v${evalCount}`
-        this.nodeResourceIds.set(nodeId, resourceId)
+        store.resources.set(nodeId, resourceId)
         nodeOutputs.set(nodeId, out)
         const elapsed = (typeof performance !== 'undefined' ? performance.now() : 0) - t0
         const { summary, preview } = summarizeNodeOutput(out)
@@ -1722,9 +1862,10 @@ export class ProceduralWorld {
           summary,
           preview,
         }
-        this.nodeCache.set(nodeId, { signature, outputs: out, trace, resourceId })
+        store.cache.set(nodeId, { signature, outputs: out, trace, resourceId })
         traces.push(trace)
       } catch (err) {
+        if (frame) throw new Error('Temporal tick failed at ' + nodeId + ': ' + String(err))
         const msg = err instanceof Error ? err.message : String(err)
         nodeOutputs.set(nodeId, {})
         traces.push({
@@ -1762,6 +1903,7 @@ export class ProceduralWorld {
 
     const digestPayload = JSON.stringify({
       rev: this._revision,
+      ...(frame ? { tick: frame.tick, state: [...frame.queues], events: this.acceptedInputs.filter(e => e.tick === frame.tick) } : {}),
       ab: this.activeBindingRevision,
       t: Number(time.toFixed(5)),
       seed,
@@ -1782,8 +1924,200 @@ export class ProceduralWorld {
       renderScene,
       stateDigest: `fnv1a32:${fnv1aHex(digestPayload)}`,
     }
-    this.lastEvaluation = result
     return result
+  }
+
+  /** Reuse history when only a display branch changes. A changed recurrence is replayed
+   * against the accepted log; a different state schema needs an explicit seek to zero. */
+  private stageGraphEdit(graph: GraphDefinition, complete = true): TickState | null {
+    validateCandidateGraph(graph.nodes, graph.edges, graph.operators, complete)
+    const initial = initialQueues(graph.nodes.values())
+    const prior = this.temporalState
+    if (!initial.queues.size && !prior) return null
+    this.validateTimebase()
+    const tick = prior?.tick ?? 0
+    const schemaChanged = !prior || initial.queues.size !== prior.queues.size || [...initial.queues].some(([id, queue]) =>
+      prior.queues.get(id)?.length !== queue.length || graph.nodes.get(id)?.opType !== this.nodes.get(id)?.opType)
+    if (tick > 0 && schemaChanged) throw new Error('Incompatible state migration; seek to tick zero before changing delay schema')
+    for (const e of this.acceptedInputs) {
+      if (graph.nodes.get(e.nodeId)?.opType !== 'event.input') throw new Error('Incompatible migration of a retained input event target')
+    }
+    if (!initial.queues.size) return null
+    if (!complete && tick === 0) return initial
+    const affected = !prior || schemaChanged || recurrenceDigest(graph) !== recurrenceDigest(this.graphDefinition())
+    if (!affected) {
+      // A presentation edit still must produce a valid frame before activation.
+      this.simulateTicks(graph, prior, tick)
+      return prior
+    }
+    return this.simulateTicks(graph, initial, tick).state
+  }
+
+  private installTemporalEdit(next: TickState | null): void {
+    if (next !== this.temporalState) {
+      this.temporalState = next
+      this.retainedTicks = []
+      this.clockFraction = 0
+      if (next) this.timeline = { ...this.timeline, currentTime: next.tick / this.timeline.fps }
+    }
+  }
+
+  private stagedParamEdit(node: ProceduralNodeSpec, patch: Record<string, unknown>) {
+    const edited = { ...node, params: { ...node.params, ...structuredClone(patch) } }
+    const def = this.operators.get(node.opType)!
+    def.validateParams?.({ ...def.defaultParams, ...edited.params })
+    const next = new Map(this.nodes).set(node.id, edited)
+    const state = this.stageGraphEdit({ ...this.graphDefinition(), nodes: next }, false)
+    return { edited, state }
+  }
+
+  get currentTick(): number | null {
+    return this.temporalState?.tick ?? null
+  }
+
+  private validateTimebase(): void {
+    const { fps, seed, duration } = this.timeline
+    if (!Number.isFinite(fps) || fps <= 0 || fps > 1000 || !Number.isSafeInteger(seed) || !Number.isFinite(duration) || duration < 0) {
+      throw new Error('Invalid temporal timebase or seed')
+    }
+  }
+
+  /** Accepted control input belongs to a specific graph revision and future simulation tick. */
+  acceptTemporalInput(event: TemporalInputEvent, expectedRevision: number): 'accepted' | 'already-accepted' {
+    if (!this.temporalState || this.disposed) throw new Error('Temporal world unavailable')
+    const { id, tick, value } = validateEvent(event)
+    if (this.nodes.get(event.nodeId)?.opType !== 'event.input') throw new Error('Unknown temporal input node')
+    const existing = this.acceptedInputs.find(e => e.id === id)
+    if (existing) {
+      if (existing.tick !== tick || existing.value !== value || existing.nodeId !== event.nodeId) throw new Error('Conflicting event identity')
+      return 'already-accepted'
+    }
+    if (expectedRevision !== this.revision || tick <= this.temporalState.tick) throw new Error('Stale control event')
+    if (this.acceptedInputs.length >= MAX_INPUT_EVENTS || this.acceptedInputs.filter(e => e.nodeId === event.nodeId && e.tick === tick).length >= 32) throw new Error('Temporal input log budget exceeded')
+    this.acceptedInputs.push({ id, tick, value, nodeId: event.nodeId })
+    this.retainedTicks = this.retainedTicks.filter(state => state.tick < tick)
+    return 'accepted'
+  }
+
+  /** Single-step also works when paused. Reading an output never calls this operation. */
+  advanceTick(options?: TickOptions): GraphEvaluationResult {
+    if (!this.temporalState) throw new Error('No positive-delay state')
+    return this.seekTick(this.temporalState.tick + 1, options)
+  }
+
+  seekTick(target: number, options?: TickOptions): GraphEvaluationResult {
+    const result = this.runToTick(target, options)
+    this.clockFraction = 0
+    this.notify()
+    return result
+  }
+
+  private runToTick(target: number, options?: TickOptions): GraphEvaluationResult {
+    if (this.disposed || !this.temporalState) throw new Error('Temporal world unavailable')
+    if (!Number.isSafeInteger(target) || target < 0) throw new Error('Invalid seek tick')
+    const start = [this.temporalState, ...this.retainedTicks].filter(s => s.tick <= target).sort((a, b) => b.tick - a.tick)[0]
+      ?? initialQueues(this.nodes.values())
+    const staged = this.simulateTicks(this.graphDefinition(), start, target, options)
+    this.temporalState = staged.state
+    this.nodeCache = staged.store.cache
+    this.nodeEvalCounts = staged.store.counts
+    this.nodeResourceIds = staged.store.resources
+    this.lastEvaluation = staged.result
+    this.timeline = { ...this.timeline, currentTime: target / this.timeline.fps }
+    for (const checkpoint of staged.retained) {
+      this.retainedTicks = this.retainedTicks.filter(s => s.tick !== checkpoint.tick)
+      this.retainedTicks.push(checkpoint)
+    }
+    this.retainedTicks = this.retainedTicks.slice(-8)
+    return staged.result
+  }
+
+  /** All maps, writes and checkpoint candidates stay private until the final evaluation succeeds. */
+  private simulateTicks(graph: GraphDefinition, start: TickState, target: number, options?: TickOptions) {
+    if (target - start.tick > MAX_CATCHUP_TICKS) throw new Error('Temporal catch-up budget exceeded')
+    const maxVisits = options?.maxNodeVisits ?? 262144
+    if (!Number.isSafeInteger(maxVisits) || maxVisits < 0 || maxVisits > 262144) throw new Error('Invalid temporal execution budget')
+    let visits = 0
+    const visit = () => {
+      options?.signal?.throwIfAborted()
+      if (++visits > maxVisits) throw new Error('Temporal node visit budget exceeded')
+    }
+    const store = { cache: new Map(this.nodeCache), counts: new Map(this.nodeEvalCounts), resources: new Map(this.nodeResourceIds) }
+    const retained: TickState[] = []
+    let state = start
+    for (;;) {
+      const result = this.evaluateFrame(state.tick / this.timeline.fps, this.timeline.seed, graph, store, state, visit)
+      if (state.tick === target) return { result, state, store, retained }
+      const queues = new Map<string, readonly DelayValue[]>()
+      for (const edge of graph.edges.values()) {
+        const previous = state.queues.get(edge.toNode)
+        if (!previous || edge.toPort !== 'next') continue
+        const next = checkedStateValue(graph.nodes.get(edge.toNode)!.opType, result.nodeOutputs.get(edge.fromNode)?.[edge.fromPort])
+        queues.set(edge.toNode, [...previous.slice(1), next])
+      }
+      if (queues.size !== state.queues.size) throw new Error('Every delay requires a single valid next-state writer')
+      state = { tick: state.tick + 1, queues }
+      if (state.tick % 32 === 0) {
+        retained.push(state)
+        if (retained.length > 8) retained.shift()
+      }
+    }
+  }
+
+  private temporalGraphDigest(graph: GraphDefinition): string {
+    return materialSha256(canonicalJson({
+      world: this.worldId, run: this.runId, fps: this.timeline.fps, seed: this.timeline.seed,
+      duration: this.timeline.duration, continuous: this.timeline.continuous, output: this.outputNodeId,
+      nodes: [...graph.nodes.values()].map(node => ({
+        node, source: graph.operators.get(node.opType)?.source, defaults: graph.operators.get(node.opType)?.defaultParams,
+        version: graph.operators.get(node.opType)?.metadata?.version,
+      })), edges: [...graph.edges.values()],
+    }))
+  }
+
+  exportTemporalCheckpoint(): TemporalCheckpoint {
+    const state = this.temporalState
+    if (!state) throw new Error('No temporal checkpoint for a pure graph')
+    const payload = {
+      schema: 'theorem.temporal-checkpoint/1' as const, revision: this.revision, epoch: this.bindingEpoch,
+      graphDigest: this.temporalGraphDigest(this.graphDefinition()), seed: this.timeline.seed, tick: state.tick,
+      inputLogCursor: this.acceptedInputs.filter(e => e.tick <= state.tick).length,
+      inputs: structuredClone(this.acceptedInputs), queues: structuredClone([...state.queues]),
+    }
+    return { ...payload, digest: materialSha256(canonicalJson(payload)) }
+  }
+
+  private readTemporalCheckpoint(checkpoint: TemporalCheckpoint, graph: GraphDefinition, revision: number, epoch: number) {
+    const initial = initialQueues(graph.nodes.values())
+    const { digest, ...payload } = checkpoint
+    if (!initial.queues.size || checkpoint.schema !== 'theorem.temporal-checkpoint/1' ||
+        !Number.isSafeInteger(checkpoint.epoch) || checkpoint.epoch < 0 ||
+        checkpoint.revision !== revision || checkpoint.epoch !== epoch || checkpoint.seed !== this.timeline.seed ||
+        !Number.isSafeInteger(checkpoint.tick) || checkpoint.tick < 0 ||
+        !Array.isArray(checkpoint.inputs) || checkpoint.inputs.length > MAX_INPUT_EVENTS ||
+        !Array.isArray(checkpoint.queues) || checkpoint.queues.length !== initial.queues.size) {
+      throw new Error('Incompatible temporal checkpoint schema, revision, epoch or timebase')
+    }
+    const inputs = checkpoint.inputs.map(e => {
+      const event = validateEvent(e)
+      if (graph.nodes.get(e.nodeId)?.opType !== 'event.input') throw new Error('Unknown checkpoint event target')
+      return { ...event, nodeId: e.nodeId }
+    })
+    const inputCounts = new Map<string, number>()
+    for (const event of inputs) {
+      const key = JSON.stringify([event.nodeId, event.tick])
+      const count = (inputCounts.get(key) ?? 0) + 1
+      if (count > 32) throw new Error('Checkpoint event budget exceeded')
+      inputCounts.set(key, count)
+    }
+    if (new Set(inputs.map(e => e.id)).size !== inputs.length || inputs.filter(e => e.tick <= checkpoint.tick).length !== checkpoint.inputLogCursor) throw new Error('Invalid checkpoint input log')
+    const queues = new Map<string, readonly DelayValue[]>()
+    for (const [id, values] of checkpoint.queues) {
+      if (!initial.queues.has(id) || queues.has(id) || !Array.isArray(values) || initial.queues.get(id)!.length !== values.length) throw new Error('Invalid checkpoint delay capacity')
+      queues.set(id, values.map(v => checkedStateValue(graph.nodes.get(id)!.opType, v)))
+    }
+    if (checkpoint.graphDigest !== this.temporalGraphDigest(graph) || digest !== materialSha256(canonicalJson(payload))) throw new Error('Temporal checkpoint graph or state digest mismatch')
+    return { state: { tick: checkpoint.tick, queues }, inputs }
   }
 
   getLatestEvaluation(): GraphEvaluationResult {
@@ -1794,6 +2128,7 @@ export class ProceduralWorld {
   exportPackage(): ProceduralPackage {
     return {
       schema: 'theorem.procedural-package/1',
+      ...(this.temporalState ? { temporalCheckpoint: this.exportTemporalCheckpoint() } : {}),
       id: this.id,
       title: this.title,
       description: this.description,
@@ -1825,6 +2160,7 @@ export class ProceduralWorld {
     readonly migratedFrom?: 'theorem.procedural-package/1'
     readonly legacyDigest?: string
   }): Promise<ProceduralPackageV2> {
+    const temporalCheckpoint = this.temporalState ? this.exportTemporalCheckpoint() : undefined
     const authoredOperators: Array<AuthoredOperatorSpec> = []
     for (const op of this.listAuthoredOperators()) {
       const realSha = await sha256Hex(op.source)
@@ -1891,6 +2227,7 @@ export class ProceduralWorld {
 
     const unsignedPayload = {
       schema: 'theorem.procedural-package/2' as const,
+      ...(temporalCheckpoint ? { temporalCheckpoint } : {}),
       id: this.id,
       title: this.title,
       description: this.description,
@@ -1921,6 +2258,7 @@ export class ProceduralWorld {
     }
 
     const packageSha256 = await sha256Hex(canonicalJson(unsignedPayload))
+    if (temporalCheckpoint && this.exportTemporalCheckpoint().digest !== temporalCheckpoint.digest) throw new Error('Temporal checkpoint changed during publication')
     return {
       ...unsignedPayload,
       savedAt: new Date().toISOString(),
@@ -2022,6 +2360,8 @@ export class ProceduralWorld {
       schema: 'theorem.procedural-handoff/1',
       package: this.exportPackage(),
       deltaSeqWatermark: this.deltaSeq,
+      liveEdits: this.exportDeltasSince(0).map(({ nodeId, params }) => ({ nodeId, params })),
+      capture: { source: this.handoffSource, seq: ++this.handoffSeq },
       ...(runtime ? { runtime } : {}),
     }
   }
@@ -2029,7 +2369,7 @@ export class ProceduralWorld {
   private validateHandoffInput(
     snapshot: { schema?: unknown; payload?: unknown } | ProceduralHandoffSnapshot,
   ):
-    | { readonly ok: true; readonly pkg: AnyProceduralPackage; readonly deltaSeqWatermark: number }
+    | { readonly ok: true; readonly pkg: AnyProceduralPackage; readonly deltaSeqWatermark: number; readonly liveEdits?: ReadonlyArray<LiveEdit>; readonly capture?: HandoffCapture }
     | { readonly ok: false; readonly reason: string } {
     const schema = (snapshot as { schema?: unknown } | null)?.schema
     if (schema !== 'theorem.procedural-handoff/1') {
@@ -2053,7 +2393,21 @@ export class ProceduralWorld {
     const rawWatermark =
       'deltaSeqWatermark' in snapshot ? snapshot.deltaSeqWatermark : payload?.deltaSeqWatermark
     const deltaSeqWatermark = typeof rawWatermark === 'number' && Number.isFinite(rawWatermark) ? rawWatermark : 0
-    return { ok: true, pkg, deltaSeqWatermark }
+    // The person's live edits, when the exporter names them: only these
+    // override the replacement source's own values.
+    const rawEdits = ('liveEdits' in snapshot ? snapshot.liveEdits : undefined) ??
+      (payload as { liveEdits?: unknown } | undefined)?.liveEdits
+    const liveEdits = Array.isArray(rawEdits)
+      ? rawEdits.filter((e): e is LiveEdit =>
+          Boolean(e) && typeof (e as LiveEdit).nodeId === 'string' &&
+          Boolean((e as LiveEdit).params) && typeof (e as LiveEdit).params === 'object')
+      : undefined
+    const rawCapture = (('capture' in snapshot ? snapshot.capture : undefined) ??
+      (payload as { capture?: unknown } | undefined)?.capture) as Partial<HandoffCapture> | undefined
+    const capture = rawCapture && typeof rawCapture.source === 'string' && Number.isSafeInteger(rawCapture.seq)
+      ? { source: rawCapture.source, seq: rawCapture.seq as number }
+      : undefined
+    return { ok: true, pkg, deltaSeqWatermark, ...(liveEdits ? { liveEdits } : {}), ...(capture ? { capture } : {}) }
   }
 
   private mergeHandoffOperators(pkg: AnyProceduralPackage):
@@ -2068,7 +2422,8 @@ export class ProceduralWorld {
     for (const op of pkg.authoredOperators ?? []) {
       if (nextAuthored.has(op.opType)) continue
       try {
-        const compiled = compileAuthoredOperator(op)
+        const compiled = compileAuthoredOperator(op, nextOperators)
+        refuseBuiltInReplacement(nextOperators, nextAuthored, op.opType)
         nextAuthored.set(op.opType, structuredClone(op))
         nextOperators.set(op.opType, compiled)
       } catch (err) {
@@ -2086,6 +2441,7 @@ export class ProceduralWorld {
   private mergeHandoffGraph(
     pkg: AnyProceduralPackage,
     nextOperators: ReadonlyMap<string, OperatorDefinition>,
+    liveEdits?: ReadonlyArray<LiveEdit>,
   ):
     | {
         readonly ok: true
@@ -2097,35 +2453,44 @@ export class ProceduralWorld {
     const nextNodes = new Map<string, ProceduralNodeSpec>()
     for (const [id, node] of this.nodes) nextNodes.set(id, structuredClone(node))
     const preservedNodeIds: Array<string> = []
+    // Keys the person changed while it ran. Without a list, every handed-off
+    // value is treated as an edit (older exporters).
+    const editedKeys = liveEdits
+      ? liveEdits.reduce((byNode, edit) => {
+          const keys = byNode.get(edit.nodeId) ?? new Set<string>()
+          for (const key of Object.keys(edit.params)) keys.add(key)
+          return byNode.set(edit.nodeId, keys)
+        }, new Map<string, Set<string>>())
+      : null
+    const carried = (incoming: ProceduralNodeSpec): Record<string, unknown> => {
+      if (!editedKeys) return structuredClone(incoming.params)
+      const keys = editedKeys.get(incoming.id)
+      if (!keys) return {}
+      return Object.fromEntries(Object.entries(structuredClone(incoming.params)).filter(([key]) => keys.has(key)))
+    }
     for (const incoming of pkg.nodes) {
       if (!nextOperators.has(incoming.opType)) {
         return { ok: false, reason: `Handed-off node "${incoming.id}" references unregistered operator "${incoming.opType}".` }
       }
+      // The replacement's source says what the world is made of. A node the
+      // running world has and the new revision does not (removed, renamed, or
+      // added live and never written to source) is not carried: a reload or a
+      // fresh process would not have it either.
       const existing = nextNodes.get(incoming.id)
-      nextNodes.set(
-        incoming.id,
-        existing
-          ? {
-              ...existing,
-              bypass: incoming.bypass ?? existing.bypass,
-              params: { ...existing.params, ...structuredClone(incoming.params) },
-            }
-          : structuredClone(incoming),
-      )
+      if (!existing) continue
+      nextNodes.set(incoming.id, {
+        ...existing,
+        bypass: incoming.bypass ?? existing.bypass,
+        params: { ...existing.params, ...carried(incoming) },
+      })
       preservedNodeIds.push(incoming.id)
     }
     const nextEdges = new Map<string, ProceduralEdgeSpec>()
     for (const [id, edge] of this.edges) nextEdges.set(id, { ...edge })
-    for (const incomingEdge of pkg.edges) {
-      if (!nextNodes.has(incomingEdge.fromNode) || !nextNodes.has(incomingEdge.toNode)) continue
-      if (nextEdges.has(incomingEdge.id)) continue
-      const targetBound = [...nextEdges.values()].some(
-        (e) => e.toNode === incomingEdge.toNode && e.toPort === incomingEdge.toPort,
-      )
-      if (!targetBound) nextEdges.set(incomingEdge.id, { ...incomingEdge })
-    }
-    if (!isGraphAcyclic(nextNodes, nextEdges)) {
-      return { ok: false, reason: 'Refused procedural handoff: merged operator graph contains a cycle.' }
+    try {
+      validateCandidateGraph(nextNodes, nextEdges, nextOperators)
+    } catch (error) {
+      return { ok: false, reason: String(error) }
     }
     return { ok: true, nextNodes, nextEdges, preservedNodeIds }
   }
@@ -2171,11 +2536,54 @@ export class ProceduralWorld {
     const validated = this.validateHandoffInput(snapshot)
     if (!validated.ok) return validated
 
+    try {
+      // Validate the incoming graph before the compatibility merge can skip any edge.
+      const incoming = ProceduralWorld.fromPackage(validated.pkg)
+      try {
+        if (incoming.temporalState) incoming.getLatestEvaluation()
+      } finally { incoming.dispose() }
+    } catch (error) {
+      return { ok: false, reason: String(error) }
+    }
     const ops = this.mergeHandoffOperators(validated.pkg)
     if (!ops.ok) return ops
 
-    const graph = this.mergeHandoffGraph(validated.pkg, ops.nextOperators)
+    const graph = this.mergeHandoffGraph(validated.pkg, ops.nextOperators, validated.liveEdits)
     if (!graph.ok) return graph
+
+    const checkpoint = validated.pkg.temporalCheckpoint
+    let restored: { state: TickState; inputs: TemporalInputEvent[] } | undefined
+    let temporalNote = ''
+    if (checkpoint || this.temporalState) {
+      if (!checkpoint) return { ok: false, reason: 'Handoff lacks state for a temporal world' }
+      if (postSnapshotDeltas.length) return { ok: false, reason: 'Concurrent temporal controls require a fresh checkpoint handoff' }
+      // Older than a handoff this world already took from the same source.
+      // The tick cannot say so: a loop, a reset or a seek moves it backwards.
+      const capture = validated.capture
+      if (capture && this.adoptedCapture?.source === capture.source && this.adoptedCapture.seq > capture.seq) {
+        return { ok: false, reason: 'Stale temporal handoff: taken before one already adopted' }
+      }
+      // Revisions count within one world. A replacement's own count says how
+      // many calls built it, not whether the state on screen is older, so the
+      // fence holds only for a handoff this world exported itself (or one with
+      // no capture, which cannot say where it came from).
+      const ownCount = !capture || capture.source === this.handoffSource
+      if (ownCount && (this.revision > checkpoint.revision || this.bindingEpoch > checkpoint.epoch)) return { ok: false, reason: 'Stale temporal handoff revision' }
+      const byId = new Map(checkpoint.inputs.map(e => [e.id, e]))
+      if (this.acceptedInputs.some(e => canonicalJson(byId.get(e.id) ?? null) !== canonicalJson(e))) return { ok: false, reason: 'Handoff conflicts with accepted temporal input' }
+      const nextGraph = { nodes: graph.nextNodes, edges: graph.nextEdges, operators: ops.nextOperators }
+      try {
+        restored = this.readTemporalCheckpoint(checkpoint, nextGraph,
+          validated.pkg.revision, validated.pkg.schema === 'theorem.procedural-package/2' ? validated.pkg.bindingEpoch : checkpoint.epoch)
+      } catch (error) {
+        // The checkpoint belongs to the graph that wrote it. A replacement
+        // with a different graph still opens: its state is rebuilt from the
+        // handed-off run, never refused in favour of the earlier revision.
+        const migrated = this.migrateTemporalHandoff(validated.pkg, nextGraph, String(error))
+        restored = migrated.restored
+        temporalNote = migrated.note
+      }
+    }
 
     this.authoredOps = ops.nextAuthored
     this.operators.clear()
@@ -2184,6 +2592,16 @@ export class ProceduralWorld {
     this.edges = graph.nextEdges
     this.nodeCache.clear()
     this.applyHandoffMetadata(validated.pkg, validated.deltaSeqWatermark)
+    if (restored && checkpoint) {
+      this.temporalState = restored.state
+      this.retainedTicks = [restored.state]
+      this.acceptedInputs = restored.inputs
+      this._bindingEpoch = checkpoint.epoch
+      this.clockFraction = 0
+      this.lastEvaluation = null
+      this.timeline = { ...this.timeline, currentTime: restored.state.tick / this.timeline.fps }
+      if (validated.capture) this.adoptedCapture = validated.capture
+    }
 
     const { appliedDeltaIds } = this.applyHandoffDeltas(postSnapshotDeltas)
     const evaluated = this.evaluateAt(this.timeline.currentTime, this.timeline.seed)
@@ -2195,7 +2613,55 @@ export class ProceduralWorld {
       stateDigest: evaluated.stateDigest,
       preservedNodeIds: graph.preservedNodeIds,
       appliedDeltaIds,
-      summary: `Adopted rev ${this._revision} (${graph.preservedNodeIds.length} nodes, ${appliedDeltaIds.length} deltas, t=${this.timeline.currentTime.toFixed(2)}s)`,
+      summary: `Adopted rev ${this._revision} (${graph.preservedNodeIds.length} nodes, ${appliedDeltaIds.length} deltas, t=${this.timeline.currentTime.toFixed(2)}s)${temporalNote ? `; ${temporalNote}` : ''}`,
+    }
+  }
+
+  /**
+   * State for a replacement whose graph differs from the one that wrote the
+   * checkpoint. Same delay shape and input targets: the accepted inputs are
+   * replayed under the new graph to the same tick, so seeking stays exact; a
+   * run too long to replay carries its delay state forward instead. Any other
+   * shape starts again at tick zero. The note says which happened.
+   */
+  private migrateTemporalHandoff(pkg: AnyProceduralPackage, graph: GraphDefinition, reason: string): {
+    restored: { state: TickState; inputs: TemporalInputEvent[] }
+    note: string
+  } {
+    const initial = initialQueues(graph.nodes.values())
+    const restart = (why: string) => ({ restored: { state: initial, inputs: [] }, note: `restarted at tick 0: ${why}` })
+    let previous: { state: TickState; inputs: TemporalInputEvent[] } | null = null
+    try {
+      const writer = ProceduralWorld.fromPackage(pkg)
+      try {
+        if (writer.temporalState) previous = { state: writer.temporalState, inputs: [...writer.acceptedInputs] }
+      } finally {
+        writer.dispose()
+      }
+    } catch (error) {
+      return restart(String(error))
+    }
+    if (!previous) return restart(reason)
+    const writtenBy = new Map(pkg.nodes.map((n) => [n.id, n.opType]))
+    const sameShape = initial.queues.size === previous.state.queues.size && [...initial.queues].every(([id, queue]) =>
+      previous.state.queues.get(id)?.length === queue.length && writtenBy.get(id) === graph.nodes.get(id)?.opType)
+    if (!sameShape) return restart('the new revision keeps different state')
+    if (previous.inputs.some((e) => graph.nodes.get(e.nodeId)?.opType !== 'event.input')) {
+      return restart('the new revision no longer reads the recorded inputs')
+    }
+    const tick = previous.state.tick
+    if (tick > MAX_CATCHUP_TICKS) {
+      return { restored: previous, note: `carried the state of tick ${tick} into the new revision; earlier ticks replay under the new rule` }
+    }
+    const kept = this.acceptedInputs
+    this.acceptedInputs = previous.inputs
+    try {
+      const { state } = this.simulateTicks(graph, initial, tick)
+      return { restored: { state, inputs: previous.inputs }, note: `replayed ${tick} ticks under the new revision` }
+    } catch (error) {
+      return restart(String(error))
+    } finally {
+      this.acceptedInputs = kept
     }
   }
 
@@ -2220,7 +2686,7 @@ export class ProceduralWorld {
       description: pkg.description,
       worldId: pkg.worldId,
       runId: pkg.runId,
-      timeline: pkg.timeline,
+      timeline: pkg.temporalCheckpoint ? { ...pkg.timeline, currentTime: 0 } : pkg.timeline,
       shots: pkg.shots,
       nodes: pkg.nodes,
       edges: pkg.edges,
@@ -2240,6 +2706,17 @@ export class ProceduralWorld {
     }
     if (pkg.activeBindingRevision && /^binding-\d+$/.test(pkg.activeBindingRevision)) {
       world.activation.restoreState({ activeBindingRevision: pkg.activeBindingRevision })
+    }
+    if (pkg.temporalCheckpoint) {
+      if (pkg.schema === 'theorem.procedural-package/1') world._bindingEpoch = pkg.temporalCheckpoint.epoch
+      const restored = world.readTemporalCheckpoint(pkg.temporalCheckpoint, world.graphDefinition(), world.revision, world.bindingEpoch)
+      if (pkg.timeline.currentTime !== restored.state.tick / world.timeline.fps) throw new Error('Temporal checkpoint timeline mismatch')
+      world.timeline = { ...world.timeline, currentTime: pkg.timeline.currentTime }
+      world.temporalState = restored.state
+      world.acceptedInputs = restored.inputs
+      world.retainedTicks = [restored.state]
+    } else if (world.temporalState) {
+      throw new Error('Missing checkpoint for stateful package')
     }
     return world
   }
@@ -2262,13 +2739,41 @@ export class ProceduralWorld {
     this.preparedPlans.clear()
     this.preparedStatus.clear()
     this.nodeCache.clear()
+    this.temporalState = null
+    this.retainedTicks = []
+    this.acceptedInputs = []
+    this.clockEligibleViews.clear()
+    this.lastEvaluation = null
   }
 }
 
-function isGraphAcyclic(
-  nodes: ReadonlyMap<string, ProceduralNodeSpec>,
-  edges: ReadonlyMap<string, ProceduralEdgeSpec>,
-): boolean {
+
+function recurrenceDigest(graph: GraphDefinition): string {
+  const relevant = new Set<string>()
+  const queue = [...graph.nodes.values()].filter(n => isDelay(n.opType)).map(n => n.id)
+  const incoming = new Map<string, string[]>()
+  for (const edge of graph.edges.values()) {
+    const sources = incoming.get(edge.toNode) ?? []
+    sources.push(edge.fromNode)
+    incoming.set(edge.toNode, sources)
+  }
+  while (queue.length) {
+    const id = queue.pop()!
+    if (relevant.has(id)) continue
+    relevant.add(id)
+    queue.push(...incoming.get(id) ?? [])
+  }
+  return materialSha256(canonicalJson({
+    nodes: [...relevant].sort().map(id => {
+      const n = graph.nodes.get(id)!
+      const def = graph.operators.get(n.opType)!
+      return [id, n.opType, n.params, Boolean(n.bypass), def.source ?? null, def.defaultParams]
+    }),
+    edges: [...graph.edges.values()].filter(e => relevant.has(e.toNode)),
+  }))
+}
+
+function instantaneousOrder(nodes: GraphDefinition['nodes'], edges: GraphDefinition['edges']): Array<string> {
   const inDeg = new Map<string, number>()
   const adj = new Map<string, Array<string>>()
   for (const id of nodes.keys()) {
@@ -2277,28 +2782,38 @@ function isGraphAcyclic(
   }
   for (const e of edges.values()) {
     if (!nodes.has(e.fromNode) || !nodes.has(e.toNode)) continue
+    if (isDelay(nodes.get(e.toNode)!.opType) && e.toPort === 'next') continue
     adj.get(e.fromNode)!.push(e.toNode)
     inDeg.set(e.toNode, (inDeg.get(e.toNode) ?? 0) + 1)
   }
-  const queue = [...inDeg.entries()].filter(([, d]) => d === 0).map(([id]) => id)
-  let visited = 0
+  const queue: Array<string> = []
+  for (const [id, deg] of inDeg) {
+    if (deg === 0) queue.push(id)
+  }
+  queue.sort()
+  const order: Array<string> = []
   while (queue.length > 0) {
     const id = queue.shift()!
-    visited += 1
+    order.push(id)
     for (const next of adj.get(id) ?? []) {
       const d = (inDeg.get(next) ?? 1) - 1
       inDeg.set(next, d)
       if (d === 0) queue.push(next)
     }
   }
-  return visited === nodes.size
+  if (order.length !== nodes.size) {
+    throw refuse('cyclic-graph', 'Procedural operator graph contains an instantaneous cycle.')
+  }
+  return order
 }
 
 function validateCandidateGraph(
   nodes: ReadonlyMap<string, ProceduralNodeSpec>,
   edges: ReadonlyMap<string, ProceduralEdgeSpec>,
   operators: ReadonlyMap<string, OperatorDefinition>,
+  complete = true,
 ): void {
+  validateMaterialWiring(nodes, edges, operators, complete)
   for (const node of nodes.values()) {
     if (!operators.has(node.opType)) {
       throw refuse('unknown-operator', `Node "${node.id}" references unregistered operator "${node.opType}".`)
@@ -2314,16 +2829,21 @@ function validateCandidateGraph(
     const toDef = operators.get(toNode.opType)
     const fromPort = fromDef?.outputs.find((p) => p.name === edge.fromPort)
     const toPort = toDef?.inputs.find((p) => p.name === edge.toPort)
-    if (fromPort && toPort && fromPort.kind !== 'any' && toPort.kind !== 'any' && fromPort.kind !== toPort.kind) {
+    if (!fromPort || !toPort) throw refuse('unknown-port', 'Unknown procedural port on ' + edge.id)
+    if (fromPort.kind !== 'any' && toPort.kind !== 'any' && fromPort.kind !== toPort.kind) {
       throw refuse(
         'incompatible-ports',
         `Edge "${edge.id}" connects ${fromPort.kind} (${edge.fromNode}.${edge.fromPort}) to ${toPort.kind} (${edge.toNode}.${edge.toPort}).`,
       )
     }
   }
-  if (!isGraphAcyclic(nodes, edges)) {
-    throw refuse('cyclic-graph', 'Procedural operator graph contains a cycle.')
+  const initial = initialQueues(nodes.values())
+  if (initial.queues.size) {
+    for (const node of nodes.values()) {
+      if (node.opType === 'cables.signal') throw new Error('Mutable cables hosts cannot run in an atomic temporal tick')
+    }
   }
+  instantaneousOrder(nodes, edges)
 }
 
 function summarizeNodeOutput(out: Record<string, unknown>): {

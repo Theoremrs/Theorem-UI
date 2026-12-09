@@ -55,6 +55,7 @@ import {
 } from './artifact-runtime-revisions'
 import type { RevisionStatus, SourceDraft } from './artifact-runtime-revisions'
 import { SavedReceipts } from './saved-receipts'
+import { useArtifactComposerSlot } from './artifact-composer-slot'
 
 /**
  * What the composer is made of while a construction owns the workspace: glass,
@@ -319,6 +320,21 @@ function shown(slot: HTMLElement): boolean {
 }
 
 /**
+ * The conversation's column a focused scene takes from it: the workspace
+ * surface's own ancestor where the surface is drawn inside it, or its sibling
+ * where the surface spans the whole sheet, navigation column included.
+ */
+function workspaceArea(workspace: HTMLElement): HTMLElement {
+  return (
+    workspace.closest<HTMLElement>('[data-workspace-area]') ??
+    workspace.parentElement?.querySelector<HTMLElement>(
+      '[data-workspace-area]',
+    ) ??
+    workspace
+  )
+}
+
+/**
  * What of a box at `area` the person can see in its slot: inside every
  * clipping ancestor and the window, and above what is marked as covering the
  * scrolling content (the conversation's composer, which sits over it).
@@ -342,6 +358,7 @@ export function visibleArea(
     '[data-runtime-occluder]',
   )) {
     if (cover.contains(slot)) continue
+    if (cover.closest('[inert]')) continue
     // Only what covers the same scrolling content counts.
     if (!ancestors.some((ancestor) => ancestor.contains(cover))) continue
     const rect = cover.getBoundingClientRect()
@@ -646,12 +663,13 @@ export function ArtifactRuntimeHost() {
   // the scene and keeps the person where they are writing.
   useLayoutEffect(() => {
     if (expanded === undefined || !workspace) return
-    const covered =
-      workspace.closest<HTMLElement>('[data-workspace-area]') ?? workspace
+    const covered = workspaceArea(workspace)
     const active = document.activeElement
     if (!(active instanceof HTMLElement) || active === document.body) return
     if (!covered.contains(active)) return
     if (active.closest('[data-runtime-exclusion]')) return
+    // The navigation card floats over the scene in its glass; it is not covered.
+    if (active.closest('[data-panel-float]')) return
     opener.current = active
     tookFocus.current = true
     restoreButton.current?.focus()
@@ -687,7 +705,9 @@ export function ArtifactRuntimeHost() {
     const stageNode = stage.current
     if (!node || !workspace || !stageNode) return
     const place = () => {
-      const rect = workspace.getBoundingClientRect()
+      // The conversation's column: the scene runs under the navigation card
+      // too, and the card floats over its start, so the control starts after it.
+      const rect = workspaceArea(workspace).getBoundingClientRect()
       node.style.transform = `translate(${rect.left}px, ${rect.top}px)`
       stageNode.style.setProperty(
         '--artifact-host-chrome-inline-size',
@@ -700,6 +720,7 @@ export function ArtifactRuntimeHost() {
         ? undefined
         : new ResizeObserver(place)
     observer?.observe(workspace)
+    observer?.observe(workspaceArea(workspace))
     observer?.observe(node)
     window.addEventListener('resize', place)
     return () => {
@@ -727,11 +748,13 @@ export function ArtifactRuntimeHost() {
   }, [expanded])
 
   const shownExpanded = expanded ? runtimes[expanded] : undefined
+  const stageTone = useArtifactComposerSlot((s) => s.stageTone)
   return createPortal(
     <dialog
       ref={stage}
       data-runtime-stage=""
       data-appearance-part="runtime-stage"
+      data-stage-tone={shownExpanded && stageTone === 'dark' ? 'dark' : undefined}
       aria-label="Running artifacts"
       className="pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink"
     >
@@ -751,6 +774,7 @@ export function ArtifactRuntimeHost() {
               type="button"
               variant="ghost"
               size="sm"
+              data-stage-pill=""
               onClick={() =>
                 useArtifactRuntimes.getState().restore(shownExpanded.id)
               }

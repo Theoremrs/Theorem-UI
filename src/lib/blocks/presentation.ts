@@ -139,16 +139,14 @@ export function hostOverlays(element: HTMLElement): Array<HTMLElement> {
   return overlays
 }
 
-/**
- * Where the host's own overlays are, in CSS px from `element`'s top-left (D3,
- * D5): what a Dock, a Stage or a note keeps clear of.
- */
-export function hostExclusions(
+/** Where `overlays` are, in CSS px from `element`'s top-left; empty ones are left out. */
+export function overlayExclusions(
   element: HTMLElement,
-): Array<PresentationExclusion> | undefined {
+  overlays: Iterable<Element>,
+): Array<PresentationExclusion> {
   const origin = element.getBoundingClientRect()
   const exclusions: Array<PresentationExclusion> = []
-  for (const overlay of hostOverlays(element)) {
+  for (const overlay of overlays) {
     const rect = overlay.getBoundingClientRect()
     if (!rect.width || !rect.height) continue
     exclusions.push({
@@ -158,6 +156,17 @@ export function hostExclusions(
       height: Math.round(rect.height),
     })
   }
+  return exclusions
+}
+
+/**
+ * Where the host's own overlays are, in CSS px from `element`'s top-left (D3,
+ * D5): what a Dock, a Stage or a note keeps clear of.
+ */
+export function hostExclusions(
+  element: HTMLElement,
+): Array<PresentationExclusion> | undefined {
+  const exclusions = overlayExclusions(element, hostOverlays(element))
   return exclusions.length ? exclusions : undefined
 }
 

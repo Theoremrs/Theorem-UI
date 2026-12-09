@@ -435,3 +435,28 @@ describe('interface capability records', () => {
     }
   })
 })
+
+describe('the @theorem/procedural grammar section', () => {
+  test('names only operators the world registers and functions the library exports', async () => {
+    const procedural = await import('@/lib/blocks/procedural')
+    const operators = procedural.createBuiltinOperators(new procedural.CablesNodePool())
+    const record = INTERFACE_RECORDS.find((each) => each.id === 'library:@theorem/procedural')
+    const grammar = record?.sections?.find((section) => section.id === 'grammar')?.body ?? ''
+    // A positive control: the section exists and names the operators it teaches.
+    expect(grammar).toContain('data.pointAggregate')
+    const named = [...grammar.matchAll(/`((?:data|field|draw|state|signal|event|render)\.[A-Za-z]+)`/g)].map((m) => m[1] ?? "")
+    expect(named.length).toBeGreaterThan(10)
+    expect(named.filter((opType) => !opType || !operators.has(opType))).toEqual([])
+    for (const name of [
+      'aggregatePoints', 'inspectPointBin', 'normalizeField', 'shadeField', 'pickVisiblePath',
+      'resolveVectorPick', 'serializeVisibleSvg', 'saveVisibleSvg', 'ProceduralWorld', 'ProceduralStageView',
+    ]) {
+      expect(grammar).toContain(name)
+      expect(typeof (procedural as Record<string, unknown>)[name]).toBe('function')
+    }
+    for (const method of ['addNode', 'connect', 'setNodeParamsFenced', 'setPlaying', 'advanceTick', 'seekTick']) {
+      expect(grammar).toContain(method)
+      expect(typeof (procedural.ProceduralWorld.prototype as unknown as Record<string, unknown>)[method]).toBe('function')
+    }
+  })
+})

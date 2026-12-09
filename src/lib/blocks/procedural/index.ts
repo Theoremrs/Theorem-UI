@@ -121,3 +121,10 @@ export type {
   ExclusionBox,
   StageLayoutMetrics,
 } from './interaction-profile'
+
+export { materialSha256 } from './material-contract'
+export * from './point-aggregate'
+export * from './vector-drawing'
+export * from './temporal'
+export { extractGraphComponent } from './graph-component'
+export type { ComponentExtraction } from './graph-component'

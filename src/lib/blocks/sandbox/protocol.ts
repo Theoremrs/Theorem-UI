@@ -182,6 +182,14 @@ export interface FrameInteractionState {
   active: boolean
 }
 
+/** Visual stage metadata an App may announce so host chrome and floating composer adapt cleanly. */
+export interface FrameStageInfo {
+  tone?: 'dark' | 'light'
+  presentationMode?: string
+  title?: string
+  degradedReason?: string
+}
+
 /**
  * Serializable live simulation/procedural/camera/timeline state exported by an
  * active frame and adopted by a standby replacement before atomic swap.
@@ -217,6 +225,9 @@ export type LiveConstructionAction =
   | 'cancel_prepared'
   | 'extract_component'
   | 'install_component'
+  | 'advance'
+  | 'seek'
+  | 'input'
 
 export interface LiveConstructionRequest {
   action: LiveConstructionAction
@@ -235,6 +246,18 @@ export interface LiveConstructionRequest {
   description?: string
   version?: string
   component?: Record<string, unknown>
+  /** With advance: how many ticks to commit, one at a time. */
+  ticks?: number
+  /** With seek: the tick to replay or run to. */
+  tick?: number
+  /** With input: the event an `event.input` node accepts for a future tick. */
+  event?: { id: string; tick: number; value: number }
+  /** With extract_component: the nodes a graph component is cut from. */
+  nodeIds?: Array<string>
+  /** With a graph extract_component: its exposures, each `{ node, port }`. */
+  inputs?: Record<string, unknown>
+  outputs?: Record<string, unknown>
+  parameters?: Record<string, unknown>
 }
 
 export interface LiveConstructionResult {
@@ -322,6 +345,8 @@ export interface PageMethods {
   'frame.readiness_policy': { params: FrameReadinessPolicy; result: null }
   /** In-iframe pointer drag or IME composition begin/end lifecycle for safe swap deferral. */
   'frame.interaction_state': { params: FrameInteractionState; result: null }
+  /** Optional stage metadata (dark/light canvas tone, presentation mode, degraded notice). */
+  'frame.stage': { params: FrameStageInfo; result: null }
   /** `fills`: the page is laid out by its viewport and has no height of its own. */
   'frame.resize': { params: { height: number; fills?: boolean }; result: null }
   /** A static copy of the frame, for where a live frame would cost too much. */

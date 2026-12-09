@@ -24,7 +24,7 @@ import {
   render,
   waitFor,
 } from '../../../test/blocks/render'
-import { DocumentAppView } from './document-app'
+import { AppFloatingChrome, DocumentAppView } from './document-app'
 
 const originalHosted = hosted.hostedAppDocument
 
@@ -524,3 +524,44 @@ test('a question that cannot be sent stays, marked with why, through every remou
     compile.mockRestore()
   }
 }, 30_000)
+
+test('the host keeps what it says about an App clear of its own glass', async () => {
+  // The expanded stage runs under the glass sidebar and the composer, so the
+  // picture is seen through them; the host's own problems and "Ask to fix"
+  // must not be: they sit in the room the overlays leave, as an App's notes do.
+  const sidebar = document.createElement('div')
+  sidebar.dataset.runtimeExclusion = ''
+  const composer = document.createElement('div')
+  composer.dataset.runtimeExclusion = ''
+  document.body.append(sidebar, composer)
+  const rect = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    if (this === sidebar) return new DOMRect(0, 0, 280, 700)
+    if (this === composer) return new DOMRect(300, 600, 500, 90)
+    if (this.dataset.slot === 'app-chrome') return new DOMRect(0, 0, 1000, 700)
+    // The chrome's own actions menu is an overlay for the App beneath, not
+    // for the chrome: padding around it would move it, and it the padding.
+    if (this.dataset.slot === 'app-actions') return new DOMRect(950, 8, 40, 40)
+    return new DOMRect(0, 0, 0, 0)
+  })
+  try {
+    const { container } = await render(
+      <AppFloatingChrome>
+        <div data-slot="app-actions" data-runtime-exclusion="" />
+        <p>2 problems</p>
+      </AppFloatingChrome>,
+    )
+    const chrome = container.querySelector<HTMLElement>('[data-slot="app-chrome"]')!
+    await waitFor(() => chrome.style.paddingLeft === '288px')
+    expect(chrome.style.paddingLeft).toBe('288px')
+    expect(chrome.style.paddingBottom).toBe('108px')
+    expect(chrome.style.paddingTop).toBe('8px')
+    expect(chrome.style.paddingRight).toBe('8px')
+  } finally {
+    rect.mockRestore()
+    sidebar.remove()
+    composer.remove()
+  }
+})

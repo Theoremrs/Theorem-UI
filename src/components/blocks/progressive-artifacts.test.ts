@@ -937,6 +937,138 @@ describe('Explicit 3D/procedural scene readiness policy (Gap 1)', () => {
   })
 })
 
+describe('A standby candidate that never becomes ready is reported, not waited on forever', () => {
+  const scene = {
+    explicitOnly: true,
+    kind: 'procedural' as const,
+    requireSceneEvidence: true,
+  }
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  test('a scene that never signals is reported with the evidence it lacked, and the running revision stays', async () => {
+    const failures: Array<StandbyFailure> = []
+    const controller = new StandbySwapController<{ label: string }>({
+      isVisible: () => true,
+      isHidden: () => false,
+      onPromote: () => {},
+      onStandbyFailed: (failure) => failures.push(failure),
+      readyWithinMs: 30,
+    })
+    const rev1 = controller.beginCandidate(
+      { src: 'blob:rev1', revision: 1, handle: { label: 'rev1' }, dispose: () => {} },
+      { initialActive: true },
+    )!
+    controller.markConnected(rev1.slotId)
+    controller.markLayoutReady(rev1.slotId)
+    let disposed = false
+    const rev2 = controller.beginCandidate({
+      src: 'blob:rev2',
+      revision: 2,
+      handle: { label: 'rev2' },
+      dispose: () => {
+        disposed = true
+      },
+      readinessPolicy: scene,
+    })!
+    controller.markConnected(rev2.slotId)
+    controller.markReadySignal(rev2.slotId, {
+      kind: 'procedural',
+      hydrated: true,
+      stateRestored: true,
+      subjectRendered: true,
+      firstSubjectRendered: true,
+      shadersReady: false,
+      interactionReady: true,
+    })
+    await sleep(60)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]!.revision).toBe(2)
+    expect(failures[0]!.reason).toContain('Revision 2 did not become ready')
+    expect(failures[0]!.reason).toContain('shadersReady')
+    expect(disposed).toBe(true)
+    expect(controller.standby).toBeUndefined()
+    expect(controller.active?.src).toBe('blob:rev1')
+    controller.dispose()
+  })
+
+  test("an App's own bare ready call after its stage's scene evidence does not undo that evidence", async () => {
+    const promoted: Array<string> = []
+    let finishHandoff!: () => void
+    const controller = new StandbySwapController<{ label: string }>({
+      isVisible: () => true,
+      isHidden: () => false,
+      onPromote: (next) => promoted.push(next.src),
+      readyWithinMs: 1_000,
+    })
+    const rev1 = controller.beginCandidate(
+      { src: 'blob:rev1', revision: 1, handle: { label: 'rev1' }, dispose: () => {} },
+      { initialActive: true },
+    )!
+    controller.markConnected(rev1.slotId)
+    controller.markLayoutReady(rev1.slotId)
+    const rev2 = controller.beginCandidate({
+      src: 'blob:rev2',
+      revision: 2,
+      handle: { label: 'rev2' },
+      dispose: () => {},
+      readinessPolicy: scene,
+      verifyReady: () =>
+        new Promise((resolve) => {
+          finishHandoff = () => resolve({ ok: true })
+        }),
+    })!
+    controller.markConnected(rev2.slotId)
+    // The stage reports the scene drawn; the state handoff starts.
+    controller.markReadySignal(rev2.slotId, {
+      kind: 'procedural',
+      hydrated: true,
+      stateRestored: true,
+      subjectRendered: true,
+      firstSubjectRendered: true,
+      shadersReady: true,
+      interactionReady: true,
+    })
+    // The App's own effect then calls readyForInteraction() with nothing.
+    controller.markReadySignal(rev2.slotId, { hydrated: true, subjectRendered: true })
+    finishHandoff()
+    await sleep(0)
+    expect(promoted).toEqual(['blob:rev1', 'blob:rev2'])
+    expect(controller.active?.src).toBe('blob:rev2')
+    controller.dispose()
+  })
+
+  test('one that becomes ready in time, or is held back only by a drag, is not reported', async () => {
+    const failures: Array<StandbyFailure> = []
+    const controller = new StandbySwapController<{ label: string }>({
+      isVisible: () => true,
+      isHidden: () => false,
+      onPromote: () => {},
+      onStandbyFailed: (failure) => failures.push(failure),
+      readyWithinMs: 30,
+    })
+    const rev1 = controller.beginCandidate(
+      { src: 'blob:rev1', revision: 1, handle: { label: 'rev1' }, dispose: () => {} },
+      { initialActive: true },
+    )!
+    controller.markConnected(rev1.slotId)
+    controller.markLayoutReady(rev1.slotId)
+    const rev2 = controller.beginCandidate({
+      src: 'blob:rev2', revision: 2, handle: { label: 'rev2' }, dispose: () => {},
+    })!
+    controller.setUserInteracting(true)
+    controller.markConnected(rev2.slotId)
+    controller.markLayoutReady(rev2.slotId)
+    await sleep(80)
+    expect(failures).toHaveLength(0)
+    expect(controller.standby?.src).toBe('blob:rev2')
+    controller.setUserInteracting(false)
+    expect(controller.active?.src).toBe('blob:rev2')
+    await sleep(60)
+    expect(failures).toHaveLength(0)
+    controller.dispose()
+  })
+})
+
 describe('In-iframe pointer drag and IME composition deferral (Gap 2)', () => {
   test('defers verification and swap during active in-iframe pointer drag and IME composition, ignoring standby events', async () => {
     let handoffCalls = 0

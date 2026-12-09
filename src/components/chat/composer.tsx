@@ -166,6 +166,10 @@ export const Composer: FC<{
           recordLaunches()
         }}
         onKeyDown={busyInput.onKeyDown}
+        // A running App puts its own fields in this form (its composer tools).
+        // Their values are the App's, not the message's: a number the App
+        // holds off its own step must not make the browser refuse the send.
+        noValidate
         className="aui-composer-root relative flex w-full min-w-0 flex-col"
         data-composer-layout={layout ?? preferredLayout}
         data-appearance-role="composer-form"
@@ -438,23 +442,23 @@ const ComposerDragHandle: FC = () => {
           userSelect: 'none',
         }}
         className={cn(
-          'flex h-8 w-7 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus',
+          'flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 pointer-coarse:min-w-11',
           dragging ? 'cursor-grabbing' : 'cursor-grab',
         )}
       >
         <svg
-          width="11"
-          height="11"
+          width="12"
+          height="12"
           viewBox="0 0 12 12"
           fill="currentColor"
           aria-hidden="true"
         >
-          <circle cx="3.5" cy="2.5" r="1" />
-          <circle cx="8.5" cy="2.5" r="1" />
-          <circle cx="3.5" cy="6" r="1" />
-          <circle cx="8.5" cy="6" r="1" />
-          <circle cx="3.5" cy="9.5" r="1" />
-          <circle cx="8.5" cy="9.5" r="1" />
+          <circle cx="3.5" cy="2.5" r="1.15" />
+          <circle cx="8.5" cy="2.5" r="1.15" />
+          <circle cx="3.5" cy="6" r="1.15" />
+          <circle cx="8.5" cy="6" r="1.15" />
+          <circle cx="3.5" cy="9.5" r="1.15" />
+          <circle cx="8.5" cy="9.5" r="1.15" />
         </svg>
       </button>
       {dragOffset !== null && (
@@ -465,7 +469,7 @@ const ComposerDragHandle: FC = () => {
             setDragOffset(null)
             announce('Composer returned to default position.')
           }}
-          className="h-7 shrink-0 rounded-md px-1.5 text-[11px] font-medium text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          className="min-h-8 shrink-0 rounded-md px-2 text-xs font-medium text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
           title="Return composer to default position"
         >
           Reset

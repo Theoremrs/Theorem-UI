@@ -1395,7 +1395,10 @@ createRoot(document.getElementById('root')!).render(<div>{brokenNumber}</div>)
     const brokenProblems = (brokenCheck.result?.problems ?? []).filter(
       (p) => p.kind === 'build' || p.kind === 'type' || p.kind === 'runtime',
     )
-    const brokenCandidateFailed = brokenProblems.length > 0 || brokenCheck.outcome !== 'ok'
+    const brokenCandidateFailed =
+      brokenProblems.length > 0 ||
+      brokenCheck.outcome !== 'applied' ||
+      brokenCheck.result?.built === false
     if (!brokenCandidateFailed) {
       throw new Error(`Expected broken TSX to fail APP_CHECK, got: ${JSON.stringify(brokenCheck)}`)
     }

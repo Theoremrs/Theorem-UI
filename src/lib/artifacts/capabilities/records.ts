@@ -56,7 +56,7 @@ export const RENDERER_VERSION = '0.0.11'
 const PRESENTATION_FACTS = [
   '`theorem.presentation.now()` answers `{ mode, width, height }`: `mode` is `inline` in a reply, `panel` beside the conversation or `expanded` in the focused workspace, and `width` and `height` are the CSS pixels the frame may fill. `theorem.presentation.onChange(listener)` hears each change and returns what stops it. Nothing reloads: the same page, its state and its frame move between them.',
   '',
-  'For CSS the same values are on the root element: `data-theorem-presentation` is the mode, `--theorem-available-width` and `--theorem-available-height` are the room, and `window` gets a `theorem:presentation` event after each change.',
+  'For CSS the same values are on the root element: `data-theorem-presentation` is the mode, `--theorem-available-width` and `--theorem-available-height` are the room, `--theorem-safe-top`, `--theorem-safe-right`, `--theorem-safe-bottom` and `--theorem-safe-left` are how far in from each edge the host\'s own overlays reach (the glass sidebar, the floating composer, a chip), and `window` gets a `theorem:presentation` event after each change. Furniture keeps clear with one calc per edge, such as `left: calc(var(--theorem-safe-left, 0px) + 14px)`; the picture still fills the frame and runs under the glass.',
   '',
   "In `panel` and `expanded` the host allocates a fixed rectangle and the frame fills it, so a page that fills the workspace takes the room it is given rather than choosing a height of its own. The environment also carries what the host lays over the frame and how it is drawn: `dpr` (device pixels per CSS pixel, for backing buffers only — annotation coordinates stay CSS pixels), `exclusions` (boxes the host draws over the frame, such as its composer and its menu, in CSS pixels from the frame's top left) and `visible` (whether the frame is on screen, since one nobody can see need not draw). Each is optional on `presentation.changed`: read the ones you are sent, keep notes, controls and overlays inside the safe region that is left, and a host that sends none changes nothing.",
 ].join('\n')
@@ -1645,7 +1645,7 @@ const lumaLib: CapabilityRecord = {
     {
       id: 'use',
       title: 'Using @theorem/luma',
-      body: 'Import `LumaGradientDescentEngine`, `runLumaTabularReduction`, or `runLumaPointCloudTransform` from `@theorem/luma` (pinned to `@luma.gl/{core,engine,graph,shaders}@10.0.0`, MIT). Always check `probeLumaWebGpuReadiness()` first; CPU fallback is never labelled WebGPU.',
+      body: 'Import `Buffer`, `Computation`, `createLumaWebGpuDevice`, `LumaAffineFieldEngine`, `LumaWaveFieldEngine`, `LumaGradientDescentEngine`, `runLumaTabularReduction`, or `runLumaPointCloudTransform` from `@theorem/luma` (pinned to `@luma.gl/{core,engine,graph,shaders}@10.0.0`, MIT). Always check `probeLumaWebGpuReadiness()` first; CPU fallback is never labelled WebGPU.',
     },
   ],
 }
@@ -1707,7 +1707,7 @@ const playcanvasLib: CapabilityRecord = {
     {
       id: 'use',
       title: 'Using @theorem/playcanvas',
-      body: 'Import `PlayCanvasSceneProvider` from `@theorem/playcanvas` (pinned to `playcanvas@2.24.3`, MIT) to render procedural worlds, instanced fields, and articulated 3D structures on a retained PlayCanvas `AppBase` with explicit WebGPU-first / WebGL2-fallback reporting, stable entity picking, and lossless device recovery.',
+      body: 'Import `PlayCanvasSceneProvider` from `@theorem/playcanvas` (pinned to `playcanvas@2.24.3`, MIT) to render procedural worlds, instanced fields, and articulated 3D structures on a retained PlayCanvas `AppBase` (async WebGPU/WebGL2 via `create()`, synchronous WebGL2 via `createWebGL2Sync()` used by `ProceduralPlayCanvasRenderer`), with stable entity picking and lossless device recovery.',
     },
   ],
 }
@@ -1782,6 +1782,17 @@ const proceduralLib: CapabilityRecord = {
       id: 'use',
       title: 'Using @theorem/procedural and Artifact Interaction Profile 0.1',
       body: 'Import `ProceduralWorld` and `ProceduralStageView` from `@theorem/procedural` to build causally graph-driven 3D scenes, architectural sequences, or continuous swirling point/trail fields. `ProceduralStageView` provides the shared Artifact Interaction Profile 0.1 automatically (no permanent default top toolbar; one quiet frosted-glass dock dynamically placed above the measured floating composer via host exclusions; contextual spatial handles shown on selection; exact-value Selection Inspector; Construction network; and Dusk/Graphite/Pearl appearance roles). Register unfamiliar domain actions or compatible presenters through `world.registerContribution` / `world.registerPresenter` without editing host code; author missing operators via `world.prepareExtension` / `world.activateExtension`, extract reusable components with `world.extractReusableComponent`, and persist/reopen full packages via `world.exportPackage` / `ProceduralWorld.fromPackage`.',
+    },
+    {
+      id: 'grammar',
+      title: 'The expressive grammar: point aggregates, contour and hatched drawing, one clock, probe',
+      body: [
+        'A computed picture is a `ProceduralWorld` graph: `new ProceduralWorld({ id, title, outputNodeId, timeline: { fps, duration, seed, continuous? }, nodes, edges })`, each node `{ id, label, family, opType, params }` and each edge `{ id, fromNode, fromPort, toNode, toPort }`; `addNode`, `connect` and `setNodeParamsFenced` change it live. Show it with `<ProceduralStageView world={world} />`.',
+        'Points to a density field. `data.pointAggregate` (input `table`, output `field`) bins a `PointTable` (`{ kind: \'table\', sourceId, revision, frame, axisUnits, valueUnits, origin: \'observed\' | \'simulated\' | \'derived\', chunks: [{ x, y, value?, category? }] }`) with params `{ width: 256, height: 256, bounds: [0, 0, 1, 1], reduction: \'count\' | \'sum\' | \'mean\', frame, axisUnits }`. `field.normalize` `{ domain: [lo, hi], transfer: \'linear\' | \'log1p\' }` maps it to fractions, `field.shade` adds `low`/`high` RGB and outputs an `image`, `field.sampleCell` `{ x, y }` reads one cell. The same functions run directly: `aggregatePoints`, `inspectPointBin(field, x, y)` (the count, sum and categories behind one cell), `normalizeField`, `shadeField`. Keep `origin` honest: a simulation is `simulated`.',
+        'Lines and drawing. `field.contour` `{ threshold }` traces marching-squares contour lines of a field. A relief is a mesh raised from a field, built in the App or as an authored operator. `draw.surfacePaths` `{ style: \'hatch\' | \'stipple\', spacing, angleDegrees, tag? }` places plane-section hatching or seeded stipple on a mesh\'s facets. `draw.visiblePaths` `{ width, height, simplifyPx, tag? }` takes the `render` of `render.lineScene` plus optional `candidates` and keeps only what the camera sees past the mesh depth, outputting `paths` and source-space `geometry`. `pickVisiblePath`/`resolveVectorPick` turn a screen point into the path and the node that drew it; `serializeVisibleSvg`/`saveVisibleSvg` export what is visible.',
+        'One clock. Time is a deterministic tick owned by the world, never wall-clock; there is no clock node to add or wire: read the tick as `world.currentTick` and let the mounted stage advance it. `state.delay` (number), `state.fieldDelay` (field, `initial: { width, height, fill, patch?: { x, y, w, h, value } }`) and `state.eventDelay` (events) read the committed value and take the next one on input `next`, which is how a loop closes. `field.grayScott` (inputs `u`, `v`; outputs `u`, `v`, `mean`; params `{ feed: 0.055, kill: 0.062, du: 1, dv: 0.5, dt: 1, steps: 1 }`) wired `u.value -> rd.u`, `v.value -> rd.v`, `rd.u -> u.next`, `rd.v -> v.next` is a reaction-diffusion field; `field.elementaryAutomaton` `{ width, rule }` is another recurrence; `signal.oscillator`, `signal.affine`, `signal.sample` and `event.input`/`event.trigger`/`event.merge`/`event.value` drive parameters. `setPlaying(false)` pauses, `advanceTick()` steps, `seekTick(n)` scrubs and replays the same frame for the same tick.',
+        'Several views, one time. Every view mounts on the one world and only the first mounted view owns the clock, so a `shaded` stage and a `raster-ascii` stage (`initialPresentationMode`) of the same world always show the same tick. A pick on the stage opens the operator probe: the producing node, its inputs, parameters and source beside the live output. Expanded in Theorem, the stage hands its controls to the host composer.',
+      ].join('\n\n'),
     },
   ],
 }

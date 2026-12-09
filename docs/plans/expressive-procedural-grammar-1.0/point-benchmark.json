@@ -1,0 +1,123 @@
+{
+  "backend": "CPU",
+  "cpu": "Apple M1 Max",
+  "arch": "arm64",
+  "platform": "darwin",
+  "bun": "1.4.3",
+  "iterations": 11,
+  "warmup": 1,
+  "seed": 103031,
+  "frameMs": null,
+  "frameReason": "Evaluator baseline. No mounted presentation or GPU transfer in this workload.",
+  "aggregationIncludes": "column traversal, grid reduction, SHA-256 buffer digests",
+  "workloads": [
+    {
+      "rows": 10000,
+      "side": 256,
+      "aggregate": {
+        "p50Ms": 6.020833000000003,
+        "p95Ms": 6.593791999999993
+      },
+      "shade": {
+        "p50Ms": 2.242999999999995,
+        "p95Ms": 3.4253340000000065
+      },
+      "sourceBufferBytes": 240000,
+      "aggregateBufferBytes": 1310720,
+      "shadeOutputBytes": 262144,
+      "shadeScratchBytes": 524288,
+      "cumulativeProcessMaxRssBytes": 42991616,
+      "transferBytes": 0
+    },
+    {
+      "rows": 10000,
+      "side": 1024,
+      "aggregate": {
+        "p50Ms": 87.07754099999988,
+        "p95Ms": 88.471
+      },
+      "shade": {
+        "p50Ms": 16.202042000000006,
+        "p95Ms": 19.017875000000004
+      },
+      "sourceBufferBytes": 240000,
+      "aggregateBufferBytes": 20971520,
+      "shadeOutputBytes": 4194304,
+      "shadeScratchBytes": 8388608,
+      "cumulativeProcessMaxRssBytes": 188186624,
+      "transferBytes": 0
+    },
+    {
+      "rows": 100000,
+      "side": 256,
+      "aggregate": {
+        "p50Ms": 7.74979200000007,
+        "p95Ms": 8.12870799999996
+      },
+      "shade": {
+        "p50Ms": 2.333167000000003,
+        "p95Ms": 2.6517499999999927
+      },
+      "sourceBufferBytes": 2400000,
+      "aggregateBufferBytes": 1310720,
+      "shadeOutputBytes": 262144,
+      "shadeScratchBytes": 524288,
+      "cumulativeProcessMaxRssBytes": 188186624,
+      "transferBytes": 0
+    },
+    {
+      "rows": 100000,
+      "side": 1024,
+      "aggregate": {
+        "p50Ms": 91.19762500000002,
+        "p95Ms": 93.30737500000009
+      },
+      "shade": {
+        "p50Ms": 18.486833000000388,
+        "p95Ms": 21.108999999999924
+      },
+      "sourceBufferBytes": 2400000,
+      "aggregateBufferBytes": 20971520,
+      "shadeOutputBytes": 4194304,
+      "shadeScratchBytes": 8388608,
+      "cumulativeProcessMaxRssBytes": 197246976,
+      "transferBytes": 0
+    },
+    {
+      "rows": 1000000,
+      "side": 256,
+      "aggregate": {
+        "p50Ms": 27.515583000000333,
+        "p95Ms": 28.45416699999987
+      },
+      "shade": {
+        "p50Ms": 1.2221670000003542,
+        "p95Ms": 1.2589170000001104
+      },
+      "sourceBufferBytes": 24000000,
+      "aggregateBufferBytes": 1310720,
+      "shadeOutputBytes": 262144,
+      "shadeScratchBytes": 524288,
+      "cumulativeProcessMaxRssBytes": 197246976,
+      "transferBytes": 0
+    },
+    {
+      "rows": 1000000,
+      "side": 1024,
+      "aggregate": {
+        "p50Ms": 139.7362919999996,
+        "p95Ms": 145.5067909999998
+      },
+      "shade": {
+        "p50Ms": 26.820082999999613,
+        "p95Ms": 60.433166000000256
+      },
+      "sourceBufferBytes": 24000000,
+      "aggregateBufferBytes": 20971520,
+      "shadeOutputBytes": 4194304,
+      "shadeScratchBytes": 8388608,
+      "cumulativeProcessMaxRssBytes": 197246976,
+      "transferBytes": 0
+    }
+  ]
+}

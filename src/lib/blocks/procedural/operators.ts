@@ -1,3 +1,8 @@
+import { compileGraphComponent } from './graph-component'
+import { createPointOperators } from './point-aggregate'
+import { createVectorOperators } from './vector-drawing'
+import { createTemporalOperators } from './temporal'
+import { materialSha256 } from './material-contract'
 /**
  * Built-in domain-independent operator registry + public authored-operator
  * compiler for `@theorem/procedural`.
@@ -9,7 +14,12 @@
  */
 import { CablesPatchHost } from '@theorem/cables'
 import { refuse } from '@theorem/sdk'
-import { createFieldOperators } from './field-operators'
+import {
+  computeSobel3x3,
+  createFieldOperators,
+  extractIsolineContour,
+  traceStreamlineCase,
+} from './field-operators'
 import {
   cloneGeometry,
   createBoxGeometry,
@@ -846,7 +856,7 @@ update();`,
 
   const map = new Map<string, OperatorDefinition>()
   for (const op of ops) map.set(op.opType, op)
-  for (const fieldOp of createFieldOperators()) map.set(fieldOp.opType, fieldOp)
+  for (const op of [...createFieldOperators(), ...createPointOperators(), ...createVectorOperators(), ...createTemporalOperators()]) map.set(op.opType, op)
   return map
 }
 
@@ -862,7 +872,11 @@ update();`,
  *   arbitrary domains (`PAP-T05`), automatically wrapping array outputs as
  *   `{ values, samples }`.
  */
-export function compileAuthoredOperator(spec: AuthoredOperatorSpec): OperatorDefinition {
+export function compileAuthoredOperator(spec: AuthoredOperatorSpec, registry?: ReadonlyMap<string,OperatorDefinition>): OperatorDefinition {
+  if (spec.language === 'theorem.procedural-graph/1') return compileGraphComponent(spec,registry)
+  if (spec.sourceSha256 && /^[a-f0-9]{64}$/.test(spec.sourceSha256) && materialSha256(spec.source) !== spec.sourceSha256) {
+    throw refuse('source-digest-mismatch', 'Authored operator source does not match its SHA-256 digest.')
+  }
   if (!spec.opType.trim() || !spec.source.trim()) {
     throw refuse('invalid-authored-operator', 'Authored operator requires non-empty opType and source.')
   }
@@ -913,6 +927,7 @@ export function compileAuthoredOperator(spec: AuthoredOperatorSpec): OperatorDef
     inputs: [...spec.inputs],
     outputs: [...spec.outputs],
     defaultParams: structuredClone(spec.defaultParams),
+    metadata: spec.contractVersion ? { contractVersion: spec.contractVersion, supportedBackends: ['cpu'] } : undefined,
     authored: true,
     source: spec.source,
     evaluate: (inputs, params, ctx) => {
@@ -946,6 +961,18 @@ export function createOperatorContext(given: {
       clone: cloneGeometry,
       merge: mergeGeometry,
       summary: summarizeGeometry,
+      box: createBoxGeometry,
+      cylinder: createCylinderGeometry,
+      grid: createGridGeometry,
+      curve: createCurveGeometry,
+      pointField: createPointFieldGeometry,
+      transform: transformGeometry,
+      hexToRgb,
+    },
+    field: {
+      sobel: computeSobel3x3,
+      contour: extractIsolineContour,
+      streamline: traceStreamlineCase,
     },
   }
 }

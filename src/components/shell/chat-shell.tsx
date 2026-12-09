@@ -11,6 +11,8 @@ import { ThemeToggle } from '@/components/settings/theme-toggle'
 import { LifeSheet } from '@/components/life/life-backdrop'
 import { FloatingCard, FLOATING_CARD_VARS } from './floating-card'
 import { ComposerFloatHost } from './composer-float'
+import { PanelFloatHost } from './panel-float'
+import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
 import './chat-shell.css'
 import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
@@ -183,9 +185,6 @@ function DockView() {
           </OnIdePage>
         </div>
       )}
-      {/* Last, so the scene a focused artifact opens stands over the
-          conversation it took the workspace from (workspace-surface.tsx). */}
-      <WorkspaceSurface />
     </div>
   )
 }
@@ -198,16 +197,25 @@ const PANEL = 'panel'
  * whole sheet, so it shows through the card, blurred; under liquid glass the
  * card is a liquid pane curved on all four edges.
  */
-function GlassPanel() {
+function GlassPanel({ floatOver = false }: { floatOver?: boolean }) {
   return (
-    <FloatingCard>
+    <FloatingCard floatOver={floatOver}>
       <ContextPanel />
     </FloatingCard>
   )
 }
 
+/**
+ * The docked panel: while a focused artifact owns the workspace the scene runs
+ * under the sheet's whole width, and the card floats over it (panel-float.tsx).
+ */
+function DockedGlassPanel() {
+  const concealed = useArtifactRuntimes((s) => s.expanded !== undefined)
+  return <GlassPanel floatOver={concealed} />
+}
+
 const splitComponents = {
-  [PANEL]: GlassPanel,
+  [PANEL]: DockedGlassPanel,
   dock: DockView,
 }
 
@@ -514,6 +522,11 @@ function DesktopShell(route: DockRoute) {
               </div>
               {ide && <IdeStatusBar />}
             </div>
+            {/* The scene a focused artifact opens stands over the whole sheet,
+                the conversation it took the workspace from and the navigation
+                column both; the navigation card floats over it in its glass
+                (panel-float.tsx), as the composer does (workspace-surface.tsx). */}
+            <WorkspaceSurface />
             {vaultLoaded && (
               <div
                 inert={!vault}
@@ -592,6 +605,9 @@ export function ChatShell({
           menus and drawers, at the workspace's foot. Outside the conversation's
           isolated column, which is what traps the composer under the scene. */}
       <ComposerFloatHost />
+      {/* The navigation card's element moves here (panel-float.tsx) while a
+          focused artifact owns the workspace, so the scene runs under its glass. */}
+      <PanelFloatHost />
       <AgentComposer projectId={projectId} />
       <WorkspaceCommands />
       <SideTerminal />

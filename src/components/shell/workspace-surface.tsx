@@ -3,7 +3,8 @@
 //
 // D3: a focused artifact owns the application workspace. The shell is the one
 // that knows where that workspace is, so the shell publishes it: the runtime
-// host draws the scene there. The scene is the whole column — the real composer
+// host draws the scene there. The scene is the whole sheet — the navigation card
+// floats over its start (panel-float.tsx) and the real composer
 // floats over its foot in its own layer above the stage (composer-float.tsx),
 // so the scene is not cut short for it.
 import { useCallback, useSyncExternalStore } from 'react'
@@ -34,7 +35,7 @@ export function useWorkspaceSurface(): HTMLElement | null {
 }
 
 /**
- * The workspace a focused artifact takes: the conversation's whole column, edge
+ * The workspace a focused artifact takes: the whole sheet, edge
  * to edge, to its foot. Nothing is drawn here until a runtime host draws a
  * scene in it.
  */

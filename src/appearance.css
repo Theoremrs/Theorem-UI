@@ -644,7 +644,13 @@
    through to the composer's ground, so it recedes on every palette and
    surface (owner, 2026-11-25). */
 .theorem-composer.theorem-note .milkdown .crepe-placeholder::before {
-  color: color-mix(in oklab, var(--ink-faint) 65%, transparent);
+  color: color-mix(in oklab, var(--ink-faint) 88%, transparent);
+}
+[data-stage-tone='dark']
+  .theorem-composer.theorem-note
+  .milkdown
+  .crepe-placeholder::before {
+  color: var(--ink-faint);
 }
 .theorem-composer.theorem-note .milkdown {
   --crepe-color-surface: var(--popover);
@@ -1145,14 +1151,18 @@
   :is(
     .aui-thread-root,
     [data-appearance-part='popover'],
-    [data-appearance-part='drawer']
+    [data-appearance-part='drawer'],
+    [data-composer-float],
+    [data-runtime-stage]
   )
   *,
 :root[data-appearance-motion='reduced']
   :is(
     .aui-thread-root,
     [data-appearance-part='popover'],
-    [data-appearance-part='drawer']
+    [data-appearance-part='drawer'],
+    [data-composer-float],
+    [data-runtime-stage]
   ) {
   animation-duration: 0s !important;
   transition-duration: 0s !important;
@@ -1460,6 +1470,20 @@
   :is(button, [role='button']):not([aria-pressed='true']) {
   color: var(--ink-muted);
 }
+[data-stage-tone='dark']
+  .appearance-composer-toolbar
+  .appearance-composer-tools
+  :is(button, [role='button']):not([aria-pressed='true']) {
+  color: var(--glass-ink-muted);
+}
+@media (hover: hover) {
+  [data-stage-tone='dark']
+    .appearance-composer-toolbar
+    .appearance-composer-tools
+    :is(button, [role='button']):not([aria-pressed='true']):hover {
+    color: var(--glass-ink);
+  }
+}
 .appearance-composer-toolbar
   .appearance-composer-tools
   :is(button, [role='button'])[aria-pressed='true'] {
@@ -1486,6 +1510,27 @@
   overflow-wrap: anywhere;
 }
 
+@property --pap-fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --pap-fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes pap-reveal-fade-start {
+  to {
+    --pap-fade-start: 1.5rem;
+  }
+}
+@keyframes pap-hide-fade-end {
+  from {
+    --pap-fade-end: 1.5rem;
+  }
+}
+
 /* Only a phone-width toolbar gives the tools a row of their own; from 25rem
    the chips' marks, the settings and the send fit on one row. */
 @container (max-width: 25rem) {
@@ -1500,7 +1545,18 @@
     flex-wrap: nowrap;
     min-inline-size: 0;
     overflow-x: auto;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 1.5rem;
     scrollbar-width: none;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--pap-fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--pap-fade-end) 100% no-repeat no-clip;
+    animation:
+      pap-reveal-fade-start linear both,
+      pap-hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 1.5rem, calc(100% - 1.5rem) 100%;
   }
   .appearance-composer-toolbar[data-artifact-tools='true']
     .appearance-composer-tools::-webkit-scrollbar {

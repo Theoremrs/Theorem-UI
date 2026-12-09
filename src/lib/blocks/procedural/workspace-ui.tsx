@@ -25,6 +25,8 @@
  *    `ProceduralWorld` owner and instance-scoped dispatch fence.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { isSecondTap, type StageTap } from './double-tap'
+import { selectionOf, setSelection } from './world-selection'
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
@@ -45,6 +47,9 @@ import type {
   ArtifactThemeId,
   ExclusionBox,
 } from './interaction-profile'
+import { inspectTemporal, operateTemporal } from './live-construction-temporal'
+import { OperatorProbe, probeAnchors, readProbeSource, resolveStagePick } from './operator-probe'
+import type { RenderedFrame } from './operator-probe'
 import { ProceduralPlayCanvasRenderer } from './playcanvas-renderer'
 import type { ProceduralPresentationMode } from './playcanvas-renderer'
 import type { ProceduralRenderReceipt } from './webgl-renderer'
@@ -56,6 +61,28 @@ import type {
   ReusableComponentPackage,
   Vec3,
 } from './types'
+
+/** As many drawn frames as the PlayCanvas provider keeps pick bindings for (MAX_PICK_HISTORY). */
+const RENDERED_FRAMES_KEPT = 16
+
+/**
+ * Draw an evaluation and keep the frame it drew. Whatever draws the stage (a
+ * tick, a resize, a handoff, a seek), the frame on screen is one a pick can
+ * bind to; a paused clock draws no later frame to replace an unkept one.
+ */
+function drawAndKeep(
+  renderer: ProceduralPlayCanvasRenderer,
+  world: ProceduralWorld,
+  drawn: GraphEvaluationResult,
+  frames: Map<string, RenderedFrame>,
+): ProceduralRenderReceipt {
+  const receipt = renderer.render(drawn.composite, (id) => world.getAsset(id)?.dataUrl)
+  if (receipt.sourceFrameToken) {
+    frames.set(receipt.sourceFrameToken, { evaluation: drawn, tick: world.currentTick })
+    while (frames.size > RENDERED_FRAMES_KEPT) frames.delete(frames.keys().next().value!)
+  }
+  return receipt
+}
 
 export interface StageDirectHandle {
   readonly id: string
@@ -132,6 +159,18 @@ interface TheoremBridgeControlSpec {
   disabled?: () => boolean
 }
 
+export interface PickedStageEntity {
+  readonly id: string
+  readonly label: string
+  readonly value?: number
+  readonly unit?: string
+  readonly provenance?: string
+  readonly uncertainty?: number | string
+  readonly sourceFrameToken: string
+  readonly sceneRevision: number
+  readonly metadata?: Record<string, unknown>
+}
+
 interface TheoremBridge {
   presentation?: {
     now?: () => TheoremBridgePresentation | undefined
@@ -141,6 +180,16 @@ interface TheoremBridge {
     register?: (spec: TheoremBridgeControlSpec) => () => void
   }
   select?: (selection: { label: string; ids?: Array<string>; state?: Record<string, unknown> } | null) => Promise<void>
+  stage?: (info: {
+    tone?: 'dark' | 'light'
+    presentationMode?: string
+    title?: string
+    degradedReason?: string
+  }) => Promise<void>
+  state?: (collection: string) => Promise<{
+    get?: (key: string) => unknown
+    set?: (key: string, value: unknown) => Promise<void>
+  }>
   requireExplicitReadiness?: (policy?: {
     explicitOnly?: boolean
     kind?: 'app' | 'procedural' | 'scene' | '3d'
@@ -215,6 +264,9 @@ interface TheoremBridge {
           | 'cancel_prepared'
           | 'extract_component'
           | 'install_component'
+          | 'advance'
+          | 'seek'
+          | 'input'
         nodeId?: string
         params?: Record<string, unknown>
         label?: string
@@ -230,6 +282,13 @@ interface TheoremBridge {
         description?: string
         version?: string
         component?: Record<string, unknown>
+        ticks?: number
+        tick?: number
+        event?: { id: string; tick: number; value: number }
+        nodeIds?: Array<string>
+        inputs?: Record<string, unknown>
+        outputs?: Record<string, unknown>
+        parameters?: Record<string, unknown>
       }) => unknown,
     ) => () => void
   }
@@ -376,6 +435,14 @@ export function ProceduralStageView({
 }: ProceduralStageViewProps) {
   const scopeId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const stageViewId = `stage-3d-${scopeId}`
+  const [anchors, setAnchors] = useState<Array<{ id: string; x: number; y: number }>>([])
+  const lastTap = useRef<StageTap | null>(null)
+  const doubleTapAt = useRef(Number.NEGATIVE_INFINITY)
+  const displayedEvaluation = useRef<GraphEvaluationResult | null>(null)
+  // The frames the stage drew, by token, as many as the renderer still picks
+  // against: a pick resolves in the frame it was taken from.
+  const renderedFrames = useRef(new Map<string, RenderedFrame>())
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dockRef = useRef<HTMLElement | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
@@ -384,7 +451,12 @@ export function ProceduralStageView({
   const onRenderReceiptRef = useRef(onRenderReceipt)
   onRenderReceiptRef.current = onRenderReceipt
   const [presentationMode, setPresentationMode] = useState<ProceduralPresentationMode>(initialPresentationMode)
+  const presentationModeRef = useRef<ProceduralPresentationMode>(presentationMode)
+  presentationModeRef.current = presentationMode
   const [renderEngine, setRenderEngine] = useState<'playcanvas' | 'webgl2-fallback'>('playcanvas')
+  const [deviceLossStatus, setDeviceLossStatus] = useState<{ readonly lost: boolean; readonly reason?: string }>({
+    lost: false,
+  })
   const focusReturnRef = useRef<HTMLElement | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const lastPanelTriggerRectRef = useRef<DOMRect | null>(null)
@@ -394,7 +466,16 @@ export function ProceduralStageView({
     initialGraphOpen ? 'construction' : initialInspectorOpen ? 'inspector' : null,
   )
   const [selectedSubject, setSelectedSubject] = useState<boolean>(initialInspectorOpen)
+  const selectedSubjectRef = useRef<boolean>(selectedSubject)
+  selectedSubjectRef.current = selectedSubject
+  const [pickedEntity, setPickedEntity] = useState<PickedStageEntity | null>(null)
+  const pickedEntityRef = useRef<PickedStageEntity | null>(null)
+  pickedEntityRef.current = pickedEntity
   const [selectedHandleId, setSelectedHandleId] = useState<string | null>(null)
+  const selectedHandleIdRef = useRef<string | null>(null)
+  selectedHandleIdRef.current = selectedHandleId
+  const stateHydratedRef = useRef(false)
+  const lastPersistedKeyRef = useRef('')
   const [selectedNodeId, setSelectedNodeId] = useState<string>(() => world.listNodes()[0]?.id ?? '')
   const [inspectorTab, setInspectorTab] = useState<'subject' | 'operator'>('subject')
   const [timeInput, setTimeInput] = useState(() => world.getTimeline().currentTime.toFixed(1))
@@ -408,6 +489,7 @@ export function ProceduralStageView({
     return getTheoremBridge()?.presentation?.now?.()?.exclusions ?? []
   })
   const [dockHeight, setDockHeight] = useState(52)
+  const [hostMode, setHostMode] = useState<TheoremBridgePresentation['mode']>(undefined)
   const [appearance, setAppearance] = useState<ArtifactAppearanceState>(() => {
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -466,16 +548,193 @@ export function ProceduralStageView({
     }
   }, [])
 
+  // Track live OS/browser reduced-motion preference changes
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = (event: MediaQueryListEvent) => {
+      setAppearance((prev) => ({ ...prev, reducedMotion: event.matches }))
+      if (event.matches && world.getTimeline().playing) {
+        world.setPlaying(false)
+      }
+    }
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
+  }, [world])
+
+  // Announce dark stage tone & active presentation mode to mounted Theorem shell
+  useEffect(() => {
+    const degradedReason =
+      deviceLossStatus.reason ?? lastRenderReceiptRef.current?.degradedReason
+    void getTheoremBridge()?.stage?.({
+      tone: 'dark',
+      presentationMode,
+      title: world.title,
+      ...(degradedReason ? { degradedReason } : {}),
+    })
+  }, [presentationMode, world.title, deviceLossStatus.reason])
+
+  // Hydrate persisted world snapshot from `window.theorem.state('procedural-world')`
+  // on fresh reopen so edited params, camera, representation, and live extensions survive reload.
+  const stateCollectionRef = useRef<{
+    get?: (key: string) => unknown
+    set?: (key: string, value: unknown) => Promise<void>
+  } | null>(null)
+  const [stateReady, setStateReady] = useState(false)
+
+  useEffect(() => {
+    const openState = getTheoremBridge()?.state
+    if (!openState) {
+      stateHydratedRef.current = true
+      setStateReady(true)
+      return
+    }
+    let alive = true
+    void Promise.resolve(openState('procedural-world'))
+      .then((collection) => {
+        if (!alive) return
+        if (collection && typeof collection === 'object') {
+          stateCollectionRef.current = collection
+          const rawJson = collection.get?.('snapshotJson')
+          const raw =
+            typeof rawJson === 'string'
+              ? (() => {
+                  try {
+                    return JSON.parse(rawJson) as unknown
+                  } catch {
+                    return null
+                  }
+                })()
+              : collection.get?.('snapshot')
+          if (raw && typeof raw === 'object') {
+            const rec = raw as {
+              package?: Record<string, unknown>
+              presentationMode?: ProceduralPresentationMode
+              liveEdits?: unknown
+            }
+            const pkg = rec.package
+            if (
+              pkg &&
+              typeof pkg === 'object' &&
+              (pkg.id === world.id || pkg.worldId === world.worldId) &&
+              typeof pkg.revision === 'number' &&
+              pkg.revision >= world.revision
+            ) {
+              const adopted = world.adoptHandoff({
+                schema: 'theorem.procedural-handoff/1',
+                payload: { package: pkg, ...(Array.isArray(rec.liveEdits) ? { liveEdits: rec.liveEdits } : {}) },
+              })
+              if (adopted.ok) {
+                lastPersistedKeyRef.current = `${world.revision}:${world.activeBindingRevision}:${rec.presentationMode ?? presentationMode}:${world.listAuthoredOperators().length}`
+                setVersion((v) => v + 1)
+              }
+            }
+            if (
+              rec.presentationMode === 'shaded' ||
+              rec.presentationMode === 'raster-ascii' ||
+              rec.presentationMode === 'semantic-glyphs'
+            ) {
+              setPresentationMode(rec.presentationMode)
+            }
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn('[procedural] state hydrate failed', err)
+      })
+      .finally(() => {
+        if (!alive) return
+        stateHydratedRef.current = true
+        setStateReady(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [world])
+
+  // Debounce-persist committed world edits & representation changes to `window.theorem.state`
+  // as an atomic JSON string (safe for LoroMap value encoding without undefined fields).
+  // Keyed on committed revision/binding/mode/operator-count (NOT per-frame animation ticks!)
+  // so continuous playback never starves the debounce timer.
+  const authoredOpCount = world.listAuthoredOperators().length
+  const persistKey = `${world.revision}:${world.activeBindingRevision}:${presentationMode}:${authoredOpCount}`
+  useEffect(() => {
+    const store = stateCollectionRef.current
+    if (!store?.set || !stateReady || !stateHydratedRef.current) return
+    if (persistKey === lastPersistedKeyRef.current) return
+    const timer = window.setTimeout(() => {
+      lastPersistedKeyRef.current = persistKey
+      const pkg = world.exportPackage()
+      const encoded = JSON.stringify({
+        schema: 'theorem.procedural-state/1',
+        presentationMode,
+        package: pkg,
+        liveEdits: world.exportHandoff().liveEdits,
+      })
+      void store.set
+        ?.('snapshotJson', encoded)
+        ?.then(() => {
+          // Re-publish any active 3D entity selection against the newly committed
+          // document revision so the host's selection cap stays live with fresh values.
+          const currentPick = pickedEntityRef.current
+          if (currentPick) {
+            const semNode = world
+              .getSemanticGraph()
+              ?.nodes.find((n) => n.id === currentPick.id)
+            const refreshed: PickedStageEntity = semNode
+              ? {
+                  ...currentPick,
+                  label: semNode.label ?? currentPick.label,
+                  value: semNode.value,
+                  unit: semNode.unit,
+                  provenance: semNode.provenance,
+                  uncertainty: semNode.uncertainty,
+                }
+              : currentPick
+            setPickedEntity(refreshed)
+            void getTheoremBridge()?.select?.({
+              label: refreshed.label,
+              ids: [refreshed.id],
+              state: {
+                entityId: refreshed.id,
+                entityLabel: refreshed.label,
+                ...(refreshed.value !== undefined ? { value: refreshed.value } : {}),
+                ...(refreshed.unit ? { unit: refreshed.unit } : {}),
+                ...(refreshed.provenance ? { provenance: refreshed.provenance } : {}),
+                ...(refreshed.uncertainty !== undefined
+                  ? { uncertainty: refreshed.uncertainty }
+                  : {}),
+                sourceFrameToken: refreshed.sourceFrameToken,
+                sceneRevision: refreshed.sceneRevision,
+              },
+            })
+          }
+        })
+        .catch((err) => {
+          console.warn('[procedural] state persist failed', err)
+        })
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [world, stateReady, persistKey, presentationMode])
+
   // Subscribe to Theorem's real presentation/exclusion bridge (`BlockFrame` -> `followPresentation`)
   useEffect(() => {
     const bridge = getTheoremBridge()
     if (!bridge?.presentation?.onChange) return
     const current = bridge.presentation.now?.()
     if (current?.exclusions) setHostExclusions(current.exclusions)
+    if (current?.mode) setHostMode(current.mode)
     return bridge.presentation.onChange((p) => {
       setHostExclusions(p.exclusions ?? [])
+      setHostMode(p.mode)
     })
   }, [])
+  // Expanded in Theorem, the host's composer carries this App's registered
+  // controls as its own tools (document-app, artifact-composer-slot): the
+  // composer and the App's controls are one surface, so the App's own dock
+  // stands down rather than repeat them over the picture.
+  const composerCarriesControls =
+    hostMode === 'expanded' && Boolean(getTheoremBridge()?.controls?.register)
 
   // Compute measured composer/viewport layout (zero hardcoded offsets when host exclusions exist)
   const layoutMetrics = useMemo(() => {
@@ -498,10 +757,10 @@ export function ProceduralStageView({
       visualViewportTop: viewport.vvTop,
       visualViewportHeight: viewport.vvHeight,
       exclusions: effectiveExclusions,
-      dockHeight,
+      dockHeight: composerCarriesControls ? 0 : dockHeight,
       layout: layoutComp,
     })
-  }, [hostExclusions, composerClearancePx, viewport, dockHeight, layoutComp])
+  }, [hostExclusions, composerClearancePx, viewport, dockHeight, layoutComp, composerCarriesControls])
 
   const placement = useMemo(
     () => resolveContributionPlacement(contributions, { compact: layoutMetrics.compact }),
@@ -510,21 +769,21 @@ export function ProceduralStageView({
 
   // Register views on the single canonical world (unmount never disposes world: AIC-09)
   useEffect(() => {
-    const unmountStage = world.mountView('stage-3d')
+    const unmountStage = world.mountView(stageViewId)
     return () => unmountStage()
-  }, [world])
+  }, [world, stageViewId])
 
   useEffect(() => {
     if (activePanel !== 'construction') return
-    const unmount = world.mountView('operator-graph')
+    const unmount = world.mountView(`operator-graph-${scopeId}`, false)
     return () => unmount()
-  }, [world, activePanel])
+  }, [world, activePanel, scopeId])
 
   useEffect(() => {
     if (activePanel !== 'inspector') return
-    const unmount = world.mountView('data-inspector')
+    const unmount = world.mountView(`data-inspector-${scopeId}`, false)
     return () => unmount()
-  }, [world, activePanel])
+  }, [world, activePanel, scopeId])
 
   // Subscribe to canonical world mutations
   useEffect(() => {
@@ -587,6 +846,7 @@ export function ProceduralStageView({
     if (!handoff) return
     const unregExport = handoff.registerExporter?.(() => {
       const latestEval = world.getLatestEvaluation()
+      const taken = world.exportHandoff()
       return {
         schema: 'theorem.procedural-handoff/1',
         required: true,
@@ -595,6 +855,8 @@ export function ProceduralStageView({
         payload: {
           package: world.exportPackage(),
           deltaSeqWatermark: world.currentDeltaSeq,
+          liveEdits: taken.liveEdits,
+          capture: taken.capture,
         },
       }
     })
@@ -607,11 +869,7 @@ export function ProceduralStageView({
       )
       const renderer = rendererRef.current
       if (renderer) {
-        const latest = world.getLatestEvaluation()
-        lastRenderReceiptRef.current = renderer.render(
-          latest.composite,
-          (id) => world.getAsset(id)?.dataUrl,
-        )
+        lastRenderReceiptRef.current = drawAndKeep(renderer, world, world.getLatestEvaluation(), renderedFrames.current)
       }
       return res
     })
@@ -620,11 +878,7 @@ export function ProceduralStageView({
       if (!outcome.ok) return outcome
       const renderer = rendererRef.current
       if (renderer) {
-        const latest = world.getLatestEvaluation()
-        const receipt = renderer.render(
-          latest.composite,
-          (id) => world.getAsset(id)?.dataUrl,
-        )
+        const receipt = drawAndKeep(renderer, world, world.getLatestEvaluation(), renderedFrames.current)
         lastRenderReceiptRef.current = receipt
         if (!receipt.shadersReady || !receipt.subjectRendered) {
           return {
@@ -659,17 +913,16 @@ export function ProceduralStageView({
       const rerenderNow = () => {
         const renderer = rendererRef.current
         if (!renderer) return lastRenderReceiptRef.current
-        const latest = world.getLatestEvaluation()
-        const receipt = renderer.render(
-          latest.composite,
-          (id) => world.getAsset(id)?.dataUrl,
-        )
+        const receipt = drawAndKeep(renderer, world, world.getLatestEvaluation(), renderedFrames.current)
         lastRenderReceiptRef.current = receipt
         return receipt
       }
+      const temporal = operateTemporal(world, request, rerenderNow)
+      if (temporal) return temporal
       switch (request.action) {
         case 'inspect': {
           const latest = world.getLatestEvaluation()
+          const picked = selectionOf(world)
           return {
             ok: true,
             status: 'ok',
@@ -681,6 +934,16 @@ export function ProceduralStageView({
             data: {
               title: world.title,
               timeline: world.getTimeline(),
+              temporal: inspectTemporal(world),
+              // The person's pick in any view of this world, not only this one.
+              selectedOutput: picked?.instanceId === world.instanceId ? {
+                ...picked,
+                status: picked.stateDigest === latest.stateDigest &&
+                  picked.revision === latest.revision && picked.activeBindingRevision === latest.activeBindingRevision &&
+                  picked.time === latest.time && picked.tick === world.currentTick &&
+                  picked.resourceId === latest.traces.find(t => t.nodeId === picked.nodeId)?.resourceId
+                    ? 'current' : 'stale-frame',
+              } : null,
               nodes: world.listNodes().map((n) => ({
                 id: n.id,
                 opType: n.opType,
@@ -706,7 +969,33 @@ export function ProceduralStageView({
                 label: c.label,
                 kind: c.kind,
               })),
+              presentationMode: presentationModeRef.current,
+              selection: pickedEntityRef.current
+                ? {
+                    ...pickedEntityRef.current,
+                    selectedHandleId: selectedHandleIdRef.current,
+                  }
+                : selectedSubjectRef.current
+                  ? {
+                      id: world.id,
+                      label: world.title,
+                      selectedHandleId: selectedHandleIdRef.current,
+                      sourceFrameToken: lastRenderReceiptRef.current?.sourceFrameToken ?? '',
+                    }
+                  : null,
+              semanticGraph: world.getSemanticGraph(),
+              visualEncoding: world.getVisualEncoding(),
+              traces: latest.traces.map((tr) => ({
+                nodeId: tr.nodeId,
+                opType: tr.opType,
+                label: tr.label,
+                durationMs: Number(tr.durationMs.toFixed(2)),
+                cached: Boolean(tr.cached),
+                summary: tr.summary,
+                error: tr.error,
+              })),
               renderer: lastRenderReceiptRef.current,
+              rendererTelemetry: rendererRef.current?.getTelemetry() ?? null,
             },
           }
         }
@@ -920,6 +1209,10 @@ export function ProceduralStageView({
       onAsciiReady: () => {
         setVersion((v) => v + 1)
       },
+      onDeviceLossChange: (status) => {
+        setDeviceLossStatus(status)
+        setVersion((v) => v + 1)
+      },
     })
     rendererRef.current = renderer
     setRenderEngine(renderer.getEngine())
@@ -944,10 +1237,7 @@ export function ProceduralStageView({
           ? prev
           : { width: w, height: h, vvTop, vvHeight },
       )
-      const receipt = renderer.render(
-        world.getLatestEvaluation().composite,
-        (id) => world.getAsset(id)?.dataUrl,
-      )
+      const receipt = drawAndKeep(renderer, world, world.getLatestEvaluation(), renderedFrames.current)
       lastRenderReceiptRef.current = receipt
       onRenderReceiptRef.current?.(receipt)
       maybeAnnounceSceneReady(receipt, true)
@@ -967,10 +1257,7 @@ export function ProceduralStageView({
       ).then(() => {
         if (!alive) return
         assetsSettledRef.current = true
-        const receipt = renderer.render(
-          world.getLatestEvaluation().composite,
-          (id) => world.getAsset(id)?.dataUrl,
-        )
+        const receipt = drawAndKeep(renderer, world, world.getLatestEvaluation(), renderedFrames.current)
         lastRenderReceiptRef.current = receipt
         maybeAnnounceSceneReady(receipt, true)
       })
@@ -1014,14 +1301,23 @@ export function ProceduralStageView({
     const renderer = rendererRef.current
     if (!renderer) return
     renderer.setPresentationMode(presentationMode)
-    const receipt = renderer.render(
-      evaluation.composite,
-      (id) => world.getAsset(id)?.dataUrl,
-    )
+    const receipt = drawAndKeep(renderer, world, evaluation, renderedFrames.current)
+    displayedEvaluation.current = evaluation
     lastRenderReceiptRef.current = receipt
     onRenderReceiptRef.current?.(receipt)
     maybeAnnounceSceneReady(receipt, true)
   }, [evaluation, world, viewport, presentationMode, maybeAnnounceSceneReady])
+
+  useEffect(() => {
+    const renderer = rendererRef.current
+    if (!renderer || activePanel !== 'inspector' || inspectorTab !== 'operator') return
+    const points = probeAnchors(evaluation, selectedNodeId).flatMap(({ id, point }) => {
+      const p = renderer.projectWorldToScreen(point)
+      return p.visible && p.x >= 0 && p.y >= 0 && p.x < viewport.width && p.y < viewport.height
+        ? [{ id, x: p.x, y: p.y }] : []
+    })
+    setAnchors(points)
+  }, [activePanel, inspectorTab, selectedNodeId, evaluation, viewport, presentationMode])
 
   // Single shared playback loop (never advances per view; reducedMotion slows/pauses cleanly)
   useEffect(() => {
@@ -1040,12 +1336,12 @@ export function ProceduralStageView({
     const tick = (now: number) => {
       const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000)) * speedScale
       lastTs = now
-      world.advanceClock(dt, true)
+      world.tickCoordinator(dt, stageViewId, true)
       rafId = window.requestAnimationFrame(tick)
     }
     rafId = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(rafId)
-  }, [timeline.playing, appearance.reducedMotion, world])
+  }, [timeline.playing, appearance.reducedMotion, world, stageViewId])
 
   const handles = useMemo(
     () => (resolveHandles ? resolveHandles(evaluation, world) : []),
@@ -1102,14 +1398,135 @@ export function ProceduralStageView({
     focusReturnRef.current = null
   }, [])
 
+  const resolvePickedSemanticEntity = useCallback(
+    (pickedId: string, sourceFrameToken: string, sceneRevision: number): PickedStageEntity => {
+      const normalized = pickedId
+        .replace(/^solid:/, '')
+        .replace(/:edges$/, '')
+        .replace(/:curve$/, '')
+        .replace(/:pts$/, '')
+      const graph = world.getSemanticGraph()
+      const matchedNode = graph?.nodes.find(
+        (n) =>
+          n.id === pickedId ||
+          n.id === normalized ||
+          normalized.endsWith(`:${n.id}`) ||
+          normalized.endsWith(`-${n.id}`) ||
+          normalized.includes(n.id),
+      )
+      if (matchedNode) {
+        const { id, label, value, unit, provenance, uncertainty, ...rest } = matchedNode
+        return {
+          id,
+          label: label ?? id,
+          value,
+          ...(unit !== undefined ? { unit } : {}),
+          ...(provenance !== undefined ? { provenance } : {}),
+          ...(uncertainty !== undefined ? { uncertainty } : {}),
+          sourceFrameToken,
+          sceneRevision,
+          metadata: Object.keys(rest).length > 0 ? rest : undefined,
+        }
+      }
+      const matchedHandle = handlesRef.current.find(
+        (h) => h.id === normalized || normalized.includes(h.id),
+      )
+      if (matchedHandle) {
+        return {
+          id: matchedHandle.id,
+          label: matchedHandle.label,
+          value: matchedHandle.value,
+          ...(matchedHandle.unit ? { unit: matchedHandle.unit } : {}),
+          sourceFrameToken,
+          sceneRevision,
+        }
+      }
+      return {
+        id: normalized,
+        label: normalized,
+        sourceFrameToken,
+        sceneRevision,
+      }
+    },
+    [world],
+  )
+
+  const selectEntity = useCallback(
+    (entity: PickedStageEntity, openInspector = false, trigger?: HTMLElement | null) => {
+      setSelectedSubject(true)
+      setPickedEntity(entity)
+      pickedEntityRef.current = entity
+      const bridge = getTheoremBridge()
+      void bridge?.select?.({
+        label: entity.label,
+        ids: [entity.id],
+        state: {
+          entityId: entity.id,
+          label: entity.label,
+          ...(entity.value !== undefined ? { value: entity.value } : {}),
+          ...(entity.unit !== undefined ? { unit: entity.unit } : {}),
+          ...(entity.provenance !== undefined ? { provenance: entity.provenance } : {}),
+          ...(entity.uncertainty !== undefined ? { uncertainty: entity.uncertainty } : {}),
+          sourceFrameToken: entity.sourceFrameToken,
+          sceneRevision: entity.sceneRevision,
+          presentationMode,
+          worldId: world.worldId,
+          instanceId: world.instanceId,
+          revision: world.revision,
+          time: Number(world.getTimeline().currentTime.toFixed(2)),
+          ...(entity.metadata ? { metadata: entity.metadata } : {}),
+        },
+      })
+      setLiveStatus(
+        `Selected ${entity.label}${entity.value !== undefined ? `: ${entity.value}${entity.unit ? ` ${entity.unit}` : ''}` : ''}.`,
+      )
+      if (openInspector) {
+        setInspectorTab('subject')
+        openPanel('inspector', trigger)
+      }
+    },
+    [world, openPanel, presentationMode],
+  )
+
   const selectSubject = useCallback(
     (openInspector = false, trigger?: HTMLElement | null) => {
       setSelectedSubject(true)
+      setSelection(world, null)
+      const token = lastRenderReceiptRef.current?.sourceFrameToken ?? ''
+      const graph = world.getSemanticGraph()
+      const firstNode = graph?.nodes[0]
+      const entity: PickedStageEntity = firstNode
+        ? {
+            id: firstNode.id,
+            label: firstNode.label ?? firstNode.id,
+            value: firstNode.value,
+            ...(firstNode.unit ? { unit: firstNode.unit } : {}),
+            ...(firstNode.provenance ? { provenance: firstNode.provenance } : {}),
+            ...(firstNode.uncertainty !== undefined ? { uncertainty: firstNode.uncertainty } : {}),
+            sourceFrameToken: token,
+            sceneRevision: world.revision,
+          }
+        : {
+            id: world.id,
+            label: world.title,
+            sourceFrameToken: token,
+            sceneRevision: world.revision,
+          }
+      setPickedEntity(entity)
+      pickedEntityRef.current = entity
       const bridge = getTheoremBridge()
       void bridge?.select?.({
-        label: world.title,
-        ids: handlesRef.current.map((h) => h.id),
+        label: entity.label,
+        ids: [entity.id, ...handlesRef.current.map((h) => h.id)],
         state: {
+          entityId: entity.id,
+          label: entity.label,
+          ...(entity.value !== undefined ? { value: entity.value } : {}),
+          ...(entity.unit !== undefined ? { unit: entity.unit } : {}),
+          ...(entity.provenance !== undefined ? { provenance: entity.provenance } : {}),
+          ...(entity.uncertainty !== undefined ? { uncertainty: entity.uncertainty } : {}),
+          sourceFrameToken: token,
+          presentationMode,
           worldId: world.worldId,
           instanceId: world.instanceId,
           revision: world.revision,
@@ -1121,17 +1538,20 @@ export function ProceduralStageView({
         openPanel('inspector', trigger)
       }
     },
-    [world, openPanel],
+    [world, openPanel, presentationMode],
   )
 
   const clearSelection = useCallback(() => {
     setSelectedSubject(false)
+    setPickedEntity(null)
+    pickedEntityRef.current = null
     setSelectedHandleId(null)
+    setSelection(world, null)
     if (activePanel === 'inspector') {
       setActivePanel(null)
     }
     void getTheoremBridge()?.select?.(null)
-  }, [activePanel])
+  }, [activePanel, world])
 
   const handleResetView = useCallback(() => {
     if (onResetView) {
@@ -1223,6 +1643,22 @@ export function ProceduralStageView({
 
     unsubs.push(
       reg({
+        name: 'view.presentation',
+        label: 'Presentation mode',
+        kind: 'choice',
+        options: ['shaded', 'raster-ascii', 'semantic-glyphs'],
+        read: () => presentationMode,
+        set: (val) => {
+          const next = String(val)
+          if (next === 'shaded' || next === 'raster-ascii' || next === 'semantic-glyphs') {
+            setPresentationMode(next)
+          }
+        },
+      }),
+    )
+
+    unsubs.push(
+      reg({
         name: 'history.undo',
         label: 'Undo change',
         kind: 'action',
@@ -1298,7 +1734,7 @@ export function ProceduralStageView({
     return () => {
       for (const fn of unsubs) fn()
     }
-  }, [world, timeline.continuous, timeline.duration, shotIdsKey, handleIdsKey, contributionIdsKey, notify])
+  }, [world, timeline.continuous, timeline.duration, shotIdsKey, handleIdsKey, contributionIdsKey, notify, presentationMode])
 
   // Keyboard hygiene: Escape closes active panel & restores focus; Space/Arrows never hijack inputs (AIC-07)
   useEffect(() => {
@@ -1391,9 +1827,7 @@ export function ProceduralStageView({
           }
         }
         const ev = world.seek(t)
-        if (renderer) {
-          renderer.render(ev.composite, (id) => world.getAsset(id)?.dataUrl)
-        }
+        if (renderer) drawAndKeep(renderer, world, ev, renderedFrames.current)
         return {
           time: ev.time,
           revision: ev.revision,
@@ -1548,7 +1982,7 @@ export function ProceduralStageView({
   )
 
   const selectedTrace: NodeEvaluationTrace | undefined = useMemo(
-    () => evaluation.traces.find((tr) => tr.nodeId === selectedNodeId) ?? evaluation.traces[0],
+    () => evaluation.traces.find((tr) => tr.nodeId === selectedNodeId),
     [evaluation.traces, selectedNodeId],
   )
 
@@ -1557,13 +1991,57 @@ export function ProceduralStageView({
     [nodes, selectedTrace, selectedNodeId],
   )
 
-  const authoredSource = useMemo(() => {
-    if (!selectedNode) return null
-    const authored = world.listAuthoredOperators().find((a) => a.opType === selectedNode.opType)
-    if (authored) return authored.source
-    if (typeof selectedNode.params.source === 'string') return selectedNode.params.source
-    return null
-  }, [selectedNode, world])
+  const authoredOperator = useMemo(() => {
+    if (activePanel !== 'inspector' || inspectorTab !== 'operator' || !selectedNode) return undefined
+    return readProbeSource(world, selectedNode.id)
+  }, [activePanel, inspectorTab, selectedNode, world])
+
+  function editProbedParam(nodeId: string, key: string, value: number | boolean) {
+    try {
+      const receipt = world.setNodeParamsFenced(nodeId, { [key]: value }, {
+        label: `Edit ${nodeId}.${key}`, expectedRevision: evaluation.revision,
+        expectedBindingRevision: evaluation.activeBindingRevision, writeSet: [nodeId],
+      })
+      if (receipt.status !== 'applied' && receipt.status !== 'already-applied') notify(receipt.reason ?? receipt.status)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Parameter edit failed.')
+    }
+  }
+
+  // A selection names the frame it was made in, at that frame's tick; when the
+  // clock has moved on, world.inspect reports it as stale rather than refusing it.
+  function publishProbeSelection(frame: GraphEvaluationResult, nodeId: string, label: string, detail: Record<string, unknown>) {
+    if (world.revision !== frame.revision) {
+      notify('The frame changed. Select the value again.')
+      return
+    }
+    const drawn = [...renderedFrames.current.values()].find((each) => each.evaluation === frame)
+    const trace = frame.traces.find(t => t.nodeId === nodeId)
+    const authored = readProbeSource(world, nodeId)
+    const sourceSpan = authored && { sourceId: authored.id, start: 0, end: authored.source.length, sourceSha256: authored.sourceSha256 }
+    const state = { ...detail, nodeId, sourceSpan, resourceId: trace?.resourceId,
+      instanceId: world.instanceId, worldId: frame.worldId, runId: frame.runId, revision: frame.revision,
+      activeBindingRevision: frame.activeBindingRevision, time: frame.time, tick: drawn ? drawn.tick : world.currentTick, stateDigest: frame.stateDigest }
+    setSelection(world, state)
+    void getTheoremBridge()?.select?.({ label, ids: typeof detail.subjectId === 'string' ? [detail.subjectId, nodeId] : [nodeId], state })
+  }
+
+  async function inspectCanvasPoint(x: number, y: number, canvas: HTMLCanvasElement) {
+    const renderer = rendererRef.current
+    if (!renderer) return
+    const hit = await renderer.pickAt(x, y)
+    if (!hit || hit.status === 'unavailable') { notify('Picking is unavailable in this renderer.'); return }
+    const pick = renderer === rendererRef.current ? resolveStagePick(hit, renderedFrames.current, world.revision) : { refused: 'frame-changed' as const }
+    if ('refused' in pick) {
+      notify(pick.refused === 'frame-changed' ? 'The frame changed. Select the subject again.' : 'No producing operator resolved at this point.')
+      return
+    }
+    const { frame, token, producer } = pick
+    setSelectedNodeId(producer.nodeId)
+    setInspectorTab('operator')
+    openPanel('inspector', canvas)
+    publishProbeSelection(frame.evaluation, producer.nodeId, producer.subjectId, { ...producer, sourceFrameToken: token })
+  }
 
   const commitTimeInput = () => {
     const parsed = Number.parseFloat(timeInput)
@@ -1785,10 +2263,69 @@ export function ProceduralStageView({
         ref={canvasRef}
         id={`scene-${scopeId}`}
         tabIndex={0}
-        aria-label={`${world.title}. Press Enter or click to select the subject; press Space to play or pause. Open More actions for exact values, construction, and appearance.`}
-        onClick={() => {
+        aria-label={`${world.title}. Press Enter or click to select an object or the subject; press Space to play or pause. Double-click a rendered object to inspect its operator. Open More actions for exact values, construction, and appearance.`}
+        onPointerUp={event => {
+          // A double tap opens the probe as a double-click does. The stage
+          // recognises it itself: touch browsers fire `dblclick` only sometimes.
+          if (event.pointerType !== 'touch') return
+          const tap = { x: event.clientX, y: event.clientY, at: event.timeStamp }
+          if (!isSecondTap(lastTap.current, tap)) {
+            lastTap.current = tap
+            return
+          }
+          lastTap.current = null
+          doubleTapAt.current = event.timeStamp
+          const canvas = event.currentTarget
+          const bounds = canvas.getBoundingClientRect()
+          void inspectCanvasPoint(event.clientX - bounds.left, event.clientY - bounds.top, canvas)
+        }}
+        onDoubleClick={event => {
+          // Already opened by the double tap this event was synthesised from.
+          if (event.timeStamp - doubleTapAt.current < 800) return
+          const canvas = event.currentTarget
+          const bounds = canvas.getBoundingClientRect()
+          void inspectCanvasPoint(event.clientX - bounds.left, event.clientY - bounds.top, canvas)
+        }}
+        onClick={(e) => {
+          // The second tap's click belongs to the double tap: it must not pick again.
+          if (e.timeStamp - doubleTapAt.current < 800) return
+          if (activePanel === 'inspector' && inspectorTab === 'operator') {
+            const canvas = e.currentTarget
+            const bounds = canvas.getBoundingClientRect()
+            void inspectCanvasPoint(e.clientX - bounds.left, e.clientY - bounds.top, canvas)
+            return
+          }
           if (activePanel !== null && activePanel !== 'inspector') {
             closePanel(false)
+            return
+          }
+          const canvas = canvasRef.current
+          const renderer = rendererRef.current
+          if (canvas && renderer) {
+            const rect = canvas.getBoundingClientRect()
+            const x = e.clientX - rect.left
+            const y = e.clientY - rect.top
+            void renderer.pickAt(x, y).then((hit) => {
+              if (hit && hit.status === 'hit' && hit.pickedId) {
+                const semanticIds = new Set(
+                  (world.getSemanticGraph()?.nodes ?? []).map((n) => n.id),
+                )
+                const resolvedId =
+                  hit.candidates?.find((id) => semanticIds.has(id)) ?? hit.pickedId
+                const entity = resolvePickedSemanticEntity(
+                  resolvedId,
+                  hit.binding.sourceFrameToken,
+                  hit.binding.sceneRevision,
+                )
+                selectEntity(entity, false)
+                return
+              }
+              if (!selectedSubject) {
+                selectSubject(false)
+              } else {
+                clearSelection()
+              }
+            })
             return
           }
           if (!selectedSubject) {
@@ -1809,6 +2346,36 @@ export function ProceduralStageView({
           height: '100%',
         }}
       />
+
+      {activePanel === 'inspector' && inspectorTab === 'operator' && anchors.map((point, index) => (
+        <span aria-hidden="true" key={index} data-probe-subject={point.id} style={{ pointerEvents: 'none',
+          position: 'absolute', left: point.x, top: point.y, transform: 'translate(-50%, -50%)', width: 12, height: 12,
+          borderRadius: '50%', border: `2px solid ${tokens.accent}`, boxShadow: `0 0 0 1px ${tokens.solid}` }} />
+      ))}
+      {(deviceLossStatus.lost || lastRenderReceiptRef.current?.degradedReason) && (
+        <div
+          role="alert"
+          data-stage-degraded=""
+          style={{
+            position: 'fixed',
+            top: 14,
+            right: 16,
+            zIndex: 25,
+            padding: '6px 12px',
+            borderRadius: 10,
+            background: 'rgba(24, 18, 12, 0.9)',
+            border: '1px solid rgba(251, 191, 36, 0.55)',
+            color: '#fef3c7',
+            fontSize: 12,
+            fontWeight: 500,
+            maxWidth: 320,
+          }}
+        >
+          {deviceLossStatus.lost
+            ? `Graphics context interrupted (${deviceLossStatus.reason ?? 'recovering'})`
+            : `Fallback active: ${lastRenderReceiptRef.current?.degradedReason}`}
+        </div>
+      )}
 
       {/* Screen-reader polite status announcements */}
       <div
@@ -1844,9 +2411,14 @@ export function ProceduralStageView({
                 : 'rgba(242, 237, 246, 0.86)',
             color: tokens.muted,
             fontSize: 12,
+            lineHeight: 1.35,
             letterSpacing: '0.015em',
             pointerEvents: 'none',
-            whiteSpace: 'nowrap',
+            maxWidth: 'calc(100% - 24px)',
+            textAlign: 'center',
+            whiteSpace: isCompact ? 'normal' : 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
             zIndex: 6,
           }}
         >
@@ -1985,6 +2557,7 @@ export function ProceduralStageView({
       )}
 
       {/* Surface 2: ONE shared quiet frosted-glass Artifact Dock directly above the measured composer */}
+      {!composerCarriesControls && (
       <nav
         ref={dockRef}
         data-artifact-dock="true"
@@ -2216,6 +2789,7 @@ export function ProceduralStageView({
           {renderIcon('more', 18)}
         </button>
       </nav>
+      )}
 
       {/* FLOATING PANEL: Artifact Actions Menu (`More`) */}
       {activePanel === 'more' && (
@@ -2778,38 +3352,14 @@ export function ProceduralStageView({
                 </select>
               </label>
 
-              {selectedTrace && (
-                <div
-                  style={{
-                    borderRadius: 12,
-                    background: tokens.control,
-                    padding: 10,
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ fontWeight: 600, marginBottom: 4 }}>{selectedTrace.label}</div>
-                  <div style={{ fontSize: 11, color: tokens.muted, marginBottom: 6 }} translate="no">
-                    {selectedTrace.opType} · {selectedTrace.durationMs.toFixed(2)}ms · rev {world.revision}
-                  </div>
-                  <div style={{ fontSize: 12, marginBottom: 6 }}>{selectedTrace.summary}</div>
-                  <pre
-                    style={{
-                      margin: 0,
-                      padding: 8,
-                      borderRadius: 8,
-                      background: 'rgba(0,0,0,0.22)',
-                      color: tokens.text,
-                      fontSize: 11,
-                      overflowX: 'auto',
-                      maxHeight: 130,
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                    }}
-                    translate="no"
-                  >
-                    {JSON.stringify(selectedTrace.preview, null, 2)}
-                  </pre>
-                </div>
-              )}
+              <OperatorProbe key={selectedNodeId} evaluation={evaluation} nodeId={selectedNodeId} edges={edges}
+                authored={authoredOperator} tick={world.currentTick} tokens={tokens} onSelectNode={setSelectedNodeId}
+                onPickPath={(port, path) => {
+                  publishProbeSelection(evaluation, selectedNodeId, path.subjectId, { port, pathId: path.id, subjectId: path.subjectId, producedBy: path.producerNodeId })
+                }}
+                onPickCell={cell => {
+                  publishProbeSelection(evaluation, selectedNodeId, `${selectedNodeId}.${cell.port} (${cell.x}, ${cell.y})`, { ...cell })
+                }} />
 
               {selectedNode && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -2826,10 +3376,8 @@ export function ProceduralStageView({
                             type="checkbox"
                             checked={val}
                             onChange={(e) =>
-                              world.setNodeParams(
-                                selectedNode.id,
-                                { [key]: e.target.checked },
-                                `Toggle ${selectedNode.id}.${key}`,
+                              editProbedParam(
+                                selectedNode.id, key, e.target.checked,
                               )
                             }
                             style={{ width: 18, height: 18, accentColor: tokens.accent }}
@@ -2842,10 +3390,8 @@ export function ProceduralStageView({
                             onChange={(e) => {
                               const parsed = Number.parseFloat(e.target.value)
                               if (Number.isFinite(parsed)) {
-                                world.setNodeParams(
-                                  selectedNode.id,
-                                  { [key]: parsed },
-                                  `Edit ${selectedNode.id}.${key}`,
+                                editProbedParam(
+                                  selectedNode.id, key, parsed,
                                 )
                               }
                             }}
@@ -2854,28 +3400,6 @@ export function ProceduralStageView({
                         )}
                       </label>
                     ))}
-                </div>
-              )}
-
-              {authoredSource && (
-                <div>
-                  <div style={{ fontSize: 11, color: tokens.muted, marginBottom: 4 }}>Authored operator source</div>
-                  <pre
-                    style={{
-                      margin: 0,
-                      padding: 8,
-                      borderRadius: 10,
-                      background: tokens.control,
-                      color: tokens.text,
-                      fontSize: 11,
-                      overflowX: 'auto',
-                      maxHeight: 140,
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                    }}
-                    translate="no"
-                  >
-                    {authoredSource}
-                  </pre>
                 </div>
               )}
 
