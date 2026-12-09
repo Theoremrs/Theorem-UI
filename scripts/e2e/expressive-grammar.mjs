@@ -838,6 +838,23 @@ const pageMetrics = async (page) => {
 // ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
+/** The selection `world.inspect` reports for an App, read through the same
+ * bridge `app.control` reaches, independently of the scripted agent. */
+async function selectedOutputOf(page, documentId) {
+  return page.evaluate(async (documentId) => {
+    const { runningApp } = await import('/src/lib/blocks/running-apps.ts')
+    const rpc = runningApp(documentId)
+    if (!rpc) return { running: false }
+    try {
+      const result = await rpc.request('world.operate', { action: 'inspect' })
+      const sel = result?.data?.selectedOutput ?? null
+      return { running: true, nodeId: sel?.nodeId ?? null, status: sel?.status ?? null }
+    } catch (error) {
+      return { running: true, error: String(error?.message ?? error).slice(0, 200) }
+    }
+  }, documentId)
+}
+
 async function main() {
   if (!existsSync(SERVER_BIN)) throw new Error(`No server binary at ${SERVER_BIN}; set EPG_SERVER_BIN.`)
   await mkdir(EVIDENCE, { recursive: true })
@@ -1082,6 +1099,31 @@ async function main() {
     // drawingBeforeLoss is the positive control: the comparison sees motion at all.
     check('A19.device-loss-recovers-drawing', lost.context === 'webgl' && lost.wasLost && lost.owned >= 1 && lost.ownedRestored && drawingBeforeLoss && drawingAfterLoss && afterLossInk > 0.005, report.resources.deviceLoss)
     check('A19.device-loss-keeps-the-clock', afterLossTick > lossTick, report.resources.deviceLoss)
+
+    // --- One world, two views: a pick in either view is the person's one
+    // selection, and world.inspect reports it whichever view answers.
+    report.user.pickPerView = {}
+    for (const view of ['shaded', 'ascii']) {
+      const canvas = rebuilt.locator(`[data-epg-view="${view}"] canvas`).first()
+      const box = await canvas.boundingBox()
+      const tries = []
+      for (const [fx, fy] of [[0.5, 0.5], [0.4, 0.55], [0.6, 0.45], [0.35, 0.4], [0.65, 0.6]]) {
+        if (!box) break
+        await page.keyboard.press('Escape').catch(() => {})
+        await canvas.dblclick({ position: { x: box.width * fx, y: box.height * fy } })
+        await sleep(700)
+        const probe = await rebuilt.locator(`[data-epg-view="${view}"] section[aria-label="Live operator probe"]`).count()
+        const sel = await selectedOutputOf(page, instrumentId)
+        tries.push({ fx, fy, probe, ...sel })
+        if (probe > 0) break
+      }
+      report.user.pickPerView[view] = tries
+      const opened = tries.find((t) => t.probe > 0)
+      // The probe opening is the positive control: the pick reached this view.
+      check(`A14-mounted.${view}-view-pick-opens-the-probe`, Boolean(opened), { tries })
+      check(`A14-mounted.${view}-view-pick-reported-by-inspect`, Boolean(opened?.nodeId), { tries })
+    }
+    await page.keyboard.press('Escape').catch(() => {})
 
     // --- No per-frame inference: the clock runs, no model request is made.
     const idleBefore = model.calls.length
