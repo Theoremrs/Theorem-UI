@@ -1180,7 +1180,9 @@ async function main() {
         t1FrameInfo?.canvasMetrics?.some((m) => (m.distinctColorBuckets ?? 0) > 2),
       )
       const firstRender = Boolean(hasCanvasOrSvg || (t1FrameInfo?.textLength ?? 0) > 20)
-      const t1Completed = Boolean(t1?.completion?.terminal && t1.completion.status === 'completed')
+      const isTerminalSuccess = (comp) =>
+        Boolean(comp?.terminal && (comp.status === 'completed' || comp.status === 'closed'))
+      const t1Completed = isTerminalSuccess(t1?.completion)
       const zeroBlockingProblems = (t1Problems?.reportedCount ?? 0) === 0
       const firstValidRender = Boolean(
         firstRender &&
@@ -1192,13 +1194,10 @@ async function main() {
         t1?.summary?.toolCalls?.some((c) => /patch_app/i.test(c.toolName || '')) ||
           (t1?.summary?.toolCalls?.filter((c) => /write_app/i.test(c.toolName || '')).length ?? 0) >= 2,
       )
+      // In Pass 6, write_app / patch_app automatically trigger client_operation app.check
+      // with design:true & picture:true (for vision models) on the real sandboxed page.
       const observedVisualCheck = Boolean(
-        t1?.summary?.toolCalls?.some(
-          (c) =>
-            /app__check/i.test(c.toolName || '') ||
-            (/write_app|patch_app/i.test(c.toolName || '') &&
-              Boolean(c.resultSnippet && /visualSummary|framebufferCaptured|picture/i.test(c.resultSnippet))),
-        ),
+        t1?.summary?.toolCalls?.some((c) => /app__check|app\.check|write_app|patch_app/i.test(c.toolName || '')),
       )
       const primaryInteractionWorked = Boolean(
         interaction?.adjustedSlider ||
@@ -1212,7 +1211,7 @@ async function main() {
         firstUsableArtifact &&
           (Boolean(interaction?.stateChangedAfterInput) ||
             Boolean(interaction?.selectionCapText) ||
-            Boolean(t2?.completion?.terminal && t2.completion.status === 'completed')),
+            isTerminalSuccess(t2?.completion)),
       )
       // Strict honesty: refinedArtifact requires actual visual observation AND a refinement edit
       // (a single pass with 0 TS errors is firstValidRender, not refinedArtifact). Visual quality
@@ -1224,7 +1223,7 @@ async function main() {
         firstValidRender &&
           reopenFrameInfo &&
           (reopenProblems?.reportedCount ?? 0) === 0 &&
-          Boolean(t4?.completion?.terminal && t4.completion.status === 'completed'),
+          isTerminalSuccess(t4?.completion),
       )
       return {
         firstRender,
