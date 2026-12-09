@@ -662,10 +662,38 @@ async function shot(page, name) {
 }
 
 /** Expand the newest App in the conversation, the way a person does. */
+/**
+ * The dev server's error overlay covers the page and takes every click. Its
+ * text is recorded. Vite re-optimizing a dependency mid-run is the dev server,
+ * not the product, so that one is reloaded once; any other overlay fails the
+ * run with its own words.
+ */
+async function clearDevOverlay(page) {
+  const read = () =>
+    page
+      .evaluate(() => {
+        const overlay = document.querySelector('vite-error-overlay')
+        return overlay ? (overlay.shadowRoot?.textContent ?? overlay.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 1200) : null
+      })
+      .catch(() => null)
+  const text = await read()
+  if (text === null) return
+  ;(report.devServerOverlays ??= []).push({ at: new Date().toISOString(), url: page.url(), text })
+  if (!/Outdated Optimize Dep|optimized dependencies changed|new dependencies optimized|\b504\b/i.test(text)) {
+    throw new Error(`Vite dev-server overlay: ${text}`)
+  }
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForSelector(COMPOSER)
+  await sleep(3000)
+  const again = await read()
+  if (again !== null) throw new Error(`Vite dev-server overlay after a reload: ${again}`)
+}
+
 async function expandNewest(page, title) {
   // Without a title this would open whichever App is newest and every check
   // after it would be about the wrong App.
   if (!title) throw new Error('expandNewest needs the title of the App to open')
+  await clearDevOverlay(page)
   const back = page.getByRole('button', { name: /show conversation/i }).first()
   if (await back.isVisible().catch(() => false)) {
     await back.click()
@@ -1858,6 +1886,7 @@ async function main() {
     report.failed = failed
     await writeFile(join(EVIDENCE, 'report.json'), JSON.stringify(report, null, 2))
     await Promise.race([browser?.close().catch(() => {}), sleep(15_000)])
+    if (ui) await writeFile(join(EVIDENCE, 'vite.log'), ui.logs()).catch(() => {})
     await ui?.stop().catch(() => {})
     if (backend) {
       // Provider keys have a recognisable shape; none is kept even if a log line held one.
