@@ -91,8 +91,11 @@ export function ModelPicker() {
   const starred = usePickedModels((s) => s.starred)
   const selectedRef = usePickedModels((s) => s.selected)
   const select = usePickedModels((s) => s.select)
-  const { attach: attachGlass, className: glassClassName } =
-    useMenuGlass('composer')
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const { attach: attachGlass, className: glassClassName } = useMenuGlass(
+    'composer',
+    triggerRef,
+  )
   const [open, setOpen] = useState(false)
   const [scope, setScope] = useState<Scope>('all')
   const [query, setQuery] = useState('')
@@ -174,6 +177,7 @@ export function ModelPicker() {
       }}
     >
       <PopoverTrigger
+        ref={triggerRef}
         type="button"
         aria-label={fullLabel}
         title={fullLabel}

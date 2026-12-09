@@ -17,6 +17,7 @@
 // appearance variables — so the composer keeps the size and inset it has in the
 // thread, and the glass's backdrop-filter sees the scene behind it.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { refreshLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { keepClear } from '@/lib/blocks/ui/obstacles'
 
 /** The fixed layer's two elements: the box's parent and the composer's box. */
@@ -68,7 +69,10 @@ export function placeComposer({
   const writing =
     active instanceof HTMLElement && layer.contains(active) ? active : null
   const move = (parent: HTMLElement) => {
-    if (layer.parentElement !== parent) parent.append(layer)
+    if (layer.parentElement !== parent) {
+      parent.append(layer)
+      refreshLiquidGlass()
+    }
     writing?.focus()
   }
   if (!floating || !float) {

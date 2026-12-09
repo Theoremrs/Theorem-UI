@@ -1069,6 +1069,7 @@
 }
 
 .dark {
+  --sheet-top: var(--sheet-from);
   --sheet-shade: color-mix(in srgb, var(--sheet-to), #000 22%);
 }
 
@@ -1408,10 +1409,14 @@
     var(--ink-muted)
   );
   --liquid-see-blur: 6px;
+  --liquid-see-saturate: 1;
   --lg-show: 0.55;
+  --lg-rim-alpha: 1;
+  --lg-backdrop-mode: sheet;
 }
 
 .dark {
+  color-scheme: dark;
   --lg-body: 0.42;
   --lg-rim-body: 0.22;
   --lg-saturate: 1.25;
@@ -1419,13 +1424,81 @@
   --lg-sheen: 0;
   --lg-stroke: 0;
   --lg-shade: 0.4;
+  --liquid-fallback: color-mix(
+    in oklab,
+    var(--surface-composer) 72%,
+    transparent
+  );
+  --liquid-fallback-solid: color-mix(
+    in oklab,
+    var(--surface-composer) 96%,
+    transparent
+  );
   --liquid-contact:
     0 1px 2px rgb(0 0 0 / 0.45), 0 4px 8px -4px rgb(0 0 0 / 0.6);
   --liquid-elevation:
     0 0 0 1px rgb(0 0 0 / 0.55), 0 1px 1px rgb(0 0 0 / 0.35),
     0 10px 22px -8px rgb(0 0 0 / 0.55), 0 30px 60px -24px rgb(0 0 0 / 0.65);
   --glass-ink: color-mix(in oklab, var(--ink) 55%, #fff);
+  --glass-ink-muted: color-mix(
+    in oklab,
+    var(--ink-muted) var(--glass-ink-muted-share, 38%),
+    var(--glass-ink)
+  );
+  --glass-ink-faint: color-mix(
+    in oklab,
+    var(--ink-faint) 40%,
+    var(--ink-muted)
+  );
   --lg-show: 0.5;
+}
+
+/* Dark-stage artifact overlay: establishes an explicit dark color-scheme and
+   obsidian liquid-glass palette so a composer floating over a dark 3D canvas
+   never renders a white light-mode halo or low-contrast dark ink even when
+   the host page is in light mode. */
+[data-stage-tone='dark'],
+.dark[data-stage-tone='dark'] {
+  color-scheme: dark;
+  --sheet-from: #090e18;
+  --sheet-to: #04070e;
+  --sheet-top: #090e18;
+  --sheet-shade: #04070e;
+  --surface-composer: #0f1726;
+  --surface-raised: #141e30;
+  --popover: #0f1726;
+  --popover-foreground: #f1f5f9;
+  --surface-hover: rgb(255 255 255 / 0.1);
+  --hover: rgb(255 255 255 / 0.1);
+  --line-control: rgb(255 255 255 / 0.16);
+  --line-separator: rgb(255 255 255 / 0.12);
+  --ink: #f8fafc;
+  --ink-muted: #d6e2f0;
+  --ink-faint: #b6c4d8;
+  --foreground: #f8fafc;
+  --muted-foreground: #d6e2f0;
+  --focus: #7dd3fc;
+  --link: #7dd3fc;
+  --composer-glass-tone: #0f1726;
+  --lg-tone: #0f1726;
+  --lg-body: 0.64;
+  --lg-rim-body: 0.26;
+  --lg-shade: 0.36;
+  --lg-light: 0;
+  --lg-sheen: 0;
+  --lg-stroke: 0;
+  --lg-show: 0.42;
+  --glass-ink: #f8fafc;
+  --glass-ink-muted: #dbe5f2;
+  --glass-ink-faint: #c2d0e2;
+  --liquid-fallback: rgb(15 23 38 / 0.88);
+  --liquid-fallback-solid: rgb(15 23 38 / 0.96);
+  --liquid-contact:
+    0 1px 2px rgb(0 0 0 / 0.55), 0 4px 10px -4px rgb(0 0 0 / 0.65);
+  --liquid-elevation:
+    0 0 0 1px rgb(255 255 255 / 0.12), 0 2px 4px rgb(0 0 0 / 0.45),
+    0 14px 28px -10px rgb(0 0 0 / 0.65), 0 32px 64px -24px rgb(0 0 0 / 0.72);
+  color: var(--ink);
 }
 
 /* Stone's light muted ink is already dark, so on the pane it keeps more of
@@ -1494,11 +1567,21 @@
     --foreground: var(--glass-ink);
     --muted-foreground: var(--glass-ink-muted);
     background-color: transparent;
-    /* What shows through the thinned body (--lg-show), the conversation
-       with the field, softened by the browser. */
-    -webkit-backdrop-filter: blur(var(--liquid-see-blur));
-    backdrop-filter: blur(var(--liquid-see-blur));
+    /* What shows through the thinned body (--lg-show), the conversation or
+       underlying artifact, softened and colour-preserved by the browser. */
+    -webkit-backdrop-filter: blur(var(--liquid-see-blur))
+      saturate(var(--liquid-see-saturate, 1));
+    backdrop-filter: blur(var(--liquid-see-blur))
+      saturate(var(--liquid-see-saturate, 1));
     border-color: transparent;
+  }
+
+  @media (forced-colors: active) {
+    border: 1px solid CanvasText;
+    background-color: Canvas;
+    color: CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   /* A file held over the composer shows the drop state, not the glass. */
@@ -1736,6 +1819,18 @@
   --lg-sheen: var(--composer-glass-sheen);
 }
 
+/* Preserve crisp obsidian Liquid Glass over dark artifact stages even when the
+   surrounding shell is in dark mode (where `.dark` sets a warm composer tone)
+   or light mode. */
+[data-stage-tone='dark']
+  :is(
+    [data-surface-role='composer'],
+    [data-surface-role='navigation']
+  ).surface-liquid {
+  --composer-glass-tone: #0f1726;
+  --lg-tone: #0f1726;
+}
+
 /* The panel is attached to the rail and the window, so it keeps its own lift
    (floating-card.tsx panel-lift) instead of the composer's ring and shadows,
    and its lower third stays clearer than its upper two-thirds (owner,
@@ -1744,6 +1839,105 @@
   --lg-body-low: calc(var(--lg-body) * 0.4);
   --lg-body-split: 0.667;
   box-shadow: none;
+}
+
+/* When the desktop sidebar or floating composer floats over a full-bleed
+   expanded artifact, switch Liquid Glass to Design-IR `live-backdrop` mode:
+   the browser's backdrop-filter transmits the actual underlying artifact
+   without ever painting the synthetic light-mode `--sheet-top`/`--sheet-shade`
+   gradient into the interior or the 23px bevel rim (preventing the pale
+   acrylic halo and desaturated milky wash). Body transmission, blur, tint,
+   rim opacity, bevel shade, and elevation shadow remain independently controlled. */
+[data-composer-float] [data-surface-role='composer'].surface-liquid,
+[data-navigation-float] [data-surface-role='navigation'].surface-liquid,
+.glass-menu[data-glass-backdrop='live-backdrop'].surface-liquid {
+  --lg-backdrop-mode: live-backdrop;
+  --lg-light: 0;
+  --lg-sheen: 0;
+  --lg-stroke: 0;
+  --liquid-see-blur: 18px;
+  --liquid-see-saturate: 1.35;
+}
+
+/* Light-backdrop artifact (e.g. sunlit courtyard, daylight canvas): neutral
+   cool-warm optical glass tint in oklab with cohesive rim transmission. */
+:is(
+    [data-composer-float][data-stage-tone='light'],
+    :root:not(.dark) [data-composer-float]:not([data-stage-tone])
+  )
+  [data-surface-role='composer'].surface-liquid,
+.glass-menu[data-glass-backdrop='live-backdrop'][data-stage-tone='light'].surface-liquid {
+  --composer-glass-tone: color-mix(in oklab, #ffffff 84%, #e8eef4);
+  --lg-tone: color-mix(in oklab, #ffffff 84%, #e8eef4);
+  --lg-show: 0.64;
+  --lg-rim-alpha: 0.42;
+  --lg-shade: 0.08;
+  --glass-ink: #0f172a;
+  --glass-ink-muted: #334155;
+  --glass-ink-faint: #475569;
+  --liquid-fallback: rgb(248 250 252 / 0.72);
+  --liquid-elevation:
+    0 0 0 1px rgb(15 23 42 / 0.11), 0 2px 6px -1px rgb(15 23 42 / 0.08),
+    0 14px 32px -12px rgb(15 23 42 / 0.22);
+}
+
+[data-navigation-float]:not([data-stage-tone='dark'])
+  [data-surface-role='navigation'].surface-liquid {
+  --composer-glass-tone: color-mix(in oklab, #ffffff 84%, #e8eef4);
+  --lg-tone: color-mix(in oklab, #ffffff 84%, #e8eef4);
+  --lg-body: 0.44;
+  --lg-body-low: 0.24;
+  --lg-show: 0.62;
+  --lg-rim-alpha: 0.42;
+  --lg-shade: 0.08;
+  --glass-ink: #0f172a;
+  --glass-ink-muted: #334155;
+  --glass-ink-faint: #475569;
+  --liquid-fallback: rgb(248 250 252 / 0.7);
+  box-shadow:
+    inset -1px 0 0 rgb(15 23 42 / 0.12),
+    0 14px 32px -12px rgb(15 23 42 / 0.2);
+}
+
+/* Dark-backdrop artifact (e.g. underwater kelp reef, dusk/night 3D canvas):
+   smoked obsidian optical glass with cohesive edge transmission and crisp
+   light ink (>= 7:1 contrast), zero light-mode halo. */
+:is(
+    [data-composer-float][data-stage-tone='dark'],
+    .dark [data-composer-float]:not([data-stage-tone])
+  )
+  [data-surface-role='composer'].surface-liquid,
+.glass-menu[data-glass-backdrop='live-backdrop'][data-stage-tone='dark'].surface-liquid {
+  --composer-glass-tone: #0c1320;
+  --lg-tone: #0c1320;
+  --lg-show: 0.6;
+  --lg-rim-alpha: 0.44;
+  --lg-shade: 0.24;
+  --glass-ink: #f8fafc;
+  --glass-ink-muted: #dbe5f2;
+  --glass-ink-faint: #c2d0e2;
+  --liquid-fallback: rgb(12 19 32 / 0.72);
+  --liquid-elevation:
+    0 0 0 1px rgb(255 255 255 / 0.11), 0 2px 6px rgb(0 0 0 / 0.36),
+    0 16px 36px -12px rgb(0 0 0 / 0.62);
+}
+
+[data-navigation-float][data-stage-tone='dark']
+  [data-surface-role='navigation'].surface-liquid {
+  --composer-glass-tone: #0b1220;
+  --lg-tone: #0b1220;
+  --lg-body: 0.48;
+  --lg-body-low: 0.24;
+  --lg-show: 0.56;
+  --lg-rim-alpha: 0.44;
+  --lg-shade: 0.22;
+  --glass-ink: #f8fafc;
+  --glass-ink-muted: #dbe5f2;
+  --glass-ink-faint: #c2d0e2;
+  --liquid-fallback: rgb(11 18 32 / 0.66);
+  box-shadow:
+    inset -1px 0 0 rgb(255 255 255 / 0.12),
+    0 16px 40px -12px rgb(0 0 0 / 0.58);
 }
 
 /* The composer's + menu opens off it and wears the colour it renders in. In
@@ -1765,6 +1959,32 @@
    panes of their glass (surface-liquid, glass/menu-glass), so what lies
    behind shows through their thinned body as it does through the surface's. Once the pane draws, the popup's own
    fill, hairline border and inner highlight give way to it. */
+.glass-menu.surface-liquid {
+  --popover-foreground: var(--glass-ink);
+  background-color: var(--liquid-fallback);
+  box-shadow: var(--liquid-elevation), var(--liquid-contact);
+
+  @supports not (
+    (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+  ) {
+    background-color: var(--liquid-fallback-solid);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--liquid-fallback-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  @media (forced-colors: active) {
+    background-color: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 .glass-menu[data-liquid='live'] {
   background-color: transparent;
   border-color: transparent;

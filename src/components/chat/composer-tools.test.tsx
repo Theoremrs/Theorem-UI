@@ -34,6 +34,7 @@ import {
 import { DRAFT, generationTurnOptions, useGenerationDefaults, useGenerationOverrides } from '@/lib/theorem/generation'
 import { usePickedModels } from '@/lib/theorem/models'
 import { useShell } from '@/components/shell/shell-state'
+import { useAppearance } from '@/lib/appearance'
 
 /** What GET /api/environment/v1/tools answers: MCP-shaped native descriptors. */
 const CATALOG = {
@@ -772,4 +773,45 @@ test('output settings open only through a slash command and preserve conversatio
   await act(() => buttonNamed(panel, 'Reset')!.click())
   expect(useGenerationOverrides.getState().byThread[DRAFT]).toBeUndefined()
   await waitFor(() => !buttonNamed(panel, 'Reset'))
+})
+
+// Verify the real picker portal follows its opening composer rather than the
+// document theme or a synthetic glass pane. A scene can announce either tone.
+test('the combined picker inherits its floating composer glass through the portal', async () => {
+  const prior = useAppearance.getState()
+  try {
+    useAppearance.getState().setOverrides({ materials: { composer: 'liquid' } })
+    modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
+    const { container } = await mount(<Harness text="Keep this draft" sent={[]} />)
+    await openEffort(container)
+    const popup = await waitFor(() => document.querySelector<HTMLElement>('.appearance-model-popup'))
+    expect(popup.classList.contains('glass-menu')).toBe(true)
+    expect(popup.dataset.glassBackdrop).toBeUndefined()
+    // The wrapper represents the existing composer float host in the shell.
+    await act(async () => {
+      container.dataset.composerFloat = ''
+      container.dataset.stageTone = 'dark'
+    })
+    // Opened before the host changed: close/reopen to observe the actual host.
+    // Host identity becomes relevant when the composer is floated.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-model-picker-trigger]')!.click()
+    })
+    await waitFor(() => !document.querySelector('.appearance-model-popup'))
+    await openEffort(container)
+    const floated = await waitFor(() => document.querySelector<HTMLElement>('.appearance-model-popup'))
+    expect(floated.dataset.glassBackdrop).toBe('live-backdrop')
+    expect(floated.dataset.stageTone).toBe('dark')
+    await act(async () => {
+      container.dataset.stageTone = 'light'
+    })
+    await waitFor(() => floated.dataset.stageTone === 'light')
+    expect(composerText()).toBe('Keep this draft')
+    await act(() => effortButtons()[1]!.click())
+    expect(generationTurnOptions().effort).toBe('high')
+    expect(floated.dataset.glassBackdrop).toBe('live-backdrop')
+  } finally {
+    await cleanup()
+    useAppearance.setState(prior, true)
+  }
 })

@@ -801,3 +801,27 @@ test('an existing message growing in place moves the pane', async () => {
 
   expect(renders.at(-1)?.pane.rect.top).toBe(paneBox.top + 120)
 })
+
+test('live-backdrop mode exposes independent rimAlpha and redraws on data-stage-tone change', async () => {
+  instrument()
+  const { pane } = await mount()
+  renders.length = 0
+  pane.style.setProperty('--lg-backdrop-mode', 'live-backdrop')
+  pane.style.setProperty('--lg-show', '0.62')
+  pane.style.setProperty('--lg-rim-alpha', '0.42')
+  pane.style.setProperty('--lg-light', '0')
+  pane.style.setProperty('--lg-sheen', '0')
+  pane.style.setProperty('--lg-stroke', '0')
+  pane.dataset.stageTone = 'dark'
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  flush()
+
+  const mat = renders.at(-1)?.pane.material
+  expect(mat).toBeDefined()
+  expect(mat?.backdropMode).toBe('live-backdrop')
+  expect(mat?.rimAlpha).toBeCloseTo(0.42, 3)
+  expect(mat?.show).toBeCloseTo(0.62, 3)
+  expect(mat?.light).toBe(0)
+  expect(mat?.sheen).toBe(0)
+  expect(mat?.stroke).toBe(0)
+})
