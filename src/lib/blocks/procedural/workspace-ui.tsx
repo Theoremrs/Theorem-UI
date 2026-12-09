@@ -65,6 +65,25 @@ import type {
 /** As many drawn frames as the PlayCanvas provider keeps pick bindings for (MAX_PICK_HISTORY). */
 const RENDERED_FRAMES_KEPT = 16
 
+/**
+ * Draw an evaluation and keep the frame it drew. Whatever draws the stage (a
+ * tick, a resize, a handoff, a seek), the frame on screen is one a pick can
+ * bind to; a paused clock draws no later frame to replace an unkept one.
+ */
+function drawAndKeep(
+  renderer: ProceduralPlayCanvasRenderer,
+  world: ProceduralWorld,
+  drawn: GraphEvaluationResult,
+  frames: Map<string, RenderedFrame>,
+): ProceduralRenderReceipt {
+  const receipt = renderer.render(drawn.composite, (id) => world.getAsset(id)?.dataUrl)
+  if (receipt.sourceFrameToken) {
+    frames.set(receipt.sourceFrameToken, { evaluation: drawn, tick: world.currentTick })
+    while (frames.size > RENDERED_FRAMES_KEPT) frames.delete(frames.keys().next().value!)
+  }
+  return receipt
+}
+
 export interface StageDirectHandle {
   readonly id: string
   readonly label: string
@@ -850,11 +869,7 @@ export function ProceduralStageView({
       )
       const renderer = rendererRef.current
       if (renderer) {
-        const latest = world.getLatestEvaluation()
-        lastRenderReceiptRef.current = renderer.render(
-          latest.composite,
-          (id) => world.getAsset(id)?.dataUrl,
-        )
+        lastRenderReceiptRef.current = drawAndKeep(renderer, world, world.getLatestEvaluation(), renderedFrames.current)
       }
       return res
     })
@@ -863,11 +878,7 @@ export function ProceduralStageView({
       if (!outcome.ok) return outcome
       const renderer = rendererRef.current
       if (renderer) {
-        const latest = world.getLatestEvaluation()
-        const receipt = renderer.render(
-          latest.composite,
-          (id) => world.getAsset(id)?.dataUrl,
-        )
+        const receipt = drawAndKeep(renderer, world, world.getLatestEvaluation(), renderedFrames.current)
         lastRenderReceiptRef.current = receipt
         if (!receipt.shadersReady || !receipt.subjectRendered) {
           return {
@@ -902,11 +913,7 @@ export function ProceduralStageView({
       const rerenderNow = () => {
         const renderer = rendererRef.current
         if (!renderer) return lastRenderReceiptRef.current
-        const latest = world.getLatestEvaluation()
-        const receipt = renderer.render(
-          latest.composite,
-          (id) => world.getAsset(id)?.dataUrl,
-        )
+        const receipt = drawAndKeep(renderer, world, world.getLatestEvaluation(), renderedFrames.current)
         lastRenderReceiptRef.current = receipt
         return receipt
       }
@@ -1230,10 +1237,7 @@ export function ProceduralStageView({
           ? prev
           : { width: w, height: h, vvTop, vvHeight },
       )
-      const receipt = renderer.render(
-        world.getLatestEvaluation().composite,
-        (id) => world.getAsset(id)?.dataUrl,
-      )
+      const receipt = drawAndKeep(renderer, world, world.getLatestEvaluation(), renderedFrames.current)
       lastRenderReceiptRef.current = receipt
       onRenderReceiptRef.current?.(receipt)
       maybeAnnounceSceneReady(receipt, true)
@@ -1253,10 +1257,7 @@ export function ProceduralStageView({
       ).then(() => {
         if (!alive) return
         assetsSettledRef.current = true
-        const receipt = renderer.render(
-          world.getLatestEvaluation().composite,
-          (id) => world.getAsset(id)?.dataUrl,
-        )
+        const receipt = drawAndKeep(renderer, world, world.getLatestEvaluation(), renderedFrames.current)
         lastRenderReceiptRef.current = receipt
         maybeAnnounceSceneReady(receipt, true)
       })
@@ -1300,16 +1301,8 @@ export function ProceduralStageView({
     const renderer = rendererRef.current
     if (!renderer) return
     renderer.setPresentationMode(presentationMode)
-    const receipt = renderer.render(
-      evaluation.composite,
-      (id) => world.getAsset(id)?.dataUrl,
-    )
+    const receipt = drawAndKeep(renderer, world, evaluation, renderedFrames.current)
     displayedEvaluation.current = evaluation
-    if (receipt.sourceFrameToken) {
-      const frames = renderedFrames.current
-      frames.set(receipt.sourceFrameToken, { evaluation, tick: world.currentTick })
-      while (frames.size > RENDERED_FRAMES_KEPT) frames.delete(frames.keys().next().value!)
-    }
     lastRenderReceiptRef.current = receipt
     onRenderReceiptRef.current?.(receipt)
     maybeAnnounceSceneReady(receipt, true)
@@ -1834,9 +1827,7 @@ export function ProceduralStageView({
           }
         }
         const ev = world.seek(t)
-        if (renderer) {
-          renderer.render(ev.composite, (id) => world.getAsset(id)?.dataUrl)
-        }
+        if (renderer) drawAndKeep(renderer, world, ev, renderedFrames.current)
         return {
           time: ev.time,
           revision: ev.revision,
