@@ -1382,9 +1382,11 @@ async function main() {
       )
       // The person asks about it: the selection goes with the next ask.
       const askAbout = page.locator('[data-mounted-selection-cap] [data-ask-selection-btn]').first()
-      const attached = (await askAbout.isVisible().catch(() => false)) && (await askAbout.click().then(() => true).catch(() => false))
+      const capShown = await askAbout.isVisible().catch(() => false)
+      const capEnabled = capShown ? await askAbout.isEnabled().catch(() => false) : false
+      const attached = capShown && (await askAbout.click({ timeout: 15_000 }).then(() => true).catch(() => false))
       await sleep(600)
-      check('A14.selection-attached-to-the-ask', attached, { attached })
+      check('A14.selection-attached-to-the-ask', attached, { attached, capShown, capEnabled, selection: (await inspectWorld(page, atlas.documentId))?.data?.selectedOutput?.nodeId ?? null })
     }
     }
 
@@ -1604,8 +1606,17 @@ async function main() {
       check('A18.reopen-conversation-from-store', new URL(fresh.page.url()).pathname === conversationPath, { conversationPath, at: new URL(fresh.page.url()).pathname })
       await sleep(3000)
       await expandNewest(fresh.page, instrumentTitle)
-      await sleep(3000)
-      const reopened = await inspectWorld(fresh.page, instrument.documentId)
+      // A cold process and a browser with nothing cached check the App again
+      // before it stages; wait for its world within a bound and record how
+      // long that took, as the reload check does.
+      const restartStarted = Date.now()
+      let reopened = null
+      while (Date.now() - restartStarted < 120_000) {
+        reopened = await inspectWorld(fresh.page, instrument.documentId)
+        if (reopened?.ok === true) break
+        await sleep(1500)
+      }
+      report.user.instrumentStagedAfterRestartMs = reopened?.ok === true ? Date.now() - restartStarted : null
       const reSeek = await operateWorld(fresh.page, instrument.documentId, { action: 'seek', tick: SEEK })
       const back = {
         nodes: (reopened?.data?.nodes ?? []).map((n) => n.id).sort(),
@@ -1748,8 +1759,11 @@ async function main() {
                   await seen.page.touchscreen.tap(at.x, at.y)
                   await sleep(900)
                   const sel = (await inspectWorld(seen.page, app.documentId))?.data?.selectedOutput ?? null
-                  r.doubleTapTried.push(at)
-                  r.doubleTapProbes = (await f.locator(PROBE).count()) > 0 && Boolean(sel?.nodeId)
+                  // What the stage said about that point, when it opened no probe.
+                  const said = await f.locator('[role="status"]').allInnerTexts().catch(() => [])
+                  const probes = await f.locator(PROBE).count()
+                  r.doubleTapTried.push({ ...at, probes, pick: sel?.nodeId ?? null, said: said.map((t) => t.trim()).filter(Boolean).slice(0, 3) })
+                  r.doubleTapProbes = probes > 0 && Boolean(sel?.nodeId)
                   r.doubleTapPick = sel?.nodeId ?? null
                   if (r.doubleTapProbes) break
                 }
