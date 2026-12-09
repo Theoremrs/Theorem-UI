@@ -1125,6 +1125,51 @@ async function main() {
     }
     await page.keyboard.press('Escape').catch(() => {})
 
+    // --- A paused clock and a resized window: the stage redraws for the new
+    // size and no tick follows, so the frame on screen is the one a pick binds
+    // to. The pick in either view still opens the probe. The running-clock
+    // picks above are the positive control.
+    const rebuiltTick = () => rebuilt.evaluate(() => Number(document.querySelector('[data-epg-tick]')?.getAttribute('data-epg-tick')))
+    const shadedStage = rebuilt.locator('[data-epg-view="shaded"] canvas').first()
+    const tickA = await rebuiltTick()
+    await sleep(700)
+    if ((await rebuiltTick()) !== tickA) {
+      await shadedStage.focus()
+      await page.keyboard.press('Space')
+    }
+    await sleep(500)
+    const pausedAt = await rebuiltTick()
+    const size = page.viewportSize()
+    await page.setViewportSize({ width: size.width - 48, height: size.height - 32 })
+    await sleep(1200)
+    // A resize event that changes no size, as a phone's visual viewport sends
+    // around a tap: the stage redraws for it with no tick to follow.
+    await rebuilt.evaluate(() => window.dispatchEvent(new Event('resize')))
+    await sleep(500)
+    report.user.pickAfterPauseAndResize = { pausedAt, stillPaused: (await rebuiltTick()) === pausedAt, views: {} }
+    for (const view of ['shaded', 'ascii']) {
+      const canvas = rebuilt.locator(`[data-epg-view="${view}"] canvas`).first()
+      const box = await canvas.boundingBox()
+      const tries = []
+      for (const [fx, fy] of [[0.5, 0.5], [0.4, 0.55], [0.6, 0.45], [0.35, 0.4], [0.65, 0.6]]) {
+        if (!box) break
+        await page.keyboard.press('Escape').catch(() => {})
+        await canvas.dblclick({ position: { x: box.width * fx, y: box.height * fy } })
+        await sleep(700)
+        const probe = await rebuilt.locator(`[data-epg-view="${view}"] section[aria-label="Live operator probe"]`).count()
+        const said = await rebuilt.locator(`[data-epg-view="${view}"] [role="status"]`).allInnerTexts().catch(() => [])
+        tries.push({ fx, fy, probe, said: said.map((t) => t.trim()).filter(Boolean).slice(0, 2), ...(await selectedOutputOf(page, instrumentId)) })
+        if (probe > 0) break
+      }
+      report.user.pickAfterPauseAndResize.views[view] = tries
+      check(`A14-mounted.${view}-view-pick-after-pause-and-resize-opens-the-probe`, report.user.pickAfterPauseAndResize.stillPaused && tries.some((t) => t.probe > 0 && t.nodeId), report.user.pickAfterPauseAndResize)
+    }
+    await page.keyboard.press('Escape').catch(() => {})
+    await page.setViewportSize(size)
+    await shadedStage.focus()
+    await page.keyboard.press('Space')
+    await sleep(500)
+
     // --- No per-frame inference: the clock runs, no model request is made.
     const idleBefore = model.calls.length
     await sleep(4000)
