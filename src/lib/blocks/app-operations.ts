@@ -105,7 +105,14 @@ export const APP_OPERATIONS = [
           minLength: 1,
           maxLength: 100,
           description:
-            'With library: one declaration file its listing names, such as operations.d.ts.',
+            "With library: one declaration file its listing names (such as operations.d.ts), or '*' to read all files in one call (capped at 96 KB).",
+        },
+        files: {
+          type: 'array',
+          items: { type: 'string', minLength: 1, maxLength: 100 },
+          maxItems: 40,
+          description:
+            "With library: read multiple declaration files in a single call (or ['*'] for all files up to 96 KB) instead of one call per file.",
         },
       },
     },
@@ -175,6 +182,8 @@ const declarationsOf = (library: string): Record<string, string> | undefined =>
       ? libraryDeclarations[library]
       : undefined
 
+const MAX_BATCH_DECLARATION_BYTES = 96 * 1024
+
 /** What `app.check` with `library` answers: the library's files, its identity, and the text asked for. */
 export interface AppLibraryRead {
   library: string
@@ -182,36 +191,93 @@ export interface AppLibraryRead {
   files: Array<{ name: string; bytes: number }>
   file: string
   text: string
+  contents?: Record<string, string>
+  truncated?: boolean
+  remainingFiles?: Array<string>
+  tip?: string
 }
 
 /**
  * Reads one library's declarations as the page's App check holds them, so
- * what the agent reads is what an App it writes is checked against. Answers
- * undefined, with the libraries there are, for a library or file not held.
+ * what the agent reads is what an App it writes is checked against. Supports
+ * reading one file (`file`), multiple files (`requestedFiles`), or all files
+ * (`file: '*'` / `requestedFiles: ['*']`, capped at 96 KB) in one round-trip.
  */
 export async function readAppLibrary(
   library: string,
   file = 'index.d.ts',
+  requestedFiles?: ReadonlyArray<string>,
 ): Promise<AppLibraryRead | { missing: string }> {
   const files = declarationsOf(library)
   if (!files)
     return {
       missing: `There is no library ${library}; there are ${[BRIDGE_LIBRARY, ...Object.keys(libraryDeclarations)].join(', ')}.`,
     }
+  const encoder = new TextEncoder()
+  const listing = Object.entries(files).map(([name, text]) => ({
+    name,
+    bytes: encoder.encode(text).length,
+  }))
+  const digest = await digestBytes(encoder.encode(canonicalJson(files)))
+
+  const wantsBatch =
+    file === '*' || (Array.isArray(requestedFiles) && requestedFiles.length > 0)
+  if (wantsBatch) {
+    const allNames = Object.keys(files).sort((a, b) =>
+      a === 'index.d.ts' ? -1 : b === 'index.d.ts' ? 1 : a.localeCompare(b),
+    )
+    const rawTargets =
+      file === '*' || requestedFiles?.includes('*')
+        ? allNames
+        : Array.from(new Set(requestedFiles ?? []))
+    for (const target of rawTargets) {
+      if (!Object.hasOwn(files, target))
+        return {
+          missing: `${library} has no file ${target}; it has ${Object.keys(files).join(', ')}.`,
+        }
+    }
+    const contents: Record<string, string> = {}
+    const chunks: Array<string> = []
+    const remainingFiles: Array<string> = []
+    let usedBytes = 0
+    for (const name of rawTargets) {
+      const body = files[name]!
+      const bodyBytes = encoder.encode(body).length
+      if (chunks.length > 0 && usedBytes + bodyBytes > MAX_BATCH_DECLARATION_BYTES) {
+        remainingFiles.push(name)
+        continue
+      }
+      contents[name] = body
+      chunks.push(`// --- ${name} ---\n${body}`)
+      usedBytes += bodyBytes
+    }
+    return {
+      library,
+      digest,
+      files: listing,
+      file: rawTargets.length === 1 ? rawTargets[0]! : '*',
+      text: chunks.join('\n\n'),
+      contents,
+      ...(remainingFiles.length > 0 && {
+        truncated: true,
+        remainingFiles,
+      }),
+    }
+  }
+
   if (!Object.hasOwn(files, file))
     return {
       missing: `${library} has no file ${file}; it has ${Object.keys(files).join(', ')}.`,
     }
-  const encoder = new TextEncoder()
   return {
     library,
-    digest: await digestBytes(encoder.encode(canonicalJson(files))),
-    files: Object.entries(files).map(([name, text]) => ({
-      name,
-      bytes: encoder.encode(text).length,
-    })),
+    digest,
+    files: listing,
     file,
     text: files[file]!,
+    ...(listing.length > 1 && {
+      tip: "Pass files: ['a.d.ts', 'b.d.ts'] or file: '*' to read multiple declaration files in one app.check call.",
+    }),
   }
 }
 
@@ -525,12 +591,16 @@ export async function answerAppRequest(
       reason: `This page has no operation ${request.operation}.`,
     }
   if (request.args.library !== undefined) {
-    const { library, file } = request.args
+    const { library, file, files } = request.args
     if (typeof library !== 'string' || !library)
       return { outcome: 'rejected', reason: 'Name the library to read.' }
+    const requestedFiles = Array.isArray(files)
+      ? files.filter((item): item is string => typeof item === 'string' && item.length > 0)
+      : undefined
     const read = await readAppLibrary(
       library,
       typeof file === 'string' && file ? file : undefined,
+      requestedFiles,
     )
     return 'missing' in read
       ? { outcome: 'rejected', reason: read.missing }

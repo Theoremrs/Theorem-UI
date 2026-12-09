@@ -288,6 +288,7 @@ describe('answering a check', () => {
       'design',
       'library',
       'file',
+      'files',
     ])
     // The server refuses a declaration whose description is over 1024 bytes.
     expect(
@@ -649,5 +650,37 @@ describe('reading the declarations an App is checked against', () => {
     expect(file.outcome).toBe('rejected')
     expect(file.reason).toContain('engine.d.ts')
     expect((await ask({ library: '' })).outcome).toBe('rejected')
+  })
+
+  test('multiple declaration files or wildcard * can be read in one app.check call with a 96 KB cap', async () => {
+    const batch = await ask({
+      library: '@theorem/playcanvas',
+      file: '*',
+    })
+    expect(batch.outcome).toBe('applied')
+    const read = batch.result as {
+      file: string
+      text: string
+      contents: Record<string, string>
+      truncated?: boolean
+    }
+    expect(read.file).toBe('*')
+    expect(Object.keys(read.contents)).toContain('index.d.ts')
+    expect(Object.keys(read.contents).length).toBeGreaterThan(1)
+    expect(read.truncated).toBeUndefined()
+
+    const capped = await ask({
+      library: '@theorem/sdk',
+      files: ['*'],
+    })
+    expect(capped.outcome).toBe('applied')
+    const sdkRead = capped.result as {
+      contents: Record<string, string>
+      truncated?: boolean
+      remainingFiles?: Array<string>
+    }
+    expect(Object.keys(sdkRead.contents).length).toBeGreaterThan(2)
+    expect(sdkRead.truncated).toBe(true)
+    expect((sdkRead.remainingFiles ?? []).length).toBeGreaterThan(0)
   })
 })
