@@ -107,6 +107,17 @@ const lumaCompute: AppLibrary = {
   types: [],
 }
 
+/**
+ * The immersive publication grammar (CONTRACTS.md C5): narrative, personal
+ * scene state, the scene-event envelope and projector, visitor work and its
+ * ending. Pure folds; the host-only surface broker and event adapter are not
+ * served. Its schemas are zod's, pinned to the version Theorem checks them with.
+ */
+const immersive: AppLibrary = {
+  dependencies: { zod: '4.6.7' },
+  types: ['zod'],
+}
+
 /** Optional pinned cables.gl core runtime & custom-op library (LC-AC-03, LC-D-01). */
 const cablesRuntime: AppLibrary = {
   dependencies: {},
@@ -131,6 +142,7 @@ export const DEFAULT_PINNED_PACKAGES: Record<string, string> = {
 export const APP_LIBRARIES: Record<string, AppLibrary> = {
   '@theorem/annotate': annotate,
   '@theorem/cables': cablesRuntime,
+  '@theorem/immersive': immersive,
   '@theorem/luma': lumaCompute,
   '@theorem/phaser': phaserAdapter,
   '@theorem/procedural': procedural,

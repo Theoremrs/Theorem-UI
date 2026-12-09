@@ -31,6 +31,7 @@ import { Route as AuthEmailRouteImport } from './routes/auth/email'
 import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
 import { Route as AuthSignOutRouteImport } from './routes/auth/sign-out'
 import { Route as LoginCodeRouteImport } from './routes/login_.code'
+import { Route as PSlugRouteImport } from './routes/p.$slug'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as SettingsAiRouteImport } from './routes/settings/ai'
 import { Route as SettingsAppearanceRouteImport } from './routes/settings/appearance'
@@ -69,6 +70,7 @@ import { Route as ApiComputeV1SplatRouteImport } from './routes/api/compute/v1/$
 import { Route as ApiDocumentsV2SplatRouteImport } from './routes/api/documents/v2/$'
 import { Route as ApiEnvironmentV1SplatRouteImport } from './routes/api/environment/v1/$'
 import { Route as ApiFilesV1SplatRouteImport } from './routes/api/files/v1/$'
+import { Route as ApiGuestV1SessionRouteImport } from './routes/api/guest/v1/session'
 import { Route as ApiLinkPreviewV1SplatRouteImport } from './routes/api/link-preview/v1/$'
 import { Route as ApiMediaV1GenerateRouteImport } from './routes/api/media/v1/generate'
 import { Route as ApiObserveV1SplatRouteImport } from './routes/api/observe/v1/$'
@@ -215,6 +217,11 @@ const AuthSignOutRoute = AuthSignOutRouteImport.update({
 const LoginCodeRoute = LoginCodeRouteImport.update({
   id: '/login_/code',
   path: '/login/code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PSlugRoute = PSlugRouteImport.update({
+  id: '/p/$slug',
+  path: '/p/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsIndexRoute = SettingsIndexRouteImport.update({
@@ -406,6 +413,11 @@ const ApiEnvironmentV1SplatRoute = ApiEnvironmentV1SplatRouteImport.update({
 const ApiFilesV1SplatRoute = ApiFilesV1SplatRouteImport.update({
   id: '/api/files/v1/$',
   path: '/api/files/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGuestV1SessionRoute = ApiGuestV1SessionRouteImport.update({
+  id: '/api/guest/v1/session',
+  path: '/api/guest/v1/session',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiLinkPreviewV1SplatRoute = ApiLinkPreviewV1SplatRouteImport.update({
@@ -643,6 +655,7 @@ export interface FileRoutesByFullPath {
   '/auth/sign-in': typeof AuthSignInRoute
   '/auth/sign-out': typeof AuthSignOutRoute
   '/login/code': typeof LoginCodeRoute
+  '/p/$slug': typeof PSlugRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/companions': typeof SettingsCompanionsRoute
@@ -681,6 +694,7 @@ export interface FileRoutesByFullPath {
   '/api/documents/v2/$': typeof ApiDocumentsV2SplatRoute
   '/api/environment/v1/$': typeof ApiEnvironmentV1SplatRoute
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
+  '/api/guest/v1/session': typeof ApiGuestV1SessionRoute
   '/api/link-preview/v1/$': typeof ApiLinkPreviewV1SplatRoute
   '/api/media/v1/generate': typeof ApiMediaV1GenerateRoute
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
@@ -739,6 +753,7 @@ export interface FileRoutesByTo {
   '/auth/sign-in': typeof AuthSignInRoute
   '/auth/sign-out': typeof AuthSignOutRoute
   '/login/code': typeof LoginCodeRoute
+  '/p/$slug': typeof PSlugRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/companions': typeof SettingsCompanionsRoute
@@ -778,6 +793,7 @@ export interface FileRoutesByTo {
   '/api/documents/v2/$': typeof ApiDocumentsV2SplatRoute
   '/api/environment/v1/$': typeof ApiEnvironmentV1SplatRoute
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
+  '/api/guest/v1/session': typeof ApiGuestV1SessionRoute
   '/api/link-preview/v1/$': typeof ApiLinkPreviewV1SplatRoute
   '/api/media/v1/generate': typeof ApiMediaV1GenerateRoute
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
@@ -839,6 +855,7 @@ export interface FileRoutesById {
   '/auth/sign-in': typeof AuthSignInRoute
   '/auth/sign-out': typeof AuthSignOutRoute
   '/login_/code': typeof LoginCodeRoute
+  '/p/$slug': typeof PSlugRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/companions': typeof SettingsCompanionsRoute
@@ -878,6 +895,7 @@ export interface FileRoutesById {
   '/api/documents/v2/$': typeof ApiDocumentsV2SplatRoute
   '/api/environment/v1/$': typeof ApiEnvironmentV1SplatRoute
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
+  '/api/guest/v1/session': typeof ApiGuestV1SessionRoute
   '/api/link-preview/v1/$': typeof ApiLinkPreviewV1SplatRoute
   '/api/media/v1/generate': typeof ApiMediaV1GenerateRoute
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
@@ -940,6 +958,7 @@ export interface FileRouteTypes {
     | '/auth/sign-in'
     | '/auth/sign-out'
     | '/login/code'
+    | '/p/$slug'
     | '/settings/ai'
     | '/settings/appearance'
     | '/settings/companions'
@@ -978,6 +997,7 @@ export interface FileRouteTypes {
     | '/api/documents/v2/$'
     | '/api/environment/v1/$'
     | '/api/files/v1/$'
+    | '/api/guest/v1/session'
     | '/api/link-preview/v1/$'
     | '/api/media/v1/generate'
     | '/api/observe/v1/$'
@@ -1036,6 +1056,7 @@ export interface FileRouteTypes {
     | '/auth/sign-in'
     | '/auth/sign-out'
     | '/login/code'
+    | '/p/$slug'
     | '/settings/ai'
     | '/settings/appearance'
     | '/settings/companions'
@@ -1075,6 +1096,7 @@ export interface FileRouteTypes {
     | '/api/documents/v2/$'
     | '/api/environment/v1/$'
     | '/api/files/v1/$'
+    | '/api/guest/v1/session'
     | '/api/link-preview/v1/$'
     | '/api/media/v1/generate'
     | '/api/observe/v1/$'
@@ -1135,6 +1157,7 @@ export interface FileRouteTypes {
     | '/auth/sign-in'
     | '/auth/sign-out'
     | '/login_/code'
+    | '/p/$slug'
     | '/settings/ai'
     | '/settings/appearance'
     | '/settings/companions'
@@ -1174,6 +1197,7 @@ export interface FileRouteTypes {
     | '/api/documents/v2/$'
     | '/api/environment/v1/$'
     | '/api/files/v1/$'
+    | '/api/guest/v1/session'
     | '/api/link-preview/v1/$'
     | '/api/media/v1/generate'
     | '/api/observe/v1/$'
@@ -1228,6 +1252,7 @@ export interface RootRouteChildren {
   AuthSignInRoute: typeof AuthSignInRoute
   AuthSignOutRoute: typeof AuthSignOutRoute
   LoginCodeRoute: typeof LoginCodeRoute
+  PSlugRoute: typeof PSlugRoute
   StoryAssetsSceneHostDothtmlRoute: typeof StoryAssetsSceneHostDothtmlRoute
   StoryIdRoute: typeof StoryIdRoute
   TheiaSplatRoute: typeof TheiaSplatRoute
@@ -1249,6 +1274,7 @@ export interface RootRouteChildren {
   ApiDocumentsV2SplatRoute: typeof ApiDocumentsV2SplatRoute
   ApiEnvironmentV1SplatRoute: typeof ApiEnvironmentV1SplatRoute
   ApiFilesV1SplatRoute: typeof ApiFilesV1SplatRoute
+  ApiGuestV1SessionRoute: typeof ApiGuestV1SessionRoute
   ApiLinkPreviewV1SplatRoute: typeof ApiLinkPreviewV1SplatRoute
   ApiMediaV1GenerateRoute: typeof ApiMediaV1GenerateRoute
   ApiObserveV1SplatRoute: typeof ApiObserveV1SplatRoute
@@ -1441,6 +1467,13 @@ declare module '@tanstack/react-router' {
       path: '/login/code'
       fullPath: '/login/code'
       preLoaderRoute: typeof LoginCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/p/$slug': {
+      id: '/p/$slug'
+      path: '/p/$slug'
+      fullPath: '/p/$slug'
+      preLoaderRoute: typeof PSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/': {
@@ -1707,6 +1740,13 @@ declare module '@tanstack/react-router' {
       path: '/api/files/v1/$'
       fullPath: '/api/files/v1/$'
       preLoaderRoute: typeof ApiFilesV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/guest/v1/session': {
+      id: '/api/guest/v1/session'
+      path: '/api/guest/v1/session'
+      fullPath: '/api/guest/v1/session'
+      preLoaderRoute: typeof ApiGuestV1SessionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/link-preview/v1/$': {
@@ -2077,6 +2117,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthSignInRoute: AuthSignInRoute,
   AuthSignOutRoute: AuthSignOutRoute,
   LoginCodeRoute: LoginCodeRoute,
+  PSlugRoute: PSlugRoute,
   StoryAssetsSceneHostDothtmlRoute: StoryAssetsSceneHostDothtmlRoute,
   StoryIdRoute: StoryIdRoute,
   TheiaSplatRoute: TheiaSplatRoute,
@@ -2098,6 +2139,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDocumentsV2SplatRoute: ApiDocumentsV2SplatRoute,
   ApiEnvironmentV1SplatRoute: ApiEnvironmentV1SplatRoute,
   ApiFilesV1SplatRoute: ApiFilesV1SplatRoute,
+  ApiGuestV1SessionRoute: ApiGuestV1SessionRoute,
   ApiLinkPreviewV1SplatRoute: ApiLinkPreviewV1SplatRoute,
   ApiMediaV1GenerateRoute: ApiMediaV1GenerateRoute,
   ApiObserveV1SplatRoute: ApiObserveV1SplatRoute,

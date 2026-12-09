@@ -7,30 +7,16 @@ import { appArtifacts } from '../theorem/app-artifacts'
 import { appCompute } from '../theorem/app-compute'
 import { traceRecording } from '../theorem/app-traces'
 import { contentDigest } from '../theorem/note-canonical'
-import { BridgeDenied } from './bridge'
 import type { AppDatabases, BridgeHost, StateCollections } from './bridge'
+import { pinnedSourceHost, stateCollections } from './pinned-source'
 import { StateReplica } from './state'
 
-/** An App's declared state collection lives in its document under this key. */
-const stateKey = (name: string) => `app-state:${name}`
+// The session-free half of a pinned revision lives in pinned-source.ts, so a
+// page with no signed-in session can run it; it is re-exported here for the
+// callers that already read it from this module.
+export { pinnedAppState } from './pinned-source'
 
-function collections(
-  replica: StateReplica,
-  saved: () => Promise<void>,
-): StateCollections {
-  return {
-    snapshot: (name) => replica.snapshot(stateKey(name)),
-    set: async (name, id, value) => {
-      replica.set(stateKey(name), id, value)
-      await saved()
-    },
-    delete: async (name, id) => {
-      replica.delete(stateKey(name), id)
-      await saved()
-    },
-    subscribe: (name, listener) => replica.subscribe(stateKey(name), listener),
-  }
-}
+const collections = stateCollections
 
 export function documentAppState(app: AppDocument) {
   const replica = new StateReplica({
@@ -85,24 +71,6 @@ export function useDocumentReplica(app: AppDocument | undefined): {
 }
 
 /**
- * State for a pinned revision shown outside its live document: it starts from
- * `seed` (the saved document, when the revision is still current) and keeps
- * changes in this frame only. Nothing reaches the App's document.
- */
-export function pinnedAppState(seed: Uint8Array | null) {
-  const replica = new StateReplica({
-    load: async () => seed,
-    push: async () => {},
-    subscribe: () => () => {},
-  })
-  return {
-    state: collections(replica, async () => {}),
-    ready: replica.ready,
-    dispose: () => replica.dispose(),
-  }
-}
-
-/**
  * The host for a pinned revision: its own source, no writes, no agent runs.
  * `db`, when given, is the App's databases opened for reading only.
  */
@@ -113,44 +81,15 @@ export function pinnedAppHost(
   db?: AppDatabases,
   revision?: Pick<AppSnapshot['revision'], 'position' | 'contentDigest'>,
 ): BridgeHost {
-  const source = new TextEncoder().encode(html)
   const artifacts = revision
     ? appArtifacts({ documentId, revision })
     : undefined
   return {
-    state,
+    ...pinnedSourceHost(html, documentId, state),
     db,
     recording: traceRecording,
     compute: appCompute(),
     artifacts,
-    client: {
-      async read(path) {
-        if (path !== 'index.html')
-          throw new BridgeDenied('This App contains only index.html.')
-        return { bytes: source, hash: await contentDigest(source) }
-      },
-      async tree() {
-        return [
-          {
-            id: documentId,
-            path: 'index.html',
-            kind: 'file' as const,
-            size: source.length,
-            mtimeMs: 0,
-          },
-        ]
-      },
-      async write() {
-        throw new BridgeDenied(
-          'This is a saved revision of the App. Open the App to change its source.',
-        )
-      },
-    },
-    run: async () => {
-      throw new BridgeDenied(
-        'Agent blocks are not available inside a conversation App. Ask in the conversation to start work.',
-      )
-    },
   }
 }
 

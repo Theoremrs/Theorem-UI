@@ -245,6 +245,101 @@ export interface LiveConstructionResult {
   data?: Record<string, unknown>
 }
 
+/**
+ * Why the host did not mount a surface or answer a surfaces call: the five of
+ * CONTRACTS.md C3, and `surface_unavailable` where the host lends no surfaces
+ * at all (an App shown outside an immersive publication).
+ */
+export type SurfaceRefusalCode =
+  | 'surface_not_granted'
+  | 'surface_kind_unsupported'
+  | 'surface_version_unsupported'
+  | 'surface_message_invalid'
+  | 'surface_epoch_stale'
+  | 'surface_unavailable'
+
+/** A surfaces call the host refused. A refusal is a value, so its code crosses the bridge. */
+export interface SurfaceRefusal {
+  ok: false
+  code: SurfaceRefusalCode
+  message: string
+}
+
+/** The host-owned surfaces a publication may place (`theorem.immersive-surfaces/1`). */
+export type SurfaceKind =
+  'thread' | 'composer' | 'xanadu-branch' | 'artifact-inspect'
+
+/** Where a slot sits: viewport fractions or CSS px from the frame's top-left. */
+export interface SurfaceBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+  unit: 'viewport' | 'px'
+}
+
+/**
+ * One named slot as an author declares it. It names a kind and a place, never
+ * a thread, branch or workspace: the host decides what mounts there.
+ */
+export interface SlotDeclaration {
+  /** `^[a-z][a-z0-9-]{0,31}$` */
+  name: string
+  kind: SurfaceKind
+  bounds: SurfaceBounds
+  anchor?: { mode: 'pinned' | 'scene'; worldPoint?: [number, number, number] }
+  /** Operations the slot needs, such as `xanadu.expand`; one not granted refuses it. */
+  requires?: Array<string>
+}
+
+/** A declared slot as the host answered it; `handle` is opaque and epoch-scoped. */
+export interface DeclaredSurface {
+  name: string
+  handle?: string
+  status: 'mounted' | 'refused'
+  reason?: SurfaceRefusalCode
+}
+
+/** The frame's surfaces in one epoch, as the host holds them. */
+export interface SurfacesState {
+  epoch: number
+  slots: ReadonlyArray<DeclaredSurface>
+}
+
+export type SurfaceDeclareOutcome =
+  { ok: true; result: SurfacesState } | SurfaceRefusal
+export type SurfaceUpdateOutcome =
+  { ok: true; result: { status: 'updated' | 'not-mounted' } } | SurfaceRefusal
+export type SurfaceReleaseOutcome =
+  { ok: true; result: { status: 'released' | 'not-mounted' } } | SurfaceRefusal
+
+/** The kinds of `theorem.immersive-events/1`. */
+export type ImmersiveEventKind =
+  | 'message.admitted'
+  | 'message.settled'
+  | 'branch.created'
+  | 'run.status'
+  | 'artifact.changed'
+  | 'object.selected'
+
+/**
+ * One scene event (CONTRACTS.md C5) as the host validated it before sending.
+ * Every ref is an opaque handle the host minted; `replay` is history re-read
+ * and never asks for work.
+ */
+export interface ImmersiveEventEnvelope {
+  v: 1
+  workspace: string
+  epoch: number
+  seq: number
+  kind: ImmersiveEventKind
+  origin: 'user' | 'agent' | 'replay'
+  operationId?: string
+  causationId?: string
+  refs: Record<string, string>
+  data: Record<string, unknown>
+}
+
 /** The most uncaught errors one load of a frame reports. */
 export const MAX_FRAME_ERRORS = 20
 
@@ -384,6 +479,30 @@ export interface PageMethods {
   'compute.call': { params: { request: Record<string, unknown> }; result: unknown }
   /** A computation's output by job and name: its bytes and media type. */
   'compute.output': { params: { job: string; name: string }; result: { bytes: Uint8Array; mediaType: string } }
+  /**
+   * The frame's whole surface layout for the epoch (C3): at most 16 slots and
+   * 16 KiB. Each slot is mounted or refused with a reason; `surfaces.changed`
+   * follows the host's own changes.
+   */
+  'surfaces.declare': {
+    params: { version: number; slots: Array<SlotDeclaration> }
+    result: SurfaceDeclareOutcome
+  }
+  /** Moves a mounted slot. A previous epoch is `surface_epoch_stale`. */
+  'surfaces.update': {
+    params: { epoch: number; name: string; bounds: SurfaceBounds }
+    result: SurfaceUpdateOutcome
+  }
+  /** Gives a mounted slot back. */
+  'surfaces.release': {
+    params: { epoch: number; name: string }
+    result: SurfaceReleaseOutcome
+  }
+  /** Starts `immersive.event`; not `available` where the host has no events for this frame. */
+  'immersive.watch': {
+    params: Record<string, never>
+    result: { available: boolean }
+  }
 }
 
 /** A kept run as it is read back, from this or any other conversation or App. */
@@ -596,6 +715,10 @@ export interface SandboxMethods {
     params: LiveConstructionRequest
     result: LiveConstructionResult
   }
+  /** The frame's surfaces changed on the host's side: a new epoch, or a slot taken back. */
+  'surfaces.changed': { params: SurfacesState; result: null }
+  /** One scene event for this frame's workspace, after `immersive.watch`. */
+  'immersive.event': { params: ImmersiveEventEnvelope; result: null }
 }
 
 /**

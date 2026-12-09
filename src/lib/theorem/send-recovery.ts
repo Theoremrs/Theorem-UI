@@ -16,8 +16,11 @@ const MODEL_SETUP_FAILURES = new Set([
  * Answered before Theorem looks at the send, or a request to try later: these
  * say nothing about the send itself.
  */
-const NO_VERDICT = new Set([401, 403, 408, 425, 429])
-type SendOwner = { tenantId: string; principalId: string }
+export const NO_VERDICT: ReadonlySet<number> = new Set([
+  401, 403, 408, 425, 429,
+])
+/** The signed-in identity a saved request belongs to; only it may replay the request. */
+export type SendOwner = { tenantId: string; principalId: string }
 type PendingSend = {
   body: string
   key: string
