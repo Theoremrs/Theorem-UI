@@ -424,6 +424,10 @@ export interface StageLayoutMetrics {
   readonly safeBottomY: number
   /** Top edge (Y from stage top) of the usable stage area below any optional top override. */
   readonly safeTopY: number
+  /** Left edge (X from stage left) of the unobscured stage area clear of a floating sidebar. */
+  readonly safeLeftX: number
+  /** Horizontal center (X from stage left) of the unobscured stage area. */
+  readonly stageCenterX: number
   /** Maximum height for floating panels/sheets so they never clip behind composer or top edge. */
   readonly panelMaxHeightPx: number
 }
@@ -452,10 +456,29 @@ export function computeStageLayout(input: {
   const dockHeight = input.dockHeight ?? (compact ? 54 : 52)
   const dockGapAboveComposer = compact ? 10 : 12
 
-  // Locate bottom host exclusion (the real floating glass composer) that overlaps the lower half
+  // Identify full-height left-side overlays (e.g. desktop liquid-glass sidebar
+  // floating over a full-bleed expanded artifact) so they reserve `safeLeftX`
+  // without being misclassified as top/bottom composer exclusions.
   const exclusions = input.exclusions ?? []
+  const isLeftSideExclusion = (box: ExclusionBox) =>
+    box.x <= width * 0.15 &&
+    box.height >= height * 0.5 &&
+    box.width >= 80 &&
+    box.width < width * 0.55
+  const leftExclusions = exclusions.filter(isLeftSideExclusion)
+  const safeLeftX =
+    leftExclusions.length > 0
+      ? Math.min(
+          Math.round(width * 0.45),
+          Math.max(...leftExclusions.map((b) => Math.max(0, b.x + b.width))),
+        )
+      : 0
+  const stageCenterX = Math.round(safeLeftX + (width - safeLeftX) / 2)
+
+  // Locate bottom host exclusion (the real floating glass composer) that overlaps the lower half
   const bottomExclusions = exclusions.filter(
     (box) =>
+      !isLeftSideExclusion(box) &&
       box.width > 80 &&
       box.height > 20 &&
       box.y + box.height > height * 0.45 &&
@@ -470,7 +493,11 @@ export function computeStageLayout(input: {
 
   // Locate any top host exclusions (e.g. "Show conversation" control)
   const topExclusions = exclusions.filter(
-    (box) => box.width > 20 && box.height > 16 && box.y < height * 0.25,
+    (box) =>
+      !isLeftSideExclusion(box) &&
+      box.width > 20 &&
+      box.height > 16 &&
+      box.y < height * 0.25,
   )
   const hostTopClearY =
     topExclusions.length > 0
@@ -506,6 +533,8 @@ export function computeStageLayout(input: {
     dockBottomPx,
     safeBottomY,
     safeTopY,
+    safeLeftX,
+    stageCenterX,
     panelMaxHeightPx,
   }
 }

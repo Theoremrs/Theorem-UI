@@ -12,6 +12,13 @@ import { ThemeToggle } from '@/components/settings/theme-toggle'
 import { LifeSheet } from '@/components/life/life-backdrop'
 import { FloatingCard, FLOATING_CARD_VARS } from './floating-card'
 import { ComposerFloatHost } from './composer-float'
+import {
+  NavigationFloatHost,
+  followNavigationBox,
+  placeNavigation,
+  useNavigationFloat,
+} from './navigation-float'
+import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
 import './chat-shell.css'
 import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
@@ -45,6 +52,7 @@ import {
   useState,
 } from 'react'
 import type { CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 
 import { ActivityView } from '@/components/activity/activity-view'
 import { useAgentIdentityControl } from '@/components/agent/agent-profile-dialog'
@@ -211,8 +219,39 @@ function GlassPanel() {
   )
 }
 
+/**
+ * Desktop docked navigation slot: renders the single persistent GlassPanel
+ * element and reparents it into NavigationFloatHost (z-[31]) whenever a
+ * focused artifact expands across `.sheet`, so the live artifact shows visibly
+ * behind the liquid-glass sidebar without remounting or losing sidebar state.
+ */
+function DockGlassPanel() {
+  const [layer] = useState(() => {
+    const element = document.createElement('div')
+    element.className = 'h-full w-full'
+    return element
+  })
+  const slot = useRef<HTMLDivElement>(null)
+  const float = useNavigationFloat()
+  const floating = useArtifactRuntimes((s) => s.expanded !== undefined)
+
+  useLayoutEffect(() => {
+    const element = slot.current
+    if (!element) return
+    const placement = { floating, layer, slot: element, float }
+    placeNavigation(placement)
+    return followNavigationBox(placement)
+  }, [floating, float, layer])
+
+  return (
+    <div ref={slot} data-navigation-slot="" className="h-full w-full">
+      {createPortal(<GlassPanel />, layer)}
+    </div>
+  )
+}
+
 const splitComponents = {
-  [PANEL]: GlassPanel,
+  [PANEL]: DockGlassPanel,
   dock: DockView,
 }
 
@@ -601,6 +640,7 @@ export function ChatShell({
           menus and drawers, at the workspace's foot. Outside the conversation's
           isolated column, which is what traps the composer under the scene. */}
       <ComposerFloatHost />
+      <NavigationFloatHost />
       <AgentComposer projectId={projectId} />
       <ContextActionsMenu />
       <WorkspaceCommands />

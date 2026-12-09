@@ -1127,7 +1127,8 @@ function MountedAppInspectorDrawer({
       data-mounted-app-inspector=""
       data-runtime-exclusion=""
       aria-label="Artifact source and execution inspector"
-      className="pointer-events-auto fixed inset-x-0 bottom-0 z-[32] flex max-h-[34vh] flex-col border-t border-white/15 bg-[#090e18]/96 text-slate-100 shadow-[0_-16px_40px_-12px_rgba(0,0,0,0.8)] backdrop-blur-md"
+      style={{ insetInlineStart: 'var(--artifact-sidebar-inline-size, 0px)' }}
+      className="pointer-events-auto fixed right-0 bottom-0 z-[32] flex max-h-[34vh] flex-col border-t border-white/15 bg-[#090e18]/96 text-slate-100 shadow-[0_-16px_40px_-12px_rgba(0,0,0,0.8)] backdrop-blur-md"
     >
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5">
         <div role="tablist" aria-label="Inspector views" className="flex items-center gap-1">
@@ -1553,8 +1554,10 @@ export function DocumentAppView({
         app={app}
         attempt={attempt}
       />
-      {pointed?.selection.source && !edit && (
-        <AppElement
+      {pointed?.selection.source &&
+        !edit &&
+        !(isExpanded && pointed.selection.entityId) && (
+          <AppElement
           html={snapshot.html}
           stamp={pointed.selection.source}
           onApply={(file, source) =>

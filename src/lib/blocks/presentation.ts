@@ -224,12 +224,16 @@ export function followPresentation(
   // or teleports into [data-composer-float], its size may stay the same while
   // its box moves. Observe style/child changes on [data-composer-float] so the
   // frame immediately receives updated exclusions.
-  const floatHost =
+  const floatHosts =
     environment.exclusions && typeof document !== 'undefined'
-      ? document.querySelector<HTMLElement>('[data-composer-float]')
-      : null
+      ? Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-composer-float], [data-navigation-float]',
+          ),
+        )
+      : []
   const floatObserver =
-    floatHost && typeof MutationObserver !== 'undefined'
+    floatHosts.length > 0 && typeof MutationObserver !== 'undefined'
       ? new MutationObserver(() => scrolled())
       : undefined
   void connection.connected.then(
@@ -256,12 +260,19 @@ export function followPresentation(
         attributes: true,
         attributeFilter: ['data-visible'],
       })
-      floatObserver?.observe(floatHost!, {
-        attributes: true,
-        attributeFilter: ['style', 'class'],
-        childList: true,
-        subtree: true,
-      })
+      for (const floatHost of floatHosts) {
+        floatObserver?.observe(floatHost, {
+          attributes: true,
+          attributeFilter: [
+            'style',
+            'class',
+            'data-navigation-floating',
+            'data-runtime-exclusion',
+          ],
+          childList: true,
+          subtree: true,
+        })
+      }
       window.addEventListener('resize', send)
       window.addEventListener('scroll', scrolled, true)
       window.visualViewport?.addEventListener('resize', scrolled)

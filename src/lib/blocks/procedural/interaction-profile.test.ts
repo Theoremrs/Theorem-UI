@@ -132,6 +132,25 @@ describe('Theorem Artifact Interaction Profile 0.1', () => {
     // Dock bottom must stay strictly above composer top (390 - 10 = 380 -> bottom >= 464)
     expect(mobileKeyboard.dockBottomPx).toBeGreaterThanOrEqual(844 - 380)
     expect(mobileKeyboard.panelMaxHeightPx).toBeGreaterThanOrEqual(120)
+
+    // Full-bleed desktop stage with liquid-glass sidebar floating on left (0..270px)
+    const withSidebar = computeStageLayout({
+      width: 1384,
+      height: 894,
+      exclusions: [
+        { x: 0, y: 0, width: 270, height: 894 }, // full-height liquid-glass sidebar
+        { x: 278, y: 8, width: 170, height: 36 }, // "Show conversation" host chrome
+        { x: 430, y: 760, width: 680, height: 110 }, // floating glass composer
+      ],
+      dockHeight: 52,
+      layout: DEFAULT_LAYOUT_COMPOSITION,
+    })
+    expect(withSidebar.safeLeftX).toBe(270)
+    expect(withSidebar.stageCenterX).toBe(Math.round(270 + (1384 - 270) / 2))
+    expect(withSidebar.composerDetected).toBe(true)
+    expect(withSidebar.dockBottomPx).toBe(894 - (760 - 12))
+    expect(withSidebar.safeTopY).toBe(8 + 36 + 8)
+    expect(withSidebar.safeBottomY).toBeGreaterThan(withSidebar.safeTopY + 200)
   })
 
   test('AIC-06: Pending async contribution stays strictly bound to its originating instance and rejects cross-instance or disposed messages', async () => {

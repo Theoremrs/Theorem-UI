@@ -903,10 +903,11 @@ test('the focused workspace says a draft revision is still arriving (D4, S4)', a
 })
 
 test('a construction under the workspace wears the workspace’s glass, and gives it back (AC-05, D3)', async () => {
-  // What the person chose is what the composer wears everywhere else; a scene
-  // under it is the one place the picture is meant to show through.
+  // What the person chose is what the composer and sidebar wear everywhere else;
+  // a scene under them is the one place the picture is meant to show through.
   const store = useAppearance.getState()
-  const chose = store.appearance.materials.composer
+  const choseComposer = store.appearance.materials.composer
+  const choseNavigation = store.appearance.materials.navigation
   try {
     await render(
       <Shell>
@@ -916,18 +917,80 @@ test('a construction under the workspace wears the workspace’s glass, and give
       </Shell>,
     )
     await waitFor(frame)
-    expect(useAppearance.getState().appearance.materials.composer).toBe(chose)
+    expect(useAppearance.getState().appearance.materials.composer).toBe(
+      choseComposer,
+    )
+    expect(useAppearance.getState().appearance.materials.navigation).toBe(
+      choseNavigation,
+    )
 
     await openWorkspace()
     expect(useAppearance.getState().appearance.materials.composer).toBe('glass')
+    expect(useAppearance.getState().appearance.materials.navigation).toBe(
+      'glass',
+    )
 
     const runtimeId = Object.values(useArtifactRuntimes.getState().runtimes)[0]!
       .id
     await act(() => useArtifactRuntimes.getState().restore(runtimeId))
     await waitFor(() => !focusedView())
-    expect(useAppearance.getState().appearance.materials.composer).toBe(chose)
+    expect(useAppearance.getState().appearance.materials.composer).toBe(
+      choseComposer,
+    )
+    expect(useAppearance.getState().appearance.materials.navigation).toBe(
+      choseNavigation,
+    )
   } finally {
-    useAppearance.getState().setOverrides({ materials: { composer: chose } })
+    useAppearance.getState().setOverrides({
+      materials: { composer: choseComposer, navigation: choseNavigation },
+    })
+  }
+})
+
+test('an expanded runtime extends across .sheet behind the sidebar and offsets host chrome inline start', async () => {
+  const rects = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains('sheet'))
+      return new DOMRect(55, 3, 1384, 894)
+    if (this.dataset.slot === 'artifact-runtime-chrome')
+      return new DOMRect(325, 3, 148, 36)
+    if (this.dataset.slot === 'artifact-runtime-slot')
+      return new DOMRect(325, 3, 1114, 894)
+    if (this.hasAttribute('data-workspace-surface'))
+      return new DOMRect(325, 3, 1114, 894)
+    return new DOMRect(0, 0, 0, 0)
+  })
+  try {
+    await render(
+      <Shell>
+        <div className="sheet">
+          <Workspace>
+            <View surface="inline" />
+          </Workspace>
+        </div>
+      </Shell>,
+    )
+    const iframe = await waitFor(frame)
+    await openWorkspace()
+    const runtimeEl = iframe.closest<HTMLElement>(
+      '[data-slot="artifact-runtime"]',
+    )!
+    await waitFor(() => runtimeEl.style.width === '1384px')
+    expect(runtimeEl.style.transform).toBe('translate(55px, 3px)')
+    expect(runtimeEl.style.width).toBe('1384px')
+    const stage = document.querySelector<HTMLElement>(
+      'dialog[data-runtime-stage]',
+    )!
+    expect(
+      stage.style.getPropertyValue('--artifact-sidebar-inline-size'),
+    ).toBe('270px')
+    expect(
+      stage.style.getPropertyValue('--artifact-host-chrome-inline-size'),
+    ).toBe('418px')
+  } finally {
+    rects.mockRestore()
   }
 })
 

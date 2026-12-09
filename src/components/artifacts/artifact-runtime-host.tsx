@@ -72,16 +72,26 @@ import { useArtifactComposerSlot } from './artifact-composer-slot'
  * second copy of the rule.
  */
 export function useWorkspaceComposerMaterial(open: boolean) {
-  const before = useRef<Material | undefined>(undefined)
+  const before = useRef<
+    { composer: Material | undefined; navigation: Material | undefined } | undefined
+  >(undefined)
   useLayoutEffect(() => {
     if (!open) return
     const store = useAppearance.getState()
-    before.current ??= store.appearance.materials.composer
-    store.setOverrides({ materials: { composer: 'glass' } })
+    before.current ??= {
+      composer: store.appearance.materials.composer,
+      navigation: store.appearance.materials.navigation,
+    }
+    store.setOverrides({
+      materials: { composer: 'glass', navigation: 'glass' },
+    })
     return () => {
-      useAppearance
-        .getState()
-        .setOverrides({ materials: { composer: before.current } })
+      useAppearance.getState().setOverrides({
+        materials: {
+          composer: before.current?.composer,
+          navigation: before.current?.navigation,
+        },
+      })
       before.current = undefined
     }
   }, [open])
@@ -404,26 +414,43 @@ function usePlacement(stage: React.RefObject<HTMLDialogElement | null>) {
         // by it rather than shown under it.
         const covered = expanded !== undefined && expanded !== record.id
         if (slot && !covered && shown(slot.element)) {
-          const rect = slot.element.getBoundingClientRect()
-          const height = slot.fill ? rect.height : element.offsetHeight
+          const sheet =
+            expanded === record.id
+              ? slot.element.closest<HTMLElement>('.sheet')
+              : null
+          const slotRect = slot.element.getBoundingClientRect()
+          const sheetRect = sheet ? sheet.getBoundingClientRect() : null
+          const left = sheetRect
+            ? Math.min(sheetRect.left, slotRect.left)
+            : slotRect.left
+          const right = sheetRect
+            ? Math.max(sheetRect.right, slotRect.right)
+            : slotRect.right
+          const width = Math.max(0, right - left)
+          const height = slot.fill ? slotRect.height : element.offsetHeight
           const area = {
-            left: rect.left,
-            top: rect.top,
-            right: rect.left + rect.width,
-            bottom: rect.top + height,
+            left,
+            top: slotRect.top,
+            right: left + width,
+            bottom: slotRect.top + height,
           }
-          const visible = visibleArea(slot.element, area, state.ancestors)
-          if (rect.width > 0 && !empty(visible))
+          const clippers = sheet
+            ? [...clippingAncestors(sheet), sheet]
+            : state.ancestors
+          const visible = visibleArea(sheet ?? slot.element, area, clippers)
+          const radius = sheet ? getComputedStyle(sheet).borderRadius : ''
+          if (width > 0 && !empty(visible))
             style = [
-              rect.left,
-              rect.top,
-              rect.width,
-              slot.fill ? rect.height : -1,
+              left,
+              slotRect.top,
+              width,
+              slot.fill ? slotRect.height : -1,
               visible.top - area.top,
               area.right - visible.right,
               area.bottom - visible.bottom,
               visible.left - area.left,
               slot.element.closest('[inert]') ? 1 : 0,
+              radius,
             ].join(',')
         }
         if (style !== state.style) {
@@ -450,6 +477,7 @@ function apply(element: HTMLDivElement, style: string) {
     element.setAttribute('aria-hidden', 'true')
     return
   }
+  const parts = style.split(',')
   const [
     left,
     top,
@@ -460,7 +488,8 @@ function apply(element: HTMLDivElement, style: string) {
     clipBottom,
     clipLeft,
     inert,
-  ] = style.split(',').map(Number)
+  ] = parts.slice(0, 9).map(Number)
+  const radius = parts.slice(9).join(',')
   element.classList.remove('invisible')
   element.dataset.visible = 'true'
   element.removeAttribute('aria-hidden')
@@ -468,6 +497,7 @@ function apply(element: HTMLDivElement, style: string) {
   element.style.transform = `translate(${left}px, ${top}px)`
   element.style.width = `${width}px`
   element.style.height = height === -1 ? '' : `${height}px`
+  element.style.borderRadius = radius
   // A slot with a fixed rectangle shows one scroll owner: the frame inside it.
   element.style.overflow = height === -1 ? '' : 'hidden'
   element.style.clipPath =
@@ -690,10 +720,19 @@ export function ArtifactRuntimeHost() {
     if (!node || !workspace || !stageNode) return
     const place = () => {
       const rect = workspace.getBoundingClientRect()
+      const sheet = workspace.closest<HTMLElement>('.sheet')
+      const sheetRect = sheet ? sheet.getBoundingClientRect() : null
+      const startOffset = sheetRect
+        ? Math.max(0, Math.round(rect.left - sheetRect.left))
+        : 0
       node.style.transform = `translate(${rect.left}px, ${rect.top}px)`
       stageNode.style.setProperty(
+        '--artifact-sidebar-inline-size',
+        `${startOffset}px`,
+      )
+      stageNode.style.setProperty(
         '--artifact-host-chrome-inline-size',
-        `${node.getBoundingClientRect().width}px`,
+        `${Math.round(startOffset + node.getBoundingClientRect().width)}px`,
       )
     }
     place()
@@ -703,10 +742,13 @@ export function ArtifactRuntimeHost() {
         : new ResizeObserver(place)
     observer?.observe(workspace)
     observer?.observe(node)
+    const sheet = workspace.closest<HTMLElement>('.sheet')
+    if (sheet) observer?.observe(sheet)
     window.addEventListener('resize', place)
     return () => {
       observer?.disconnect()
       window.removeEventListener('resize', place)
+      stageNode.style.removeProperty('--artifact-sidebar-inline-size')
       stageNode.style.removeProperty('--artifact-host-chrome-inline-size')
     }
   }, [expanded, workspace])

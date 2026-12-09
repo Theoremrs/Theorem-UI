@@ -1911,7 +1911,7 @@ export function ProceduralStageView({
   const projectedHandles = useMemo(() => {
     const renderer = rendererRef.current
     if (!selectedSubject || !renderer || handles.length === 0) return []
-    const minX = 28
+    const minX = Math.max(28, layoutMetrics.safeLeftX + 24)
     const maxX = Math.max(minX + 40, viewport.width - (layoutMetrics.compact ? 148 : 176))
     const minY = layoutMetrics.safeTopY + 14
     const maxY = Math.max(minY + 40, layoutMetrics.safeBottomY - 14)
@@ -2116,9 +2116,10 @@ export function ProceduralStageView({
     }
 
     const tr = lastPanelTriggerRectRef.current
+    const minLeft = Math.max(16, layoutMetrics.safeLeftX + 16)
     const left = tr
-      ? Math.max(16, Math.min(viewport.width - panelWidth - 16, Math.round(tr.right - panelWidth)))
-      : Math.round((viewport.width - panelWidth) / 2)
+      ? Math.max(minLeft, Math.min(viewport.width - panelWidth - 16, Math.round(tr.right - panelWidth)))
+      : Math.max(minLeft, Math.round(layoutMetrics.stageCenterX - panelWidth / 2))
 
     if (layoutComp.dockPosition === 'top') {
       return {
@@ -2376,7 +2377,7 @@ export function ProceduralStageView({
               ...glassStyle,
               position: 'fixed',
               top: `${Math.max(12, layoutMetrics.safeTopY + 10)}px`,
-              left: 16,
+              left: `${Math.max(16, layoutMetrics.safeLeftX + 16)}px`,
               zIndex: 18,
               display: 'inline-flex',
               alignItems: 'center',
@@ -2478,7 +2479,7 @@ export function ProceduralStageView({
           data-scene-caption=""
           style={{
             position: 'fixed',
-            left: '50%',
+            left: layoutMetrics.safeLeftX > 0 ? `${layoutMetrics.stageCenterX}px` : '50%',
             transform: 'translateX(-50%)',
             bottom: `${layoutMetrics.dockBottomPx + dockHeight + 10}px`,
             margin: 0,
@@ -2591,7 +2592,7 @@ export function ProceduralStageView({
             ...glassStyle,
             position: 'fixed',
             top: 14,
-            left: '50%',
+            left: layoutMetrics.safeLeftX > 0 ? `${layoutMetrics.stageCenterX}px` : '50%',
             transform: 'translateX(-50%)',
             zIndex: 22,
             display: 'flex',
@@ -2645,7 +2646,7 @@ export function ProceduralStageView({
         style={{
           ...glassStyle,
           position: 'fixed',
-          left: '50%',
+          left: layoutMetrics.safeLeftX > 0 ? `${layoutMetrics.stageCenterX}px` : '50%',
           transform: 'translateX(-50%)',
           ...(layoutComp.dockPosition === 'top'
             ? { top: layoutComp.shotNavigation === 'top-bar' && shots.length > 0 ? 72 : 14 }
@@ -4070,7 +4071,7 @@ export function ProceduralStageView({
         style={{
           position: 'fixed',
           zIndex: 42,
-          left: '50%',
+          left: layoutMetrics.safeLeftX > 0 ? `${layoutMetrics.stageCenterX}px` : '50%',
           transform: 'translateX(-50%)',
           bottom:
             layoutComp.dockPosition === 'above-composer'

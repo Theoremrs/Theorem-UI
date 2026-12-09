@@ -900,15 +900,38 @@ async function main() {
     await page1.screenshot({ path: seq1Path })
     report.screenshots.push({ id: 'seq-1-turn1-arrival-light-shell', path: seq1Path, at: new Date().toISOString() })
 
-    // Measure desktop light-shell dark-stage styling
+    // Measure desktop light-shell dark-stage styling + liquid-glass sidebar over full-bleed artifact
     report.visualMetrics.desktopLightShell = await page1.evaluate(() => {
       const host = document.querySelector('[data-composer-float]')
+      const navHost = document.querySelector('[data-navigation-float]')
+      const navSurface = navHost?.querySelector('[data-surface-role="navigation"]')
+      const runtimeEl = document.querySelector('[data-slot="artifact-runtime"][data-visible="true"]')
       const stage = document.querySelector('[data-runtime-stage]')
       const comp = document.querySelector('[data-appearance-part="composer"]')
       const pill = document.querySelector('[data-runtime-stage] [data-stage-pill]')
+      const navRect = navSurface?.getBoundingClientRect()
+      const rtRect = runtimeEl?.getBoundingClientRect()
+      const pillRect = pill?.getBoundingClientRect()
       return {
         shellIsDark: document.documentElement.classList.contains('dark'),
         composerStageTone: host?.getAttribute('data-stage-tone'),
+        navigationFloating: navHost?.getAttribute('data-navigation-floating'),
+        navigationStageTone: navHost?.getAttribute('data-stage-tone'),
+        navigationMaterial: navSurface?.getAttribute('data-material'),
+        navigationLiquid: navSurface?.getAttribute('data-liquid'),
+        navigationBackdrop: navSurface ? getComputedStyle(navSurface).backdropFilter : null,
+        artifactExtendsBehindSidebar: Boolean(
+          navRect && rtRect && rtRect.left <= navRect.left + 2 && rtRect.right > navRect.right + 200,
+        ),
+        showConversationClearsSidebar: Boolean(
+          navRect && pillRect && pillRect.left >= navRect.right - 2,
+        ),
+        navigationRect: navRect
+          ? { left: Math.round(navRect.left), top: Math.round(navRect.top), width: Math.round(navRect.width), height: Math.round(navRect.height) }
+          : null,
+        runtimeRect: rtRect
+          ? { left: Math.round(rtRect.left), top: Math.round(rtRect.top), width: Math.round(rtRect.width), height: Math.round(rtRect.height) }
+          : null,
         runtimeStageTone: stage?.getAttribute('data-stage-tone'),
         composerColor: comp ? getComputedStyle(comp).color : null,
         pillBg: pill ? getComputedStyle(pill).backgroundColor : null,

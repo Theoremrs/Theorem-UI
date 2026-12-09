@@ -1845,6 +1845,37 @@
   box-shadow: none;
 }
 
+/* When the desktop sidebar floats over a full-bleed expanded artifact, keep the
+   liquid glass clearly translucent so the live scene shows through behind the
+   navigation column while preserving high-contrast legibility. */
+[data-navigation-float][data-stage-tone='dark']
+  [data-surface-role='navigation'].surface-liquid {
+  --composer-glass-tone: #0c1424;
+  --lg-tone: #0c1424;
+  --lg-body: 0.44;
+  --lg-body-low: 0.16;
+  --lg-show: 0.56;
+  --liquid-see-blur: 8px;
+  --liquid-fallback: rgb(12 20 36 / 0.52);
+  box-shadow:
+    inset -1px 0 0 rgb(255 255 255 / 0.16),
+    0 16px 40px -12px rgb(0 0 0 / 0.58);
+}
+
+[data-navigation-float]:not([data-stage-tone='dark'])
+  [data-surface-role='navigation'].surface-liquid {
+  --lg-show: 0.6;
+  --liquid-see-blur: 10px;
+  --liquid-fallback: color-mix(
+    in oklab,
+    var(--surface-composer) 58%,
+    transparent
+  );
+  box-shadow:
+    inset -1px 0 0 rgb(var(--shadow-tint) / 0.14),
+    0 14px 32px -12px rgb(var(--shadow-tint) / 0.24);
+}
+
 /* The composer's + menu opens off it and wears the colour it renders in. In
    dark only part of the composer's tone reaches the screen, so the menu takes
    the colour that lands (measured on Stone: both read about 31,29,27). */
