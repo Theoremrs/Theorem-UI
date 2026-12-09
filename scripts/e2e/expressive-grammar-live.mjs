@@ -950,19 +950,40 @@ async function pickInThePicture(page, frame) {
  * Points on the stage canvas, nearest its centre first, where the canvas is
  * the topmost element in its frame, in page coordinates for a touch.
  */
-async function pictureTouchPoints(frame, canvas) {
-  const host = await (await frame.frameElement()).boundingBox()
-  const box = await canvas.boundingBox()
-  if (!host || !box) return []
-  const inner = await canvas.evaluate((el, fractions) => {
-    const r = el.getBoundingClientRect()
-    return fractions
-      .map(([fx, fy]) => ({ x: r.x + r.width * fx, y: r.y + r.height * fy, d: Math.hypot(fx - 0.5, fy - 0.5) }))
-      .filter((p) => document.elementFromPoint(p.x, p.y) === el)
-      .sort((a, b) => a.d - b.d)
-  }, [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].flatMap((fx) => [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map((fy) => [fx, fy])))
-  return inner.map((p) => ({ x: Math.round(host.x + p.x), y: Math.round(host.y + p.y) }))
+async function pictureTouchPoints(page, frame, canvases) {
+  const frameElement = await frame.frameElement()
+  const host = await frameElement.boundingBox()
+  if (!host) return []
+  // A finger is not a pixel: Chrome's touch adjustment moves a tap onto a
+  // control within its contact area, so a point counts only when the picture
+  // is what lies under it and a finger's width around it, both inside the App
+  // (its captions and controls) and on the host page (composer, navigation).
+  const reach = [[0, 0], [FINGER, 0], [-FINGER, 0], [0, FINGER], [0, -FINGER]]
+  const fractions = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].flatMap((fx) => [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map((fy) => [fx, fy]))
+  const inner = []
+  for (const canvas of await canvases.all()) {
+    inner.push(
+      ...(await canvas.evaluate(
+        (el, { fractions, reach }) => {
+          const r = el.getBoundingClientRect()
+          return fractions
+            .map(([fx, fy]) => ({ x: r.x + r.width * fx, y: r.y + r.height * fy, d: Math.hypot(fx - 0.5, fy - 0.5) }))
+            .filter((p) => reach.every(([dx, dy]) => document.elementFromPoint(p.x + dx, p.y + dy) === el))
+        },
+        { fractions, reach },
+      )),
+    )
+  }
+  const onPage = inner.map((p) => ({ x: Math.round(host.x + p.x), y: Math.round(host.y + p.y), d: p.d }))
+  const clear = await page.evaluate(
+    ({ el, points, reach }) => points.filter((p) => reach.every(([dx, dy]) => document.elementFromPoint(p.x + dx, p.y + dy) === el)),
+    { el: frameElement, points: onPage, reach },
+  )
+  return clear.sort((a, b) => a.d - b.d).map(({ x, y }) => ({ x, y }))
 }
+
+/** Half a fingertip's contact width in CSS px, the reach of touch adjustment around a tap. */
+const FINGER = 16
 
 /** Walks upstream from the probed node by its input buttons until it reaches authored source. */
 async function walkToAuthoredSource(frame) {
@@ -1816,7 +1837,7 @@ async function main() {
               // double-click: it opens the operator probe on the output there.
               // Only points where the picture is what a finger lands on: the
               // App's own captions may sit over part of its stage.
-              const points = await pictureTouchPoints(f, canvas)
+              const points = await pictureTouchPoints(seen.page, f, f.locator(STAGE_CANVAS))
               r.touchPoints = points.length
               const first = points[0]
               if (first) {
