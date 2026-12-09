@@ -81,6 +81,10 @@ export type ProgramSummary = {
   program_id?: string
   content_id?: string
   liveness?: Record<string, number>
+  node_count?: number
+  space_id?: string | null
+  project_id?: string | null
+  template_kind?: string | null
   updated_at_ms?: number | null
 }
 

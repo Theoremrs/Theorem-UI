@@ -210,6 +210,8 @@ export type ThreadProps = {
    * composer below it is not part of this: it keeps working.
    */
   concealed?: boolean | undefined
+  /** Float the shared composer over the workspace (e.g. focused artifact or Spaces workbench). */
+  composerFloating?: boolean | undefined
   /** Context tools move above the shared editor when space is dedicated to another view. */
   composerLayout?: ComposerLayout
 }
@@ -313,6 +315,7 @@ export const Thread: FC<ThreadProps> = ({
   composerSlots,
   covered = false,
   concealed = false,
+  composerFloating,
   composerLayout = composerDocked ? 'sidecar' : undefined,
 }) => {
   const isEmpty = useAuiState(isNewChatView)
@@ -324,6 +327,7 @@ export const Thread: FC<ThreadProps> = ({
         autoFocus={autoFocus}
         covered={covered}
         concealed={concealed}
+        composerFloating={composerFloating ?? concealed}
         composerLayout={composerLayout}
         composerSlots={composerSlots}
       />
@@ -337,6 +341,7 @@ const ThreadRoot: FC<{
   autoFocus: boolean
   covered: boolean
   concealed: boolean
+  composerFloating: boolean
   composerLayout?: ComposerLayout | undefined
   composerSlots?: ComposerSlots | undefined
 }> = ({
@@ -344,6 +349,7 @@ const ThreadRoot: FC<{
   autoFocus,
   covered,
   concealed,
+  composerFloating,
   composerLayout,
   composerSlots,
 }) => {
@@ -434,7 +440,7 @@ const ThreadRoot: FC<{
               autoFocus={autoFocus}
               layout={composerLayout}
               slots={composerSlots}
-              floating={concealed}
+              floating={composerFloating}
             />
           </ThreadPrimitive.ViewportFooter>
           {isEmpty && <RecentArtifacts />}

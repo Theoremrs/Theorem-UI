@@ -1,11 +1,12 @@
 // SOURCING: cmdk (the command list the composer's model palette already uses) over
-// Theorem's valid_next, in a Base UI Popover (placement, collision, dismissal). The
-// one satisfaction function is the server's: this list shows what it answers, in its
-// order, and nothing is filtered here beyond the search.
+// Theorem's valid_next & capability graph, in a Base UI Popover (placement, collision,
+// dismissal). Outcome-oriented operator grouping (Media & images, 3D & spatial (GPU),
+// Artifacts & apps, Compute & data, Spatial items, Reference only).
 import { Popover } from '@base-ui/react/popover'
 import { useQuery } from '@tanstack/react-query'
 import { Command } from 'cmdk'
 import { useReactFlow } from '@xyflow/react'
+import { Cpu, StickyNote } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { create } from 'zustand'
 import { Icon } from '@/components/icons'
@@ -25,11 +26,6 @@ import { describeMismatch, refuseAt } from './connection-toast'
 
 type Anchor = { x: number; y: number }
 
-/**
- * Theorem's answer for a place on the canvas; the wire's button and this list share it.
- * The key holds the whole ports Theorem is asked about, columns and contracts included,
- * so two wires of one shape with different columns get answers of their own.
- */
 export const placementsKey = (at: Placement) =>
   [...programKeys.catalog(), at.from?.port, at.to?.port] as const
 
@@ -39,12 +35,67 @@ export const placementsOn = (at: Placement): Promise<Array<CatalogEntry>> =>
     outputs: at.from ? [at.from.port] : [],
   })
 
-const bySection = (entries: Array<CatalogEntry>) => {
+const SECTION_ORDER = [
+  'Media & images',
+  'Artifacts & apps',
+  '3D & spatial (GPU)',
+  'Compute & data',
+  'Sources & workspace',
+  'Checks & approvals',
+  'Other operators',
+] as const
+
+function outcomeSectionFor(entry: CatalogEntry): string {
+  const id = entry.id.toLowerCase()
+  const group = entry.group.toLowerCase()
+  if (id.includes('.spatial.') || group.includes('spatial')) {
+    return '3D & spatial (GPU)'
+  }
+  if (id.includes('.media.') || id.includes('image') || group.includes('media')) {
+    return 'Media & images'
+  }
+  if (
+    id.includes('.artifact.') ||
+    id.includes('html') ||
+    id.includes('mixed') ||
+    id.includes('observable') ||
+    id.includes('openui') ||
+    group.includes('artifact')
+  ) {
+    return 'Artifacts & apps'
+  }
+  if (
+    id.includes('.compute.') ||
+    id.includes('.code.') ||
+    entry.node_kind === 'rule' ||
+    entry.node_kind === 'fold'
+  ) {
+    return 'Compute & data'
+  }
+  if (entry.node_kind === 'source') {
+    return 'Sources & workspace'
+  }
+  if (
+    entry.node_kind === 'verify' ||
+    entry.node_kind === 'human_input' ||
+    entry.node_kind === 'sentinel'
+  ) {
+    return 'Checks & approvals'
+  }
+  return 'Other operators'
+}
+
+function byOutcomeSection(entries: Array<CatalogEntry>) {
   const sections = new Map<string, Array<CatalogEntry>>()
   for (const entry of entries) {
-    sections.set(entry.group, [...(sections.get(entry.group) ?? []), entry])
+    const label = outcomeSectionFor(entry)
+    sections.set(label, [...(sections.get(label) ?? []), entry])
   }
-  return [...sections]
+  return [...sections].sort(([a], [b]) => {
+    const ai = SECTION_ORDER.indexOf(a as (typeof SECTION_ORDER)[number])
+    const bi = SECTION_ORDER.indexOf(b as (typeof SECTION_ORDER)[number])
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi)
+  })
 }
 
 export const usePalette = create<{
@@ -122,43 +173,69 @@ export function Palette() {
             node.role === 'runtime_renderer',
         )
       : []
+
   const jumpTo = (nodeId: string) => {
     useProgramDoc.getState().select(nodeId)
     close()
     void flow.fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1 })
   }
-  const item = (entry: CatalogEntry) => (
-    <Command.Item
-      key={entry.id}
-      value={`${entry.class_name ?? entry.id} ${entry.group}`}
-      className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm data-[selected=true]:bg-hover"
-      onSelect={() => {
-        close()
-        const placed = { ...boundary }
-        void insertNode(entry, anchor, placed)
-          .then(({ refused }) => {
-            if (!refused) return
-            const end = placed.from ?? placed.to
-            refuseAt(
-              end
-                ? document.querySelector(
-                    `.react-flow__node[data-id="${CSS.escape(end.node)}"]`,
-                  )
-                : null,
-              describeMismatch(refused),
-            )
-          })
-          .catch((error: unknown) => refuseAt(null, describeError(error)))
-      }}
-    >
-      <span className="min-w-0 flex-1 truncate">
-        {entry.class_name ?? formatDisplayLabel(entry.id)}
-      </span>
-      <span className="shrink-0 text-xs text-ink-muted">
-        {formatDisplayLabel(entry.group)}
-      </span>
-    </Command.Item>
-  )
+
+  const item = (entry: CatalogEntry) => {
+    const isGpu = entry.id.toLowerCase().includes('.spatial.')
+    const title = entry.class_name ?? formatDisplayLabel(entry.id)
+    const description = entry.contract?.description
+    const portCount = entry.input_ports.length + entry.output_ports.length
+    return (
+      <Command.Item
+        key={entry.id}
+        value={`${title} ${entry.id} ${entry.group} ${description ?? ''}`}
+        className="flex cursor-default flex-col gap-0.5 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+        onSelect={() => {
+          close()
+          const placed = { ...boundary }
+          void insertNode(entry, anchor, placed)
+            .then(({ refused }) => {
+              if (!refused) return
+              const end = placed.from ?? placed.to
+              refuseAt(
+                end
+                  ? document.querySelector(
+                      `.react-flow__node[data-id="${CSS.escape(end.node)}"]`,
+                    )
+                  : null,
+                describeMismatch(refused),
+              )
+            })
+            .catch((error: unknown) => refuseAt(null, describeError(error)))
+        }}
+      >
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate font-medium text-ink">
+            {title}
+          </span>
+          {isGpu && (
+            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-cyan-500/12 px-1.5 py-0.5 text-[10px] font-medium text-cyan-400">
+              <Cpu aria-hidden="true" className="size-2.5" />
+              GPU
+            </span>
+          )}
+          <span className="shrink-0 text-[11px] text-ink-faint tabular-nums">
+            {entry.input_ports.length}→{entry.output_ports.length}
+          </span>
+        </div>
+        {description ? (
+          <p className="line-clamp-1 text-[11px] text-ink-muted">
+            {description}
+          </p>
+        ) : portCount > 0 ? (
+          <p className="line-clamp-1 text-[11px] text-ink-faint">
+            {formatDisplayLabel(entry.group)}
+          </p>
+        ) : null}
+      </Command.Item>
+    )
+  }
+
   return (
     <Popover.Root
       open
@@ -175,9 +252,12 @@ export function Palette() {
           }}
           side="bottom"
           align="start"
-          collisionPadding={8}
+          collisionPadding={12}
         >
-          <Popover.Popup className="w-80 overflow-hidden rounded-lg border border-separator bg-raised text-ink shadow-lg">
+          <Popover.Popup
+            data-slot="operator-browser"
+            className="w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-xl border border-separator bg-raised/95 text-ink shadow-xl backdrop-blur-md"
+          >
             {boundary.replacing && boundary.from && boundary.to && (
               <div className="flex items-center gap-1 border-b border-separator px-2 py-1 text-xs text-ink-muted">
                 {[boundary.from.node, boundary.to.node].map((nodeId, index) => (
@@ -198,63 +278,104 @@ export function Palette() {
                 ))}
               </div>
             )}
-            <Command label="Add a block" loop>
+            <Command label="Add an operator" loop>
               <Command.Input
                 autoFocus
-                placeholder="Add a block"
+                placeholder={
+                  scoped
+                    ? 'Filter compatible operators…'
+                    : 'Search operators, artifacts, or notes…'
+                }
                 value={search}
                 onValueChange={setSearch}
-                className="h-9 w-full border-b border-separator bg-transparent px-3 text-sm outline-none"
+                className="h-10 w-full border-b border-separator bg-transparent px-3 text-sm outline-none placeholder:text-ink-faint"
               />
-              <Command.List className="max-h-72 overflow-y-auto p-1">
+              <Command.List className="max-h-80 overflow-y-auto p-1.5 [overscroll-behavior:contain]">
                 {entries.isPending && (
-                  <Command.Loading className="px-2 py-1.5 text-xs text-ink-muted">
-                    Asking Theorem
+                  <Command.Loading className="px-2.5 py-2 text-xs text-ink-muted">
+                    Loading operators…
                   </Command.Loading>
                 )}
                 {entries.isError && mergedEntries.length === 0 && (
                   <p
                     role="alert"
-                    className="px-2 py-1.5 text-xs text-destructive"
+                    className="px-2.5 py-2 text-xs text-destructive"
                   >
                     {describeError(entries.error)}
                   </p>
                 )}
                 {!entries.isPending && (
-                  <Command.Empty className="px-2 py-1.5 text-xs text-ink-muted">
-                    No block fits here
+                  <Command.Empty className="px-2.5 py-2 text-xs text-ink-muted">
+                    No operator fits here.
                   </Command.Empty>
                 )}
                 {nonExecNotice ? (
                   <p
                     role="status"
-                    className="mx-1 mb-1 rounded bg-amber-500/12 px-2 py-1 text-[11px] text-ink"
+                    className="mx-1 mb-1.5 rounded-md bg-amber-500/12 px-2.5 py-1.5 text-[11px] text-ink"
                   >
                     {nonExecNotice}
                   </p>
                 ) : null}
+
+                {/* Quick spatial note insertion when placing freely on canvas */}
+                {!scoped && !search && (
+                  <Command.Group
+                    heading="Spatial items"
+                    className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint"
+                  >
+                    <Command.Item
+                      value="Text note sticky annotation"
+                      className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                      onSelect={() => {
+                        useProgramDoc.getState().addNote({
+                          id: `note-${crypto.randomUUID().slice(0, 8)}`,
+                          x: anchor.x,
+                          y: anchor.y,
+                          width: 240,
+                          height: 140,
+                          text: '',
+                        })
+                        close()
+                      }}
+                    >
+                      <StickyNote
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0 text-ink-muted"
+                      />
+                      <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                        Text note
+                      </span>
+                      <span className="shrink-0 text-[11px] text-ink-faint">
+                        Annotation
+                      </span>
+                    </Command.Item>
+                  </Command.Group>
+                )}
+
                 {/* Searching ranks across sections, so the best match comes first. */}
                 {scoped || search
                   ? mergedEntries.map(item)
-                  : bySection(mergedEntries).map(([group, members]) => (
+                  : byOutcomeSection(mergedEntries).map(([group, members]) => (
                       <Command.Group
                         key={group}
-                        heading={formatDisplayLabel(group)}
-                        className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint"
+                        heading={group}
+                        className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint"
                       >
                         {members.map(item)}
                       </Command.Group>
                     ))}
+
                 {!scoped && nonExecutingNodes.length > 0 ? (
                   <Command.Group
                     heading="Reference only (non-executing)"
-                    className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint"
+                    className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint"
                   >
                     {nonExecutingNodes.slice(0, 12).map((capNode) => (
                       <Command.Item
                         key={capNode.id}
                         value={`${capNode.title} ${capNode.id} ${capNode.role}`}
-                        className="flex cursor-not-allowed items-center gap-2 rounded-md px-2 py-1.5 text-xs text-ink-muted opacity-75 data-[selected=true]:bg-hover"
+                        className="flex cursor-not-allowed items-center gap-2 rounded-md px-2.5 py-1.5 text-xs text-ink-muted opacity-75 data-[selected=true]:bg-hover"
                         onSelect={() => {
                           setNonExecNotice(
                             `${capNode.title} (${formatDisplayLabel(capNode.role).toLowerCase()}) is non-executing and cannot be added as an executable operator.`,

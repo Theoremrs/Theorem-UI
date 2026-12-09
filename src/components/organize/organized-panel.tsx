@@ -377,7 +377,7 @@ function ProjectNode({
                   <MenuLinkItem
                     render={
                       <Link
-                        to="/canvas"
+                        to="/spaces"
                         search={{
                           sessions: scopeParam({
                             kind: 'project',

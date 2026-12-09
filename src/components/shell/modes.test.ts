@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { MODES, filesUnderPanel } from './modes'
 
 test('the file tree sits under the panels of the modes with their own view', () => {
-  for (const mode of ['index', 'pages', 'spaces', 'canvas'] as const)
+  for (const mode of ['index', 'pages', 'spaces'] as const)
     expect(filesUnderPanel(mode)).toBe(true)
 })
 
@@ -14,7 +14,7 @@ test('Notes keeps its own folders, so its Trash closes the panel', () => {
 test('beside the threads the files fold into the panel instead', () => {
   const others = MODES.map((entry) => entry.mode).filter(
     (mode) =>
-      !['index', 'pages', 'spaces', 'canvas', 'notes'].includes(mode),
+      !['index', 'pages', 'spaces', 'notes'].includes(mode),
   )
   for (const mode of others) expect(filesUnderPanel(mode)).toBe(false)
 })

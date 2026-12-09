@@ -825,9 +825,9 @@ export function SessionsPanel({ switcher }: { switcher: ReactNode }) {
             onClick={() => setView('sessions')}
           />
           <NavRow
-            label="Automations"
-            Mark={Icon.Canvas}
-            onClick={() => void navigate({ to: '/canvas' })}
+            label="Spaces"
+            Mark={Icon.Spaces}
+            onClick={() => void navigate({ to: '/spaces' })}
           />
           <NavRow
             label="Review"

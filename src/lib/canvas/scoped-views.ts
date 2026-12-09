@@ -34,12 +34,18 @@ export type SavedCanvasSummary = {
   title: string
   revision: number
   archived: boolean
+  role?: string
+  parent?: string
+  projectId?: string
   duplicatedFrom?: {
     source_space: string
     source_revision: number
     mode: ReferenceCopyMode
   }
 }
+
+export const savedCanvasesKey = (includeArchived = false) =>
+  ['theorem', 'spaces', 'list', includeArchived ? 'all' : 'active'] as const
 
 export function lodForZoom(zoom: number): CanvasLod {
   if (zoom < 0.45) return 'compact'
@@ -231,6 +237,9 @@ export async function listSavedCanvases(
       space: {
         id: string
         title: string
+        role?: string
+        parent?: string
+        project?: { kind: string; id: string }
         archived?: boolean
         duplicated_from?: SavedCanvasSummary['duplicatedFrom']
       }
@@ -241,6 +250,9 @@ export async function listSavedCanvases(
     title: entry.space.title,
     revision: entry.revision,
     archived: Boolean(entry.space.archived),
+    role: entry.space.role,
+    parent: entry.space.parent,
+    projectId: entry.space.project?.id,
     duplicatedFrom: entry.space.duplicated_from,
   }))
 }
@@ -248,6 +260,7 @@ export async function listSavedCanvases(
 export async function createSavedCanvas(params: {
   title: string
   spaceId?: string
+  parent?: string
   csrfToken?: string
   fetchImpl?: typeof fetch
 }): Promise<SavedCanvasSummary> {
@@ -264,18 +277,29 @@ export async function createSavedCanvas(params: {
     body: JSON.stringify({
       title: params.title,
       ...(params.spaceId ? { spaceId: params.spaceId } : {}),
+      ...(params.parent ? { parent: params.parent } : {}),
     }),
   })
   if (!res.ok) throw new Error(`Failed to create canvas (${res.status})`)
   const record = (await res.json()) as {
     revision: number
-    space: { id: string; title: string; archived?: boolean }
+    space: {
+      id: string
+      title: string
+      role?: string
+      parent?: string
+      project?: { kind: string; id: string }
+      archived?: boolean
+    }
   }
   return {
     id: record.space.id,
     title: record.space.title,
     revision: record.revision,
     archived: Boolean(record.space.archived),
+    role: record.space.role,
+    parent: record.space.parent,
+    projectId: record.space.project?.id,
   }
 }
 

@@ -39,7 +39,15 @@ import {
   useState,
 } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
+import { Download, MoreHorizontal, Upload, Workflow } from 'lucide-react'
 import { Input } from '@/components/coss/input'
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from '@/components/coss/menu'
 import { Icon } from '@/components/icons'
 import { BLOCK_CONTROLS } from '@/components/notes/kinds/embed-block'
 import { linkBlock, useBlockPickers } from '@/components/notes/kinds/pickers'
@@ -48,6 +56,9 @@ import { useNoteView } from '@/components/notes/note-view'
 import { useContextMenu } from '@/components/context-actions/context-actions'
 import type { ContextTarget } from '@/components/context-actions/context-actions'
 import { selectedTextIn } from '@/components/notes/note-panel'
+import { ComputeMachinePopover } from '@/components/program/compute-machine-popover'
+import { useNewGraph } from '@/components/program/new-graph'
+import { useFloatingComposerInset } from '@/components/shell/composer-float'
 import { noteSource, useComposer } from './composer-state'
 import { useActiveProject } from '@/components/shell/projects'
 import { freeSpot } from '@/lib/free-spot'
@@ -92,8 +103,9 @@ import { useCanvasView } from './canvas-view'
 import { EdgeEditor } from './edge-editor'
 import { FrameEditor, FrameList } from './frame-editor'
 import {
+  downloadJsonCanvas,
   installJsonCanvasActions,
-  JsonCanvasButtons,
+  pickAndImportJsonCanvas,
 } from './json-canvas-actions'
 import { ExportToFolder } from './export-to-folder'
 import { GroupNodeView } from './group-node'
@@ -106,7 +118,6 @@ import { FALLBACK_CANVAS_TITLE, SpaceNodeView } from './space-node'
 import type { SpaceNode } from './space-node'
 import { EDIT_ZOOM } from './zoom'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
-import { MultiCanvasBar } from './multi-canvas-bar'
 
 // Board actions in the right-click menu, as Notes installs Export as Markdown.
 installJsonCanvasActions()
@@ -310,10 +321,20 @@ function Breadcrumb({
   )
 }
 
-function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
+function Surface({
+  seed,
+  rootTitle,
+  projectId,
+}: {
+  seed: SpaceSeed
+  rootTitle: string
+  projectId: string
+}) {
   const queryClient = useQueryClient()
   const flow = useReactFlow<CanvasNode, Edge>()
   const { resolvedTheme } = useTheme()
+  const composerInset = useFloatingComposerInset(14)
+  const newWorkflow = useNewGraph()
   const { spaceId } = seed
   const record = useSpaceRecord(seed)
   const space = record.data?.space
@@ -880,6 +901,12 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
   const hasSavedViewport = Boolean(
     useScopedCanvasViews.getState().views[canvasViewId]?.viewport,
   )
+  const bottomDockMarginPx = composerInset.visible
+    ? Math.round(composerInset.bottomPx + 12)
+    : 12
+  const cornerBottomPx = composerInset.visible
+    ? Math.round(composerInset.bottomPx + 64)
+    : 68
 
   return (
     <SharedCanvasHost<CanvasNode, Edge>
@@ -964,25 +991,34 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
       fitView={!hasSavedViewport}
       fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
       colorMode={resolvedTheme === 'dark' ? 'dark' : 'light'}
-      background={<Background variant={BackgroundVariant.Dots} gap={24} size={1.25} />}
-      controls={<Controls showInteractive={false} />}
+      background={
+        <Background
+          variant={BackgroundVariant.Lines}
+          gap={28}
+          lineWidth={0.75}
+          color="color-mix(in oklab, var(--line-separator) 42%, transparent)"
+        />
+      }
+      controls={
+        <Controls
+          showInteractive={false}
+          style={{ marginBottom: `${cornerBottomPx}px` }}
+          className="!rounded-lg !border !border-separator !bg-raised/90 !shadow-sm backdrop-blur-md"
+        />
+      }
       afterFlow={pickers.element}
     >
-      <MiniMap pannable zoomable className="!bg-raised" />
-      <Panel position="top-center" className="flex items-center gap-1.5">
-        <MultiCanvasBar
-          currentSpaceId={spaceId}
-          currentTitle={space.title}
-          currentRevision={record.data?.revision}
-          onSelectCanvas={(nextSpaceId) => {
-            if (nextSpaceId === spaceId) return
-            useCanvasView.getState().switchTo({
-              spaceId: nextSpaceId,
-              title: nextSpaceId,
-            })
-          }}
-          onError={(message) => useCanvasView.setState({ notice: message })}
-        />
+      <MiniMap
+        pannable
+        zoomable
+        style={{ marginBottom: `${cornerBottomPx}px` }}
+        className="!h-28 !w-44 !rounded-lg !border !border-separator !bg-raised/90 !shadow-md backdrop-blur-md max-md:hidden"
+        maskColor="color-mix(in oklab, var(--surface-sheet) 65%, transparent)"
+      />
+      <Panel
+        position="top-left"
+        className="flex items-center gap-1 rounded-lg border border-separator/75 bg-raised/88 px-2 py-1 shadow-xs backdrop-blur-md"
+      >
         <Breadcrumb
           rootTitle={rootTitle}
           title={space.title}
@@ -991,15 +1027,60 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
             useCanvasView.getState().renameCrumb(spaceId, title)
           }}
         />
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Board actions"
+                title="Board actions"
+                className="size-6 text-ink-muted hover:text-ink"
+              />
+            }
+          >
+            <MoreHorizontal className="size-3.5" />
+          </MenuTrigger>
+          <MenuPopup side="bottom" align="start" sideOffset={6}>
+            <MenuItem
+              onClick={() =>
+                newWorkflow.mutate({
+                  projectId,
+                  spaceId,
+                })
+              }
+            >
+              <Workflow className="size-3.5" />
+              New computational canvas
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem
+              onClick={() =>
+                downloadJsonCanvas(spaceId, space.title).catch((e) =>
+                  useCanvasView.setState({ notice: describeError(e) }),
+                )
+              }
+            >
+              <Download className="size-3.5" />
+              Export as JSON Canvas
+            </MenuItem>
+            <MenuItem
+              onClick={() =>
+                pickAndImportJsonCanvas((message) =>
+                  useCanvasView.setState({ notice: message }),
+                )
+              }
+            >
+              <Upload className="size-3.5" />
+              Import JSON Canvas
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
         <ExportToFolder title={space.title} space={space} />
-        <JsonCanvasButtons
-          spaceId={spaceId}
-          title={space.title}
-          onError={(message) => useCanvasView.setState({ notice: message })}
-        />
       </Panel>
       {selectedConnection && (
-        <Panel position="top-left">
+        <Panel position="top-center">
           <EdgeEditor
             connection={selectedConnection}
             onStyle={(next) => edit(restyleEdgeOp(next))}
@@ -1011,7 +1092,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
         </Panel>
       )}
       {selectedGroup && (
-        <Panel position="top-left">
+        <Panel position="top-center">
           <FrameEditor
             group={selectedGroup}
             onChange={(next) => edit(editFrameOp(next))}
@@ -1031,7 +1112,10 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
         position="top-right"
         className="flex flex-col items-end gap-1 text-xs"
       >
-        <SaveState spaceId={spaceId} />
+        <div className="flex items-center gap-2">
+          <SaveState spaceId={spaceId} />
+          <ComputeMachinePopover variant="pill" />
+        </div>
         {pickers.uploading && (
           <span className="text-ink-muted">
             Uploading {pickers.uploading}…
@@ -1045,33 +1129,71 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
       </Panel>
       <Panel
         position="bottom-center"
-        className="flex flex-col items-center gap-2"
+        style={{ marginBottom: `${bottomDockMarginPx}px` }}
+        className="flex flex-col items-center gap-2 transition-[margin-bottom] duration-150 ease-out motion-reduce:transition-none"
       >
         {!nodes.length && (
-          <p className="text-sm text-ink-muted">
-            Double-click for a text card, or drop a file here. Right-click
-            anything to ask Theorem.
+          <p className="rounded-lg border border-separator/70 bg-raised/85 px-3 py-1.5 text-xs text-ink-muted backdrop-blur-md">
+            Double-click for a note, drop files here, or start a computational
+            canvas to run artifacts &amp; GPU workflows.
           </p>
         )}
-        <NoteKindBar onAction={onBarAction} />
+        <div className="flex items-center gap-1.5">
+          <NoteKindBar onAction={onBarAction} />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={newWorkflow.isPending}
+            onClick={() =>
+              newWorkflow.mutate({
+                projectId,
+                spaceId,
+              })
+            }
+            className="h-11 gap-1.5 rounded-xl border-separator bg-raised px-3 text-xs font-medium text-ink shadow-md hover:bg-hover"
+            title="Start a computational workflow canvas in this space"
+          >
+            <Workflow aria-hidden="true" className="size-4 text-ink-muted" />
+            Workflow
+          </Button>
+        </div>
       </Panel>
     </SharedCanvasHost>
   )
 }
 
-/** Spaces mode: the active project's canvas, or a canvas inside it. */
-export function Canvas() {
+/** Spaces mode: the active project's canvas, or an independent spatial canvas inside it. */
+export function Canvas({ requestedSpaceId }: { requestedSpaceId?: string }) {
   const { project, isPending } = useActiveProject()
   const crumb = useCanvasView((s) => s.trail.at(-1))
   const setProject = useCanvasView((s) => s.setProject)
+  const switchTo = useCanvasView((s) => s.switchTo)
+  const backTo = useCanvasView((s) => s.backTo)
   const projectId = project?.projectId
   useLayoutEffect(() => {
     if (projectId) setProject(projectId)
   }, [projectId, setProject])
+
+  useEffect(() => {
+    if (!project) return
+    const rootSeed = projectSeed(project.projectId, project.title)
+    if (!requestedSpaceId || requestedSpaceId === rootSeed.spaceId) {
+      if (useCanvasView.getState().trail.length > 0 && requestedSpaceId === rootSeed.spaceId) {
+        backTo(-1)
+      }
+      return
+    }
+    const current = useCanvasView.getState().trail.at(-1)
+    if (current?.spaceId !== requestedSpaceId) {
+      switchTo({ spaceId: requestedSpaceId, title: requestedSpaceId })
+    }
+  }, [project, requestedSpaceId, switchTo, backTo])
+
   if (!project)
     return (
       <p className="p-6 text-sm text-ink-muted">
-        {isPending ? 'Loading the project…' : 'No project to show.'}
+        {isPending ? 'Loading the space…' : 'No space to show.'}
       </p>
     )
   const seed: SpaceSeed = crumb
@@ -1079,7 +1201,11 @@ export function Canvas() {
     : projectSeed(project.projectId, project.title)
   return (
     <SharedCanvasProvider key={seed.spaceId}>
-      <Surface seed={seed} rootTitle={project.title} />
+      <Surface
+        seed={seed}
+        rootTitle={project.title}
+        projectId={project.projectId}
+      />
     </SharedCanvasProvider>
   )
 }

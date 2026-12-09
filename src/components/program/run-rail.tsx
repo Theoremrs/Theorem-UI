@@ -273,15 +273,15 @@ function TriggerEditor() {
           <TriggerField
             key={`labels:${trigger.labels.join()}`}
             label="Labels"
-            hint="A change has to carry all of these. Leave empty for any."
-            placeholder="Spec, Deliverable"
+            hint="Specify at least one label or property so reactive triggers stay bounded."
+            placeholder="CanvasDraft, Spec"
             value={trigger.labels.join(', ')}
             onCommit={(next) => setTrigger({ ...trigger, labels: words(next) })}
           />
           <TriggerField
             key={`properties:${trigger.properties.join()}`}
             label="Properties"
-            hint="A change has to touch one of these. Leave empty for any."
+            hint="Optional when labels are set. Trigger fires when any listed property changes."
             placeholder="status, title"
             value={trigger.properties.join(', ')}
             onCommit={(next) =>

@@ -1,0 +1,530 @@
+// Live Artifact Output Stage for Computational Workbench Split & Output views (CW-05, CW-07).
+// Projects the exact evaluated output from `useProgramDoc`'s canonical receipt without
+// starting a second runtime or fabricating preview data.
+import { useMemo, useState } from 'react'
+import { LiveMixedArtifact } from '@/components/artifacts/live-mixed-artifact'
+import { Icon } from '@/components/icons'
+import { Button } from '@/components/ui/button'
+import { formatDisplayLabel } from '@/lib/program/parameters'
+import { useProgramDoc } from '@/lib/program/store'
+import type { MixedArtifactWire } from '@/lib/tracker/api'
+import { cn } from '@/lib/utils'
+
+type OutputCandidate = {
+  nodeId: string
+  title: string
+  blockId: string
+  raw: Record<string, unknown> | undefined
+  status: 'ready' | 'running' | 'failed' | 'not-run'
+  stale: boolean
+}
+
+function isOutputBlock(blockId: string, kind: string): boolean {
+  return (
+    kind === 'sink' ||
+    kind === 'view' ||
+    blockId.startsWith('theorem.artifact.') ||
+    blockId.startsWith('theorem.media.') ||
+    blockId.startsWith('theorem.spatial.') ||
+    blockId === 'theorem.compute.metrics'
+  )
+}
+
+export function useWorkbenchOutputs(): {
+  candidates: OutputCandidate[]
+  hasEvaluatedOutput: boolean
+} {
+  const program = useProgramDoc((doc) => doc.program)
+  const receipt = useProgramDoc((doc) => doc.receipt)
+  const liveness = useProgramDoc((doc) => doc.liveness)
+
+  return useMemo(() => {
+    if (!program) return { candidates: [], hasEvaluatedOutput: false }
+    const candidates: OutputCandidate[] = []
+    for (const node of program.nodes) {
+      const inspection = receipt?.inspections[node.id]
+      const outRef = inspection?.outputs
+      const raw =
+        outRef &&
+        'value' in outRef &&
+        outRef.value &&
+        typeof outRef.value === 'object'
+          ? (outRef.value as Record<string, unknown>)
+          : undefined
+      if (!raw && !isOutputBlock(node.block_id, node.kind)) continue
+      const live = liveness[node.id]
+      const status: OutputCandidate['status'] =
+        live === 'running' || live === 'verifying'
+          ? 'running'
+          : live === 'failed' || live === 'refused'
+            ? 'failed'
+            : raw
+              ? 'ready'
+              : 'not-run'
+      candidates.push({
+        nodeId: node.id,
+        title: node.contract?.name || formatDisplayLabel(node.id),
+        blockId: node.block_id,
+        raw,
+        status,
+        stale: Boolean(inspection?.stale),
+      })
+    }
+    // Prefer terminal artifact/sink outputs first so the most useful artifact shows immediately.
+    candidates.sort((a, b) => {
+      const score = (c: OutputCandidate) => {
+        let s = c.raw ? 100 : 0
+        if (c.blockId.startsWith('theorem.artifact.')) s += 40
+        if (c.blockId.includes('condition_image') || c.blockId.includes('image_transform'))
+          s += 30
+        if (c.blockId.includes('image_generate') || c.blockId.includes('image_edit'))
+          s += 25
+        if (c.blockId.includes('fuse_rig')) s += 20
+        return s
+      }
+      return score(b) - score(a)
+    })
+    return {
+      candidates,
+      hasEvaluatedOutput: candidates.some((c) => c.raw !== undefined),
+    }
+  }, [program, receipt, liveness])
+}
+
+export function WorkbenchOutputStage({
+  onRun,
+  running = false,
+  onSelectNode,
+  compact = false,
+}: {
+  onRun?: () => void
+  running?: boolean
+  onSelectNode?: (nodeId: string) => void
+  compact?: boolean
+}) {
+  const { candidates } = useWorkbenchOutputs()
+  const selectedNode = useProgramDoc((doc) => doc.selected)
+  const [chosenId, setChosenId] = useState<string | undefined>(undefined)
+
+  const active = useMemo(() => {
+    if (chosenId) {
+      const match = candidates.find((c) => c.nodeId === chosenId)
+      if (match) return match
+    }
+    if (selectedNode) {
+      const match = candidates.find((c) => c.nodeId === selectedNode && c.raw)
+      if (match) return match
+    }
+    return candidates.find((c) => c.raw) ?? candidates[0]
+  }, [candidates, chosenId, selectedNode])
+
+  if (!active) {
+    return (
+      <div
+        data-slot="workbench-output-stage"
+        className="flex h-full flex-col items-center justify-center gap-2 bg-sheet p-6 text-center"
+      >
+        <Icon.Artifact className="size-6 text-ink-faint" />
+        <p className="text-sm font-medium text-ink">No output yet</p>
+        <p className="max-w-xs text-xs text-ink-muted">
+          Add an image, data, or artifact operator on the canvas and run it to
+          inspect the live result here.
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      data-slot="workbench-output-stage"
+      data-output-node-id={active.nodeId}
+      className="flex h-full min-h-0 flex-col bg-sheet text-ink"
+    >
+      {/* Compact output selector bar when multiple outputs exist */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-separator bg-raised/70 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
+          {candidates.map((candidate) => {
+            const isCurrent = candidate.nodeId === active.nodeId
+            return (
+              <button
+                key={candidate.nodeId}
+                type="button"
+                aria-pressed={isCurrent}
+                onClick={() => {
+                  setChosenId(candidate.nodeId)
+                  onSelectNode?.(candidate.nodeId)
+                }}
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors',
+                  isCurrent
+                    ? 'border-focus bg-selected text-ink'
+                    : 'border-transparent text-ink-muted hover:bg-hover hover:text-ink',
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 rounded-full',
+                    candidate.status === 'ready'
+                      ? 'bg-emerald-400'
+                      : candidate.status === 'running'
+                        ? 'bg-primary animate-pulse'
+                        : candidate.status === 'failed'
+                          ? 'bg-destructive'
+                          : 'bg-ink-faint/50',
+                  )}
+                />
+                <span className="truncate">{candidate.title}</span>
+              </button>
+            )
+          })}
+        </div>
+        {active.stale && (
+          <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-400">
+            Stale · Run to refresh
+          </span>
+        )}
+      </div>
+
+      {/* Main output viewport */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-36 [overscroll-behavior:contain] [scrollbar-gutter:stable]">
+        {!active.raw ? (
+          <div className="flex h-full min-h-56 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-separator bg-raised/40 p-6 text-center">
+            <p className="text-sm font-medium text-ink">
+              {active.status === 'running'
+                ? `Evaluating ${active.title}…`
+                : active.status === 'failed'
+                  ? `${active.title} did not complete`
+                  : `${active.title} has not run yet`}
+            </p>
+            <p className="max-w-sm text-xs text-ink-muted">
+              Run the canvas to compute real outputs and inspect them live.
+            </p>
+            {onRun && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={running}
+                onClick={onRun}
+              >
+                <Icon.Play className="size-3.5" />
+                {running ? 'Running…' : 'Run canvas'}
+              </Button>
+            )}
+          </div>
+        ) : (
+          <OutputContent candidate={active} compact={compact} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function OutputContent({
+  candidate,
+  compact,
+}: {
+  candidate: OutputCandidate
+  compact: boolean
+}) {
+  const raw = candidate.raw!
+
+  // 1. Live MixedEditableArtifact (canonical `/api/artifacts/v1/mixed/:id`)
+  const mixedArt =
+    raw.artifact && typeof raw.artifact === 'object'
+      ? (raw.artifact as Record<string, unknown>)
+      : undefined
+  if (mixedArt && typeof mixedArt.artifactId === 'string') {
+    return (
+      <LiveMixedArtifact
+        artifactId={mixedArt.artifactId}
+        initialWire={mixedArt as unknown as MixedArtifactWire}
+        title={typeof mixedArt.title === 'string' ? mixedArt.title : candidate.title}
+        inPanel
+      />
+    )
+  }
+
+  // 2. Published HTML App artifact -> real sandboxed iframe preview
+  const pub =
+    raw.publication && typeof raw.publication === 'object'
+      ? (raw.publication as Record<string, unknown>)
+      : undefined
+  const htmlDoc =
+    typeof pub?.html === 'string'
+      ? pub.html
+      : typeof raw.html === 'string'
+        ? raw.html
+        : undefined
+  if ((raw.form === 'html-app' || raw.form === 'html_app') && htmlDoc) {
+    return (
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2 text-xs text-ink-muted">
+          <span className="font-medium text-ink">
+            {String(raw.title ?? candidate.title)}
+          </span>
+          <span className="tabular-nums">
+            HTML app · Rev {typeof raw.revision === 'number' ? raw.revision : 1}
+          </span>
+        </div>
+        <div
+          className={cn(
+            'overflow-hidden rounded-xl border border-separator bg-raised',
+            compact ? 'h-[420px]' : 'h-[62dvh] min-h-[420px]',
+          )}
+        >
+          <iframe
+            title={String(raw.title ?? candidate.title)}
+            sandbox="allow-scripts"
+            srcDoc={htmlDoc}
+            className="block h-full w-full border-0 bg-sheet"
+          />
+        </div>
+      </div>
+    )
+  }
+
+  // 3. Published Observable / OpenUI artifact -> structured data chart + summary
+  if (raw.form === 'observable' || raw.form === 'openui') {
+    const dataObj =
+      pub?.data && typeof pub.data === 'object'
+        ? (pub.data as Record<string, unknown>)
+        : undefined
+    const series = Array.isArray(dataObj?.series)
+      ? (dataObj.series as Array<Record<string, unknown>>)
+      : []
+    const summaryText =
+      typeof dataObj?.summary === 'string' ? dataObj.summary : undefined
+    const maxVal = Math.max(
+      ...series.map((item) =>
+        typeof item.value === 'number' ? item.value : 0,
+      ),
+      1,
+    )
+    return (
+      <div className="flex flex-col gap-4 rounded-xl border border-separator bg-raised p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">
+              {String(raw.title ?? candidate.title)}
+            </h3>
+            {summaryText && (
+              <p className="mt-0.5 text-xs text-ink-muted">{summaryText}</p>
+            )}
+          </div>
+          <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-400">
+            {formatDisplayLabel(String(raw.form))} · Rev{' '}
+            {typeof raw.revision === 'number' ? raw.revision : 1}
+          </span>
+        </div>
+
+        {series.length > 0 && (
+          <div
+            className="flex h-48 items-end gap-2 rounded-lg border border-separator/80 bg-sheet p-4"
+            aria-label="Series bar chart"
+          >
+            {series.map((item, idx) => {
+              const val = typeof item.value === 'number' ? item.value : 0
+              const pct = Math.max(8, Math.round((val / maxVal) * 100))
+              return (
+                <div
+                  key={idx}
+                  className="flex h-full flex-1 flex-col items-center justify-end gap-1"
+                >
+                  <span className="text-[11px] text-ink tabular-nums">
+                    {val}
+                  </span>
+                  <div
+                    className="w-full rounded-t bg-sky-400/85 transition-[height]"
+                    style={{ height: `${pct}%` }}
+                  />
+                  <span className="max-w-full truncate text-[10px] text-ink-muted">
+                    {String(item.label ?? idx + 1)}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {typeof pub?.program === 'string' && (
+          <pre className="overflow-x-auto rounded-lg border border-separator bg-sheet p-3 font-mono text-xs text-ink">
+            {pub.program}
+          </pre>
+        )}
+      </div>
+    )
+  }
+
+  // 4. Spatial conditioning passes viewer
+  const spatialPasses = Array.isArray(raw.passes)
+    ? (raw.passes as Array<Record<string, unknown>>).filter(
+        (pass) => typeof pass.assetId === 'string' && typeof pass.kind === 'string',
+      )
+    : []
+  if (spatialPasses.length > 0) {
+    return <SpatialPassesStage passes={spatialPasses} raw={raw} />
+  }
+
+  // 5. Durable image output (Photo References, Transform Image, Generate/Edit/Condition Image)
+  const contentUrl =
+    typeof raw.contentUrl === 'string'
+      ? raw.contentUrl
+      : typeof raw.previewContentUrl === 'string'
+        ? raw.previewContentUrl
+        : undefined
+  if (contentUrl) {
+    const width = typeof raw.width === 'number' ? raw.width : undefined
+    const height = typeof raw.height === 'number' ? raw.height : undefined
+    const origW =
+      typeof raw.originalWidth === 'number' ? raw.originalWidth : undefined
+    const origH =
+      typeof raw.originalHeight === 'number' ? raw.originalHeight : undefined
+    const originAssetId =
+      typeof raw.originAssetId === 'string' ? raw.originAssetId : undefined
+    const operations = Array.isArray(raw.operations)
+      ? raw.operations.filter((o): o is string => typeof o === 'string')
+      : []
+
+    return (
+      <div className="flex flex-col gap-3">
+        <div className="overflow-hidden rounded-xl border border-separator bg-raised/60">
+          <img
+            src={contentUrl}
+            alt={candidate.title}
+            className="mx-auto block max-h-[58dvh] w-full object-contain"
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator/80 bg-raised px-3 py-2 text-xs text-ink-muted tabular-nums">
+          <span className="font-medium text-ink">
+            {width && height
+              ? `${width} × ${height} px`
+              : candidate.title}
+            {origW && origH && (origW !== width || origH !== height)
+              ? ` (from ${origW} × ${origH})`
+              : ''}
+          </span>
+          {operations.length > 0 && <span>{operations.join(' · ')}</span>}
+          {originAssetId && (
+            <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-[11px] text-amber-400">
+              Derived asset
+            </span>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  // 6. Metrics series
+  if (Array.isArray(raw.series) && raw.series.length > 0) {
+    const items = raw.series as Array<Record<string, unknown>>
+    const maxVal = Math.max(
+      ...items.map((item) =>
+        typeof item.value === 'number' ? item.value : 0,
+      ),
+      1,
+    )
+    return (
+      <div className="flex flex-col gap-3 rounded-xl border border-separator bg-raised p-4">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-ink">
+            {String(raw.title ?? candidate.title)}
+          </span>
+          <span className="text-ink-muted tabular-nums">
+            Count {String(raw.count ?? items.length)}
+            {typeof raw.mean === 'number'
+              ? ` · Mean ${raw.mean.toFixed(2)}`
+              : ''}
+          </span>
+        </div>
+        <div className="flex h-40 items-end gap-1.5 rounded-lg border border-separator bg-sheet p-3">
+          {items.map((item, idx) => {
+            const val = typeof item.value === 'number' ? item.value : 0
+            return (
+              <div
+                key={idx}
+                className="flex h-full flex-1 flex-col items-center justify-end gap-1"
+              >
+                <span className="text-[10px] text-ink-muted tabular-nums">
+                  {val}
+                </span>
+                <div
+                  className="w-full rounded-t bg-emerald-400/80"
+                  style={{
+                    height: `${Math.max(10, Math.round((val / maxVal) * 100))}%`,
+                  }}
+                />
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  // 7. Generic structured output fallback
+  return (
+    <pre className="overflow-auto rounded-xl border border-separator bg-raised p-3.5 font-mono text-xs text-ink">
+      {JSON.stringify(raw, null, 2)}
+    </pre>
+  )
+}
+
+function SpatialPassesStage({
+  passes,
+  raw,
+}: {
+  passes: Array<Record<string, unknown>>
+  raw: Record<string, unknown>
+}) {
+  const [activeKind, setActiveKind] = useState(
+    String(
+      passes.find((p) => p.kind === 'depth')?.kind ?? passes[0]?.kind ?? 'depth',
+    ),
+  )
+  const current =
+    passes.find((p) => String(p.kind) === activeKind) ?? passes[0]!
+  const passUrl =
+    typeof current.contentUrl === 'string'
+      ? current.contentUrl
+      : `/api/media/v1/assets/${encodeURIComponent(String(current.assetId))}`
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Spatial pass channels">
+        {passes.map((pass) => {
+          const kind = String(pass.kind)
+          const selected = kind === String(current.kind)
+          return (
+            <button
+              key={String(pass.passId ?? kind)}
+              type="button"
+              aria-pressed={selected}
+              onClick={() => setActiveKind(kind)}
+              className={cn(
+                'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                selected
+                  ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-300'
+                  : 'border-separator bg-raised text-ink-muted hover:text-ink',
+              )}
+            >
+              {formatDisplayLabel(kind)}
+            </button>
+          )
+        })}
+        {typeof raw.gltfAssetId === 'string' && (
+          <span className="ms-auto rounded bg-cyan-500/12 px-2 py-0.5 text-[11px] font-medium text-cyan-400">
+            3D glTF rig ready
+          </span>
+        )}
+      </div>
+      <div className="overflow-hidden rounded-xl border border-separator bg-raised/60">
+        <img
+          src={passUrl}
+          alt={`${String(current.kind)} conditioning pass`}
+          className="mx-auto block max-h-[58dvh] w-full object-contain"
+        />
+      </div>
+    </div>
+  )
+}

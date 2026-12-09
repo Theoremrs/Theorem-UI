@@ -16,7 +16,13 @@
 // reproduces the conversation track's box — its width, its container and its
 // appearance variables — so the composer keeps the size and inset it has in the
 // thread, and the glass's backdrop-filter sees the scene behind it.
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { keepClear } from '@/lib/blocks/ui/obstacles'
 
 /** The fixed layer's two elements: the box's parent and the composer's box. */
@@ -81,8 +87,23 @@ export function placeComposer({
   if (!footer || !track) return false
   const footerBox = footer.getBoundingClientRect()
   const trackBox = track.getBoundingClientRect()
-  const padding = Number.parseFloat(getComputedStyle(footer).paddingBottom) || 0
-  const foot = footerBox.bottom - padding
+  const hiddenTrack = trackBox.width === 0 || footerBox.height === 0
+  const area = hiddenTrack
+    ? (slot.closest<HTMLElement>('[data-workspace-area]') ??
+      document.querySelector<HTMLElement>('[data-workspace-area]'))
+    : null
+  const areaBox = area?.getBoundingClientRect()
+  const padding = hiddenTrack
+    ? 12
+    : Number.parseFloat(getComputedStyle(footer).paddingBottom) || 0
+  const foot =
+    hiddenTrack && areaBox && areaBox.width > 0
+      ? areaBox.bottom - padding
+      : footerBox.bottom - padding
+  const hostLeft =
+    hiddenTrack && areaBox && areaBox.width > 0 ? areaBox.left : trackBox.left
+  const hostWidth =
+    hiddenTrack && areaBox && areaBox.width > 0 ? areaBox.width : trackBox.width
   const trackStyle = getComputedStyle(track)
   // What the track's own container queries decide (the narrow page padding and
   // avatar gutter) and the limit it resolves against the thread's viewport, so
@@ -111,10 +132,10 @@ export function placeComposer({
     foot,
     view ? view.offsetTop + view.height : window.innerHeight,
   )
-  place(float.host, 'left', `${trackBox.left}px`)
-  place(float.host, 'width', `${trackBox.width}px`)
+  place(float.host, 'left', `${hostLeft}px`)
+  place(float.host, 'width', `${hostWidth}px`)
   place(float.host, 'bottom', `${Math.max(0, window.innerHeight - visible)}px`)
-  place(space, 'height', `${Math.max(0, height)}px`)
+  if (!hiddenTrack) place(space, 'height', `${Math.max(0, height)}px`)
   move(float.track)
   return true
 }
@@ -152,6 +173,8 @@ export function followComposerBox(placement: ComposerPlacement): () => void {
     const next = [
       footer?.closest<HTMLElement>('.appearance-conversation-track') ?? null,
       footer,
+      placement.slot.closest<HTMLElement>('[data-workspace-area]') ??
+        document.querySelector<HTMLElement>('[data-workspace-area]'),
       placement.layer.querySelector<HTMLElement>(COMPOSER),
     ]
     if (
@@ -229,6 +252,80 @@ export function useComposerFloat(): ComposerFloat | null {
  * paints above the stage — and the composer takes the press that was meant for
  * the dock's control.
  */
+/**
+ * Measures the live floating composer's top edge (in px from viewport bottom) so
+ * the shared workbench dock always sits cleanly above it without overlap (CW-04).
+ */
+export function useFloatingComposerInset(fallbackPx = 0): {
+  bottomPx: number
+  heightPx: number
+  visible: boolean
+} {
+  const float = useComposerFloat()
+  const [metrics, setMetrics] = useState({
+    bottomPx: fallbackPx,
+    heightPx: 0,
+    visible: false,
+  })
+  useEffect(() => {
+    const hostEl = float?.host
+    const trackEl = float?.track
+    if (!hostEl || !trackEl) {
+      setMetrics({ bottomPx: fallbackPx, heightPx: 0, visible: false })
+      return
+    }
+    let frame = 0
+    const measure = () => {
+      frame = 0
+      const card =
+        trackEl.querySelector<HTMLElement>(COMPOSER) ??
+        (trackEl.children.length > 0 ? trackEl : null)
+      if (!card) {
+        setMetrics({ bottomPx: fallbackPx, heightPx: 0, visible: false })
+        return
+      }
+      const rect = card.getBoundingClientRect()
+      if (rect.height <= 0 || rect.width <= 0) {
+        setMetrics({ bottomPx: fallbackPx, heightPx: 0, visible: false })
+        return
+      }
+      const bottomOffset = Math.max(0, window.innerHeight - rect.top)
+      setMetrics((prev) =>
+        Math.abs(prev.bottomPx - bottomOffset) < 1 &&
+        Math.abs(prev.heightPx - rect.height) < 1 &&
+        prev.visible
+          ? prev
+          : { bottomPx: bottomOffset, heightPx: rect.height, visible: true },
+      )
+    }
+    const queue = () => {
+      if (!frame) frame = requestAnimationFrame(measure)
+    }
+    measure()
+    const resize =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(queue)
+    resize?.observe(hostEl)
+    resize?.observe(trackEl)
+    const mutation =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver(queue)
+    mutation?.observe(trackEl, { childList: true, subtree: true })
+    window.addEventListener('resize', queue)
+    window.visualViewport?.addEventListener('resize', queue)
+    window.visualViewport?.addEventListener('scroll', queue)
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      resize?.disconnect()
+      mutation?.disconnect()
+      window.removeEventListener('resize', queue)
+      window.visualViewport?.removeEventListener('resize', queue)
+      window.visualViewport?.removeEventListener('scroll', queue)
+    }
+  }, [float, fallbackPx])
+  return metrics
+}
+
 export function ComposerFloatHost() {
   const track = useRef<HTMLElement | null>(null)
   const attach = useCallback((element: HTMLDivElement | null) => {

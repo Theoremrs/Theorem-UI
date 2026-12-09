@@ -1,15 +1,18 @@
-// SOURCING: @xyflow/react (the canvas, Background, Controls, connection lifecycle),
-// following Spaces' canvas setup. Connection law stays with Theorem: verdicts come
-// from validate_edge, and only `compatible` shows as a valid drop.
+// SOURCING: @xyflow/react (the canvas, TouchDesigner architectural grid Background,
+// ComfyUI bottom-right MiniMap, Controls, connection lifecycle) over SharedCanvasHost.
+// Connection law stays with Theorem: verdicts come from validate_edge, and only
+// `compatible` shows as a valid drop.
 import {
   Background,
   BackgroundVariant,
   ConnectionLineType,
   ControlButton,
   Controls,
+  MiniMap,
   useNodesInitialized,
   useReactFlow,
   useStore,
+  useStoreApi,
 } from '@xyflow/react'
 import {
   SharedCanvasHost,
@@ -34,6 +37,8 @@ import type {
   OnNodeDrag,
 } from '@xyflow/react'
 import { Icon } from '@/components/icons'
+import { useFloatingComposerInset } from '@/components/shell/composer-float'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import type { EdgeVerdict } from '@/lib/program/api'
 import { validateEdge } from '@/lib/program/api'
 import {
@@ -58,10 +63,10 @@ import { Palette, usePalette } from './palette'
 import { GroupNodeView, NoteNodeView } from './program-annotations'
 import { ProgramEdgeView } from './program-edge'
 import { ProgramNodeView, SchemaNodeView } from './program-node'
-import { ProgramHeader } from './program-header'
 import { ProposalReview } from './proposal-review'
 import { SelectionBar } from './selection-bar'
-import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { StartPanel } from './start-panel'
+import { useWorkbenchUi } from './workbench-ui'
 
 const nodeTypes: NodeTypes = {
   program: ProgramNodeView,
@@ -71,9 +76,9 @@ const nodeTypes: NodeTypes = {
 }
 const edgeTypes: EdgeTypes = { program: ProgramEdgeView }
 
-/** Frames the program in the room the bottom bar leaves, at no more than full size. */
+/** Frames the program above the floating composer and workbench dock, at no more than full size. */
 const FRAME = {
-  padding: { top: '32px', right: '32px', bottom: '72px', left: '32px' },
+  padding: { top: '56px', right: '40px', bottom: '156px', left: '40px' },
   maxZoom: 1,
 } satisfies FitViewOptions
 
@@ -93,6 +98,15 @@ const edgeFor = (connection: Connection) => ({
   to_port: portOfHandle(connection.targetHandle),
 })
 
+function isEditableFocusTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return Boolean(
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], [contenteditable=""], .cm-editor, .milkdown, [role="textbox"]',
+    ),
+  )
+}
+
 function Flow({
   extras,
 }: {
@@ -109,10 +123,10 @@ function Flow({
   const proposal = useProgramDoc((doc) => doc.proposal)
   const proposalPlaces = useProgramDoc((doc) => doc.proposalPlaces)
   const flow = useReactFlow()
+  const storeApi = useStoreApi()
+  const composerInset = useFloatingComposerInset(14)
   // The fitView prop resolves on the first node measured, which frames that one node.
   const measured = useNodesInitialized()
-  // The canvas narrows when a first node brings in the side panel, so it frames again
-  // at the new width, until the person has moved the view themselves.
   const width = useStore((state) => state.width)
   const canvasId = programNodeId ?? `program:${program.name}`
   const canvasViewId = `program-view:${canvasId}`
@@ -125,6 +139,69 @@ function Flow({
     void flow.fitView(FRAME)
   }, [measured, width, flow])
   const openPalette = usePalette((palette) => palette.openAt)
+
+  const openCenteredPalette = useCallback(() => {
+    const pane = storeApi.getState().domNode?.getBoundingClientRect()
+    const screen = pane
+      ? { x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 }
+      : { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+    openPalette(flow.screenToFlowPosition(screen), screen)
+  }, [flow, openPalette, storeApi])
+
+  // Keyboard shortcuts strictly yielding to editable controls, composer, and menus.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isEditableFocusTarget(event.target)) return
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+
+      const target = event.target instanceof Element ? event.target : null
+      if (
+        target?.closest(
+          '[role="dialog"], [role="menu"], [role="listbox"], [cmdk-root]',
+        )
+      ) {
+        return
+      }
+
+      // TouchDesigner Tab menu when focus rests directly on the canvas pane/node.
+      if (
+        event.key === 'Tab' &&
+        !event.shiftKey &&
+        target?.closest('.react-flow__pane, .react-flow__node, .react-flow') &&
+        !target.closest('button, a, [role="toolbar"]')
+      ) {
+        event.preventDefault()
+        openCenteredPalette()
+        return
+      }
+
+      // Shift+A (ComfyUI / Blender style) opens operator browser anywhere on canvas.
+      if (event.key === 'A' && event.shiftKey) {
+        event.preventDefault()
+        openCenteredPalette()
+        return
+      }
+
+      // 'i' toggles contextual inspector.
+      if (event.key === 'i' || event.key === 'I') {
+        event.preventDefault()
+        useWorkbenchUi.getState().toggleInspector()
+        return
+      }
+
+      // Escape closes unpinned inspector or clears selection.
+      if (event.key === 'Escape') {
+        const ui = useWorkbenchUi.getState()
+        if (ui.inspectorOpen && !ui.inspectorPinned) {
+          ui.closeInspector()
+        } else {
+          useProgramDoc.getState().select(undefined)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [openCenteredPalette])
 
   const ghost = useMemo(
     () => (proposal ? ghostFlow(proposal, proposalPlaces) : undefined),
@@ -445,6 +522,11 @@ function Flow({
     [],
   )
 
+  // Lift corner Controls and ComfyUI MiniMap above the live floating composer + dock.
+  const cornerBottomPx = composerInset.visible
+    ? Math.round(composerInset.bottomPx + 64)
+    : 68
+
   return (
     <SharedCanvasHost<CanvasFlowNode, Edge>
       canvasId={canvasId}
@@ -481,7 +563,13 @@ function Flow({
         )
       }}
       isValidConnection={isValidConnection}
-      onPaneClick={() => useProgramDoc.getState().select(undefined)}
+      onPaneClick={() => {
+        useProgramDoc.getState().select(undefined)
+        const ui = useWorkbenchUi.getState()
+        if (ui.inspectorOpen && !ui.inspectorPinned) {
+          ui.closeInspector()
+        }
+      }}
       onEdgeDoubleClick={(event, edge) => {
         const doc = useProgramDoc.getState()
         const from = flow.getInternalNode(edge.source)
@@ -505,14 +593,27 @@ function Flow({
         )
       }}
       fitView={false}
-      minZoom={0.1}
+      minZoom={0.12}
       maxZoom={2}
-      background={<Background variant={BackgroundVariant.Dots} gap={18} size={1.2} />}
+      background={
+        <Background
+          variant={BackgroundVariant.Lines}
+          gap={28}
+          lineWidth={0.75}
+          color="color-mix(in oklab, var(--line-separator) 42%, transparent)"
+        />
+      }
       controls={
-        <Controls position="bottom-left" fitViewOptions={FRAME}>
+        <Controls
+          position="bottom-left"
+          fitViewOptions={FRAME}
+          showInteractive={false}
+          style={{ marginBottom: `${cornerBottomPx}px` }}
+          className="!rounded-lg !border !border-separator !bg-raised/90 !shadow-sm backdrop-blur-md"
+        >
           <ControlButton
-            aria-label="Lay the program out again"
-            title="Lay the program out again"
+            aria-label="Arrange layout"
+            title="Arrange layout"
             onClick={() => {
               const doc = useProgramDoc.getState()
               void relayoutProgram(program, doc.layout).then((placed) => {
@@ -528,7 +629,28 @@ function Flow({
         </Controls>
       }
     >
-      <ProgramHeader />
+      {/* ComfyUI-inspired bottom-right spatial MiniMap */}
+      {program.nodes.length > 0 && (
+        <MiniMap
+          pannable
+          zoomable
+          position="bottom-right"
+          style={{ marginBottom: `${cornerBottomPx}px` }}
+          className="!h-28 !w-44 !rounded-lg !border !border-separator !bg-raised/90 !shadow-md backdrop-blur-md max-md:hidden"
+          maskColor="color-mix(in oklab, var(--surface-sheet) 65%, transparent)"
+          nodeColor={(node) =>
+            node.selected ? 'var(--line-focus)' : 'var(--ink-faint)'
+          }
+        />
+      )}
+      {program.nodes.length === 0 && (
+        <StartPanel
+          message="Start your canvas"
+          action="Add operator"
+          replacing={programNodeId}
+          onAction={openCenteredPalette}
+        />
+      )}
       <SelectionBar />
       <ProposalReview />
       <Palette />

@@ -3,7 +3,8 @@
 // definition and its contract (SPEC-PROGRAM-CANVAS law: no per-kind component). Kinds
 // differ by silhouette and glyph, never by hue.
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Position, useUpdateNodeInternals } from '@xyflow/react'
+import { Position, useStore, useUpdateNodeInternals } from '@xyflow/react'
+import { SlidersHorizontal, SplitSquareHorizontal } from 'lucide-react'
 import { memo, useEffect, useRef, useState } from 'react'
 import type { NodeProps } from '@xyflow/react'
 import type { ReactNode } from 'react'
@@ -49,6 +50,18 @@ import {
 import { AFFORDANCE_BLOCK, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
 import { ComboControl, ParameterWidgets } from './parameter-widgets'
+import { useWorkbenchUi } from './workbench-ui'
+
+type ZoomTier = 'far' | 'normal' | 'near'
+
+const selectZoomTier = (state: {
+  transform: [number, number, number]
+}): ZoomTier => {
+  const zoom = state.transform[2]
+  if (zoom < 0.45) return 'far'
+  if (zoom < 0.82) return 'normal'
+  return 'near'
+}
 
 /**
  * ComfyUI / TouchDesigner operator tile framing: crisp 1px neutral border, uniform
@@ -258,6 +271,9 @@ function NodeFrame({
   data,
   selected,
   extent,
+  zoomTier,
+  onFocusCapture,
+  onBlurCapture,
   children,
 }: {
   id: string
@@ -265,6 +281,9 @@ function NodeFrame({
   selected?: boolean
   /** Anything that changes which handles exist, so xyflow measures them again. */
   extent: string
+  zoomTier: ZoomTier
+  onFocusCapture?: () => void
+  onBlurCapture?: (event: React.FocusEvent<HTMLDivElement>) => void
   children: ReactNode
 }) {
   const {
@@ -283,19 +302,22 @@ function NodeFrame({
   } = data
   const updateInternals = useUpdateNodeInternals()
   const setCollapsed = useProgramDoc((doc) => doc.setCollapsed)
-  const select = useProgramDoc((doc) => doc.select)
+  const openInspector = useWorkbenchUi((s) => s.openInspector)
   const outcome = useProgramDoc((doc) => doc.outcomes[id])
   const Mark = ProgramKindMark[node.kind]
   const family = operatorFamilyBadge(node)
   const state = liveness === 'dormant' ? undefined : LIVENESS[liveness]
+  const farCollapsed = zoomTier === 'far' || collapsed
   // Only when the handles move: React Flow measures a new node itself.
   const mounted = useRef(false)
   useEffect(() => {
     if (mounted.current) updateInternals(id)
     mounted.current = true
-  }, [id, collapsed, extent, updateInternals])
+  }, [id, farCollapsed, extent, updateInternals])
   return (
     <BaseNode
+      onFocusCapture={onFocusCapture}
+      onBlurCapture={onBlurCapture}
       className={cn(
         'w-64 border border-separator bg-raised text-ink shadow-xs transition-colors hover:border-ink-faint/60 hover:ring-0',
         SILHOUETTE[node.kind],
@@ -308,10 +330,11 @@ function NodeFrame({
       )}
       data-kind={node.kind}
       data-family={family.tag}
+      data-zoom-tier={zoomTier}
       data-liveness={liveness}
       data-undetermined={undetermined || undefined}
       data-ghost={ghost || undefined}
-      data-collapsed={collapsed || undefined}
+      data-collapsed={farCollapsed || undefined}
     >
       {(node.bypassed || node.muted) && (
         <span
@@ -321,7 +344,7 @@ function NodeFrame({
         />
       )}
       <BaseNodeHeader className="-mb-0 h-9 justify-start gap-1.5 bg-raised/90 px-2.5 py-0">
-        {!ghost && (
+        {!ghost && zoomTier !== 'far' && (
           <Button
             size="icon-xs"
             variant="ghost"
@@ -350,6 +373,14 @@ function NodeFrame({
         <BaseNodeHeaderTitle className="min-w-0 truncate text-xs font-medium tracking-tight text-ink">
           {node.contract?.name || id}
         </BaseNodeHeaderTitle>
+        {stale && !state && (
+          <span
+            className="shrink-0 rounded bg-amber-500/12 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-400"
+            title="Upstream inputs changed since last run"
+          >
+            Stale
+          </span>
+        )}
         {pinned && (
           <Icon.Pin
             className={cn('size-3 shrink-0', stale && 'text-amber-500')}
@@ -365,12 +396,12 @@ function NodeFrame({
             title={`Lint ${lint}`}
           />
         )}
-        {outcome && (
+        {outcome && zoomTier !== 'far' && (
           <button
             type="button"
             className="nodrag inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-400 hover:bg-emerald-500/20"
             title="Inspect node output"
-            onClick={() => select(id)}
+            onClick={() => openInspector(id)}
           >
             <span className="size-1.5 rounded-full bg-emerald-400" />
             {formatDisplayLabel(outcome)}
@@ -384,6 +415,22 @@ function NodeFrame({
         >
           {family.tag}
         </span>
+        {!ghost && zoomTier !== 'far' && (
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label={`Inspect ${node.contract?.name || id}`}
+            title="Inspect operator"
+            className="nodrag -mr-1 size-5 text-ink-muted hover:text-ink"
+            onClick={(event) => {
+              event.stopPropagation()
+              openInspector(id)
+            }}
+          >
+            <SlidersHorizontal className="size-3" />
+          </Button>
+        )}
       </BaseNodeHeader>
       {state && (
         <p className="flex items-center gap-1.5 px-3 pb-1 text-[11px] text-ink-muted">
@@ -402,8 +449,13 @@ function NodeFrame({
           No catalog entry for {node.block_id}
         </p>
       )}
-      {collapsed ? (
-        <ConnectedHandles node={node} connected={connected} />
+      {farCollapsed ? (
+        <>
+          <ConnectedHandles node={node} connected={connected} />
+          {zoomTier === 'far' && !collapsed && (
+            <NodeOutputPreview nodeId={id} compact />
+          )}
+        </>
       ) : (
         children
       )}
@@ -428,6 +480,10 @@ export const ProgramNodeView = memo(function ProgramNodeView({
 }: NodeProps<ProgramFlowNode>) {
   const { node, connected, unknown } = data
   const [expanded, setExpanded] = useState(false)
+  const [focusedInside, setFocusedInside] = useState(false)
+  const rawZoomTier = useStore(selectZoomTier)
+  // Protect active inline editing from zoom LOD transitions (CW-08).
+  const zoomTier: ZoomTier = focusedInside ? 'near' : rawZoomTier
   const ports = allPorts(node)
   const declared = new Set(declaredParameters(node).map((entry) => entry.name))
   // The rows an edge lands on always show: a handle has to exist to carry it.
@@ -443,6 +499,13 @@ export const ProgramNodeView = memo(function ProgramNodeView({
       id={id}
       data={data}
       selected={selected}
+      zoomTier={zoomTier}
+      onFocusCapture={() => setFocusedInside(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocusedInside(false)
+        }
+      }}
       extent={shown
         .map(({ port, direction }) => `${direction}:${port.id}`)
         .join()}
@@ -481,19 +544,43 @@ export const ProgramNodeView = memo(function ProgramNodeView({
           )}
         </ul>
         <ChosenAffordance node={node} />
-        <ParameterWidgets node={node} />
+        {zoomTier === 'near' && <ParameterWidgets node={node} />}
         <NodeOutputPreview nodeId={id} />
       </BaseNodeContent>
     </NodeFrame>
   )
 })
 
+function ViewOutputButton({ nodeId }: { nodeId: string }) {
+  const requestSplitOutput = useWorkbenchUi((s) => s.requestSplitOutput)
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation()
+        requestSplitOutput(nodeId)
+      }}
+      className="nodrag inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink"
+      title="Open live output in Split view"
+    >
+      <SplitSquareHorizontal className="size-2.5" />
+      View output
+    </button>
+  )
+}
+
 /**
  * ComfyUI Save-Image / TouchDesigner live operator viewer: renders persisted
  * durable image thumbnails, mini computed sparkline bars, or published
  * Observable/OpenUI/HTML/Mixed artifact readouts right inside the node tile.
  */
-function NodeOutputPreview({ nodeId }: { nodeId: string }) {
+function NodeOutputPreview({
+  nodeId,
+  compact = false,
+}: {
+  nodeId: string
+  compact?: boolean
+}) {
   const outputRef = useProgramDoc(
     (doc) => doc.receipt?.inspections[nodeId]?.outputs,
   )
@@ -510,10 +597,17 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
       )
     : []
   if (spatialPasses.length > 0) {
-    return <SpatialPassNodePreview nodeId={nodeId} raw={raw} passes={spatialPasses} />
+    return (
+      <SpatialPassNodePreview
+        nodeId={nodeId}
+        raw={raw}
+        passes={spatialPasses}
+        compact={compact}
+      />
+    )
   }
 
-  // 1b. Direct durable media asset preview (image_generate / image_edit / condition_image / observe_subject)
+  // 1b. Direct durable media asset preview (image_transform / image_generate / image_edit / condition_image)
   const directContentUrl =
     typeof raw.contentUrl === 'string'
       ? raw.contentUrl
@@ -524,6 +618,8 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
   if (directContentUrl) {
     const origin =
       typeof raw.originAssetId === 'string' ? raw.originAssetId : undefined
+    const widthPx = typeof raw.width === 'number' ? raw.width : undefined
+    const heightPx = typeof raw.height === 'number' ? raw.height : undefined
     const receipt =
       raw.receipt && typeof raw.receipt === 'object'
         ? (raw.receipt as Record<string, unknown>)
@@ -553,10 +649,10 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
             src={directContentUrl}
             alt={directAssetId ?? nodeId}
             loading="lazy"
-            className="max-h-36 w-full object-contain"
+            className={compact ? 'max-h-24 w-full object-contain' : 'max-h-36 w-full object-contain'}
           />
         </div>
-        {controlConsumed !== undefined ? (
+        {!compact && controlConsumed !== undefined ? (
           <p className="mt-1 flex items-center justify-between gap-2 font-sans text-[11px]">
             <span
               className={
@@ -574,14 +670,20 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
             ) : null}
           </p>
         ) : null}
-        <p className="mt-1 flex items-center justify-between gap-2 font-sans text-[11px] text-ink-muted tabular-nums">
-          <span className="truncate">
-            {obsCount !== undefined
-              ? `${obsCount} view${obsCount === 1 ? '' : 's'}${vertexCount ? ` · ${vertexCount.toLocaleString()} verts` : ''}`
-              : (directAssetId ?? 'Durable asset')}
-          </span>
-          {origin ? <span className="shrink-0 text-amber-400">Edited</span> : null}
-        </p>
+        {!compact && (
+          <div className="mt-1 flex items-center justify-between gap-1 font-sans text-[11px] text-ink-muted tabular-nums">
+            <span className="truncate">
+              {widthPx && heightPx
+                ? `${widthPx} × ${heightPx}`
+                : obsCount !== undefined
+                  ? `${obsCount} view${obsCount === 1 ? '' : 's'}${vertexCount ? ` · ${vertexCount.toLocaleString()} verts` : ''}`
+                  : origin
+                    ? 'Derived image'
+                    : 'Durable asset'}
+            </span>
+            <ViewOutputButton nodeId={nodeId} />
+          </div>
+        )}
       </div>
     )
   }
@@ -622,19 +724,24 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
             <img
               src={slotSrc}
               alt={String(mixedArt.title ?? mixedArt.artifactId)}
-              className="max-h-32 w-full object-cover"
+              className={compact ? 'max-h-20 w-full object-cover' : 'max-h-32 w-full object-cover'}
             />
           </div>
         ) : null}
-        <div className="flex items-center justify-between gap-2 text-[10px] text-ink-muted">
-          <span className="truncate font-medium text-ink">
-            {String(mixedArt.title ?? mixedArt.artifactId)}
-          </span>
-          <span className="shrink-0 font-sans tabular-nums">
+        {!compact && (
+          <div className="flex items-center justify-between gap-2 text-[10px] text-ink-muted">
+            <span className="truncate font-medium text-ink">
+              {String(mixedArt.title ?? mixedArt.artifactId)}
+            </span>
+            <ViewOutputButton nodeId={nodeId} />
+          </div>
+        )}
+        {!compact && (
+          <p className="mt-0.5 font-sans text-[10px] text-ink-faint tabular-nums">
             Rev {rev ?? 1}
             {feedbackCount > 0 ? ` · ${feedbackCount} feedback` : ''}
-          </span>
-        </div>
+          </p>
+        )}
       </div>
     )
   }
@@ -650,13 +757,18 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
           <span className="rounded bg-sky-500/12 px-1.5 py-0.5 font-sans font-medium text-sky-400">
             {formatDisplayLabel(raw.form)}
           </span>
-          <span className="font-sans text-ink-faint tabular-nums">
-            Rev {typeof raw.revision === 'number' ? raw.revision : 1}
-          </span>
+          {!compact && <ViewOutputButton nodeId={nodeId} />}
         </div>
-        <p className="mt-1 truncate font-medium text-ink">
-          {String(raw.title ?? raw.artifactId)}
-        </p>
+        {!compact && (
+          <p className="mt-1 flex items-center justify-between gap-2">
+            <span className="truncate font-medium text-ink">
+              {String(raw.title ?? raw.artifactId)}
+            </span>
+            <span className="shrink-0 font-sans text-ink-faint tabular-nums">
+              Rev {typeof raw.revision === 'number' ? raw.revision : 1}
+            </span>
+          </p>
+        )}
       </div>
     )
   }
@@ -682,12 +794,15 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
             />
           ))}
         </div>
-        <p className="mt-1 flex items-center justify-between font-sans text-[11px] text-ink-muted tabular-nums">
-          <span>Count {typeof raw.count === 'number' ? raw.count : nums.length}</span>
-          {typeof raw.mean === 'number' ? (
-            <span>Mean {raw.mean.toFixed(1)}</span>
-          ) : null}
-        </p>
+        {!compact && (
+          <div className="mt-1 flex items-center justify-between font-sans text-[11px] text-ink-muted tabular-nums">
+            <span>
+              Count {typeof raw.count === 'number' ? raw.count : nums.length}
+              {typeof raw.mean === 'number' ? ` · Mean ${raw.mean.toFixed(1)}` : ''}
+            </span>
+            <ViewOutputButton nodeId={nodeId} />
+          </div>
+        )}
       </div>
     )
   }
@@ -699,10 +814,12 @@ function SpatialPassNodePreview({
   nodeId,
   raw,
   passes,
+  compact = false,
 }: {
   nodeId: string
   raw: Record<string, unknown>
   passes: Array<Record<string, unknown>>
+  compact?: boolean
 }) {
   const defaultKind =
     passes.find((p) => p.kind === 'depth')?.kind ?? passes[0]?.kind ?? 'depth'
@@ -726,10 +843,10 @@ function SpatialPassNodePreview({
           src={passUrl}
           alt={`${nodeId} ${String(current.kind)} pass`}
           loading="lazy"
-          className="max-h-36 w-full object-contain"
+          className={compact ? 'max-h-24 w-full object-contain' : 'max-h-36 w-full object-contain'}
         />
       </div>
-      {passes.length > 1 ? (
+      {!compact && passes.length > 1 ? (
         <div className="mt-1.5 flex flex-wrap gap-1" role="group" aria-label="Spatial pass channels">
           {passes.slice(0, 6).map((pass) => {
             const kind = String(pass.kind)
@@ -752,10 +869,15 @@ function SpatialPassNodePreview({
           })}
         </div>
       ) : null}
-      <p className="mt-1 flex items-center justify-between gap-2 font-sans text-[11px] text-ink-muted tabular-nums">
-        <span className="truncate">{passes.length} pass{passes.length === 1 ? '' : 'es'}</span>
-        {gltfId ? <span className="shrink-0 text-cyan-400">glTF</span> : null}
-      </p>
+      {!compact && (
+        <div className="mt-1 flex items-center justify-between gap-2 font-sans text-[11px] text-ink-muted tabular-nums">
+          <span className="truncate">
+            {passes.length} pass{passes.length === 1 ? '' : 'es'}
+            {gltfId ? ' · glTF' : ''}
+          </span>
+          <ViewOutputButton nodeId={nodeId} />
+        </div>
+      )}
     </div>
   )
 }
@@ -981,6 +1103,9 @@ export const SchemaNodeView = memo(function SchemaNodeView({
   selected,
 }: NodeProps<ProgramFlowNode>) {
   const { node } = data
+  const [focusedInside, setFocusedInside] = useState(false)
+  const rawZoomTier = useStore(selectZoomTier)
+  const zoomTier: ZoomTier = focusedInside ? 'near' : rawZoomTier
   const ports = allPorts(node)
   const declared = new Set(declaredParameters(node).map((entry) => entry.name))
   return (
@@ -988,6 +1113,13 @@ export const SchemaNodeView = memo(function SchemaNodeView({
       id={id}
       data={data}
       selected={selected}
+      zoomTier={zoomTier}
+      onFocusCapture={() => setFocusedInside(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocusedInside(false)
+        }
+      }}
       extent={ports
         .map(({ port, direction }) => `${direction}:${port.id}`)
         .join()}
@@ -1008,7 +1140,7 @@ export const SchemaNodeView = memo(function SchemaNodeView({
         {node.kind === 'compound' && <StackRows nodeId={id} />}
       </DatabaseSchemaNodeBody>
       <ChosenAffordance node={node} />
-      <ParameterWidgets node={node} />
+      {zoomTier === 'near' && <ParameterWidgets node={node} />}
     </NodeFrame>
   )
 })

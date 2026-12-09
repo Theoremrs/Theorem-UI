@@ -108,7 +108,7 @@ export function ProgramHeader() {
     },
     onSuccess: (saved) => {
       void client.invalidateQueries({ queryKey: programKeys.list() })
-      void navigate({ to: '/canvas', search: { program: saved.node_id } })
+      void navigate({ to: '/spaces', search: { program: saved.node_id } })
     },
   })
   const names = useQuery({
