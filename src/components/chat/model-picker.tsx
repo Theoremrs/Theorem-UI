@@ -1,5 +1,5 @@
 import { appearancePair } from '@/lib/appearance-policy'
-// SOURCING: coss ui Combobox over Base UI Combobox (input inside the popup, as coss's "With Input Inside Popup" example, drawn as coss's CommandInput draws a search on a menu), ./model-mark (Lobe Icons' provider marks), ./effort-picker in the popup's footer, lib/theorem/models (catalog, stars, pick)
+// SOURCING: coss ui Combobox over Base UI Combobox (input inside the popup, as coss's "With Input Inside Popup" example, drawn as coss's CommandInput draws a search on a menu), ./model-mark (Lobe Icons' provider marks), lib/theorem/models (catalog, stars, pick)
 import { useEffect, useMemo } from 'react'
 import {
   Combobox,
@@ -15,7 +15,6 @@ import {
 } from '@/components/coss/combobox'
 import { menuSearch } from '@/components/assistant-ui/elements/surfaces'
 import { useMenuGlass } from '@/components/glass/menu-glass'
-import { EffortPicker } from '@/components/chat/effort-picker'
 import { ModelMark } from '@/components/chat/model-mark'
 import { Icon } from '@/components/icons'
 import {
@@ -196,10 +195,6 @@ export function ModelPicker() {
             </ComboboxGroup>
           )}
         </ComboboxList>
-        {/* Only a model that takes an effort level has a footer. */}
-        <div className="flex items-center border-t border-separator p-1 empty:hidden">
-          <EffortPicker />
-        </div>
       </ComboboxPopup>
     </Combobox>
   )
