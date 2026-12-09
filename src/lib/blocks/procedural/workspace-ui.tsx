@@ -26,6 +26,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { isSecondTap, type StageTap } from './double-tap'
+import { selectionOf, setSelection } from './world-selection'
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
@@ -419,7 +420,6 @@ export function ProceduralStageView({
   const [anchors, setAnchors] = useState<Array<{ id: string; x: number; y: number }>>([])
   const lastTap = useRef<StageTap | null>(null)
   const doubleTapAt = useRef(Number.NEGATIVE_INFINITY)
-  const probeSelection = useRef<(Record<string, unknown> & { stateDigest: string }) | null>(null)
   const displayedEvaluation = useRef<GraphEvaluationResult | null>(null)
   // The frames the stage drew, by token, as many as the renderer still picks
   // against: a pick resolves in the frame it was taken from.
@@ -915,6 +915,7 @@ export function ProceduralStageView({
       switch (request.action) {
         case 'inspect': {
           const latest = world.getLatestEvaluation()
+          const picked = selectionOf(world)
           return {
             ok: true,
             status: 'ok',
@@ -927,12 +928,13 @@ export function ProceduralStageView({
               title: world.title,
               timeline: world.getTimeline(),
               temporal: inspectTemporal(world),
-              selectedOutput: probeSelection.current?.instanceId === world.instanceId ? {
-                ...probeSelection.current,
-                status: probeSelection.current.stateDigest === latest.stateDigest &&
-                  probeSelection.current.revision === latest.revision && probeSelection.current.activeBindingRevision === latest.activeBindingRevision &&
-                  probeSelection.current.time === latest.time && probeSelection.current.tick === world.currentTick &&
-                  probeSelection.current.resourceId === latest.traces.find(t => t.nodeId === probeSelection.current?.nodeId)?.resourceId
+              // The person's pick in any view of this world, not only this one.
+              selectedOutput: picked?.instanceId === world.instanceId ? {
+                ...picked,
+                status: picked.stateDigest === latest.stateDigest &&
+                  picked.revision === latest.revision && picked.activeBindingRevision === latest.activeBindingRevision &&
+                  picked.time === latest.time && picked.tick === world.currentTick &&
+                  picked.resourceId === latest.traces.find(t => t.nodeId === picked.nodeId)?.resourceId
                     ? 'current' : 'stale-frame',
               } : null,
               nodes: world.listNodes().map((n) => ({
@@ -1496,7 +1498,7 @@ export function ProceduralStageView({
   const selectSubject = useCallback(
     (openInspector = false, trigger?: HTMLElement | null) => {
       setSelectedSubject(true)
-      probeSelection.current = null
+      setSelection(world, null)
       const token = lastRenderReceiptRef.current?.sourceFrameToken ?? ''
       const graph = world.getSemanticGraph()
       const firstNode = graph?.nodes[0]
@@ -1551,12 +1553,12 @@ export function ProceduralStageView({
     setPickedEntity(null)
     pickedEntityRef.current = null
     setSelectedHandleId(null)
-    probeSelection.current = null
+    setSelection(world, null)
     if (activePanel === 'inspector') {
       setActivePanel(null)
     }
     void getTheoremBridge()?.select?.(null)
-  }, [activePanel])
+  }, [activePanel, world])
 
   const handleResetView = useCallback(() => {
     if (onResetView) {
@@ -2029,7 +2031,7 @@ export function ProceduralStageView({
     const state = { ...detail, nodeId, sourceSpan, resourceId: trace?.resourceId,
       instanceId: world.instanceId, worldId: frame.worldId, runId: frame.runId, revision: frame.revision,
       activeBindingRevision: frame.activeBindingRevision, time: frame.time, tick: drawn ? drawn.tick : world.currentTick, stateDigest: frame.stateDigest }
-    probeSelection.current = state
+    setSelection(world, state)
     void getTheoremBridge()?.select?.({ label, ids: typeof detail.subjectId === 'string' ? [detail.subjectId, nodeId] : [nodeId], state })
   }
 
