@@ -4,7 +4,13 @@
 // differ by silhouette and glyph, never by hue.
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Position, useStore, useUpdateNodeInternals } from '@xyflow/react'
-import { SlidersHorizontal, SplitSquareHorizontal } from 'lucide-react'
+import {
+  Ban,
+  Download,
+  RedoDot,
+  SlidersHorizontal,
+  SplitSquareHorizontal,
+} from 'lucide-react'
 import { memo, useEffect, useRef, useState } from 'react'
 import type { NodeProps } from '@xyflow/react'
 import type { ReactNode } from 'react'
@@ -166,25 +172,33 @@ const DRAG_ROW: Record<string, string> = {
     '[&_.react-flow__handle]:scale-125 [&_.react-flow__handle]:!border-dashed',
 }
 
-function portHandle(port: ProgramPort, direction: 'in' | 'out') {
+function portHandle(
+  port: ProgramPort,
+  direction: 'in' | 'out',
+  isConnected = true,
+) {
   const shape = portClass(port.shape_id, Boolean(port.column_contract))
   const Glyph = PortClassMark[shape]
   const isInput = direction === 'in'
+  const color = PORT_COLOR[shape]
   return {
     id: isInput ? inputHandle(port.id) : outputHandle(port.id),
     type: isInput ? ('target' as const) : ('source' as const),
     position: isInput ? Position.Left : Position.Right,
     title: formatDisplayLabel(port.id),
-    icon: (
-      <Glyph className="size-3 shrink-0" style={{ color: PORT_COLOR[shape] }} />
-    ),
+    icon: <Glyph className="size-3 shrink-0" style={{ color }} />,
     className: isInput
-      ? 'h-full justify-start gap-2 px-3 text-xs'
-      : 'h-full justify-end gap-2 px-3 text-xs',
-    labelClassName: 'min-w-0 truncate px-0 font-sans text-xs text-ink-muted',
+      ? 'h-full w-full justify-start gap-1.5 pl-2.5 pr-1.5 text-xs'
+      : 'h-full w-full justify-end gap-1.5 pl-1.5 pr-2.5 text-xs',
+    labelClassName: cn(
+      'min-w-0 truncate px-0 font-sans text-xs',
+      isConnected ? 'text-ink' : 'text-ink-muted',
+    ),
     handleClassName:
-      '!size-3 !border-2 !border-raised transition-transform hover:scale-125',
-    style: { background: PORT_COLOR[shape] },
+      '!size-3 !border-2 transition-transform hover:scale-125',
+    style: isConnected
+      ? { background: color, borderColor: 'var(--surface-raised)' }
+      : { background: 'var(--surface-raised)', borderColor: color },
   }
 }
 
@@ -206,7 +220,7 @@ function DemoteButton({
       variant="ghost"
       aria-label={`Set ${name} on the node`}
       title={`Set ${name} on the node`}
-      className="nodrag absolute top-0.5 right-2"
+      className="nodrag shrink-0 size-5 text-ink-faint hover:text-ink"
       onClick={() => demote(nodeId, name)}
     >
       <Icon.X className="size-3" />
@@ -219,16 +233,25 @@ function PortRow({
   port,
   direction,
   parameter,
+  connected,
 }: {
   nodeId: string
   port: ProgramPort
   direction: 'in' | 'out'
   parameter?: boolean
+  connected?: boolean
 }) {
   const drag = useDragState(nodeId, port.id)
   return (
-    <li className={cn('relative h-7', drag && DRAG_ROW[drag])}>
-      <LabeledHandle {...portHandle(port, direction)} />
+    <li
+      data-slot-direction={direction}
+      data-slot-connected={connected ? 'true' : undefined}
+      className={cn(
+        'relative flex h-6 w-full items-center',
+        drag && DRAG_ROW[drag],
+      )}
+    >
+      <LabeledHandle {...portHandle(port, direction, Boolean(connected))} />
       {parameter && (
         <DemoteButton nodeId={nodeId} name={port.id} direction={direction} />
       )}
@@ -303,10 +326,12 @@ function NodeFrame({
   const updateInternals = useUpdateNodeInternals()
   const setCollapsed = useProgramDoc((doc) => doc.setCollapsed)
   const openInspector = useWorkbenchUi((s) => s.openInspector)
+  const setHoveredNodeId = useWorkbenchUi((s) => s.setHoveredNodeId)
   const outcome = useProgramDoc((doc) => doc.outcomes[id])
   const Mark = ProgramKindMark[node.kind]
   const family = operatorFamilyBadge(node)
   const state = liveness === 'dormant' ? undefined : LIVENESS[liveness]
+  const isExecuting = liveness === 'running' || liveness === 'verifying'
   const farCollapsed = zoomTier === 'far' || collapsed
   // Only when the handles move: React Flow measures a new node itself.
   const mounted = useRef(false)
@@ -318,20 +343,29 @@ function NodeFrame({
     <BaseNode
       onFocusCapture={onFocusCapture}
       onBlurCapture={onBlurCapture}
+      onMouseEnter={() => setHoveredNodeId(id)}
+      onMouseLeave={() => {
+        if (useWorkbenchUi.getState().hoveredNodeId === id) {
+          setHoveredNodeId(undefined)
+        }
+      }}
       className={cn(
         'w-64 border border-separator bg-raised text-ink shadow-xs transition-colors hover:border-ink-faint/60 hover:ring-0',
         SILHOUETTE[node.kind],
-        (node.bypassed || node.muted) && 'opacity-55',
+        (node.bypassed || node.muted) && 'opacity-65',
         (undetermined || unknown || ghost) && 'border-dashed',
         ghost && 'opacity-50',
-        (refused || unknown || proposed === 'removed') && 'border-destructive',
+        (refused || unknown || proposed === 'removed') && 'border-destructive ring-2 ring-destructive/40',
         proposed === 'changed' && 'border-primary',
-        selected && 'border-focus ring-1 ring-focus',
+        isExecuting && !selected && 'border-primary ring-2 ring-primary/50',
+        selected && 'border-focus ring-2 ring-focus/70',
       )}
       data-kind={node.kind}
       data-family={family.tag}
       data-zoom-tier={zoomTier}
       data-liveness={liveness}
+      data-executing={isExecuting ? 'true' : undefined}
+      data-mode={node.muted ? 'muted' : node.bypassed ? 'bypassed' : 'active'}
       data-undetermined={undetermined || undefined}
       data-ghost={ghost || undefined}
       data-collapsed={farCollapsed || undefined}
@@ -373,7 +407,25 @@ function NodeFrame({
         <BaseNodeHeaderTitle className="min-w-0 truncate text-xs font-medium tracking-tight text-ink">
           {node.contract?.name || id}
         </BaseNodeHeaderTitle>
-        {stale && !state && (
+        {node.muted && (
+          <span
+            className="inline-flex shrink-0 items-center gap-0.5 rounded bg-ink/10 px-1.5 py-0.5 font-sans text-[10px] font-medium text-ink-muted"
+            title="Muted: stops downstream execution"
+          >
+            <Ban aria-hidden="true" className="size-2.5" />
+            Muted
+          </span>
+        )}
+        {!node.muted && node.bypassed && (
+          <span
+            className="inline-flex shrink-0 items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 font-sans text-[10px] font-medium text-violet-400"
+            title="Bypassed: passes upstream values through"
+          >
+            <RedoDot aria-hidden="true" className="size-2.5" />
+            Bypassed
+          </span>
+        )}
+        {stale && !state && !node.muted && !node.bypassed && (
           <span
             className="shrink-0 rounded bg-amber-500/12 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-400"
             title="Upstream inputs changed since last run"
@@ -396,7 +448,7 @@ function NodeFrame({
             title={`Lint ${lint}`}
           />
         )}
-        {outcome && zoomTier !== 'far' && (
+        {outcome && zoomTier !== 'far' && !node.muted && !node.bypassed && (
           <button
             type="button"
             className="nodrag inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-400 hover:bg-emerald-500/20"
@@ -432,6 +484,16 @@ function NodeFrame({
           </Button>
         )}
       </BaseNodeHeader>
+      {/* ComfyUI-inspired live execution progress strip directly under the header */}
+      {isExecuting && (
+        <div
+          data-slot="node-progress-bar"
+          aria-label="Executing operator"
+          className="relative h-1 w-full overflow-hidden bg-primary/15"
+        >
+          <span className="block h-full w-2/3 animate-pulse rounded-r-full bg-primary" />
+        </div>
+      )}
       {state && (
         <p className="flex items-center gap-1.5 px-3 pb-1 text-[11px] text-ink-muted">
           <span className={cn('size-1.5 rounded-full', state.className)} />
@@ -494,6 +556,8 @@ export const ProgramNodeView = memo(function ProgramNodeView({
           connected?.includes(`${direction}:${port.id}`),
         )
   const hiddenCount = ports.length - shown.length
+  const shownInputs = shown.filter(({ direction }) => direction === 'in')
+  const shownOutputs = shown.filter(({ direction }) => direction === 'out')
   return (
     <NodeFrame
       id={id}
@@ -511,38 +575,60 @@ export const ProgramNodeView = memo(function ProgramNodeView({
         .join()}
     >
       <BaseNodeContent className={PANEL}>
-        <ul>
-          {shown.map(({ port, direction }) => (
-            <PortRow
-              key={`${direction}:${port.id}`}
-              nodeId={id}
-              port={port}
-              direction={direction}
-              parameter={declared.has(port.id)}
-            />
-          ))}
-          {hiddenCount > 0 && (
-            <li>
-              <Button
-                variant="ghost"
-                size="xs"
-                className="nodrag h-7 w-full justify-start gap-2 rounded-none px-3 font-normal text-ink-muted"
-                onClick={() => setExpanded(true)}
-              >
-                <Icon.Expand className="size-3" />
-                {hiddenCount} more ports
-              </Button>
-            </li>
-          )}
-          {ports.length === 0 && (
-            <li
-              className="truncate px-3 text-xs leading-7 text-ink-muted"
-              title={node.block_id}
-            >
-              {node.block_id}
-            </li>
-          )}
-        </ul>
+        {/* ComfyUI two-column slot layout: inputs flush left, outputs flush right */}
+        {shown.length > 0 ? (
+          <div
+            data-part="node-slots"
+            className="flex min-w-0 items-start justify-between gap-2 py-0.5"
+          >
+            {shownInputs.length > 0 && (
+              <ul className="flex min-w-0 flex-1 flex-col">
+                {shownInputs.map(({ port }) => (
+                  <PortRow
+                    key={`in:${port.id}`}
+                    nodeId={id}
+                    port={port}
+                    direction="in"
+                    parameter={declared.has(port.id)}
+                    connected={connected?.includes(`in:${port.id}`)}
+                  />
+                ))}
+              </ul>
+            )}
+            {shownOutputs.length > 0 && (
+              <ul className="ml-auto flex min-w-0 flex-1 flex-col items-end">
+                {shownOutputs.map(({ port }) => (
+                  <PortRow
+                    key={`out:${port.id}`}
+                    nodeId={id}
+                    port={port}
+                    direction="out"
+                    connected={connected?.includes(`out:${port.id}`)}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+        {hiddenCount > 0 && (
+          <Button
+            variant="ghost"
+            size="xs"
+            className="nodrag h-6 w-full justify-start gap-2 rounded-none px-3 font-normal text-ink-muted"
+            onClick={() => setExpanded(true)}
+          >
+            <Icon.Expand className="size-3" />
+            {hiddenCount} more ports
+          </Button>
+        )}
+        {ports.length === 0 && (
+          <p
+            className="truncate px-3 text-xs leading-7 text-ink-muted"
+            title={node.block_id}
+          >
+            {node.block_id}
+          </p>
+        )}
         <ChosenAffordance node={node} />
         {zoomTier === 'near' && <ParameterWidgets node={node} />}
         <NodeOutputPreview nodeId={id} />
@@ -644,13 +730,45 @@ function NodeOutputPreview({
         data-slot="node-output-preview"
         className="border-t border-separator/80 px-2.5 py-2"
       >
-        <div className="overflow-hidden rounded border border-separator/70 bg-sheet">
+        <div className="group/preview relative overflow-hidden rounded border border-separator/70 bg-sheet">
           <img
             src={directContentUrl}
             alt={directAssetId ?? nodeId}
             loading="lazy"
             className={compact ? 'max-h-24 w-full object-contain' : 'max-h-36 w-full object-contain'}
           />
+          {/* ComfyUI ImagePreview-style resolution pill & hover/focus quick actions */}
+          {!compact && widthPx && heightPx ? (
+            <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-raised/88 px-1.5 py-0.5 font-sans text-[10px] font-medium text-ink shadow-xs backdrop-blur-xs tabular-nums">
+              {widthPx} × {heightPx}
+            </span>
+          ) : null}
+          {!compact && (
+            <div className="nodrag invisible absolute top-1.5 right-1.5 flex items-center gap-1 group-focus-within/preview:visible group-hover/preview:visible">
+              <a
+                href={directContentUrl}
+                download={`${nodeId}.png`}
+                onClick={(event) => event.stopPropagation()}
+                aria-label={`Download ${nodeId} image`}
+                title="Download image"
+                className="inline-flex size-6 items-center justify-center rounded-md border border-separator bg-raised/92 text-ink shadow-sm backdrop-blur-xs transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+              >
+                <Download className="size-3" />
+              </a>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  useWorkbenchUi.getState().requestSplitOutput(nodeId)
+                }}
+                aria-label={`View ${nodeId} in Split output`}
+                title="Open live output in Split view"
+                className="inline-flex size-6 items-center justify-center rounded-md border border-separator bg-raised/92 text-ink shadow-sm backdrop-blur-xs transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+              >
+                <SplitSquareHorizontal className="size-3" />
+              </button>
+            </div>
+          )}
         </div>
         {!compact && controlConsumed !== undefined ? (
           <p className="mt-1 flex items-center justify-between gap-2 font-sans text-[11px]">

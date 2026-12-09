@@ -97,6 +97,8 @@ type ProgramDoc = {
   ) => void
   adoptProposal: (proposal: PendingProposal, places: Positions) => void
   place: (nodeId: string, x: number, y: number) => void
+  placeMany: (updates: Positions) => void
+  duplicateNodes: (nodeIds: Array<string>) => Array<string>
   patchNode: (nodeId: string, patch: Partial<ProgramNode>) => void
   removeNode: (nodeId: string) => void
   setIdentity: (identity: { name?: string; intent?: string }) => void
@@ -432,6 +434,64 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       proposal: undefined,
       proposalPlaces: {},
     })),
+  placeMany: (updates) =>
+    set((doc) => {
+      if (Object.keys(updates).length === 0) return doc
+      return {
+        positions: { ...doc.positions, ...updates },
+        revision: doc.revision + 1,
+      }
+    }),
+  duplicateNodes: (nodeIds) => {
+    const doc = useProgramDoc.getState()
+    if (!doc.program || nodeIds.length === 0) return []
+    const wanted = new Set(nodeIds)
+    const originals = doc.program.nodes.filter((n) => wanted.has(n.id))
+    if (originals.length === 0) return []
+
+    const idMap = new Map<string, string>()
+    let workingProgram = doc.program
+    const clonedNodes: Array<ProgramNode> = []
+    const nextPositions: Positions = { ...doc.positions }
+
+    for (const orig of originals) {
+      const nextId = nodeIdFor(workingProgram, orig.id)
+      idMap.set(orig.id, nextId)
+      const cloned: ProgramNode = structuredClone({ ...orig, id: nextId })
+      clonedNodes.push(cloned)
+      workingProgram = {
+        ...workingProgram,
+        nodes: [...workingProgram.nodes, cloned],
+      }
+      const prev = doc.positions[orig.id] ?? { x: 0, y: 0 }
+      nextPositions[nextId] = { x: prev.x + 40, y: prev.y + 40 }
+    }
+
+    const clonedEdges: Array<ProgramEdge> = doc.program.edges
+      .filter((e) => idMap.has(e.from_node) && idMap.has(e.to_node))
+      .map((e) => ({
+        ...e,
+        id: `${idMap.get(e.from_node)}-${idMap.get(e.to_node)}-${crypto.randomUUID().slice(0, 8)}`,
+        from_node: idMap.get(e.from_node)!,
+        to_node: idMap.get(e.to_node)!,
+      }))
+
+    const newIds = clonedNodes.map((n) => n.id)
+    set((current) => {
+      if (!current.program) return current
+      return {
+        ...edited(current, {
+          ...current.program,
+          nodes: [...current.program.nodes, ...clonedNodes],
+          edges: [...current.program.edges, ...clonedEdges],
+        }),
+        positions: nextPositions,
+        selection: newIds,
+        selected: newIds[0],
+      }
+    })
+    return newIds
+  },
   patchNode: (nodeId, patch) =>
     set((doc) => {
       if (!doc.program) return doc

@@ -31,6 +31,8 @@ import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import { useProgramDoc } from '@/lib/program/store'
 import { ComputeMachinePopover } from './compute-machine-popover'
 import { ContextualInspector } from './contextual-inspector'
+import { ProgramNodeView } from './program-node'
+import { SelectionBar } from './selection-bar'
 import { WorkbenchDock } from './workbench-dock'
 import { WorkbenchOutputStage } from './workbench-output-stage'
 
@@ -527,5 +529,128 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
     expect(container.textContent).toContain('Design Studio')
     expect(container.textContent).toContain('Portrait Lighting Pipeline')
     expect(container.textContent).toContain('Connect GPU')
+  })
+
+  test('ProgramNodeView renders ComfyUI two-column slots, live execution progress strip, bypass/mute header badges, and image preview hover actions', async () => {
+    openSampleDoc()
+    useProgramDoc.setState({
+      receipt: {
+        run_id: 'run:preview',
+        program_id: 'sha256:img',
+        receipt_id: 'rcpt:preview',
+        validation: { program_id: 'sha256:img', checks: [] },
+        events: [],
+        final_liveness: { transform_1: 'running' },
+        tweak_overlay: {},
+        runtime_receipts: {},
+        inspections: {
+          transform_1: {
+            node_id: 'transform_1',
+            pinned: false,
+            stale: false,
+            outputs: {
+              storage: 'inline',
+              value: {
+                assetId: 'asset:transformed-2',
+                contentUrl: '/api/media/v1/assets/asset:transformed-2',
+                width: 512,
+                height: 256,
+              },
+            },
+          },
+        },
+      },
+    })
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { container } = await render(
+      <QueryClientProvider client={client}>
+        <ReactFlowProvider>
+          <ProgramNodeView
+            id="transform_1"
+            type="program"
+            selected={false}
+            zIndex={0}
+            isConnectable
+            positionAbsoluteX={0}
+            positionAbsoluteY={0}
+            dragging={false}
+            selectable
+            deletable
+            draggable
+            data={{
+              node: { ...transformNode, bypassed: true },
+              liveness: 'running',
+              connected: ['out:asset'],
+            }}
+          />
+        </ReactFlowProvider>
+      </QueryClientProvider>,
+    )
+
+    // Two-column ComfyUI NodeSlots strip: input on left, output on right
+    const slots = container.querySelector('[data-part="node-slots"]')
+    expect(slots).toBeTruthy()
+    expect(slots?.querySelectorAll('[data-slot-direction="in"]').length).toBe(1)
+    expect(slots?.querySelectorAll('[data-slot-direction="out"]').length).toBe(1)
+    // Live executing progress bar directly under header
+    expect(container.querySelector('[data-slot="node-progress-bar"]')).toBeTruthy()
+    // Bypassed header pill + resolution badge + download & Split output hover actions
+    expect(container.textContent).toContain('Bypassed')
+    expect(container.textContent).toContain('512 × 256')
+    expect(container.querySelector('a[download="transform_1.png"]')).toBeTruthy()
+    expect(container.querySelector('button[aria-label="View transform_1 in Split output"]')).toBeTruthy()
+    expect(container.querySelectorAll('.font-mono').length).toBe(0)
+  })
+
+  test('SelectionBar provides ComfyUI SelectionToolbox actions (Bypass, Mute, Duplicate, Align) for 1+ selected nodes', async () => {
+    openSampleDoc()
+    useProgramDoc.getState().setSelection(['transform_1'])
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    const single = await render(
+      <QueryClientProvider client={client}>
+        <ReactFlowProvider>
+          <SelectionBar />
+        </ReactFlowProvider>
+      </QueryClientProvider>,
+    )
+    expect(single.container.querySelector('[data-slot="selection-toolbox"]')).toBeTruthy()
+    const bypassBtn = single.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Bypass selected"]',
+    )
+    expect(bypassBtn).toBeTruthy()
+    await act(async () => {
+      bypassBtn?.click()
+    })
+    expect(
+      useProgramDoc.getState().program?.nodes.find((n) => n.id === 'transform_1')
+        ?.bypassed,
+    ).toBe(true)
+
+    // Duplicate clones selected nodes + offsets position
+    const dupBtn = single.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Duplicate selected"]',
+    )
+    expect(dupBtn).toBeTruthy()
+    await act(async () => {
+      dupBtn?.click()
+    })
+    expect(useProgramDoc.getState().program?.nodes.length).toBe(3)
+    await single.unmount()
+
+    // Multi-selection surfaces Align, Group, and Publish actions
+    useProgramDoc.getState().setSelection(['transform_1', 'publish_html_1'])
+    const multi = await render(
+      <QueryClientProvider client={client}>
+        <ReactFlowProvider>
+          <SelectionBar />
+        </ReactFlowProvider>
+      </QueryClientProvider>,
+    )
+    expect(multi.container.textContent).toContain('2 selected')
+    expect(multi.container.querySelector('button[aria-label="Align and distribute"]')).toBeTruthy()
+    expect(multi.container.querySelector('button[aria-label="Frame selected nodes in a group"]')).toBeTruthy()
+    expect(multi.container.querySelector('button[aria-label="Publish selected nodes as a reusable block"]')).toBeTruthy()
   })
 })

@@ -257,6 +257,7 @@ function OpenProgramInner({
   const closeInspector = useWorkbenchUi((s) => s.closeInspector)
   const togglePin = useWorkbenchUi((s) => s.togglePin)
   const outputFocusNonce = useWorkbenchUi((s) => s.outputFocusNonce)
+  const runNonce = useWorkbenchUi((s) => s.runNonce)
   const { triggerRun, running } = useRunProgramAction()
   const composerInset = useFloatingComposerInset(14)
 
@@ -286,6 +287,14 @@ function OpenProgramInner({
       setRepresentation('split')
     }
   }, [outputFocusNonce, representation, setRepresentation])
+
+  // Keyboard run shortcut (Cmd/Ctrl+Enter) routes through the canonical Run action.
+  const seenRunNonce = useRef(runNonce)
+  useEffect(() => {
+    if (runNonce === seenRunNonce.current) return
+    seenRunNonce.current = runNonce
+    if (!running) triggerRun()
+  }, [runNonce, running, triggerRun])
 
   const canvasId = openId ?? `program:${program.name}`
   const canvasViewId = `program-view:${canvasId}`

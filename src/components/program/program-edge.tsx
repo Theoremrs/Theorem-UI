@@ -20,6 +20,7 @@ import { PORT_COLOR } from '@/lib/program/flow'
 import type { PortClass, ProgramEdgeData } from '@/lib/program/flow'
 import { useProgramDoc, wireEnds } from '@/lib/program/store'
 import { placementsKey, placementsOn, usePalette } from './palette'
+import { useWorkbenchUi } from './workbench-ui'
 
 const NO_ROUTE: Array<Waypoint> = []
 
@@ -121,6 +122,8 @@ function PlacementButton({
 
 export function ProgramEdgeView({
   id,
+  source,
+  target,
   sourceX,
   sourceY,
   targetX,
@@ -133,6 +136,15 @@ export function ProgramEdgeView({
   data,
 }: EdgeProps<Edge<ProgramEdgeData>>) {
   const route = useProgramDoc((doc) => doc.layout.reroutes?.[id] ?? NO_ROUTE)
+  const hoveredNodeId = useWorkbenchUi((s) => s.hoveredNodeId)
+  const selectedNodes = useProgramDoc((doc) => doc.selection)
+  // ComfyUI-style link reveal: emphasize cables attached to the hovered or selected node.
+  const touchesHovered =
+    hoveredNodeId !== undefined &&
+    (source === hoveredNodeId || target === hoveredNodeId)
+  const touchesSelected =
+    selectedNodes.includes(source) || selectedNodes.includes(target)
+  const receded = hoveredNodeId !== undefined && !touchesHovered && !selected && !animated
   // ComfyUI-style organic curved bezier cable when direct; smoothstep legs when manual waypoints exist.
   const [path, labelX, labelY] = useMemo(() => {
     if (route.length === 0) {
@@ -169,6 +181,7 @@ export function ProgramEdgeView({
   const verdict = useProgramDoc((doc) => doc.verdicts[id]?.status)
   const shape = data?.shape ?? 'other'
   const dashed = verdict === 'undetermined' || Boolean(data?.undetermined)
+  const emphasized = selected || touchesHovered || touchesSelected || Boolean(animated)
   return (
     <ButtonEdge
       id={id}
@@ -184,10 +197,11 @@ export function ProgramEdgeView({
       markerEnd={markerEnd}
       style={{
         stroke: PORT_COLOR[shape],
-        strokeWidth: selected ? 2.75 : 2,
+        strokeWidth: emphasized ? 2.75 : 2,
+        opacity: receded ? 0.32 : undefined,
       }}
       className={cn(
-        'group/edge transition-[stroke-width,opacity]',
+        'group/edge transition-[stroke-width,opacity] duration-150',
         (dashed || data?.ghost) && '[stroke-dasharray:5_4]',
         data?.ghost && 'opacity-50',
         verdict === 'mismatch' && '!stroke-destructive',

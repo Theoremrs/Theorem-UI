@@ -9,11 +9,13 @@ import {
   ControlButton,
   Controls,
   MiniMap,
+  Panel,
   useNodesInitialized,
   useReactFlow,
   useStore,
   useStoreApi,
 } from '@xyflow/react'
+import { Map as MapIcon, X } from 'lucide-react'
 import {
   SharedCanvasHost,
   SharedCanvasProvider,
@@ -125,6 +127,9 @@ function Flow({
   const flow = useReactFlow()
   const storeApi = useStoreApi()
   const composerInset = useFloatingComposerInset(14)
+  const minimapOpen = useWorkbenchUi((s) => s.minimapOpen)
+  const toggleMinimap = useWorkbenchUi((s) => s.toggleMinimap)
+  const setMinimapOpen = useWorkbenchUi((s) => s.setMinimapOpen)
   // The fitView prop resolves on the first node measured, which frames that one node.
   const measured = useNodesInitialized()
   const width = useStore((state) => state.width)
@@ -149,10 +154,11 @@ function Flow({
   }, [flow, openPalette, storeApi])
 
   // Keyboard shortcuts strictly yielding to editable controls, composer, and menus.
+  // Mirrors ComfyUI muscle memory: Tab / Shift+A (add), B (bypass), M (mute),
+  // Mod+D (duplicate), Mod+Enter (run), I (inspector), Alt+M (minimap).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isEditableFocusTarget(event.target)) return
-      if (event.metaKey || event.ctrlKey || event.altKey) return
 
       const target = event.target instanceof Element ? event.target : null
       if (
@@ -162,6 +168,66 @@ function Flow({
       ) {
         return
       }
+
+      const mod = event.metaKey || event.ctrlKey
+
+      // Mod+Enter -> Run canvas (ComfyUI universal run shortcut)
+      if (mod && event.key === 'Enter') {
+        const doc = useProgramDoc.getState()
+        if (doc.program && doc.program.nodes.length > 0) {
+          event.preventDefault()
+          useWorkbenchUi.getState().requestRun()
+        }
+        return
+      }
+
+      // Mod+D -> Duplicate selected nodes
+      if (mod && (event.key === 'd' || event.key === 'D')) {
+        const doc = useProgramDoc.getState()
+        const selectedNodeIds = doc.selection.filter((id) =>
+          doc.program?.nodes.some((n) => n.id === id),
+        )
+        if (selectedNodeIds.length > 0) {
+          event.preventDefault()
+          doc.duplicateNodes(selectedNodeIds)
+        }
+        return
+      }
+
+      // Alt+M -> Toggle MiniMap (ComfyUI)
+      if (event.altKey && !mod && (event.key === 'm' || event.key === 'M')) {
+        event.preventDefault()
+        useWorkbenchUi.getState().toggleMinimap()
+        return
+      }
+
+      // B / Mod+B -> Toggle Bypass on selected nodes (ComfyUI)
+      if (!event.altKey && (event.key === 'b' || event.key === 'B')) {
+        const doc = useProgramDoc.getState()
+        const selectedNodes =
+          doc.program?.nodes.filter((n) => doc.selection.includes(n.id)) ?? []
+        if (selectedNodes.length > 0) {
+          event.preventDefault()
+          const next = !selectedNodes.every((n) => n.bypassed)
+          for (const n of selectedNodes) doc.patchNode(n.id, { bypassed: next })
+        }
+        return
+      }
+
+      // M / Mod+M -> Toggle Mute on selected nodes (ComfyUI)
+      if (!event.altKey && (event.key === 'm' || event.key === 'M')) {
+        const doc = useProgramDoc.getState()
+        const selectedNodes =
+          doc.program?.nodes.filter((n) => doc.selection.includes(n.id)) ?? []
+        if (selectedNodes.length > 0) {
+          event.preventDefault()
+          const next = !selectedNodes.every((n) => n.muted)
+          for (const n of selectedNodes) doc.patchNode(n.id, { muted: next })
+        }
+        return
+      }
+
+      if (mod || event.altKey) return
 
       // TouchDesigner Tab menu when focus rests directly on the canvas pane/node.
       if (
@@ -626,22 +692,63 @@ function Flow({
           >
             <Icon.Organize />
           </ControlButton>
+          <ControlButton
+            aria-label={minimapOpen ? 'Hide minimap' : 'Show minimap'}
+            aria-pressed={minimapOpen}
+            title={minimapOpen ? 'Hide minimap (Alt+M)' : 'Show minimap (Alt+M)'}
+            onClick={toggleMinimap}
+          >
+            <MapIcon className="size-3.5" />
+          </ControlButton>
         </Controls>
       }
     >
-      {/* ComfyUI-inspired bottom-right spatial MiniMap */}
-      {program.nodes.length > 0 && (
-        <MiniMap
-          pannable
-          zoomable
+      {/* ComfyUI-inspired toggleable bottom-right spatial MiniMap with live state & family colors */}
+      {program.nodes.length > 0 && minimapOpen && (
+        <Panel
           position="bottom-right"
+          data-slot="workbench-minimap"
           style={{ marginBottom: `${cornerBottomPx}px` }}
-          className="!h-28 !w-44 !rounded-lg !border !border-separator !bg-raised/90 !shadow-md backdrop-blur-md max-md:hidden"
-          maskColor="color-mix(in oklab, var(--surface-sheet) 65%, transparent)"
-          nodeColor={(node) =>
-            node.selected ? 'var(--line-focus)' : 'var(--ink-faint)'
-          }
-        />
+          className="overflow-hidden rounded-xl border border-separator bg-raised/92 shadow-md backdrop-blur-md max-md:hidden"
+        >
+          <div className="flex h-6 items-center justify-between border-b border-separator/80 px-2 text-[10px] font-medium text-ink-muted">
+            <span>Map</span>
+            <button
+              type="button"
+              aria-label="Close minimap"
+              title="Hide minimap (Alt+M)"
+              onClick={() => setMinimapOpen(false)}
+              className="rounded p-0.5 text-ink-faint hover:bg-hover hover:text-ink"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+          <MiniMap
+            pannable
+            zoomable
+            position="bottom-right"
+            className="!static !m-0 !h-28 !w-44 !rounded-none !border-0 !bg-transparent !shadow-none"
+            maskColor="color-mix(in oklab, var(--surface-sheet) 65%, transparent)"
+            nodeColor={(node) => {
+              if (node.selected) return 'var(--line-focus)'
+              const data = node.data as Partial<ProgramNodeData> | undefined
+              const progNode = data?.node
+              if (!progNode) return 'var(--ink-faint)'
+              if (data?.liveness === 'running' || data?.liveness === 'verifying')
+                return 'var(--color-primary)'
+              if (data?.liveness === 'failed' || data?.liveness === 'refused' || data?.refused)
+                return 'var(--color-destructive)'
+              if (progNode.muted || progNode.bypassed)
+                return 'color-mix(in oklab, var(--ink-faint) 40%, transparent)'
+              const id = progNode.block_id.toLowerCase()
+              if (id.includes('.spatial.')) return '#22d3ee'
+              if (id.includes('.media.') || id.includes('image')) return '#fb7185'
+              if (id.includes('.artifact.')) return '#38bdf8'
+              if (id.includes('.compute.') || id.includes('.code.')) return '#34d399'
+              return 'var(--ink-muted)'
+            }}
+          />
+        </Panel>
       )}
       {program.nodes.length === 0 && (
         <StartPanel
