@@ -434,9 +434,23 @@ async function newPage(
     const original = HTMLCanvasElement.prototype.getContext
     HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
       const ctx = original.call(this, kind, ...rest)
-      if (ctx && (kind === 'webgl2' || kind === 'webgl') && !created.includes(ctx)) created.push(ctx)
+      if (ctx && (kind === 'webgl2' || kind === 'webgl') && !created.includes(ctx)) {
+        created.push(ctx)
+        // Who made it, and whether its owner lets the browser give it back: a
+        // context comes back only when the loss event's default is prevented.
+        const origin = (new Error().stack ?? '').split('\n').slice(2, 6).map((l) => l.trim()).join(' | ')
+        const fate = { origin, lostEvents: 0, prevented: null, restoredEvents: 0 }
+        fates.set(ctx, fate)
+        const listen = EventTarget.prototype.addEventListener
+        listen.call(this, 'webglcontextlost', (event) => {
+          fate.lostEvents += 1
+          setTimeout(() => { fate.prevented = event.defaultPrevented }, 0)
+        })
+        listen.call(this, 'webglcontextrestored', () => { fate.restoredEvents += 1 })
+      }
       return ctx
     }
+    const fates = (globalThis.__epgGlFate = new WeakMap())
     const listening = (globalThis.__epgLossListeners = new WeakMap())
     const add = HTMLCanvasElement.prototype.addEventListener
     const remove = HTMLCanvasElement.prototype.removeEventListener
@@ -1693,14 +1707,17 @@ async function main() {
           await new Promise((r) => setTimeout(r, 2500))
         })
         const afterRead = await inspectWorld(fresh.page, instrument.documentId)
+        const restoredEach = await frame.evaluate(() => (globalThis.__epgGl ?? []).map((gl) => ({ ...globalThis.__epgGlFate?.get(gl), owned: (globalThis.__epgLossListeners?.get(gl.canvas) ?? 0) > 0, restored: !gl.isContextLost() })))
+        // Every context a live renderer holds must come back, not only the one the shown view samples.
+        const ownedRestored = restoredEach.some((e) => e.owned) && restoredEach.filter((e) => e.owned).every((e) => e.restored)
         const afterLoss = afterRead?.data?.rendererTelemetry ?? null
         const drawingAfter = await stillDrawing(fresh.page, frame)
         const inkAfter = await inkShare(fresh.page, frame)
         const tickAfter = afterRead?.data?.temporal?.tick ?? null
-        report.resources = { deviceLoss: { ...lost, duringLoss, afterLoss, drawingBefore, drawingAfter, inkAfter, tickBefore, tickAfter } }
+        report.resources = { deviceLoss: { ...lost, duringLoss, afterLoss, drawingBefore, drawingAfter, inkAfter, tickBefore, tickAfter, ownedRestored, each: restoredEach } }
         check('A19.device-loss-named-degradation', lost.wasLost && Boolean(duringLoss?.deviceLost === true || duringLoss?.degradedReason), report.resources.deviceLoss)
         // drawingBefore is the positive control: the comparison sees motion at all.
-        check('A19.device-loss-recovers-drawing', lost.wasLost && drawingBefore && drawingAfter && inkAfter > 0.005 && afterLoss?.deviceLost !== true, report.resources.deviceLoss)
+        check('A19.device-loss-recovers-drawing', lost.wasLost && ownedRestored && drawingBefore && drawingAfter && inkAfter > 0.005 && afterLoss?.deviceLost !== true, report.resources.deviceLoss)
         check('A19.device-loss-keeps-the-clock', typeof tickBefore === 'number' && tickAfter > tickBefore, { tickBefore, tickAfter })
         // A shown canvas is a 2D compositor; the renderer behind it holds its
         // scene device and, for ASCII, a glyph device on canvases of its own.

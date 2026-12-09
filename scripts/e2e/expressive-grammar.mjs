@@ -529,9 +529,23 @@ async function newPage(browser, ui, { path = '/', viewport = { width: 1440, heig
     const original = HTMLCanvasElement.prototype.getContext
     HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
       const ctx = original.call(this, kind, ...rest)
-      if (ctx && (kind === 'webgl2' || kind === 'webgl') && !created.includes(ctx)) created.push(ctx)
+      if (ctx && (kind === 'webgl2' || kind === 'webgl') && !created.includes(ctx)) {
+        created.push(ctx)
+        // Who made it, and whether its owner lets the browser give it back: a
+        // context comes back only when the loss event's default is prevented.
+        const origin = (new Error().stack ?? '').split('\n').slice(2, 6).map((l) => l.trim()).join(' | ')
+        const fate = { origin, lostEvents: 0, prevented: null, restoredEvents: 0 }
+        fates.set(ctx, fate)
+        const listen = EventTarget.prototype.addEventListener
+        listen.call(this, 'webglcontextlost', (event) => {
+          fate.lostEvents += 1
+          setTimeout(() => { fate.prevented = event.defaultPrevented }, 0)
+        })
+        listen.call(this, 'webglcontextrestored', () => { fate.restoredEvents += 1 })
+      }
       return ctx
     }
+    const fates = (globalThis.__epgGlFate = new WeakMap())
     // A canvas whose owner still listens for loss is one a renderer holds; a
     // disposed renderer (React's development double mount makes one) has let go.
     const listening = (globalThis.__epgLossListeners = new WeakMap())
@@ -980,7 +994,18 @@ async function main() {
       !/not available|not found|deferred register/i.test(brokenText) &&
       (writeProblems(s.broken).length > 0 || /problem|not advanced|preserv/i.test(brokenText))
     check('A18.broken-source-refused', brokenRefused, { broken: JSON.stringify(s.broken).slice(0, 400) })
-    check('A18.last-good-retained', brokenRevision === undefined || brokenRevision === find(model.state.instrument.write, 'revision'), { brokenRevision })
+    // The running App saves its state into the same document, so its revision
+    // moves after the first write; what was kept is what the store says it
+    // kept: the failed candidate was not saved and the stored revision is the
+    // last good one. The good patch below is the positive control: it saves.
+    const brokenSaved = find(s.broken, 'saved')
+    const lastGood = find(s.broken, 'lastGoodRevision')
+    check(
+      'A18.last-good-retained',
+      brokenSaved === false && find(s.broken, 'candidateFailed') === true && typeof lastGood === 'number' && lastGood === brokenRevision &&
+        find(s.durable, 'saved') !== false && find(s.durable, 'revision') > lastGood,
+      { brokenRevision, brokenSaved, lastGood, durableSaved: find(s.durable, 'saved') ?? null, durableRevision: find(s.durable, 'revision') ?? null },
+    )
     const sel = report.turns.reuse.atlasInspectSelection
     check('A14-mounted.agent-reads-the-person-selection', Boolean(sel?.nodeId) && sel?.status === 'current', sel ?? {})
     check('A15-mounted.patch-app-loaded-through-search', s.search?.found === true && s.durable !== undefined && !/not available/.test(JSON.stringify(s.broken ?? {})), s.search ?? {})
@@ -1017,9 +1042,14 @@ async function main() {
     const drawingBeforeLoss = await stillDrawing(page, rebuilt, SHADED)
     const lossTick = Number(await rebuilt.evaluate(() => document.querySelector('[data-epg-tick]')?.getAttribute('data-epg-tick')))
     const lost = await rebuilt.evaluate(async () => {
-      const contexts = (globalThis.__epgGl ?? []).filter((gl) => !gl.isContextLost())
+      // A shown canvas is a 2D compositor; the renderer draws through GL
+      // contexts on canvases of its own that never enter the page.
+      const all = globalThis.__epgGl ?? []
+      const contexts = all.filter((gl) => !gl.isContextLost())
+      const seen = { captured: all.length, shownCanvases: document.querySelectorAll('[data-epg-view] canvas').length }
+      if (!contexts.length) return { context: 'no-gl-context', ...seen }
       const exts = contexts.map((gl) => gl.getExtension('WEBGL_lose_context')).filter(Boolean)
-      if (!exts.length) return { context: contexts.length ? 'webgl-without-lose-extension' : 'no-gl-context', contexts: contexts.length }
+      if (!exts.length) return { context: 'webgl-without-lose-extension', contexts: contexts.length, ...seen }
       for (const ext of exts) ext.loseContext()
       await new Promise((r) => setTimeout(r, 600))
       const wasLost = contexts.every((gl) => gl.isContextLost())
@@ -1027,6 +1057,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, 2000))
       return {
         context: 'webgl',
+        ...seen,
         contexts: contexts.length,
         wasLost,
         restored: contexts.every((gl) => !gl.isContextLost()),
@@ -1035,6 +1066,7 @@ async function main() {
           .filter((gl) => (globalThis.__epgLossListeners?.get(gl.canvas) ?? 0) > 0)
           .every((gl) => !gl.isContextLost()),
         each: contexts.map((gl) => ({
+          ...globalThis.__epgGlFate?.get(gl),
           owned: (globalThis.__epgLossListeners?.get(gl.canvas) ?? 0) > 0,
           size: [gl.canvas.width, gl.canvas.height],
           attached: gl.canvas.isConnected,
@@ -1114,6 +1146,38 @@ async function main() {
         inspector: Boolean(document.querySelector('[aria-label$=" inspector"]')),
       }))
       await shot(view.page, `${v.name}-atlas-keyboard-selected`)
+      // Touch: a double tap opens the operator probe on what is under it, as a
+      // double-click does; a single tap (the control) does not.
+      let touch = null
+      if (v.hasTouch) {
+        await view.page.keyboard.press('Escape').catch(() => {})
+        await sleep(400)
+        const probe = atlasView.locator('section[aria-label="Live operator probe"]')
+        const box = await atlasView.locator('canvas').first().boundingBox()
+        touch = { singleTapProbes: null, tries: [] }
+        for (const [fx, fy] of [[0.5, 0.45], [0.5, 0.35], [0.4, 0.45], [0.6, 0.45]]) {
+          const at = { x: box.x + box.width * fx, y: box.y + box.height * fy }
+          if (touch.singleTapProbes === null) {
+            await view.page.touchscreen.tap(at.x, at.y)
+            await sleep(900)
+            touch.singleTapProbes = await probe.count()
+            await view.page.keyboard.press('Escape').catch(() => {})
+            await sleep(400)
+          }
+          await view.page.touchscreen.tap(at.x, at.y)
+          await sleep(90)
+          await view.page.touchscreen.tap(at.x, at.y)
+          await sleep(900)
+          const opened = await probe.count()
+          touch.tries.push({ ...at, opened, node: opened ? await probe.first().getAttribute('data-probe-node') : null })
+          if (opened) break
+          await view.page.keyboard.press('Escape').catch(() => {})
+          await sleep(400)
+        }
+        await shot(view.page, `${v.name}-atlas-double-tap`)
+        await view.page.keyboard.press('Escape').catch(() => {})
+        await sleep(300)
+      }
       const ink = await inkShare(view.page, atlasView)
       const instrumentView = await openOnStage(view.page, INSTRUMENT_TITLE, 'instrument')
       if (v.hasTouch) await instrumentView.locator('[data-epg-step]').tap()
@@ -1131,6 +1195,10 @@ async function main() {
       report.screenshots.push({ variant: v.name, keyboard, elementEditorAfterOperatingStep: elementEditor, transportOverlap: transport.overlap, ink, reducedMotion: motion, noHorizontalScroll: width })
       check(`A17.${v.name}.draws`, ink > 0.01, { ink })
       check(`A17.${v.name}.keyboard-selects-and-opens-inspector`, keyboard.inspector, keyboard)
+      if (touch) {
+        check(`A17.${v.name}.single-tap-opens-no-probe`, touch.singleTapProbes === 0, touch)
+        check(`A17.${v.name}.double-tap-opens-the-probe`, touch.tries.some((t) => t.opened > 0 && t.node), touch)
+      }
       check(`A17.${v.name}.no-composer-occlusion-of-controls`, transport.overlap === 0, { overlap: transport.overlap })
       check(`A17.${v.name}.no-horizontal-scroll`, width)
       if (v.reducedMotion === 'reduce') check(`A17.${v.name}.reduced-motion-honoured-by-page`, motion)

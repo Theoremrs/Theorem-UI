@@ -194,6 +194,11 @@ function InstrumentApp() {
     <div
       data-epg-construction="instrument"
       style={{
+        // The stage runs beneath the host's sidebar and composer; its views
+        // and clock keep to the safe region the host publishes.
+        boxSizing: 'border-box',
+        padding:
+          'var(--theorem-safe-top, 0px) var(--theorem-safe-right, 0px) var(--theorem-safe-bottom, 0px) var(--theorem-safe-left, 0px)',
         width: '100%',
         height: '100vh',
         display: 'grid',
