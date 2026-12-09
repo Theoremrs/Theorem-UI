@@ -130,3 +130,26 @@ test("a person's live edit survives a swap, and the new source's own values win 
   expect(after.getNode('relief')?.params.scale).toBe(5)
   expect(after.getNode('rd')?.params.steps).toBe(2)
 })
+
+test('a replacement that builds its world with construction calls still takes the running state', () => {
+  // A patched App source installs a reused component and wires new nodes as it
+  // builds its world: each call counts on the replacement's own revision, which
+  // says nothing about whether the state on screen is older than it.
+  const onScreen = running(4)
+  const replacement = instrument({ steps: 4, scale: 1 })
+  replacement.addNode(node('m', 'state.delay', { initial: 0 }))
+  replacement.connect(wire('rd', 'mean', 'm', 'next'))
+  replacement.setNodeParams('relief', { scale: 2 }, 'the source sets its own value')
+  expect(replacement.revision).toBeGreaterThan(onScreen.revision)
+  const outcome = replacement.adoptHandoff(onScreen.exportHandoff())
+  expect(outcome).toMatchObject({ ok: true })
+  expect(replacement.getNode('m')).toBeDefined()
+})
+
+test('a world refuses a handoff it exported itself before its own later edits', () => {
+  // Negative control: the revision fence still holds within one world.
+  const world = running(2)
+  const earlier = world.exportHandoff()
+  world.setNodeParams('relief', { scale: 4 }, 'a later edit')
+  expect(world.adoptHandoff(earlier)).toMatchObject({ ok: false })
+})

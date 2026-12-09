@@ -2571,7 +2571,12 @@ export class ProceduralWorld {
       if (capture && this.adoptedCapture?.source === capture.source && this.adoptedCapture.seq > capture.seq) {
         return { ok: false, reason: 'Stale temporal handoff: taken before one already adopted' }
       }
-      if (this.revision > checkpoint.revision || this.bindingEpoch > checkpoint.epoch) return { ok: false, reason: 'Stale temporal handoff revision' }
+      // Revisions count within one world. A replacement's own count says how
+      // many calls built it, not whether the state on screen is older, so the
+      // fence holds only for a handoff this world exported itself (or one with
+      // no capture, which cannot say where it came from).
+      const ownCount = !capture || capture.source === this.handoffSource
+      if (ownCount && (this.revision > checkpoint.revision || this.bindingEpoch > checkpoint.epoch)) return { ok: false, reason: 'Stale temporal handoff revision' }
       const byId = new Map(checkpoint.inputs.map(e => [e.id, e]))
       if (this.acceptedInputs.some(e => canonicalJson(byId.get(e.id) ?? null) !== canonicalJson(e))) return { ok: false, reason: 'Handoff conflicts with accepted temporal input' }
       const nextGraph = { nodes: graph.nextNodes, edges: graph.nextEdges, operators: ops.nextOperators }
