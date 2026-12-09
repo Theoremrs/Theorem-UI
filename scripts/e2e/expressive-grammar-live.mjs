@@ -958,7 +958,7 @@ async function pictureTouchPoints(page, frame, canvases) {
   // control within its contact area, so a point counts only when the picture
   // is what lies under it and a finger's width around it, both inside the App
   // (its captions and controls) and on the host page (composer, navigation).
-  const reach = [[0, 0], [FINGER, 0], [-FINGER, 0], [0, FINGER], [0, -FINGER]]
+  const reach = [[0, 0], ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => [Math.round(FINGER * Math.cos((k * Math.PI) / 4)), Math.round(FINGER * Math.sin((k * Math.PI) / 4))])]
   const fractions = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].flatMap((fx) => [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map((fy) => [fx, fy]))
   const inner = []
   for (const canvas of await canvases.all()) {
@@ -982,8 +982,11 @@ async function pictureTouchPoints(page, frame, canvases) {
   return clear.sort((a, b) => a.d - b.d).map(({ x, y }) => ({ x, y }))
 }
 
-/** Half a fingertip's contact width in CSS px, the reach of touch adjustment around a tap. */
-const FINGER = 16
+/**
+ * Clearance around a tap in CSS px. Measured in Chrome 158 with an emulated
+ * touchscreen: a tap 24 px from a button still lands on the button, 28 px does not.
+ */
+const FINGER = 32
 
 /** Walks upstream from the probed node by its input buttons until it reaches authored source. */
 async function walkToAuthoredSource(frame) {
