@@ -21,6 +21,7 @@ import { Alert, AlertDescription } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Empty, EmptyDescription, EmptyHeader } from '@/components/coss/empty'
+import { Input } from '@/components/coss/input'
 import { Label } from '@/components/coss/label'
 import { Textarea } from '@/components/coss/textarea'
 import type {
@@ -41,7 +42,11 @@ import {
   programKeys,
 } from '@/lib/program/api'
 import type { CompoundChange } from '@/lib/program/api'
-import { declaredParameters, isLongParameter } from '@/lib/program/parameters'
+import {
+  declaredParameters,
+  formatDisplayLabel,
+  isLongParameter,
+} from '@/lib/program/parameters'
 import type { Parameter } from '@/lib/program/parameters'
 import { useProgramDoc } from '@/lib/program/store'
 import { affectedNeighborhood } from '@/lib/program/compute'
@@ -131,9 +136,9 @@ function CheckField({
   onChange: (next: boolean) => void
 }) {
   return (
-    <Label className="gap-1.5 text-xs font-normal text-ink sm:text-xs">
+    <Label className="gap-1.5 font-sans text-xs font-medium text-ink sm:text-xs">
       <Checkbox checked={checked} onCheckedChange={(next) => onChange(next)} />
-      {label}
+      {formatDisplayLabel(label)}
     </Label>
   )
 }
@@ -293,9 +298,24 @@ function FieldEditor({
     setText(shown)
   }
   const [invalid, setInvalid] = useState(false)
-  const label = name.replaceAll('_', ' ')
+  const label = formatDisplayLabel(name)
   if (typeof value === 'boolean') {
     return <CheckField label={label} checked={value} onChange={onCommit} />
+  }
+  if (name === 'effect' && (value === 'advisory' || value === 'external')) {
+    return (
+      <Labeled label={label}>
+        <Choice
+          label={label}
+          value={value}
+          options={[
+            { value: 'advisory', label: 'Advisory' },
+            { value: 'external', label: 'External' },
+          ]}
+          onChange={onCommit}
+        />
+      </Labeled>
+    )
   }
   const commit = () => {
     if (isText) return onCommit(text)
@@ -306,14 +326,28 @@ function FieldEditor({
       setInvalid(true)
     }
   }
+  const isSingleLineText = isText && !text.includes('\n') && text.length < 80
   return (
     <Labeled label={label}>
-      {isText ? (
+      {isSingleLineText ? (
+        <Input
+          aria-label={label}
+          size="sm"
+          className="font-sans text-xs sm:text-xs"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.currentTarget.blur()
+            }
+          }}
+        />
+      ) : isText ? (
         <Textarea
           size="sm"
-          // A short value keeps one row; the kit's minimum height would hold three.
-          className={text.length < 60 ? '[&_textarea]:min-h-0' : undefined}
-          rows={text.length < 60 ? 1 : 3}
+          className="font-sans text-xs sm:text-xs"
+          rows={3}
           value={text}
           onChange={(event) => setText(event.target.value)}
           onBlur={commit}
@@ -405,11 +439,15 @@ function OutputMediaSummary({ value }: { value: ProgramValueRef }) {
         />
       ) : null}
       {controlConsumed !== undefined ? (
-        <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+        <div className="flex items-center justify-between gap-2 font-sans text-xs">
           <Badge variant={controlConsumed ? 'secondary' : 'outline'} size="sm">
-            {controlConsumed ? 'control_consumed: true' : 'control_consumed: false'}
+            {controlConsumed ? '3D control active' : 'Control off'}
           </Badge>
-          {effectiveMode ? <span className="text-ink-muted">{effectiveMode}</span> : null}
+          {effectiveMode ? (
+            <span className="text-ink-muted">
+              {formatDisplayLabel(effectiveMode)}
+            </span>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -560,7 +598,7 @@ function WhyTree({ node, target }: { node: WhyNode; target: string }) {
         <span className="min-w-0 truncate">{node.node_id}</span>
         {node.is_assumption && (
           <Badge variant="outline" size="sm" className="text-ink-muted">
-            assumption
+            Assumption
           </Badge>
         )}
       </p>
@@ -628,7 +666,7 @@ function Derivation({ derivationId }: { derivationId: string }) {
             const fold = folds[index]!
             return (
               <Fragment key={semiring}>
-                <dt className="text-ink-muted">{semiring}</dt>
+                <dt className="text-ink-muted">{formatDisplayLabel(semiring)}</dt>
                 <dd className="min-w-0">
                   <ToolError error={fold.error} />
                   {fold.data && <Json value={fold.data.value} />}
@@ -830,7 +868,7 @@ export function NodeInspector() {
   return (
     <div key={node.id}>
       <Section
-        title={node.id}
+        title={node.contract?.name || formatDisplayLabel(node.id)}
         action={
           <Button size="xs" variant="ghost" onClick={() => removeNode(node.id)}>
             Delete
@@ -839,7 +877,7 @@ export function NodeInspector() {
       >
         <p className="flex items-center gap-1.5">
           <Badge variant="outline" size="sm" className="text-ink-muted">
-            {node.kind.replace('_', ' ')}
+            {formatDisplayLabel(node.kind)}
           </Badge>
           <span className="min-w-0 truncate">{node.block_id}</span>
         </p>

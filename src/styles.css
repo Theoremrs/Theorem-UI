@@ -342,10 +342,8 @@
   --notes-shadow-two: 0 2px 12px #302a2110;
   --notes-pane-radius: 12px;
   --notes-pane: var(--notes-paper);
-  --font-notes-display:
-    'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
-  --font-notes-body:
-    'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-notes-display: var(--font-sans);
+  --font-notes-body: var(--font-sans);
   --dv-tabs-and-actions-container-height: 48px;
 }
 /* Dockview colours a tab by group and visibility; in Notes the tab showing
@@ -748,14 +746,12 @@
   --color-term-gold: var(--term-gold);
   --color-term-error: var(--term-error);
 
-  /* Plex for the interface and the agent's writing, Manrope for what the
-     person writes (their messages and the composer), Paper Mono for code and
-     the terminal (owner, 2026-11-22). */
+  /* IBM Plex Sans across the interface; Paper Mono reserved for code blocks
+     and the terminal. */
   --font-sans:
     'IBM Plex Sans Variable', 'IBM Plex Sans', ui-sans-serif, system-ui,
     sans-serif;
-  --font-human:
-    'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-human: var(--font-sans);
   /* Titles share the sans; weight and size carry the hierarchy. */
   --font-heading: var(--font-sans);
   --font-mono: 'Paper Mono', ui-monospace, SFMono-Regular, monospace;
@@ -976,10 +972,21 @@
   pre,
   samp {
     font-family: var(--font-mono);
+    /* Match x-height with IBM Plex Sans wherever inline code sits beside UI text. */
+    font-size-adjust: from-font;
     /* Mono keeps its own metrics; the sans tracking does not reach code. */
     letter-spacing: normal;
     /* Paper Mono's slashed zero, so 0 and O never read alike. */
     font-variant-numeric: slashed-zero;
+  }
+
+  @supports not (font-size-adjust: from-font) {
+    code,
+    kbd,
+    pre,
+    samp {
+      font-size: 0.92em;
+    }
   }
 
   ::selection {

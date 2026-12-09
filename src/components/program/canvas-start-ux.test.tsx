@@ -52,7 +52,7 @@ describe('Canvas start UX & ProposalReview resilience', () => {
           name: 'Untitled graph',
           intent: '',
           authority: 'advisory',
-          environment: { bindings: {} },
+          environment: { bindings: [] },
           trigger: { kind: 'graph_change', labels: [], properties: [] },
           budget: {
             max_invocations: 1,
@@ -112,7 +112,7 @@ describe('Canvas start UX & ProposalReview resilience', () => {
                   intent:
                     'Fuse reference photos into a 3D rig and render conditioned passes.',
                   authority: 'advisory',
-                  environment: { bindings: {} },
+                  environment: { bindings: [] },
                   trigger: { kind: 'graph_change', labels: [], properties: [] },
                   budget: {
                     max_invocations: 1,

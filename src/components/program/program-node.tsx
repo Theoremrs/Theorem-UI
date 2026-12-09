@@ -42,7 +42,10 @@ import type {
   ProgramNode,
   ProgramPort,
 } from '@/lib/program/contracts'
-import { declaredParameters } from '@/lib/program/parameters'
+import {
+  declaredParameters,
+  formatDisplayLabel,
+} from '@/lib/program/parameters'
 import { AFFORDANCE_BLOCK, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
 import { ComboControl, ParameterWidgets } from './parameter-widgets'
@@ -158,14 +161,14 @@ function portHandle(port: ProgramPort, direction: 'in' | 'out') {
     id: isInput ? inputHandle(port.id) : outputHandle(port.id),
     type: isInput ? ('target' as const) : ('source' as const),
     position: isInput ? Position.Left : Position.Right,
-    title: port.id,
+    title: formatDisplayLabel(port.id),
     icon: (
       <Glyph className="size-3 shrink-0" style={{ color: PORT_COLOR[shape] }} />
     ),
     className: isInput
       ? 'h-full justify-start gap-2 px-3 text-xs'
       : 'h-full justify-end gap-2 px-3 text-xs',
-    labelClassName: 'min-w-0 truncate px-0 font-mono text-[11px] text-ink-muted',
+    labelClassName: 'min-w-0 truncate px-0 font-sans text-xs text-ink-muted',
     handleClassName:
       '!size-3 !border-2 !border-raised transition-transform hover:scale-125',
     style: { background: PORT_COLOR[shape] },
@@ -365,17 +368,17 @@ function NodeFrame({
         {outcome && (
           <button
             type="button"
-            className="nodrag inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400 hover:bg-emerald-500/20"
+            className="nodrag inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-400 hover:bg-emerald-500/20"
             title="Inspect node output"
             onClick={() => select(id)}
           >
             <span className="size-1.5 rounded-full bg-emerald-400" />
-            {outcome}
+            {formatDisplayLabel(outcome)}
           </button>
         )}
         <span
           className={cn(
-            'shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wider',
+            'shrink-0 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium tracking-wide',
             family.tone,
           )}
         >
@@ -554,28 +557,30 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
           />
         </div>
         {controlConsumed !== undefined ? (
-          <p className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px]">
+          <p className="mt-1 flex items-center justify-between gap-2 font-sans text-[11px]">
             <span
               className={
                 controlConsumed
-                  ? 'rounded bg-emerald-500/12 px-1.5 py-0.5 text-emerald-400'
-                  : 'rounded bg-amber-500/12 px-1.5 py-0.5 text-amber-400'
+                  ? 'rounded bg-emerald-500/12 px-1.5 py-0.5 font-medium text-emerald-400'
+                  : 'rounded bg-amber-500/12 px-1.5 py-0.5 font-medium text-amber-400'
               }
             >
-              {controlConsumed ? '3D control active' : 'control off'}
+              {controlConsumed ? '3D control active' : 'Control off'}
             </span>
             {effectiveMode ? (
-              <span className="truncate text-ink-muted">{effectiveMode}</span>
+              <span className="truncate text-ink-muted">
+                {formatDisplayLabel(effectiveMode)}
+              </span>
             ) : null}
           </p>
         ) : null}
-        <p className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-ink-muted">
+        <p className="mt-1 flex items-center justify-between gap-2 font-sans text-[11px] text-ink-muted tabular-nums">
           <span className="truncate">
             {obsCount !== undefined
               ? `${obsCount} view${obsCount === 1 ? '' : 's'}${vertexCount ? ` · ${vertexCount.toLocaleString()} verts` : ''}`
-              : (directAssetId ?? 'durable asset')}
+              : (directAssetId ?? 'Durable asset')}
           </span>
-          {origin ? <span className="shrink-0 text-amber-400">edited</span> : null}
+          {origin ? <span className="shrink-0 text-amber-400">Edited</span> : null}
         </p>
       </div>
     )
@@ -625,9 +630,9 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
           <span className="truncate font-medium text-ink">
             {String(mixedArt.title ?? mixedArt.artifactId)}
           </span>
-          <span className="shrink-0 font-mono">
-            rev {rev ?? 1}
-            {feedbackCount > 0 ? ` · ${feedbackCount} fb` : ''}
+          <span className="shrink-0 font-sans tabular-nums">
+            Rev {rev ?? 1}
+            {feedbackCount > 0 ? ` · ${feedbackCount} feedback` : ''}
           </span>
         </div>
       </div>
@@ -642,11 +647,11 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
         className="border-t border-separator/80 bg-sheet/60 px-2.5 py-2 text-[10px]"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="rounded bg-sky-500/12 px-1.5 py-0.5 font-mono uppercase text-sky-400">
-            {raw.form}
+          <span className="rounded bg-sky-500/12 px-1.5 py-0.5 font-sans font-medium text-sky-400">
+            {formatDisplayLabel(raw.form)}
           </span>
-          <span className="font-mono text-ink-faint">
-            rev {typeof raw.revision === 'number' ? raw.revision : 1}
+          <span className="font-sans text-ink-faint tabular-nums">
+            Rev {typeof raw.revision === 'number' ? raw.revision : 1}
           </span>
         </div>
         <p className="mt-1 truncate font-medium text-ink">
@@ -677,10 +682,10 @@ function NodeOutputPreview({ nodeId }: { nodeId: string }) {
             />
           ))}
         </div>
-        <p className="mt-1 flex items-center justify-between font-mono text-[10px] text-ink-muted">
-          <span>n={typeof raw.count === 'number' ? raw.count : nums.length}</span>
+        <p className="mt-1 flex items-center justify-between font-sans text-[11px] text-ink-muted tabular-nums">
+          <span>Count {typeof raw.count === 'number' ? raw.count : nums.length}</span>
           {typeof raw.mean === 'number' ? (
-            <span>mean {raw.mean.toFixed(1)}</span>
+            <span>Mean {raw.mean.toFixed(1)}</span>
           ) : null}
         </p>
       </div>
@@ -737,17 +742,17 @@ function SpatialPassNodePreview({
                 onClick={() => setActiveKind(kind)}
                 className={
                   active
-                    ? 'rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] text-cyan-300'
-                    : 'rounded bg-sheet px-1.5 py-0.5 font-mono text-[9px] text-ink-muted hover:text-ink'
+                    ? 'rounded bg-cyan-500/15 px-1.5 py-0.5 font-sans text-[10px] font-medium text-cyan-300'
+                    : 'rounded bg-sheet px-1.5 py-0.5 font-sans text-[10px] text-ink-muted hover:text-ink'
                 }
               >
-                {kind.replaceAll('_', ' ')}
+                {formatDisplayLabel(kind)}
               </button>
             )
           })}
         </div>
       ) : null}
-      <p className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-ink-muted">
+      <p className="mt-1 flex items-center justify-between gap-2 font-sans text-[11px] text-ink-muted tabular-nums">
         <span className="truncate">{passes.length} pass{passes.length === 1 ? '' : 'es'}</span>
         {gltfId ? <span className="shrink-0 text-cyan-400">glTF</span> : null}
       </p>
@@ -899,7 +904,7 @@ function TablePicker({ node }: { node: ProgramNode & { kind: 'source' } }) {
   return (
     <DatabaseSchemaTableRow>
       <DatabaseSchemaTableCell className="nodrag h-8 w-16 p-0 pl-3 text-ink-muted">
-        table
+        Table
       </DatabaseSchemaTableCell>
       <DatabaseSchemaTableCell className="nodrag h-8 p-0 pr-3">
         <ComboControl
@@ -958,7 +963,7 @@ function StackRows({ nodeId }: { nodeId: string }) {
           </span>
         </DatabaseSchemaTableCell>
         <DatabaseSchemaTableCell className="h-6 truncate border-t border-separator p-0 pr-3 text-right text-ink-faint">
-          {inner.kind.replaceAll('_', ' ')}
+          {formatDisplayLabel(inner.kind)}
         </DatabaseSchemaTableCell>
       </DatabaseSchemaTableRow>
     )

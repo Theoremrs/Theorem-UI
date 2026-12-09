@@ -59,7 +59,7 @@ export function StartPanel({
                 <span className="truncate text-xs font-medium text-ink">
                   {starter.name}
                 </span>
-                <span className="shrink-0 font-mono text-[10px] text-ink-faint">
+                <span className="shrink-0 font-sans text-[11px] text-ink-faint tabular-nums">
                   {starter.nodes.length} nodes
                 </span>
               </div>

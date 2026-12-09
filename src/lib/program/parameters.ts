@@ -47,6 +47,63 @@ const controlOf = (
 export const isLongParameter = (parameter: Parameter) =>
   parameter.control === 'code' || parameter.control === 'json'
 
+const LABEL_ACRONYMS: Record<string, string> = {
+  id: 'ID',
+  ids: 'IDs',
+  html: 'HTML',
+  url: 'URL',
+  urls: 'URLs',
+  json: 'JSON',
+  svg: 'SVG',
+  api: 'API',
+  cfg: 'CFG',
+  '3d': '3D',
+  mhr: 'MHR',
+  sam: 'SAM',
+  gltf: 'glTF',
+  ui: 'UI',
+  openui: 'OpenUI',
+  ai: 'AI',
+  gpu: 'GPU',
+  http: 'HTTP',
+  mm: 'mm',
+  deg: 'deg',
+  px: 'px',
+}
+
+/**
+ * Normalizes snake_case, kebab-case, camelCase, or lowercase labels into
+ * sentence-cased UI copy while preserving already human-authored titles.
+ */
+export function formatDisplayLabel(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  // Preserve already human-formatted titles that start with a capital letter
+  // and contain no raw identifier separators.
+  if (
+    /^[A-Z0-9]/.test(trimmed) &&
+    !trimmed.includes('_') &&
+    (trimmed.includes(' ') || !/[a-z][A-Z]/.test(trimmed))
+  ) {
+    return trimmed
+  }
+  const tokens = trimmed
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+  return tokens
+    .map((token, index) => {
+      const lower = token.toLowerCase()
+      const acronym = LABEL_ACRONYMS[lower]
+      if (acronym) return acronym
+      if (index === 0) return lower.charAt(0).toUpperCase() + lower.slice(1)
+      return lower
+    })
+    .join(' ')
+}
+
 /** What the node's contract lets a person set, in the order it declares them. */
 export function declaredParameters(node: ProgramNode): Array<Parameter> {
   return node.contract.capabilities.flatMap((capability) => {
@@ -60,7 +117,7 @@ export function declaredParameters(node: ProgramNode): Array<Parameter> {
         return [
           {
             name,
-            title: declaration.title ?? name.replaceAll('_', ' '),
+            title: formatDisplayLabel(declaration.title ?? name),
             control,
             language: declaration['x-language'],
             options: (declaration.enum ?? []).map(String),

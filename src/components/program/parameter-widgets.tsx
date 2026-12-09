@@ -46,6 +46,7 @@ function TextControl({
     <Input
       aria-label={label}
       size="sm"
+      className="font-sans text-xs sm:text-xs"
       value={text}
       onChange={(event) => setText(event.target.value)}
       onBlur={() => {
@@ -78,7 +79,11 @@ export function ComboControl({
         if (typeof next === 'string') onChange(next)
       }}
     >
-      <SelectTrigger aria-label={label} size="sm" className="min-w-0">
+      <SelectTrigger
+        aria-label={label}
+        size="sm"
+        className="min-w-0 font-sans text-xs sm:text-xs"
+      >
         <SelectValue placeholder="Choose" />
       </SelectTrigger>
       <SelectPopup>
@@ -116,9 +121,9 @@ function NumberControl({
       step={step}
       onValueCommitted={onCommit}
     >
-      <NumberFieldGroup>
+      <NumberFieldGroup className="font-sans text-xs sm:text-xs">
         <NumberFieldDecrement aria-label={`Lower ${label}`} />
-        <NumberFieldInput aria-label={label} />
+        <NumberFieldInput aria-label={label} className="font-sans text-xs tabular-nums sm:text-xs" />
         <NumberFieldIncrement aria-label={`Raise ${label}`} />
       </NumberFieldGroup>
     </NumberField>
@@ -209,10 +214,10 @@ export function MediaAssetsControl({
       }}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[11px] font-medium text-ink-muted" title={label}>
+        <span className="truncate font-sans text-xs font-medium text-ink-muted" title={label}>
           {label}
         </span>
-        <span className="shrink-0 font-mono text-[10px] text-ink-faint">
+        <span className="shrink-0 font-sans text-[11px] text-ink-faint tabular-nums">
           {assetIds.length} photo{assetIds.length === 1 ? '' : 's'}
         </span>
       </div>
@@ -261,7 +266,7 @@ export function MediaAssetsControl({
                 loading="lazy"
                 className="aspect-square w-full object-cover"
               />
-              <span className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-raised/90 px-1 font-mono text-[9px] text-ink">
+              <span className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-raised/90 px-1 font-sans text-[10px] font-medium text-ink tabular-nums">
                 #{idx}
               </span>
               <button
@@ -349,24 +354,8 @@ export function WidgetRow({
     )
   }
 
-  return (
-    <li
-      className={
-        compact
-          ? 'flex h-8 items-center gap-2 px-3 text-xs'
-          : 'flex items-center gap-2 py-0.5 text-xs'
-      }
-    >
-      <span
-        className={
-          compact
-            ? 'w-20 shrink-0 truncate text-ink-muted'
-            : 'w-24 shrink-0 truncate text-ink-muted'
-        }
-        title={title}
-      >
-        {title}
-      </span>
+  const control = (
+    <span className="flex min-w-0 flex-1 items-center gap-1">
       <span className="flex min-w-0 flex-1 items-center">
         {parameter.control === 'combo' && (
           <ComboControl
@@ -413,6 +402,29 @@ export function WidgetRow({
           <Icon.Link className="size-3" />
         </Button>
       )}
+    </span>
+  )
+
+  if (!compact) {
+    return (
+      <li className="flex flex-col gap-1 font-sans text-xs">
+        <span className="font-sans text-xs font-medium text-ink-muted" title={title}>
+          {title}
+        </span>
+        {control}
+      </li>
+    )
+  }
+
+  return (
+    <li className="flex min-h-8 items-center gap-2 px-3 py-0.5 font-sans text-xs">
+      <span
+        className="w-24 shrink-0 truncate font-sans text-xs text-ink-muted"
+        title={title}
+      >
+        {title}
+      </span>
+      {control}
     </li>
   )
 }
@@ -436,7 +448,7 @@ export function ParameterWidgets({
       className={
         compact
           ? 'nodrag nowheel nopan border-t border-separator py-1'
-          : 'flex flex-col gap-1.5'
+          : 'flex flex-col gap-2'
       }
     >
       {rows.map((parameter) => (

@@ -22,6 +22,7 @@ import {
 } from '@/lib/program/api'
 import { answerParkedRun, startProgramRun } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
+import { formatDisplayLabel } from '@/lib/program/parameters'
 import { describeError } from '@/lib/theorem/client'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
 import {
@@ -162,15 +163,15 @@ export function RunRail() {
                   className="w-full justify-start gap-2 px-1 text-left font-normal"
                   onClick={() => select(event.node_id)}
                 >
-                  <span className="shrink-0 font-mono text-[10px] text-ink-faint">
+                  <span className="shrink-0 font-sans text-[11px] text-ink-faint tabular-nums">
                     {event.sequence}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-ink">
-                    {event.node_id} {event.kind}
+                    {event.node_id} · {formatDisplayLabel(event.kind)}
                   </span>
                   {event.cached && (
                     <Badge size="sm" variant="secondary">
-                      cached
+                      Cached
                     </Badge>
                   )}
                   {event.refusal_code && (

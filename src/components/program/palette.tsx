@@ -19,6 +19,7 @@ import {
 } from '@/lib/program/capability-graph'
 import { insertNode, useProgramDoc, wireEnds } from '@/lib/program/store'
 import type { Placement } from '@/lib/program/store'
+import { formatDisplayLabel } from '@/lib/program/parameters'
 import { describeError } from '@/lib/theorem/client'
 import { describeMismatch, refuseAt } from './connection-toast'
 
@@ -151,9 +152,11 @@ export function Palette() {
       }}
     >
       <span className="min-w-0 flex-1 truncate">
-        {entry.class_name ?? entry.id}
+        {entry.class_name ?? formatDisplayLabel(entry.id)}
       </span>
-      <span className="shrink-0 text-xs text-ink-muted">{entry.group}</span>
+      <span className="shrink-0 text-xs text-ink-muted">
+        {formatDisplayLabel(entry.group)}
+      </span>
     </Command.Item>
   )
   return (
@@ -236,8 +239,8 @@ export function Palette() {
                   : bySection(mergedEntries).map(([group, members]) => (
                       <Command.Group
                         key={group}
-                        heading={group}
-                        className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-ink-faint"
+                        heading={formatDisplayLabel(group)}
+                        className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint"
                       >
                         {members.map(item)}
                       </Command.Group>
@@ -245,7 +248,7 @@ export function Palette() {
                 {!scoped && nonExecutingNodes.length > 0 ? (
                   <Command.Group
                     heading="Reference only (non-executing)"
-                    className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-ink-faint"
+                    className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint"
                   >
                     {nonExecutingNodes.slice(0, 12).map((capNode) => (
                       <Command.Item
@@ -254,17 +257,17 @@ export function Palette() {
                         className="flex cursor-not-allowed items-center gap-2 rounded-md px-2 py-1.5 text-xs text-ink-muted opacity-75 data-[selected=true]:bg-hover"
                         onSelect={() => {
                           setNonExecNotice(
-                            `${capNode.title} (${capNode.role.replaceAll('_', ' ')}) is non-executing and cannot be added as an executable operator.`,
+                            `${capNode.title} (${formatDisplayLabel(capNode.role).toLowerCase()}) is non-executing and cannot be added as an executable operator.`,
                           )
                         }}
                       >
                         <span className="min-w-0 flex-1 truncate">
                           {capNode.title}
                         </span>
-                        <span className="shrink-0 rounded bg-artifact px-1.5 py-0.5 font-mono text-[9px] uppercase text-ink-faint">
+                        <span className="shrink-0 rounded bg-artifact px-1.5 py-0.5 font-sans text-[10px] font-medium text-ink-faint">
                           {capNode.availability === 'authorable_only'
-                            ? 'no adapter'
-                            : 'non-exec'}
+                            ? 'No adapter'
+                            : 'Reference only'}
                         </span>
                       </Command.Item>
                     ))}

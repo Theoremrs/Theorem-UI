@@ -80,12 +80,12 @@ export function Labeled({
 }) {
   return (
     <Field className="gap-1">
-      <FieldLabel className="text-xs font-normal text-ink-muted sm:text-xs">
+      <FieldLabel className="font-sans text-xs font-medium text-ink-muted sm:text-xs">
         {label}
       </FieldLabel>
       {children}
       {hint && (
-        <FieldDescription className="text-xs text-ink-faint">
+        <FieldDescription className="font-sans text-xs text-ink-faint">
           {hint}
         </FieldDescription>
       )}
@@ -121,7 +121,11 @@ export function Choice<T extends string>({
         if (next !== null) onChange(next)
       }}
     >
-      <SelectTrigger aria-label={label} size="sm">
+      <SelectTrigger
+        aria-label={label}
+        size="sm"
+        className="font-sans text-xs sm:text-xs"
+      >
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectPopup>
