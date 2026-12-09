@@ -1,10 +1,13 @@
-// Unified Spaces sidebar: Spaces group Canvases the exact way Chat's Projects
-// group Threads (`components/organize/organized-panel.tsx`). Users create a new
-// canvas inside any Space directly from the sidebar, search across all canvases,
-// create new Spaces, and see live GPU compute connectivity.
+// Unified Spaces sidebar matching the consolidated data model:
+//   Spaces (durable spatial organization) -> Unified computational canvases
+//   + Free canvases (ungrouped canvases living independently at top level)
+// Mirrors Chat's Projects → Threads rhythm (`components/organize/organized-panel.tsx`),
+// lets users create free canvases or canvases inside any Space, move canvases between
+// Spaces and Free, search across all canvases, and manage live GPU compute connectivity.
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { FolderInput, Sparkles, Unlink } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Icon } from '@/components/icons'
 import { NewProjectDialog } from '@/components/organize/new-project-dialog'
@@ -13,6 +16,9 @@ import {
   MenuItem,
   MenuPopup,
   MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
 } from '@/components/coss/menu'
 import {
   SidebarContent,
@@ -37,7 +43,6 @@ import { ComputeMachinePopover } from '@/components/program/compute-machine-popo
 import { useNewGraph } from '@/components/program/new-graph'
 import { ToolError } from '@/components/program/section'
 import {
-  createSavedCanvas,
   listSavedCanvases,
   mutateCanvasLifecycle,
   savedCanvasesKey,
@@ -46,10 +51,13 @@ import {
 import {
   listPrograms,
   listSessionGraphs,
+  loadProgram,
   programKeys,
+  saveProgram,
   type ProgramSummary,
   type SessionGraphSummary,
 } from '@/lib/program/api'
+import { useProgramDoc } from '@/lib/program/store'
 import { useOrganization } from '@/lib/theorem/organization'
 import { scopeParam } from '@/lib/theorem/sessions'
 import { spaceIdFor } from '@/lib/theorem/spaces'
@@ -72,7 +80,9 @@ function useSpaceOpen(key: string, fallback: boolean) {
   return [open, (next: boolean) => set(key, next)] as const
 }
 
-function programHasActivity(program: ProgramSummary): 'running' | 'error' | null {
+function programHasActivity(
+  program: ProgramSummary,
+): 'running' | 'error' | null {
   const l = program.liveness
   if (!l) return null
   if ((l.running ?? 0) > 0 || (l.verifying ?? 0) > 0) return 'running'
@@ -80,78 +90,333 @@ function programHasActivity(program: ProgramSummary): 'running' | 'error' | null
   return null
 }
 
+function useMoveCanvasToSpace() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({
+      programId,
+      projectId,
+    }: {
+      programId: string
+      projectId: string | undefined
+    }) => {
+      const spaceId = projectId ? spaceIdFor(projectId) : undefined
+      // If this canvas is currently open on screen, update it live so autosave writes it cleanly.
+      const openDoc = useProgramDoc.getState()
+      if (openDoc.nodeId === programId && openDoc.program) {
+        openDoc.setSpaceMembership({ projectId, spaceId })
+        const updated = useProgramDoc.getState()
+        if (updated.program) {
+          await saveProgram(
+            updated.program,
+            { ...updated.layout, nodes: updated.positions },
+            programId,
+          )
+        }
+        return
+      }
+      const loaded = await loadProgram(programId)
+      const metadata = { ...loaded.program.metadata }
+      if (projectId) metadata.project_id = projectId
+      else delete metadata.project_id
+      if (spaceId) metadata.space_id = spaceId
+      else delete metadata.space_id
+      await saveProgram(
+        { ...loaded.program, metadata },
+        loaded.layout ?? {},
+        programId,
+      )
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: programKeys.list() })
+    },
+  })
+}
+
+function CanvasProgramRow({
+  program,
+  owningProjectId,
+  allSpaces,
+  active,
+  nested,
+  onMove,
+}: {
+  program: ProgramSummary
+  owningProjectId: string | undefined
+  allSpaces: readonly Theorem.Project[]
+  active: boolean
+  nested?: boolean
+  onMove: (programId: string, projectId: string | undefined) => void
+}) {
+  const navigate = useNavigate()
+  const activity = programHasActivity(program)
+  const linkSearch = owningProjectId
+    ? { program: program.node_id, space: owningProjectId }
+    : { program: program.node_id }
+
+  const triggerInner = (
+    <>
+      <Icon.Graph className="size-3.5 shrink-0 text-ink-muted" />
+      <span className="min-w-0 flex-1 truncate">
+        {program.name || 'Untitled canvas'}
+      </span>
+      {activity && (
+        <span
+          aria-label={activity === 'running' ? 'Running' : 'Error'}
+          className={cn(
+            'size-1.5 shrink-0 rounded-full',
+            activity === 'running'
+              ? 'bg-primary animate-pulse'
+              : 'bg-destructive',
+          )}
+        />
+      )}
+    </>
+  )
+
+  const linkEl = (
+    <Link
+      to="/spaces"
+      search={linkSearch}
+      onClick={() => {
+        if (owningProjectId) useShell.getState().setProjectId(owningProjectId)
+      }}
+    />
+  )
+
+  const menu = (
+    <MenuPopup anchor={undefined} className="min-w-48">
+      <MenuItem
+        onClick={() =>
+          void navigate({
+            to: '/spaces',
+            search: { ...linkSearch, mode: 'split' },
+          })
+        }
+      >
+        <Icon.Compare className="size-4" />
+        Open in split view
+      </MenuItem>
+      <MenuItem
+        onClick={() =>
+          void navigate({
+            to: '/spaces',
+            search: { ...linkSearch, mode: 'output' },
+          })
+        }
+      >
+        <Sparkles className="size-4" />
+        Open output view
+      </MenuItem>
+      <MenuSeparator />
+      {allSpaces.length > 0 && (
+        <MenuSub>
+          <MenuSubTrigger>
+            <FolderInput className="size-4" />
+            Move to Space
+          </MenuSubTrigger>
+          <MenuSubPopup className="min-w-44">
+            {allSpaces.map((space) => (
+              <MenuItem
+                key={space.projectId}
+                disabled={space.projectId === owningProjectId}
+                onClick={() => onMove(program.node_id, space.projectId)}
+              >
+                <Icon.Spaces className="size-3.5" />
+                <span className="truncate">{space.title}</span>
+              </MenuItem>
+            ))}
+          </MenuSubPopup>
+        </MenuSub>
+      )}
+      {owningProjectId && (
+        <MenuItem onClick={() => onMove(program.node_id, undefined)}>
+          <Unlink className="size-4" />
+          Move to Free canvases
+        </MenuItem>
+      )}
+    </MenuPopup>
+  )
+
+  if (nested) {
+    return (
+      <SidebarMenuSubItem className={TREE_TICK}>
+        <ContextMenu.Root>
+          <ContextMenu.Trigger
+            render={
+              <SidebarMenuSubButton
+                data-appearance-recipe="ui.label"
+                isActive={active}
+                className="w-full translate-x-0 gap-1.5 data-[active=true]:bg-selected"
+                render={linkEl}
+              />
+            }
+          >
+            {triggerInner}
+          </ContextMenu.Trigger>
+          {menu}
+        </ContextMenu.Root>
+      </SidebarMenuSubItem>
+    )
+  }
+
+  return (
+    <SidebarMenuItem>
+      <ContextMenu.Root>
+        <ContextMenu.Trigger
+          render={
+            <SidebarMenuButton
+              data-appearance-recipe="ui.label"
+              isActive={active}
+              className="w-full gap-1.5 data-[active=true]:bg-selected"
+              render={linkEl}
+            />
+          }
+        >
+          {triggerInner}
+        </ContextMenu.Trigger>
+        {menu}
+      </ContextMenu.Root>
+    </SidebarMenuItem>
+  )
+}
+
+function LegacyBoardRow({
+  canvas,
+  projectId,
+  active,
+  nested,
+  onDuplicate,
+  onArchive,
+}: {
+  canvas: SavedCanvasSummary
+  projectId: string | undefined
+  active: boolean
+  nested?: boolean
+  onDuplicate: (canvas: SavedCanvasSummary) => void
+  onArchive: (canvas: SavedCanvasSummary) => void
+}) {
+  const linkEl = (
+    <Link
+      to="/spaces"
+      search={
+        projectId
+          ? { canvas: canvas.id, space: projectId }
+          : { canvas: canvas.id }
+      }
+      onClick={() => {
+        if (projectId) useShell.getState().setProjectId(projectId)
+        useCanvasView.getState().switchTo({
+          spaceId: canvas.id,
+          title: canvas.title,
+        })
+      }}
+    />
+  )
+
+  const inner = (
+    <>
+      <Icon.Canvas className="size-3.5 shrink-0 text-ink-muted" />
+      <span className="min-w-0 flex-1 truncate">{canvas.title}</span>
+    </>
+  )
+
+  const menu = (
+    <MenuPopup anchor={undefined} className="min-w-44">
+      <MenuItem onClick={() => onDuplicate(canvas)}>
+        <Icon.Fork className="size-4" />
+        Duplicate canvas
+      </MenuItem>
+      <MenuItem onClick={() => onArchive(canvas)}>
+        <Icon.Delete className="size-4" />
+        Archive canvas
+      </MenuItem>
+    </MenuPopup>
+  )
+
+  if (nested) {
+    return (
+      <SidebarMenuSubItem className={TREE_TICK}>
+        <ContextMenu.Root>
+          <ContextMenu.Trigger
+            render={
+              <SidebarMenuSubButton
+                data-appearance-recipe="ui.label"
+                isActive={active}
+                className="w-full translate-x-0 gap-1.5 data-[active=true]:bg-selected"
+                render={linkEl}
+              />
+            }
+          >
+            {inner}
+          </ContextMenu.Trigger>
+          {menu}
+        </ContextMenu.Root>
+      </SidebarMenuSubItem>
+    )
+  }
+
+  return (
+    <SidebarMenuItem>
+      <ContextMenu.Root>
+        <ContextMenu.Trigger
+          render={
+            <SidebarMenuButton
+              data-appearance-recipe="ui.label"
+              isActive={active}
+              className="w-full gap-1.5 data-[active=true]:bg-selected"
+              render={linkEl}
+            />
+          }
+        >
+          {inner}
+        </ContextMenu.Trigger>
+        {menu}
+      </ContextMenu.Root>
+    </SidebarMenuItem>
+  )
+}
+
 function SpaceGroupRow({
   project,
+  allSpaces,
   isDefaultSpace,
   programs,
   spatialCanvases,
   activeProgramId,
   activeCanvasId,
-  activeSpaceId,
   onNewCanvas,
-  onNewSpatialBoard,
+  onMoveCanvas,
+  onDuplicateBoard,
+  onArchiveBoard,
   creatingCanvas,
 }: {
   project: Theorem.Project
+  allSpaces: readonly Theorem.Project[]
   isDefaultSpace: boolean
   programs: readonly ProgramSummary[]
   spatialCanvases: readonly SavedCanvasSummary[]
   activeProgramId: string | undefined
   activeCanvasId: string | undefined
-  activeSpaceId: string | undefined
   onNewCanvas: (projectId: string) => void
-  onNewSpatialBoard: (projectId: string) => void
+  onMoveCanvas: (programId: string, projectId: string | undefined) => void
+  onDuplicateBoard: (canvas: SavedCanvasSummary) => void
+  onArchiveBoard: (canvas: SavedCanvasSummary) => void
   creatingCanvas: boolean
 }) {
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const rootSpaceId = spaceIdFor(project.projectId)
   const hasActiveChild =
     programs.some((p) => p.node_id === activeProgramId) ||
     spatialCanvases.some((c) => c.id === activeCanvasId) ||
-    activeCanvasId === rootSpaceId ||
-    (!activeProgramId && !activeCanvasId && activeSpaceId === project.projectId)
+    activeCanvasId === rootSpaceId
 
   const [storedOpen, setOpen] = useSpaceOpen(
     `space:${project.projectId}`,
-    isDefaultSpace || hasActiveChild,
+    isDefaultSpace || hasActiveChild || programs.length > 0,
   )
   const open = storedOpen || hasActiveChild
   const subtree = `space-tree-${project.projectId}`
-
-  const duplicateCanvas = useMutation({
-    mutationFn: (canvas: SavedCanvasSummary) =>
-      mutateCanvasLifecycle({
-        spaceId: canvas.id,
-        action: 'duplicate',
-        revision: canvas.revision,
-        body: {
-          title: `${canvas.title} (Copy)`,
-          mode: 'shared_references',
-        },
-      }),
-    onSuccess: (created) => {
-      void queryClient.invalidateQueries({ queryKey: savedCanvasesKey(false) })
-      useCanvasView.getState().switchTo({ spaceId: created.id, title: created.title })
-      void navigate({
-        to: '/spaces',
-        search: { canvas: created.id, space: project.projectId },
-      })
-    },
-  })
-
-  const archiveCanvas = useMutation({
-    mutationFn: (canvas: SavedCanvasSummary) =>
-      mutateCanvasLifecycle({
-        spaceId: canvas.id,
-        action: 'archive',
-        revision: canvas.revision,
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: savedCanvasesKey(false) })
-    },
-  })
-
   const totalCount = programs.length + spatialCanvases.length
 
   return (
@@ -165,13 +430,6 @@ function SpaceGroupRow({
                 render={
                   <SidebarMenuButton
                     data-appearance-recipe="ui.label"
-                    aria-current={
-                      !activeProgramId &&
-                      (!activeCanvasId || activeCanvasId === rootSpaceId) &&
-                      activeSpaceId === project.projectId
-                        ? 'page'
-                        : undefined
-                    }
                     className="relative z-[1] ps-8 pe-8 hover:bg-hover"
                     render={
                       <button
@@ -197,12 +455,9 @@ function SpaceGroupRow({
               <MenuPopup anchor={undefined} className="min-w-48">
                 <MenuItem onClick={() => onNewCanvas(project.projectId)}>
                   <Icon.AddNode className="size-4" />
-                  New canvas here
+                  New canvas in Space
                 </MenuItem>
-                <MenuItem onClick={() => onNewSpatialBoard(project.projectId)}>
-                  <Icon.Canvas className="size-4" />
-                  New spatial board
-                </MenuItem>
+                <MenuSeparator />
                 <MenuItem
                   onClick={() => {
                     useShell.getState().setProjectId(project.projectId)
@@ -213,10 +468,9 @@ function SpaceGroupRow({
                     })
                   }}
                 >
-                  <Icon.Spaces className="size-4" />
-                  Open Space board
+                  <Icon.Canvas className="size-4" />
+                  Open legacy Space board
                 </MenuItem>
-                <MenuSeparator />
                 <MenuItem
                   onClick={() =>
                     void navigate({
@@ -264,165 +518,35 @@ function SpaceGroupRow({
           id={subtree}
           className="ms-4 me-0 gap-px border-l-0 pe-0"
         >
-          {/* Space's primary spatial board */}
-          <SidebarMenuSubItem className={TREE_TICK}>
-            <SidebarMenuSubButton
-              data-appearance-recipe="ui.label"
-              isActive={
-                !activeProgramId &&
-                (activeCanvasId === rootSpaceId ||
-                  (!activeCanvasId && activeSpaceId === project.projectId))
-              }
-              className="w-full translate-x-0 gap-1.5 data-[active=true]:bg-selected"
-              render={
-                <Link
-                  to="/spaces"
-                  search={{ canvas: rootSpaceId, space: project.projectId }}
-                  onClick={() => {
-                    useShell.getState().setProjectId(project.projectId)
-                    useCanvasView.getState().backTo(-1)
-                  }}
-                />
-              }
-            >
-              <Icon.Canvas className="size-3.5 shrink-0 text-ink-muted" />
-              <span className="min-w-0 flex-1 truncate">Spatial board</span>
-            </SidebarMenuSubButton>
-          </SidebarMenuSubItem>
+          {programs.map((program) => (
+            <CanvasProgramRow
+              key={program.node_id}
+              program={program}
+              owningProjectId={project.projectId}
+              allSpaces={allSpaces}
+              active={activeProgramId === program.node_id}
+              nested
+              onMove={onMoveCanvas}
+            />
+          ))}
 
-          {/* Computational & programmable canvases grouped into this Space */}
-          {programs.map((program) => {
-            const activity = programHasActivity(program)
-            const active = activeProgramId === program.node_id
-            return (
-              <SidebarMenuSubItem key={program.node_id} className={TREE_TICK}>
-                <ContextMenu.Root>
-                  <ContextMenu.Trigger
-                    render={
-                      <SidebarMenuSubButton
-                        data-appearance-recipe="ui.label"
-                        isActive={active}
-                        className="w-full translate-x-0 gap-1.5 data-[active=true]:bg-selected"
-                        render={
-                          <Link
-                            to="/spaces"
-                            search={{
-                              program: program.node_id,
-                              space: project.projectId,
-                            }}
-                            onClick={() =>
-                              useShell.getState().setProjectId(project.projectId)
-                            }
-                          />
-                        }
-                      />
-                    }
-                  >
-                    <Icon.Graph className="size-3.5 shrink-0 text-ink-muted" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {program.name || 'Untitled canvas'}
-                    </span>
-                    {activity && (
-                      <span
-                        aria-label={
-                          activity === 'running' ? 'Running' : 'Error'
-                        }
-                        className={cn(
-                          'size-1.5 shrink-0 rounded-full',
-                          activity === 'running'
-                            ? 'bg-primary animate-pulse'
-                            : 'bg-destructive',
-                        )}
-                      />
-                    )}
-                  </ContextMenu.Trigger>
-                  <MenuPopup anchor={undefined} className="min-w-44">
-                    <MenuItem
-                      onClick={() =>
-                        void navigate({
-                          to: '/spaces',
-                          search: {
-                            program: program.node_id,
-                            space: project.projectId,
-                            mode: 'split',
-                          },
-                        })
-                      }
-                    >
-                      <Icon.Compare className="size-4" />
-                      Open in split view
-                    </MenuItem>
-                    <MenuItem
-                      onClick={() =>
-                        void navigate({
-                          to: '/spaces',
-                          search: {
-                            program: program.node_id,
-                            space: project.projectId,
-                            mode: 'output',
-                          },
-                        })
-                      }
-                    >
-                      <Icon.Artifact className="size-4" />
-                      Open output view
-                    </MenuItem>
-                  </MenuPopup>
-                </ContextMenu.Root>
-              </SidebarMenuSubItem>
-            )
-          })}
+          {spatialCanvases.map((canvas) => (
+            <LegacyBoardRow
+              key={canvas.id}
+              canvas={canvas}
+              projectId={project.projectId}
+              active={!activeProgramId && activeCanvasId === canvas.id}
+              nested
+              onDuplicate={onDuplicateBoard}
+              onArchive={onArchiveBoard}
+            />
+          ))}
 
-          {/* Independent saved spatial canvases inside this Space */}
-          {spatialCanvases.map((canvas) => {
-            const active = !activeProgramId && activeCanvasId === canvas.id
-            return (
-              <SidebarMenuSubItem key={canvas.id} className={TREE_TICK}>
-                <ContextMenu.Root>
-                  <ContextMenu.Trigger
-                    render={
-                      <SidebarMenuSubButton
-                        data-appearance-recipe="ui.label"
-                        isActive={active}
-                        className="w-full translate-x-0 gap-1.5 data-[active=true]:bg-selected"
-                        render={
-                          <Link
-                            to="/spaces"
-                            search={{
-                              canvas: canvas.id,
-                              space: project.projectId,
-                            }}
-                            onClick={() => {
-                              useShell.getState().setProjectId(project.projectId)
-                              useCanvasView.getState().switchTo({
-                                spaceId: canvas.id,
-                                title: canvas.title,
-                              })
-                            }}
-                          />
-                        }
-                      />
-                    }
-                  >
-                    <Icon.Spaces className="size-3.5 shrink-0 text-ink-muted" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {canvas.title}
-                    </span>
-                  </ContextMenu.Trigger>
-                  <MenuPopup anchor={undefined} className="min-w-44">
-                    <MenuItem onClick={() => duplicateCanvas.mutate(canvas)}>
-                      <Icon.Fork className="size-4" />
-                      Duplicate canvas
-                    </MenuItem>
-                    <MenuItem onClick={() => archiveCanvas.mutate(canvas)}>
-                      <Icon.Delete className="size-4" />
-                      Archive canvas
-                    </MenuItem>
-                  </MenuPopup>
-                </ContextMenu.Root>
-              </SidebarMenuSubItem>
-            )
-          })}
+          {totalCount === 0 && (
+            <SidebarMenuSubItem className="px-2 py-1 text-xs text-ink-faint">
+              No canvases yet
+            </SidebarMenuSubItem>
+          )}
         </SidebarMenuSub>
       </FilesystemItem>
     </SidebarMenuItem>
@@ -482,8 +606,11 @@ export function SpacesSidebar() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const search = useSearch({ strict: false }) as SpacesSearch
-  const { projects, project: activeProject, isPending: loadingProjects } =
-    useActiveProject()
+  const {
+    projects,
+    project: activeProject,
+    isPending: loadingProjects,
+  } = useActiveProject()
   const [query, setQuery] = useState('')
   const [creatingSpace, setCreatingSpace] = useState(false)
 
@@ -498,40 +625,58 @@ export function SpacesSidebar() {
   })
 
   const newGraph = useNewGraph()
-  const newSpatialBoard = useMutation({
-    mutationFn: async (projectId: string) => {
-      const created = await createSavedCanvas({
-        title: 'Untitled board',
-        parent: spaceIdFor(projectId),
-      })
-      return { created, projectId }
-    },
-    onSuccess: ({ created, projectId }) => {
+  const moveCanvas = useMoveCanvasToSpace()
+
+  const duplicateBoard = useMutation({
+    mutationFn: (canvas: SavedCanvasSummary) =>
+      mutateCanvasLifecycle({
+        spaceId: canvas.id,
+        action: 'duplicate',
+        revision: canvas.revision,
+        body: {
+          title: `${canvas.title} (Copy)`,
+          mode: 'shared_references',
+        },
+      }),
+    onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: savedCanvasesKey(false) })
-      useShell.getState().setProjectId(projectId)
-      useCanvasView.getState().switchTo({
-        spaceId: created.id,
-        title: created.title,
-      })
+      useCanvasView
+        .getState()
+        .switchTo({ spaceId: created.id, title: created.title })
       void navigate({
         to: '/spaces',
-        search: { canvas: created.id, space: projectId },
+        search: { canvas: created.id },
       })
+    },
+  })
+
+  const archiveBoard = useMutation({
+    mutationFn: (canvas: SavedCanvasSummary) =>
+      mutateCanvasLifecycle({
+        spaceId: canvas.id,
+        action: 'archive',
+        revision: canvas.revision,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: savedCanvasesKey(false) })
     },
   })
 
   const needle = query.trim().toLowerCase()
   const defaultProjectId = activeProject?.projectId ?? projects[0]?.projectId
 
-  // Group canvases under their owning Space (project), mirroring Chat's Projects → Threads model.
+  // Separate Free (ungrouped) canvases from Space-grouped canvases so canvases
+  // can belong to a Space OR live freely at top level.
   const grouped = useMemo(() => {
     const projectIds = new Set(projects.map((p) => p.projectId))
+    const freePrograms: ProgramSummary[] = []
+    const freeBoards: SavedCanvasSummary[] = []
     const programsByProject = new Map<string, ProgramSummary[]>()
-    const canvasesByProject = new Map<string, SavedCanvasSummary[]>()
+    const boardsByProject = new Map<string, SavedCanvasSummary[]>()
 
     for (const p of projects) {
       programsByProject.set(p.projectId, [])
-      canvasesByProject.set(p.projectId, [])
+      boardsByProject.set(p.projectId, [])
     }
 
     for (const prog of programsQuery.data ?? []) {
@@ -550,9 +695,10 @@ export function SpacesSidebar() {
         const extracted = prog.space_id.slice('space:project:'.length)
         if (projectIds.has(extracted)) targetProjectId = extracted
       }
-      targetProjectId ??= defaultProjectId
       if (targetProjectId) {
         programsByProject.get(targetProjectId)?.push(prog)
+      } else {
+        freePrograms.push(prog)
       }
     }
 
@@ -567,38 +713,33 @@ export function SpacesSidebar() {
         const extracted = canvas.parent.slice('space:project:'.length)
         if (projectIds.has(extracted)) targetProjectId = extracted
       }
-      targetProjectId ??= defaultProjectId
       if (targetProjectId) {
-        canvasesByProject.get(targetProjectId)?.push(canvas)
+        boardsByProject.get(targetProjectId)?.push(canvas)
+      } else {
+        freeBoards.push(canvas)
       }
     }
 
-    return { programsByProject, canvasesByProject }
-  }, [
-    projects,
-    programsQuery.data,
-    savedCanvasesQuery.data,
-    needle,
-    defaultProjectId,
-  ])
+    return { freePrograms, freeBoards, programsByProject, boardsByProject }
+  }, [projects, programsQuery.data, savedCanvasesQuery.data, needle])
 
-  const handleNewCanvas = (projectId?: string) => {
-    const targetProject = projectId ?? activeProject?.projectId
-    if (targetProject) useShell.getState().setProjectId(targetProject)
+  const handleNewFreeCanvas = () => {
+    newGraph.mutate({})
+  }
+
+  const handleNewSpaceCanvas = (projectId: string) => {
+    useShell.getState().setProjectId(projectId)
     newGraph.mutate({
-      projectId: targetProject,
-      spaceId: targetProject ? spaceIdFor(targetProject) : undefined,
+      projectId,
+      spaceId: spaceIdFor(projectId),
     })
   }
 
-  const viewingSpatialBoard = !search.program && !search.view && !search.sessions
+  const viewingLegacyBoard = Boolean(search.canvas && !search.program)
 
   return (
-    <div
-      data-slot="spaces-sidebar"
-      className="flex h-full min-h-0 flex-col"
-    >
-      {/* Top search + New canvas action (mirrors Chat's OrganizedPanel rhythm) */}
+    <div data-slot="spaces-sidebar" className="flex h-full min-h-0 flex-col">
+      {/* Top search + New canvas (creates a free unified canvas by default) */}
       <div className="flex shrink-0 flex-col gap-1.5 px-2 pt-2 pb-1">
         <div className="relative">
           <Icon.Search
@@ -617,7 +758,7 @@ export function SpacesSidebar() {
         <button
           type="button"
           disabled={newGraph.isPending}
-          onClick={() => handleNewCanvas(activeProject?.projectId)}
+          onClick={handleNewFreeCanvas}
           className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm font-medium text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50"
         >
           <Icon.AddNode aria-hidden="true" className="size-4 text-ink-muted" />
@@ -630,6 +771,50 @@ export function SpacesSidebar() {
         aria-label="Spaces and canvases"
         className="min-h-0 flex-1 overflow-y-auto px-1 [overscroll-behavior:contain] [scrollbar-gutter:stable]"
       >
+        <ToolError
+          error={
+            programsQuery.error ??
+            newGraph.error ??
+            moveCanvas.error ??
+            duplicateBoard.error ??
+            archiveBoard.error
+          }
+        />
+
+        {/* Free / ungrouped canvases at top level */}
+        {(grouped.freePrograms.length > 0 || grouped.freeBoards.length > 0) && (
+          <SidebarGroup className="p-0 pb-1">
+            <SidebarGroupLabel className="px-2">Canvases</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {grouped.freePrograms.map((program) => (
+                  <CanvasProgramRow
+                    key={program.node_id}
+                    program={program}
+                    owningProjectId={undefined}
+                    allSpaces={projects}
+                    active={search.program === program.node_id}
+                    onMove={(programId, projectId) =>
+                      moveCanvas.mutate({ programId, projectId })
+                    }
+                  />
+                ))}
+                {grouped.freeBoards.map((canvas) => (
+                  <LegacyBoardRow
+                    key={canvas.id}
+                    canvas={canvas}
+                    projectId={undefined}
+                    active={!search.program && search.canvas === canvas.id}
+                    onDuplicate={(c) => duplicateBoard.mutate(c)}
+                    onArchive={(c) => archiveBoard.mutate(c)}
+                  />
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
+
+        {/* Spaces grouping canvases */}
         <SidebarGroup className="p-0">
           <SidebarGroupLabel className="px-2">Spaces</SidebarGroupLabel>
           <SidebarGroupAction
@@ -640,13 +825,6 @@ export function SpacesSidebar() {
             <Icon.Add className="size-3.5" />
           </SidebarGroupAction>
           <SidebarGroupContent>
-            <ToolError
-              error={
-                programsQuery.error ??
-                newGraph.error ??
-                newSpatialBoard.error
-              }
-            />
             <SidebarMenu>
               {(loadingProjects || programsQuery.isPending) &&
                 projects.length === 0 && (
@@ -660,16 +838,20 @@ export function SpacesSidebar() {
                 <SpaceGroupRow
                   key={proj.projectId}
                   project={proj}
+                  allSpaces={projects}
                   isDefaultSpace={proj.projectId === defaultProjectId}
                   programs={grouped.programsByProject.get(proj.projectId) ?? []}
                   spatialCanvases={
-                    grouped.canvasesByProject.get(proj.projectId) ?? []
+                    grouped.boardsByProject.get(proj.projectId) ?? []
                   }
                   activeProgramId={search.program}
                   activeCanvasId={search.canvas}
-                  activeSpaceId={search.space ?? activeProject?.projectId}
-                  onNewCanvas={(pid) => handleNewCanvas(pid)}
-                  onNewSpatialBoard={(pid) => newSpatialBoard.mutate(pid)}
+                  onNewCanvas={handleNewSpaceCanvas}
+                  onMoveCanvas={(programId, projectId) =>
+                    moveCanvas.mutate({ programId, projectId })
+                  }
+                  onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
+                  onArchiveBoard={(c) => archiveBoard.mutate(c)}
                   creatingCanvas={newGraph.isPending}
                 />
               ))}
@@ -679,8 +861,7 @@ export function SpacesSidebar() {
 
         <SessionGraphsGroup />
 
-        {/* Secondary canvas outline stays accessible on demand without crowding the Spaces list */}
-        {viewingSpatialBoard && activeProject && (
+        {viewingLegacyBoard && activeProject && (
           <details className="mt-2 px-2 pb-2">
             <summary className="cursor-pointer rounded-md px-1 py-1 text-xs font-medium text-ink-muted select-none hover:bg-hover hover:text-ink">
               Items on this board
@@ -706,10 +887,7 @@ export function SpacesSidebar() {
         onOpenChange={setCreatingSpace}
         onCreated={(projectId) => {
           useShell.getState().setProjectId(projectId)
-          void navigate({
-            to: '/spaces',
-            search: { space: projectId },
-          })
+          handleNewSpaceCanvas(projectId)
         }}
       />
     </div>

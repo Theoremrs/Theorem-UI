@@ -31,8 +31,10 @@ import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import { useProgramDoc } from '@/lib/program/store'
 import { ComputeMachinePopover } from './compute-machine-popover'
 import { ContextualInspector } from './contextual-inspector'
+import { NoteNodeView } from './program-annotations'
 import { ProgramNodeView } from './program-node'
 import { SelectionBar } from './selection-bar'
+import { StartPanel } from './start-panel'
 import { WorkbenchDock } from './workbench-dock'
 import { WorkbenchOutputStage } from './workbench-output-stage'
 
@@ -439,7 +441,7 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
     expect(container.textContent).toContain('RunPod RTX 4090')
   })
 
-  test('SpacesSidebar groups canvases inside Spaces and exposes + New canvas and GPU footer', async () => {
+  test('SpacesSidebar shows free canvases alongside Space-grouped canvases and GPU footer', async () => {
     mockFetch(async (input: RequestInfo | URL) => {
       const url = urlOf(input)
       if (url.includes('/api/chat/v1/bootstrap')) {
@@ -480,6 +482,11 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
               ok: true,
               result: {
                 programs: [
+                  {
+                    node_id: 'prog-free',
+                    name: 'Quick Scratchpad',
+                    node_count: 0,
+                  },
                   {
                     node_id: 'prog-1',
                     name: 'Portrait Lighting Pipeline',
@@ -523,12 +530,145 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
     await waitFor(
       () =>
         container.textContent?.includes('Design Studio') &&
-        container.textContent?.includes('Portrait Lighting Pipeline'),
+        container.textContent?.includes('Portrait Lighting Pipeline') &&
+        container.textContent?.includes('Quick Scratchpad'),
     )
     expect(container.textContent).toContain('New canvas')
+    expect(container.textContent).toContain('Canvases')
+    expect(container.textContent).toContain('Quick Scratchpad')
+    expect(container.textContent).toContain('Spaces')
     expect(container.textContent).toContain('Design Studio')
     expect(container.textContent).toContain('Portrait Lighting Pipeline')
     expect(container.textContent).toContain('Connect GPU')
+  })
+
+  test('Unified canvas supports free <-> Space membership, 4-pillar StartPanel placement, and typed Object/Artifact/Document cards', async () => {
+    openSampleDoc()
+
+    // Assign free canvas into a Space, then detach back to free
+    useProgramDoc.getState().setSpaceMembership({
+      projectId: 'proj-design',
+      spaceId: 'space:proj-design',
+    })
+    expect(useProgramDoc.getState().program?.metadata.project_id).toBe('proj-design')
+    expect(useProgramDoc.getState().program?.metadata.space_id).toBe('space:proj-design')
+
+    useProgramDoc.getState().setSpaceMembership({
+      projectId: undefined,
+      spaceId: undefined,
+    })
+    expect(useProgramDoc.getState().program?.metadata.project_id).toBeUndefined()
+    expect(useProgramDoc.getState().program?.metadata.space_id).toBeUndefined()
+
+    // StartPanel surfaces all 4 pillars (Objects, Documents, Programs, Artifacts) on an open canvas
+    mockFetch(async () =>
+      new Response(JSON.stringify({ ok: true, result: { ok: true, result: { starters: [] } } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const startRouter = makeRouter(
+      <QueryClientProvider client={client}>
+        <ReactFlowProvider>
+          <StartPanel
+            message="Start your canvas"
+            action="Add to canvas"
+            onAction={() => {}}
+          />
+        </ReactFlowProvider>
+      </QueryClientProvider>,
+    )
+    const startView = await render(<RouterProvider router={startRouter} />)
+    await waitFor(() => startView.container.textContent?.includes('Objects'))
+    expect(startView.container.textContent).toContain('Objects')
+    expect(startView.container.textContent).toContain('Documents')
+    expect(startView.container.textContent).toContain('Programs')
+    expect(startView.container.textContent).toContain('Artifacts')
+
+    const docsButton = Array.from(
+      startView.container.querySelectorAll('button'),
+    ).find((b) => b.textContent?.includes('Documents'))
+    expect(docsButton).toBeTruthy()
+    await act(async () => {
+      docsButton?.click()
+    })
+    expect(useProgramDoc.getState().layout.notes?.length).toBe(1)
+    await startView.unmount()
+
+    // NoteNodeView classifies Object, Artifact, and Document cards cleanly on the shared canvas
+    const objectCard = await render(
+      <QueryClientProvider client={client}>
+        <ReactFlowProvider>
+          <NoteNodeView
+            id="card-obj"
+            type="note"
+            selected={false}
+            zIndex={0}
+            isConnectable={false}
+            positionAbsoluteX={0}
+            positionAbsoluteY={0}
+            dragging={false}
+            selectable
+            deletable
+            draggable
+            data={{
+              note: {
+                id: 'card-obj',
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 280,
+                text: '```theorem-embed\n{"kind":"collection","id":"col-1","layout":"table"}\n```',
+              },
+            }}
+          />
+        </ReactFlowProvider>
+      </QueryClientProvider>,
+    )
+    expect(
+      objectCard.container
+        .querySelector('[data-slot="canvas-block-card"]')
+        ?.getAttribute('data-block-pillar'),
+    ).toBe('OBJECT')
+    expect(objectCard.container.querySelectorAll('.font-mono').length).toBe(0)
+    await objectCard.unmount()
+
+    const artifactCard = await render(
+      <QueryClientProvider client={client}>
+        <ReactFlowProvider>
+          <NoteNodeView
+            id="card-art"
+            type="note"
+            selected={false}
+            zIndex={0}
+            isConnectable={false}
+            positionAbsoluteX={0}
+            positionAbsoluteY={0}
+            dragging={false}
+            selectable
+            deletable
+            draggable
+            data={{
+              note: {
+                id: 'card-art',
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 280,
+                text: '```theorem-embed\n{"kind":"artifact","id":"art-1"}\n```',
+              },
+            }}
+          />
+        </ReactFlowProvider>
+      </QueryClientProvider>,
+    )
+    expect(
+      artifactCard.container
+        .querySelector('[data-slot="canvas-block-card"]')
+        ?.getAttribute('data-block-pillar'),
+    ).toBe('ARTIFACT')
+    await artifactCard.unmount()
   })
 
   test('ProgramNodeView renders ComfyUI two-column slots, live execution progress strip, bypass/mute header badges, and image preview hover actions', async () => {

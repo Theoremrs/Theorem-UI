@@ -39,8 +39,14 @@ import type {
   OnNodeDrag,
 } from '@xyflow/react'
 import { Icon } from '@/components/icons'
+import {
+  linkBlock,
+  useBlockPickers,
+  type PickedBlock,
+} from '@/components/notes/kinds/pickers'
 import { useFloatingComposerInset } from '@/components/shell/composer-float'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { freeSpot } from '@/lib/free-spot'
 import type { EdgeVerdict } from '@/lib/program/api'
 import { validateEdge } from '@/lib/program/api'
 import {
@@ -100,6 +106,19 @@ const edgeFor = (connection: Connection) => ({
   to_port: portOfHandle(connection.targetHandle),
 })
 
+const BLOCK_SIZES: Record<
+  PickedBlock['shape'],
+  { width: number; height: number }
+> = {
+  image: { width: 340, height: 260 },
+  video: { width: 380, height: 240 },
+  audio: { width: 360, height: 132 },
+  pdf: { width: 400, height: 420 },
+  file: { width: 320, height: 112 },
+  link: { width: 280, height: 96 },
+  object: { width: 420, height: 320 },
+}
+
 function isEditableFocusTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
   return Boolean(
@@ -130,6 +149,96 @@ function Flow({
   const minimapOpen = useWorkbenchUi((s) => s.minimapOpen)
   const toggleMinimap = useWorkbenchUi((s) => s.toggleMinimap)
   const setMinimapOpen = useWorkbenchUi((s) => s.setMinimapOpen)
+  const pendingBlockPick = useWorkbenchUi((s) => s.pendingBlockPick)
+  const clearBlockPick = useWorkbenchUi((s) => s.clearBlockPick)
+  const wrapperRef = useRef<HTMLElement>(null)
+  const pendingPickAtRef = useRef<{ x: number; y: number } | undefined>(undefined)
+
+  const placePickedBlock = useCallback(
+    (picked: PickedBlock, at?: { x: number; y: number }) => {
+      const targetAt = at ?? pendingPickAtRef.current
+      pendingPickAtRef.current = undefined
+      const size = BLOCK_SIZES[picked.shape] ?? { width: 340, height: 240 }
+      const pane = storeApi.getState().domNode?.getBoundingClientRect()
+      const defaultCenter = pane
+        ? flow.screenToFlowPosition({
+            x: pane.left + pane.width / 2,
+            y: pane.top + pane.height / 2,
+          })
+        : { x: 120, y: 120 }
+      const existing = flow.getNodes().map((n) => ({
+        ...n.position,
+        width: n.measured?.width ?? 256,
+        height: n.measured?.height ?? 140,
+      }))
+      const spot = targetAt
+        ? targetAt
+        : freeSpot(
+            { x: defaultCenter.x - size.width / 2, y: defaultCenter.y - size.height / 2 },
+            existing,
+            size,
+          )
+      useProgramDoc.getState().addNote({
+        id: `card-${crypto.randomUUID().slice(0, 8)}`,
+        x: spot.x,
+        y: spot.y,
+        width: size.width,
+        height: size.height,
+        text: picked.markdown,
+      })
+    },
+    [flow, storeApi],
+  )
+
+  const pickers = useBlockPickers<{ x: number; y: number }>({
+    onPicked: placePickedBlock,
+  })
+
+  // Handle Object / Document / Artifact / Media picker requests triggered from Palette or StartPanel.
+  const seenPickNonce = useRef(0)
+  useEffect(() => {
+    if (!pendingBlockPick || pendingBlockPick.nonce === seenPickNonce.current) {
+      return
+    }
+    seenPickNonce.current = pendingBlockPick.nonce
+    pendingPickAtRef.current = pendingBlockPick.at
+    pickers.request(pendingBlockPick.request)
+    clearBlockPick()
+  }, [pendingBlockPick, pickers, clearBlockPick])
+
+  // Paste files, URLs, or text directly onto the unified canvas when not typing inside an editor.
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target
+      if (isEditableFocusTarget(target)) return
+      if (
+        target instanceof Element &&
+        target !== document.body &&
+        !wrapperRef.current?.contains(target)
+      ) {
+        return
+      }
+      const data = event.clipboardData
+      const files = [...(data?.files ?? [])]
+      const text = data?.getData('text/plain').trim()
+      if (files.length) {
+        void pickers.uploadFiles(files)
+      } else if (text && /^https?:\/\/\S+$/i.test(text)) {
+        placePickedBlock(linkBlock(text))
+      } else if (text) {
+        placePickedBlock({
+          title: 'Note',
+          markdown: text,
+          shape: 'file',
+        })
+      } else {
+        return
+      }
+      event.preventDefault()
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [pickers, placePickedBlock])
   // The fitView prop resolves on the first node measured, which frames that one node.
   const measured = useNodesInitialized()
   const width = useStore((state) => state.width)
@@ -599,6 +708,29 @@ function Flow({
       canvasViewId={canvasViewId}
       title={program.name}
       showHeader={false}
+      wrapperRef={wrapperRef}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDrop={(event) => {
+        const files = [...event.dataTransfer.files]
+        if (!files.length) return
+        event.preventDefault()
+        const at = flow.screenToFlowPosition({
+          x: event.clientX,
+          y: event.clientY,
+        })
+        files.forEach(
+          (file, index) =>
+            void pickers.uploadFiles([file], {
+              x: at.x + index * 32,
+              y: at.y + index * 32,
+            }),
+        )
+      }}
+      afterFlow={pickers.element}
       onMoveStart={(event) => {
         if (event) moved.current = true
       }}
@@ -704,7 +836,8 @@ function Flow({
       }
     >
       {/* ComfyUI-inspired toggleable bottom-right spatial MiniMap with live state & family colors */}
-      {program.nodes.length > 0 && minimapOpen && (
+      {(program.nodes.length > 0 || (layout.notes?.length ?? 0) > 0) &&
+        minimapOpen && (
         <Panel
           position="bottom-right"
           data-slot="workbench-minimap"
@@ -731,6 +864,7 @@ function Flow({
             maskColor="color-mix(in oklab, var(--surface-sheet) 65%, transparent)"
             nodeColor={(node) => {
               if (node.selected) return 'var(--line-focus)'
+              if (node.type === 'note') return '#94a3b8'
               const data = node.data as Partial<ProgramNodeData> | undefined
               const progNode = data?.node
               if (!progNode) return 'var(--ink-faint)'
@@ -750,10 +884,10 @@ function Flow({
           />
         </Panel>
       )}
-      {program.nodes.length === 0 && (
+      {program.nodes.length === 0 && (layout.notes?.length ?? 0) === 0 && (
         <StartPanel
           message="Start your canvas"
-          action="Add operator"
+          action="Add to canvas"
           replacing={programNodeId}
           onAction={openCenteredPalette}
         />

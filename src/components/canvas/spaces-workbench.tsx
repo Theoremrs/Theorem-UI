@@ -1,9 +1,8 @@
-// Unified Spaces workbench surface (absorbs legacy `/canvas` into `/spaces`).
-// Routes cleanly between:
-// - Computational workbench (`?program=...`) with Graph / Split / Output views
-// - Session graphs (`?view=...` or `?sessions=...`)
-// - Spatial boards (`?canvas=...` or the active Space's board)
-// All share one React Flow host (`SharedCanvasHost`) and one floating Theorem composer.
+// Unified Spaces workbench surface (absorbs legacy `/canvas` into `/spaces`):
+//   Spaces (durable spatial organization) -> Unified computational canvas
+//   (Objects · Documents · Programs · Artifacts)
+// Defaults directly to the Unified computational canvas (`ProgramSurface`) while
+// still opening any explicit legacy saved spatial board (`?canvas=...`) cleanly.
 import { useSearch } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { useShell } from '@/components/shell/shell-state'
@@ -21,9 +20,9 @@ export function SpacesWorkbench() {
     }
   }, [search.space])
 
-  if (search.program || search.view || search.sessions) {
-    return <ProgramSurface />
+  if (search.canvas && !search.program && !search.view && !search.sessions) {
+    return <Canvas requestedSpaceId={search.canvas} />
   }
 
-  return <Canvas requestedSpaceId={search.canvas} />
+  return <ProgramSurface />
 }

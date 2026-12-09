@@ -12,10 +12,18 @@ import { useDebouncedValue } from '@tanstack/react-pacer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SharedCanvasProvider } from '@/components/canvas-host/shared-canvas-host'
 import { Input } from '@/components/coss/input'
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from '@/components/coss/menu'
 import { Icon } from '@/components/icons'
 import { SessionGraphSurface } from '@/components/sessions/session-graph-canvas'
 import { useFloatingComposerInset } from '@/components/shell/composer-float'
 import { useProjects } from '@/components/shell/projects'
+import { spaceIdFor } from '@/lib/theorem/spaces'
 import type { LoadedProgram, ProgramLayout } from '@/lib/program/api'
 import {
   loadProgram,
@@ -172,10 +180,11 @@ function useProgramValidation() {
   }, [settled, open])
 }
 
-/** Quiet top-left Space / Canvas title breadcrumb with inline rename. */
+/** Quiet top-left Space / Canvas title breadcrumb with Space assignment & inline rename. */
 function WorkbenchBreadcrumb() {
   const program = useProgramDoc((doc) => doc.program)
   const setIdentity = useProgramDoc((doc) => doc.setIdentity)
+  const setSpaceMembership = useProgramDoc((doc) => doc.setSpaceMembership)
   const projects = useProjects()
   const saving = useIsMutating({ mutationKey: [...programKeys.all, 'save'] }) > 0
 
@@ -193,24 +202,60 @@ function WorkbenchBreadcrumb() {
       ? program.metadata.project_id
       : undefined
   const spaceTitle = projects.data?.find((p) => p.projectId === projectId)?.title
+  const availableSpaces = projects.data ?? []
 
   return (
     <nav
       aria-label="Canvas"
       data-slot="workbench-breadcrumb"
-      className="pointer-events-auto flex max-w-[min(420px,62vw)] items-center gap-1 rounded-lg border border-separator/75 bg-raised/88 px-2.5 py-1 text-xs shadow-xs backdrop-blur-md"
+      className="pointer-events-auto flex max-w-[min(440px,62vw)] items-center gap-1 rounded-lg border border-separator/75 bg-raised/88 px-2.5 py-1 text-xs shadow-xs backdrop-blur-md"
     >
-      {spaceTitle ? (
-        <>
-          <span className="max-w-32 shrink-0 truncate text-ink-muted">
-            {spaceTitle}
-          </span>
-          <Icon.ChevronRight
-            aria-hidden="true"
-            className="size-3 shrink-0 text-ink-faint"
-          />
-        </>
-      ) : null}
+      <Menu>
+        <MenuTrigger
+          render={
+            <button
+              type="button"
+              aria-label="Assign canvas to a Space"
+              title="Change Space or make canvas free"
+              className="inline-flex max-w-36 shrink-0 items-center gap-1 rounded px-1 py-0.5 text-xs text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+            />
+          }
+        >
+          <span className="truncate">{spaceTitle ?? 'Free canvas'}</span>
+          <Icon.ChevronDown aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+        </MenuTrigger>
+        <MenuPopup side="bottom" align="start" sideOffset={6} className="min-w-44">
+          <MenuItem
+            disabled={!projectId}
+            onClick={() =>
+              setSpaceMembership({ projectId: undefined, spaceId: undefined })
+            }
+          >
+            <Icon.Canvas className="size-3.5" />
+            Free canvas (ungrouped)
+          </MenuItem>
+          {availableSpaces.length > 0 && <MenuSeparator />}
+          {availableSpaces.map((space) => (
+            <MenuItem
+              key={space.projectId}
+              disabled={space.projectId === projectId}
+              onClick={() =>
+                setSpaceMembership({
+                  projectId: space.projectId,
+                  spaceId: spaceIdFor(space.projectId),
+                })
+              }
+            >
+              <Icon.Spaces className="size-3.5" />
+              <span className="truncate">{space.title}</span>
+            </MenuItem>
+          ))}
+        </MenuPopup>
+      </Menu>
+      <Icon.ChevronRight
+        aria-hidden="true"
+        className="size-3 shrink-0 text-ink-faint"
+      />
       <Input
         unstyled
         aria-label="Canvas title"

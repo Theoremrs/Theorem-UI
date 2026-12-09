@@ -579,11 +579,11 @@ export function WorkbenchDock({
                     NOTE_SIZE,
                   )
                   addNote(spot)
-                  setStatusMessage('Added text note')
+                  setStatusMessage('Added text card')
                 }}
               >
                 <Icon.Note className="size-4" />
-                Add text note
+                Add text card
               </MenuItem>
               <MenuItem
                 disabled={selectedNodeIds.length < 2}

@@ -1,15 +1,30 @@
 // SOURCING: cmdk (the command list the composer's model palette already uses) over
 // Theorem's valid_next & capability graph, in a Base UI Popover (placement, collision,
-// dismissal). Outcome-oriented operator grouping (Media & images, 3D & spatial (GPU),
-// Artifacts & apps, Compute & data, Spatial items, Reference only).
+// dismissal). Unified authoring browser covering all 4 pillars of a Spaces canvas:
+// Objects (Records & data), Documents (Editable blocks), Programs (Computation),
+// and Artifacts (Live outputs & apps), plus non-executing Reference items.
 import { Popover } from '@base-ui/react/popover'
 import { useQuery } from '@tanstack/react-query'
 import { Command } from 'cmdk'
 import { useReactFlow } from '@xyflow/react'
-import { Cpu, StickyNote } from 'lucide-react'
+import {
+  Cpu,
+  Database,
+  FileText,
+  Image,
+  Kanban,
+  LayoutGrid,
+  Link2,
+  ListChecks,
+  MessageSquare,
+  Sparkles,
+  StickyNote,
+  Table2,
+} from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { create } from 'zustand'
 import { Icon } from '@/components/icons'
+import type { BlockRequest } from '@/components/notes/kinds/pickers'
 import { Button } from '@/components/ui/button'
 import type { CatalogEntry } from '@/lib/program/contracts'
 import { loadCatalog, programKeys, validNext } from '@/lib/program/api'
@@ -22,7 +37,9 @@ import { insertNode, useProgramDoc, wireEnds } from '@/lib/program/store'
 import type { Placement } from '@/lib/program/store'
 import { formatDisplayLabel } from '@/lib/program/parameters'
 import { describeError } from '@/lib/theorem/client'
+import { starterFor } from '@/lib/theorem/note-kinds'
 import { describeMismatch, refuseAt } from './connection-toast'
+import { useWorkbenchUi } from './workbench-ui'
 
 type Anchor = { x: number; y: number }
 
@@ -36,23 +53,23 @@ export const placementsOn = (at: Placement): Promise<Array<CatalogEntry>> =>
   })
 
 const SECTION_ORDER = [
-  'Media & images',
-  'Artifacts & apps',
-  '3D & spatial (GPU)',
-  'Compute & data',
-  'Sources & workspace',
-  'Checks & approvals',
-  'Other operators',
+  'Programs · Media & images',
+  'Programs · 3D & spatial (GPU)',
+  'Artifacts · Pipeline publishers',
+  'Programs · Compute & data',
+  'Objects · Workspace sources',
+  'Programs · Checks & approvals',
+  'Programs · Other operators',
 ] as const
 
 function outcomeSectionFor(entry: CatalogEntry): string {
   const id = entry.id.toLowerCase()
   const group = entry.group.toLowerCase()
   if (id.includes('.spatial.') || group.includes('spatial')) {
-    return '3D & spatial (GPU)'
+    return 'Programs · 3D & spatial (GPU)'
   }
   if (id.includes('.media.') || id.includes('image') || group.includes('media')) {
-    return 'Media & images'
+    return 'Programs · Media & images'
   }
   if (
     id.includes('.artifact.') ||
@@ -62,7 +79,7 @@ function outcomeSectionFor(entry: CatalogEntry): string {
     id.includes('openui') ||
     group.includes('artifact')
   ) {
-    return 'Artifacts & apps'
+    return 'Artifacts · Pipeline publishers'
   }
   if (
     id.includes('.compute.') ||
@@ -70,19 +87,19 @@ function outcomeSectionFor(entry: CatalogEntry): string {
     entry.node_kind === 'rule' ||
     entry.node_kind === 'fold'
   ) {
-    return 'Compute & data'
+    return 'Programs · Compute & data'
   }
   if (entry.node_kind === 'source') {
-    return 'Sources & workspace'
+    return 'Objects · Workspace sources'
   }
   if (
     entry.node_kind === 'verify' ||
     entry.node_kind === 'human_input' ||
     entry.node_kind === 'sentinel'
   ) {
-    return 'Checks & approvals'
+    return 'Programs · Checks & approvals'
   }
-  return 'Other operators'
+  return 'Programs · Other operators'
 }
 
 function byOutcomeSection(entries: Array<CatalogEntry>) {
@@ -122,6 +139,9 @@ export const usePalette = create<{
   },
   close: () => set({ anchor: undefined, screen: undefined, boundary: {} }),
 }))
+
+const GROUP_HEADING_CLASS =
+  '[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint'
 
 export function Palette() {
   const { anchor, screen, boundary, close } = usePalette()
@@ -178,6 +198,27 @@ export function Palette() {
     useProgramDoc.getState().select(nodeId)
     close()
     void flow.fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1 })
+  }
+
+  const placeMarkdownBlock = (
+    text: string,
+    width = 300,
+    height = 180,
+  ) => {
+    useProgramDoc.getState().addNote({
+      id: `card-${crypto.randomUUID().slice(0, 8)}`,
+      x: anchor.x,
+      y: anchor.y,
+      width,
+      height,
+      text,
+    })
+    close()
+  }
+
+  const requestPick = (request: BlockRequest) => {
+    close()
+    useWorkbenchUi.getState().requestBlockPick(request, anchor)
   }
 
   const item = (entry: CatalogEntry) => {
@@ -256,7 +297,7 @@ export function Palette() {
         >
           <Popover.Popup
             data-slot="operator-browser"
-            className="w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-xl border border-separator bg-raised/95 text-ink shadow-xl backdrop-blur-md"
+            className="w-[min(380px,calc(100vw-24px))] overflow-hidden rounded-xl border border-separator bg-raised/95 text-ink shadow-xl backdrop-blur-md"
           >
             {boundary.replacing && boundary.from && boundary.to && (
               <div className="flex items-center gap-1 border-b border-separator px-2 py-1 text-xs text-ink-muted">
@@ -278,22 +319,22 @@ export function Palette() {
                 ))}
               </div>
             )}
-            <Command label="Add an operator" loop>
+            <Command label="Add to canvas" loop>
               <Command.Input
                 autoFocus
                 placeholder={
                   scoped
                     ? 'Filter compatible operators…'
-                    : 'Search operators, artifacts, or notes…'
+                    : 'Add objects, documents, programs, or artifacts…'
                 }
                 value={search}
                 onValueChange={setSearch}
                 className="h-10 w-full border-b border-separator bg-transparent px-3 text-sm outline-none placeholder:text-ink-faint"
               />
-              <Command.List className="max-h-80 overflow-y-auto p-1.5 [overscroll-behavior:contain]">
+              <Command.List className="max-h-88 overflow-y-auto p-1.5 [overscroll-behavior:contain]">
                 {entries.isPending && (
                   <Command.Loading className="px-2.5 py-2 text-xs text-ink-muted">
-                    Loading operators…
+                    Loading capabilities…
                   </Command.Loading>
                 )}
                 {entries.isError && mergedEntries.length === 0 && (
@@ -306,7 +347,7 @@ export function Palette() {
                 )}
                 {!entries.isPending && (
                   <Command.Empty className="px-2.5 py-2 text-xs text-ink-muted">
-                    No operator fits here.
+                    Nothing fits here.
                   </Command.Empty>
                 )}
                 {nonExecNotice ? (
@@ -318,49 +359,217 @@ export function Palette() {
                   </p>
                 ) : null}
 
-                {/* Quick spatial note insertion when placing freely on canvas */}
-                {!scoped && !search && (
-                  <Command.Group
-                    heading="Spatial items"
-                    className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint"
-                  >
-                    <Command.Item
-                      value="Text note sticky annotation"
-                      className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
-                      onSelect={() => {
-                        useProgramDoc.getState().addNote({
-                          id: `note-${crypto.randomUUID().slice(0, 8)}`,
-                          x: anchor.x,
-                          y: anchor.y,
-                          width: 240,
-                          height: 140,
-                          text: '',
-                        })
-                        close()
-                      }}
+                {/* Unified canvas pillars when placing freely (Objects, Documents, Artifacts) */}
+                {!scoped && (
+                  <>
+                    <Command.Group
+                      heading="Objects · Records & data"
+                      className={GROUP_HEADING_CLASS}
                     >
-                      <StickyNote
-                        aria-hidden="true"
-                        className="size-3.5 shrink-0 text-ink-muted"
-                      />
-                      <span className="min-w-0 flex-1 truncate font-medium text-ink">
-                        Text note
-                      </span>
-                      <span className="shrink-0 text-[11px] text-ink-faint">
-                        Annotation
-                      </span>
-                    </Command.Item>
-                  </Command.Group>
+                      <Command.Item
+                        value="Object table records database collection"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() => requestPick('collection:table')}
+                      >
+                        <Database
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-amber-400"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          Object table…
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          Live records
+                        </span>
+                      </Command.Item>
+                      <Command.Item
+                        value="Object kanban board records status"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() => requestPick('collection:kanban')}
+                      >
+                        <Kanban
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-amber-400"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          Object board…
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          Kanban
+                        </span>
+                      </Command.Item>
+                      <Command.Item
+                        value="Object gallery cards records collection"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() => requestPick('collection:gallery')}
+                      >
+                        <LayoutGrid
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-amber-400"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          Object gallery…
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          Cards
+                        </span>
+                      </Command.Item>
+                    </Command.Group>
+
+                    <Command.Group
+                      heading="Documents · Editable blocks"
+                      className={GROUP_HEADING_CLASS}
+                    >
+                      <Command.Item
+                        value="Text card markdown document note sticky"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() => placeMarkdownBlock('', 280, 150)}
+                      >
+                        <StickyNote
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-ink-muted"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          Text card
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          Markdown
+                        </span>
+                      </Command.Item>
+                      <Command.Item
+                        value="Existing document note embed page"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() => requestPick('note')}
+                      >
+                        <FileText
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-ink-muted"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          Existing document…
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          Notes
+                        </span>
+                      </Command.Item>
+                      <Command.Item
+                        value="Checklist tasks todo document block"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() =>
+                          placeMarkdownBlock(starterFor('checklist'), 320, 220)
+                        }
+                      >
+                        <ListChecks
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-ink-muted"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          Checklist block
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          Editable
+                        </span>
+                      </Command.Item>
+                      <Command.Item
+                        value="Table spreadsheet markdown document block"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() =>
+                          placeMarkdownBlock(starterFor('table'), 380, 220)
+                        }
+                      >
+                        <Table2
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-ink-muted"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          Table block
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          Editable
+                        </span>
+                      </Command.Item>
+                      <Command.Item
+                        value="Upload media image video audio pdf file"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() => requestPick('media')}
+                      >
+                        <Image
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-rose-400"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          Image, video, audio, or PDF…
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          Upload
+                        </span>
+                      </Command.Item>
+                      <Command.Item
+                        value="Web link url bookmark card"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() => requestPick('link')}
+                      >
+                        <Link2
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-ink-muted"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          Web link…
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          URL
+                        </span>
+                      </Command.Item>
+                    </Command.Group>
+
+                    <Command.Group
+                      heading="Artifacts · Apps & conversations"
+                      className={GROUP_HEADING_CLASS}
+                    >
+                      <Command.Item
+                        value="App or artifact live interactive embed output"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() => requestPick('artifact')}
+                      >
+                        <Sparkles
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-sky-400"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          App or artifact…
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          Live surface
+                        </span>
+                      </Command.Item>
+                      <Command.Item
+                        value="Conversation thread chat embed"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-hover"
+                        onSelect={() => requestPick('thread')}
+                      >
+                        <MessageSquare
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-violet-400"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink">
+                          Conversation…
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-faint">
+                          Thread
+                        </span>
+                      </Command.Item>
+                    </Command.Group>
+                  </>
                 )}
 
-                {/* Searching ranks across sections, so the best match comes first. */}
+                {/* Programs & Artifact Pipeline operators */}
                 {scoped || search
                   ? mergedEntries.map(item)
                   : byOutcomeSection(mergedEntries).map(([group, members]) => (
                       <Command.Group
                         key={group}
                         heading={group}
-                        className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint"
+                        className={GROUP_HEADING_CLASS}
                       >
                         {members.map(item)}
                       </Command.Group>
@@ -369,7 +578,7 @@ export function Palette() {
                 {!scoped && nonExecutingNodes.length > 0 ? (
                   <Command.Group
                     heading="Reference only (non-executing)"
-                    className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:font-sans [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-faint"
+                    className={GROUP_HEADING_CLASS}
                   >
                     {nonExecutingNodes.slice(0, 12).map((capNode) => (
                       <Command.Item

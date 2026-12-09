@@ -106,52 +106,119 @@ export function AddNoteMenu({
   )
 }
 
+function classifyBlockCard(markdown: string): {
+  tag: string
+  tone: string
+} {
+  if (/```theorem-embed[\s\S]*?"kind"\s*:\s*"collection"/i.test(markdown)) {
+    return { tag: 'OBJECT', tone: 'text-amber-400 bg-amber-500/12' }
+  }
+  if (/```theorem-embed[\s\S]*?"kind"\s*:\s*"(artifact|app)"/i.test(markdown)) {
+    return { tag: 'ARTIFACT', tone: 'text-sky-400 bg-sky-500/12' }
+  }
+  if (/```theorem-embed[\s\S]*?"kind"\s*:\s*"thread"/i.test(markdown)) {
+    return { tag: 'THREAD', tone: 'text-violet-400 bg-violet-500/12' }
+  }
+  if (/```theorem-embed[\s\S]*?"kind"\s*:\s*"(image|video|audio|pdf)"/i.test(markdown)) {
+    return { tag: 'MEDIA', tone: 'text-rose-400 bg-rose-500/12' }
+  }
+  if (/```theorem-embed[\s\S]*?"kind"\s*:\s*"link"/i.test(markdown)) {
+    return { tag: 'LINK', tone: 'text-ink-muted bg-artifact' }
+  }
+  return { tag: 'DOC', tone: 'text-ink-muted bg-artifact' }
+}
+
 export const NoteNodeView = memo(function NoteNodeView({
   data,
   selected,
 }: NodeProps<NoteFlowNode>) {
   const patchNote = useProgramDoc((doc) => doc.patchNote)
+  const removeNote = useProgramDoc((doc) => doc.removeNote)
   const [typing, setTyping] = useState(false)
   if (typing && !selected) setTyping(false)
   // An empty note has nothing to read, so selecting it is enough to write in it.
   const writing = typing || (selected && !data.note.text)
+  const badge = classifyBlockCard(data.note.text)
   return (
     <div
-      className="size-full overflow-hidden rounded-lg border border-separator bg-artifact"
+      data-slot="canvas-block-card"
+      data-block-pillar={badge.tag}
+      className={cn(
+        'flex size-full flex-col overflow-hidden rounded-xl border border-separator bg-raised/95 text-ink shadow-xs transition-colors',
+        selected && 'border-focus ring-2 ring-focus/60',
+      )}
       onDoubleClick={() => setTyping(true)}
     >
-      <NodeResizer isVisible={selected} minWidth={140} minHeight={64} />
-      {writing ? (
-        // These classes hand pointer, wheel, pan and key gestures to the editor.
-        <div
-          className="nodrag nowheel nopan nokey size-full cursor-text overflow-y-auto"
-          onKeyDown={(event) => {
-            if (
-              event.key === 'Escape' &&
-              !document.querySelector('.milkdown-slash-menu[data-show="true"]')
-            )
-              setTyping(false)
-          }}
-        >
-          <MarkdownBlocks
-            markdown={data.note.text}
-            autoFocus
-            onChange={(text) => patchNote(data.note.id, { text })}
-            className="theorem-note-card"
-          />
-        </div>
-      ) : data.note.text ? (
-        <div
+      <NodeResizer isVisible={selected} minWidth={180} minHeight={84} />
+      <header className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-separator/70 bg-artifact/60 px-2.5">
+        <span
           className={cn(
-            'size-full',
-            selected ? 'nowheel overflow-y-auto' : 'pointer-events-none',
+            'rounded px-1.5 py-0.5 font-sans text-[10px] font-medium tracking-wide',
+            badge.tone,
           )}
         >
-          <NoteExcerpt live markdown={data.note.text} className="p-3" />
-        </div>
-      ) : (
-        <p className="p-3 text-sm text-ink-faint">Note</p>
-      )}
+          {badge.tag}
+        </span>
+        {selected && (
+          <div className="nodrag flex items-center gap-0.5">
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label={writing ? 'Done editing card' : 'Edit card'}
+              title={writing ? 'Done editing' : 'Edit card'}
+              className="size-5 text-ink-muted hover:text-ink"
+              onClick={() => setTyping((prev) => !prev)}
+            >
+              <Icon.Edit className="size-3" />
+            </Button>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Remove card from canvas"
+              title="Remove card"
+              className="size-5 text-ink-muted hover:text-destructive"
+              onClick={() => removeNote(data.note.id)}
+            >
+              <Icon.Close className="size-3" />
+            </Button>
+          </div>
+        )}
+      </header>
+      <div className="min-h-0 flex-1">
+        {writing ? (
+          // These classes hand pointer, wheel, pan and key gestures to the editor.
+          <div
+            className="nodrag nowheel nopan nokey size-full cursor-text overflow-y-auto"
+            onKeyDown={(event) => {
+              if (
+                event.key === 'Escape' &&
+                !document.querySelector('.milkdown-slash-menu[data-show="true"]')
+              )
+                setTyping(false)
+            }}
+          >
+            <MarkdownBlocks
+              markdown={data.note.text}
+              autoFocus
+              onChange={(text) => patchNote(data.note.id, { text })}
+              className="theorem-note-card"
+            />
+          </div>
+        ) : data.note.text ? (
+          <div
+            className={cn(
+              'size-full',
+              selected ? 'nowheel overflow-y-auto' : 'pointer-events-none',
+            )}
+          >
+            <NoteExcerpt live markdown={data.note.text} className="p-3" />
+          </div>
+        ) : (
+          <p className="p-3 text-xs text-ink-faint">Double-click to write…</p>
+        )}
+      </div>
     </div>
   )
 })

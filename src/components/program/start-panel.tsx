@@ -1,16 +1,29 @@
 // SOURCING: @xyflow/react Panel, @tanstack/react-query over Theorem's starters.
-// Presents outcome-oriented starter workflows and quick operator insertion on a
-// generous blank canvas, leaving clear room for the shared bottom composer & dock.
+// Presents the 4 unified canvas pillars (Objects, Documents, Programs, Artifacts)
+// plus outcome-oriented computational starters on a blank canvas, leaving clear
+// room for the shared bottom Theorem composer & workbench dock.
 import { useQuery } from '@tanstack/react-query'
 import { Panel } from '@xyflow/react'
-import { Cpu, Image, Layers, LineChart, Plus } from 'lucide-react'
+import {
+  Cpu,
+  Database,
+  FileText,
+  Image,
+  Layers,
+  LineChart,
+  Plus,
+  Sparkles,
+  Workflow,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useShell } from '@/components/shell/shell-state'
 import { listStarters, programKeys } from '@/lib/program/api'
 import type { ProgramDefinition } from '@/lib/program/contracts'
+import { useProgramDoc } from '@/lib/program/store'
 import { spaceIdFor } from '@/lib/theorem/spaces'
 import { useNewGraph } from './new-graph'
 import { ToolError } from './section'
+import { useWorkbenchUi } from './workbench-ui'
 
 function starterPresentation(starter: ProgramDefinition): {
   tag: string
@@ -63,32 +76,35 @@ export function StartPanel({
   message: string
   action: string
   onAction: () => void
-  /** The blank draft a template fills in; without one a template starts its own graph. */
+  /** The blank draft a template fills in; without one a template starts its own canvas. */
   replacing?: string
 }) {
   const starters = useQuery({
     queryKey: programKeys.starters(),
     queryFn: listStarters,
   })
+  const openProgram = useProgramDoc((doc) => doc.program)
+  const addNote = useProgramDoc((doc) => doc.addNote)
   const projectId = useShell((s) => s.projectId)
   const fromTemplate = useNewGraph()
   const templates = starters.data ?? []
 
   // Prioritize creative/artifact/image starters ahead of legacy standing monitors.
   const featured = templates.slice(0, 4)
+  const hasOpenCanvas = Boolean(openProgram)
 
   return (
     <Panel
       position="top-center"
       data-slot="workbench-start-panel"
-      className="mt-16 flex w-[min(600px,calc(100vw-32px))] flex-col gap-4 rounded-2xl border border-separator/90 bg-raised/92 p-5 shadow-xl backdrop-blur-md"
+      className="mt-16 flex w-[min(620px,calc(100vw-32px))] flex-col gap-4 rounded-2xl border border-separator/90 bg-raised/92 p-5 shadow-xl backdrop-blur-md"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-ink">{message}</h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            Double-click anywhere or press Add to place an operator, describe
-            what you want in the composer below, or open a starter.
+            Place objects, documents, programs, or live artifacts on one shared
+            canvas—or ask Theorem in the composer below.
           </p>
         </div>
         <Button type="button" size="sm" onClick={onAction}>
@@ -97,10 +113,83 @@ export function StartPanel({
         </Button>
       </div>
 
+      {/* Direct 4-pillar placement chips when inside an open unified canvas */}
+      {hasOpenCanvas && (
+        <div
+          role="group"
+          aria-label="Place on canvas"
+          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+        >
+          <button
+            type="button"
+            onClick={() =>
+              useWorkbenchUi.getState().requestBlockPick('collection:table')
+            }
+            className="flex flex-col items-start gap-0.5 rounded-xl border border-separator/80 bg-sheet/70 px-3 py-2 text-left transition-colors hover:border-ink-faint/60 hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+              <Database aria-hidden="true" className="size-3.5 text-amber-400" />
+              Objects
+            </span>
+            <span className="text-[11px] text-ink-muted">Records &amp; data</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              addNote({
+                id: `card-${crypto.randomUUID().slice(0, 8)}`,
+                x: 80,
+                y: 80,
+                width: 300,
+                height: 180,
+                text: '',
+              })
+            }
+            className="flex flex-col items-start gap-0.5 rounded-xl border border-separator/80 bg-sheet/70 px-3 py-2 text-left transition-colors hover:border-ink-faint/60 hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+              <FileText aria-hidden="true" className="size-3.5 text-ink-muted" />
+              Documents
+            </span>
+            <span className="text-[11px] text-ink-muted">Editable blocks</span>
+          </button>
+          <button
+            type="button"
+            onClick={onAction}
+            className="flex flex-col items-start gap-0.5 rounded-xl border border-separator/80 bg-sheet/70 px-3 py-2 text-left transition-colors hover:border-ink-faint/60 hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+              <Workflow aria-hidden="true" className="size-3.5 text-emerald-400" />
+              Programs
+            </span>
+            <span className="text-[11px] text-ink-muted">Computation</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              useWorkbenchUi.getState().requestBlockPick('artifact')
+            }
+            className="flex flex-col items-start gap-0.5 rounded-xl border border-separator/80 bg-sheet/70 px-3 py-2 text-left transition-colors hover:border-ink-faint/60 hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+              <Sparkles aria-hidden="true" className="size-3.5 text-sky-400" />
+              Artifacts
+            </span>
+            <span className="text-[11px] text-ink-muted">Live outputs</span>
+          </button>
+        </div>
+      )}
+
       {featured.length > 0 && (
         <div className="grid gap-2 sm:grid-cols-2">
           {featured.map((starter) => {
             const { tag, tone, Glyph } = starterPresentation(starter)
+            const targetProjectId =
+              typeof openProgram?.metadata.project_id === 'string'
+                ? openProgram.metadata.project_id
+                : replacing
+                  ? undefined
+                  : projectId
             return (
               <button
                 key={starter.name}
@@ -110,8 +199,10 @@ export function StartPanel({
                   fromTemplate.mutate({
                     starter,
                     replacing,
-                    projectId,
-                    spaceId: projectId ? spaceIdFor(projectId) : undefined,
+                    projectId: targetProjectId,
+                    spaceId: targetProjectId
+                      ? spaceIdFor(targetProjectId)
+                      : undefined,
                   })
                 }
                 className="group flex flex-col items-start gap-1.5 rounded-xl border border-separator/80 bg-sheet/80 px-3.5 py-3 text-left transition-colors hover:border-ink-faint/60 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50"

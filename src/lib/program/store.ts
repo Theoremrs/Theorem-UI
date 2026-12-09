@@ -102,6 +102,10 @@ type ProgramDoc = {
   patchNode: (nodeId: string, patch: Partial<ProgramNode>) => void
   removeNode: (nodeId: string) => void
   setIdentity: (identity: { name?: string; intent?: string }) => void
+  setSpaceMembership: (membership: {
+    projectId: string | undefined
+    spaceId: string | undefined
+  }) => void
   setParameter: (nodeId: string, name: string, value: unknown) => void
   chooseAffordance: (nodeId: string, affordanceId: string) => void
   promoteParameter: (nodeId: string, name: string, shapeId: string) => void
@@ -526,6 +530,16 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
         selected: doc.selected === nodeId ? undefined : doc.selected,
         selection: doc.selection.filter((id) => id !== nodeId),
       }
+    }),
+  setSpaceMembership: ({ projectId, spaceId }) =>
+    set((doc) => {
+      if (!doc.program) return doc
+      const metadata = { ...doc.program.metadata }
+      if (projectId) metadata.project_id = projectId
+      else delete metadata.project_id
+      if (spaceId) metadata.space_id = spaceId
+      else delete metadata.space_id
+      return edited(doc, { ...doc.program, metadata })
     }),
   chooseAffordance: (nodeId, affordanceId) =>
     set((doc) => {
