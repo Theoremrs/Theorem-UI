@@ -37,6 +37,7 @@ const OWNER_TOKEN = `pap-live-owner-${randomBytes(8).toString('hex')}`
 const KEYCHAIN_PROVIDER = process.env.PAP_LIVE_KEYCHAIN_ACCOUNT || 'openrouter'
 const REQUESTED_MODEL =
   process.env.PAP_LIVE_MODEL || 'openrouter/google/gemini-2.5-flash'
+const REQUESTED_EFFORT = (process.env.PAP_LIVE_EFFORT || '').trim().toLowerCase()
 const TURN_TIMEOUT_MS = Number(process.env.PAP_LIVE_TURN_TIMEOUT_MS || 540_000)
 
 const PROMPT_TURN_1 =
@@ -1003,8 +1004,15 @@ async function main() {
       )
     }
     const chosenRef = exactMatch.ref ?? exactMatch.id ?? REQUESTED_MODEL
-    logProgress(`Admitted exact model=${chosenRef} (catalogDefault=${report.admittedCatalogDefault}, total=${report.admittedModelCount})`)
+    const modelEffortLevels = exactMatch.effortLevels ?? exactMatch.effort_levels ?? []
+    const modelEffortDefault = exactMatch.effortDefault ?? exactMatch.effort_default ?? null
+    logProgress(
+      `Admitted exact model=${chosenRef} (catalogDefault=${report.admittedCatalogDefault}, total=${report.admittedModelCount}, effortLevels=${JSON.stringify(modelEffortLevels)}, effortDefault=${modelEffortDefault})`,
+    )
     report.selectedModelRef = chosenRef
+    report.selectedModelEffortLevels = modelEffortLevels
+    report.selectedModelEffortDefault = modelEffortDefault
+    report.requestedEffort = REQUESTED_EFFORT || null
     if (report.admittedCatalogDefault !== chosenRef) {
       // Restart backend with the exact catalog-admitted model ref so front role resolves cleanly
       await backend.stop()
@@ -1065,6 +1073,34 @@ async function main() {
     }
     // Wait for initial thread/bootstrap hydration so New Chat doesn't clear typed Turn 1 input
     await sleep(2000)
+    // Optional ordinary user UI reasoning-effort choice via the composer Model Picker popup
+    if (REQUESTED_EFFORT) {
+      try {
+        const picker = page1.locator('[data-model-picker-trigger]').first()
+        if (await picker.isVisible().catch(() => false)) {
+          await picker.click()
+          await sleep(300)
+          const effortBtn = page1.locator('button[aria-label="Reasoning effort"]').first()
+          if (await effortBtn.isVisible().catch(() => false)) {
+            await effortBtn.click()
+            await sleep(250)
+            const radio = page1.locator('[role="menuitemradio"]').filter({
+              hasText: new RegExp(`^\\s*${REQUESTED_EFFORT}\\s*$`, 'i'),
+            }).first()
+            if (await radio.isVisible().catch(() => false)) {
+              await radio.click()
+              await sleep(200)
+              report.appliedUiEffort = REQUESTED_EFFORT
+              logProgress(`Applied ordinary UI reasoning effort=${REQUESTED_EFFORT}`)
+            }
+          }
+          await page1.keyboard.press('Escape')
+          await sleep(200)
+        }
+      } catch (err) {
+        logProgress(`Reasoning effort picker skipped: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
     const seenRunIds = new Set()
 
     // ------------------------------------------------------------------
