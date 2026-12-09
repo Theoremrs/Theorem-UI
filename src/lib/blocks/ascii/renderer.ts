@@ -65,6 +65,7 @@ export class TextmodeAsciiRenderer {
     cameraRevision: 1,
   }
   private contextLost = false
+  private gl: WebGL2RenderingContext | null = null
   private readonly handleContextLost = (event: Event): void => {
     event.preventDefault()
     this.contextLost = true
@@ -119,10 +120,32 @@ export class TextmodeAsciiRenderer {
     this.initializeTextmode()
   }
 
+  /**
+   * The renderer owns its WebGL2 context, with the attributes textmode asks
+   * for itself. textmode releases a context it created (WEBGL_lose_context)
+   * when destroyed, so rebuilding it after the browser restores a lost context
+   * would hand the new instance a context it had just lost again. A context
+   * passed in as `gl` is left alone; the renderer releases it on dispose.
+   */
+  private acquireContext(): WebGL2RenderingContext {
+    const gl = this.canvas.getContext('webgl2', {
+      alpha: true,
+      premultipliedAlpha: false,
+      preserveDrawingBuffer: true,
+      antialias: false,
+      depth: true,
+      stencil: false,
+      powerPreference: 'high-performance',
+    })
+    if (!gl) throw new Error('`textmode.js` requires WebGL2 support.')
+    this.gl = gl
+    return gl
+  }
+
   private initializeTextmode(): void {
     try {
       const t = textmode.create({
-        canvas: this.canvas,
+        gl: this.acquireContext(),
         width: this.width,
         height: this.height,
         fontSize: this.cellSize * this.dpr,
@@ -573,6 +596,11 @@ export class TextmodeAsciiRenderer {
       } catch { /* ignore */ }
       this.tm = null
     }
+    // textmode leaves a context it was given; release it as it would its own.
+    try {
+      this.gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    } catch { /* ignore */ }
+    this.gl = null
     this.sourceCanvas = null
     this.rasterSamplerCanvas = null
     this.rasterSamplerCtx = null
