@@ -137,8 +137,27 @@ const credentialVariable = (account) =>
   ({ openrouter: 'OPENROUTER_API_KEY', openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY' })[account] ??
   `${account.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`
 
+/** Every child still running; an exit of this process, however it ends, stops them. */
+const spawned = new Set()
+const stopAll = () => {
+  for (const signalGroup of spawned) signalGroup('SIGKILL')
+  spawned.clear()
+}
+process.on('exit', stopAll)
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(130))
+
 async function spawnUntilReady(name, command, args, opts, url, ms) {
-  const child = spawn(command, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] })
+  // Its own process group, so stopping it also stops what it started (bunx
+  // starts vite; a killed run must not leave a server holding a port).
+  const child = spawn(command, args, { ...opts, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  const signalGroup = (signal) => {
+    try {
+      process.kill(-child.pid, signal)
+    } catch {
+      child.kill(signal)
+    }
+  }
+  spawned.add(signalGroup)
   let logs = ''
   const keep = (c) => {
     logs = (logs + c.toString('utf8')).slice(-24_000)
@@ -154,17 +173,24 @@ async function spawnUntilReady(name, command, args, opts, url, ms) {
         child,
         logs: () => logs,
         async stop() {
-          if (child.exitCode !== null) return
+          spawned.delete(signalGroup)
+          if (child.exitCode !== null || child.signalCode !== null) {
+            signalGroup('SIGKILL')
+            return
+          }
           const exited = new Promise((r) => child.once('exit', r))
-          child.kill('SIGTERM')
-          setTimeout(() => child.exitCode === null && child.kill('SIGKILL'), 3000)
-          await exited
+          signalGroup('SIGTERM')
+          const forced = setTimeout(() => signalGroup('SIGKILL'), 3000)
+          await Promise.race([exited, sleep(8000)])
+          clearTimeout(forced)
+          signalGroup('SIGKILL')
         },
       }
     }
     await sleep(250)
   }
-  child.kill('SIGKILL')
+  spawned.delete(signalGroup)
+  signalGroup('SIGKILL')
   throw new Error(`${name} did not become ready at ${url}: ${logs}`)
 }
 
@@ -1814,7 +1840,7 @@ async function main() {
     report.finishedAt = new Date().toISOString()
     report.failed = failed
     await writeFile(join(EVIDENCE, 'report.json'), JSON.stringify(report, null, 2))
-    await browser?.close().catch(() => {})
+    await Promise.race([browser?.close().catch(() => {}), sleep(15_000)])
     await ui?.stop().catch(() => {})
     if (backend) {
       // Provider keys have a recognisable shape; none is kept even if a log line held one.
