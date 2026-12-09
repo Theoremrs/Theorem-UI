@@ -25,6 +25,7 @@
  *    `ProceduralWorld` owner and instance-scoped dispatch fence.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { isSecondTap, type StageTap } from './double-tap'
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
@@ -416,6 +417,8 @@ export function ProceduralStageView({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const stageViewId = `stage-3d-${scopeId}`
   const [anchors, setAnchors] = useState<Array<{ id: string; x: number; y: number }>>([])
+  const lastTap = useRef<StageTap | null>(null)
+  const doubleTapAt = useRef(Number.NEGATIVE_INFINITY)
   const probeSelection = useRef<(Record<string, unknown> & { stateDigest: string }) | null>(null)
   const displayedEvaluation = useRef<GraphEvaluationResult | null>(null)
   // The frames the stage drew, by token, as many as the renderer still picks
@@ -2268,12 +2271,31 @@ export function ProceduralStageView({
         id={`scene-${scopeId}`}
         tabIndex={0}
         aria-label={`${world.title}. Press Enter or click to select an object or the subject; press Space to play or pause. Double-click a rendered object to inspect its operator. Open More actions for exact values, construction, and appearance.`}
+        onPointerUp={event => {
+          // A double tap opens the probe as a double-click does. The stage
+          // recognises it itself: touch browsers fire `dblclick` only sometimes.
+          if (event.pointerType !== 'touch') return
+          const tap = { x: event.clientX, y: event.clientY, at: event.timeStamp }
+          if (!isSecondTap(lastTap.current, tap)) {
+            lastTap.current = tap
+            return
+          }
+          lastTap.current = null
+          doubleTapAt.current = event.timeStamp
+          const canvas = event.currentTarget
+          const bounds = canvas.getBoundingClientRect()
+          void inspectCanvasPoint(event.clientX - bounds.left, event.clientY - bounds.top, canvas)
+        }}
         onDoubleClick={event => {
+          // Already opened by the double tap this event was synthesised from.
+          if (event.timeStamp - doubleTapAt.current < 800) return
           const canvas = event.currentTarget
           const bounds = canvas.getBoundingClientRect()
           void inspectCanvasPoint(event.clientX - bounds.left, event.clientY - bounds.top, canvas)
         }}
         onClick={(e) => {
+          // The second tap's click belongs to the double tap: it must not pick again.
+          if (e.timeStamp - doubleTapAt.current < 800) return
           if (activePanel === 'inspector' && inspectorTab === 'operator') {
             const canvas = e.currentTarget
             const bounds = canvas.getBoundingClientRect()

@@ -93,6 +93,7 @@ import proceduralVectorDrawing from './procedural/vector-drawing.ts?raw'
 import proceduralVectorVisibility from './procedural/vector-visibility.ts?raw'
 import proceduralTemporal from './procedural/temporal.ts?raw'
 import proceduralOperatorProbe from './procedural/operator-probe.tsx?raw'
+import proceduralDoubleTap from './procedural/double-tap.ts?raw'
 import proceduralFieldOperators from './procedural/field-operators.ts?raw'
 import proceduralGraphComponent from './procedural/graph-component.ts?raw'
 import proceduralLiveConstructionTemporal from './procedural/live-construction-temporal.ts?raw'
@@ -268,6 +269,7 @@ export const librarySources: Record<string, Record<string, string>> = {
     'vector-visibility.ts': proceduralVectorVisibility,
     'temporal.ts': proceduralTemporal,
     'operator-probe.tsx': proceduralOperatorProbe,
+    'double-tap.ts': proceduralDoubleTap,
     'field-operators.ts': proceduralFieldOperators,
     'graph-component.ts': proceduralGraphComponent,
     'live-construction-temporal.ts': proceduralLiveConstructionTemporal,
