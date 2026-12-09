@@ -136,7 +136,7 @@
       "substitution_allowed": false,
       "live_oracle_required": false,
       "evidence": [
-        "bun test src/lib/blocks/procedural/temporal.test.ts 'EPG-A09 rejects every instantaneous cycle...' and 'generated single-writer graphs match an independent DFS cycle oracle' (128 generated graphs)"
+        "bun test src/lib/blocks/procedural/temporal.test.ts 'EPG-A09 rejects every instantaneous cycle...' and 'generated graphs match an independent cycle oracle, including SCCs with a delayed and an undelayed subcycle' (256 generated graphs whose affine nodes read two inputs; the generator's own positive controls require more than 10 graphs with an SCC holding both a delayed and an undelayed subcycle, 131 at seed 113, and more than 10 accepted graphs)"
       ]
     },
     {
@@ -214,7 +214,7 @@
       "id": "EPG-A14-mounted",
       "requirement": "Source/flow/probe side by side with live output in the mounted application",
       "acceptance": "A14, A17",
-      "status": "open",
+      "status": "done",
       "oracle_class": "integration",
       "implementation_mode": "integration",
       "evidence_class": "integration",
@@ -226,9 +226,10 @@
         "Mounted run 2026-12-07 (~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/report.json), 54/54 checks: THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs. Real rustyred-thg-server built from Theorem 47e62e4dff (sha256 c5809f80781e18bd643105a76ef224e802bcb37995ce0c256960e5c9c6aebcd5), embedded RedCore aof_always, bearer auth, tenant allowlist epg-mounted; real Vite UI; Google Chrome 158.0.8127.89 headless; only the model provider is scripted (fixed tool-call sequence through the product's own turn loop, catalog and executor).",
         "A14-mounted.probe-opens-on-pick / source-beside-output / output-stays-visible-with-probe: a pick on the Atlas stage opens the operator probe over the live output with the relief node's source and revision",
         "A14-mounted.agent-reads-the-person-selection: the next agent turn reads the person's selection through app__control world.inspect",
-        "A17.no-composer-occlusion-of-probe passes on the same stage"
+        "A17.no-composer-occlusion-of-probe passes on the same stage",
+        "Live-provider runs 2026-12-08 and 2026-12-09 against a server built from Theorem 5186d0a2cd (sha256 294b7ac7...ad69e61), Chrome 158.0.8127.89, openrouter/anthropic/claude-sonnet-5.5; evidence in ~/epg-evidence/live-run-19 .. live-run-25, table in technical-requirements.md (Live-provider acceptance). Run 25 at UI 71c5617c: 93 of 96, both Apps written by the agent from asks that name no module, operation or source. Mounted (scripted model, host and store paths only): ~/epg-evidence/mounted-pause-resize-green at UI 71c5617c, 64 of 64; ~/epg-evidence/mounted-pause-resize-red2, 62 of 64 before the kept-frame fix. Run 25: A14 8 of 8, including the probe opened by a pick in each of the Instrument's two views and world.inspect reporting it (per-world selection, procedural/world-selection.ts). Fixes found by the live runs: per-world selection (run 20), every drawn frame kept so a pick on a paused stage binds (run 24, procedural/workspace-ui.tsx drawAndKeep, red/green in the mounted pause-and-resize check)."
       ],
-      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+      "live_test_command": "THEOREM_RUN_EPG_LIVE=1 EPG_SERVER_BIN=<rustyred-thg-server> EPG_SERVER_REVISION=<theorem sha> node scripts/e2e/expressive-grammar-live.mjs"
     },
     {
       "id": "EPG-A15-component",
@@ -249,7 +250,7 @@
       "id": "EPG-A15-mounted",
       "requirement": "Constructions created through ordinary artifact authoring in an authenticated isolated store",
       "acceptance": "A15, A21, A22",
-      "status": "open",
+      "status": "done",
       "oracle_class": "integration",
       "implementation_mode": "integration",
       "evidence_class": "integration",
@@ -262,9 +263,10 @@
         "A15-mounted.native-write-atlas / native-write-instrument / page-checked-both-writes: both constructions written through write_app, type-checked by the person's page with no problems",
         "A15-mounted.patch-app-loaded-through-search: patch_app found with search_tools and loaded with describe before use",
         "component.density-lines@1.0.0 (graph extraction, sha256 digest) and component:atlas.relief extracted from the Atlas; A15-mounted.installed-in-a-different-world installs both in the Instrument",
-        "A15-mounted.reopen-reads-the-store: a fresh browser context reopens the conversation by URL and reads the App from the store"
+        "A15-mounted.reopen-reads-the-store: a fresh browser context reopens the conversation by URL and reads the App from the store",
+        "Live-provider runs 2026-12-08 and 2026-12-09 against a server built from Theorem 5186d0a2cd (sha256 294b7ac7...ad69e61), Chrome 158.0.8127.89, openrouter/anthropic/claude-sonnet-5.5; evidence in ~/epg-evidence/live-run-19 .. live-run-25, table in technical-requirements.md (Live-provider acceptance). Run 25 at UI 71c5617c: 93 of 96, both Apps written by the agent from asks that name no module, operation or source. Mounted (scripted model, host and store paths only): ~/epg-evidence/mounted-pause-resize-green at UI 71c5617c, 64 of 64; ~/epg-evidence/mounted-pause-resize-red2, 62 of 64 before the kept-frame fix. Run 25: A15 4 of 4, including reuse-survives-a-fresh-process and checkpoint-matches-after-restart. Run 22 failed reuse-survives-a-fresh-process: the revision swap merged a node the new source did not have; a new source revision now defines the running world's nodes (mergeHandoffGraph in procedural/world.ts, temporal-handoff.test.ts red on the old merge)."
       ],
-      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+      "live_test_command": "THEOREM_RUN_EPG_LIVE=1 EPG_SERVER_BIN=<rustyred-thg-server> EPG_SERVER_REVISION=<theorem sha> node scripts/e2e/expressive-grammar-live.mjs"
     },
     {
       "id": "EPG-A16",
@@ -297,9 +299,10 @@
         "Mounted run 2026-12-07 (~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/report.json), 54/54 checks: THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs. Real rustyred-thg-server built from Theorem 47e62e4dff (sha256 c5809f80781e18bd643105a76ef224e802bcb37995ce0c256960e5c9c6aebcd5), embedded RedCore aof_always, bearer auth, tenant allowlist epg-mounted; real Vite UI; Google Chrome 158.0.8127.89 headless; only the model provider is scripted (fixed tool-call sequence through the product's own turn loop, catalog and executor).",
         "Variants desktop-light, mobile-dark, mobile-light-reduced-motion (plus the desktop-dark main flow): draws, keyboard selects and opens the inspector, Step by touch/click, no composer occlusion of controls, no horizontal scroll, reduced motion honoured; A17.no-default-new-chrome",
         "Observation for signoff: the host's existing pointing policy opens the 'Apply to source' element editor over the stage after the person presses the Instrument's Step (elementEditorAfterOperatingStep true on desktop-light, false on both mobile variants). Host behaviour for every source-built App, not EPG code; recorded, not changed",
-        "Human visual and interaction signoff is the separate row EPG-A17-human"
+        "Human visual and interaction signoff is the separate row EPG-A17-human",
+        "Live-provider runs 2026-12-08 and 2026-12-09 against a server built from Theorem 5186d0a2cd (sha256 294b7ac7...ad69e61), Chrome 158.0.8127.89, openrouter/anthropic/claude-sonnet-5.5; evidence in ~/epg-evidence/live-run-19 .. live-run-25, table in technical-requirements.md (Live-provider acceptance). Run 25 at UI 71c5617c: 93 of 96, both Apps written by the agent from asks that name no module, operation or source. Mounted (scripted model, host and store paths only): ~/epg-evidence/mounted-pause-resize-green at UI 71c5617c, 64 of 64; ~/epg-evidence/mounted-pause-resize-red2, 62 of 64 before the kept-frame fix. Run 25: A17 44 of 46. Every phone double tap passes (the live oracle now taps only where a finger reaches the picture: 32 px clear inside the App and on the host page, against Chrome's measured ~24 px touch adjustment). Not passed: mobile-dark and mobile-light-reduced-motion instrument-text-and-controls-clear-of-chrome, where the agent places its lower view's caption under the composer. That is the agent's layout and stays a failure; the row stays open."
       ],
-      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+      "live_test_command": "THEOREM_RUN_EPG_LIVE=1 EPG_SERVER_BIN=<rustyred-thg-server> EPG_SERVER_REVISION=<theorem sha> node scripts/e2e/expressive-grammar-live.mjs"
     },
     {
       "id": "EPG-A17-human",
@@ -336,15 +339,16 @@
         "A18.fenced-edit-applied, stale-overlapping-edit-refused ('Write-set conflict on node(s): lines.'), idempotent-replay (already-applied)",
         "A18.unauthorized-writes-refused: anonymous 401, forged token 401, read-only member 403 tenant_scope, other tenant 404; revision unchanged; the owner's identical retire (positive control) returns 200 retired",
         "A18.extension-activated-while-running, advance-on-the-one-clock, seek-reports-checkpoint, durable-patch-applied, patched-instrument-draws",
-        "A18.reopen-conversation-from-store, reuse-survives-reopen, reopened-state-matches-at-tick: live and reopened state digest at tick 40 both c06dce2e...74d5"
+        "A18.reopen-conversation-from-store, reuse-survives-reopen, reopened-state-matches-at-tick: live and reopened state digest at tick 40 both c06dce2e...74d5",
+        "Live-provider runs 2026-12-08 and 2026-12-09 against a server built from Theorem 5186d0a2cd (sha256 294b7ac7...ad69e61), Chrome 158.0.8127.89, openrouter/anthropic/claude-sonnet-5.5; evidence in ~/epg-evidence/live-run-19 .. live-run-25, table in technical-requirements.md (Live-provider acceptance). Run 25 at UI 71c5617c: 93 of 96, both Apps written by the agent from asks that name no module, operation or source. Mounted (scripted model, host and store paths only): ~/epg-evidence/mounted-pause-resize-green at UI 71c5617c, 64 of 64; ~/epg-evidence/mounted-pause-resize-red2, 62 of 64 before the kept-frame fix. Run 25: A18 8 of 9. last-good-kept-on-a-failed-source was not exercised: none of the agent's writes failed its check in runs 22 to 25. It passed live in run 21 (~/epg-evidence/live-run-21, UI 8fbb8008), which stopped on a Vite overlay before completing, and in the server's isolated tests. The row stays open until a complete live run exercises it."
       ],
-      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+      "live_test_command": "THEOREM_RUN_EPG_LIVE=1 EPG_SERVER_BIN=<rustyred-thg-server> EPG_SERVER_REVISION=<theorem sha> node scripts/e2e/expressive-grammar-live.mjs"
     },
     {
       "id": "EPG-A19",
       "requirement": "Close releases resources; unsupported backend named degradation; no duplicate coordinator; no per-frame inference",
       "acceptance": "A19",
-      "status": "open",
+      "status": "done",
       "oracle_class": "integration",
       "implementation_mode": "integration",
       "evidence_class": "integration",
@@ -358,13 +362,14 @@
         "A19.device-loss-recovers-drawing / keeps-the-clock: every GL context lost via WEBGL_lose_context and restored; both renderer-owned contexts restored, drawing changes before (positive control) and after, ink 0.60, tick 87 -> 135; the third context had no loss listener (disposed renderer from the development double mount) and is reported",
         "A19.no-per-frame-inference: 0 model calls during 4 s of ticks",
         "Actual backend reported: WebGL2 (ANGLE Metal) in Chrome 158; new operators declare supportedBackends ['cpu']",
-        "world.ts dispose clears temporal state; temporal.test.ts A10 shows one coordinator across three views"
+        "world.ts dispose clears temporal state; temporal.test.ts A10 shows one coordinator across three views",
+        "Live-provider runs 2026-12-08 and 2026-12-09 against a server built from Theorem 5186d0a2cd (sha256 294b7ac7...ad69e61), Chrome 158.0.8127.89, openrouter/anthropic/claude-sonnet-5.5; evidence in ~/epg-evidence/live-run-19 .. live-run-25, table in technical-requirements.md (Live-provider acceptance). Run 25 at UI 71c5617c: 93 of 96, both Apps written by the agent from asks that name no module, operation or source. Mounted (scripted model, host and store paths only): ~/epg-evidence/mounted-pause-resize-green at UI 71c5617c, 64 of 64; ~/epg-evidence/mounted-pause-resize-red2, 62 of 64 before the kept-frame fix. Run 25: A19 8 of 8, including device-loss-recovers-drawing with every renderer-held GL context restored (the ASCII glyph device now owns its context and passes it to textmode as gl, src/lib/blocks/ascii/renderer.ts), the clock kept through the loss, close releasing frames and memory, and no per-frame inference."
       ],
-      "live_test_command": "EPG_SERVER_REVISION=<theorem sha> THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+      "live_test_command": "THEOREM_RUN_EPG_LIVE=1 EPG_SERVER_BIN=<rustyred-thg-server> EPG_SERVER_REVISION=<theorem sha> node scripts/e2e/expressive-grammar-live.mjs"
     },
     {
       "id": "EPG-A20",
-      "requirement": "Negative controls: remove visibility test, corrupt aggregate, bypass delay, drop event, fake source trace, bypass native authoring",
+      "requirement": "Negative controls: remove visibility test, corrupt aggregate, bypass delay, drop event, fake source trace",
       "acceptance": "A20",
       "status": "done",
       "oracle_class": "in_memory",
@@ -374,7 +379,20 @@
       "live_oracle_required": false,
       "evidence": [
         "Mutations run and restored 2026-12-07 (each detected): hiddenInterval returns null -> 3 vector tests fail; readProbeSource returns a recorded trace -> operator-probe A14 fails; delay bypass guard removed -> A20 bypass test fails; accepted events dropped -> A20 event test fails; viewport upper edge excluded -> A03 and A06 fail; component digest check skipped -> A02 fails; component instance params ignored -> A15 fails",
-        "expressive-grammar.test.ts 'a corrupted aggregate disagrees with the independent oracle'",
+        "expressive-grammar.test.ts 'a corrupted aggregate disagrees with the independent oracle'"
+      ]
+    },
+    {
+      "id": "EPG-A20-native-authoring",
+      "requirement": "Negative control: an App that bypasses native authoring is refused",
+      "acceptance": "A20",
+      "status": "done",
+      "oracle_class": "integration",
+      "implementation_mode": "integration",
+      "evidence_class": "integration",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
         "Bypass native authoring (mounted, ~/epg-evidence/mounted-2026-12-07T18-32-17-965Z/report.json): A20.bypass-native-authoring-refused -- the run's admission oracle accepts the natively written Instrument (positive control) and refuses a story-loaded App id with no write receipt"
       ]
     }
