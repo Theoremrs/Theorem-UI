@@ -530,10 +530,18 @@ function NodeFrame({
 const PANEL =
   'gap-y-0 border-t border-separator bg-artifact px-0 py-1 [border-bottom-left-radius:inherit] [border-bottom-right-radius:inherit]'
 
-const allPorts = (node: ProgramNode) => [
-  ...node.inputs.map((port) => ({ port, direction: 'in' as const })),
-  ...node.outputs.map((port) => ({ port, direction: 'out' as const })),
-]
+const allPorts = (node: ProgramNode) => {
+  const isMediaSource =
+    node.block_id === 'theorem.media.image_input' ||
+    node.block_id === 'theorem.media.photo_references'
+  const inputs = isMediaSource
+    ? node.inputs.filter((port) => port.id !== 'in')
+    : node.inputs
+  return [
+    ...inputs.map((port) => ({ port, direction: 'in' as const })),
+    ...node.outputs.map((port) => ({ port, direction: 'out' as const })),
+  ]
+}
 
 export const ProgramNodeView = memo(function ProgramNodeView({
   id,
@@ -630,8 +638,13 @@ export const ProgramNodeView = memo(function ProgramNodeView({
           </p>
         )}
         <ChosenAffordance node={node} />
-        {zoomTier === 'near' && <ParameterWidgets node={node} />}
-        <NodeOutputPreview nodeId={id} />
+        {/* Viewer-first TouchDesigner ordering: live output stage sits above parameters */}
+        {node.block_id !== 'theorem.media.image_input' && (
+          <NodeOutputPreview nodeId={id} />
+        )}
+        {zoomTier !== 'far' && (
+          <ParameterWidgets node={node} connected={connected} />
+        )}
       </BaseNodeContent>
     </NodeFrame>
   )
@@ -735,7 +748,7 @@ function NodeOutputPreview({
             src={directContentUrl}
             alt={directAssetId ?? nodeId}
             loading="lazy"
-            className={compact ? 'max-h-24 w-full object-contain' : 'max-h-36 w-full object-contain'}
+            className={compact ? 'max-h-24 w-full object-contain' : 'max-h-48 w-full object-contain'}
           />
           {/* ComfyUI ImagePreview-style resolution pill & hover/focus quick actions */}
           {!compact && widthPx && heightPx ? (

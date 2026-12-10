@@ -58,7 +58,12 @@ import {
   toFlowEdges,
 } from '@/lib/program/flow'
 import type { CanvasFlowNode, ProgramNodeData } from '@/lib/program/flow'
-import { spliceExisting, useProgramDoc } from '@/lib/program/store'
+import {
+  insertImageNode,
+  spliceExisting,
+  useProgramDoc,
+} from '@/lib/program/store'
+import { createTrackerClient } from '@/lib/tracker/api'
 import { describeError } from '@/lib/theorem/client'
 import {
   ConnectionToasts,
@@ -153,12 +158,11 @@ function Flow({
   const clearBlockPick = useWorkbenchUi((s) => s.clearBlockPick)
   const wrapperRef = useRef<HTMLElement>(null)
   const pendingPickAtRef = useRef<{ x: number; y: number } | undefined>(undefined)
+  const mediaClient = useMemo(() => createTrackerClient(), [])
 
-  const placePickedBlock = useCallback(
-    (picked: PickedBlock, at?: { x: number; y: number }) => {
-      const targetAt = at ?? pendingPickAtRef.current
-      pendingPickAtRef.current = undefined
-      const size = BLOCK_SIZES[picked.shape] ?? { width: 340, height: 240 }
+  const freeSpotFor = useCallback(
+    (size: { width: number; height: number }, at?: { x: number; y: number }) => {
+      if (at) return at
       const pane = storeApi.getState().domNode?.getBoundingClientRect()
       const defaultCenter = pane
         ? flow.screenToFlowPosition({
@@ -171,13 +175,52 @@ function Flow({
         width: n.measured?.width ?? 256,
         height: n.measured?.height ?? 140,
       }))
-      const spot = targetAt
-        ? targetAt
-        : freeSpot(
-            { x: defaultCenter.x - size.width / 2, y: defaultCenter.y - size.height / 2 },
-            existing,
-            size,
-          )
+      return freeSpot(
+        {
+          x: defaultCenter.x - size.width / 2,
+          y: defaultCenter.y - size.height / 2,
+        },
+        existing,
+        size,
+      )
+    },
+    [flow, storeApi],
+  )
+
+  const uploadImageAsNode = useCallback(
+    async (file: File, at?: { x: number; y: number }) => {
+      try {
+        const uploaded = await mediaClient.uploadMediaAsset(file, {
+          filename: file.name,
+        })
+        const spot = freeSpotFor({ width: 280, height: 260 }, at)
+        insertImageNode(uploaded.asset.assetId, spot)
+      } catch (err) {
+        refuseAt(null, describeError(err))
+      }
+    },
+    [mediaClient, freeSpotFor],
+  )
+
+  const placePickedBlock = useCallback(
+    (picked: PickedBlock, at?: { x: number; y: number }) => {
+      const targetAt = at ?? pendingPickAtRef.current
+      pendingPickAtRef.current = undefined
+      // Images placed onto a canvas become first-class connectable `Image` nodes
+      // with an Asset output handle (never dead unconnectable document cards).
+      if (picked.shape === 'image') {
+        const match = picked.markdown.match(
+          /\/api\/media\/v1\/assets\/([^)\s"'`]+)/,
+        )
+        if (match?.[1]) {
+          const assetId = decodeURIComponent(match[1])
+          const spot = freeSpotFor({ width: 280, height: 260 }, targetAt)
+          insertImageNode(assetId, spot)
+          return
+        }
+      }
+      const size = BLOCK_SIZES[picked.shape] ?? { width: 340, height: 240 }
+      const spot = freeSpotFor(size, targetAt)
       useProgramDoc.getState().addNote({
         id: `card-${crypto.randomUUID().slice(0, 8)}`,
         x: spot.x,
@@ -187,7 +230,7 @@ function Flow({
         text: picked.markdown,
       })
     },
-    [flow, storeApi],
+    [freeSpotFor],
   )
 
   const pickers = useBlockPickers<{ x: number; y: number }>({
@@ -222,7 +265,14 @@ function Flow({
       const files = [...(data?.files ?? [])]
       const text = data?.getData('text/plain').trim()
       if (files.length) {
-        void pickers.uploadFiles(files)
+        const imageFiles = files.filter(
+          (f) =>
+            f.type.startsWith('image/') ||
+            /\.(png|jpe?g|webp|gif)$/i.test(f.name),
+        )
+        const otherFiles = files.filter((f) => !imageFiles.includes(f))
+        imageFiles.forEach((file) => void uploadImageAsNode(file))
+        if (otherFiles.length) void pickers.uploadFiles(otherFiles)
       } else if (text && /^https?:\/\/\S+$/i.test(text)) {
         placePickedBlock(linkBlock(text))
       } else if (text) {
@@ -238,7 +288,7 @@ function Flow({
     }
     document.addEventListener('paste', onPaste)
     return () => document.removeEventListener('paste', onPaste)
-  }, [pickers, placePickedBlock])
+  }, [pickers, placePickedBlock, uploadImageAsNode])
   // The fitView prop resolves on the first node measured, which frames that one node.
   const measured = useNodesInitialized()
   const width = useStore((state) => state.width)
@@ -708,6 +758,7 @@ function Flow({
       canvasViewId={canvasViewId}
       title={program.name}
       showHeader={false}
+      showFloatingOutlineToggle={false}
       wrapperRef={wrapperRef}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return
@@ -722,13 +773,17 @@ function Flow({
           x: event.clientX,
           y: event.clientY,
         })
-        files.forEach(
-          (file, index) =>
-            void pickers.uploadFiles([file], {
-              x: at.x + index * 32,
-              y: at.y + index * 32,
-            }),
-        )
+        files.forEach((file, index) => {
+          const pos = { x: at.x + index * 36, y: at.y + index * 36 }
+          if (
+            file.type.startsWith('image/') ||
+            /\.(png|jpe?g|webp|gif)$/i.test(file.name)
+          ) {
+            void uploadImageAsNode(file, pos)
+          } else {
+            void pickers.uploadFiles([file], pos)
+          }
+        })
       }}
       afterFlow={pickers.element}
       onMoveStart={(event) => {
@@ -863,7 +918,7 @@ function Flow({
             className="!static !m-0 !h-28 !w-44 !rounded-none !border-0 !bg-transparent !shadow-none"
             maskColor="color-mix(in oklab, var(--surface-sheet) 65%, transparent)"
             nodeColor={(node) => {
-              if (node.selected) return 'var(--line-focus)'
+              if (node.selected) return 'var(--color-primary)'
               if (node.type === 'note') return '#94a3b8'
               const data = node.data as Partial<ProgramNodeData> | undefined
               const progNode = data?.node

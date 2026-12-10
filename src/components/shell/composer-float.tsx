@@ -100,10 +100,20 @@ export function placeComposer({
     hiddenTrack && areaBox && areaBox.width > 0
       ? areaBox.bottom - padding
       : footerBox.bottom - padding
-  const hostLeft =
-    hiddenTrack && areaBox && areaBox.width > 0 ? areaBox.left : trackBox.left
-  const hostWidth =
-    hiddenTrack && areaBox && areaBox.width > 0 ? areaBox.width : trackBox.width
+  // When the conversation track is hidden (e.g. Spaces mode), keep the composer
+  // sized to Chat's standard measure and centered strictly inside
+  // `[data-workspace-area]` so `--composer-scale` (1.1x) never overflows across
+  // the sidebar or past the viewport edge.
+  const chatMaxWidth = 680
+  const safeSideInset = 24
+  let hostLeft = trackBox.left
+  let hostWidth = trackBox.width
+  if (hiddenTrack && areaBox && areaBox.width > 0) {
+    const usable = Math.max(0, areaBox.width - safeSideInset * 2)
+    // Divide by 1.1 because `.appearance-composer-track` scales 100% by `--composer-scale: 1.1`.
+    hostWidth = Math.min(Math.round(chatMaxWidth / 1.1), Math.round(usable / 1.1))
+    hostLeft = Math.round(areaBox.left + (areaBox.width - hostWidth) / 2)
+  }
   const trackStyle = getComputedStyle(track)
   // What the track's own container queries decide (the narrow page padding and
   // avatar gutter) and the limit it resolves against the thread's viewport, so
@@ -117,6 +127,13 @@ export function placeComposer({
   ]) {
     const value = trackStyle.getPropertyValue(name)
     if (value) place(float.host, name, value)
+  }
+  if (hiddenTrack && areaBox && areaBox.width > 0) {
+    const limitPx = Math.max(
+      240,
+      Math.min(chatMaxWidth, Math.round(areaBox.width - safeSideInset * 2)),
+    )
+    place(float.host, '--appearance-composer-limit', `${limitPx}px`)
   }
   // The height the transcript loses is the composer's own: the footer is down
   // to the placeholder now, and measuring the footer would make the placeholder
@@ -260,42 +277,76 @@ export function useFloatingComposerInset(fallbackPx = 0): {
   bottomPx: number
   heightPx: number
   visible: boolean
+  areaLeft: number
+  areaWidth: number
 } {
   const float = useComposerFloat()
   const [metrics, setMetrics] = useState({
     bottomPx: fallbackPx,
     heightPx: 0,
     visible: false,
+    areaLeft: 0,
+    areaWidth: 0,
   })
   useEffect(() => {
     const hostEl = float?.host
     const trackEl = float?.track
+    const areaEl = document.querySelector<HTMLElement>('[data-workspace-area]')
+    const measureArea = () => {
+      const box = areaEl?.getBoundingClientRect()
+      return box && box.width > 0
+        ? { areaLeft: Math.round(box.left), areaWidth: Math.round(box.width) }
+        : { areaLeft: 0, areaWidth: 0 }
+    }
     if (!hostEl || !trackEl) {
-      setMetrics({ bottomPx: fallbackPx, heightPx: 0, visible: false })
+      setMetrics({
+        bottomPx: fallbackPx,
+        heightPx: 0,
+        visible: false,
+        ...measureArea(),
+      })
       return
     }
     let frame = 0
     const measure = () => {
       frame = 0
+      const area = measureArea()
       const card =
         trackEl.querySelector<HTMLElement>(COMPOSER) ??
         (trackEl.children.length > 0 ? trackEl : null)
       if (!card) {
-        setMetrics({ bottomPx: fallbackPx, heightPx: 0, visible: false })
+        setMetrics({
+          bottomPx: fallbackPx,
+          heightPx: 0,
+          visible: false,
+          ...area,
+        })
         return
       }
       const rect = card.getBoundingClientRect()
       if (rect.height <= 0 || rect.width <= 0) {
-        setMetrics({ bottomPx: fallbackPx, heightPx: 0, visible: false })
+        setMetrics({
+          bottomPx: fallbackPx,
+          heightPx: 0,
+          visible: false,
+          ...area,
+        })
         return
       }
       const bottomOffset = Math.max(0, window.innerHeight - rect.top)
       setMetrics((prev) =>
         Math.abs(prev.bottomPx - bottomOffset) < 1 &&
         Math.abs(prev.heightPx - rect.height) < 1 &&
+        prev.areaLeft === area.areaLeft &&
+        prev.areaWidth === area.areaWidth &&
         prev.visible
           ? prev
-          : { bottomPx: bottomOffset, heightPx: rect.height, visible: true },
+          : {
+              bottomPx: bottomOffset,
+              heightPx: rect.height,
+              visible: true,
+              ...area,
+            },
       )
     }
     const queue = () => {
@@ -306,6 +357,7 @@ export function useFloatingComposerInset(fallbackPx = 0): {
       typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(queue)
     resize?.observe(hostEl)
     resize?.observe(trackEl)
+    if (areaEl) resize?.observe(areaEl)
     const mutation =
       typeof MutationObserver === 'undefined'
         ? undefined

@@ -1,10 +1,21 @@
 // Unified Spaces sidebar matching the consolidated data model:
 //   Spaces (durable spatial organization) -> Unified computational canvases
-//   + Free canvases (ungrouped canvases living independently at top level)
-// Mirrors Chat's Projects → Threads rhythm (`components/organize/organized-panel.tsx`),
-// lets users create free canvases or canvases inside any Space, move canvases between
-// Spaces and Free, search across all canvases, and manage live GPU compute connectivity.
+//   + Canvases (free / ungrouped canvases below Spaces)
+// Uses `@dnd-kit/core` so canvases can be dragged into any Space or back out
+// to Free canvases, a clean Search icon triggering the Command Palette (⌘K),
+// and contextual GPU compute connectivity in the footer.
 import { ContextMenu } from '@base-ui/react/context-menu'
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  pointerWithin,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core'
+import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { FolderInput, Sparkles, Unlink } from 'lucide-react'
@@ -35,8 +46,8 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from '@/components/coss/sidebar'
-import { Input } from '@/components/coss/input'
 import { FilesystemItem, FilesystemMarks } from '@/components/ui/filesystem-item'
+import { useCommandPalette } from '@/components/shell/command-palette'
 import { useActiveProject } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
 import { ComputeMachinePopover } from '@/components/program/compute-machine-popover'
@@ -74,6 +85,27 @@ type SpacesSearch = {
   sessions?: string
 }
 
+type CanvasDragPayload = {
+  programId: string
+  name: string
+  fromProjectId: string | undefined
+}
+
+type SpaceDropPayload = {
+  projectId: string | undefined
+}
+
+const dropHighlight = 'rounded-lg bg-selected/55 outline-1 outline-focus'
+
+function cancelReleaseClick() {
+  const cancel = (event: Event) => event.preventDefault()
+  window.addEventListener('click', cancel, { capture: true, once: true })
+  setTimeout(
+    () => window.removeEventListener('click', cancel, { capture: true }),
+    50,
+  )
+}
+
 function useSpaceOpen(key: string, fallback: boolean) {
   const open = useShell((s) => s.organizeOpen[key] ?? fallback)
   const set = useShell((s) => s.setOrganizeOpen)
@@ -101,7 +133,6 @@ function useMoveCanvasToSpace() {
       projectId: string | undefined
     }) => {
       const spaceId = projectId ? spaceIdFor(projectId) : undefined
-      // If this canvas is currently open on screen, update it live so autosave writes it cleanly.
       const openDoc = useProgramDoc.getState()
       if (openDoc.nodeId === programId && openDoc.program) {
         openDoc.setSpaceMembership({ projectId, spaceId })
@@ -153,6 +184,16 @@ function CanvasProgramRow({
   const linkSearch = owningProjectId
     ? { program: program.node_id, space: owningProjectId }
     : { program: program.node_id }
+
+  const dragData: CanvasDragPayload = {
+    programId: program.node_id,
+    name: program.name || 'Untitled canvas',
+    fromProjectId: owningProjectId,
+  }
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `canvas:${program.node_id}`,
+    data: dragData,
+  })
 
   const triggerInner = (
     <>
@@ -240,7 +281,12 @@ function CanvasProgramRow({
 
   if (nested) {
     return (
-      <SidebarMenuSubItem className={TREE_TICK}>
+      <SidebarMenuSubItem
+        ref={setNodeRef}
+        className={cn(TREE_TICK, isDragging && 'opacity-40')}
+        {...listeners}
+        {...attributes}
+      >
         <ContextMenu.Root>
           <ContextMenu.Trigger
             render={
@@ -261,7 +307,12 @@ function CanvasProgramRow({
   }
 
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem
+      ref={setNodeRef}
+      className={cn(isDragging && 'opacity-40')}
+      {...listeners}
+      {...attributes}
+    >
       <ContextMenu.Root>
         <ContextMenu.Trigger
           render={
@@ -306,15 +357,14 @@ function LegacyBoardRow({
       }
       onClick={() => {
         if (projectId) useShell.getState().setProjectId(projectId)
-        useCanvasView.getState().switchTo({
-          spaceId: canvas.id,
-          title: canvas.title,
-        })
+        useCanvasView
+          .getState()
+          .switchTo({ spaceId: canvas.id, title: canvas.title })
       }}
     />
   )
 
-  const inner = (
+  const content = (
     <>
       <Icon.Canvas className="size-3.5 shrink-0 text-ink-muted" />
       <span className="min-w-0 flex-1 truncate">{canvas.title}</span>
@@ -324,12 +374,16 @@ function LegacyBoardRow({
   const menu = (
     <MenuPopup anchor={undefined} className="min-w-44">
       <MenuItem onClick={() => onDuplicate(canvas)}>
-        <Icon.Fork className="size-4" />
-        Duplicate canvas
+        <Icon.Copy className="size-4" />
+        Duplicate
       </MenuItem>
-      <MenuItem onClick={() => onArchive(canvas)}>
+      <MenuSeparator />
+      <MenuItem
+        className="text-destructive focus:text-destructive"
+        onClick={() => onArchive(canvas)}
+      >
         <Icon.Delete className="size-4" />
-        Archive canvas
+        Archive
       </MenuItem>
     </MenuPopup>
   )
@@ -348,7 +402,7 @@ function LegacyBoardRow({
               />
             }
           >
-            {inner}
+            {content}
           </ContextMenu.Trigger>
           {menu}
         </ContextMenu.Root>
@@ -369,7 +423,7 @@ function LegacyBoardRow({
             />
           }
         >
-          {inner}
+          {content}
         </ContextMenu.Trigger>
         {menu}
       </ContextMenu.Root>
@@ -390,6 +444,7 @@ function SpaceGroupRow({
   onDuplicateBoard,
   onArchiveBoard,
   creatingCanvas,
+  dragging,
 }: {
   project: Theorem.Project
   allSpaces: readonly Theorem.Project[]
@@ -403,6 +458,7 @@ function SpaceGroupRow({
   onDuplicateBoard: (canvas: SavedCanvasSummary) => void
   onArchiveBoard: (canvas: SavedCanvasSummary) => void
   creatingCanvas: boolean
+  dragging: CanvasDragPayload | undefined
 }) {
   const navigate = useNavigate()
   const rootSpaceId = spaceIdFor(project.projectId)
@@ -412,15 +468,26 @@ function SpaceGroupRow({
     activeCanvasId === rootSpaceId
 
   const [storedOpen, setOpen] = useSpaceOpen(
-    `space:${project.projectId}`,
-    isDefaultSpace || hasActiveChild || programs.length > 0,
+    `space-tree:${project.projectId}`,
+    isDefaultSpace || programs.length > 0,
   )
   const open = storedOpen || hasActiveChild
   const subtree = `space-tree-${project.projectId}`
   const totalCount = programs.length + spatialCanvases.length
 
+  const { setNodeRef, isOver } = useDroppable({
+    id: `space-drop:${project.projectId}`,
+    data: { projectId: project.projectId } satisfies SpaceDropPayload,
+  })
+  const canAccept = Boolean(
+    dragging && dragging.fromProjectId !== project.projectId,
+  )
+
   return (
-    <SidebarMenuItem className="group/space">
+    <SidebarMenuItem
+      ref={setNodeRef}
+      className={cn('group/space', isOver && canAccept && dropHighlight)}
+    >
       <FilesystemItem
         open={open}
         row={
@@ -469,7 +536,7 @@ function SpaceGroupRow({
                   }}
                 >
                   <Icon.Canvas className="size-4" />
-                  Open legacy Space board
+                  Open legacy board
                 </MenuItem>
                 <MenuItem
                   onClick={() =>
@@ -543,13 +610,96 @@ function SpaceGroupRow({
           ))}
 
           {totalCount === 0 && (
-            <SidebarMenuSubItem className="px-2 py-1 text-xs text-ink-faint">
-              No canvases yet
+            <SidebarMenuSubItem className={TREE_TICK}>
+              <SidebarMenuSubButton
+                data-appearance-recipe="ui.label"
+                className="w-full translate-x-0 gap-1.5 text-ink-muted hover:text-ink"
+                render={
+                  <button
+                    type="button"
+                    disabled={creatingCanvas}
+                    onClick={() => onNewCanvas(project.projectId)}
+                  />
+                }
+              >
+                <Icon.Add className="size-3.5 shrink-0" />
+                <span>Add canvas</span>
+              </SidebarMenuSubButton>
             </SidebarMenuSubItem>
           )}
         </SidebarMenuSub>
       </FilesystemItem>
     </SidebarMenuItem>
+  )
+}
+
+function FreeCanvasesSection({
+  freePrograms,
+  freeBoards,
+  allSpaces,
+  activeProgramId,
+  activeCanvasId,
+  onMoveCanvas,
+  onDuplicateBoard,
+  onArchiveBoard,
+  dragging,
+}: {
+  freePrograms: readonly ProgramSummary[]
+  freeBoards: readonly SavedCanvasSummary[]
+  allSpaces: readonly Theorem.Project[]
+  activeProgramId: string | undefined
+  activeCanvasId: string | undefined
+  onMoveCanvas: (programId: string, projectId: string | undefined) => void
+  onDuplicateBoard: (canvas: SavedCanvasSummary) => void
+  onArchiveBoard: (canvas: SavedCanvasSummary) => void
+  dragging: CanvasDragPayload | undefined
+}) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: 'free-canvases-drop',
+    data: { projectId: undefined } satisfies SpaceDropPayload,
+  })
+  const canAccept = Boolean(dragging && dragging.fromProjectId !== undefined)
+  const hasItems = freePrograms.length > 0 || freeBoards.length > 0
+  if (!hasItems && !canAccept) return null
+
+  return (
+    <SidebarGroup
+      ref={setNodeRef}
+      className={cn('p-0 pt-2', isOver && canAccept && dropHighlight)}
+    >
+      <SidebarGroupLabel data-appearance-recipe="ui.section" className="px-2">
+        Canvases
+      </SidebarGroupLabel>
+      <SidebarGroupContent>
+        <SidebarMenu className="gap-px">
+          {freePrograms.map((program) => (
+            <CanvasProgramRow
+              key={program.node_id}
+              program={program}
+              owningProjectId={undefined}
+              allSpaces={allSpaces}
+              active={activeProgramId === program.node_id}
+              onMove={onMoveCanvas}
+            />
+          ))}
+          {freeBoards.map((canvas) => (
+            <LegacyBoardRow
+              key={canvas.id}
+              canvas={canvas}
+              projectId={undefined}
+              active={!activeProgramId && activeCanvasId === canvas.id}
+              onDuplicate={onDuplicateBoard}
+              onArchive={onArchiveBoard}
+            />
+          ))}
+          {!hasItems && canAccept && (
+            <li className="px-2 py-2 text-xs text-ink-muted">
+              Drop here to make canvas free
+            </li>
+          )}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
   )
 }
 
@@ -574,8 +724,10 @@ function SessionGraphsGroup() {
   }
   if (!graphs.error && !graphs.data?.length) return null
   return (
-    <SidebarGroup>
-      <SidebarGroupLabel>Session graphs</SidebarGroupLabel>
+    <SidebarGroup className="p-0 pt-2">
+      <SidebarGroupLabel data-appearance-recipe="ui.section" className="px-2">
+        Session graphs
+      </SidebarGroupLabel>
       <SidebarGroupContent>
         <ToolError error={graphs.error} />
         <SidebarMenu>
@@ -607,12 +759,24 @@ export function SpacesSidebar() {
   const queryClient = useQueryClient()
   const search = useSearch({ strict: false }) as SpacesSearch
   const {
-    projects,
+    projects: rawProjects,
     project: activeProject,
     isPending: loadingProjects,
   } = useActiveProject()
-  const [query, setQuery] = useState('')
+  const { data: organization } = useOrganization()
+  // Exclude system Chats inbox from Spaces so users only see real Spaces.
+  const spaces = useMemo(() => {
+    const inboxIds = new Set(
+      (organization?.projects ?? [])
+        .filter((p) => p.isInbox)
+        .map((p) => p.projectId),
+    )
+    return rawProjects.filter(
+      (p) => !inboxIds.has(p.projectId) && !(p as { isInbox?: boolean }).isInbox,
+    )
+  }, [rawProjects, organization?.projects])
   const [creatingSpace, setCreatingSpace] = useState(false)
+  const [dragging, setDragging] = useState<CanvasDragPayload>()
 
   const programsQuery = useQuery({
     queryKey: programKeys.list(),
@@ -662,41 +826,37 @@ export function SpacesSidebar() {
     },
   })
 
-  const needle = query.trim().toLowerCase()
-  const defaultProjectId = activeProject?.projectId ?? projects[0]?.projectId
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  )
 
-  // Separate Free (ungrouped) canvases from Space-grouped canvases so canvases
-  // can belong to a Space OR live freely at top level.
+  const defaultSpaceId =
+    spaces.find((p) => p.projectId === activeProject?.projectId)?.projectId ??
+    spaces[0]?.projectId
+
   const grouped = useMemo(() => {
-    const projectIds = new Set(projects.map((p) => p.projectId))
+    const spaceIds = new Set(spaces.map((p) => p.projectId))
     const freePrograms: ProgramSummary[] = []
     const freeBoards: SavedCanvasSummary[] = []
-    const programsByProject = new Map<string, ProgramSummary[]>()
-    const boardsByProject = new Map<string, SavedCanvasSummary[]>()
+    const programsBySpace = new Map<string, ProgramSummary[]>()
+    const boardsBySpace = new Map<string, SavedCanvasSummary[]>()
 
-    for (const p of projects) {
-      programsByProject.set(p.projectId, [])
-      boardsByProject.set(p.projectId, [])
+    for (const s of spaces) {
+      programsBySpace.set(s.projectId, [])
+      boardsBySpace.set(s.projectId, [])
     }
 
     for (const prog of programsQuery.data ?? []) {
-      if (
-        needle &&
-        !prog.name.toLowerCase().includes(needle) &&
-        !prog.intent.toLowerCase().includes(needle)
-      ) {
-        continue
-      }
-      let targetProjectId =
-        prog.project_id && projectIds.has(prog.project_id)
+      let targetSpaceId =
+        prog.project_id && spaceIds.has(prog.project_id)
           ? prog.project_id
           : undefined
-      if (!targetProjectId && prog.space_id?.startsWith('space:project:')) {
+      if (!targetSpaceId && prog.space_id?.startsWith('space:project:')) {
         const extracted = prog.space_id.slice('space:project:'.length)
-        if (projectIds.has(extracted)) targetProjectId = extracted
+        if (spaceIds.has(extracted)) targetSpaceId = extracted
       }
-      if (targetProjectId) {
-        programsByProject.get(targetProjectId)?.push(prog)
+      if (targetSpaceId) {
+        programsBySpace.get(targetSpaceId)?.push(prog)
       } else {
         freePrograms.push(prog)
       }
@@ -704,24 +864,23 @@ export function SpacesSidebar() {
 
     for (const canvas of savedCanvasesQuery.data ?? []) {
       if (canvas.role === 'project') continue
-      if (needle && !canvas.title.toLowerCase().includes(needle)) continue
-      let targetProjectId =
-        canvas.projectId && projectIds.has(canvas.projectId)
+      let targetSpaceId =
+        canvas.projectId && spaceIds.has(canvas.projectId)
           ? canvas.projectId
           : undefined
-      if (!targetProjectId && canvas.parent?.startsWith('space:project:')) {
+      if (!targetSpaceId && canvas.parent?.startsWith('space:project:')) {
         const extracted = canvas.parent.slice('space:project:'.length)
-        if (projectIds.has(extracted)) targetProjectId = extracted
+        if (spaceIds.has(extracted)) targetSpaceId = extracted
       }
-      if (targetProjectId) {
-        boardsByProject.get(targetProjectId)?.push(canvas)
+      if (targetSpaceId) {
+        boardsBySpace.get(targetSpaceId)?.push(canvas)
       } else {
         freeBoards.push(canvas)
       }
     }
 
-    return { freePrograms, freeBoards, programsByProject, boardsByProject }
-  }, [projects, programsQuery.data, savedCanvasesQuery.data, needle])
+    return { freePrograms, freeBoards, programsBySpace, boardsBySpace }
+  }, [spaces, programsQuery.data, savedCanvasesQuery.data])
 
   const handleNewFreeCanvas = () => {
     newGraph.mutate({})
@@ -729,47 +888,81 @@ export function SpacesSidebar() {
 
   const handleNewSpaceCanvas = (projectId: string) => {
     useShell.getState().setProjectId(projectId)
+    useShell.getState().setOrganizeOpen(`space-tree:${projectId}`, true)
     newGraph.mutate({
       projectId,
       spaceId: spaceIdFor(projectId),
     })
   }
 
+  const handleDragStart = ({ active }: DragStartEvent) => {
+    const payload = active.data.current as CanvasDragPayload | undefined
+    if (payload?.programId) setDragging(payload)
+  }
+
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    setDragging(undefined)
+    cancelReleaseClick()
+    if (!over) return
+    const payload = active.data.current as CanvasDragPayload | undefined
+    const target = over.data.current as SpaceDropPayload | undefined
+    if (!payload?.programId || !target) return
+    if (payload.fromProjectId === target.projectId) return
+    if (target.projectId) {
+      useShell.getState().setOrganizeOpen(`space-tree:${target.projectId}`, true)
+    }
+    moveCanvas.mutate({
+      programId: payload.programId,
+      projectId: target.projectId,
+    })
+  }
+
+  const handleDragCancel = () => {
+    setDragging(undefined)
+    cancelReleaseClick()
+  }
+
   const viewingLegacyBoard = Boolean(search.canvas && !search.program)
 
   return (
     <div data-slot="spaces-sidebar" className="flex h-full min-h-0 flex-col">
-      {/* Top search + New canvas (creates a free unified canvas by default) */}
-      <div className="flex shrink-0 flex-col gap-1.5 px-2 pt-2 pb-1">
-        <div className="relative">
-          <Icon.Search
-            aria-hidden="true"
-            className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-faint"
-          />
-          <Input
-            size="sm"
-            aria-label="Search canvases"
-            placeholder="Search canvases…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="[&_input]:ps-7 [&_input]:text-xs"
-          />
-        </div>
+      {/* Clean top bar aligned with Chat's WorkspaceHeader + un-encapsulated Search icon (⌘K) */}
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-3 pb-1.5">
+        <span className="truncate text-[1.0625rem] leading-tight font-semibold text-ink">
+          Spaces
+        </span>
         <button
           type="button"
-          disabled={newGraph.isPending}
-          onClick={handleNewFreeCanvas}
-          className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm font-medium text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50"
+          aria-label="Search (⌘K)"
+          title="Search (⌘K)"
+          onClick={() => useCommandPalette.getState().setOpen(true)}
+          className="inline-flex size-7 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
         >
-          <Icon.AddNode aria-hidden="true" className="size-4 text-ink-muted" />
-          <span>{newGraph.isPending ? 'Creating canvas…' : 'New canvas'}</span>
+          <Icon.Search aria-hidden="true" className="size-4" />
         </button>
       </div>
+
+      {/* Primary New canvas action (matching Chat's New thread button) */}
+      <SidebarMenu className="shrink-0 px-2 pb-1">
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            data-appearance-recipe="ui.label"
+            disabled={newGraph.isPending}
+            className="text-ink-muted hover:bg-hover hover:text-ink"
+            onClick={handleNewFreeCanvas}
+          >
+            <Icon.AddNode aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">
+              {newGraph.isPending ? 'Creating canvas…' : 'New canvas'}
+            </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
 
       <SidebarContent
         role="navigation"
         aria-label="Spaces and canvases"
-        className="min-h-0 flex-1 overflow-y-auto px-1 [overscroll-behavior:contain] [scrollbar-gutter:stable]"
+        className="min-h-0 flex-1 gap-0 overflow-y-auto px-2 pb-3 [overscroll-behavior:contain] [scrollbar-gutter:stable]"
       >
         <ToolError
           error={
@@ -781,88 +974,97 @@ export function SpacesSidebar() {
           }
         />
 
-        {/* Free / ungrouped canvases at top level */}
-        {(grouped.freePrograms.length > 0 || grouped.freeBoards.length > 0) && (
-          <SidebarGroup className="p-0 pb-1">
-            <SidebarGroupLabel className="px-2">Canvases</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {grouped.freePrograms.map((program) => (
-                  <CanvasProgramRow
-                    key={program.node_id}
-                    program={program}
-                    owningProjectId={undefined}
-                    allSpaces={projects}
-                    active={search.program === program.node_id}
-                    onMove={(programId, projectId) =>
-                      moveCanvas.mutate({ programId, projectId })
-                    }
-                  />
-                ))}
-                {grouped.freeBoards.map((canvas) => (
-                  <LegacyBoardRow
-                    key={canvas.id}
-                    canvas={canvas}
-                    projectId={undefined}
-                    active={!search.program && search.canvas === canvas.id}
-                    onDuplicate={(c) => duplicateBoard.mutate(c)}
-                    onArchive={(c) => archiveBoard.mutate(c)}
-                  />
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        )}
+        <DndContext
+          sensors={sensors}
+          collisionDetection={pointerWithin}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onDragCancel={handleDragCancel}
+        >
+          <div className="flex flex-1 flex-col pt-1.5">
+            {/* 1. Spaces FIRST (durable spatial organization) */}
+            <SidebarGroup className="p-0">
+              <SidebarGroupLabel
+                data-appearance-recipe="ui.section"
+                className="px-2"
+              >
+                Spaces
+              </SidebarGroupLabel>
+              <SidebarGroupAction
+                aria-label="New space"
+                title="New space"
+                className="top-1 right-1"
+                onClick={() => setCreatingSpace(true)}
+              >
+                <Icon.Add className="size-3.5" />
+              </SidebarGroupAction>
+              <SidebarGroupContent>
+                <SidebarMenu className="gap-px">
+                  {(loadingProjects || programsQuery.isPending) &&
+                    spaces.length === 0 && (
+                      <>
+                        <SidebarMenuSkeleton />
+                        <SidebarMenuSkeleton />
+                      </>
+                    )}
+                  {spaces.map((space) => (
+                    <SpaceGroupRow
+                      key={space.projectId}
+                      project={space}
+                      allSpaces={spaces}
+                      isDefaultSpace={space.projectId === defaultSpaceId}
+                      programs={
+                        grouped.programsBySpace.get(space.projectId) ?? []
+                      }
+                      spatialCanvases={
+                        grouped.boardsBySpace.get(space.projectId) ?? []
+                      }
+                      activeProgramId={search.program}
+                      activeCanvasId={search.canvas}
+                      onNewCanvas={handleNewSpaceCanvas}
+                      onMoveCanvas={(programId, projectId) =>
+                        moveCanvas.mutate({ programId, projectId })
+                      }
+                      onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
+                      onArchiveBoard={(c) => archiveBoard.mutate(c)}
+                      creatingCanvas={newGraph.isPending}
+                      dragging={dragging}
+                    />
+                  ))}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
 
-        {/* Spaces grouping canvases */}
-        <SidebarGroup className="p-0">
-          <SidebarGroupLabel className="px-2">Spaces</SidebarGroupLabel>
-          <SidebarGroupAction
-            aria-label="New space"
-            title="New space"
-            onClick={() => setCreatingSpace(true)}
-          >
-            <Icon.Add className="size-3.5" />
-          </SidebarGroupAction>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {(loadingProjects || programsQuery.isPending) &&
-                projects.length === 0 && (
-                  <>
-                    <SidebarMenuSkeleton />
-                    <SidebarMenuSkeleton />
-                    <SidebarMenuSkeleton />
-                  </>
-                )}
-              {projects.map((proj) => (
-                <SpaceGroupRow
-                  key={proj.projectId}
-                  project={proj}
-                  allSpaces={projects}
-                  isDefaultSpace={proj.projectId === defaultProjectId}
-                  programs={grouped.programsByProject.get(proj.projectId) ?? []}
-                  spatialCanvases={
-                    grouped.boardsByProject.get(proj.projectId) ?? []
-                  }
-                  activeProgramId={search.program}
-                  activeCanvasId={search.canvas}
-                  onNewCanvas={handleNewSpaceCanvas}
-                  onMoveCanvas={(programId, projectId) =>
-                    moveCanvas.mutate({ programId, projectId })
-                  }
-                  onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
-                  onArchiveBoard={(c) => archiveBoard.mutate(c)}
-                  creatingCanvas={newGraph.isPending}
-                />
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+            {/* 2. Free / ungrouped Canvases BELOW Spaces */}
+            <FreeCanvasesSection
+              freePrograms={grouped.freePrograms}
+              freeBoards={grouped.freeBoards}
+              allSpaces={spaces}
+              activeProgramId={search.program}
+              activeCanvasId={search.canvas}
+              onMoveCanvas={(programId, projectId) =>
+                moveCanvas.mutate({ programId, projectId })
+              }
+              onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
+              onArchiveBoard={(c) => archiveBoard.mutate(c)}
+              dragging={dragging}
+            />
 
-        <SessionGraphsGroup />
+            <SessionGraphsGroup />
+          </div>
+
+          <DragOverlay dropAnimation={null}>
+            {dragging && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-separator bg-raised/95 px-2.5 py-1.5 text-xs font-medium text-ink shadow-md backdrop-blur-md">
+                <Icon.Graph className="size-3.5 text-ink-muted" />
+                <span className="max-w-44 truncate">{dragging.name}</span>
+              </div>
+            )}
+          </DragOverlay>
+        </DndContext>
 
         {viewingLegacyBoard && activeProject && (
-          <details className="mt-2 px-2 pb-2">
+          <details className="mt-2 px-1 pb-2">
             <summary className="cursor-pointer rounded-md px-1 py-1 text-xs font-medium text-ink-muted select-none hover:bg-hover hover:text-ink">
               Items on this board
             </summary>
@@ -883,6 +1085,7 @@ export function SpacesSidebar() {
       </div>
 
       <NewProjectDialog
+        kind="space"
         open={creatingSpace}
         onOpenChange={setCreatingSpace}
         onCreated={(projectId) => {

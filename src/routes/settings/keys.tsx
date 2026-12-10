@@ -273,18 +273,22 @@ function MachineRow({ machine }: { machine: ComputeMachine }) {
     <>
       <SettingsRow
         Mark={Icon.Terminal}
-        title={machine.name}
-        description={
-          <span className="flex flex-wrap items-center gap-1.5">
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            <span>{machine.name}</span>
             <Badge variant="success">
               {machine.last4 ? `Connected · ····${machine.last4}` : 'Connected'}
             </Badge>
-            <span className="font-mono text-xs text-ink-muted">{machine.url}</span>
-            {machine.capabilities.slice(0, 4).map((capability) => (
-              <Badge key={capability} variant="outline">
-                {capability}
-              </Badge>
-            ))}
+          </span>
+        }
+        description={
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
+            <span className="truncate">{machine.url}</span>
+            {machine.capabilities.length > 0 && (
+              <span className="text-ink-faint">
+                · {machine.capabilities.slice(0, 3).join(', ')}
+              </span>
+            )}
           </span>
         }
       >
@@ -407,7 +411,7 @@ function MachineForm({
             name="name"
             type="text"
             autoComplete="off"
-            placeholder="Optional"
+            placeholder="e.g. RunPod GPU"
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
@@ -425,7 +429,7 @@ function MachineForm({
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder="https://..."
+            placeholder="https://api.runpod.ai"
             aria-invalid={urlInvalid}
             aria-describedby={error ? errorId : undefined}
             value={url}

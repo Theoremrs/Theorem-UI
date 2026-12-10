@@ -6,24 +6,13 @@
 // No permanent 384px right inspector, no default global top action strip, and no
 // blocking bottom validation alert banner. The spatial workbench and live output
 // take the full frame while the shared Theorem composer + quiet dock float cleanly.
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useDebouncedValue } from '@tanstack/react-pacer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { SharedCanvasProvider } from '@/components/canvas-host/shared-canvas-host'
-import { Input } from '@/components/coss/input'
-import {
-  Menu,
-  MenuItem,
-  MenuPopup,
-  MenuSeparator,
-  MenuTrigger,
-} from '@/components/coss/menu'
-import { Icon } from '@/components/icons'
 import { SessionGraphSurface } from '@/components/sessions/session-graph-canvas'
 import { useFloatingComposerInset } from '@/components/shell/composer-float'
-import { useProjects } from '@/components/shell/projects'
-import { spaceIdFor } from '@/lib/theorem/spaces'
 import type { LoadedProgram, ProgramLayout } from '@/lib/program/api'
 import {
   loadProgram,
@@ -32,8 +21,7 @@ import {
   validateEdge,
   validateProgram,
 } from '@/lib/program/api'
-import { lintProgram } from '@/lib/program/compute'
-import type { LintDiagnostic, LintSeverity } from '@/lib/program/compute'
+import type { LintSeverity } from '@/lib/program/compute'
 import type { ProgramDefinition } from '@/lib/program/contracts'
 import { layoutProgram } from '@/lib/program/flow'
 import type { ProgramNodeData } from '@/lib/program/flow'
@@ -43,7 +31,6 @@ import { describeError } from '@/lib/theorem/client'
 import { NativeToolError } from '@/lib/theorem/native'
 import { parseScope, scopeParam } from '@/lib/theorem/sessions'
 import type { SpacesSearch, WorkbenchRepresentation } from '@/routes/_chat/spaces'
-import { ComputeMachinePopover } from './compute-machine-popover'
 import { ContextualInspector } from './contextual-inspector'
 import { GraphsHome } from './graphs-home'
 import { ProgramCanvas } from './program-canvas'
@@ -121,27 +108,6 @@ function useAutosave() {
 
 const SEVERITY_ORDER: Array<LintSeverity> = ['error', 'warning', 'info']
 
-/** Theorem lints the definition, so each finding lands on the node it names. */
-function useProgramLint(nodeId: string) {
-  const revision = useProgramDoc((doc) => doc.definitionRevision)
-  const open = useProgramDoc((doc) => doc.program !== undefined)
-  const [settled] = useDebouncedValue(revision, { wait: 500 })
-  const lint = useQuery({
-    queryKey: [...programKeys.all, 'lint', nodeId, settled],
-    queryFn: () => lintProgram(useProgramDoc.getState().program!),
-    enabled: open,
-    retry: false,
-  })
-  useEffect(() => {
-    if (!lint.data) return
-    const byNode: Record<string, Array<LintDiagnostic>> = {}
-    for (const diagnostic of lint.data.report.diagnostics) {
-      ;(byNode[diagnostic.subject] ??= []).push(diagnostic)
-    }
-    useProgramDoc.getState().setDiagnostics(byNode)
-  }, [lint.data])
-}
-
 /**
  * Whole-program validation follows the definition, not the layout: positions never
  * reach it. Anything short of Theorem's answer leaves the verdict undetermined.
@@ -178,111 +144,6 @@ function useProgramValidation() {
       live = false
     }
   }, [settled, open])
-}
-
-/** Quiet top-left Space / Canvas title breadcrumb with Space assignment & inline rename. */
-function WorkbenchBreadcrumb() {
-  const program = useProgramDoc((doc) => doc.program)
-  const setIdentity = useProgramDoc((doc) => doc.setIdentity)
-  const setSpaceMembership = useProgramDoc((doc) => doc.setSpaceMembership)
-  const projects = useProjects()
-  const saving = useIsMutating({ mutationKey: [...programKeys.all, 'save'] }) > 0
-
-  const [draftName, setDraftName] = useState(program?.name ?? '')
-  const [seenName, setSeenName] = useState(program?.name ?? '')
-  if (program && seenName !== program.name) {
-    setSeenName(program.name)
-    setDraftName(program.name)
-  }
-
-  if (!program) return null
-
-  const projectId =
-    typeof program.metadata.project_id === 'string'
-      ? program.metadata.project_id
-      : undefined
-  const spaceTitle = projects.data?.find((p) => p.projectId === projectId)?.title
-  const availableSpaces = projects.data ?? []
-
-  return (
-    <nav
-      aria-label="Canvas"
-      data-slot="workbench-breadcrumb"
-      className="pointer-events-auto flex max-w-[min(440px,62vw)] items-center gap-1 rounded-lg border border-separator/75 bg-raised/88 px-2.5 py-1 text-xs shadow-xs backdrop-blur-md"
-    >
-      <Menu>
-        <MenuTrigger
-          render={
-            <button
-              type="button"
-              aria-label="Assign canvas to a Space"
-              title="Change Space or make canvas free"
-              className="inline-flex max-w-36 shrink-0 items-center gap-1 rounded px-1 py-0.5 text-xs text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
-            />
-          }
-        >
-          <span className="truncate">{spaceTitle ?? 'Free canvas'}</span>
-          <Icon.ChevronDown aria-hidden="true" className="size-3 shrink-0 opacity-70" />
-        </MenuTrigger>
-        <MenuPopup side="bottom" align="start" sideOffset={6} className="min-w-44">
-          <MenuItem
-            disabled={!projectId}
-            onClick={() =>
-              setSpaceMembership({ projectId: undefined, spaceId: undefined })
-            }
-          >
-            <Icon.Canvas className="size-3.5" />
-            Free canvas (ungrouped)
-          </MenuItem>
-          {availableSpaces.length > 0 && <MenuSeparator />}
-          {availableSpaces.map((space) => (
-            <MenuItem
-              key={space.projectId}
-              disabled={space.projectId === projectId}
-              onClick={() =>
-                setSpaceMembership({
-                  projectId: space.projectId,
-                  spaceId: spaceIdFor(space.projectId),
-                })
-              }
-            >
-              <Icon.Spaces className="size-3.5" />
-              <span className="truncate">{space.title}</span>
-            </MenuItem>
-          ))}
-        </MenuPopup>
-      </Menu>
-      <Icon.ChevronRight
-        aria-hidden="true"
-        className="size-3 shrink-0 text-ink-faint"
-      />
-      <Input
-        unstyled
-        aria-label="Canvas title"
-        value={draftName}
-        onChange={(event) => setDraftName(event.target.value)}
-        onBlur={() => {
-          const trimmed = draftName.trim()
-          if (trimmed && trimmed !== program.name) {
-            setIdentity({ name: trimmed })
-          } else {
-            setDraftName(program.name)
-          }
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur()
-          if (event.key === 'Escape') {
-            setDraftName(program.name)
-            event.currentTarget.blur()
-          }
-        }}
-        className="min-w-24 max-w-56 flex-1 [&_input]:h-6 [&_input]:rounded [&_input]:px-1 [&_input]:text-xs [&_input]:font-medium [&_input]:text-ink [&_input]:focus-visible:outline-2 [&_input]:focus-visible:outline-focus"
-      />
-      {saving && (
-        <span className="shrink-0 text-[11px] text-ink-faint">Saving…</span>
-      )}
-    </nav>
-  )
 }
 
 function OpenProgramInner({
@@ -343,9 +204,6 @@ function OpenProgramInner({
 
   const canvasId = openId ?? `program:${program.name}`
   const canvasViewId = `program-view:${canvasId}`
-  const hasSpatialGpuNodes = program.nodes.some((n) =>
-    n.block_id.startsWith('theorem.spatial.'),
-  )
   const stageBottomPadding = composerInset.visible
     ? Math.round(composerInset.bottomPx + 74)
     : 76
@@ -356,17 +214,6 @@ function OpenProgramInner({
       data-representation={representation}
       className="@container relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-sheet"
     >
-      {/* Quiet top corner overlays — zero global action strip */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2">
-        <WorkbenchBreadcrumb />
-        <div className="pointer-events-auto flex items-center gap-1.5">
-          <ComputeMachinePopover
-            variant="pill"
-            highlightWhenEmpty={hasSpatialGpuNodes}
-          />
-        </div>
-      </div>
-
       {/* Interchangeable primary representations: Graph | Split | Output */}
       <div
         className={
@@ -387,8 +234,8 @@ function OpenProgramInner({
             style={{ paddingBottom: `${stageBottomPadding}px` }}
             className={
               representation === 'split'
-                ? 'flex min-h-0 min-w-0 flex-col border-t border-separator bg-sheet pt-12 @[880px]:border-t-0 @[880px]:border-l'
-                : 'mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col pt-12'
+                ? 'flex min-h-0 min-w-0 flex-col border-t border-separator bg-sheet @[880px]:border-t-0 @[880px]:border-l'
+                : 'mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col'
             }
           >
             <WorkbenchOutputStage onRun={triggerRun} running={running} />
@@ -435,7 +282,6 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
   const proposal = useProgramDoc((doc) => doc.proposal)
   const { error: saveError, flush } = useAutosave()
   const verdict = useProgramDoc((doc) => doc.verdict)
-  useProgramLint(nodeId)
   useProgramValidation()
 
   // Reset inspector to closed-at-rest whenever opening a different canvas.

@@ -119,7 +119,10 @@ function classifyBlockCard(markdown: string): {
   if (/```theorem-embed[\s\S]*?"kind"\s*:\s*"thread"/i.test(markdown)) {
     return { tag: 'THREAD', tone: 'text-violet-400 bg-violet-500/12' }
   }
-  if (/```theorem-embed[\s\S]*?"kind"\s*:\s*"(image|video|audio|pdf)"/i.test(markdown)) {
+  if (
+    /```theorem-embed[\s\S]*?"kind"\s*:\s*"(image|video|audio|pdf)"/i.test(markdown) ||
+    /!\[[^\]]*\]\([^)]+\)/.test(markdown)
+  ) {
     return { tag: 'MEDIA', tone: 'text-rose-400 bg-rose-500/12' }
   }
   if (/```theorem-embed[\s\S]*?"kind"\s*:\s*"link"/i.test(markdown)) {

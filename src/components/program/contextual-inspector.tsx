@@ -25,7 +25,6 @@ import {
 import { useProgramDoc } from '@/lib/program/store'
 import { cn } from '@/lib/utils'
 import { ComputePanel } from './compute-panel'
-import { LifePanel } from './life-panel'
 import { NodeInspector } from './node-inspector'
 import { ParameterWidgets } from './parameter-widgets'
 import { RunRail } from './run-rail'
@@ -122,6 +121,14 @@ function PrimaryCodeEditor({
 
 /** Filters out internal storage IDs from the primary parameter surface (still editable in Advanced). */
 function PrimaryParameters({ node }: { node: ProgramNode }) {
+  const edges = useProgramDoc((doc) => doc.program?.edges)
+  const wiredInputs = useMemo(() => {
+    const set = new Set<string>()
+    for (const edge of edges ?? []) {
+      if (edge.to_node === node.id) set.add(edge.to_port)
+    }
+    return set
+  }, [edges, node.id])
   const declared = declaredParameters(node)
   const primaryLong = declared.filter(
     (p) =>
@@ -135,7 +142,7 @@ function PrimaryParameters({ node }: { node: ProgramNode }) {
       !isLongParameter(p) &&
       p.name !== 'artifact_id' &&
       p.name !== 'artifactId' &&
-      !node.inputs.some((port) => port.id === p.name),
+      !wiredInputs.has(p.name),
   )
 
   const setIdentity = useProgramDoc((doc) => doc.setIdentity)
@@ -372,24 +379,20 @@ export function ContextualInspector({
             </div>
           )}
 
-          {/* Secondary engineering surfaces tucked cleanly behind lazy native disclosures */}
+          {/* Secondary diagnostics tucked behind lazy native disclosures */}
           <div className="space-y-2 border-t border-separator/80 p-3">
-            <LazyDisclosure title="Run log, approvals & triggers">
+            <LazyDisclosure title="Run log & triggers">
               <RunRail />
             </LazyDisclosure>
 
-            <LazyDisclosure title="Compute & Graph Lisp">
-              <ComputePanel />
-            </LazyDisclosure>
-
             {selected && (
-              <LazyDisclosure title="Advanced, receipts & contracts">
+              <LazyDisclosure title="Node details & contracts">
                 <NodeInspector />
               </LazyDisclosure>
             )}
 
-            <LazyDisclosure title="Life & ambient events">
-              <LifePanel />
+            <LazyDisclosure title="Developer tools (Graph Lisp)">
+              <ComputePanel />
             </LazyDisclosure>
           </div>
         </TabsPanel>

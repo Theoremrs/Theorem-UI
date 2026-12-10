@@ -38,6 +38,7 @@ import {
   OutlinePanel,
 } from '@/components/inspector/inspector-panels'
 import { NotePanel } from '@/components/notes/note-panel'
+import { SpacesHeader } from '@/components/canvas/spaces-header'
 import { ThreadHeader } from '@/components/organize/thread-header'
 import { useProjectHomeTitle } from '@/components/projects/project-home'
 import { useNoteView } from '@/components/notes/note-view'
@@ -122,7 +123,8 @@ function ThreadPanel({ api, containerApi }: IDockviewPanelProps) {
   // alone in its group, and Notes' panes draw their own pills; a tab dropped
   // beside it, or stacked behind it in a narrow dock, brings the tab bar back.
   const inChat = mode === 'chat'
-  const ownTop = inChat || mode === 'notes'
+  const inSpaces = mode === 'spaces'
+  const ownTop = inChat || mode === 'notes' || inSpaces
   const alone = useSyncExternalStore(
     subscribe(containerApi.onDidLayoutChange),
     () => api.group.panels.length === 1,
@@ -141,6 +143,7 @@ function ThreadPanel({ api, containerApi }: IDockviewPanelProps) {
       className="flex h-full min-w-0 flex-col"
     >
       {inChat && <ThreadHeader actions={actions} />}
+      {inSpaces && <SpacesHeader actions={actions} />}
       <div className="relative min-h-0 flex-1">
         <ModeView docked actions={mode === 'notes' ? actions : undefined} />
       </div>

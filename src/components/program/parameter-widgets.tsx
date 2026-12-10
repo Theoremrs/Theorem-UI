@@ -2,7 +2,9 @@
 // kit. Rows generate from the parameters the node's contract declares; one component
 // covers every block, per the spec's one-renderer law.
 import { useId, useMemo, useState } from 'react'
+import { ImagePlus, Replace, X } from 'lucide-react'
 import { Input } from '@/components/coss/input'
+import { Textarea } from '@/components/coss/textarea'
 import {
   NumberField,
   NumberFieldDecrement,
@@ -26,6 +28,171 @@ import type { Parameter } from '@/lib/program/parameters'
 import { useProgramDoc } from '@/lib/program/store'
 import { createTrackerClient } from '@/lib/tracker/api'
 import { describeError } from '@/lib/theorem/client'
+
+function TextareaControl({
+  label,
+  value,
+  onCommit,
+}: {
+  label: string
+  value: string
+  onCommit: (next: string) => void
+}) {
+  const [text, setText] = useState(value)
+  const [seen, setSeen] = useState(value)
+  if (value !== seen) {
+    setSeen(value)
+    setText(value)
+  }
+  return (
+    <Textarea
+      aria-label={label}
+      placeholder={`Describe ${label.toLowerCase()}…`}
+      rows={3}
+      size="sm"
+      className="nodrag nowheel nopan w-full font-sans text-xs sm:text-xs [&_textarea]:min-h-16 [&_textarea]:resize-y [&_textarea]:text-xs [&_textarea]:leading-relaxed"
+      value={text}
+      onChange={(event) => setText(event.target.value)}
+      onBlur={() => {
+        if (text !== value) onCommit(text)
+      }}
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+          event.currentTarget.blur()
+        }
+      }}
+    />
+  )
+}
+
+/**
+ * Viewer-first single image upload & live preview control for `theorem.media.image_input`.
+ * Lets users drop or browse an image directly on the node card, persists durable bytes
+ * via `POST /api/media/v1/assets/upload`, and displays the image prominently with Replace/Clear.
+ */
+export function ImageUploadControl({
+  label,
+  assetId,
+  onChange,
+}: {
+  label: string
+  assetId: string
+  onChange: (next: string) => void
+}) {
+  const inputId = useId()
+  const client = useMemo(() => createTrackerClient(), [])
+  const [dragging, setDragging] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [errorText, setErrorText] = useState<string | null>(null)
+
+  async function uploadFile(file: File | undefined) {
+    if (!file) return
+    if (
+      !file.type.startsWith('image/') &&
+      !/\.(png|jpe?g|webp|gif)$/i.test(file.name)
+    ) {
+      setErrorText('Choose an image file (PNG, JPEG, or WebP).')
+      return
+    }
+    setUploading(true)
+    setErrorText(null)
+    try {
+      const uploaded = await client.uploadMediaAsset(file, {
+        filename: file.name,
+      })
+      onChange(uploaded.asset.assetId)
+    } catch (err) {
+      setErrorText(describeError(err))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  return (
+    <div
+      data-slot="image-upload-control"
+      className="nodrag nowheel flex flex-col gap-1.5"
+      onDragOver={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        setDragging(true)
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        setDragging(false)
+        void uploadFile(event.dataTransfer.files[0])
+      }}
+    >
+      <input
+        id={inputId}
+        type="file"
+        accept="image/*"
+        disabled={uploading}
+        className="sr-only"
+        aria-label={`Upload ${label}`}
+        onChange={(event) => {
+          void uploadFile(event.target.files?.[0])
+          event.target.value = ''
+        }}
+      />
+
+      {assetId ? (
+        <div className="group/img relative overflow-hidden rounded-lg border border-separator/80 bg-sheet">
+          <img
+            src={`/api/media/v1/assets/${encodeURIComponent(assetId)}`}
+            alt={label}
+            loading="lazy"
+            className="max-h-52 w-full object-contain"
+          />
+          <div className="invisible absolute top-1.5 right-1.5 flex items-center gap-1 group-focus-within/img:visible group-hover/img:visible">
+            <label
+              htmlFor={inputId}
+              title="Replace image"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-separator bg-raised/92 px-2 py-1 font-sans text-[11px] font-medium text-ink shadow-sm backdrop-blur-xs hover:bg-hover"
+            >
+              <Replace aria-hidden="true" className="size-3" />
+              {uploading ? 'Uploading…' : 'Replace'}
+            </label>
+            <button
+              type="button"
+              aria-label="Clear image"
+              title="Remove image"
+              onClick={() => onChange('')}
+              className="inline-flex size-6 items-center justify-center rounded-md border border-separator bg-raised/92 text-ink shadow-sm backdrop-blur-xs hover:bg-destructive hover:text-white"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <label
+          htmlFor={inputId}
+          className={
+            dragging
+              ? 'flex min-h-28 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-focus bg-hover/70 px-3 py-4 text-center text-xs text-ink'
+              : 'flex min-h-28 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-separator bg-sheet/60 px-3 py-4 text-center text-xs text-ink-muted transition-colors hover:border-ink-faint hover:bg-hover/40 hover:text-ink'
+          }
+        >
+          <ImagePlus aria-hidden="true" className="size-5 opacity-75" />
+          <span className="font-medium">
+            {uploading ? 'Uploading image…' : 'Upload image'}
+          </span>
+          <span className="text-[11px] text-ink-faint">
+            Drop PNG, JPEG, or WebP here
+          </span>
+        </label>
+      )}
+
+      {errorText ? (
+        <p role="alert" className="text-[11px] text-destructive">
+          {errorText}
+        </p>
+      ) : null}
+    </div>
+  )
+}
 
 function TextControl({
   label,
@@ -338,6 +505,40 @@ export function WidgetRow({
   const commit = (next: unknown) => setParameter(nodeId, parameter.name, next)
   const { title } = parameter
 
+  if (parameter.control === 'image_upload') {
+    const assetId = typeof shown === 'string' ? shown.trim() : ''
+    return (
+      <li className={compact ? 'px-2.5 py-2 text-xs' : 'py-1 text-xs'}>
+        <ImageUploadControl
+          label={title}
+          assetId={assetId}
+          onChange={(next) => commit(next)}
+        />
+      </li>
+    )
+  }
+
+  if (parameter.control === 'textarea') {
+    return (
+      <li
+        className={
+          compact
+            ? 'flex flex-col gap-1 px-3 py-1.5 font-sans text-xs'
+            : 'flex flex-col gap-1 font-sans text-xs'
+        }
+      >
+        <span className="font-sans text-xs font-medium text-ink-muted" title={title}>
+          {title}
+        </span>
+        <TextareaControl
+          label={title}
+          value={typeof shown === 'string' ? shown : ''}
+          onCommit={(next) => commit(next)}
+        />
+      </li>
+    )
+  }
+
   if (parameter.control === 'media_assets') {
     const assetIds = Array.isArray(shown)
       ? shown.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
@@ -429,18 +630,39 @@ export function WidgetRow({
   )
 }
 
-/** A parameter fed by a port shows as that port, so its widget steps aside. */
+/**
+ * Renders contract parameters right on the node (or in the Inspector).
+ * A parameter is only hidden when an incoming wire is ACTUALLY connected to its
+ * input port — unconnected ports still show their editable widget (e.g. Prompt).
+ */
 export function ParameterWidgets({
   node,
   compact = true,
+  connected,
 }: {
   node: ProgramNode
   compact?: boolean
+  connected?: Array<string>
 }) {
+  const edges = useProgramDoc((doc) => doc.program?.edges)
+  const wiredInputs = useMemo(() => {
+    const set = new Set<string>()
+    if (connected) {
+      for (const entry of connected) {
+        if (entry.startsWith('in:')) set.add(entry.slice(3))
+      }
+    }
+    if (edges) {
+      for (const edge of edges) {
+        if (edge.to_node === node.id) set.add(edge.to_port)
+      }
+    }
+    return set
+  }, [connected, edges, node.id])
+
   const rows = declaredParameters(node).filter(
     (parameter) =>
-      !isLongParameter(parameter) &&
-      !node.inputs.some((port) => port.id === parameter.name),
+      !isLongParameter(parameter) && !wiredInputs.has(parameter.name),
   )
   if (rows.length === 0) return null
   return (

@@ -110,12 +110,22 @@ export const TERMINAL_RUN_EVENTS: ReadonlySet<string> = new Set([
 ])
 
 let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
+let latestCsrfToken: string | undefined
+
+/** Returns the most recently fetched CSRF token without triggering a network call. */
+export function cachedCsrfToken(): string | undefined {
+  return latestCsrfToken
+}
 
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   if (force || !bootstrapPromise) {
     bootstrapPromise = theorem()
       .session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
+      .then((session) => {
+        if (session.csrfToken) latestCsrfToken = session.csrfToken
+        return session
+      })
       .catch((error: unknown) => {
         bootstrapPromise = undefined
         throw error

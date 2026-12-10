@@ -148,9 +148,8 @@ export function useRunProgramAction() {
     },
   })
 
-  const running =
-    Boolean(run?.active) ||
-    useIsMutating({ mutationKey: programKeys.run() }) > 0
+  const mutating = useIsMutating({ mutationKey: programKeys.run() }) > 0
+  const running = Boolean(run?.active) || mutating
 
   const triggerRun = () => {
     if (client.isMutating({ mutationKey: programKeys.run() }) > 0) return
@@ -277,7 +276,16 @@ export function WorkbenchDock({
     verdict?.status === 'refused' &&
     verdict.code === 'graph_change_trigger_unbounded'
 
-  // Dynamic gap above live floating composer: 12px desktop / 10px compact
+  const isMissingKeyError = Boolean(
+    activeError &&
+      /openrouter|api[_ ]?key|credential|unauthorized|missing_credential/i.test(
+        activeError,
+      ),
+  )
+
+  // Dynamic gap above live floating composer: 12px desktop / 10px compact.
+  // Because `[data-slot="computational-workbench"]` sets `container-type: inline-size`,
+  // `fixed inset-x-0` spans the workspace column cleanly and centers directly above the composer.
   const gapPx =
     typeof window !== 'undefined' && window.innerWidth < 640 ? 10 : 12
   const dockBottomPx = composerInset.visible
@@ -305,7 +313,16 @@ export function WorkbenchDock({
           <span className="min-w-0 flex-1 truncate" title={activeError}>
             {activeError}
           </span>
-          {isUnboundedTrigger ? (
+          {isMissingKeyError ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => void navigate({ to: '/settings/keys' })}
+            >
+              Add API key
+            </Button>
+          ) : isUnboundedTrigger ? (
             <Button
               type="button"
               size="xs"

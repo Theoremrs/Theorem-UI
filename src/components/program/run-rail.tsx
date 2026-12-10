@@ -27,7 +27,6 @@ import { describeError } from '@/lib/theorem/client'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
 import {
   ApprovalSection,
-  PermissionSection,
   NoticesSection,
   ScheduleStatus,
 } from './standing-sections'
@@ -140,7 +139,6 @@ export function RunRail() {
         </Button>
         <ToolError error={run?.failure} />
       </Section>
-      <PermissionSection />
       <ApprovalSection />
       <Section title="Trigger">
         <TriggerEditor />

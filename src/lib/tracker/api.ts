@@ -5,6 +5,8 @@
 // Theorem UI surfaces always invoke typed `/api/...` owners directly and never
 // tunnel product reads or mutations through `/mcp`.
 
+import { bootstrap, cachedCsrfToken } from '@/lib/theorem/client'
+
 export class TrackerApiError extends Error {
   readonly status: number
   readonly code: string
@@ -38,8 +40,9 @@ function buildHeaders(
   if (mutating) {
     headers['content-type'] = 'application/json'
     headers['idempotency-key'] = `${idempotencyScope ?? 'tracker'}:${crypto.randomUUID()}`
-    if (opts.csrfToken) {
-      headers['x-csrf-token'] = opts.csrfToken
+    const csrf = opts.csrfToken ?? cachedCsrfToken()
+    if (csrf) {
+      headers['x-csrf-token'] = csrf
     }
   }
   return headers
@@ -55,10 +58,37 @@ async function requestJson<T>(
   }
   const fetcher = opts.fetchImpl ?? fetch
   const url = `${opts.baseUrl ?? ''}${path}`
-  const response = await fetcher(url, {
+  let response = await fetcher(url, {
     credentials: 'include',
     ...init,
   })
+  // Mutating requests through the same-origin proxy require a live CSRF token;
+  // if the session hadn't bootstrapped yet (or rotated), refresh once and retry.
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (
+    response.status === 403 &&
+    method !== 'GET' &&
+    method !== 'HEAD' &&
+    !opts.csrfToken &&
+    typeof window !== 'undefined'
+  ) {
+    try {
+      const fresh = await bootstrap(true)
+      if (fresh.csrfToken) {
+        const retryHeaders = {
+          ...((init.headers as Record<string, string> | undefined) ?? {}),
+          'x-csrf-token': fresh.csrfToken,
+        }
+        response = await fetcher(url, {
+          credentials: 'include',
+          ...init,
+          headers: retryHeaders,
+        })
+      }
+    } catch {
+      // Fall through to report the original 403 cleanly.
+    }
+  }
   const text = await response.text()
   const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
   if (!response.ok) {

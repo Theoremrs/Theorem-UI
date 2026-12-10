@@ -195,6 +195,11 @@ export type SharedCanvasHostProps<
    * accessible Outline toggle & status live region.
    */
   showHeader?: boolean
+  /**
+   * When `showHeader` is `false`, render the small floating top-left LOD/Outline pill
+   * (`true` by default). Set `false` when the parent dock already exposes Accessible Outline.
+   */
+  showFloatingOutlineToggle?: boolean
   /** Custom `<Background>` slot; pass `null` to omit, omit prop for default fine dot grid. */
   background?: ReactNode | null
   /** Custom `<Controls>` slot; pass `null` to omit, omit prop for default `<Controls>`. */
@@ -319,6 +324,7 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
   onArchiveCanvas,
   colorMode,
   showHeader = true,
+  showFloatingOutlineToggle = true,
   background,
   controls,
   className,
@@ -722,7 +728,7 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
             ) : (
               controls
             )}
-            {!showHeader && (
+            {!showHeader && showFloatingOutlineToggle && (
               <Panel
                 position="top-left"
                 className="flex items-center gap-1"

@@ -777,6 +777,47 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
     }),
 }))
 
+/** Canonical entry for dropping, pasting, or uploading an image directly onto a canvas as a connectable node. */
+export const IMAGE_INPUT_ENTRY: CatalogEntry = {
+  id: 'theorem.media.image_input',
+  group: 'media',
+  class_name: 'Image',
+  source: { library: 'theorem', version: '1.0' },
+  input_shape: { kind: 'other' },
+  output_shape: { kind: 'other' },
+  lifecycle: 'stable',
+  node_kind: 'source',
+  contract: {
+    id: 'contract:theorem.media.image_input',
+    name: 'Image',
+    version: '1.0.0',
+    description:
+      'Upload or pick a durable image asset and pass it to downstream image, edit, or artifact operators.',
+    capabilities: [
+      {
+        name: 'image_input',
+        description: 'Provide a durable uploaded image asset to downstream nodes.',
+        has_side_effects: false,
+        input_schema: {
+          type: 'object',
+          properties: {
+            assetId: {
+              type: 'string',
+              title: 'Image',
+              default: '',
+              'x-control': 'image_upload',
+            },
+          },
+        },
+      },
+    ],
+  },
+  input_ports: [],
+  output_ports: [
+    { id: 'asset', shape_id: 'theorem.media.asset.v1', column_contract: null },
+  ],
+}
+
 /** The kind fields a new node starts with, filled from what its catalog entry names. */
 function kindFields(entry: CatalogEntry): Record<string, unknown> {
   const kind = entry.node_kind ?? 'stochastic'
@@ -784,11 +825,12 @@ function kindFields(entry: CatalogEntry): Record<string, unknown> {
     case 'source':
       return {
         kind,
-        // A page fetch reads the web; photo references read media assets; other sources read a tenant table.
+        // A page fetch reads the web; media input sources read media assets; other sources read a tenant table.
         selector:
           entry.group === 'monitor'
             ? { plane: 'rusty_web', label: '', predicates: { op: entry.id } }
-            : entry.id === 'theorem.media.photo_references'
+            : entry.id === 'theorem.media.image_input' ||
+                entry.id === 'theorem.media.photo_references'
               ? { plane: 'tenant_graph', label: 'TheoremMediaAsset', predicates: {} }
               : { plane: 'tenant_graph', label: '', predicates: {} },
       }
@@ -983,6 +1025,32 @@ export async function insertNode(
     definitionRevision: doc.definitionRevision + 1,
   })
   return {}
+}
+
+/** Inserts a connectable `Image` source node with an uploaded durable `assetId` already bound. */
+export function insertImageNode(
+  assetId: string,
+  at: { x: number; y: number },
+): string | undefined {
+  const doc = useProgramDoc.getState()
+  if (!doc.program) return undefined
+  const node = nodeFromEntry(doc.program, IMAGE_INPUT_ENTRY)
+  const placed: ProgramNode = {
+    ...node,
+    parameters: { ...(node.parameters ?? {}), assetId },
+  }
+  useProgramDoc.setState({
+    program: {
+      ...doc.program,
+      nodes: [...doc.program.nodes, placed],
+    },
+    positions: { ...doc.positions, [placed.id]: at },
+    selected: placed.id,
+    selection: [placed.id],
+    revision: doc.revision + 1,
+    definitionRevision: doc.definitionRevision + 1,
+  })
+  return placed.id
 }
 
 /** A wire's two ends, for placing something on it. */

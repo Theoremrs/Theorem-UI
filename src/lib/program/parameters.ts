@@ -6,7 +6,16 @@ import type { ProgramNode } from './contracts'
 export type Parameter = {
   name: string
   title: string
-  control: 'code' | 'combo' | 'json' | 'media_assets' | 'number' | 'text' | 'toggle'
+  control:
+    | 'code'
+    | 'combo'
+    | 'image_upload'
+    | 'json'
+    | 'media_assets'
+    | 'number'
+    | 'text'
+    | 'textarea'
+    | 'toggle'
   /** The language a code parameter is written in. */
   language?: string
   options: Array<string>
@@ -27,11 +36,12 @@ type Declaration = {
   maximum?: number
   step?: number
   'x-port-shape'?: string
-  'x-control'?: 'code' | 'json' | 'media_assets'
+  'x-control'?: 'code' | 'image_upload' | 'json' | 'media_assets' | 'textarea'
   'x-language'?: string
 }
 
 const controlOf = (
+  name: string,
   declaration: Declaration,
 ): Parameter['control'] | undefined => {
   if (declaration['x-control']) return declaration['x-control']
@@ -39,7 +49,10 @@ const controlOf = (
   if (declaration.type === 'number' || declaration.type === 'integer')
     return 'number'
   if (declaration.type === 'boolean') return 'toggle'
-  if (declaration.type === 'string') return 'text'
+  if (declaration.type === 'string') {
+    if (name === 'prompt' || name === 'edit_prompt') return 'textarea'
+    return 'text'
+  }
   return undefined
 }
 
@@ -112,7 +125,7 @@ export function declaredParameters(node: ProgramNode): Array<Parameter> {
     } | null
     return Object.entries(schema?.properties ?? {}).flatMap(
       ([name, declaration]) => {
-        const control = controlOf(declaration)
+        const control = controlOf(name, declaration)
         if (!control) return []
         return [
           {

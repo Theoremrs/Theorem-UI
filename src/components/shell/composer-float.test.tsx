@@ -366,9 +366,13 @@ test('when the conversation track is hidden (Spaces mode), the composer floats a
     expect(layer.parentElement).toBe(float.track)
     expect(document.activeElement).toBe(editor)
     expect(editor.value).toBe('build an image workflow')
-    // Uses [data-workspace-area] bounds cleanly when thread track is hidden.
-    expect(float.host.style.left).toBe('240px')
-    expect(float.host.style.width).toBe('1040px')
+    // Centered strictly inside [data-workspace-area] at Chat measure (never crossing sidebar or right edge).
+    const hostLeft = Number.parseFloat(float.host.style.left)
+    const hostWidth = Number.parseFloat(float.host.style.width)
+    expect(hostLeft).toBeGreaterThanOrEqual(240)
+    expect(hostLeft + hostWidth).toBeLessThanOrEqual(240 + 1040)
+    expect(hostWidth).toBeLessThanOrEqual(680)
+    expect(float.host.style.getPropertyValue('--appearance-composer-limit')).toBe('680px')
     expect(float.host.style.bottom).toBe(`${window.innerHeight - (760 - 12)}px`)
   } finally {
     restore()

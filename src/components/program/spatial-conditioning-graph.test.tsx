@@ -372,12 +372,12 @@ describe('Spatial human conditioning ComfyUI graph controls', () => {
     )
 
     const promptInput = container.querySelector(
-      'input[aria-label="Prompt"]',
-    ) as HTMLInputElement | null
+      'textarea[aria-label="Prompt"]',
+    ) as HTMLTextAreaElement | null
     expect(promptInput).not.toBeNull()
     await act(async () => {
       promptInput!.focus()
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
         promptInput!,
         'Continue the photo shoot in warm studio skylight.',
       )

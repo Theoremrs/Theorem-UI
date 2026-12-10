@@ -359,6 +359,19 @@ export function Palette() {
                   </p>
                 ) : null}
 
+                {/* Programs & Media operators FIRST so Image, Transform, Generate & Edit are 1 click away */}
+                {scoped || search
+                  ? mergedEntries.map(item)
+                  : byOutcomeSection(mergedEntries).map(([group, members]) => (
+                      <Command.Group
+                        key={group}
+                        heading={group}
+                        className={GROUP_HEADING_CLASS}
+                      >
+                        {members.map(item)}
+                      </Command.Group>
+                    ))}
+
                 {/* Unified canvas pillars when placing freely (Objects, Documents, Artifacts) */}
                 {!scoped && (
                   <>
@@ -498,10 +511,10 @@ export function Palette() {
                           className="size-3.5 shrink-0 text-rose-400"
                         />
                         <span className="min-w-0 flex-1 truncate font-medium text-ink">
-                          Image, video, audio, or PDF…
+                          Upload file or media…
                         </span>
                         <span className="shrink-0 text-[11px] text-ink-faint">
-                          Upload
+                          Image / PDF / AV
                         </span>
                       </Command.Item>
                       <Command.Item
@@ -561,19 +574,6 @@ export function Palette() {
                     </Command.Group>
                   </>
                 )}
-
-                {/* Programs & Artifact Pipeline operators */}
-                {scoped || search
-                  ? mergedEntries.map(item)
-                  : byOutcomeSection(mergedEntries).map(([group, members]) => (
-                      <Command.Group
-                        key={group}
-                        heading={group}
-                        className={GROUP_HEADING_CLASS}
-                      >
-                        {members.map(item)}
-                      </Command.Group>
-                    ))}
 
                 {!scoped && nonExecutingNodes.length > 0 ? (
                   <Command.Group

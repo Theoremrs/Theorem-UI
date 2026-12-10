@@ -62,7 +62,7 @@ export function useNewGraph() {
           )
         : await blankProgram().then((blank) => ({
             ...blank,
-            name: freeName(name ?? blank.name, taken),
+            name: freeName(name ?? 'Untitled canvas', taken),
           }))
       // A draft is named by its content, so each new graph needs content of its own.
       return saveProgram(

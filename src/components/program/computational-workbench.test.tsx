@@ -252,6 +252,13 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
     if (fixedTrigger?.kind === 'graph_change') {
       expect(fixedTrigger.labels.length).toBeGreaterThan(0)
     }
+
+    // Regression guard: toggling run.active false -> true must never violate Rules of Hooks.
+    await act(async () => {
+      useProgramDoc.getState().beginRun('run:live-1')
+    })
+    await waitFor(() => container.textContent?.includes('Running…'))
+    expect(container.textContent).toContain('Running…')
   })
 
   test('ContextualInspector stays closed at rest, prioritizes Parameters+Output, tucks engineering tools in <details>, and uses zero scalar sliders', async () => {
@@ -299,7 +306,8 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
     // Zero ordinary scalar <input type="range"> sliders (CW-06)
     expect(aside?.querySelectorAll('input[type="range"]').length).toBe(0)
 
-    // Secondary engineering controls are tucked inside collapsed <details> disclosures
+    // Secondary diagnostics are tucked inside collapsed <details> disclosures; zero Permission/Only advise jargon.
+    expect(aside?.textContent).not.toContain('Only advise')
     const details = Array.from(aside?.querySelectorAll('details') ?? [])
     expect(details.length).toBeGreaterThanOrEqual(3)
     for (const disclosure of details) {
@@ -534,12 +542,142 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
         container.textContent?.includes('Quick Scratchpad'),
     )
     expect(container.textContent).toContain('New canvas')
-    expect(container.textContent).toContain('Canvases')
-    expect(container.textContent).toContain('Quick Scratchpad')
     expect(container.textContent).toContain('Spaces')
     expect(container.textContent).toContain('Design Studio')
     expect(container.textContent).toContain('Portrait Lighting Pipeline')
+    expect(container.textContent).toContain('Canvases')
+    expect(container.textContent).toContain('Quick Scratchpad')
     expect(container.textContent).toContain('Connect GPU')
+    // Inbox project ('Chats') must not appear under Spaces, and Spaces must sit above Canvases.
+    expect(container.textContent).not.toContain('Chats')
+    expect(container.textContent!.indexOf('Design Studio')).toBeLessThan(
+      container.textContent!.indexOf('Quick Scratchpad'),
+    )
+    // Search icon triggers Command Palette instead of an encapsulated white text input.
+    expect(container.querySelector('input[aria-label="Search canvases"]')).toBeNull()
+    expect(container.querySelector('button[aria-label="Search (⌘K)"]')).toBeTruthy()
+    // Canvas rows carry @dnd-kit draggable role description.
+    expect(
+      container.querySelectorAll('[aria-roledescription="draggable"]').length,
+    ).toBeGreaterThanOrEqual(2)
+  })
+
+  test('Image node renders viewer-first upload control and Generate Image exposes editable Prompt textarea when prompt port is unwired', async () => {
+    openSampleDoc()
+    const imageNode: ProgramNode = {
+      id: 'source-image',
+      block_id: 'theorem.media.image_input',
+      kind: 'source',
+      selector: { plane: 'tenant_graph', label: 'TheoremMediaAsset', predicates: {} },
+      bypassed: false,
+      muted: false,
+      parameters: { assetId: '' },
+      inputs: [],
+      outputs: [{ id: 'asset', shape_id: 'theorem.media.asset.v1', column_contract: null }],
+      contract: {
+        id: 'contract:theorem.media.image_input',
+        name: 'Image',
+        version: '1.0.0',
+        description: 'Upload a durable image asset.',
+        capabilities: [
+          {
+            name: 'image_input',
+            description: 'Upload image',
+            has_side_effects: false,
+            input_schema: {
+              type: 'object',
+              properties: {
+                assetId: { type: 'string', title: 'Image', 'x-control': 'image_upload' },
+              },
+            },
+          },
+        ],
+      },
+    }
+    const genNode: ProgramNode = {
+      id: 'gen-1',
+      block_id: 'theorem.media.image_generate',
+      kind: 'sink',
+      sink_id: 'theorem.media.image_generate',
+      asserts: false,
+      effect: 'advisory',
+      bypassed: false,
+      muted: false,
+      parameters: { prompt: 'Warm concrete courtyard' },
+      inputs: [{ id: 'prompt', shape_id: 'theorem.text.v1', column_contract: null }],
+      outputs: [{ id: 'asset', shape_id: 'theorem.media.asset.v1', column_contract: null }],
+      contract: {
+        id: 'contract:theorem.media.image_generate',
+        name: 'Generate Image',
+        version: '1.0.0',
+        description: 'Generate an image from a prompt.',
+        capabilities: [
+          {
+            name: 'image_generate',
+            description: 'Generate image',
+            has_side_effects: false,
+            input_schema: {
+              type: 'object',
+              properties: {
+                prompt: { type: 'string', title: 'Prompt', 'x-control': 'textarea' },
+              },
+            },
+          },
+        ],
+      },
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const imgView = await render(
+      <QueryClientProvider client={client}>
+        <ReactFlowProvider>
+          <ProgramNodeView
+            id="source-image"
+            type="program"
+            selected={false}
+            zIndex={0}
+            isConnectable
+            positionAbsoluteX={0}
+            positionAbsoluteY={0}
+            dragging={false}
+            selectable
+            deletable
+            draggable
+            data={{ node: imageNode, liveness: 'dormant', connected: [] }}
+          />
+        </ReactFlowProvider>
+      </QueryClientProvider>,
+    )
+    expect(imgView.container.querySelector('[data-slot="image-upload-control"]')).toBeTruthy()
+    expect(imgView.container.textContent).toContain('Upload image')
+    expect(imgView.container.querySelector('[data-slot-direction="out"]')).toBeTruthy()
+    await imgView.unmount()
+
+    const genView = await render(
+      <QueryClientProvider client={client}>
+        <ReactFlowProvider>
+          <ProgramNodeView
+            id="gen-1"
+            type="program"
+            selected={false}
+            zIndex={0}
+            isConnectable
+            positionAbsoluteX={0}
+            positionAbsoluteY={0}
+            dragging={false}
+            selectable
+            deletable
+            draggable
+            data={{ node: genNode, liveness: 'dormant', connected: [] }}
+          />
+        </ReactFlowProvider>
+      </QueryClientProvider>,
+    )
+    const promptTextarea = genView.container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Prompt"]',
+    )
+    expect(promptTextarea).toBeTruthy()
+    expect(promptTextarea?.value).toBe('Warm concrete courtyard')
+    await genView.unmount()
   })
 
   test('Unified canvas supports free <-> Space membership, 4-pillar StartPanel placement, and typed Object/Artifact/Document cards', async () => {
