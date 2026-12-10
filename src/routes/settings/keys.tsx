@@ -202,11 +202,186 @@ function ProviderKey({
   )
 }
 
+const RUNPOD_API_URL = 'https://api.runpod.io/v2'
+
+function isRunPodAccountMachine(machine: ComputeMachine): boolean {
+  if (
+    machine.id === 'runpod' ||
+    machine.capabilities.includes('runpod') ||
+    machine.capabilities.includes('runpod_api')
+  ) {
+    return true
+  }
+  return /^https:\/\/(api|rest)\.runpod\.(io|ai)(\/v[12](\/pods)?|\/graphql)?\/?$/i.test(
+    machine.url,
+  )
+}
+
+function RunPodKeyRow({ machine }: { machine: ComputeMachine | undefined }) {
+  const { add, update, remove } = useMachineMutations()
+  const [apiKey, setApiKey] = useState('')
+  const [editing, setEditing] = useState(false)
+  const inputId = useId()
+  const errorId = useId()
+  const headingId = useId()
+
+  const configured = Boolean(machine)
+  const saving = add.isPending || update.isPending
+  const saveError = update.error ?? add.error
+
+  return (
+    <>
+      <SettingsRow
+        Mark={Icon.Key}
+        title={<span id={headingId}>RunPod key</span>}
+        description={
+          <Badge variant={configured ? 'success' : 'warning'}>
+            {configured
+              ? `Your key, ending ${machine?.last4 ?? '····'}`
+              : 'No key'}
+          </Badge>
+        }
+      >
+        {!editing && configured && machine && (
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                add.reset()
+                update.reset()
+                setEditing(true)
+              }}
+            >
+              Replace
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate(machine.id)}
+            >
+              Remove
+            </Button>
+          </div>
+        )}
+        {!editing && !configured && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              add.reset()
+              update.reset()
+              setEditing(true)
+            }}
+          >
+            Add key
+          </Button>
+        )}
+      </SettingsRow>
+      {remove.error && (
+        <p role="alert" className="px-3 pb-3 text-sm text-redwood">
+          {describeError(remove.error)}
+        </p>
+      )}
+      {editing && (
+        <form
+          aria-labelledby={headingId}
+          className="flex flex-col gap-2 px-3 py-3"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const trimmed = apiKey.trim()
+            if (!trimmed) return
+            const done = () => {
+              setApiKey('')
+              setEditing(false)
+            }
+            if (machine) {
+              update.mutate(
+                {
+                  id: machine.id,
+                  name: 'RunPod',
+                  url: RUNPOD_API_URL,
+                  token: trimmed,
+                },
+                { onSuccess: done },
+              )
+            } else {
+              add.mutate(
+                {
+                  name: 'RunPod',
+                  url: RUNPOD_API_URL,
+                  token: trimmed,
+                },
+                { onSuccess: done },
+              )
+            }
+          }}
+        >
+          <div className="flex gap-2">
+            <Input
+              id={inputId}
+              name="runpodApiKey"
+              type="password"
+              required
+              autoFocus
+              autoComplete="new-password"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="rpa_..."
+              aria-label="RunPod API key"
+              aria-invalid={saveError ? true : false}
+              aria-describedby={saveError ? errorId : undefined}
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+              className="flex-1 font-mono"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              className="h-9"
+              disabled={saving}
+            >
+              {saving ? 'Checking...' : 'Save key'}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-9"
+              onClick={() => {
+                add.reset()
+                update.reset()
+                setApiKey('')
+                setEditing(false)
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+          {Boolean(saveError) && (
+            <p id={errorId} role="alert" className="text-sm text-redwood">
+              {describeError(saveError)}
+            </p>
+          )}
+        </form>
+      )}
+    </>
+  )
+}
+
 function MachinesSection() {
   const { data: machines = [], error } = useMachines()
   const { add } = useMachineMutations()
   const [adding, setAdding] = useState(false)
   const formId = useId()
+
+  const runpod = machines.find(isRunPodAccountMachine)
+  const customMachines = machines.filter((m) => m.id !== runpod?.id)
 
   return (
     <SettingsSection
@@ -232,15 +407,10 @@ function MachinesSection() {
             {describeError(error)}
           </p>
         ) : null}
-        {machines.map((machine) => (
+        {!error && <RunPodKeyRow machine={runpod} />}
+        {customMachines.map((machine) => (
           <MachineRow key={machine.id} machine={machine} />
         ))}
-        {!adding && machines.length === 0 && !error && (
-          <SettingsRow
-            Mark={Icon.Terminal}
-            title="No machines connected"
-          />
-        )}
         {adding && (
           <MachineForm
             id={formId}

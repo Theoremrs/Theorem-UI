@@ -89,21 +89,28 @@ describe('Settings -> API keys & Machines', () => {
       }
       if (url.endsWith('/api/chat/v1/machines') && method === 'POST') {
         const parsed = bodyText ? JSON.parse(bodyText) : {}
+        const isRunPod = String(parsed.url ?? '').includes('runpod.io')
         const created: ComputeMachine = {
-          id: 'gpu-studio',
-          name: parsed.name || 'gpu-studio',
+          id: isRunPod ? 'runpod' : 'gpu-studio',
+          name: parsed.name || (isRunPod ? 'RunPod' : 'gpu-studio'),
           url: parsed.url,
           hasToken: Boolean(parsed.token),
           last4: parsed.token ? String(parsed.token).slice(-4) : null,
-          capabilities: ['spatial_conditioning', 'diffvg', 'mitsuba'],
+          capabilities: isRunPod
+            ? ['runpod']
+            : ['spatial_conditioning', 'diffvg', 'mitsuba'],
           status: 'ready',
           updatedAtMs: Date.now(),
         }
-        machines = [...machines, created]
+        machines = [...machines.filter((m) => m.id !== created.id), created]
         return new Response(JSON.stringify(created), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
+      }
+      if (url.endsWith('/api/chat/v1/machines/runpod') && method === 'DELETE') {
+        machines = machines.filter((machine) => machine.id !== 'runpod')
+        return new Response(null, { status: 204 })
       }
       if (url.endsWith('/api/chat/v1/machines/gpu-studio') && method === 'DELETE') {
         machines = machines.filter((machine) => machine.id !== 'gpu-studio')
@@ -130,6 +137,7 @@ describe('Settings -> API keys & Machines', () => {
       () =>
         container.textContent?.includes('OpenRouter key') &&
         container.textContent?.includes('Machines') &&
+        container.textContent?.includes('RunPod key') &&
         container.textContent?.includes('Add a machine'),
     )
 
@@ -140,6 +148,52 @@ describe('Settings -> API keys & Machines', () => {
     expect(container.textContent).not.toContain('Keys and GPU worker endpoints')
     expect(container.textContent).not.toContain('AES-256-GCM')
 
+    const setValue = (el: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )?.set
+      setter?.call(el, value)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+
+    // 1. Add a RunPod key with the same single-button "Add key" flow as Anthropic/OpenAI.
+    const addKeyButtons = Array.from(container.querySelectorAll('button')).filter(
+      (btn) => btn.textContent?.trim() === 'Add key',
+    )
+    expect(addKeyButtons.length).toBeGreaterThanOrEqual(2)
+    await act(async () => {
+      addKeyButtons.at(-1)?.click()
+    })
+
+    const runpodInput = container.querySelector<HTMLInputElement>(
+      'input[name="runpodApiKey"]',
+    )
+    expect(runpodInput).toBeTruthy()
+    await act(async () => {
+      setValue(runpodInput!, 'rpa_test_secret_4321')
+    })
+    const runpodForm = runpodInput!.closest('form')
+    expect(runpodForm).toBeTruthy()
+    await act(async () => {
+      runpodForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await waitFor(() => container.textContent?.includes('Your key, ending 4321'))
+    expect(container.textContent).not.toContain('rpa_test_secret_4321')
+    const runpodPost = requests.find(
+      (req) =>
+        req.method === 'POST' &&
+        req.url.endsWith('/api/chat/v1/machines') &&
+        req.body?.includes('https://api.runpod.io/v2'),
+    )
+    expect(runpodPost).toBeTruthy()
+    expect(JSON.parse(runpodPost!.body!)).toEqual({
+      name: 'RunPod',
+      url: 'https://api.runpod.io/v2',
+      token: 'rpa_test_secret_4321',
+    })
+
+    // 2. Also verify generic custom compute machine via "Add a machine".
     const addButton = Array.from(container.querySelectorAll('button')).find(
       (btn) => btn.textContent?.trim() === 'Add a machine',
     )
@@ -155,22 +209,13 @@ describe('Settings -> API keys & Machines', () => {
     expect(urlInput).toBeTruthy()
     expect(tokenInput).toBeTruthy()
 
-    const setValue = (el: HTMLInputElement, value: string) => {
-      const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        'value',
-      )?.set
-      setter?.call(el, value)
-      el.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-
     await act(async () => {
       setValue(nameInput!, 'Studio Box')
       setValue(urlInput!, 'https://compute.example.net')
       setValue(tokenInput!, 'secret-machine-token-9876')
     })
 
-    const form = container.querySelector('form')
+    const form = nameInput!.closest('form')
     expect(form).toBeTruthy()
     await act(async () => {
       form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -189,7 +234,10 @@ describe('Settings -> API keys & Machines', () => {
     expect(container.textContent).not.toContain('secret-machine-token-9876')
 
     const postReq = requests.find(
-      (req) => req.method === 'POST' && req.url.endsWith('/api/chat/v1/machines'),
+      (req) =>
+        req.method === 'POST' &&
+        req.url.endsWith('/api/chat/v1/machines') &&
+        req.body?.includes('https://compute.example.net'),
     )
     expect(postReq).toBeTruthy()
     expect(JSON.parse(postReq!.body!)).toEqual({
@@ -198,7 +246,7 @@ describe('Settings -> API keys & Machines', () => {
       token: 'secret-machine-token-9876',
     })
 
-    // Remove the machine cleanly.
+    // Remove the custom machine cleanly.
     const removeButtons = Array.from(container.querySelectorAll('button')).filter(
       (btn) => btn.textContent?.trim() === 'Remove',
     )
