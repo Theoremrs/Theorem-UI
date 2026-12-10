@@ -2,7 +2,7 @@
 // the earlier canvas reaches `programmable_graph` (../program/api.ts). The server's
 // `patch` tool takes a PatchRequest and answers a PatchResponse. Everything in the
 // interface goes through `sendPatch`, so tests and stories swap in a reference host.
-import { callTool } from '@/lib/theorem/native'
+import { NativeToolError, callTool } from '@/lib/theorem/native'
 import type {
   OperatorSpec,
   PatchRequest,
@@ -14,9 +14,50 @@ import type {
 
 export type PatchTransport = (request: PatchRequest) => Promise<PatchResponse>
 
+const REFUSAL_FIELDS = ['refusal', 'result', 'structuredContent', 'error']
+
+/** Find the `{code, message}` a refusal carries, wherever the envelope put it. */
+function refusalIn(
+  answer: unknown,
+  depth = 0,
+): { code: string; message: string } | undefined {
+  if (typeof answer !== 'object' || answer === null || depth > 3)
+    return undefined
+  const fields = answer as Record<string, unknown>
+  if (typeof fields.code === 'string' && typeof fields.message === 'string')
+    return { code: fields.code, message: fields.message }
+  for (const name of REFUSAL_FIELDS) {
+    const found = refusalIn(fields[name], depth + 1)
+    if (found) return found
+  }
+  return undefined
+}
+
+/**
+ * The server says no through the native error envelope, which `callTool`
+ * throws. A refusal is an ordinary answer in this protocol (a stale edit is
+ * recovered from, not reported), so it is turned back into one here.
+ */
+export function refusedAnswer(error: unknown): PatchResponse | undefined {
+  if (!(error instanceof NativeToolError)) return undefined
+  const found = refusalIn(error.answer)
+  return {
+    result: 'refused',
+    code: found?.code ?? error.code ?? 'not_allowed',
+    message: found?.message ?? error.message,
+  }
+}
+
 /** The server: the native `patch` tool. */
-export const nativePatchTransport: PatchTransport = (request) =>
-  callTool<PatchResponse>('patch', request)
+export const nativePatchTransport: PatchTransport = async (request) => {
+  try {
+    return await callTool<PatchResponse>('patch', request)
+  } catch (error) {
+    const refused = refusedAnswer(error)
+    if (refused) return refused
+    throw error
+  }
+}
 
 let transport: PatchTransport = nativePatchTransport
 

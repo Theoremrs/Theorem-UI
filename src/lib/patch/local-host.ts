@@ -913,7 +913,7 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
           ? { result: 'operator', spec: structuredClone(op.spec) }
           : refused(
               'unknown_operator',
-              `No operator named \`${request.op}\` is available`,
+              `Nothing called \`${request.op}\` is available here`,
             )
       }
       case 'list': {
