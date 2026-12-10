@@ -1,0 +1,101 @@
+{
+  "spec": "SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1",
+  "policy": "theorem-semantic-composition-v1",
+  "timestamp": "2026-12-10T18:34:55.594Z",
+  "browserVersion": "Chromium 158.0.8127.89",
+  "scenarios": {
+    "fGlassAc25": {
+      "liveCanvasCountDefault": 2,
+      "unlitDefault": {
+        "topRim": {
+          "r": 32,
+          "g": 34,
+          "b": 35,
+          "lum": 33.65
+        },
+        "centerBody": {
+          "r": 34,
+          "g": 35,
+          "b": 35,
+          "lum": 34.79
+        },
+        "bottomRim": {
+          "r": 25,
+          "g": 25,
+          "b": 26,
+          "lum": 25.07
+        },
+        "rimDelta": -1.1400000000000006
+      },
+      "litPositiveControl": {
+        "litRimSample": {
+          "r": 32,
+          "g": 33,
+          "b": 35,
+          "lum": 32.93
+        },
+        "litBodySample": {
+          "r": 34,
+          "g": 36,
+          "b": 35,
+          "lum": 35.5
+        },
+        "rimDelta": -2.57
+      },
+      "forcedColorsState": {
+        "liquidCanvasCount": 0,
+        "liveLiquidCount": 0,
+        "editorPreserved": true
+      }
+    },
+    "fNavAc15Ac16": {
+      "searchRole": "search",
+      "hasAdjacentNewThread": true,
+      "newThreadSize": {
+        "width": 34,
+        "height": 34
+      },
+      "projectChevronCount": 3,
+      "collapsedCountBadge": "13",
+      "searchActiveCheck": {
+        "activeId": "_r_n_-thread-app-gallery",
+        "targetExists": true,
+        "hasClearButton": true
+      },
+      "focusReturned": true
+    },
+    "fShellAc14Ac26": {
+      "hasSurface": true,
+      "surfaceRect": {
+        "left": 0,
+        "top": 0,
+        "width": 1440,
+        "height": 900
+      },
+      "composerFloatRect": {
+        "left": 380,
+        "top": 756,
+        "width": 680,
+        "height": 120
+      },
+      "safeAreaBottom": ""
+    },
+    "fMixedAndRhetoric": {
+      "copiedMarkdownPreview": "Here is where the release stands.\n\n## Release readiness\n\n- **Checks passed**: 128 (+6)\n\n- **Open issues**: 3 (-2)\n\n| Surface | State | Checks | Week (%) | Owner |\n| --- | --- | --- | --- | --- |\n| Composer | Ready | 48 | 4.2 | UI |\n| Runtime | Streaming | 61 | 0.0 | Core |\n| Connections | Review | 19 | -2.5 | Platform |\n\n1. **Build** — Compile the workspace\n",
+      "responseDetailsProvenance": "Response detailsHow Theorem set up this reply.StyleConciseYour default · Shipped rev 0 · shipped-concFrameworksUnderstanding through explanationShipped rev 0 · shipped-explReferences: references/source-notes.mdSuggestionsA decision model offered 2 optional sug"
+    },
+    "oracleF05": {
+      "exitCode": 1,
+      "results": {
+        "ENV-01": "pass",
+        "ENV-03": "pass",
+        "TYP-02": "pass",
+        "SPC-03": "pass",
+        "SPC-05": "pass",
+        "SPC-06": "pass"
+      }
+    }
+  },
+  "failures": [],
+  "ok": true
+}

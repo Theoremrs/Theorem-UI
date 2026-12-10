@@ -147,7 +147,9 @@ export const ARTIFACT_THEMES: Record<ArtifactThemeId, ArtifactThemeTokens> = {
 }
 
 export function resolveThemeTokens(state: ArtifactAppearanceState): ArtifactThemeTokens {
-  return ARTIFACT_THEMES[state.theme] ?? ARTIFACT_THEMES.dusk
+  return Object.hasOwn(ARTIFACT_THEMES, state.theme)
+    ? ARTIFACT_THEMES[state.theme]
+    : ARTIFACT_THEMES.dusk
 }
 
 /** Parse a 6-digit hex color into linear-sRGB relative luminance (WCAG 2.2). */
@@ -452,7 +454,6 @@ export function computeStageLayout(input: {
   const vheight = Math.max(200, input.visualViewportHeight ?? height)
   const keyboardOffset = Math.max(0, height - (vtop + vheight))
   const compact = width <= 600
-  const wideDesktop = width > 1000
   const dockHeight = input.dockHeight ?? (compact ? 54 : 52)
   const dockGapAboveComposer = compact ? 10 : 12
   const exclusions = input.exclusions ?? []

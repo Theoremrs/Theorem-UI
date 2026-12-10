@@ -159,6 +159,7 @@ export function LinkPreview({
       data-slot="link-preview"
       data-layout={layout}
       data-media-state={resolvedMediaState}
+      data-appearance-radius-role={layout === "card" ? "card" : "response"}
       className={cn(
         "group/preview relative flex w-full min-w-0 outline-none",
         layout === "card" ? "flex-col" : "items-stretch",

@@ -1552,7 +1552,7 @@
 :root[data-material-status='paper'] [data-surface-role='status'] {
   --appearance-rim:
     inset 0 1px 0 var(--paper-highlight),
-    0 2px 8px color-mix(in srgb, var(--ink) 15%, transparent);
+    0 2px 8px color-mix(in oklab, var(--ink) 15%, transparent);
 }
 .appearance-surface:is(
     [data-surface-role='navigation'],
@@ -1567,7 +1567,7 @@
 :root[data-material-status='glass'] [data-surface-role='status'] {
   --appearance-rim:
     inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 var(--glass-shade),
-    0 4px 16px color-mix(in srgb, var(--ink) 15%, transparent);
+    0 4px 16px color-mix(in oklab, var(--ink) 15%, transparent);
   backdrop-filter: blur(var(--glass-blur));
 }
 .appearance-surface:is(
@@ -1607,7 +1607,7 @@
   .rail-junction[data-joins='navigation']
   > * {
   --junction-veil: color-mix(
-    in srgb,
+    in oklab,
     var(--composer-glass-tone)
       calc(var(--lg-body) * (1 - var(--lg-show)) * 100%),
     transparent
