@@ -31,6 +31,8 @@ export type TheoremArtifact = {
   sourceTool: string | undefined
   documentId?: string
   documentPosition?: string | number
+  /** Explicit authoring stage (`"provisional"` while Stage-1 foundation is being enriched in place). */
+  stage?: string
   /** How the content is written, when the part says: "openui" for a program. */
   form?: string
   /** The component library an "openui" program was written against. */
@@ -71,6 +73,7 @@ export function readArtifact(data: unknown): TheoremArtifact | undefined {
   if (!artifactId) return undefined
   const payload = object(part.payload)
   const form = text(payload.form) ?? text(part.form)
+  const stage = text(payload.stage) ?? text(part.stage)
   const library = object(payload.library ?? part.library)
   const version =
     typeof library.version === 'number'
@@ -105,6 +108,7 @@ export function readArtifact(data: unknown): TheoremArtifact | undefined {
       typeof object(payload.revision).position === 'number'
         ? (object(payload.revision).position as number)
         : text(object(payload.revision).position),
+    ...(stage && { stage }),
     ...(form && { form }),
     ...(text(library.id) &&
       version && { library: { id: text(library.id) as string, version } }),

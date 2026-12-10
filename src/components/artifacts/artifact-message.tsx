@@ -79,7 +79,12 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
     const id = s.views[viewId]
     return id !== undefined && s.expanded === id
   })
-  useWorkspaceOnArrival(hosted, viewId, artifact.artifactId)
+  useWorkspaceOnArrival(
+    hosted,
+    viewId,
+    artifact.artifactId,
+    artifact.stage === 'provisional',
+  )
   const show = () => {
     launch()
     open(artifact.artifactId, latest ? undefined : artifact.revision)
@@ -297,10 +302,20 @@ function useWorkspaceOnArrival(
   hosted: boolean,
   viewId: string,
   artifactId: string,
+  provisionalStage?: boolean,
 ) {
   const following = useFollow((s) => s.following)
   const arriving = useAuiState((s) => s.message.status?.type === 'running')
   const opened = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!hosted) return
+    useArtifactRuntimes
+      .getState()
+      .setProvisionalTurnActive(artifactId, Boolean(arriving && provisionalStage))
+    return () => {
+      useArtifactRuntimes.getState().setProvisionalTurnActive(artifactId, false)
+    }
+  }, [hosted, artifactId, arriving, provisionalStage])
   useEffect(() => {
     if (!hosted || !arriving || !following) return
     if (opened.current === artifactId) return

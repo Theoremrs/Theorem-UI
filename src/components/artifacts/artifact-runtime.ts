@@ -30,6 +30,37 @@ export type RuntimeLineage = {
   revision?: string
 }
 
+export type StreamingArtifactDraftModule = {
+  readonly path: string
+  readonly status: string
+  readonly bytes: number
+  readonly lines: number
+}
+
+/**
+ * Non-executing live draft telemetry streamed from `tool_progress` while an
+ * agent turn is generating `write_app` or `patch_app`.
+ */
+export type StreamingArtifactDraft = {
+  readonly draftKey: string
+  readonly threadId?: string
+  readonly toolName: string
+  readonly streaming: boolean
+  readonly title?: string
+  readonly documentId?: string
+  readonly stage?: string
+  readonly backgroundColor?: string
+  readonly stageTone?: 'dark' | 'light'
+  readonly stack?: string
+  readonly bytesStreamed: number
+  readonly linesStreamed: number
+  readonly modules: ReadonlyArray<StreamingArtifactDraftModule>
+  readonly milestones: ReadonlyArray<string>
+  readonly sourcePreview?: string
+  /** True while this draft holds the full-bleed workspace stage ahead of first mount. */
+  readonly workspaceOpen: boolean
+}
+
 export type RuntimeRecord = {
   id: string
   artifactId: string
@@ -66,6 +97,8 @@ export type RuntimeRecord = {
   detachedAt?: number
   /** It was stopped to free resources after its views closed, then started again. */
   restartedAfterRelease: boolean
+  /** True while the turn that published an explicit `stage: "provisional"` revision is still running. */
+  provisionalTurnActive?: boolean
   revisions: RuntimeRevisions
 }
 
@@ -75,6 +108,10 @@ type RuntimeState = {
   views: Readonly<Record<string, string>>
   /** The runtime shown in the expanded view, if one is. */
   expanded?: string
+  /** Live non-executing artifact creation/refinement draft on the active turn. */
+  streamingDraft?: StreamingArtifactDraft
+  /** Draft keys whose full-bleed preview the person explicitly dismissed. */
+  dismissedDraftKeys: Readonly<Record<string, true>>
   /** Artifacts whose runtime was released while no view showed it. */
   released: Readonly<Record<string, number>>
   /** Artifacts that already auto-expanded on first arrival (keyed by stable artifactId). */
@@ -118,6 +155,17 @@ type RuntimeActions = {
   report: (runtimeId: string, revisions: RuntimeRevisions) => void
   /** Records the conversation a runtime belongs to, once it has an id. */
   adopt: (runtimeId: string, conversation: string) => void
+  /** Updates live non-executing artifact creation/patch telemetry during a running turn. */
+  syncStreamingDraft: (
+    draft: Omit<StreamingArtifactDraft, 'workspaceOpen'>,
+    options?: { canOpenWorkspace?: boolean },
+  ) => void
+  /** Closes the full-bleed provisional creation workspace while keeping inline progress. */
+  dismissStreamingDraft: () => void
+  /** Clears streaming draft telemetry when a turn settles or switches away. */
+  clearStreamingDraft: (draftKey?: string) => void
+  /** Marks whether a Stage-1 provisional artifact's authoring turn is still actively refining it. */
+  setProvisionalTurnActive: (artifactId: string, active: boolean) => void
   hostMounted: () => () => void
   reset: () => void
 }
@@ -136,9 +184,20 @@ const EMPTY: RuntimeState = {
   runtimes: {},
   views: {},
   expanded: undefined,
+  streamingDraft: undefined,
+  dismissedDraftKeys: {},
   released: {},
   arrivedArtifacts: {},
   hosts: 0,
+}
+
+/** Whether either an expanded live runtime or a provisional creation stage owns the workspace. */
+export function isWorkspaceStageOpen(
+  state: Pick<RuntimeState, 'expanded' | 'streamingDraft'>,
+): boolean {
+  return (
+    state.expanded !== undefined || state.streamingDraft?.workspaceOpen === true
+  )
 }
 
 function primaryOf(
@@ -438,6 +497,13 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
       )
       set({
         expanded: id,
+        streamingDraft:
+          fresh.streamingDraft?.toolName === 'write_app' &&
+          fresh.streamingDraft.workspaceOpen
+            ? undefined
+            : fresh.streamingDraft
+              ? { ...fresh.streamingDraft, workspaceOpen: false }
+              : undefined,
         runtimes: { ...fresh.runtimes, [id]: next },
         views: { ...fresh.views, [view]: id },
       })
@@ -513,6 +579,80 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
         runtimes: {
           ...get().runtimes,
           [runtimeId]: { ...record, conversation },
+        },
+      })
+    },
+    syncStreamingDraft: (draft, options) => {
+      const state = get()
+      const dismissed = Boolean(state.dismissedDraftKeys[draft.draftKey])
+      const existingRuntimeForDoc = draft.documentId
+        ? Object.values(state.runtimes).some(
+            (one) => one.primary && one.documentId === draft.documentId,
+          )
+        : false
+      const alreadyHolding =
+        state.streamingDraft?.draftKey === draft.draftKey &&
+        state.streamingDraft.workspaceOpen
+      const shouldOpen =
+        state.expanded === undefined &&
+        state.hosts > 0 &&
+        !dismissed &&
+        !existingRuntimeForDoc &&
+        draft.toolName === 'write_app' &&
+        (alreadyHolding ||
+          (draft.streaming && Boolean(options?.canOpenWorkspace)))
+      const nextDraft: StreamingArtifactDraft = {
+        ...draft,
+        workspaceOpen: shouldOpen,
+      }
+      const prev = state.streamingDraft
+      if (
+        prev &&
+        prev.draftKey === nextDraft.draftKey &&
+        prev.streaming === nextDraft.streaming &&
+        prev.workspaceOpen === nextDraft.workspaceOpen &&
+        prev.bytesStreamed === nextDraft.bytesStreamed &&
+        prev.linesStreamed === nextDraft.linesStreamed &&
+        prev.title === nextDraft.title &&
+        prev.backgroundColor === nextDraft.backgroundColor &&
+        prev.stageTone === nextDraft.stageTone &&
+        prev.stack === nextDraft.stack &&
+        prev.stage === nextDraft.stage &&
+        prev.milestones.length === nextDraft.milestones.length &&
+        prev.modules.length === nextDraft.modules.length &&
+        prev.sourcePreview === nextDraft.sourcePreview
+      ) {
+        return
+      }
+      set({ streamingDraft: nextDraft })
+    },
+    dismissStreamingDraft: () => {
+      const current = get().streamingDraft
+      if (!current) return
+      set((s) => ({
+        dismissedDraftKeys: {
+          ...s.dismissedDraftKeys,
+          [current.draftKey]: true,
+        },
+        streamingDraft: s.streamingDraft
+          ? { ...s.streamingDraft, workspaceOpen: false }
+          : undefined,
+      }))
+    },
+    clearStreamingDraft: (draftKey) => {
+      const current = get().streamingDraft
+      if (!current) return
+      if (draftKey !== undefined && current.draftKey !== draftKey) return
+      set({ streamingDraft: undefined })
+    },
+    setProvisionalTurnActive: (artifactId, active) => {
+      const state = get()
+      const primary = primaryOf(state.runtimes, artifactId)
+      if (!primary || Boolean(primary.provisionalTurnActive) === active) return
+      set({
+        runtimes: {
+          ...state.runtimes,
+          [primary.id]: { ...primary, provisionalTurnActive: active },
         },
       })
     },

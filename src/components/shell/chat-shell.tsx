@@ -18,7 +18,10 @@ import {
   placeNavigation,
   useNavigationFloat,
 } from './navigation-float'
-import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
+import {
+  isWorkspaceStageOpen,
+  useArtifactRuntimes,
+} from '@/components/artifacts/artifact-runtime'
 import './chat-shell.css'
 import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
@@ -233,7 +236,7 @@ function DockGlassPanel() {
   })
   const slot = useRef<HTMLDivElement>(null)
   const float = useNavigationFloat()
-  const floating = useArtifactRuntimes((s) => s.expanded !== undefined)
+  const floating = useArtifactRuntimes(isWorkspaceStageOpen)
 
   useLayoutEffect(() => {
     const element = slot.current

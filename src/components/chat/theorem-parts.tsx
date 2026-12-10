@@ -47,6 +47,8 @@ import {
   readArtifact,
 } from '@/components/artifacts/artifact-model'
 import { ArtifactMessage } from '@/components/artifacts/artifact-message'
+import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
+import { useArtifactView } from '@/components/artifacts/artifact-view'
 import { DELEGATION_RENDERERS } from '@/components/chat/delegation-parts'
 import { ContextManifestPart } from '@/components/crm/context-manifest-part'
 import { SkillLoadPart } from '@/components/chat/skill-load-part'
@@ -60,7 +62,7 @@ import { CompletionFooter } from '@/components/chat/run-footer'
 import { UserMarkdown } from '@/components/chat/user-markdown'
 import { ReviewAnswerCard } from '@/components/review/review-card'
 import { PlanToolCall } from '@/components/chat/plan-graph'
-import { useRevealFile } from '@/components/ide/follow'
+import { useFollow, useRevealFile } from '@/components/ide/follow'
 import { openOf, pathOf } from '@/components/terminal/terminal-code'
 import {
   CommandTerminal,
@@ -1302,19 +1304,106 @@ const progressRecord = (value: unknown): Record<string, unknown> =>
 
 function ToolProgressPart({ data }: { data: unknown }) {
   const payload = progressRecord(data)
-  const streaming = payload.streaming === true
+  const running = useAuiState((s) => s.message.status?.type === 'running')
+  const messageId = useAuiState((s) => s.message.id)
+  const following = useFollow((s) => s.following)
+  const threadId = useArtifactView((s) => s.threadId)
+  const streaming = payload.streaming === true && running
   const toolName = str(payload.toolName) ?? 'write_app'
   const title = str(payload.title)
-  const bytes = typeof payload.bytesStreamed === 'number' ? payload.bytesStreamed : 0
-  const modules: Array<Record<string, unknown>> = Array.isArray(payload.modules)
-    ? payload.modules
-        .map((entry: unknown) => progressRecord(entry))
-        .filter((entry) => typeof entry.path === 'string')
-    : []
+  const documentId = str(payload.documentId)
+  const stage = str(payload.stage)
+  const backgroundColor = str(payload.backgroundColor)
+  const rawTone = str(payload.stageTone)
+  const stageTone: 'dark' | 'light' | undefined =
+    rawTone === 'dark' || rawTone === 'light' ? rawTone : undefined
+  const stack = str(payload.stack)
+  const sourcePreview = str(payload.sourcePreview)
+  const bytes =
+    typeof payload.bytesStreamed === 'number' ? payload.bytesStreamed : 0
+  const lines =
+    typeof payload.linesStreamed === 'number' ? payload.linesStreamed : 0
+  const partKey = `${threadId ?? 'thread'}:${messageId}:${str(payload.partId) ?? `${String(payload.step ?? 0)}:${String(payload.callIndex ?? 0)}`}`
+  const modules = useMemo(
+    () =>
+      Array.isArray(payload.modules)
+        ? payload.modules
+            .map((entry: unknown) => progressRecord(entry))
+            .filter((entry) => typeof entry.path === 'string')
+            .map((entry) => ({
+              path: String(entry.path),
+              status: typeof entry.status === 'string' ? entry.status : 'streaming',
+              bytes: typeof entry.bytes === 'number' ? entry.bytes : 0,
+              lines: typeof entry.lines === 'number' ? entry.lines : 0,
+            }))
+        : [],
+    [payload.modules],
+  )
+  const milestones = useMemo(
+    () =>
+      Array.isArray(payload.milestones)
+        ? payload.milestones.filter((m): m is string => typeof m === 'string')
+        : [],
+    [payload.milestones],
+  )
+
+  useEffect(() => {
+    const store = useArtifactRuntimes.getState()
+    if (!running) {
+      store.clearStreamingDraft(partKey)
+      return
+    }
+    store.syncStreamingDraft(
+      {
+        draftKey: partKey,
+        threadId,
+        toolName,
+        streaming: payload.streaming === true,
+        title,
+        documentId,
+        stage,
+        backgroundColor,
+        stageTone,
+        stack,
+        bytesStreamed: bytes,
+        linesStreamed: lines,
+        modules,
+        milestones,
+        sourcePreview,
+      },
+      { canOpenWorkspace: following },
+    )
+  }, [
+    running,
+    partKey,
+    threadId,
+    toolName,
+    payload.streaming,
+    title,
+    documentId,
+    stage,
+    backgroundColor,
+    stageTone,
+    stack,
+    bytes,
+    lines,
+    modules,
+    milestones,
+    sourcePreview,
+    following,
+  ])
+
+  useEffect(
+    () => () => {
+      useArtifactRuntimes.getState().clearStreamingDraft(partKey)
+    },
+    [partKey],
+  )
+
   const verb = toolName === 'patch_app' ? 'Updating' : 'Building'
   const label = title ? `${verb} ${title}` : `${verb} interactive artifact`
   const readyCount = modules.filter((m) => m.status === 'ready').length
-  if (!streaming && modules.length === 0) return null
+  if (!streaming && modules.length === 0 && bytes === 0) return null
   return (
     <div
       data-part="theorem-tool-progress"
@@ -1334,13 +1423,14 @@ function ToolProgressPart({ data }: { data: unknown }) {
         <span className="tabular-nums text-ink-muted">
           {readyCount}/{modules.length} modules
           {modules.length <= 4
-            ? ` (${modules.map((m) => String(m.path)).join(', ')})`
+            ? ` (${modules.map((m) => m.path).join(', ')})`
             : ''}
         </span>
       )}
       {bytes > 0 && (
         <span className="tabular-nums text-ink-muted">
           {(bytes / 1024).toFixed(1)} KB
+          {lines > 0 ? ` · ${lines} lines` : ''}
         </span>
       )}
     </div>

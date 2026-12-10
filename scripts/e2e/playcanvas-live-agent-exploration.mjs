@@ -447,24 +447,131 @@ async function fetchLatestAssistantReply(backendUrl, threadId) {
   }
 }
 
-async function waitForRunCompletion({ backendUrl, runId, page, timeoutMs, label = 'turn' }) {
+async function waitForRunCompletion({
+  backendUrl,
+  runId,
+  page,
+  timeoutMs,
+  label = 'turn',
+  evidenceDir = null,
+  screenshotsOut = null,
+}) {
   const startedAt = Date.now()
   let lastStatus = 'unknown'
+  let firstStreamingStageAt = null
   let firstFrameAt = null
+  let capturedEarlyStream = false
+  let capturedMidStream = false
+  let capturedProvisionalCanvas = false
+  let capturedRefinementHud = false
   let lastHeartbeat = 0
   let seenSeq = 0
   while (Date.now() - startedAt < timeoutMs) {
-    if (!firstFrameAt) {
-      const hasLiveFrame = await page
-        .evaluate(() => {
-          const iframes = Array.from(document.querySelectorAll('iframe'))
-          return iframes.some((f) => {
-            const r = f.getBoundingClientRect()
-            return r.width > 120 && r.height > 120
-          })
+    const stageObservation = await page
+      .evaluate(() => {
+        const provisionalEl = document.querySelector(
+          '[data-slot="artifact-provisional-stage"]',
+        )
+        const hudEl = document.querySelector(
+          '[data-slot="artifact-live-refinement-hud"]',
+        )
+        const iframes = Array.from(document.querySelectorAll('iframe'))
+        const hasLiveFrame = iframes.some((f) => {
+          const r = f.getBoundingClientRect()
+          return r.width > 120 && r.height > 120
         })
-        .catch(() => false)
-      if (hasLiveFrame) firstFrameAt = Date.now() - startedAt
+        const activeMilestones = provisionalEl
+          ? Array.from(provisionalEl.querySelectorAll('[data-milestone]'))
+              .filter((el) => el.getAttribute('data-state') !== 'pending')
+              .map((el) => el.getAttribute('data-milestone'))
+          : []
+        return {
+          hasProvisionalStage: Boolean(provisionalEl),
+          provisionalText: provisionalEl?.textContent?.slice(0, 260) ?? null,
+          provisionalTone: provisionalEl?.getAttribute('data-stage-tone') ?? null,
+          activeMilestones,
+          hasRefinementHud: Boolean(hudEl),
+          hudText: hudEl?.textContent?.slice(0, 160) ?? null,
+          hasLiveFrame,
+        }
+      })
+      .catch(() => ({
+        hasProvisionalStage: false,
+        activeMilestones: [],
+        hasRefinementHud: false,
+        hasLiveFrame: false,
+      }))
+
+    if (stageObservation.hasProvisionalStage && firstStreamingStageAt === null) {
+      firstStreamingStageAt = Date.now() - startedAt
+      logProgress(
+        `${label} provisional creation stage opened at ${firstStreamingStageAt}ms (tone=${stageObservation.provisionalTone}, milestones=${JSON.stringify(stageObservation.activeMilestones)})`,
+      )
+      if (evidenceDir && !capturedEarlyStream) {
+        capturedEarlyStream = true
+        const p = join(evidenceDir, `${label}-streaming-01-early.png`)
+        await page.screenshot({ path: p }).catch(() => {})
+        screenshotsOut?.push({
+          id: `${label}-streaming-01-early`,
+          path: p,
+          elapsedMs: firstStreamingStageAt,
+          milestones: stageObservation.activeMilestones,
+        })
+      }
+    } else if (
+      stageObservation.hasProvisionalStage &&
+      evidenceDir &&
+      capturedEarlyStream &&
+      !capturedMidStream &&
+      (stageObservation.activeMilestones.length >= 2 ||
+        (firstStreamingStageAt !== null &&
+          Date.now() - startedAt - firstStreamingStageAt >= 4000))
+    ) {
+      capturedMidStream = true
+      const elapsedNow = Date.now() - startedAt
+      const p = join(evidenceDir, `${label}-streaming-02-progress.png`)
+      await page.screenshot({ path: p }).catch(() => {})
+      screenshotsOut?.push({
+        id: `${label}-streaming-02-progress`,
+        path: p,
+        elapsedMs: elapsedNow,
+        milestones: stageObservation.activeMilestones,
+      })
+    }
+
+    if (!firstFrameAt && stageObservation.hasLiveFrame) {
+      firstFrameAt = Date.now() - startedAt
+      logProgress(`${label} first live iframe mounted at ${firstFrameAt}ms`)
+      if (evidenceDir && !capturedProvisionalCanvas) {
+        capturedProvisionalCanvas = true
+        await sleep(800)
+        const p = join(evidenceDir, `${label}-streaming-03-first-live-canvas.png`)
+        await page.screenshot({ path: p }).catch(() => {})
+        screenshotsOut?.push({
+          id: `${label}-streaming-03-first-live-canvas`,
+          path: p,
+          elapsedMs: Date.now() - startedAt,
+          hudText: stageObservation.hudText,
+        })
+      }
+    }
+
+    if (
+      stageObservation.hasLiveFrame &&
+      stageObservation.hasRefinementHud &&
+      evidenceDir &&
+      !capturedRefinementHud &&
+      /Refining live stage/i.test(stageObservation.hudText || '')
+    ) {
+      capturedRefinementHud = true
+      const p = join(evidenceDir, `${label}-streaming-04-live-refinement-hud.png`)
+      await page.screenshot({ path: p }).catch(() => {})
+      screenshotsOut?.push({
+        id: `${label}-streaming-04-live-refinement-hud`,
+        path: p,
+        elapsedMs: Date.now() - startedAt,
+        hudText: stageObservation.hudText,
+      })
     }
 
     if (runId) {
@@ -477,11 +584,25 @@ async function waitForRunCompletion({ backendUrl, runId, page, timeoutMs, label 
         if (typeof ev.seq === 'number' && ev.seq > seenSeq) seenSeq = ev.seq
         const p = ev.payload?.part ?? ev.data?.part ?? null
         const pType = p?.type ?? ev.eventType ?? ev.type ?? ''
-        if (['tool_call', 'host_call', 'program', 'client_operation', 'artifact', 'delegation', 'error', 'completion'].includes(pType)) {
+        if (
+          [
+            'tool_call',
+            'host_call',
+            'program',
+            'tool_progress',
+            'client_operation',
+            'artifact',
+            'delegation',
+            'error',
+            'completion',
+          ].includes(pType)
+        ) {
           const detail =
             pType === 'client_operation'
               ? `${p?.payload?.operation ?? p?.operation ?? '?'} state=${p?.payload?.state ?? p?.state ?? '?'}`
-              : `${p?.name ?? p?.toolName ?? p?.language ?? p?.documentId ?? p?.title ?? ''} state=${p?.state ?? p?.status ?? p?.stopReason ?? ''}`
+              : pType === 'tool_progress'
+                ? `${p?.toolName ?? '?'} streaming=${p?.streaming} bytes=${p?.bytesStreamed ?? 0} tone=${p?.stageTone ?? '-'} milestones=${JSON.stringify(p?.milestones ?? [])}`
+                : `${p?.name ?? p?.toolName ?? p?.language ?? p?.documentId ?? p?.title ?? ''} state=${p?.state ?? p?.status ?? p?.stopReason ?? ''}`
           logProgress(`${label} ev#${ev.seq} ${pType} ${detail}`.trim())
         }
       }
@@ -511,12 +632,15 @@ async function waitForRunCompletion({ backendUrl, runId, page, timeoutMs, label 
           'canceled',
         ].includes(lastStatus)
       ) {
-        logProgress(`${label} finished status=${lastStatus} elapsedMs=${elapsed} firstFrameMs=${firstFrameAt ?? 'none'}`)
+        logProgress(
+          `${label} finished status=${lastStatus} elapsedMs=${elapsed} firstStreamingStageMs=${firstStreamingStageAt ?? 'none'} firstFrameMs=${firstFrameAt ?? 'none'}`,
+        )
         await sleep(1500)
         return {
           status: lastStatus,
           terminal: isTerminal,
           elapsedMs: Date.now() - startedAt,
+          firstStreamingStageMs: firstStreamingStageAt,
           firstUsefulFrameMs: firstFrameAt,
         }
       }
@@ -1122,6 +1246,8 @@ async function main() {
       page: page1,
       timeoutMs: TURN_TIMEOUT_MS,
       label: 'turn1',
+      evidenceDir: EVIDENCE_DIR,
+      screenshotsOut: report.screenshots,
     })
     const t1Events = await collectRunEvents(backend.baseUrl, runId1)
     const t1Summary = summarizeRunEvents(t1Events, chosenRef)

@@ -535,17 +535,95 @@ export function ProceduralStageView({
     return () => mq.removeEventListener?.('change', onChange)
   }, [world])
 
-  // Announce dark stage tone & active presentation mode to mounted Theorem shell
+  const inferredStageTone = useMemo<'dark' | 'light'>(() => {
+    const lin01 = (c01: number) => {
+      const c = Math.min(1, Math.max(0, c01))
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    }
+    const evalBg =
+      evaluation?.renderScene?.backgroundColor ??
+      evaluation?.composite?.scene?.backgroundColor
+    if (
+      Array.isArray(evalBg) &&
+      evalBg.length >= 3 &&
+      typeof evalBg[0] === 'number' &&
+      typeof evalBg[1] === 'number' &&
+      typeof evalBg[2] === 'number'
+    ) {
+      const scale =
+        Math.max(evalBg[0], evalBg[1], evalBg[2]) > 1.01 ? 1 / 255 : 1
+      const lum =
+        0.2126 * lin01(evalBg[0] * scale) +
+        0.7152 * lin01(evalBg[1] * scale) +
+        0.0722 * lin01(evalBg[2] * scale)
+      return lum < 0.36 ? 'dark' : 'light'
+    }
+    const lineSceneNode = nodes.find((n) => n.opType === 'render.lineScene')
+    const rawBg = lineSceneNode?.params?.backgroundColor
+    if (Array.isArray(rawBg) && rawBg.length >= 3) {
+      const r = Number(rawBg[0])
+      const g = Number(rawBg[1])
+      const b = Number(rawBg[2])
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+        const scale = Math.max(r, g, b) > 1.01 ? 1 / 255 : 1
+        const lum =
+          0.2126 * lin01(r * scale) +
+          0.7152 * lin01(g * scale) +
+          0.0722 * lin01(b * scale)
+        return lum < 0.36 ? 'dark' : 'light'
+      }
+    }
+    if (typeof rawBg === 'string' && rawBg.trim().length > 0) {
+      const str = rawBg.trim()
+      const hex = str.startsWith('#') ? str.slice(1) : undefined
+      let rgb255: [number, number, number] | undefined
+      if (hex && (hex.length === 6 || hex.length === 8)) {
+        const r = Number.parseInt(hex.slice(0, 2), 16)
+        const g = Number.parseInt(hex.slice(2, 4), 16)
+        const b = Number.parseInt(hex.slice(4, 6), 16)
+        if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+          rgb255 = [r, g, b]
+        }
+      } else if (hex && (hex.length === 3 || hex.length === 4)) {
+        const r = Number.parseInt(hex[0]!, 16) * 17
+        const g = Number.parseInt(hex[1]!, 16) * 17
+        const b = Number.parseInt(hex[2]!, 16) * 17
+        if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+          rgb255 = [r, g, b]
+        }
+      } else {
+        const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(str)
+        if (m) {
+          rgb255 = [Number(m[1]), Number(m[2]), Number(m[3])]
+        }
+      }
+      if (rgb255) {
+        const lum =
+          0.2126 * lin01(rgb255[0] / 255) +
+          0.7152 * lin01(rgb255[1] / 255) +
+          0.0722 * lin01(rgb255[2] / 255)
+        return lum < 0.36 ? 'dark' : 'light'
+      }
+    }
+    return appearance.theme === 'pearl' ? 'light' : 'dark'
+  }, [
+    evaluation?.renderScene?.backgroundColor,
+    evaluation?.composite?.scene?.backgroundColor,
+    nodes,
+    appearance.theme,
+  ])
+
+  // Announce real stage tone & active presentation mode to mounted Theorem shell
   useEffect(() => {
     const degradedReason =
       deviceLossStatus.reason ?? lastRenderReceiptRef.current?.degradedReason
     void getTheoremBridge()?.stage?.({
-      tone: 'dark',
+      tone: inferredStageTone,
       presentationMode,
       title: world.title,
       ...(degradedReason ? { degradedReason } : {}),
     })
-  }, [presentationMode, world.title, deviceLossStatus.reason])
+  }, [inferredStageTone, presentationMode, world.title, deviceLossStatus.reason])
 
   // Hydrate & coordinate durable persistence via `window.theorem.state('procedural-world')`
   // with monotonic write sequencing, conflict fencing, unmount-before-debounce flush,

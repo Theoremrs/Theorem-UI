@@ -49,6 +49,11 @@ import {
 } from './artifact-runtime'
 import type { RuntimeRecord, RuntimeSurface } from './artifact-runtime'
 import {
+  LiveStageRefinementHud,
+  ProvisionalCreationStage,
+  resolveDraftStageTone,
+} from './provisional-creation-stage'
+import {
   isDraftLifecycle,
   persistenceReceipts,
   revisionStatus,
@@ -619,7 +624,20 @@ export function ArtifactRuntimeHost() {
   }, [])
   const runtimes = useArtifactRuntimes((s) => s.runtimes)
   const expanded = useArtifactRuntimes((s) => s.expanded)
-  useWorkspaceComposerMaterial(expanded !== undefined)
+  const streamingDraft = useArtifactRuntimes((s) => s.streamingDraft)
+  const onScreenThreadId = useArtifactView((s) => s.threadId)
+  const activeDraft =
+    streamingDraft &&
+    (streamingDraft.threadId === undefined ||
+      streamingDraft.threadId === onScreenThreadId)
+      ? streamingDraft
+      : undefined
+  const shownExpanded = expanded ? runtimes[expanded] : undefined
+  const provisionalWorkspaceOpen = Boolean(
+    !shownExpanded && activeDraft?.workspaceOpen,
+  )
+  const workspaceActive = Boolean(shownExpanded || provisionalWorkspaceOpen)
+  useWorkspaceComposerMaterial(workspaceActive)
   const stage = useRef<HTMLDialogElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const chrome = useRef<HTMLDivElement>(null)
@@ -677,7 +695,7 @@ export function ArtifactRuntimeHost() {
   // the answer it was opened from, never the composer, which stands clear of
   // the scene and keeps the person where they are writing.
   useLayoutEffect(() => {
-    if (expanded === undefined || !workspace) return
+    if (!workspaceActive || !workspace) return
     const covered =
       workspace.closest<HTMLElement>('[data-workspace-area]') ?? workspace
     const active = document.activeElement
@@ -687,14 +705,14 @@ export function ArtifactRuntimeHost() {
     opener.current = active
     tookFocus.current = true
     restoreButton.current?.focus()
-  }, [expanded, workspace])
+  }, [workspaceActive, workspace])
 
   // Showing the conversation again puts the person back where they were — but
   // only if the workspace still holds their focus. Someone who moved to the
   // composer to write about what they were looking at keeps writing there
   // (AC-05): the page never took their place, so it does not take it back.
   useLayoutEffect(() => {
-    if (expanded !== undefined || !tookFocus.current) return
+    if (workspaceActive || !tookFocus.current) return
     tookFocus.current = false
     const back = opener.current
     opener.current = null
@@ -706,7 +724,7 @@ export function ArtifactRuntimeHost() {
     if (!held) return
     if (back?.isConnected && !back.closest('[inert]'))
       back.focus({ preventScroll: true })
-  }, [expanded])
+  }, [workspaceActive])
 
   // The workspace's own control floats at its top corner, over the runtime's
   // element, so the scene keeps its whole rectangle and the frame is told to
@@ -751,45 +769,56 @@ export function ArtifactRuntimeHost() {
       stageNode.style.removeProperty('--artifact-sidebar-inline-size')
       stageNode.style.removeProperty('--artifact-host-chrome-inline-size')
     }
-  }, [expanded, workspace])
+  }, [workspaceActive, workspace])
 
   // Escape is the host's policy, not a modal dialog's default (D3): a panel or
   // a menu the scene opened closes first, and marks the event handled; with
   // nothing of its own open, Escape leaves the workspace. Read on the window,
   // so every panel's own handler has already run.
   useEffect(() => {
-    if (expanded === undefined) return
+    if (!workspaceActive) return
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       // Escape that ends an IME's composition cancels the composition, not the
       // workspace.
       if (event.isComposing) return
-      useArtifactRuntimes.getState().restore()
+      const store = useArtifactRuntimes.getState()
+      if (store.expanded !== undefined) store.restore()
+      else store.dismissStreamingDraft()
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
-  }, [expanded])
+  }, [workspaceActive])
 
-  const shownExpanded = expanded ? runtimes[expanded] : undefined
-  const stageTone = useArtifactComposerSlot((s) => s.stageTone)
+  const slotStageTone = useArtifactComposerSlot((s) => s.stageTone)
+  const effectiveStageTone = shownExpanded
+    ? slotStageTone
+    : provisionalWorkspaceOpen && activeDraft
+      ? resolveDraftStageTone(activeDraft)
+      : null
   return createPortal(
     <dialog
       ref={stage}
       data-runtime-stage=""
       data-appearance-part="runtime-stage"
-      data-stage-tone={shownExpanded && stageTone === 'dark' ? 'dark' : undefined}
+      data-stage-tone={
+        workspaceActive && effectiveStageTone === 'dark' ? 'dark' : undefined
+      }
       aria-label="Running artifacts"
       className="pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink"
     >
       <div ref={layer} data-slot="artifact-runtime-layer" />
-      {/* The focused workspace's one standing control: over the scene, so the
-          stage is edge to edge, and marked as an overlay so the frame keeps
-          what it draws out of it. */}
-      {shownExpanded && (
+      {provisionalWorkspaceOpen && activeDraft && workspace && (
+        <ProvisionalCreationStage draft={activeDraft} workspace={workspace} />
+      )}
+      {/* The focused workspace's standing controls: over the scene (`z-30`), so the
+          stage is edge to edge behind the floating Liquid Glass sidebar & composer,
+          and marked as an overlay so the frame keeps what it draws out of it. */}
+      {workspaceActive && (
         <div
           ref={chrome}
           data-slot="artifact-runtime-chrome"
-          className="pointer-events-none absolute top-0 left-0 flex p-2"
+          className="pointer-events-none absolute top-0 left-0 z-10 flex flex-wrap items-center gap-2 p-2"
         >
           <div data-runtime-exclusion="" className="pointer-events-auto">
             <Button
@@ -798,15 +827,30 @@ export function ArtifactRuntimeHost() {
               variant="ghost"
               size="sm"
               data-stage-pill=""
-              onClick={() =>
-                useArtifactRuntimes.getState().restore(shownExpanded.id)
-              }
+              onClick={() => {
+                const store = useArtifactRuntimes.getState()
+                if (shownExpanded) store.restore(shownExpanded.id)
+                else store.dismissStreamingDraft()
+              }}
               className="text-ink-muted hover:text-ink pointer-coarse:h-11"
             >
               <Icon.ChevronLeft aria-hidden className="size-4" />
               Show conversation
             </Button>
           </div>
+          {shownExpanded && (
+            <LiveStageRefinementHud
+              draft={
+                activeDraft &&
+                (!activeDraft.documentId ||
+                  activeDraft.documentId === shownExpanded.documentId)
+                  ? activeDraft
+                  : undefined
+              }
+              provisionalStage={Boolean(shownExpanded.provisionalTurnActive)}
+              stageTone={effectiveStageTone}
+            />
+          )}
         </div>
       )}
       {shownExpanded &&
