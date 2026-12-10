@@ -211,7 +211,6 @@ export function ProgrammableVisualPanel({
         holeDiameterMm,
       })
       setCadPreview(payload)
-      onCommitParameter('widthMm', nextWidthMm)
       setStatusNote(`CADrs rebuilt bracket: ${nextWidthMm} mm (${payload.volumeMm3.toFixed(1)} mm³)`)
       return
     } catch {
@@ -340,13 +339,17 @@ export function ProgrammableVisualPanel({
 
   // --- Kyoto full poster & cross-engine atlas state (PV-A25, PV-A59) ---
   const [atlasPreview, setAtlasPreview] = useState<VisualAtlasCompositeWire | null>(null)
+  const [activeRoofSpanMm, setActiveRoofSpanMm] = useState<number>(
+    Number(parameters.roofSpanMm ?? 4200),
+  )
 
   async function renderKyotoPosterOrAtlas(opts: {
     roofSpanMm?: number
     overrideTitle?: string
   }) {
     const nextTitle = opts.overrideTitle ?? title
-    const roofSpanMm = opts.roofSpanMm ?? Number(effectiveParams.roofSpanMm ?? 4200)
+    const prevSpan = activeRoofSpanMm
+    const roofSpanMm = opts.roofSpanMm ?? prevSpan
     try {
       const payload = await client.renderVisualPoster({
         artifactId,
@@ -354,15 +357,13 @@ export function ProgrammableVisualPanel({
         title: nextTitle,
         roofSpanMm,
         heroAssetId: mediaSlots[0]?.assetId ?? null,
-        previousRoofSpanMm: Number(parameters.roofSpanMm ?? 4200),
+        previousRoofSpanMm: prevSpan,
       })
+      setActiveRoofSpanMm(roofSpanMm)
       setAtlasPreview(payload)
-      if (opts.roofSpanMm !== undefined && opts.roofSpanMm !== parameters.roofSpanMm) {
-        onCommitParameter('roofSpanMm', opts.roofSpanMm)
-      }
-      if (opts.overrideTitle !== undefined && opts.overrideTitle !== title) {
-        onCommitParameter('posterTitle', opts.overrideTitle)
-      }
+      setStatusNote(
+        `Rendered Kyoto poster rev ${payload.renderedRevision} (${payload.cadProjectionLabelMm}, staleHero=${payload.neuralHeroStale}).`,
+      )
     } catch {
       setStatusNote('Poster/atlas compositor endpoint unreachable.')
     }

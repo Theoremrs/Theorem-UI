@@ -74,17 +74,25 @@ function makeKyotoPng(width = 128, height = 128) {
 }
 
 async function launchBrowser() {
-  const candidates = [
-    process.env.PLAYWRIGHT_CHROME_PATH,
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-  ].filter(Boolean)
-  for (const executablePath of candidates) {
-    if (fs.existsSync(executablePath)) {
-      return chromium.launch({ headless: true, executablePath })
-    }
+  // Full Chromium in new headless mode (`channel: 'chromium'`). Playwright 1.64's
+  // separate headless shell never paints a frame on macOS 27 (see scripts/e2e/lib.mjs).
+  if (process.env.PLAYWRIGHT_CHROME_PATH && fs.existsSync(process.env.PLAYWRIGHT_CHROME_PATH)) {
+    return chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROME_PATH })
   }
-  return chromium.launch({ headless: true })
+  try {
+    return await chromium.launch({ channel: 'chromium' })
+  } catch {
+    const candidates = [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    ]
+    for (const executablePath of candidates) {
+      if (fs.existsSync(executablePath)) {
+        return chromium.launch({ executablePath, args: ['--headless=new'] })
+      }
+    }
+    return chromium.launch()
+  }
 }
 
 const results = []
@@ -144,6 +152,25 @@ async function apiGet(page, url) {
   }, url)
 }
 
+function unwrapToolResult(res) {
+  let cur = res?.json
+  for (let i = 0; i < 4; i++) {
+    if (cur && typeof cur === 'object' && cur.result && typeof cur.result === 'object') {
+      cur = cur.result
+    } else if (
+      cur &&
+      typeof cur === 'object' &&
+      cur.structuredContent &&
+      typeof cur.structuredContent === 'object'
+    ) {
+      cur = cur.structuredContent
+    } else {
+      break
+    }
+  }
+  return cur
+}
+
 /**
  * Create a Spaces canvas running `theorem.artifact.compose_mixed` pointing at `artifactId`,
  * run it once so `<LiveMixedArtifact>` mounts in the real `/spaces` output stage!
@@ -170,7 +197,7 @@ async function mountMixedArtifactInSpacesWorkbench(page, csrf, artifactId, title
     '/api/environment/v1/tools/programmable_graph/call',
     { action: 'blank' },
   )
-  const blankEnv = blankRes.json?.result ?? blankRes.json?.structuredContent ?? blankRes.json
+  const blankEnv = unwrapToolResult(blankRes)
   const baseProgram = blankEnv?.program
   if (!blankRes.ok || !baseProgram) {
     throw new Error(`Failed to fetch blank program template: ${JSON.stringify(blankRes)}`)
@@ -191,7 +218,6 @@ async function mountMixedArtifactInSpacesWorkbench(page, csrf, artifactId, title
           artifact_id: artifactId,
           title,
           procedural_source: proceduralSource,
-          parameters,
         },
         contract: {
           id: 'contract:theorem.artifact.compose_mixed',
@@ -225,22 +251,22 @@ async function mountMixedArtifactInSpacesWorkbench(page, csrf, artifactId, title
       layout: { nodes: { compose: { x: 180, y: 180 } } },
     },
   )
-  const saveEnv = createProg.json?.result ?? createProg.json?.structuredContent ?? createProg.json
-  const programId = saveEnv?.node_id
+  const saveEnv = unwrapToolResult(createProg)
+  const programId = saveEnv?.node_id ?? saveEnv?.nodeId ?? saveEnv?.program_id ?? saveEnv?.programId
   if (!createProg.ok || !programId) {
     throw new Error(`Failed to save canvas for ${artifactId}: ${JSON.stringify(createProg)}`)
   }
 
-  await page.goto(`${BASE_URL}/spaces?program=${encodeURIComponent(programId)}`, {
+  await page.goto(`${BASE_URL}/spaces?program=${encodeURIComponent(programId)}&mode=split`, {
     waitUntil: 'domcontentloaded',
-    timeout: 25000,
+    timeout: 60000,
   })
   const runBtn = page.locator('button:visible:has-text("Run")').first()
-  await runBtn.waitFor({ state: 'visible', timeout: 15000 })
+  await runBtn.waitFor({ state: 'visible', timeout: 30000 })
   await runBtn.click()
 
   const liveRoot = page.locator(`[data-mixed-artifact-id="${artifactId}"]`).first()
-  await liveRoot.waitFor({ state: 'visible', timeout: 20000 })
+  await liveRoot.waitFor({ state: 'visible', timeout: 25000 })
   return { programId, liveRoot }
 }
 
@@ -248,6 +274,12 @@ async function main() {
   const browser = await launchBrowser()
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 } })
   const page = await context.newPage()
+  page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 300)))
+  page.on('response', async (res) => {
+    if (res.status() >= 400 && res.url().includes('/api/')) {
+      console.log(`[api ${res.status()}] ${res.request().method()} ${res.url()}`)
+    }
+  })
 
   let paidProviderCalls = 0
   let unauthorizedExternalFetches = 0
@@ -262,8 +294,14 @@ async function main() {
   })
 
   try {
-    await page.goto(`${BASE_URL}/spaces`, { waitUntil: 'domcontentloaded', timeout: 25000 })
-    await page.locator('button:visible:has-text("New canvas")').first().waitFor({ state: 'visible', timeout: 20000 })
+    await page.goto(`${BASE_URL}/spaces`, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    // Warm bootstrap via Playwright request first so cold Vite dep optimization finishes cleanly
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const boot = await context.request.get(`${BASE_URL}/api/chat/v1/bootstrap`).catch(() => null)
+      if (boot && boot.ok()) break
+      await page.waitForTimeout(500)
+    }
+    await page.locator('button:visible:has-text("New canvas"), [data-slot="spaces-sidebar"], main').first().waitFor({ state: 'visible', timeout: 45000 })
     const csrf = await getCsrf(page)
 
     // Upload real lossless Kyoto fixture PNG once for slot/region/poster tests
@@ -339,7 +377,7 @@ async function main() {
     // Collapse & expand stage, then reload/reopen and confirm committed `cols: 7` survived!
     await page.locator('button[data-action="toggle-visual-stage-expand"]').first().click()
     await page.locator('button[data-action="toggle-visual-stage-expand"]').first().click()
-    await page.goto(`${BASE_URL}/spaces?program=${encodeURIComponent(progA11)}`, { waitUntil: 'domcontentloaded' })
+    await page.goto(`${BASE_URL}/spaces?program=${encodeURIComponent(progA11)}&mode=split`, { waitUntil: 'domcontentloaded', timeout: 60000 })
     await page.locator('button:visible:has-text("Run")').first().click()
     await page.locator(`[data-mixed-artifact-id="${artA11}"]`).first().waitFor({ state: 'visible', timeout: 20000 })
     const reopenedServer = await apiGet(page, `/api/artifacts/v1/mixed/${encodeURIComponent(artA11)}`)
@@ -422,13 +460,26 @@ async function main() {
       if (postData.viewportSeq === 1) {
         await new Promise((r) => setTimeout(r, 900))
       }
-      await route.fulfill({ response })
+      try {
+        await route.fulfill({ response })
+      } catch {
+        // Already unrouted or closed
+      }
     })
     const dsZoomBtn = page.locator('button[data-action="datashader-zoom-in"]').first()
     await dsZoomBtn.click()
     await page.waitForTimeout(40)
     await dsZoomBtn.click()
-    await page.waitForTimeout(1400)
+    await page.waitForFunction(
+      () =>
+        Number(
+          document
+            .querySelector('[data-fenced-stale-viewports]')
+            ?.getAttribute('data-fenced-stale-viewports') ?? '0',
+        ) >= 1,
+      null,
+      { timeout: 15000 },
+    )
     await page.unroute('**/api/artifacts/v1/visual/datashader/viewport')
 
     const acceptedSeq = await page.locator('[data-accepted-viewport-seq]').first().getAttribute('data-accepted-viewport-seq')
@@ -542,11 +593,22 @@ async function main() {
     await page.locator('button[data-action="atlas-update-roof-span"]').first().click()
     await page.waitForFunction(
       () => document.querySelector('[data-slot="kyoto-atlas-preview"]')?.getAttribute('data-neural-hero-stale') === 'true',
+      null,
       { timeout: 20000 },
+    )
+    const revAfterRoof = Number(
+      await page.locator('[data-slot="kyoto-atlas-preview"]').first().getAttribute('data-rendered-revision'),
     )
     // Edit poster title -> costs 0 paid provider calls!
     await page.locator('button[data-action="atlas-update-title-only"]').first().click()
-    await page.waitForTimeout(400)
+    await page.waitForFunction(
+      (prevRev) =>
+        Number(
+          document.querySelector('[data-slot="kyoto-atlas-preview"]')?.getAttribute('data-rendered-revision') ?? '0',
+        ) > prevRev,
+      revAfterRoof,
+      { timeout: 20000 },
+    )
     const atlasText = await page.locator('[data-slot="kyoto-atlas-preview"]').first().textContent()
     const shotAtlas = await shot(page, 'pv_a59_kyoto_cross_engine_atlas')
 
