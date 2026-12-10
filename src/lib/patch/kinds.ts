@@ -65,13 +65,21 @@ export function kindLabel(pattern: string): string {
 
 /** How an item should be shown. */
 export type PreviewKind =
-  'image' | 'video' | 'audio' | 'markdown' | 'text' | 'json' | 'file'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'model'
+  | 'markdown'
+  | 'text'
+  | 'json'
+  | 'file'
 
 export function previewKind(item: Item): PreviewKind {
   const family = familyOf(item.kind)
   if (family === 'image') return 'image'
   if (family === 'video') return 'video'
   if (family === 'audio') return 'audio'
+  if (family === 'model') return 'model'
   if (item.body.at === 'ref') return 'file'
   if (item.kind === 'text/markdown') return 'markdown'
   if (family === 'text')
@@ -141,6 +149,18 @@ const EXTENSION_KINDS: Record<string, string> = {
   md: 'text/markdown',
   txt: 'text/plain',
   glb: 'model/gltf-binary',
+  gltf: 'model/gltf+json',
+  stl: 'model/stl',
+  obj: 'model/obj',
+  ply: 'model/ply',
+  step: 'model/step',
+  stp: 'model/step',
+}
+
+/** The kind a file's name says it is, or undefined when the name says nothing. */
+export function kindForName(name: string): string | undefined {
+  const extension = name.split('.').pop()?.toLowerCase() ?? ''
+  return name.includes('.') ? EXTENSION_KINDS[extension] : undefined
 }
 
 /** A kind for a pasted address, guessed from its extension; a page when unknown. */

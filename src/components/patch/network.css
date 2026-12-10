@@ -1,7 +1,8 @@
 /* The canvas drawn as a TouchDesigner network (and, for its typed sockets and the
    settings rows inside a node, as ComfyUI). What is taken from there:
 
-   - a flat neutral ground ruled with a line grid, minor and major;
+   - a flat neutral ground ruled with a line grid, minor and major (the ruling itself
+     is a CAD viewport's, after CADrs: see the ground below);
    - nodes as square-cornered tiles, each wearing the colour of what it carries
      (pictures violet, sound green, text pink, shapes blue), with the name written
      under the tile and small flags on it;
@@ -106,32 +107,60 @@
   --fam: var(--td-fam-any);
 }
 
-/* The ruled ground (ground-grid.tsx). In the shell it is one layer under the whole
-   sheet, so the canvas over it is clear; on its own it fills the canvas and paints
-   the ground itself. The heavy ruling is listed first so it lies over the fine one. */
+/* The ruled ground (ground-grid.tsx), a CAD viewport's: a hairline on every step, a
+   heavier one on every tenth, and the two axes through the canvas's origin in their
+   colours. In the shell it is one layer under the whole sheet, so the canvas over it
+   is clear; on its own it fills the canvas and paints the ground itself. The heavy
+   ruling is listed first so it lies over the fine one. */
 .ground-grid {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   pointer-events: none;
   background-image:
     linear-gradient(to right, var(--td-grid-major) 1px, transparent 1px),
     linear-gradient(to bottom, var(--td-grid-major) 1px, transparent 1px),
-    linear-gradient(to right, var(--ground-fine) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--ground-fine) 1px, transparent 1px);
+    linear-gradient(to right, var(--td-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--td-grid) 1px, transparent 1px);
   background-size:
     var(--ground-major) var(--ground-major),
     var(--ground-major) var(--ground-major),
     var(--ground-minor) var(--ground-minor),
     var(--ground-minor) var(--ground-minor);
   background-position: var(--ground-x) var(--ground-y);
-  --ground-fine: var(--td-grid);
 }
-.ground-grid[data-coarse] {
-  --ground-fine: transparent;
+.ground-grid::before,
+.ground-grid::after {
+  position: absolute;
+  content: '';
+}
+/* X runs across where the canvas's y is 0; Y runs down where its x is 0. */
+.ground-grid::before {
+  inset-inline: 0;
+  top: var(--ground-y);
+  height: 1px;
+  background: var(--td-axis-x);
+}
+.ground-grid::after {
+  inset-block: 0;
+  left: var(--ground-x);
+  width: 1px;
+  background: var(--td-axis-y);
 }
 .ground-grid:not([data-shared]) {
   z-index: -1;
   background-color: var(--td-ground);
+}
+/* Whatever stands on the ground with no tile around it (model-layer.tsx). */
+.ground-models {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ground-models:not([data-shared]) {
+  z-index: -1;
 }
 
 .patch-network .react-flow {
@@ -191,6 +220,43 @@
 .patch-network .td-tile[data-off] .td-title,
 .patch-network .td-tile[data-off] .td-part {
   opacity: 0.45;
+}
+
+/* A 3D model has no tile: it stands on the ground (model-stand.tsx). Its square is
+   drawn only when that helps: faintly under the pointer, and boxed when selected, as a
+   CAD view boxes what is picked. */
+.patch-network .td-bare {
+  position: relative;
+  color: var(--td-ink);
+}
+.patch-network .td-stand {
+  position: relative;
+  aspect-ratio: 1;
+}
+.patch-network .td-bare:hover .td-stand {
+  outline: 1px dashed color-mix(in oklab, var(--td-ink-faint) 70%, transparent);
+  outline-offset: -1px;
+}
+.patch-network .td-bare[data-selected] .td-stand {
+  outline: 1.5px solid var(--td-select);
+  outline-offset: 3px;
+}
+.patch-network .td-stand-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  color: var(--td-ink-faint);
+  font: 500 10.5px / 14px var(--font-mono);
+  text-align: center;
+}
+/* Settings opened under a model are a tile of their own. */
+.patch-network .td-bare > .td-part {
+  border: 1px solid var(--td-line);
+  border-radius: 2px;
+  background: var(--td-tile);
 }
 
 .patch-network .td-bar {

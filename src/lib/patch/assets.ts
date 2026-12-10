@@ -9,6 +9,7 @@
 import { create } from 'zustand'
 import { createTrackerClient } from '@/lib/tracker/api'
 import { cachedCsrfToken } from '@/lib/theorem/client'
+import { kindForName } from './kinds'
 import { useCanvasPrefs } from './prefs'
 import { ASSET_URI_PREFIX } from './types'
 import type { Item } from './types'
@@ -49,6 +50,15 @@ function textKind(file: File) {
   return 'text/plain'
 }
 
+/**
+ * What a file is. A browser names few 3D formats, so for those the file's own name is
+ * believed first; for everything else the browser's word is.
+ */
+function fileKind(file: { name: string; type: string }): string {
+  const named = kindForName(file.name)
+  return named?.startsWith('model/') ? named : file.type
+}
+
 type UploadAnswer = {
   asset: {
     assetId: string
@@ -79,7 +89,7 @@ async function uploadRaw(file: File, library: boolean): Promise<UploadAnswer> {
       credentials: 'include',
       headers: {
         ...writeHeaders('canvas-upload'),
-        'content-type': file.type || 'application/octet-stream',
+        'content-type': fileKind(file) || 'application/octet-stream',
       },
       body: file,
     },
@@ -207,8 +217,13 @@ export function itemFromAsset(
   asset: UploadAnswer['asset'],
   file: { name: string; type: string },
 ): Item {
+  const named = fileKind(file)
   return {
-    kind: asset.mediaType || file.type || 'application/octet-stream',
+    // A 3D file keeps the kind its name gives it: a store that does not know the
+    // format answers with a kind that says nothing.
+    kind:
+      (named.startsWith('model/') ? named : asset.mediaType || named) ||
+      'application/octet-stream',
     body: {
       at: 'ref',
       uri: asset.assetId.startsWith(ASSET_URI_PREFIX)
@@ -236,7 +251,7 @@ export const upload = (file: File) => uploader(file)
 export async function localUpload(file: File): Promise<Item> {
   if (isSmallText(file)) return uploadFile(file)
   return {
-    kind: file.type || 'application/octet-stream',
+    kind: fileKind(file) || 'application/octet-stream',
     body: { at: 'ref', uri: URL.createObjectURL(file), bytes: file.size },
     meta: { name: file.name },
   }

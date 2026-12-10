@@ -209,7 +209,35 @@ const check = (name, ok, detail) => {
   checks.push({ name, ok: Boolean(ok), ...(detail === undefined ? {} : { detail }) })
 }
 
-const browser = await chromium.launch()
+/** The smallest 3D model there is: one triangle, in the binary form CAD tools export. */
+function triangleModel() {
+  const points = Buffer.from(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer)
+  let text = JSON.stringify({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
+    bufferViews: [{ buffer: 0, byteLength: points.length }],
+    buffers: [{ byteLength: points.length }],
+  })
+  text += ' '.repeat((4 - (text.length % 4)) % 4)
+  const words = (...values) => Buffer.from(new Uint32Array(values).buffer)
+  const length = 12 + 8 + text.length + 8 + points.length
+  return Buffer.concat([
+    words(0x46546c67, 2, length),
+    words(text.length, 0x4e4f534a),
+    Buffer.from(text),
+    words(points.length, 0x004e4942),
+    points,
+  ])
+}
+
+// A headless browser draws 3D in software, which it only does when asked.
+const browser = await chromium.launch({
+  args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'],
+})
 const page = await browser.newPage({
   viewport: { width: 1500, height: 900 },
   colorScheme: 'dark',
@@ -378,6 +406,47 @@ try {
     wires: await wires().count(),
   })
   await shot('assistant-03-reopened')
+
+  // A 3D model dropped on the canvas stands on the ground itself, with no tile round it.
+  const kept = page.waitForResponse(
+    (response) => response.request().method() === 'POST' && response.url().includes('/assets/upload'),
+    { timeout: 30_000 },
+  )
+  const dropped = await page.evaluateHandle((b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([bytes], 'part.glb', { type: '' }))
+    return transfer
+  }, triangleModel().toString('base64'))
+  for (const event of ['dragover', 'drop'])
+    await page.dispatchEvent('.react-flow__pane', event, { dataTransfer: dropped, clientX: 1200, clientY: 180 })
+  const upload = await kept.catch(() => null)
+  const stored = upload ? await upload.json().catch(() => null) : null
+  check('the server keeps a dropped 3D model as a 3D model', upload?.status() === 201 && stored?.asset?.mediaType === 'model/gltf-binary', {
+    status: upload?.status(),
+    mediaType: stored?.asset?.mediaType,
+  })
+  await page
+    .waitForSelector('[data-slot="patch-node"][data-bare] [data-slot="model-stand"][data-shown="ready"]', { timeout: 30_000 })
+    .catch(() => {})
+  const stand = await page.evaluate(() => {
+    const bare = [...document.querySelectorAll('[data-slot="patch-node"][data-bare]')]
+    return {
+      bare: bare.length,
+      shown: bare[0]?.querySelector('[data-slot="model-stand"]')?.getAttribute('data-shown') ?? null,
+      tileRoundIt: bare.some((node) => node.matches('.td-tile') || node.querySelector('.td-tile')),
+      // The other input on this canvas is an ordinary one, and keeps its tile.
+      tiles: document.querySelectorAll('[data-slot="patch-node"][data-face="input"]:not([data-bare]).td-tile').length,
+      connector: Boolean(bare[0]?.querySelector('.react-flow__handle.source')),
+      drawnOnTheGround: Boolean(document.querySelector('[data-slot="ground-host"] [data-slot="ground-models"]')),
+    }
+  })
+  check(
+    'the model stands on the ground with no tile, drawn, and can be wired',
+    stand.bare === 1 && stand.shown === 'ready' && !stand.tileRoundIt && stand.tiles >= 1 && stand.connector && stand.drawnOnTheGround,
+    stand,
+  )
+  await shot('assistant-04-model')
   check('the page raised no errors', pageErrors.length === 0, pageErrors.slice(0, 3))
 } catch (error) {
   check('the script ran to the end', false, String(error?.stack ?? error))

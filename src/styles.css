@@ -489,25 +489,31 @@
   box-shadow: 0 1px 3px #0000000a;
 }
 
-/* The node canvas's ground (components/patch/network.css draws the canvas on it):
-   a flat neutral, ruled fine and every fifth line heavier. A network is dark, and
-   the light mode still gets one a person can read. Spaces showing a node canvas
-   makes the sheet this ground (shell/network-ground.ts), so everything that paints
-   the sheet's field (the sheet, the rail's tab, the glass renderer) paints the
-   ground, the ruling runs under the navigation and the chat box, and no row of
-   chrome stands above the canvas (owner, 2026-12-10). */
+/* The node canvas's ground (components/patch/network.css draws the canvas on it): a
+   CAD viewport's, in the colours CADrs gives its own (netrondev/cadrs, theme.rs and
+   viewport.rs): a warm near-black, or a cool paper in the light, ruled with a
+   hairline on every step and a heavier one on every tenth, with the X axis in salmon
+   and the Y axis in green (owner, 2026-12-10: "the background from CADrs"). Spaces
+   showing a node canvas makes the sheet this ground (shell/network-ground.ts), so
+   everything that paints the sheet's field (the sheet, the rail's tab, the glass
+   renderer) paints the ground, the ruling runs under the navigation and the chat
+   box, and no row of chrome stands above the canvas (owner, 2026-12-10). */
 .patch-network,
 .on-network-ground {
-  --td-ground: #d6d7db;
-  --td-grid: rgb(0 0 0 / 0.045);
-  --td-grid-major: rgb(0 0 0 / 0.1);
+  --td-ground: #eff1f4;
+  --td-grid: rgb(156 173 197 / 0.3);
+  --td-grid-major: rgb(99 120 151 / 0.42);
+  --td-axis-x: rgb(232 133 127 / 0.85);
+  --td-axis-y: rgb(127 194 122 / 0.85);
 }
 .dark .patch-network,
 .dark .on-network-ground,
 .on-network-ground.dark {
-  --td-ground: #1a1c21;
-  --td-grid: rgb(255 255 255 / 0.038);
-  --td-grid-major: rgb(255 255 255 / 0.065);
+  --td-ground: #21201d;
+  --td-grid: rgb(90 82 62 / 0.24);
+  --td-grid-major: rgb(138 128 102 / 0.27);
+  --td-axis-x: rgb(230 123 84 / 0.62);
+  --td-axis-y: rgb(115 188 116 / 0.62);
 }
 .on-network-ground {
   --sheet-top: var(--td-ground);

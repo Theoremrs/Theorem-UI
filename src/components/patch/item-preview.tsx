@@ -162,6 +162,9 @@ export function ItemPreview({
           />
         </div>
       )
+    // A 3D model stands on the ground by itself (model-face.tsx); among other things
+    // in a tile it is named, as a file is.
+    case 'model':
     case 'file':
       return <FileChip item={item} />
   }

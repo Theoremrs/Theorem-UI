@@ -153,6 +153,89 @@ describe('patch canvas', () => {
     ])
   })
 
+  test('an input holding one 3D model has no tile: the model stands on the ground, still wired', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    const model = {
+      kind: 'model/stl',
+      body: { at: 'ref' as const, uri: 'blob:bracket' },
+      meta: { name: 'bracket.stl' },
+    }
+    host.seed({
+      id: 'c1',
+      title: 'Test canvas',
+      nodes: [
+        { id: 'm', op: 'input', params: { items: [model] }, ui: { x: 0, y: 0 } },
+        // A model among other things is a named file in an ordinary tile.
+        {
+          id: 'mixed',
+          op: 'input',
+          params: { items: [model, 'a note'] },
+          ui: { x: 0, y: 400 },
+        },
+        // A 3D format the canvas has no reader for stays a named file too.
+        {
+          id: 'step',
+          op: 'input',
+          params: {
+            items: [
+              {
+                kind: 'model/step',
+                body: { at: 'ref', uri: 'blob:part' },
+                meta: { name: 'part.step' },
+              },
+            ],
+          },
+          ui: { x: 0, y: 800 },
+        },
+        { id: 't', op: 'text.template', ui: { x: 400, y: 0 } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'm', port: 'out' }, to: { node: 't', port: 'in' } },
+      ],
+    })
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('c1')
+    await store.getState().loadCatalog()
+    const view = await render(
+      <div style={{ width: 1200, height: 700 }}>
+        <PatchCanvas store={store} />
+      </div>,
+    )
+    const nodeEl = (id: string) =>
+      view.container.querySelector(
+        `[data-slot="patch-node"][data-node-id="${id}"]`,
+      )
+    await waitFor(() => nodeEl('t'))
+
+    const bare = nodeEl('m')!
+    expect(bare.hasAttribute('data-bare')).toBe(true)
+    expect(bare.classList.contains('td-tile')).toBe(false)
+    expect(bare.querySelector('[data-slot="model-stand"]')).not.toBeNull()
+    expect(bare.querySelector('textarea')).toBeNull()
+    // It is still a node: named, with a connector, and what it gives can be used.
+    expect(bare.querySelector('[data-slot="node-name"]')?.textContent).toBe('input1')
+    expect(bare.querySelector('.react-flow__handle.source')).not.toBeNull()
+    expect(bare.querySelector('[aria-label="Do something with this"]')).not.toBeNull()
+    expect(bare.querySelector('[aria-label="Turn the model"]')).not.toBeNull()
+    expect(bare.getAttribute('data-family')).toBe('shape')
+
+    for (const id of ['mixed', 'step']) {
+      const tile = nodeEl(id)!
+      expect(tile.hasAttribute('data-bare')).toBe(false)
+      expect(tile.classList.contains('td-tile')).toBe(true)
+      expect(tile.querySelector('[data-slot="model-stand"]')).toBeNull()
+    }
+    expect(nodeEl('mixed')!.textContent).toContain('bracket.stl')
+    expect(nodeEl('step')!.textContent).toContain('part.step')
+
+    // Taking the model away leaves an ordinary empty input.
+    await click(bare.querySelector('[aria-label="Remove"]')!)
+    await waitFor(() => !nodeEl('m')?.hasAttribute('data-bare'))
+    expect(nodeEl('m')!.classList.contains('td-tile')).toBe(true)
+    expect(nodeEl('m')!.querySelector('textarea')).not.toBeNull()
+  })
+
   test('what a step makes appears beside it as its own card, which can be put away', async () => {
     const { store, nodeEl, container } = await mount()
     const card = () =>

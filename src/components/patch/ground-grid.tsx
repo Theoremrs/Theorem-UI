@@ -3,33 +3,52 @@
 // ruling (network.css). React Flow's Background draws inside the canvas only, and the
 // ground has to run under the navigation beside it with every line meeting, so one
 // ruling is drawn for the whole sheet. No library draws a canvas's ground outside the
-// canvas, so this is the app's own.
+// canvas, so this is the app's own. The ruling is a CAD viewport's, after CADrs: its
+// step follows the zoom, every tenth line is heavier, and the two axes through the
+// canvas's origin are drawn in their colours.
 import { useStore as useFlowStore } from '@xyflow/react'
-import { useLayoutEffect, useState } from 'react'
-import type { CSSProperties } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect, useState } from 'react'
+import type { CSSProperties, ComponentType } from 'react'
 import { createPortal } from 'react-dom'
-import { GROUND_MAJOR, GROUND_MINOR, useGroundHost } from '@/lib/patch/ground'
+import {
+  GROUND_MAJOR_EVERY,
+  groundStep,
+  useGroundHost,
+} from '@/lib/patch/ground'
+import { noteModel, useModelSpots } from '@/lib/patch/models'
 
-/** Below this many pixels between fine lines they crowd, and only the heavy ones show. */
-const FINE_FLOOR = 9
+type LayerProps = {
+  anchor: HTMLElement | null
+  x: number
+  y: number
+  zoom: number
+}
 
 /**
- * The ruled ground, moved and scaled with a canvas. Where the shell offers its sheet
- * (lib/patch/ground) the ruling fills the sheet, set off so its lines fall where the
- * canvas at `anchor` puts them; anywhere else it fills the box it is in.
+ * Stands in when the drawing code could not be fetched (a dropped connection, a page
+ * left open across a release): each model says it cannot be shown, and the canvas
+ * carries on.
  */
-export function GroundGrid({
-  anchor,
-  x = 0,
-  y = 0,
-  zoom = 1,
-}: {
-  /** The box the canvas is drawn in: canvas position 0,0 is its top left corner. */
-  anchor: HTMLElement | null
-  x?: number
-  y?: number
-  zoom?: number
-}) {
+function NoModelLayer({ anchor }: LayerProps) {
+  const spots = useModelSpots((state) => state.spots)
+  useEffect(() => {
+    for (const [key, spot] of Object.entries(spots))
+      if (spot.canvas === anchor) noteModel(key, 'failed')
+  }, [spots, anchor])
+  return null
+}
+
+// Three and its loaders are only fetched by a canvas that has something to draw.
+const ModelLayer = lazy<ComponentType<LayerProps>>(() =>
+  import('./model-layer').catch(() => ({ default: NoModelLayer })),
+)
+
+/**
+ * Where the ground is drawn and how far the canvas at `anchor` is from its corner.
+ * Where the shell offers its sheet (lib/patch/ground) the ground fills the sheet;
+ * anywhere else it fills the box it is in.
+ */
+export function useGround(anchor: HTMLElement | null) {
   const host = useGroundHost((state) => state.host)
   const [offset, setOffset] = useState({ left: 0, top: 0 })
   useLayoutEffect(() => {
@@ -52,30 +71,67 @@ export function GroundGrid({
     return () => observer.disconnect()
   }, [host, anchor])
   const shared = host !== null && anchor !== null
+  return {
+    host: shared ? host : null,
+    left: shared ? offset.left : 0,
+    top: shared ? offset.top : 0,
+  }
+}
+
+/**
+ * The ruled ground, moved and scaled with a canvas: its lines fall where the canvas at
+ * `anchor` puts them.
+ */
+export function GroundGrid({
+  anchor,
+  x = 0,
+  y = 0,
+  zoom = 1,
+}: {
+  /** The box the canvas is drawn in: canvas position 0,0 is its top left corner. */
+  anchor: HTMLElement | null
+  x?: number
+  y?: number
+  zoom?: number
+}) {
+  const { host, left, top } = useGround(anchor)
+  const step = groundStep(zoom) * zoom
   const style = {
-    '--ground-x': `${Math.round((shared ? offset.left : 0) + x)}px`,
-    '--ground-y': `${Math.round((shared ? offset.top : 0) + y)}px`,
-    '--ground-minor': `${GROUND_MINOR * zoom}px`,
-    '--ground-major': `${GROUND_MAJOR * zoom}px`,
+    '--ground-x': `${Math.round(left + x)}px`,
+    '--ground-y': `${Math.round(top + y)}px`,
+    '--ground-minor': `${step}px`,
+    '--ground-major': `${step * GROUND_MAJOR_EVERY}px`,
   } as CSSProperties
   const grid = (
     <div
       aria-hidden="true"
       data-slot="ground-grid"
-      data-shared={shared ? '' : undefined}
-      data-coarse={GROUND_MINOR * zoom < FINE_FLOOR ? '' : undefined}
+      data-shared={host ? '' : undefined}
       className="ground-grid"
       style={style}
     />
   )
-  return shared ? createPortal(grid, host) : grid
+  return host ? createPortal(grid, host) : grid
 }
 
-/** The ground of the canvas it is rendered in: it follows that canvas's pan and zoom. */
+/**
+ * The ground of the canvas it is rendered in: it follows that canvas's pan and zoom,
+ * and carries whatever on the canvas stands on the ground with no tile around it.
+ */
 export function CanvasGround() {
   const anchor = useFlowStore((state) => state.domNode)
   const x = useFlowStore((state) => state.transform[0])
   const y = useFlowStore((state) => state.transform[1])
   const zoom = useFlowStore((state) => state.transform[2])
-  return <GroundGrid anchor={anchor} x={x} y={y} zoom={zoom} />
+  const models = useModelSpots((state) => state.count > 0)
+  return (
+    <>
+      <GroundGrid anchor={anchor} x={x} y={y} zoom={zoom} />
+      {models && (
+        <Suspense fallback={null}>
+          <ModelLayer anchor={anchor} x={x} y={y} zoom={zoom} />
+        </Suspense>
+      )}
+    </>
+  )
 }

@@ -3,7 +3,8 @@
 // (network.css): a square tile in the colour of what it carries, connectors as tabs on
 // its edges, flags on it and its name under it. Every node is one container and wears
 // one of two faces, chosen from its operator's spec (lib/patch/role): an input holds
-// what a person put in; a step does work and has Run. What a step made is drawn beside
+// what a person put in; a step does work and has Run. An input holding one 3D model
+// is the exception to the tile: the model stands on the ground itself (model-stand). What a step made is drawn beside
 // it as its own tile (result-node.tsx). Nothing here knows an operator id.
 import {
   Handle,
@@ -23,6 +24,7 @@ import {
   targetHandleOf,
 } from '@/lib/patch/connect'
 import { itemsOf, kindLabel } from '@/lib/patch/kinds'
+import { drawableModel } from '@/lib/patch/models'
 import {
   familyOfItems,
   familyOfKinds,
@@ -45,6 +47,7 @@ import type {
 import { cn } from '@/lib/utils'
 import { useCanvasActions } from './canvas-actions'
 import { InputSurface } from './input-surface'
+import { ModelStand } from './model-stand'
 import { MARK_LABEL, doesWork, nodeLook, runLabel } from './node-state'
 import type { Mark } from './node-state'
 import { ParamControl } from './param-widgets'
@@ -125,6 +128,7 @@ export function EdgeSockets({
   idFor,
   named,
   quiet,
+  middle,
 }: {
   side: 'in' | 'out'
   ports: ReadonlyArray<PortSpec>
@@ -133,6 +137,8 @@ export function EdgeSockets({
   named: boolean
   /** Hide a socket that has nothing to say until the pointer is over the node. */
   quiet?: (port: PortSpec) => boolean
+  /** Put a lone socket half way down the edge, for a node with no top line. */
+  middle?: boolean
 }) {
   return (
     <>
@@ -144,7 +150,12 @@ export function EdgeSockets({
             'absolute h-0 w-0',
             side === 'in' ? 'start-0' : 'end-0',
           )}
-          style={{ top: socketTop(ports.length, index) }}
+          style={{
+            top:
+              middle && ports.length === 1
+                ? '50%'
+                : socketTop(ports.length, index),
+          }}
         >
           <Handle
             type={side === 'in' ? 'target' : 'source'}
@@ -325,15 +336,20 @@ function InputFace({
   const items = itemsOf(node.params?.[held])
   // Nothing in it yet means someone is about to type.
   const family: Family = items.length > 0 ? familyOfItems(items) : 'text'
+  // One 3D model, and nothing else: it stands on the ground with no tile around it.
+  const only = items.length === 1 ? items[0] : undefined
+  const model = only ? drawableModel(only) : undefined
   return (
     <div
       data-slot="patch-node"
       data-node-id={node.id}
       data-face="input"
+      data-bare={model ? '' : undefined}
       data-family={family}
       data-selected={selected || undefined}
       className={cn(
-        'td-tile group/node w-full min-w-48',
+        model ? 'td-bare' : 'td-tile',
+        'group/node w-full min-w-48',
         // Another input held over this one: letting go adds it here.
         'in-[.patch-combine-target]:border-focus in-[.patch-combine-target]:ring-2 in-[.patch-combine-target]:ring-focus/40',
       )}
@@ -361,21 +377,34 @@ function InputFace({
           ])
         }
       />
-      <InputSurface
-        nodeId={node.id}
-        items={items}
-        onChange={(next) => setParam(held, next)}
-        onAddAfter={actions ? () => actions.addAfter(node.id) : undefined}
-        onLeave={actions ? () => actions.select(node.id) : undefined}
-        onDiscard={() =>
-          store.getState().edit([{ edit: 'remove_node', node_id: node.id }])
-        }
-      />
+      {only && model ? (
+        <ModelStand
+          node={node}
+          item={only}
+          model={model}
+          items={items}
+          onChange={(next) => setParam(held, next)}
+        />
+      ) : (
+        <InputSurface
+          nodeId={node.id}
+          items={items}
+          onChange={(next) => setParam(held, next)}
+          onAddAfter={actions ? () => actions.addAfter(node.id) : undefined}
+          onLeave={actions ? () => actions.select(node.id) : undefined}
+          onDiscard={() =>
+            store.getState().edit([{ edit: 'remove_node', node_id: node.id }])
+          }
+        />
+      )}
       {others.length > 0 && (
         <SettingsMark
           node={node}
           open={open}
-          className="td-quiet absolute end-1 top-1.5"
+          className={cn(
+            'td-quiet absolute top-1.5',
+            model ? 'start-1' : 'end-1',
+          )}
         />
       )}
       {open && others.length > 0 && (
@@ -395,6 +424,7 @@ function InputFace({
         ports={spec.outputs.slice(0, 1)}
         idFor={outHandle}
         named={false}
+        middle={model !== undefined}
       />
       <AddAfter nodeId={node.id} />
       <NameUnder node={node} title={spec.title} />

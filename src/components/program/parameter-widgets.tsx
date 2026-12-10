@@ -95,6 +95,13 @@ export function ImageUploadControl({
   const savedAssets = useQuery({
     queryKey: ['media-assets', 'list'],
     queryFn: () => client.listMediaAssets(36),
+    // The library also keeps 3D models; this picks a picture.
+    select: (found) => ({
+      ...found,
+      assets: found.assets.filter((asset) =>
+        asset.mediaType.startsWith('image/'),
+      ),
+    }),
     enabled: pickerOpen,
     staleTime: 10_000,
   })
