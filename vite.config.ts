@@ -171,6 +171,46 @@ export default {};
   },
 }
 
+// @nteract/sift and @nteract/sift-csv carry ~12.5 MiB of Rust/Arrow WASM used
+// only in interactive browser exploration. Stubbing them out of non-client SSR
+// keeps the Cloudflare Worker well under its 63.9 MiB uncompressed limit while
+// the browser lazy-loads the real packages and WASM assets.
+const siftServerStub: Plugin = {
+  name: 'theorem:sift-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (id === '@nteract/sift') return '\0theorem:sift'
+    if (id === '@nteract/sift-csv') return '\0theorem:sift-csv'
+    if (id.startsWith('@nteract/sift/') || id.startsWith('@nteract/sift-csv/'))
+      return `\0theorem:sift-asset:${id}`
+  },
+  load(id) {
+    if (id === '\0theorem:sift') {
+      return `const unavailable = () =>
+  Promise.reject(new Error('@nteract/sift runs in the browser, not on the server.'))
+export const SiftTable = () => null
+export const loadTableFile = unavailable
+export const setWasmUrl = () => {}
+export const engineStateToExplorerState = (state) => ({
+  filters: [],
+  sort: [],
+  resultCount: state?.filteredCount ?? 0,
+  totalCount: state?.totalCount ?? 0,
+})
+export const predicateToEnglish = () => ''
+`
+    }
+    if (id === '\0theorem:sift-csv') {
+      return `export const csvToArrowIpc = () =>
+  Promise.reject(new Error('@nteract/sift-csv runs in the browser, not on the server.'))
+export const setWasmUrl = () => {}
+`
+    }
+    if (id.startsWith('\0theorem:sift-asset:')) return `export default ''\n`
+  },
+}
+
 // The personal Theorem serves the API and is its OAuth issuer; it grants the
 // theorem-ui client models:invoke. The sign-in authority is pinned here rather
 // than inferred: Theorem's own issuer, read from its OpenID provider document,
@@ -257,6 +297,7 @@ const config = defineConfig({
     esbuildServerStub,
     rapierServerStub,
     sceneryServerStub,
+    siftServerStub,
     tailwindcss(),
     // Noun icons are filled contours on a 100 viewBox with no declared fill.
     svgr({

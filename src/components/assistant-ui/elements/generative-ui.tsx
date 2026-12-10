@@ -1,10 +1,15 @@
 "use client";
 
-import { Component, lazy, Suspense  } from "react";
-import type {ReactNode} from "react";
+import { Component, lazy, Suspense, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import type { GenerativeUILibrary } from "@assistant-ui/generative-ui/react";
 import { defaultGenerativeUILibrary } from "@assistant-ui/generative-ui/react";
 import { z } from "zod";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/coss/segmented-control";
+import { SIFT_EXPLORE_MIN_ROWS } from "@/lib/sift/limits";
 import {
   DependencyGraph,
   GraphNodeSchema,
@@ -36,6 +41,24 @@ const MermaidDiagram = lazy(() =>
 // runtime load only when a reply carries one.
 const InteractiveView = lazy(() =>
   import("./interactive-view").then((mod) => ({ default: mod.InteractiveView })),
+);
+
+// @nteract/sift carries ~12.5 MiB of WASM (Arrow/Parquet/CSV), so it loads only
+// when the reader explicitly opens Explore mode on a larger structured table.
+const SiftExplorer = lazy(() =>
+  import("@/components/handlers/data/sift-explorer").then((mod) => ({
+    default: mod.SiftExplorer,
+  })),
+);
+
+const ExplorerLoading = () => (
+  <div
+    data-slot="sift-explorer-loading"
+    aria-busy="true"
+    className="flex h-48 items-center justify-center rounded-md border border-separator bg-raised text-xs text-ink-muted"
+  >
+    Loading data explorer…
+  </div>
 );
 
 const DiagramSkeleton = () => (
@@ -116,30 +139,95 @@ function GenerativeTable({
   rows,
   caption,
 }: z.infer<typeof TableProperties>) {
-  const tableColumns: DataTableColumn[] = (columns ?? []).map(
-    ({ format, ...column }, index) => ({
-      ...column,
-      key: columnKey(index),
-      // Currency needs a code; a currency column without one reads as numbers.
-      format:
-        format?.kind === "currency" && !format.currency
-          ? { ...format, kind: "number" }
-          : (format as DataTableColumn["format"]),
-    }),
+  const [mode, setMode] = useState<"table" | "explore">("table");
+  const rawColumns = useMemo(() => columns ?? [], [columns]);
+  const rawRows = useMemo(() => (rows ?? []).filter(Array.isArray), [rows]);
+  const tableColumns: DataTableColumn[] = useMemo(
+    () =>
+      rawColumns.map(({ format, ...column }, index) => ({
+        ...column,
+        key: columnKey(index),
+        // Currency needs a code; a currency column without one reads as numbers.
+        format:
+          format?.kind === "currency" && !format.currency
+            ? { ...format, kind: "number" }
+            : (format as DataTableColumn["format"]),
+      })),
+    [rawColumns],
   );
-  const tableRows: DataTableRow[] = (rows ?? [])
-    .filter(Array.isArray)
-    .map((row) =>
-      Object.fromEntries(
-        row.map((cell, index) => [columnKey(index), cell as DataTableValue]),
+  const tableRows: DataTableRow[] = useMemo(
+    () =>
+      rawRows.map((row) =>
+        Object.fromEntries(
+          row.map((cell, index) => [columnKey(index), cell as DataTableValue]),
+        ),
       ),
+    [rawRows],
+  );
+  const canExplore =
+    tableColumns.length > 0 && tableRows.length >= SIFT_EXPLORE_MIN_ROWS;
+  const explorerInput = useMemo(
+    () => ({
+      kind: "structured" as const,
+      columns: rawColumns,
+      rows: rawRows,
+    }),
+    [rawColumns, rawRows],
+  );
+
+  if (!canExplore) {
+    return (
+      <DataTable
+        columns={tableColumns}
+        rows={tableRows}
+        caption={caption}
+      />
     );
+  }
+
   return (
-    <DataTable
-      columns={tableColumns}
-      rows={tableRows}
-      caption={caption}
-    />
+    <div data-slot="generative-table-shell" className="my-2 flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-xs text-ink-muted">
+          {caption ? `${caption} · ` : ""}
+          {tableRows.length.toLocaleString()} rows, {tableColumns.length}{" "}
+          {tableColumns.length === 1 ? "column" : "columns"}
+        </span>
+        <SegmentedControl
+          size="sm"
+          aria-label="Table view"
+          data-slot="generative-table-mode"
+        >
+          {(["table", "explore"] as const).map((next) => (
+            <SegmentedControlItem
+              key={next}
+              size="sm"
+              aria-pressed={mode === next}
+              data-pressed={mode === next ? "" : undefined}
+              onClick={() => setMode(next)}
+            >
+              {next === "table" ? "Table" : "Explore"}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </div>
+      {mode === "table" ? (
+        <DataTable
+          columns={tableColumns}
+          rows={tableRows}
+          caption={caption}
+        />
+      ) : (
+        <Suspense fallback={<ExplorerLoading />}>
+          <SiftExplorer
+            input={explorerInput}
+            height={440}
+            onFallback={() => setMode("table")}
+            fallbackLabel="Return to compact table"
+          />
+        </Suspense>
+      )}
+    </div>
   );
 }
 

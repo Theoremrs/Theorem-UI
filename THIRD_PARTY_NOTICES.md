@@ -17,3 +17,18 @@ it came under. Packages installed from a registry carry their own licences in
   copied, and nothing was taken from the AGPL-licensed parts of that
   repository.
 - Full licence text: `src/components/crm/twenty/LICENSE-twenty.md`
+
+## nteract Sift (`@nteract/sift`, `@nteract/sift-csv`)
+
+- Source: https://github.com/nteract/nteract (`packages/sift`, `packages/sift-csv`),
+  installed from npm at exact pinned releases `@nteract/sift@0.8.0` and
+  `@nteract/sift-csv@0.4.0` (audited upstream commit
+  `29fbe1dd35157de90f42d44e840a5c17353dc021`)
+- Licence: BSD-3-Clause. Copyright (c) 2024, runtimed / nteract contributors
+- Where: `src/components/handlers/data/sift-explorer.tsx`,
+  `src/components/handlers/data/parquet-handler.tsx`,
+  `src/lib/sift/state.ts`
+- Compiled Rust WASM third-party crate notices are distributed in
+  `node_modules/@nteract/sift/lib/THIRD_PARTY_NOTICES.md` and
+  `node_modules/@nteract/sift-csv/lib/THIRD_PARTY_NOTICES.md` and must accompany
+  any redistribution shipping the WASM assets.
