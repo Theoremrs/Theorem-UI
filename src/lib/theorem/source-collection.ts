@@ -8,7 +8,7 @@ export const PREFERRED_MAX_CARD_REM = 12.75
 export const SINGLE_COLUMN_MAX_CARD_REM = 14.5
 export const COLLECTION_GAP_PX = 10
 export const MAX_SOURCE_COLUMNS = 3
-export const INITIAL_MAX_ROWS = 2
+export const INITIAL_MAX_ROWS = 1
 export const EXPANDED_PAGE_SIZE = 12
 
 const MEDIA_ROUTE_PATH = '/api/link-preview/v1/media'
@@ -73,7 +73,8 @@ export interface SourceDisclosureSelection<T extends { key: string }> {
 }
 
 /**
- * Bound the initial collection to at most two rows (`min(n, 2c)`) while
+ * Bound the initial collection to one row (`min(n, c)`, 1–3 cards across by
+ * pane width — calibrated 2026-12-10 for reading/composer ergonomics) while
  * preserving exact owner order, truthful loaded vs total counts, bounded
  * expansion paging, and temporary retention of focused/inspected items across
  * resize (S-04/AC-07).

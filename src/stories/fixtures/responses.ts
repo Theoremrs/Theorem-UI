@@ -200,7 +200,7 @@ export function semanticSourcesMessages(): Theorem.Message[] {
     message('semantic-sources-answer', 'assistant', ASKED_AT + 38_000, [
       said(
         'semantic-sources-answer-text',
-        'Web research sources render as compact, image-led Link Preview cards in a pane-aware 1–3 column collection bounded to two rows at rest. Approved thumbnails arrive only through the same-origin media route, untrusted publisher media is refused without passive browser requests, distinct retained captures of the same URL stay separate, and supporting passages open from one quiet Sources disclosure beneath the collection.',
+        'Web research sources render as compact, image-led Link Preview cards in a pane-aware 1–3 column collection bounded to one row at rest so more of the response stays visible while writing. Approved thumbnails arrive only through the same-origin media route, untrusted publisher media is refused without passive browser requests, distinct retained captures of the same URL stay separate, and supporting passages open from one quiet Sources disclosure beneath the collection.',
       ),
       citation(
         'sem-src-1',

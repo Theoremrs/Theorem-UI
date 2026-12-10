@@ -42,17 +42,17 @@ describe('computeSourceColumns (S-03 pane-aware formula, calibrated 3-across rea
 })
 
 describe('selectVisibleSources & selectAcquisitionKeys (S-04 / P-02 / AC-03)', () => {
-  test('bounds initial display to min(n, 2c) across F-SOURCE counts 0, 1, 2, 4, 8, 30, 200', () => {
+  test('bounds initial display to one row min(n, c) across F-SOURCE counts 0, 1, 2, 4, 8, 30, 200', () => {
     for (const [count, columns, expectedInitial] of [
       [0, 3, 0],
       [1, 3, 1],
       [2, 3, 2],
-      [4, 2, 4],
-      [8, 1, 2],
-      [8, 2, 4],
-      [8, 3, 6],
-      [30, 3, 6],
-      [200, 3, 6],
+      [4, 2, 2],
+      [8, 1, 1],
+      [8, 2, 2],
+      [8, 3, 3],
+      [30, 3, 3],
+      [200, 3, 3],
     ] as const) {
       const list = items(count)
       const selection = selectVisibleSources(list, {
@@ -80,7 +80,7 @@ describe('selectVisibleSources & selectAcquisitionKeys (S-04 / P-02 / AC-03)', (
       expandedLimit: EXPANDED_PAGE_SIZE,
       backendTotalCount: 24,
     })
-    expect(selection.visible).toHaveLength(6)
+    expect(selection.visible).toHaveLength(3)
     expect(selection.loadedCount).toBe(8)
     expect(selection.totalCount).toBe(24)
     expect(selection.isPartialLoad).toBe(true)
@@ -89,17 +89,13 @@ describe('selectVisibleSources & selectAcquisitionKeys (S-04 / P-02 / AC-03)', (
   test('retains a focused/inspected source beyond the initial cap on resize in owner order (AC-07)', () => {
     const list = items(8)
     const selection = selectVisibleSources(list, {
-      columns: 1, // cap drops to 2
+      columns: 1, // cap drops to 1
       expanded: false,
       expandedLimit: EXPANDED_PAGE_SIZE,
-      pinnedKeys: new Set(['src:5']),
+      pinnedKeys: new Set(['src:2']),
     })
-    expect(selection.visible.map((s) => s.key)).toEqual([
-      'src:0',
-      'src:1',
-      'src:5',
-    ])
-    expect(selection.hiddenCount).toBe(5)
+    expect(selection.visible.map((s) => s.key)).toEqual(['src:0', 'src:2'])
+    expect(selection.hiddenCount).toBe(6)
   })
 
   test('pages large collections on Show all and restricts acquisition to visible + 1 lookahead row', () => {
@@ -110,10 +106,10 @@ describe('selectVisibleSources & selectAcquisitionKeys (S-04 / P-02 / AC-03)', (
       expandedLimit: EXPANDED_PAGE_SIZE,
     })
     const initialWindow = selectAcquisitionKeys(list, collapsed.visible, 3)
-    // 6 visible + 3 lookahead = 9 total; never 200!
-    expect(initialWindow.size).toBe(9)
-    expect(initialWindow.has('src:8')).toBe(true)
-    expect(initialWindow.has('src:9')).toBe(false)
+    // 3 visible + 3 lookahead = 6 total; never 200!
+    expect(initialWindow.size).toBe(6)
+    expect(initialWindow.has('src:5')).toBe(true)
+    expect(initialWindow.has('src:6')).toBe(false)
     expect(initialWindow.has('src:199')).toBe(false)
 
     const firstExpandedPage = selectVisibleSources(list, {

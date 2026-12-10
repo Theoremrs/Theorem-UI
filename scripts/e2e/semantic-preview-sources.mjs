@@ -565,6 +565,11 @@ async function main() {
         failures.push(`${run.name}: persistent source-actions at rest`)
       if (!run.metrics.layouts.every((l) => l === 'card'))
         failures.push(`${run.name}: non-card layout detected`)
+      const expectedAtRest = Math.min(run.metrics.totalSources, run.metrics.columns)
+      if (run.metrics.visibleCount !== expectedAtRest)
+        failures.push(
+          `${run.name}: expected 1 initial row (${expectedAtRest} visible cards), got ${run.metrics.visibleCount}`,
+        )
       if (run.metrics.columns > 1 && run.metrics.maxRowHeightDeltaPx > 2)
         failures.push(
           `${run.name}: ragged row height delta ${run.metrics.maxRowHeightDeltaPx}px`,

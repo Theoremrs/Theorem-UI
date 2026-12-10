@@ -510,39 +510,39 @@ test('AC-02 / AC-03 / AC-07 / P-02: pane-aware columns, initial 2-row cap, truth
       container.querySelector('[data-slot="citation-sources"]'),
     )
 
-    // Reading-column pane (608px) -> 3 compact columns, initial 2 rows = 6 visible cards.
+    // Reading-column pane (608px) -> 3 compact columns, initial 1 row = 3 visible cards.
     await act(async () => triggerResize(region, 608))
     await waitFor(() => region.getAttribute('data-columns') === '3')
     expect(container.querySelectorAll('[data-slot="source-item"]')).toHaveLength(
-      6,
+      3,
     )
     expect(
       container.querySelector('[data-slot="sources-count"]')?.textContent,
-    ).toBe('6 of 30 sources')
+    ).toBe('3 of 30 sources')
     expect(
       container.querySelector('[data-slot="sources-view-all"]')?.textContent,
     ).toBe('Show all')
 
-    // P-02: Only visible (6) + at most 1 lookahead row (3) = 9 URLs fetched, NEVER 30!
-    await waitFor(() => fetchedUrls.length >= 6)
-    expect(fetchedUrls.length).toBeLessThanOrEqual(9)
+    // P-02: Only visible (3) + at most 1 lookahead row (3) = 6 URLs fetched, NEVER 30!
+    await waitFor(() => fetchedUrls.length >= 3)
+    expect(fetchedUrls.length).toBeLessThanOrEqual(6)
     expect(fetchedUrls.some((url) => url.includes('item%2F29'))).toBe(false)
 
-    // AC-07: Focus the 6th card's link (`src-5`), then narrow pane to 320px (1 column, cap 2).
+    // AC-07: Focus the 3rd card's link (`src-2`), then narrow pane to 320px (1 column, cap 1).
     // The focused card stays pinned in owner order instead of disappearing!
-    const sixthCard = container.querySelector('[data-source-id="src-5"]')!
-    const sixthLink = sixthCard.querySelector<HTMLAnchorElement>(
+    const thirdCard = container.querySelector('[data-source-id="src-2"]')!
+    const thirdLink = thirdCard.querySelector<HTMLAnchorElement>(
       '[data-slot="link-preview-title"]',
     )!
-    await act(async () => sixthLink.focus())
+    await act(async () => thirdLink.focus())
     await act(async () => triggerResize(region, 320))
     await waitFor(() => region.getAttribute('data-columns') === '1')
     expect(
       [...container.querySelectorAll('[data-slot="source-item"]')].map((el) =>
         el.getAttribute('data-source-id'),
       ),
-    ).toEqual(['src-0', 'src-1', 'src-5'])
-    expect(document.activeElement).toBe(sixthLink)
+    ).toEqual(['src-0', 'src-2'])
+    expect(document.activeElement).toBe(thirdLink)
 
     // Split pane (420px) -> 2 columns; expand with Show all -> bounded first page (12), not all 30!
     await act(async () => triggerResize(region, 420))
