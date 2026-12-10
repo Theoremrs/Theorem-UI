@@ -5,6 +5,23 @@
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 
+const mediaDescriptorSchema = z.object({
+  url: z.string(),
+  kind: z.enum(['card', 'favicon']),
+  status: z.enum([
+    'pending',
+    'ready',
+    'absent',
+    'denied',
+    'failed',
+    'overloaded',
+    'expired',
+  ]),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  contentType: z.string().optional(),
+})
+
 const metadataSchema = z.object({
   href: z.string(),
   title: z.string().optional(),
@@ -12,8 +29,15 @@ const metadataSchema = z.object({
   image: z.string().optional(),
   siteName: z.string().optional(),
   favicon: z.string().optional(),
+  media: z
+    .object({
+      image: mediaDescriptorSchema.optional(),
+      favicon: mediaDescriptorSchema.optional(),
+    })
+    .optional(),
 })
 
+export type PreviewMediaDescriptor = z.infer<typeof mediaDescriptorSchema>
 export type LinkMetadata = z.infer<typeof metadataSchema>
 
 export const linkMetadataQueryKey = (url: string) =>
@@ -135,10 +159,13 @@ class PreviewOverloadedError extends Error {
  * Missing metadata becomes stale with the server's five-minute negative cache,
  * while successful metadata keeps its longer freshness window.
  */
-export function useLinkMetadata(url: string | undefined) {
+export function useLinkMetadata(
+  url: string | undefined,
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: linkMetadataQueryKey(url ?? ''),
-    enabled: url !== undefined,
+    enabled: url !== undefined && (options?.enabled ?? true),
     staleTime: (query) =>
       query.state.data === null ? 5 * 60_000 : 30 * 60_000,
     retry: (failureCount, error) =>

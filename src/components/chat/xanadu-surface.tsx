@@ -2,8 +2,8 @@ import { createContext, useContext, useMemo, useState } from 'react'
 import type { DragEvent, FC, PropsWithChildren } from 'react'
 import { TextMessagePartProvider } from '@assistant-ui/react'
 import { MarkdownText } from '../assistant-ui/elements/markdown-text'
-import { connectorEnds, connectorPath } from '@/lib/blocks/annotate/paths'
 import type { Box } from '@/lib/blocks/annotate/anchors'
+import type { Point } from '@/lib/blocks/annotate/paths'
 import type { ResponseBlock } from './response-blocks'
 
 /**
@@ -59,8 +59,16 @@ export type ActiveParticipant = {
   displayName: string
   modelFamily: string
   modelId: string
-  state: 'active' | 'muted' | 'left' | 'revoked'
+  state: 'active' | 'muted' | 'paused' | 'left' | 'revoked'
   audience: 'whole_activity' | 'margin_only' | 'direct_only'
+}
+
+export type ActiveExecutionLaneView = {
+  laneId: string
+  participantId: string
+  displayName: string
+  modelId: string
+  state: 'running' | 'paused' | 'settled' | 'cancelled' | 'failed'
 }
 
 export type ExpressiveTerminalView = {
@@ -89,19 +97,7 @@ export type ExpressiveTerminalView = {
   outputTail: string
 }
 
-export type SideThreadMessage = {
-  id: string
-  role: 'user' | 'assistant'
-  text: string
-}
-
-export type SideThreadView = {
-  threadId: string
-  title: string
-  messages: readonly SideThreadMessage[]
-  isRunning?: boolean
-  sending?: boolean
-}
+export type SideThreadView = { threadId: string; title: string }
 
 export type DraggingBlockState = {
   block: ResponseBlock
@@ -139,6 +135,13 @@ const INERT_CONTEXT: XanaduSurfaceContextValue = {
 
 const XanaduSurfaceContext =
   createContext<XanaduSurfaceContextValue>(INERT_CONTEXT)
+
+/** A nested transcript has its own thread and cannot act on its parent's blocks. */
+export const IndependentTranscript: FC<PropsWithChildren> = ({ children }) => (
+  <XanaduSurfaceContext.Provider value={INERT_CONTEXT}>
+    {children}
+  </XanaduSurfaceContext.Provider>
+)
 
 export function useXanaduSurface(): XanaduSurfaceContextValue {
   return useContext(XanaduSurfaceContext)
@@ -199,10 +202,39 @@ export const XanaduSurfaceProvider: FC<
 export const XANADU_DRAG_MIME = 'application/x-theorem-response-block+json'
 export const XANADU_TERMINAL_DRAG_MIME = 'application/x-theorem-terminal+json'
 
-/** Pure helper computing a curved SVG connector path between two bounding boxes using `@/lib/blocks/annotate/paths`. */
+/**
+ * Pure helper computing a smooth curvilinear SVG highlight line between two
+ * points. When origin and target sit nearly level, blends in a shallow arch so
+ * the connector stays curvilinear instead of collapsing to a flat straight bar.
+ */
+export function curvilinearTracePath(from: Point, to: Point): string {
+  const [x1, y1] = from
+  const [x2, y2] = to
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const round = (v: number) => Math.round(v * 10) / 10
+  const levelFactor = Math.max(0, 1 - Math.abs(dy) / 36)
+  const arch = levelFactor * Math.min(26, Math.max(14, Math.abs(dx) * 0.13))
+  if (arch > 0.5) {
+    const c1x = x1 + dx * 0.38
+    const c2x = x2 - dx * 0.38
+    return `M${round(x1)},${round(y1)}C${round(c1x)},${round(y1 - arch)} ${round(c2x)},${round(y2 - arch)} ${round(x2)},${round(y2)}`
+  }
+  const mx = (x1 + x2) / 2
+  return `M${round(x1)},${round(y1)}C${round(mx)},${round(y1)} ${round(mx)},${round(y2)} ${round(x2)},${round(y2)}`
+}
+
+/** Pure helper computing a curvilinear SVG connector path between two bounding boxes. */
 export function traceConnectorSvgPath(originBox: Box, targetBox: Box): string {
-  const { from, to } = connectorEnds(originBox, targetBox, 4)
-  return connectorPath('curve', from, to)
+  const from: Point = [
+    originBox.x + originBox.width + 10,
+    originBox.y + originBox.height / 2,
+  ]
+  const to: Point = [
+    targetBox.x - 10,
+    targetBox.y + Math.min(20, targetBox.height / 2),
+  ]
+  return curvilinearTracePath(from, to)
 }
 
 // ── Margin panel & lineage navigation (XR-013, XR-014, X18, X19, X20) ──────
@@ -214,6 +246,7 @@ export type XanaduMarginPanelProps = {
   pointerDragOver?: boolean
   activeTraceBlockId?: string | null
   focusedTracePreview?: BlockTraceLink | null
+  focusedTracePreviews?: readonly BlockTraceLink[]
   ancestors?: readonly LineageNavItem[]
   descendants?: readonly LineageNavItem[]
   selectedSeedCount?: number
@@ -226,7 +259,10 @@ export type XanaduMarginPanelProps = {
   onDropTerminal?: (presenceId: string) => void
   onUndoPlacement?: (placement: MarginPlacement) => void
   onContinuePlacement?: (placement: MarginPlacement) => void
-  onSendSideMessage?: (text: string) => void
+  onReintroducePlacement?: (placement: MarginPlacement) => void
+  onOpenSource?: (placement: MarginPlacement) => void
+  discussion?: React.ReactNode
+  commentsForPlacement?: (placement: MarginPlacement) => React.ReactNode
   onPromoteSideThread?: (threadId: string) => void
   onCloseSideThread?: () => void
   onReorderPlacement?: (
@@ -248,6 +284,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   pointerDragOver = false,
   activeTraceBlockId,
   focusedTracePreview,
+  focusedTracePreviews,
   ancestors = [],
   descendants = [],
   selectedSeedCount = 0,
@@ -256,7 +293,10 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   onDropTerminal,
   onUndoPlacement,
   onContinuePlacement,
-  onSendSideMessage,
+  onReintroducePlacement,
+  onOpenSource,
+  discussion,
+  commentsForPlacement,
   onPromoteSideThread,
   onCloseSideThread,
   onReorderPlacement,
@@ -268,7 +308,6 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   destinationBox,
 }) => {
   const [dragOver, setDragOver] = useState(false)
-  const [draft, setDraft] = useState('')
 
   const handleDragOver = (event: DragEvent<HTMLElement>) => {
     event.preventDefault()
@@ -305,13 +344,6 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
     }
   }
 
-  const submitSideDraft = () => {
-    const trimmed = draft.trim()
-    if (!trimmed || !onSendSideMessage || sideThread?.sending) return
-    setDraft('')
-    onSendSideMessage(trimmed)
-  }
-
   const mountedMatch = activeTraceBlockId
     ? placements.find((p) => p.blockId === activeTraceBlockId)
     : undefined
@@ -325,6 +357,12 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
       : null
 
   const isDropActive = dragOver || pointerDragOver
+  const activePreviews =
+    focusedTracePreviews && focusedTracePreviews.length > 0
+      ? focusedTracePreviews
+      : focusedTracePreview
+        ? [focusedTracePreview]
+        : []
 
   return (
     <aside
@@ -338,28 +376,29 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
       onDrop={handleDrop}
       className={
         isDropActive
-          ? 'flex min-h-[240px] flex-col gap-5 rounded-xl border border-dashed border-[#b89b6a]/80 bg-[#b89b6a]/[0.08] px-3 py-3 text-sm transition-colors'
+          ? 'flex min-h-[240px] flex-col gap-5 rounded-xl border border-dashed border-ochre/75 bg-ochre-container/25 px-3 py-3 text-sm transition-colors'
           : isDraggingBlock
-            ? 'flex min-h-[240px] flex-col gap-5 rounded-xl border border-dashed border-[#b89b6a]/45 px-3 py-3 text-sm transition-colors'
+            ? 'flex min-h-[240px] flex-col gap-5 rounded-xl border border-dashed border-ochre/45 px-3 py-3 text-sm transition-colors'
             : 'flex flex-col gap-5 text-sm'
       }
     >
       {isDraggingBlock && (
         <p
           data-slot="xanadu-drop-hint"
+          data-appearance-recipe="ui.label"
           className={
             isDropActive
-              ? 'rounded-lg bg-[#b89b6a]/15 px-3 py-2 text-center text-xs font-medium text-[#e0c48e]'
+              ? 'rounded-lg bg-ochre-container/35 px-3 py-2 text-center text-xs font-medium text-ochre-ink'
               : 'rounded-lg px-3 py-2 text-center text-xs text-ink-muted'
           }
         >
           {isDropActive
             ? sideThread
               ? 'Release to add to this thread'
-              : 'Release to start a thread here'
+              : 'Release to place in margin'
             : sideThread
               ? 'Drop here to add to this thread'
-              : 'Drop here to pull into a new thread'}
+              : 'Drop here to place in margin'}
         </p>
       )}
 
@@ -368,10 +407,15 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
           <button
             type="button"
             data-slot="xanadu-start-discussion"
+            data-appearance-recipe="ui.label"
             onClick={onStartDiscussionFromSeeds}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#d4b67f] transition-opacity hover:opacity-100"
+            className="inline-flex items-center gap-1.5 rounded px-1.5 py-1 text-xs font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
           >
-            <span>Combine {selectedSeedCount} into thread</span>
+            <span>
+              {selectedSeedCount === 1
+                ? 'Start side discussion'
+                : `Combine ${selectedSeedCount} into thread`}
+            </span>
             <span aria-hidden="true">↗</span>
           </button>
         </div>
@@ -383,7 +427,10 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
           data-thread-id={sideThread.threadId}
           className="flex items-center justify-between gap-2 text-xs text-ink-muted"
         >
-          <span className="truncate font-medium text-ink">
+          <span
+            data-appearance-recipe="ui.section"
+            className="truncate font-medium text-ink"
+          >
             {sideThread.title}
           </span>
           <span className="flex shrink-0 items-center gap-3">
@@ -391,8 +438,9 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
               <button
                 type="button"
                 data-slot="xanadu-promote-side-thread"
+                data-appearance-recipe="ui.label"
                 onClick={() => onPromoteSideThread(sideThread.threadId)}
-                className="inline-flex items-center gap-1 transition-colors hover:text-ink"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
               >
                 <span>Open</span>
                 <span aria-hidden="true">↗</span>
@@ -404,7 +452,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                 aria-label="Close adjacent thread"
                 data-slot="xanadu-close-side-thread"
                 onClick={onCloseSideThread}
-                className="transition-colors hover:text-ink"
+                className="rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
               >
                 ×
               </button>
@@ -420,47 +468,78 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
           aria-hidden="true"
           width="440"
           height="56"
-          className="pointer-events-none -my-2 h-7 w-full overflow-visible text-[#b89b6a]"
+          className="pointer-events-none -my-2 h-7 w-full overflow-visible text-ochre"
         >
           <path
             d={leaderPath}
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.5"
+            strokeWidth="1.75"
+            strokeOpacity="0.9"
+            strokeLinecap="round"
+            style={{
+              filter:
+                'drop-shadow(0 0 3px color-mix(in oklab, currentColor 45%, transparent))',
+            }}
           />
-          <circle cx="220" cy="24" r="3.5" fill="currentColor" />
+          <circle cx="220" cy="24" r="3" fill="currentColor" />
         </svg>
       )}
 
-      {!mountedMatch && focusedTracePreview && (
-        <div
-          data-slot="xanadu-destination-preview"
-          data-destination-thread={focusedTracePreview.destinationThreadId}
-          className="rounded-xl border border-[#b89b6a]/70 bg-white/[0.02] px-4 py-3.5 text-sm"
-        >
-          <div className="text-xs text-ink-muted">Derived conversation</div>
-          <div className="mt-1 font-medium text-ink">
-            {focusedTracePreview.destinationTitle}
-          </div>
-          {focusedTracePreview.previewExcerpt && (
-            <>
-              <hr className="my-2.5 border-white/10" />
-              <p className="text-[0.875rem] leading-relaxed text-ink/90">
-                {focusedTracePreview.previewExcerpt}
-              </p>
-            </>
-          )}
-          {onOpenAlongside && (
-            <button
-              type="button"
-              data-slot="xanadu-open-alongside"
-              onClick={() => onOpenAlongside(focusedTracePreview)}
-              className="mt-3 flex w-full items-center justify-between text-xs text-ink-muted transition-colors hover:text-ink"
-            >
-              <span>Open alongside</span>
-              <span aria-hidden="true">↗</span>
-            </button>
-          )}
+      {!mountedMatch && activePreviews.length > 0 && (
+        <div className="flex flex-col gap-3">
+          {activePreviews.map((preview) => (
+            <div key={preview.placementId} className="flex flex-col gap-1.5">
+              <div
+                data-slot="xanadu-destination-preview"
+                data-destination-thread={preview.destinationThreadId}
+                className="px-3.5 py-3 text-sm"
+              >
+                <div
+                  data-appearance-recipe="source.title"
+                  className="font-medium text-ink"
+                >
+                  {preview.destinationTitle}
+                </div>
+                {preview.previewExcerpt && (
+                  <p
+                    data-slot="xanadu-destination-excerpt"
+                    data-appearance-recipe="source.description"
+                    className="mt-1.5 line-clamp-3 text-[0.8125rem] leading-relaxed text-ink-muted"
+                  >
+                    {preview.previewExcerpt}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-3 px-1 text-xs text-ink-muted">
+                {onOpenAlongside && (
+                  <button
+                    type="button"
+                    data-slot="xanadu-open-alongside"
+                    data-appearance-recipe="ui.label"
+                    onClick={() => onOpenAlongside(preview)}
+                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                  >
+                    <span>Open alongside</span>
+                    <span aria-hidden="true">↗</span>
+                  </button>
+                )}
+                {onPromoteSideThread && (
+                  <button
+                    type="button"
+                    data-slot="xanadu-open-destination-thread"
+                    data-appearance-recipe="ui.label"
+                    onClick={() =>
+                      onPromoteSideThread(preview.destinationThreadId)
+                    }
+                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                  >
+                    <span>Open thread</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -502,20 +581,43 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                     <button
                       type="button"
                       data-slot="xanadu-continue-placement"
+                      data-appearance-recipe="ui.label"
                       onClick={() => onContinuePlacement(placement)}
-                      className="inline-flex items-center gap-1 text-ink-muted transition-colors hover:text-[#d4b67f]"
+                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ochre-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
                     >
                       <span>Continue thread</span>
                       <span aria-hidden="true">↗</span>
+                    </button>
+                  )}
+                  {onReintroducePlacement && (
+                    <button
+                      type="button"
+                      data-slot="xanadu-reintroduce-placement"
+                      data-appearance-recipe="ui.label"
+                      onClick={() => onReintroducePlacement(placement)}
+                      className="rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                    >
+                      Cite in reply
+                    </button>
+                  )}
+                  {onOpenSource && (
+                    <button
+                      type="button"
+                      data-appearance-recipe="ui.label"
+                      onClick={() => onOpenSource(placement)}
+                      className="rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                    >
+                      View source
                     </button>
                   )}
                   {onUndoPlacement && (
                     <button
                       type="button"
                       data-slot="xanadu-undo-placement"
+                      data-appearance-recipe="ui.label"
                       aria-label="Undo placement"
                       onClick={() => onUndoPlacement(placement)}
-                      className="opacity-0 transition-opacity hover:text-ink group-hover/margin:opacity-100 group-focus-within/margin:opacity-100"
+                      className="rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-focus-within/margin:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/margin:opacity-100 [@media(pointer:coarse)]:min-h-11"
                     >
                       Undo
                     </button>
@@ -525,7 +627,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       type="button"
                       aria-label="Move passage up"
                       onClick={() => onReorderPlacement(placement, 'up')}
-                      className="opacity-0 transition-opacity hover:text-ink group-hover/margin:opacity-100 group-focus-within/margin:opacity-100"
+                      className="rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-focus-within/margin:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/margin:opacity-100 [@media(pointer:coarse)]:min-h-11"
                     >
                       ↑
                     </button>
@@ -535,100 +637,35 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       type="button"
                       aria-label="Move passage down"
                       onClick={() => onReorderPlacement(placement, 'down')}
-                      className="opacity-0 transition-opacity hover:text-ink group-hover/margin:opacity-100 group-focus-within/margin:opacity-100"
+                      className="rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-focus-within/margin:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/margin:opacity-100 [@media(pointer:coarse)]:min-h-11"
                     >
                       ↓
                     </button>
                   )}
                 </div>
+                {commentsForPlacement?.(placement)}
               </li>
             )
           })}
         </ul>
       )}
 
-      {sideThread && sideThread.messages.length > 0 && (
-        <div
-          data-slot="xanadu-side-thread-messages"
-          className="flex flex-col gap-4 border-t border-white/10 pt-4"
-        >
-          {sideThread.messages.map((msg) => (
-            <div
-              key={msg.id}
-              data-role={msg.role}
-              className={
-                msg.role === 'user'
-                  ? 'text-[0.875rem] leading-relaxed text-ink-muted'
-                  : 'text-[0.9375rem] leading-relaxed text-ink/90'
-              }
-            >
-              {msg.role === 'user' ? (
-                <p>{msg.text}</p>
-              ) : (
-                <TextMessagePartProvider text={msg.text}>
-                  <MarkdownText />
-                </TextMessagePartProvider>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {sideThread?.isRunning && (
-        <p className="text-xs text-ink-muted">Developing…</p>
-      )}
-
-      {sideThread && onSendSideMessage && (
-        <form
-          data-slot="xanadu-side-thread-composer"
-          onSubmit={(event) => {
-            event.preventDefault()
-            submitSideDraft()
-          }}
-          className="border-t border-white/10 pt-3"
-        >
-          <textarea
-            rows={2}
-            value={draft}
-            aria-label="Continue this thread"
-            placeholder="Continue this thread…"
-            disabled={sideThread.sending}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (
-                event.key === 'Enter' &&
-                !event.shiftKey &&
-                !event.nativeEvent.isComposing
-              ) {
-                event.preventDefault()
-                submitSideDraft()
-              }
-            }}
-            className="w-full resize-none bg-transparent text-sm leading-relaxed text-ink placeholder:text-ink-muted/60 focus:outline-none"
-          />
-          {draft.trim().length > 0 && (
-            <div className="mt-1 flex justify-end">
-              <button
-                type="submit"
-                disabled={sideThread.sending}
-                className="text-xs font-medium text-[#d4b67f] transition-opacity hover:opacity-100 disabled:opacity-40"
-              >
-                Send ↵
-              </button>
-            </div>
-          )}
-        </form>
-      )}
+      {discussion}
 
       {(ancestors.length > 0 || descendants.length > 0) && (
         <nav
           data-slot="xanadu-lineage-nav"
           aria-label="Idea lineage"
-          className="flex flex-col gap-2.5 border-t border-white/10 pt-3 text-xs"
+          className="flex flex-col gap-2.5 border-t border-separator pt-3 text-xs"
         >
           {ancestors.length > 0 && (
             <div>
-              <div className="text-ink-muted">From</div>
+              <div
+                data-appearance-recipe="ui.section"
+                className="text-ink-muted"
+              >
+                From
+              </div>
               <ul className="mt-1 flex flex-col gap-1">
                 {ancestors.map((item) => (
                   <li key={`anc-${item.nodeKey}`}>
@@ -637,7 +674,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       data-slot="xanadu-lineage-ancestor"
                       data-thread-id={item.threadId}
                       onClick={() => onNavigateLineage?.(item)}
-                      className="text-left text-ink/80 underline-offset-2 transition-colors hover:text-ink hover:underline"
+                      className="rounded px-1 py-0.5 text-left text-ink/85 underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
                     >
                       {item.title}
                     </button>
@@ -648,7 +685,12 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
           )}
           {descendants.length > 0 && (
             <div>
-              <div className="text-ink-muted">Developed into</div>
+              <div
+                data-appearance-recipe="ui.section"
+                className="text-ink-muted"
+              >
+                Developed into
+              </div>
               <ul className="mt-1 flex flex-col gap-1">
                 {descendants.map((item) => (
                   <li key={`desc-${item.nodeKey}`}>
@@ -657,7 +699,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       data-slot="xanadu-lineage-descendant"
                       data-thread-id={item.threadId}
                       onClick={() => onNavigateLineage?.(item)}
-                      className="text-left text-ink/80 underline-offset-2 transition-colors hover:text-ink hover:underline"
+                      className="rounded px-1 py-0.5 text-left text-ink/85 underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
                     >
                       {item.title}
                     </button>
@@ -674,22 +716,26 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
 
 export const XanaduSideThreadPanel = XanaduMarginPanel
 
-// ── Participant presence bar (M4, XR-015, X23, X27) ────────────────────────
+// ── Participant presence bar (M4, XR-015, X23, X25, X27) ────────────────────
 
 export type XanaduParticipantBarProps = {
   participants: readonly ActiveParticipant[]
+  runningLanes?: readonly ActiveExecutionLaneView[]
   addressedParticipantId?: string | null
   onAddressParticipant?: (participantId: string | null) => void
   onMuteParticipant?: (membershipId: string) => void
   onLeaveParticipant?: (membershipId: string) => void
+  onCancelLane?: (laneId: string) => void
 }
 
 export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
   participants,
+  runningLanes = [],
   addressedParticipantId,
   onAddressParticipant,
   onMuteParticipant,
   onLeaveParticipant,
+  onCancelLane,
 }) => {
   const familyCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -701,7 +747,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
     return Array.from(counts.entries()).sort(([a], [b]) => a.localeCompare(b))
   }, [participants])
 
-  if (participants.length === 0) return null
+  if (participants.length === 0 && runningLanes.length === 0) return null
 
   return (
     <div
@@ -712,13 +758,14 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
       <div
         className="flex items-center gap-1.5"
         data-slot="xanadu-family-summary"
+        data-appearance-recipe="metadata"
       >
         {familyCounts.map(([family, count]) => (
           <span
             key={family}
             data-model-family={family}
             data-family-count={count}
-            className="font-medium text-ink/80"
+            className="font-medium text-ink/85"
           >
             {count > 1 ? `${family} ×${count}` : family}
           </span>
@@ -727,35 +774,65 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
       <div className="flex flex-wrap items-center gap-2.5">
         {participants.map((p) => {
           const addressed = addressedParticipantId === p.participantId
+          const activeLane = runningLanes.find(
+            (l) => l.participantId === p.participantId && l.state === 'running',
+          )
           return (
             <span
               key={p.membershipId}
               data-participant-id={p.participantId}
               data-participant-state={p.state}
+              data-lane-running={activeLane ? 'true' : undefined}
               className="group/participant inline-flex items-center gap-1.5"
             >
               <button
                 type="button"
                 aria-pressed={addressed}
-                disabled={p.state !== 'active'}
+                disabled={p.state !== 'active' || !onAddressParticipant}
+                title={
+                  onAddressParticipant
+                    ? undefined
+                    : 'Direct requests are unavailable for this participant'
+                }
                 onClick={() =>
                   onAddressParticipant?.(addressed ? null : p.participantId)
                 }
                 className={
                   addressed
-                    ? 'font-medium text-[#d4b67f]'
-                    : 'transition-colors hover:text-ink'
+                    ? 'rounded px-1 py-0.5 font-medium text-ochre-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11'
+                    : 'rounded px-1 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11'
                 }
               >
                 @{p.displayName}
                 {p.state !== 'active' ? ` (${p.state})` : ''}
               </button>
+              {activeLane && (
+                <span
+                  data-slot="xanadu-active-lane"
+                  data-lane-id={activeLane.laneId}
+                  data-appearance-recipe="metadata"
+                  className="inline-flex items-center gap-1 text-ochre-ink"
+                >
+                  <span>working</span>
+                  {onCancelLane && (
+                    <button
+                      type="button"
+                      data-slot="xanadu-cancel-lane"
+                      aria-label={`Stop ${p.displayName}`}
+                      onClick={() => onCancelLane(activeLane.laneId)}
+                      className="rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                    >
+                      Stop
+                    </button>
+                  )}
+                </span>
+              )}
               {p.state === 'active' && onMuteParticipant && (
                 <button
                   type="button"
                   aria-label={`Mute ${p.displayName}`}
                   onClick={() => onMuteParticipant(p.membershipId)}
-                  className="hidden hover:text-ink group-hover/participant:inline group-focus-within/participant:inline"
+                  className="rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-focus-within/participant:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/participant:opacity-100 [@media(pointer:coarse)]:min-h-11"
                 >
                   mute
                 </button>
@@ -765,7 +842,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
                   type="button"
                   aria-label={`Remove ${p.displayName}`}
                   onClick={() => onLeaveParticipant(p.membershipId)}
-                  className="hidden hover:text-ink group-hover/participant:inline group-focus-within/participant:inline"
+                  className="rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-focus-within/participant:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/participant:opacity-100 [@media(pointer:coarse)]:min-h-11"
                 >
                   leave
                 </button>
@@ -780,9 +857,68 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
 
 // ── Expressive terminal presence card (M5, XR-024..026, X34, X35, X47) ─────
 
+function TerminalToneSvg({
+  tone,
+  runtimeIcon,
+}: {
+  tone: ExpressiveTerminalView['tone']
+  runtimeIcon: string
+}) {
+  if (tone === 'completed' || runtimeIcon === 'check') {
+    return (
+      <svg
+        width="11"
+        height="11"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M2.5 6.5L5 9L9.5 3.5" />
+      </svg>
+    )
+  }
+  if (tone === 'critical' || tone === 'warning' || tone === 'usage_limit') {
+    return (
+      <svg
+        width="11"
+        height="11"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M6 2L10.5 10H1.5L6 2Z" />
+      </svg>
+    )
+  }
+  return (
+    <svg
+      width="9"
+      height="9"
+      viewBox="0 0 10 10"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <circle cx="5" cy="5" r="3.5" />
+    </svg>
+  )
+}
+
 export type ExpressiveTerminalCardProps = {
   terminal: ExpressiveTerminalView
   reducedMotion?: boolean
+  canRelocateToDiscussion?: boolean
+  onRelocateSurface?: (
+    presenceId: string,
+    destination: 'main_thread' | 'margin' | 'discussion' | 'workspace',
+  ) => void
   onRequestHandoff?: (presenceId: string) => void
   onAcknowledgeSignal?: (presenceId: string, signalId: string) => void
   onResolveSignal?: (presenceId: string, signalId: string) => void
@@ -791,6 +927,8 @@ export type ExpressiveTerminalCardProps = {
 export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
   terminal,
   reducedMotion = false,
+  canRelocateToDiscussion = false,
+  onRelocateSurface,
   onRequestHandoff,
   onAcknowledgeSignal,
   onResolveSignal,
@@ -818,17 +956,32 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
       }
       data-pulse={pulse ? 'true' : 'false'}
       aria-label={terminal.accessibleLabel}
-      className="flex flex-col gap-1.5 rounded-lg border p-2.5 text-xs"
+      className="flex flex-col gap-2 px-3.5 py-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span
           data-slot="terminal-runtime-badge"
+          data-appearance-recipe="ui.label"
           data-icon={terminal.runtimeIcon}
+          className="inline-flex items-center gap-1.5 font-medium text-ink"
         >
-          {terminal.runtimeLabel}
+          <TerminalToneSvg
+            tone={terminal.tone}
+            runtimeIcon={terminal.runtimeIcon}
+          />
+          <span>{terminal.runtimeLabel}</span>
         </span>
-        <span className="font-mono opacity-70">{terminal.cwd}</span>
-        <span data-slot="terminal-control-state">
+        <span
+          data-appearance-recipe="code"
+          className="truncate font-mono text-[11px] text-ink-muted"
+        >
+          {terminal.cwd}
+        </span>
+        <span
+          data-slot="terminal-control-state"
+          data-appearance-recipe="metadata"
+          className="text-ink-muted"
+        >
           {isController
             ? 'Controlling input'
             : `Read-only (${terminal.activeController})`}
@@ -840,17 +993,30 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
           role="status"
           data-slot="terminal-signal-banner"
           data-icon={terminal.signalIcon}
-          className="flex flex-wrap items-center justify-between gap-2 rounded border px-2 py-1"
+          className="flex flex-wrap items-center justify-between gap-2 text-ink"
         >
-          <span>{terminal.signalLabel}</span>
-          <span className="flex items-center gap-1">
+          <span className="inline-flex items-center gap-1.5">
+            <svg
+              width="9"
+              height="9"
+              viewBox="0 0 10 10"
+              fill="currentColor"
+              aria-hidden="true"
+              className="text-ochre-ink"
+            >
+              <path d="M5 0.5L9.5 5L5 9.5L0.5 5L5 0.5Z" />
+            </svg>
+            <span>{terminal.signalLabel}</span>
+          </span>
+          <span className="flex items-center gap-1.5">
             {terminal.signalId && onAcknowledgeSignal && (
               <button
                 type="button"
+                data-appearance-recipe="ui.label"
                 onClick={() =>
                   onAcknowledgeSignal(terminal.presenceId, terminal.signalId!)
                 }
-                className="rounded border px-1.5 py-0.5"
+                className="rounded bg-surface-hover/65 px-2 py-0.5 text-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
               >
                 Acknowledge
               </button>
@@ -858,10 +1024,11 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
             {terminal.signalId && onResolveSignal && (
               <button
                 type="button"
+                data-appearance-recipe="ui.label"
                 onClick={() =>
                   onResolveSignal(terminal.presenceId, terminal.signalId!)
                 }
-                className="rounded border px-1.5 py-0.5"
+                className="rounded bg-surface-hover/65 px-2 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
               >
                 Resolve
               </button>
@@ -871,23 +1038,82 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
       )}
 
       {terminal.outputTail && (
-        <pre className="max-h-24 overflow-auto rounded bg-muted/40 p-1.5 font-mono text-[11px]">
+        <pre
+          data-slot="terminal-output-tail"
+          data-appearance-recipe="code"
+          className="max-h-24 overflow-auto px-2.5 py-2 font-mono text-[11px] text-ink"
+        >
           {terminal.outputTail}
         </pre>
       )}
 
-      {!isController && onRequestHandoff && (
-        <div>
-          <button
-            type="button"
-            data-slot="terminal-request-handoff"
-            onClick={() => onRequestHandoff(terminal.presenceId)}
-            className="rounded border px-2 py-0.5"
-          >
-            Request input handoff
-          </button>
+      {(!isController && onRequestHandoff) || onRelocateSurface ? (
+        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-ink-muted">
+          {!isController && onRequestHandoff && (
+            <button
+              type="button"
+              data-slot="terminal-request-handoff"
+              data-appearance-recipe="ui.label"
+              onClick={() => onRequestHandoff(terminal.presenceId)}
+              className="rounded bg-surface-hover/65 px-2 py-0.5 text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+            >
+              Request input handoff
+            </button>
+          )}
+          {onRelocateSurface && terminal.surface !== 'margin' && (
+            <button
+              type="button"
+              data-slot="terminal-relocate-margin"
+              data-appearance-recipe="ui.label"
+              onClick={() => onRelocateSurface(terminal.presenceId, 'margin')}
+              className="rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+            >
+              Move to margin
+            </button>
+          )}
+          {onRelocateSurface && terminal.surface !== 'main_thread' && (
+            <button
+              type="button"
+              data-slot="terminal-relocate-main"
+              data-appearance-recipe="ui.label"
+              onClick={() =>
+                onRelocateSurface(terminal.presenceId, 'main_thread')
+              }
+              className="rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+            >
+              Move to main
+            </button>
+          )}
+          {onRelocateSurface &&
+            canRelocateToDiscussion &&
+            terminal.surface !== 'discussion' && (
+              <button
+                type="button"
+                data-slot="terminal-relocate-discussion"
+                data-appearance-recipe="ui.label"
+                onClick={() =>
+                  onRelocateSurface(terminal.presenceId, 'discussion')
+                }
+                className="rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+              >
+                Move to side thread
+              </button>
+            )}
+          {onRelocateSurface && terminal.surface !== 'workspace' && (
+            <button
+              type="button"
+              data-slot="terminal-relocate-workspace"
+              data-appearance-recipe="ui.label"
+              onClick={() =>
+                onRelocateSurface(terminal.presenceId, 'workspace')
+              }
+              className="rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+            >
+              Open in workspace
+            </button>
+          )}
         </div>
-      )}
+      ) : null}
     </section>
   )
 }

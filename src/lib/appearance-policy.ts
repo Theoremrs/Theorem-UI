@@ -120,6 +120,34 @@ export const TEXT_RECIPES = {
     tracking: '0.01em',
     scale: 'ui',
   },
+  // Source card eyebrow, title, and description (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1
+  // T-01/T-02, calibrated 2026-12-10 against upstream LinkPreview d3378677 and compact
+  // 3-up cards): tighter leading, firmer semibold/medium weights, and negative optical
+  // tracking for narrow 176px card columns, all following the content text scale.
+  'source.site': {
+    family: 'text',
+    size: 11.5 / 16,
+    lineHeight: 15 / 11.5,
+    weight: 500,
+    tracking: '-0.006em',
+    scale: 'content',
+  },
+  'source.title': {
+    family: 'text',
+    size: 13.5 / 16,
+    lineHeight: 16.5 / 13.5,
+    weight: 600,
+    tracking: '-0.018em',
+    scale: 'content',
+  },
+  'source.description': {
+    family: 'text',
+    size: 12 / 16,
+    lineHeight: 15.5 / 12,
+    weight: 450,
+    tracking: '-0.01em',
+    scale: 'content',
+  },
   // Paper Mono at 14px carries the x-height JetBrains Mono had at 13px.
   code: {
     family: 'mono',

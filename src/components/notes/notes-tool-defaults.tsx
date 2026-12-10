@@ -6,6 +6,7 @@ import { CalendarTool } from './daily/calendar-pane'
 import { BacklinksPane, MentionsPane, OutgoingPane } from './explore/link-panes'
 import { NotesExplore } from './notes-explore'
 import { NoteTagsPane } from './tags/note-tags-pane'
+import { NoteAnnotationsPane } from './xanadu-note-annotations'
 import { registerNotesTool } from './notes-tools'
 import type { NotesTool, ToolSubject } from './notes-tools'
 import { FormatTab, InsertTab, StyleTab } from './notes-shelf'
@@ -89,6 +90,15 @@ export const DEFAULT_NOTES_TOOLS: readonly NotesTool[] = [
     order: 49,
     applies: isNote,
     component: ({ subject }) => <NoteTagsPane subject={subject} />,
+  },
+  {
+    id: 'annotations',
+    label: 'Annotations',
+    order: 49.5,
+    applies: isNote,
+    component: ({ subject }) => (
+      <NoteAnnotationsPane key={subject.key} subject={subject} />
+    ),
   },
   {
     id: 'calendar',

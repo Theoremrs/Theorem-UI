@@ -85,7 +85,7 @@ const BOOTSTRAP = {
 }
 
 describe('XanaduThreadWorkspaceView mounted integration', () => {
-  test('keeps ordinary chat uncluttered when empty, opens drop zone on drag, pulls block into adjacent child thread, and supports placement undo', async () => {
+  test('keeps ordinary chat uncluttered when empty, opens drop zone on drag, places a block without creating a discussion, and supports placement undo', async () => {
     const placementsByThread: Record<string, unknown[]> = {
       thread_a: [],
       thread_child: [],
@@ -124,44 +124,31 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         branches: [],
         messages: [],
       }),
-      'POST /api/xanadu/v1/discussions/from-seeds': () => {
-        const rec = {
-          schema: 'theorem.chat/1',
-          placementId: 'place_1',
-          tenantId: 't1',
-          threadId: 'thread_child',
-          surface: { kind: 'discussion' },
-          blockId: SAMPLE_BLOCK.blockId,
-          revisionId: SAMPLE_BLOCK.revisionId,
-          sourceThreadId: 'thread_a',
-          sourceMessageId: SAMPLE_BLOCK.messageId,
-          ordinal: 0,
-          state: { status: 'active' },
-          revision: 1,
-          createdAtMs: 100,
-          updatedAtMs: 100,
-        }
-        placementsByThread.thread_child = [rec]
-        return {
-          record: {
-            thread: {
-              threadId: 'thread_child',
-              title: 'Child thread',
-              revision: 1,
-            },
-            branch: { branchId: 'b_child' },
-            placements: [rec],
-            lineage: [],
-            parentThreadIds: ['thread_a'],
-          },
-        }
+      'POST /api/xanadu/v1/placements': (_params, request) => {
+        return request.json().then((body) => {
+          expect(body.targetThreadId).toBe('thread_a')
+          expect(body.expectedRevisionId).toBe(SAMPLE_BLOCK.revisionId)
+          const record = {
+            ...body,
+            ...SAMPLE_BLOCK,
+            placementId: 'place_1',
+            threadId: 'thread_a',
+            sourceThreadId: 'thread_a',
+            sourceMessageId: SAMPLE_BLOCK.messageId,
+            revision: 1,
+            ordinal: 0,
+            state: { status: 'active' },
+          }
+          placementsByThread.thread_a = [record]
+          return { record }
+        })
       },
       'POST /api/xanadu/v1/placements/:placementId/undo': (
         _params,
         request,
       ) => {
         expect(request.headers.get('if-match')).toBe('1')
-        placementsByThread.thread_child = []
+        placementsByThread.thread_a = []
         return {
           record: {
             placementId: 'place_1',
@@ -209,7 +196,6 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         mounted.container.querySelector('[data-slot="xanadu-drop-hint"]'),
       ).toBeTruthy()
 
-      // Pulling the settled block out creates a child thread and opens it alongside (no navigation away).
       const moveBtn = mounted.container.querySelector(
         '[data-slot="probe-move"]',
       ) as HTMLButtonElement
@@ -219,12 +205,14 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
 
       await waitFor(() =>
         Boolean(
-          mounted.container.querySelector('[data-placement-id="place_1"]') &&
-          mounted.container.querySelector(
-            '[data-slot="xanadu-side-thread-composer"]',
-          ),
+          mounted.container.querySelector('[data-placement-id="place_1"]'),
         ),
       )
+      expect(
+        mounted.container.querySelector(
+          '[data-slot="xanadu-side-thread-composer"]',
+        ),
+      ).toBeNull()
       expect(navigated).toEqual([])
 
       // Placement-only undo sends If-Match: 1 and clears placement without altering source.
@@ -239,15 +227,6 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
           mounted.container.querySelector('[data-placement-id="place_1"]') ===
           null,
       )
-
-      // Promoting the adjacent thread navigates to it in full view.
-      const promoteBtn = mounted.container.querySelector(
-        '[data-slot="xanadu-promote-side-thread"]',
-      ) as HTMLButtonElement
-      await act(async () => {
-        promoteBtn.click()
-      })
-      expect(navigated).toEqual(['thread_child'])
     } finally {
       await mounted.unmount()
       restore()
@@ -341,6 +320,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
               updatedAtMs: 50,
             },
             presentation: {
+              signalId: 'sig_1',
               runtimeLabel: 'Completed (exit 0, unverified)',
               runtimeIcon: 'check-circle-dashed',
               signalLabel: 'Verified concern: Checksum mismatch',
@@ -433,6 +413,13 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         selectBtn.click()
       })
 
+      await waitFor(() =>
+        Boolean(
+          mounted.container.querySelector(
+            '[data-slot="xanadu-start-discussion"]',
+          ),
+        ),
+      )
       const startBtn = mounted.container.querySelector(
         '[data-slot="xanadu-start-discussion"]',
       ) as HTMLButtonElement
@@ -460,7 +447,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
     }
   })
 
-  test('pointer drag never remounts children and drops into the right landing zone to open a child thread', async () => {
+  test('pointer drag never remounts children and drops into the right landing zone to place in the margin', async () => {
     let mountCount = 0
     const onMount = () => {
       mountCount += 1
@@ -502,13 +489,11 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         branches: [],
         messages: [],
       }),
-      'POST /api/xanadu/v1/discussions/from-seeds': () => {
-        const rec = {
-          schema: 'theorem.chat/1',
+      'POST /api/xanadu/v1/placements': () => {
+        const record = {
           placementId: 'place_drag',
-          tenantId: 't1',
-          threadId: 'thread_dragged',
-          surface: { kind: 'discussion' },
+          threadId: 'thread_a',
+          surface: { kind: 'margin' },
           blockId: SAMPLE_BLOCK.blockId,
           revisionId: SAMPLE_BLOCK.revisionId,
           sourceThreadId: 'thread_a',
@@ -516,23 +501,9 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
           ordinal: 0,
           state: { status: 'active' },
           revision: 1,
-          createdAtMs: 100,
-          updatedAtMs: 100,
         }
-        placementsByThread.thread_dragged = [rec]
-        return {
-          record: {
-            thread: {
-              threadId: 'thread_dragged',
-              title: 'Dragged thread',
-              revision: 1,
-            },
-            branch: { branchId: 'b_dragged' },
-            placements: [rec],
-            lineage: [],
-            parentThreadIds: ['thread_a'],
-          },
-        }
+        placementsByThread.thread_a = [record]
+        return { record }
       },
     })
 
@@ -594,9 +565,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       })
       await waitFor(() =>
         Boolean(
-          mounted.container.querySelector(
-            '[data-slot="xanadu-side-thread-header"][data-thread-id="thread_dragged"]',
-          ),
+          mounted.container.querySelector('[data-placement-id="place_drag"]'),
         ),
       )
       expect(mountCount).toBe(1)
@@ -721,11 +690,19 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
     )
 
     try {
-      const moveBtn = mounted.container.querySelector(
-        '[data-slot="probe-move"]',
+      const selectBtn = mounted.container.querySelector(
+        '[data-slot="probe-select"]',
       ) as HTMLButtonElement
       await act(async () => {
-        moveBtn.click()
+        selectBtn.click()
+      })
+      const start = await waitFor(() =>
+        mounted.container.querySelector<HTMLButtonElement>(
+          '[data-slot="xanadu-start-discussion"]',
+        ),
+      )
+      await act(async () => {
+        start.click()
       })
       await waitFor(
         () =>
@@ -753,6 +730,142 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         ).map((el) => el.dataset.placementId)
         return ids[0] === 'place_second' && ids[1] === 'place_first'
       })
+    } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  test('directly addressing an active participant dispatches direct peer lane requests and non-invoking notes', async () => {
+    const requests: string[] = []
+    const contributions: string[] = []
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+        placements: [],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_a',
+        participants: [
+          {
+            schema: 'theorem.chat/1',
+            membershipId: 'mem_peer',
+            tenantId: 't1',
+            threadId: 'thread_a',
+            participantId: 'peer-claude',
+            displayName: 'Peer Claude',
+            kind: 'peer_agent',
+            modelFamily: 'Claude',
+            modelId: 'claude-sonnet',
+            provider: 'anthropic',
+            audience: { kind: 'whole_activity' },
+            capabilities: ['read_context'],
+            accessibleThreadIds: ['thread_a'],
+            budgetLimitMicros: 0,
+            budgetSpentMicros: 0,
+            invitedBy: 'alice',
+            state: 'active',
+            revision: 1,
+            createdAtMs: 1,
+            updatedAtMs: 1,
+          },
+        ],
+        activeFamilyCounts: { Claude: 1 },
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+      'POST /api/xanadu/v1/threads/:threadId/contributions': (_p, req) =>
+        req.json().then((body) => {
+          contributions.push(body.text)
+          return {
+            record: { messageId: 'm_note' },
+            receipt: { receiptId: 'r_note', revision: 2 },
+          }
+        }),
+      'POST /api/xanadu/v1/threads/:threadId/participants/:membershipId/request': (
+        { membershipId },
+        req,
+      ) =>
+        req.json().then((body) => {
+          expect(membershipId).toBe('mem_peer')
+          requests.push(body.text)
+          return {
+            lane: { laneId: 'lane_peer', participantId: 'peer-claude' },
+            message: { messageId: 'm_req' },
+            receipt: { receiptId: 'r_req', revision: 1 },
+            run: { runId: 'run_peer' },
+          }
+        }),
+    })
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <QueryClientProvider client={qc}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_a"
+          threadTitle="Alpha thread"
+          projectId="proj_1"
+          settledBlocks={[SAMPLE_BLOCK]}
+        >
+          <ProbeThread />
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+
+    try {
+      const peerBtn = await waitFor(() =>
+        Array.from(mounted.container.querySelectorAll('button')).find((b) =>
+          b.textContent.includes('@Peer Claude'),
+        ),
+      )
+      await act(async () => {
+        peerBtn.click()
+      })
+      const input = await waitFor(() =>
+        mounted.container.querySelector<HTMLInputElement>(
+          '[data-slot="xanadu-direct-request"] input',
+        ),
+      )
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      await act(async () => {
+        setter.call(input, 'Passive note for peer')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const noteBtn = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-slot="xanadu-post-contribution"]',
+      )!
+      await act(async () => {
+        noteBtn.click()
+      })
+      await waitFor(() => contributions.length === 1)
+      expect(contributions).toEqual(['Passive note for peer'])
+
+      await act(async () => {
+        setter.call(input, 'Direct question to peer')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const askBtn = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-slot="xanadu-send-direct-request"]',
+      )!
+      await act(async () => {
+        askBtn.click()
+      })
+      await waitFor(() => requests.length === 1)
+      expect(requests).toEqual(['Direct question to peer'])
     } finally {
       await mounted.unmount()
       restore()

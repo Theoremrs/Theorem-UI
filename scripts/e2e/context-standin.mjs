@@ -25,6 +25,9 @@ const MODEL_SOURCE = 'life_context_model'
 const BRIEF_START = '{"brief_id"'
 
 const requests = []
+let releaseMain
+let releasePeer
+let releaseObs
 
 const answer = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -93,7 +96,9 @@ function sinceAsked(body) {
 const PROPOSE = 'saved_records_propose_change'
 
 const offers = (body, name) =>
-  (body?.tools ?? []).some((tool) => (tool?.function?.name ?? tool?.name) === name)
+  (body?.tools ?? []).some(
+    (tool) => (tool?.function?.name ?? tool?.name) === name,
+  )
 
 const parsed = (message) => {
   try {
@@ -105,16 +110,63 @@ const parsed = (message) => {
 
 /** The day the person asked to move the materials list to, if they did. */
 const movedTo = (body) =>
-  /move .*materials list.* to (\w+day)/i.exec(text(sinceAsked(body).asked?.content))?.[1]
+  /move .*materials list.* to (\w+day)/i.exec(
+    text(sinceAsked(body).asked?.content),
+  )?.[1]
 
 /** The tool call to make for this request, when it needs one it has not made. */
 function callFor(body) {
   const { asked, after } = sinceAsked(body)
   const results = after.filter((message) => message.role === 'tool').map(parsed)
+  if (
+    text(asked?.content).includes('How do the two ideas work together?') &&
+    results.length === 0 &&
+    offers(body, 'codemode')
+  ) {
+    return {
+      name: 'codemode',
+      arguments: {
+        language: 'python',
+        code: [
+          "hits = search_tools(query='xanadu')['hits']",
+          "read_id = [h['canonical_id'] for h in hits if h['canonical_id'].endswith('xanadu_graph_read')][0]",
+          "roster_id = [h['canonical_id'] for h in hits if h['canonical_id'].endswith('xanadu_roster')][0]",
+          "invite_id = [h['canonical_id'] for h in hits if h['canonical_id'].endswith('xanadu_invite_peer')][0]",
+          "read_b = describe_tool(target=read_id)['binding_id']",
+          "roster_b = describe_tool(target=roster_id)['binding_id']",
+          "invite_b = describe_tool(target=invite_id)['binding_id']",
+          "sources = invoke(binding=read_b, arguments={'operation':'sources'})['result']['sources']",
+          'source = sources[0]',
+          "content = invoke(binding=read_b, arguments={'operation':'read_content', 'block_id':source['blockId'], 'revision_id':source['revisionId'], 'max_bytes':1024})['result']",
+          "roster = invoke(binding=roster_b, arguments={})['result']",
+          "anc = invoke(binding=read_b, arguments={'operation':'ancestors', 'thread_id':roster['threadId'], 'max_depth':4, 'page_size':10})['result']",
+          "ann = invoke(binding=read_b, arguments={'operation':'annotations', 'thread_id':source['source']['threadId'], 'message_id':source['source']['messageId'], 'block_id':source['blockId'], 'revision_id':source['revisionId']})['result']",
+          "invited = invoke(binding=invite_b, arguments={'participant_id':'agent:courtyard-peer', 'display_name':'CourtyardPeer', 'model_family':'DeepSeek', 'model_id':'deepseek/deepseek-v4-flash-0731', 'provider':'openrouter'})['result']",
+          "{'content': content, 'ancestors': anc, 'annotations': ann, 'invited': invited}",
+        ].join('\n'),
+      },
+    }
+  }
+  if (
+    text(asked?.content) === 'Run a two-step check while waiting for peer observations.' &&
+    results.length === 0 &&
+    offers(body, 'codemode')
+  ) {
+    return {
+      name: 'codemode',
+      arguments: {
+        language: 'python',
+        code: "{'step': 1}",
+      },
+    }
+  }
   const day = movedTo(body)
   if (day && offers(body, PROPOSE)) {
     if (results.length === 0)
-      return { name: LOOK_UP, arguments: { types: ['Commitment', 'Interaction'] } }
+      return {
+        name: LOOK_UP,
+        arguments: { types: ['Commitment', 'Interaction'] },
+      }
     if (results.length > 1) return
     const found = results[0]?.records ?? []
     const target = found.find(
@@ -124,7 +176,9 @@ function callFor(body) {
     )
     if (!target) return
     const support = found
-      .filter((entry) => /planning call/i.test(entry.record?.fields?.summary ?? ''))
+      .filter((entry) =>
+        /planning call/i.test(entry.record?.fields?.summary ?? ''),
+      )
       .map((entry) => entry.reference)
     return {
       name: PROPOSE,
@@ -174,6 +228,49 @@ function lookedUp(body) {
 
 /** One sentence per admitted record, from its serialized content and nothing else. */
 function reply(body) {
+  const question = text(sinceAsked(body).asked?.content)
+  if (question.includes('How do courtyards cool a house?')) {
+    return [
+      'Shade keeps direct sun off the courtyard floor.',
+      'Evaporation cools moving air.',
+      'A shaded bench stays comfortable at midday.',
+      'A night breeze carries stored heat away.',
+    ].join('\n\n')
+  }
+  if (question.includes('What changes with a thicker wall?')) {
+    return 'Thermal mass delays the indoor temperature peak.\n\nUNSELECTED_WALL_CANARY'
+  }
+  if (question.includes('[Addressed to @CourtyardPeer')) {
+    return 'Peer finding: shade and thermal mass reduce peak indoor gain together.'
+  }
+  if (question === 'Run a two-step check while waiting for peer observations.') {
+    const systemText = (body?.messages ?? [])
+      .filter((m) => m.role === 'system')
+      .map((m) => text(m.content))
+      .join('\n')
+    const hasBoundary =
+      systemText.includes('[XANADU_PEER_OBSERVATIONS') &&
+      systemText.includes('west colonnade blocks late sun')
+    return hasBoundary
+      ? 'Observed mid-run: west colonnade blocks late sun.'
+      : 'No mid-run peer observation reached the safe checkpoint.'
+  }
+  if (question === 'Summarize the pinned field note and courtyard block.') {
+    const sources = spansOf(body, 'xanadu_block')
+    const joined = sources.map((s) => s.content ?? '').join('\n')
+    return sources.length === 2 &&
+      joined.includes('Trees shade the eastern wall') &&
+      joined.includes('Shade keeps direct sun') &&
+      !joined.includes('REVISED_UNPINNED_NOTE_CANARY')
+      ? 'Field note and courtyard block both admitted: eastern wall trees + courtyard shade.'
+      : 'Pinned document and chat block were not both admitted.'
+  }
+  if (question.includes('How do the two ideas work together?')) {
+    const sources = spansOf(body, 'xanadu_block')
+    return sources.length === 2
+      ? 'Shade reduces incoming heat while thermal mass delays the remaining peak.'
+      : 'I could not find both pinned sources.'
+  }
   const outcome = proposed(body)
   if (outcome) return outcome
   const found = lookedUp(body)
@@ -203,6 +300,24 @@ function reply(body) {
 }
 
 createServer(async (req, res) => {
+  if (req.url === '/__xanadu_hold' && req.method === 'GET')
+    return answer(res, 200, { held: Boolean(releaseMain) })
+  if (req.url === '/__xanadu_release' && req.method === 'POST') {
+    releaseMain?.()
+    return answer(res, 200, { held: Boolean(releaseMain) })
+  }
+  if (req.url === '/__xanadu_peer_hold' && req.method === 'GET')
+    return answer(res, 200, { held: Boolean(releasePeer) })
+  if (req.url === '/__xanadu_peer_release' && req.method === 'POST') {
+    releasePeer?.()
+    return answer(res, 200, { held: Boolean(releasePeer) })
+  }
+  if (req.url === '/__xanadu_obs_hold' && req.method === 'GET')
+    return answer(res, 200, { held: Boolean(releaseObs) })
+  if (req.url === '/__xanadu_obs_release' && req.method === 'POST') {
+    releaseObs?.()
+    return answer(res, 200, { held: Boolean(releaseObs) })
+  }
   if (req.url === '/__requests' && req.method === 'GET')
     return answer(res, 200, requests)
   if (req.url === '/__requests' && req.method === 'DELETE') {
@@ -227,6 +342,45 @@ createServer(async (req, res) => {
     recordSpans: recordSpans(body),
     modelSpans: modelSpans(body),
   })
+  const latestAsked = text(sinceAsked(body).asked?.content)
+  if (latestAsked === 'Hold the main courtyard calculation.') {
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => releaseMain?.(), 90000)
+      releaseMain = () => {
+        clearTimeout(timer)
+        releaseMain = undefined
+        resolve()
+      }
+    })
+  }
+  if (
+    latestAsked.endsWith('Hold peer lane for targeted stop.') &&
+    !latestAsked.startsWith('You are formulating')
+  ) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => releasePeer?.(), 60000)
+      releasePeer = () => {
+        clearTimeout(timer)
+        releasePeer = undefined
+        resolve()
+      }
+      req.on('close', () => releasePeer?.())
+    })
+  }
+  if (
+    latestAsked === 'Run a two-step check while waiting for peer observations.' &&
+    offers(body, 'codemode') &&
+    sinceAsked(body).after.filter((m) => m.role === 'tool').length === 0
+  ) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => releaseObs?.(), 60000)
+      releaseObs = () => {
+        clearTimeout(timer)
+        releaseObs = undefined
+        resolve()
+      }
+    })
+  }
   const next = callFor(body)
   const call = next && {
     id: `call-${requests.length}`,

@@ -1,4 +1,5 @@
 import type { TheoremContextReference } from '@theoremharness/sdk'
+import { normalizeSearchSnippetText } from './preview-text'
 
 type Json = Record<string, unknown>
 type CitationPart = { type: string; name?: string; id?: string; data?: unknown }
@@ -162,6 +163,45 @@ export function citationEvidenceKind(
 ): 'discovery' | 'preview' | 'retained' {
   if (source.capture) return 'retained'
   return source.sourceKind === 'web_search' ? 'discovery' : 'preview'
+}
+
+/**
+ * Human-readable display label for a citation source. Search-provider
+ * discovery titles (`web_search` without a retained capture) normalize
+ * provider transport markup and HTML entities while preserving intentional
+ * literal code. Retained captures and plain extracted sources stay verbatim.
+ * Raw `source.label` is never rewritten.
+ */
+export function citationDisplayLabel(
+  source: Pick<CitationSource, 'label' | 'url' | 'sourceKind' | 'capture'>,
+): string {
+  if (citationEvidenceKind(source) !== 'discovery') return source.label
+  const normalized = normalizeSearchSnippetText(source.label)
+  if (normalized) return normalized
+  if (source.url) {
+    try {
+      return new URL(source.url).hostname
+    } catch {
+      return 'Source'
+    }
+  }
+  return 'Source'
+}
+
+/**
+ * Human-readable display text for a citation passage. Discovery snippets
+ * (`web_search` without a retained capture) normalize provider highlight
+ * markup and HTML entities while preserving intentional literal code.
+ * Retained captures and plain extracted passages remain exact verbatim text.
+ * Raw `passage.excerpt`, byte offsets, copy text and context references are
+ * never altered.
+ */
+export function citationDisplayExcerpt(
+  source: Pick<CitationSource, 'sourceKind' | 'capture'>,
+  excerpt: string,
+): string {
+  if (citationEvidenceKind(source) !== 'discovery') return excerpt
+  return normalizeSearchSnippetText(excerpt)
 }
 
 /** Ignore absent streaming fields instead of erasing previously supplied metadata. */

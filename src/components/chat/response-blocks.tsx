@@ -81,9 +81,21 @@ export function extractAllBlocks(parts: readonly unknown[]): ResponseBlock[] {
     }
     const blocks = (candidate.data as { blocks?: unknown } | undefined)?.blocks
     if (!Array.isArray(blocks)) continue
+    const partBlocks: ResponseBlock[] = []
+    let malformed = false
     for (const raw of blocks) {
       const parsed = parseBlock(raw)
-      if (parsed) result.push(parsed)
+      if (!parsed) {
+        malformed = true
+        break
+      }
+      partBlocks.push(parsed)
+    }
+    // C-03 / AC-12: If any block in a response_blocks part is malformed, abandon
+    // partial block decomposition for that part so <ReplyText /> renders the
+    // complete canonical <MarkdownText /> without silently dropping prose.
+    if (!malformed) {
+      result.push(...partBlocks)
     }
   }
   return result.sort((left, right) => left.position - right.position)
@@ -127,9 +139,19 @@ export const ReplyText: FC<{
       {blocks.map((block) => {
         const traces = xanadu.tracesByBlockId.get(block.blockId) ?? []
         const isTraced = traces.length > 0
+        const isTraceActive =
+          isTraced && xanadu.activeTraceBlockId === block.blockId
         const isSelected = xanadu.selectedBlockIds.has(block.blockId)
         const isBeingDragged =
           xanadu.draggingBlock?.block.blockId === block.blockId
+        const blockClass = [
+          'group/block relative',
+          isTraced ? 'aui-response-block-trace' : '',
+          isSelected ? 'aui-response-block-selected' : '',
+          isBeingDragged ? 'opacity-45' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
         return (
           <div
             key={block.blockId}
@@ -144,7 +166,13 @@ export const ReplyText: FC<{
             onFocus={() => {
               if (isTraced) xanadu.setActiveTraceBlockId(block.blockId)
             }}
-            onBlur={() => {
+            onBlur={(event) => {
+              if (
+                event.relatedTarget instanceof Node &&
+                event.currentTarget.contains(event.relatedTarget)
+              ) {
+                return
+              }
               if (xanadu.activeTraceBlockId === block.blockId) {
                 xanadu.setActiveTraceBlockId(null)
               }
@@ -161,16 +189,11 @@ export const ReplyText: FC<{
             data-block-message={block.messageId}
             data-block-state="settled"
             data-block-trace={isTraced ? 'moved' : undefined}
+            data-trace-active={isTraceActive ? 'true' : undefined}
             data-block-selected={isSelected ? 'true' : undefined}
             data-block-dragging={isBeingDragged ? 'true' : undefined}
             tabIndex={isTraced ? 0 : undefined}
-            className={
-              isTraced
-                ? `group/block relative aui-response-block-trace${isBeingDragged ? ' opacity-45' : ''}`
-                : isSelected
-                  ? `group/block relative aui-response-block-selected${isBeingDragged ? ' opacity-45' : ''}`
-                  : `group/block relative${isBeingDragged ? ' opacity-45' : ''}`
-            }
+            className={blockClass}
           >
             {xanadu.enabled && (
               <div
@@ -181,7 +204,7 @@ export const ReplyText: FC<{
                 data-block-drag-handle={block.blockId}
                 aria-label="Drag block to side"
                 aria-pressed={isSelected || undefined}
-                title="Drag to the right to pull into a thread"
+                title="Move to margin with Enter. Select for a discussion with Shift+Enter."
                 onClick={(event) => {
                   event.stopPropagation()
                   if (event.shiftKey) {
@@ -224,7 +247,7 @@ export const ReplyText: FC<{
                     }
                   }
                 }}
-                className="absolute -left-7 top-0.5 flex h-6 w-6 cursor-grab select-none touch-none items-center justify-center rounded text-ink-muted opacity-0 transition-opacity hover:bg-white/[0.06] hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 active:cursor-grabbing"
+                className="absolute -left-7 top-0.5 flex h-6 w-6 cursor-grab select-none touch-none items-center justify-center rounded text-ink-muted opacity-0 transition-opacity hover:bg-surface-hover hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing [@media(pointer:coarse)]:-left-11 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:opacity-70"
               >
                 <svg
                   width="10"

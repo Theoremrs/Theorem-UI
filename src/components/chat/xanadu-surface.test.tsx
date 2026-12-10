@@ -11,6 +11,7 @@ import type { Theorem } from '@/lib/theorem/client'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from './theorem-parts'
 import {
+  curvilinearTracePath,
   ExpressiveTerminalCard,
   XanaduMarginPanel,
   XanaduParticipantBar,
@@ -270,18 +271,19 @@ test('X18/X19: moving a settled block to margin leaves a legible gray trace, rev
   expect(marginItem.dataset.blockId).toBe('chatblock_1')
   expect(marginItem.dataset.blockRevision).toBe('chatblockrev_1')
 
-  // Focus the grayscale origin trace -> reveals SVG leader connector to the mounted margin destination (X19).
+  // Focus the grayscale origin trace -> reveals curvilinear highlight connector to the mounted margin destination (X19).
   await act(async () => {
     traceEl.focus()
   })
   await waitFor(
     () => container.querySelector('[data-slot="xanadu-trace-leader"]') !== null,
   )
-  expect(
-    container
-      .querySelector('[data-slot="xanadu-trace-leader"] path')
-      ?.getAttribute('d'),
-  ).toContain('M')
+  expect(traceEl.dataset.traceActive).toBe('true')
+  const leaderD = container
+    .querySelector('[data-slot="xanadu-trace-leader"] path')
+    ?.getAttribute('d')
+  expect(leaderD).toContain('M')
+  expect(leaderD).toContain('C')
 
   // Placement-only undo removes the margin item and clears the trace without altering the transcript (X18).
   const undoBtn = container.querySelector<HTMLButtonElement>(
@@ -473,11 +475,120 @@ test('X34/X35/X47: expressive terminal keeps runtime truth orthogonal to agent s
   await click(resolveBtn)
   expect(resolvedSignal).toBe('sig-1')
 
-  // Leader path helper uses real annotate/paths geometry.
+  // Curvilinear connector stays curved (non-collinear control points) even when
+  // origin and destination sit at the same vertical level.
+  const levelPath = curvilinearTracePath([100, 200], [420, 200])
+  expect(levelPath).toMatch(/^M100,200C/)
+  expect(levelPath).not.toContain(',200 ')
+  const offsetPath = curvilinearTracePath([100, 120], [420, 320])
+  expect(offsetPath).toBe('M100,120C260,120 260,320 420,320')
   expect(
     traceConnectorSvgPath(
       { x: 0, y: 0, width: 100, height: 20 },
       { x: 200, y: 0, width: 100, height: 20 },
     ),
-  ).toMatch(/^M/)
+  ).toMatch(/^M.*C/)
+})
+
+test('X19/X25/X34: multi-destination previews omit nested rules, active lanes support targeted Stop, and terminals expose keyboard/click surface relocation', async () => {
+  let stoppedLane = ''
+  let relocatedTo = ''
+
+  const { container } = await render(
+    <div>
+      <XanaduMarginPanel
+        placements={[]}
+        focusedTracePreviews={[
+          {
+            placementId: 'p-1',
+            destinationThreadId: 'thread-alpha',
+            destinationTitle: 'Alpha Synthesis',
+            blockId: 'b-1',
+            revisionId: 'r-1',
+            mountedInMargin: false,
+            previewExcerpt: 'Shade cools the eastern wall.',
+          },
+          {
+            placementId: 'p-2',
+            destinationThreadId: 'thread-beta',
+            destinationTitle: 'Beta Synthesis',
+            blockId: 'b-1',
+            revisionId: 'r-1',
+            mountedInMargin: false,
+            previewExcerpt: 'Night breeze carries heat away.',
+          },
+        ]}
+        onOpenAlongside={() => {}}
+        onPromoteSideThread={() => {}}
+      />
+      <XanaduParticipantBar
+        participants={[
+          {
+            membershipId: 'mem-a',
+            participantId: 'peer-alpha',
+            displayName: 'Alpha',
+            modelFamily: 'Anthropic',
+            modelId: 'claude-sonnet',
+            state: 'active',
+            audience: 'whole_activity',
+          },
+        ]}
+        runningLanes={[
+          {
+            laneId: 'lane-alpha-1',
+            participantId: 'peer-alpha',
+            displayName: 'Alpha',
+            modelId: 'claude-sonnet',
+            state: 'running',
+          },
+        ]}
+        onCancelLane={(id) => {
+          stoppedLane = id
+        }}
+      />
+      <ExpressiveTerminalCard
+        terminal={{
+          presenceId: 'chatterm_2',
+          sessionId: 'sess-99',
+          ptyId: 'pty-99',
+          cwd: '/workspace',
+          surface: 'main_thread',
+          activeController: 'human:h',
+          currentPrincipal: 'human:h',
+          runtimeLabel: 'Running',
+          runtimeIcon: 'terminal',
+          tone: 'discovery',
+          persistentAttention: false,
+          shouldPulse: false,
+          accessibleLabel: 'Terminal (Running)',
+          outputTail: 'streaming...',
+        }}
+        canRelocateToDiscussion
+        onRelocateSurface={(_id, dest) => {
+          relocatedTo = dest
+        }}
+      />
+    </div>,
+  )
+
+  const previews = container.querySelectorAll(
+    '[data-slot="xanadu-destination-preview"]',
+  )
+  expect(previews).toHaveLength(2)
+  expect(container.querySelector('hr')).toBeNull()
+  expect(container.textContent).not.toContain('Derived conversation')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="xanadu-cancel-lane"]',
+    )!,
+  )
+  expect(stoppedLane).toBe('lane-alpha-1')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="terminal-relocate-margin"]',
+    )!,
+  )
+  expect(relocatedTo).toBe('margin')
 })
