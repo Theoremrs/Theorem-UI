@@ -43,6 +43,34 @@ function TitleField({ store }: { store: PatchStore }) {
   )
 }
 
+/** Offer this canvas as a single node that other canvases can use. */
+function ShareToggle({ store }: { store: PatchStore }) {
+  const shared = useStore(store, (state) => state.view?.published === true)
+  const [busy, setBusy] = useState(false)
+  return (
+    <Button
+      size="xs"
+      variant={shared ? 'secondary' : 'ghost'}
+      aria-pressed={shared}
+      disabled={busy}
+      title={
+        shared
+          ? 'This canvas is in the node list. Click to take it out.'
+          : 'Add this canvas to the node list, so other canvases can use it as one node. Canvas input and Canvas output nodes choose what goes in and what comes out.'
+      }
+      onClick={() => {
+        setBusy(true)
+        void store
+          .getState()
+          .share(!shared)
+          .finally(() => setBusy(false))
+      }}
+    >
+      {shared ? 'In the node list' : 'Use as a node'}
+    </Button>
+  )
+}
+
 /** One open canvas. Owns its store for as long as it is open. */
 export function PatchSurface({
   patchId,
@@ -66,8 +94,9 @@ export function PatchSurface({
       {loaded ? (
         <>
           <PatchCanvas store={store} />
-          <div className="pointer-events-auto absolute top-3 left-3 z-30">
+          <div className="pointer-events-auto absolute top-3 left-3 z-30 flex items-center gap-2">
             <TitleField store={store} />
+            <ShareToggle store={store} />
           </div>
         </>
       ) : (

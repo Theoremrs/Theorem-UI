@@ -62,6 +62,8 @@ export type PatchState = {
   settled: () => Promise<void>
   /** Resolves when a run is done (or no longer known). */
   runDone: (runId: string) => Promise<void>
+  /** Offer this canvas as a node in every canvas's list, or stop offering it. */
+  share: (on: boolean) => Promise<void>
   /** Specs for an operator: the view's, else the catalog's. */
   specFor: (op: string) => OperatorSpec | undefined
   clearError: () => void
@@ -315,6 +317,26 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           adopt(view)
         } catch (error) {
           set({ loading: false, error: describe(error) })
+        }
+      },
+
+      async share(on) {
+        const patchId = get().patchId
+        if (!patchId) return
+        try {
+          // Saved edits first, so sharing never races a change still on its way.
+          await get().settled()
+          const view = answerOf(
+            await send({
+              action: on ? 'publish' : 'unpublish',
+              patch_id: patchId,
+            }),
+            'patch',
+          ).view
+          adopt(view)
+          await get().loadCatalog()
+        } catch (error) {
+          set({ error: describe(error) })
         }
       },
 

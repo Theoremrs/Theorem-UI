@@ -370,10 +370,13 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
   const now = () =>
     new Date(Date.UTC(2026, 11, 10, 12, 0, clock++)).toISOString()
 
+  /** Shared canvases being described right now, so one that contains itself ends. */
+  const describing = new Set<string>()
+
   function operators(): Map<string, Operator> {
     const found = new Map(builtins.map((op) => [op.spec.id, op]))
     found.set(PATCH_INPUT, {
-      spec: spec(PATCH_INPUT, 'Patch input', {
+      spec: spec(PATCH_INPUT, 'Canvas input', {
         family: 'patches',
         outputs: [port('out', { many: true })],
         properties: {
@@ -384,7 +387,7 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
       run: ({ params }) => ({ out: itemsOf(params.items) }),
     })
     found.set(PATCH_OUTPUT, {
-      spec: spec(PATCH_OUTPUT, 'Patch output', {
+      spec: spec(PATCH_OUTPUT, 'Canvas output', {
         family: 'patches',
         inputs: [port('in', { many: true })],
         outputs: [port('out', { many: true })],
@@ -393,7 +396,7 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
       run: ({ inputs }) => ({ out: inputs.in ?? [] }),
     })
     for (const [id, stored] of patches) {
-      if (!stored.published) continue
+      if (!stored.published || describing.has(id)) continue
       found.set(`patch:${id}`, compound(stored.patch))
     }
     return found
@@ -406,12 +409,19 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
         : node.id
     const ins = inner.nodes.filter((node) => node.op === PATCH_INPUT)
     const outs = inner.nodes.filter((node) => node.op === PATCH_OUTPUT)
-    const ops = () => operators()
-    const effect = inner.nodes.some(
-      (node) => ops().get(node.op)?.spec.effect === 'generates',
-    )
-      ? 'generates'
-      : 'pure'
+    describing.add(inner.id)
+    let effect: 'generates' | 'pure' = 'pure'
+    try {
+      const ops = operators()
+      if (
+        inner.nodes.some(
+          (node) => ops.get(node.op)?.spec.effect === 'generates',
+        )
+      )
+        effect = 'generates'
+    } finally {
+      describing.delete(inner.id)
+    }
     return {
       spec: spec(`patch:${inner.id}`, inner.title || inner.id, {
         family: 'patches',

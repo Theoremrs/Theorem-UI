@@ -53,16 +53,14 @@ describe('patch store', () => {
     stores.push(gated)
     await gated.getState().load('p1')
 
-    gated
-      .getState()
-      .edit([
-        {
-          edit: 'set_param',
-          node_id: 't',
-          name: 'template',
-          value: 'Paint {{in}}',
-        },
-      ])
+    gated.getState().edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Paint {{in}}',
+      },
+    ])
     // Drawn immediately, still waiting on the host.
     expect(gated.getState().view!.patch.nodes[1]!.params!.template).toBe(
       'Paint {{in}}',
@@ -278,5 +276,44 @@ describe('patch store', () => {
     ])
     expect(store.getState().lastRun.g1!.state).toBe('done')
     expect(store.getState().lastRun.g2!.state).toBe('done')
+  })
+
+  test('sharing a canvas puts it in the node list, and unsharing takes it out', async () => {
+    const { store } = await open({
+      id: 'p1',
+      title: 'Frame it',
+      nodes: [
+        { id: 'in', op: 'patch.input', params: { name: 'words' } },
+        { id: 't', op: 'text.template', params: { template: '[{{in}}]' } },
+        { id: 'out', op: 'patch.output', params: { name: 'framed' } },
+      ],
+      wires: [
+        {
+          id: 'w1',
+          from: { node: 'in', port: 'out' },
+          to: { node: 't', port: 'in' },
+        },
+        {
+          id: 'w2',
+          from: { node: 't', port: 'out' },
+          to: { node: 'out', port: 'in' },
+        },
+      ],
+    })
+    await store.getState().loadCatalog()
+    const listed = () =>
+      store.getState().catalog.find((spec) => spec.id === 'patch:p1')
+    expect(listed()).toBeUndefined()
+
+    await store.getState().share(true)
+    expect(store.getState().error).toBeUndefined()
+    expect(store.getState().view?.published).toBe(true)
+    expect(listed()?.title).toBe('Frame it')
+    expect(listed()?.inputs.map((port) => port.name)).toEqual(['words'])
+    expect(listed()?.outputs.map((port) => port.name)).toEqual(['framed'])
+
+    await store.getState().share(false)
+    expect(store.getState().view?.published).not.toBe(true)
+    expect(listed()).toBeUndefined()
   })
 })
