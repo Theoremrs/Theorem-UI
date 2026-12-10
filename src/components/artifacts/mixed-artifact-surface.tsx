@@ -4,6 +4,7 @@
 // W-06, W-07, W-08, I-08; CAN-030..032, AC-14, AC-18, AC-27).
 import { useEffect, useState } from 'react'
 import { ImageActions } from '@/components/assistant-ui/elements/image'
+import { ProgrammableVisualPanel } from './programmable-visual-panel'
 import { SpatialConditioningPanel } from './spatial-conditioning-panel'
 
 export type DurableMediaSlot = {
@@ -449,6 +450,18 @@ export function MixedArtifactSurface({
           ) : null}
         </div>
       ) : null}
+
+      <ProgrammableVisualPanel
+        artifactId={artifact.artifactId}
+        revision={artifact.revision}
+        title={artifact.title}
+        proceduralSource={artifact.proceduralSource}
+        parameters={artifact.parameters}
+        mediaSlots={artifact.mediaSlots}
+        defaultExpanded={false}
+        onCommitParameter={onUpdateParameter}
+        onCommitProceduralSource={onUpdateProceduralSource}
+      />
 
       <SpatialConditioningPanel
         artifactId={artifact.artifactId}

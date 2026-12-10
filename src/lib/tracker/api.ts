@@ -645,6 +645,116 @@ export function createTrackerClient(opts: ClientOptions = {}) {
         opts,
       )
     },
+
+    rebuildVisualCadrs(payload: {
+      artifactId: string
+      widthMm: number
+      heightMm: number
+      thicknessMm: number
+      holeDiameterMm: number
+    }) {
+      return requestJson<VisualCadRebuildWire>(
+        '/api/artifacts/v1/visual/cadrs/rebuild',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `visual-cadrs:${payload.artifactId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    renderVisualVega(payload: { artifactId: string; selectedCategory: string }) {
+      return requestJson<VisualVegaSignalWire>(
+        '/api/artifacts/v1/visual/vega/render',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `visual-vega:${payload.artifactId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    queryVisualDatashaderViewport(payload: {
+      artifactId: string
+      viewportSeq: number
+      bounds: [number, number, number, number]
+    }) {
+      return requestJson<VisualDatashaderViewportWire>(
+        '/api/artifacts/v1/visual/datashader/viewport',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `visual-ds:${payload.artifactId}:${payload.viewportSeq}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    renderVisualPoster(payload: {
+      artifactId: string
+      revision: number
+      title: string
+      roofSpanMm: number
+      heroAssetId: string | null
+      previousRoofSpanMm: number
+    }) {
+      return requestJson<VisualAtlasCompositeWire>(
+        '/api/artifacts/v1/visual/poster/render',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `visual-poster:${payload.artifactId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    adoptVisualMethodGeneration(payload: {
+      artifactId: string
+      candidateId: string
+      qualified: boolean
+    }) {
+      return requestJson<{ ordinal: number; activeDigest: string; idempotentReplay?: boolean }>(
+        '/api/artifacts/v1/visual/generations/adopt',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `visual-hg-adopt:${payload.candidateId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    restoreVisualMethodGeneration(payload: { artifactId: string; targetOrdinal: number }) {
+      return requestJson<{ ordinal: number; activeDigest: string; restoredFromOrdinal: number }>(
+        '/api/artifacts/v1/visual/generations/restore',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `visual-hg-restore:${payload.targetOrdinal}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    exportShareSafeVisualMethod(payload: { artifactId: string }) {
+      return requestJson<{
+        packageId: string
+        license: string
+        privateEvidenceStripped: boolean
+        containsPrivateMediaBytes: boolean
+      }>(
+        '/api/artifacts/v1/visual/generations/export-share-safe',
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `visual-hg-export:${payload.artifactId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
   }
 }
 
@@ -840,4 +950,40 @@ export type MixedArtifactWire = {
   revision: number
   feedback?: ArtifactFeedbackWire[]
   revisionHistory?: ArtifactRevisionWire[]
+}
+
+export type VisualCadRebuildWire = {
+  widthMm: number
+  heightMm: number
+  thicknessMm: number
+  holeDiameterMm: number
+  volumeMm3: number
+  orthographicSvg: string
+  ronSourceRetained: boolean
+}
+
+export type VisualVegaSignalWire = {
+  selectedCategory: string
+  filteredTotal: number
+  staticExportTotal: number
+  datasetDigest: string
+  svg: string
+}
+
+export type VisualDatashaderViewportWire = {
+  viewportSeq: number
+  bounds: [number, number, number, number]
+  totalCount: number
+  maxBinWeight: number
+  bins: Array<{ gx: number; gy: number; count: number; weight: number }>
+  svgPreview?: string
+}
+
+export type VisualAtlasCompositeWire = {
+  renderedRevision: number
+  posterSvg: string
+  fictionalCopyLabeled: boolean
+  cadProjectionLabelMm: string
+  neuralHeroStale: boolean
+  providerCallsIssued: number
 }
