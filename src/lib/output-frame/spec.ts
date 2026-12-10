@@ -39,13 +39,21 @@ export const ESM_MEDIA_TYPE = 'text/javascript'
 export const CSS_MEDIA_TYPE = 'text/css'
 
 /**
- * Execution boundary for this slice:
- * `local-afm` explicitly documents that `@nteract/output-frame` executes
- * standalone AFM components locally (`model.save_changes()` is a no-op and
- * `model.send()` fails with a no-backend error — never pretending notebook
- * kernel comms or collaborative host writes exist).
+ * Execution models supported by Theorem's shared interactive output frame:
+ * - `local-afm`: standalone/Pages/pinned Anywidget or Module View (`save_changes()`
+ *   is a viewer-local no-op and `send()` refuses — never pretending kernel comms exist).
+ * - `live-kernel-comm`: live kernel-backed Anywidget AFM bound to an authorized,
+ *   lease-fenced notebook session (`save_changes()` -> `CommsDoc` + Python widget
+ *   update; `send()` -> bidirectional custom message + binary buffers).
  */
-export type OutputExecutionModel = 'local-afm'
+export type OutputExecutionModel = 'local-afm' | 'live-kernel-comm'
+
+export interface OutputKernelCommSpec {
+  notebookId: string
+  sessionId: string
+  commId: string
+  leaseEpoch: number
+}
 
 export type BindingMode = 'follow' | 'pin'
 
@@ -136,6 +144,8 @@ export interface CompiledOutputView {
   anywidgetSpec?: AnywidgetSpec
   /** Optional provenance run ID carried from an artifact/result envelope. */
   runId?: string
+  /** Optional live kernel comm session binding (ignored on pinned revisions). */
+  kernelComm?: OutputKernelCommSpec
 }
 
 export type CompileOutputResult =
@@ -523,6 +533,44 @@ export function compileOutputViewSpec(
   }
 }
 
+function parseKernelCommSpec(
+  raw: unknown,
+  location: string,
+): OutputKernelCommSpec | undefined {
+  if (raw === undefined) return undefined
+  if (!isPlainRecord(raw)) {
+    throw new Error(`${location} must be { notebookId, sessionId, commId, leaseEpoch }.`)
+  }
+  const allowed = new Set(['notebookId', 'sessionId', 'commId', 'leaseEpoch'])
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key)) {
+      throw new Error(`Unknown field "${key}" in ${location}.`)
+    }
+  }
+  if (!nonEmptyString(raw.notebookId, 128) || !SOURCE_HEAD_ID.test(raw.notebookId) || raw.notebookId.includes('..')) {
+    throw new Error(`${location}.notebookId must be 1..=128 ASCII [A-Za-z0-9._:/-] characters without "..".`)
+  }
+  if (!nonEmptyString(raw.sessionId, 128) || !SOURCE_HEAD_ID.test(raw.sessionId) || raw.sessionId.includes('..')) {
+    throw new Error(`${location}.sessionId must be 1..=128 ASCII [A-Za-z0-9._:/-] characters without "..".`)
+  }
+  if (!nonEmptyString(raw.commId, 128) || !SOURCE_HEAD_ID.test(raw.commId) || raw.commId.includes('..')) {
+    throw new Error(`${location}.commId must be 1..=128 ASCII [A-Za-z0-9._:/-] characters without "..".`)
+  }
+  if (
+    typeof raw.leaseEpoch !== 'number' ||
+    !Number.isSafeInteger(raw.leaseEpoch) ||
+    raw.leaseEpoch < 1
+  ) {
+    throw new Error(`${location}.leaseEpoch must be a positive safe integer.`)
+  }
+  return {
+    notebookId: raw.notebookId,
+    sessionId: raw.sessionId,
+    commId: raw.commId,
+    leaseEpoch: raw.leaseEpoch,
+  }
+}
+
 function compileStandardAfm(
   raw: Record<string, unknown>,
   meta: {
@@ -622,18 +670,21 @@ function compileStandardAfm(
   const checked = checkAnywidgetSpec(spec)
   if (!checked.ok) throw new Error(`afm: ${checked.error}`)
 
+  const kernelComm = parseKernelCommSpec(raw.kernelComm, 'afm.kernelComm')
+
   return {
     ok: true,
     compiled: {
       format: 'afm',
       mediaType: AFM_MEDIA_TYPE,
-      executionModel: 'local-afm',
+      executionModel: kernelComm ? 'live-kernel-comm' : 'local-afm',
       title: meta.title,
       allowCodeReload: meta.allowCodeReload,
       specFingerprint: meta.specFingerprint,
       dependencies,
       anywidgetSpec: spec,
       runId: meta.runId,
+      ...(kernelComm && { kernelComm }),
     },
   }
 }
@@ -702,7 +753,7 @@ function compilePagesAnywidget(
       'state',
       'buffers',
       ...(isRoot
-        ? ['mediaType', 'title', 'models', 'imports', 'allowCodeReload', 'runId']
+        ? ['mediaType', 'title', 'models', 'imports', 'allowCodeReload', 'runId', 'kernelComm']
         : []),
     ])
     for (const key of Object.keys(node)) {
@@ -772,18 +823,21 @@ function compilePagesAnywidget(
   const checked = checkAnywidgetSpec(spec)
   if (!checked.ok) throw new Error(`spec: ${checked.error}`)
 
+  const kernelComm = parseKernelCommSpec(raw.kernelComm, 'spec.kernelComm')
+
   return {
     ok: true,
     compiled: {
       format: 'pages-anywidget',
       mediaType: PAGES_ANYWIDGET_MEDIA_TYPE,
-      executionModel: 'local-afm',
+      executionModel: kernelComm ? 'live-kernel-comm' : 'local-afm',
       title: meta.title,
       allowCodeReload: meta.allowCodeReload,
       specFingerprint: meta.specFingerprint,
       dependencies,
       anywidgetSpec: spec,
       runId: meta.runId,
+      ...(kernelComm && { kernelComm }),
     },
   }
 }

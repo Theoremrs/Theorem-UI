@@ -810,4 +810,148 @@ describe('output-frame source resolver and view controller', () => {
 
     ctrl.dispose()
   })
+
+  test('counts duplicated alias bindings against maxTotalBytes per mounted alias copy', async () => {
+    const esm = 'export default ({ root }) => { root.textContent = "ok" }'
+    const esmDigest = await digestBytes(enc.encode(esm))
+    const payload = enc.encode('{"rows":[1,2,3,4,5,6,7,8,9,10]}') // 31 bytes
+    const payloadDigest = await digestBytes(payload)
+    const store = {
+      blob: async (digest: string) => {
+        if (digest !== payloadDigest) throw new Error('404')
+        return payload
+      },
+    } as unknown as ArtifactStore
+
+    const spec = compileOutputViewSpec({
+      mediaType: PAGES_ANYWIDGET_MEDIA_TYPE,
+      title: 'Shared Alias Budget',
+      module: {
+        kind: 'inline',
+        text: esm,
+        mediaType: 'text/javascript',
+        digest: esmDigest,
+      },
+      state: { first: null, second: null },
+      buffers: [
+        {
+          source: {
+            kind: 'blob',
+            digest: payloadDigest,
+            mode: 'pin',
+            mediaType: 'application/json',
+          },
+          path: ['first'],
+        },
+        {
+          source: {
+            kind: 'blob',
+            digest: payloadDigest,
+            mode: 'pin',
+            mediaType: 'application/json',
+          },
+          path: ['second'],
+        },
+      ],
+    })
+    if (!spec.ok) throw new Error(spec.error)
+
+    const codes: Array<string> = []
+    // esm (~56 B) + 1x payload (31 B) = 87 B < 105 B,
+    // but esm (~56 B) + 2x payload (62 B) = 118 B > 105 B!
+    const ctrl = createOutputViewController({
+      viewId: 'alias-budget',
+      compiled: spec.compiled,
+      owners: {
+        scopeKey: 'tenant:budget',
+        artifacts: store,
+        maxTotalBytes: 105,
+      },
+      onUpdate: (snap) => {
+        if (snap.status === 'unavailable') codes.push(snap.code)
+      },
+    })
+
+    await ctrl.start()
+    expect(codes).toEqual(['oversized'])
+    ctrl.dispose()
+  })
+
+  test('transitions follow document view to unavailable when AppDocument.watchHead reports retirement/error', async () => {
+    const esm = 'export default {}'
+    const esmDigest = await digestBytes(enc.encode(esm))
+    let docDeleted = false
+    let headErrorCb: ((error: unknown) => void) | undefined
+
+    const fakeDoc = {
+      load: async () => {
+        if (docDeleted) throw new Error('404 Document retired')
+        return {
+          documentId: 'doc-live-1',
+          form: 'anywidget',
+          title: 'Live Doc',
+          html: '{"value":7}',
+          revision: { position: 1, contentDigest: 'rev1' },
+        }
+      },
+      subscribe: () => () => {},
+      watchHead: (onError?: (error: unknown) => void) => {
+        headErrorCb = onError
+        return () => {
+          headErrorCb = undefined
+        }
+      },
+    }
+
+    const spec = compileOutputViewSpec({
+      mediaType: PAGES_ANYWIDGET_MEDIA_TYPE,
+      title: 'Watched Doc View',
+      module: {
+        kind: 'inline',
+        text: esm,
+        mediaType: 'text/javascript',
+        digest: esmDigest,
+      },
+      state: { doc: null },
+      buffers: [
+        {
+          source: {
+            kind: 'document',
+            documentId: 'doc-live-1',
+            mode: 'follow',
+            mediaType: 'application/json',
+          },
+          path: ['doc'],
+        },
+      ],
+    })
+    if (!spec.ok) throw new Error(spec.error)
+
+    const statuses: Array<string> = []
+    const ctrl = createOutputViewController({
+      viewId: 'doc-watch-error',
+      compiled: spec.compiled,
+      owners: {
+        scopeKey: 'tenant:doc-watch',
+        documents: () => fakeDoc as never,
+      },
+      onUpdate: (snap) => {
+        if (snap.status === 'loading') return
+        statuses.push(
+          snap.status === 'unavailable' ? `unavailable:${snap.code}` : snap.status,
+        )
+      },
+    })
+
+    await ctrl.start()
+    expect(statuses).toEqual(['ready'])
+    expect(typeof headErrorCb).toBe('function')
+
+    docDeleted = true
+    headErrorCb?.(new Error('404 Document retired'))
+    await new Promise((r) => setTimeout(r, 25))
+    expect(statuses).toEqual(['ready', 'unavailable:missing'])
+
+    ctrl.dispose()
+  })
 })

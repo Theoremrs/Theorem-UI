@@ -322,4 +322,78 @@ describe('output-frame spec parser and planner', () => {
     })
     expect(unpinnedCodeHead.ok).toBe(false)
   })
+
+  test('compiles live kernelComm bindings on AFM and Pages Anywidget specs and rejects invalid lease/module bindings', async () => {
+    const esm = 'export default { render({ el }) { el.textContent = "live" } }'
+    const esmDigest = await digestBytes(utf8(esm))
+
+    const liveAfm = compileOutputViewSpec({
+      mediaType: 'application/vnd.anywidget.afm+json',
+      title: 'Live Comm Widget',
+      _esm: esm,
+      _esmDigest: esmDigest,
+      state: { count: 0 },
+      kernelComm: {
+        notebookId: 'nb:demo-1',
+        sessionId: 'sess_01',
+        commId: 'comm-abc',
+        leaseEpoch: 2,
+      },
+    })
+    expect(liveAfm.ok).toBe(true)
+    if (liveAfm.ok) {
+      expect(liveAfm.compiled.executionModel).toBe('live-kernel-comm')
+      expect(liveAfm.compiled.kernelComm).toEqual({
+        notebookId: 'nb:demo-1',
+        sessionId: 'sess_01',
+        commId: 'comm-abc',
+        leaseEpoch: 2,
+      })
+    }
+
+    // Module views refuse kernelComm (module views use FileObject streams, not Jupyter widget comms)
+    const moduleWithComm = compileOutputViewSpec({
+      mediaType: 'application/vnd.nteract.module-view.v1+json',
+      module: {
+        kind: 'inline',
+        text: esm,
+        mediaType: 'text/javascript',
+        digest: esmDigest,
+      },
+      kernelComm: {
+        notebookId: 'nb-1',
+        sessionId: 'sess-1',
+        commId: 'comm-1',
+        leaseEpoch: 1,
+      },
+    })
+    expect(moduleWithComm.ok).toBe(false)
+
+    // Invalid leaseEpoch (0) or path-traversal ID is rejected
+    const badEpoch = compileOutputViewSpec({
+      mediaType: 'application/vnd.anywidget.afm+json',
+      _esm: esm,
+      _esmDigest: esmDigest,
+      kernelComm: {
+        notebookId: 'nb-1',
+        sessionId: 'sess-1',
+        commId: 'comm-1',
+        leaseEpoch: 0,
+      },
+    })
+    expect(badEpoch.ok).toBe(false)
+
+    const traversalId = compileOutputViewSpec({
+      mediaType: 'application/vnd.anywidget.afm+json',
+      _esm: esm,
+      _esmDigest: esmDigest,
+      kernelComm: {
+        notebookId: '../escape',
+        sessionId: 'sess-1',
+        commId: 'comm-1',
+        leaseEpoch: 1,
+      },
+    })
+    expect(traversalId.ok).toBe(false)
+  })
 })

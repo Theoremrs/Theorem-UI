@@ -174,7 +174,8 @@ export const UI_CONTRIBUTIONS: ReadonlyArray<ArtifactContribution> = [
   }),
   // Portable Anywidget (AFM) and Pages source-bound module/widget views,
   // isolated inside @nteract/output-frame on a separate opaque origin.
-  // Local AFM execution only (no fake kernel sync or host IPC).
+  // Standalone/pinned views execute as local-afm; latest views carrying an
+  // authorized kernelComm session bind live bidirectional AFM comms.
   contribution('theorem.output', 'Interactive output', {
     provider: 'theorem-ui',
     kinds: ['output', 'anywidget', 'module-view'],
@@ -367,10 +368,25 @@ const SOURCES: Record<
     load: async () =>
       JSON.stringify(artifact.scene?.scenePackage ?? {}, null, 2),
   }),
-  'theorem.output': (artifact) => ({
+  'theorem.output': (artifact, latest) => ({
     noun: 'Output spec',
     mediaType: 'application/json',
-    load: inline(artifact),
+    load: async () => {
+      const pub =
+        (await headOf(artifact, latest, 'anywidget')) ??
+        (await headOf(artifact, latest, 'module-view'))
+      if (!pub) return artifact.content
+      return JSON.stringify(
+        {
+          ...pub.spec,
+          mediaType: pub.mediaType,
+          title:
+            typeof pub.spec.title === 'string' ? pub.spec.title : pub.title,
+        },
+        null,
+        2,
+      )
+    },
   }),
   'theorem.diagram': (artifact) => ({
     noun: '',

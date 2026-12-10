@@ -228,6 +228,20 @@ const outputFrameServerStub: Plugin = {
       id.endsWith('/lib/output-frame/frame-runtime.gen.ts')
     )
       return '\0theorem:output-frame-runtime'
+    if (
+      id === '@/lib/output-frame/live-comm-runtime.gen' ||
+      id === '#/lib/output-frame/live-comm-runtime.gen' ||
+      id.endsWith('/lib/output-frame/live-comm-runtime.gen') ||
+      id.endsWith('/lib/output-frame/live-comm-runtime.gen.ts')
+    )
+      return '\0theorem:output-frame-live-runtime'
+    if (
+      id === '@/lib/output-frame/live-comm-host' ||
+      id === '#/lib/output-frame/live-comm-host' ||
+      id.endsWith('/lib/output-frame/live-comm-host') ||
+      id.endsWith('/lib/output-frame/live-comm-host.ts')
+    )
+      return '\0theorem:output-frame-live-host'
     if (id === '@nteract/output-frame') return '\0theorem:output-frame-host'
   },
   load(id) {
@@ -236,6 +250,15 @@ const outputFrameServerStub: Plugin = {
 export const FRAME_BOOTSTRAP_SHA256 = ''
 export const FRAME_RUNTIME_SHA256 = ''
 export const FRAME_RUNTIME = ''
+`
+    if (id === '\0theorem:output-frame-live-runtime')
+      return `export const LIVE_COMM_RUNTIME_SHA256 = ''
+export const LIVE_COMM_FRAME_RUNTIME = ''
+`
+    if (id === '\0theorem:output-frame-live-host')
+      return `export const mountLiveCommOutput = () => {
+  throw new Error('Live comm output frame mounts in the browser, not on the server.')
+}
 `
     if (id === '\0theorem:output-frame-host')
       return `const unavailable = () => {

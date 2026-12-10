@@ -234,3 +234,106 @@ test('registers theorem.output for AFM, Pages anywidget v2, and module views wit
   expect(fileNameOf(afm, true)).toBe('counter-widget.json')
   expect(UI_CONTRIBUTIONS.some((c) => c.id === 'theorem.output')).toBe(true)
 })
+
+test('theorem.output sourceOf and OutputFrameArtifact read the saved document head on latest and stay pinned on historical revisions', async () => {
+  const { OutputFrameArtifact } = await import('./output-frame-renderer')
+  const { installFakeTheorem } = await import('@/stories/fake-theorem')
+  const { appDocumentFixture, documentRoutes, savedArtifactBody } =
+    await import('../../../test/blocks/app-documents')
+
+  const pinnedSpec = JSON.stringify({
+    mediaType: 'application/vnd.anywidget.afm+json',
+    title: 'Pinned Widget v1',
+    _esm: 'export default { render({ el }) { el.textContent = "v1" } }',
+    state: { count: 1 },
+  })
+  const headPublication = {
+    contract: 'theorem.artifact-publication/1',
+    form: 'anywidget',
+    version: 1,
+    title: 'Head Widget v2',
+    mediaType: 'application/vnd.anywidget.afm+json',
+    spec: {
+      title: 'Head Widget v2',
+      _esm: 'export default { render({ el }) { el.textContent = "v2" } }',
+      state: { count: 2 },
+    },
+  }
+
+  const happyDOM = (
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM
+  happyDOM.setURL('http://localhost:3000/')
+  const doc = await appDocumentFixture({
+    documentId: 'doc-anywidget-1',
+    position: 2,
+    canonical: savedArtifactBody(headPublication),
+  })
+  const restore = installFakeTheorem(documentRoutes([doc]))
+
+  const savedWidget = readArtifact({
+    artifactId: 'widget-saved-1',
+    artifactRevision: '1',
+    artifactKind: 'anywidget',
+    rendererId: 'theorem-output',
+    lifecycle: 'ready',
+    patchSequence: 1,
+    payload: {
+      documentId: 'doc-anywidget-1',
+      title: 'Pinned Widget v1',
+      revision: { position: 1, contentDigest: 'd1' },
+      content: pinnedSpec,
+      language: 'json',
+    },
+  })!
+
+  try {
+    // Historical revision (latest = false): returns pinned spec without loading the document head.
+    expect(await sourceOf(savedWidget, false).load()).toBe(pinnedSpec)
+
+    // Latest revision (latest = true): reads saved document head publication.
+    const latestSource = JSON.parse(
+      await sourceOf(savedWidget, true).load(),
+    ) as Record<string, unknown>
+    expect(latestSource.title).toBe('Head Widget v2')
+    expect((latestSource.state as Record<string, unknown>).count).toBe(2)
+
+    // OutputFrameArtifact on latest=true renders Head Widget v2 title from saved head.
+    const latestRender = await render(
+      <OutputFrameArtifact artifact={savedWidget} latest={true} />,
+    )
+    await waitFor(() => {
+      const text = latestRender.container.textContent
+      return text.includes('Head Widget v2') ? latestRender.container : null
+    }, 5_000)
+    await cleanup()
+
+    // OutputFrameArtifact on latest=false stays pinned to Pinned Widget v1.
+    const pinnedRender = await render(
+      <OutputFrameArtifact artifact={savedWidget} latest={false} />,
+    )
+    expect(pinnedRender.container.textContent).toContain('Pinned Widget v1')
+    expect(pinnedRender.container.textContent).not.toContain('Head Widget v2')
+    await cleanup()
+
+    // When a saved document head fails (404 missing/retired) on latest=true, it surfaces output-unavailable rather than silently substituting stale content.
+    const retiredWidget = {
+      ...savedWidget,
+      documentId: 'doc-anywidget-retired',
+    }
+    const retiredRender = await render(
+      <OutputFrameArtifact artifact={retiredWidget} latest={true} />,
+    )
+    const unavailable = await waitFor(
+      () =>
+        retiredRender.container.querySelector(
+          '[data-slot="output-unavailable"]',
+        ),
+      5_000,
+    )
+    expect(unavailable.textContent).toContain('unavailable')
+  } finally {
+    restore()
+    happyDOM.setURL('about:blank')
+  }
+})

@@ -21,6 +21,10 @@ import type { TheoremContextReference } from '@theoremharness/sdk'
 import { askAbout } from '@/components/chat/composer-references'
 import { Button } from '@/components/ui/button'
 import { resolveOutputFrameUrl } from '@/lib/output-frame/bootstrap-url'
+import { createLiveKernelCommClient } from '@/lib/output-frame/live-comm-client'
+import type { LiveKernelCommClient } from '@/lib/output-frame/live-comm-client'
+import type { mountLiveCommOutput as MountLiveCommOutputFn } from '@/lib/output-frame/live-comm-host'
+import type { LiveCommStatus } from '@/lib/output-frame/live-comm-protocol'
 import {
   createOutputSourceCache,
   createOutputViewController,
@@ -38,6 +42,8 @@ import {
 } from '@/lib/output-frame/spec'
 import type {
   CompiledOutputView,
+  OutputExecutionModel,
+  OutputKernelCommSpec,
   OutputViewMediaType,
 } from '@/lib/output-frame/spec'
 import {
@@ -50,17 +56,26 @@ import { cn } from '@/lib/utils'
 import type { RendererProps } from './artifact-registry'
 import { useArtifactView } from './artifact-view'
 import { useOutputFrameHostEnvironment } from './output-frame-context'
+import { useSavedArtifact } from './saved-artifact'
 
 type LoadedOutputFrameRuntime = {
   mountModuleOutput: typeof MountModuleOutputFn
   readHostContext: typeof ReadHostContextFn
   runtimeText: string
+  mountLiveCommOutput?: typeof MountLiveCommOutputFn
+  liveRuntimeText?: string
 }
 
 let runtimeLoader: Promise<LoadedOutputFrameRuntime> | null = null
+let liveRuntimeLoader: Promise<{
+  mountLiveCommOutput: typeof MountLiveCommOutputFn
+  liveRuntimeText: string
+}> | null = null
 
-function loadOutputFrameRuntime(): Promise<LoadedOutputFrameRuntime> {
-  runtimeLoader ??= Promise.all([
+function loadOutputFrameRuntime(
+  needsLiveComm = false,
+): Promise<LoadedOutputFrameRuntime> {
+  const basePromise = (runtimeLoader ??= Promise.all([
     import('@nteract/output-frame'),
     import('@/lib/output-frame/frame-runtime.gen'),
   ]).then(
@@ -73,8 +88,25 @@ function loadOutputFrameRuntime(): Promise<LoadedOutputFrameRuntime> {
       runtimeLoader = null
       throw error
     },
-  )
-  return runtimeLoader
+  ))
+  if (!needsLiveComm) return basePromise
+  const livePromise = (liveRuntimeLoader ??= Promise.all([
+    import('@/lib/output-frame/live-comm-host'),
+    import('@/lib/output-frame/live-comm-runtime.gen'),
+  ]).then(
+    ([liveHostMod, liveGenMod]) => ({
+      mountLiveCommOutput: liveHostMod.mountLiveCommOutput,
+      liveRuntimeText: liveGenMod.LIVE_COMM_FRAME_RUNTIME,
+    }),
+    (error: unknown) => {
+      liveRuntimeLoader = null
+      throw error
+    },
+  ))
+  return Promise.all([basePromise, livePromise]).then(([base, live]) => ({
+    ...base,
+    ...live,
+  }))
 }
 
 const defaultCache = createOutputSourceCache()
@@ -192,6 +224,10 @@ export interface OutputFrameViewProps {
   artifactId?: string
   artifactRevision?: string
   runId?: string
+  /** Optional explicit live kernel comm session binding (disabled when `pinnedRevision` is true). */
+  liveComm?: OutputKernelCommSpec
+  /** Historical/pinned revisions strictly run as read-only `local-afm` and never join live kernel comms. */
+  pinnedRevision?: boolean
   owners?: TheoremSourceOwners
   frameUrl?: string
   threadId?: string
@@ -213,6 +249,8 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
   artifactId,
   artifactRevision,
   runId: runIdOverride,
+  liveComm: liveCommProp,
+  pinnedRevision = false,
   owners: ownersProp,
   frameUrl: frameUrlProp,
   threadId,
@@ -238,8 +276,19 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
     [spec, defaultMediaType],
   )
 
+  const effectiveLiveComm = useMemo<OutputKernelCommSpec | undefined>(() => {
+    if (pinnedRevision || !compiledResult.ok) return undefined
+    if (compiledResult.compiled.format === 'pages-module') return undefined
+    return liveCommProp ?? compiledResult.compiled.kernelComm
+  }, [compiledResult, liveCommProp, pinnedRevision])
+
+  const effectiveExecutionModel: OutputExecutionModel = effectiveLiveComm
+    ? 'live-kernel-comm'
+    : 'local-afm'
+
   const containerRef = useRef<HTMLDivElement | null>(null)
   const handleRef = useRef<OutputHandle | null>(null)
+  const commClientRef = useRef<LiveKernelCommClient | null>(null)
   const mountedCodeKeyRef = useRef<string | null>(null)
   const latestReadyRef = useRef<Extract<
     OutputViewControllerSnapshot,
@@ -250,6 +299,9 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
     status: 'loading',
     detail: 'Resolving sources…',
   })
+  const [commStatus, setCommStatus] = useState<LiveCommStatus>({
+    state: 'connecting',
+  })
   const [mountCount, setMountCount] = useState(0)
   const [dataUpdates, setDataUpdates] = useState(0)
   const [remountNonce, setRemountNonce] = useState(0)
@@ -258,6 +310,9 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
   const persisted = useOutputViewStore((s) => s.views[viewId])
 
   const destroyHandle = useCallback(() => {
+    const commClient = commClientRef.current
+    commClientRef.current = null
+    commClient?.dispose()
     const existing = handleRef.current
     handleRef.current = null
     mountedCodeKeyRef.current = null
@@ -287,7 +342,7 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
 
     const ensureRuntime = () => {
       runtimePromise ??= Promise.all([
-        loadOutputFrameRuntime(),
+        loadOutputFrameRuntime(Boolean(effectiveLiveComm)),
         resolveOutputFrameUrl({ explicitUrl: effectiveFrameUrl }),
       ]).then(([loaded, frameUrl]) => ({ loaded, frameUrl }))
       return runtimePromise
@@ -305,36 +360,117 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
         if (isCancelled() || latestReadyRef.current !== snap) return
         const { output, files } = buildMountPayload(compiled, snap.resolved)
         const hostContext = buildHostContext(container, loaded.readHostContext)
-        const handle = loaded.mountModuleOutput(container, output, {
-          frameUrl,
-          runtime: loaded.runtimeText,
-          hostContext,
-          ...(files && { files }),
-          onState: (frameState, error) => {
-            if (lifecycle.cancelled) return
-            if (frameState === 'failed') {
-              setUiState({
-                status: 'unavailable',
-                code: 'frame_failed',
-                reason: error || 'The isolated output frame failed to render.',
-              })
-            } else if (frameState === 'ready') {
-              setUiState({ status: 'ready', frameState })
-            } else if (frameState !== 'disposed') {
-              setUiState({
-                status: 'loading',
-                detail: `Output ${frameState}…`,
-              })
-            }
-          },
-          onUnhandledData: () => {
-            if (lifecycle.cancelled) return
-            const latest = latestReadyRef.current
-            if (latest) {
-              void mountFresh(latest)
-            }
-          },
-        })
+
+        let handle: OutputHandle
+        if (
+          effectiveLiveComm &&
+          !('kind' in output) &&
+          loaded.mountLiveCommOutput &&
+          loaded.liveRuntimeText
+        ) {
+          setCommStatus({ state: 'connected' })
+          let liveHandle: ReturnType<typeof MountLiveCommOutputFn> | null = null
+          const commClient = createLiveKernelCommClient({
+            ...effectiveLiveComm,
+            readBlobBytes: owners.artifacts
+              ? async (digest) => owners.artifacts!.blob(digest as never)
+              : undefined,
+            onRemoteUpdate: (delta, buffers, bufferPaths) => {
+              if (!isCancelled()) {
+                liveHandle?.applyRemoteUpdate(delta, buffers, bufferPaths)
+              }
+            },
+            onRemoteCustom: (content, buffers) => {
+              if (!isCancelled()) {
+                liveHandle?.deliverCustomMessage(content, buffers)
+              }
+            },
+            onStatusChange: (status) => {
+              if (isCancelled()) return
+              setCommStatus(status)
+              if (
+                status.state === 'closed' ||
+                status.state === 'superseded'
+              ) {
+                liveHandle?.markCommClosed(status.reason)
+              }
+            },
+          })
+          commClientRef.current = commClient
+          commClient.connectEvents()
+
+          liveHandle = loaded.mountLiveCommOutput(container, output, {
+            frameUrl,
+            runtime: loaded.liveRuntimeText,
+            hostContext,
+            onState: (frameState, error) => {
+              if (lifecycle.cancelled) return
+              if (frameState === 'failed') {
+                setUiState({
+                  status: 'unavailable',
+                  code: 'frame_failed',
+                  reason:
+                    error || 'The isolated live widget frame failed to render.',
+                })
+              } else if (frameState === 'ready') {
+                setUiState({ status: 'ready', frameState })
+              } else if (frameState !== 'disposed') {
+                setUiState({
+                  status: 'loading',
+                  detail: `Output ${frameState}…`,
+                })
+              }
+            },
+            onUnhandledData: () => {
+              if (lifecycle.cancelled) return
+              const latest = latestReadyRef.current
+              if (latest) void mountFresh(latest)
+            },
+            onSaveChanges: ({ patch, buffers, bufferPaths }) => {
+              if (!lifecycle.cancelled) {
+                commClient.queueStateUpdate(patch, buffers, bufferPaths)
+              }
+            },
+            onCustomSend: (content, buffers) => {
+              if (!lifecycle.cancelled) {
+                void commClient.sendCustom(content, buffers).catch(() => {})
+              }
+            },
+          })
+          handle = liveHandle
+        } else {
+          handle = loaded.mountModuleOutput(container, output, {
+            frameUrl,
+            runtime: loaded.runtimeText,
+            hostContext,
+            ...(files && { files }),
+            onState: (frameState, error) => {
+              if (lifecycle.cancelled) return
+              if (frameState === 'failed') {
+                setUiState({
+                  status: 'unavailable',
+                  code: 'frame_failed',
+                  reason:
+                    error || 'The isolated output frame failed to render.',
+                })
+              } else if (frameState === 'ready') {
+                setUiState({ status: 'ready', frameState })
+              } else if (frameState !== 'disposed') {
+                setUiState({
+                  status: 'loading',
+                  detail: `Output ${frameState}…`,
+                })
+              }
+            },
+            onUnhandledData: () => {
+              if (lifecycle.cancelled) return
+              const latest = latestReadyRef.current
+              if (latest) {
+                void mountFresh(latest)
+              }
+            },
+          })
+        }
         handleRef.current = handle
         mountedCodeKeyRef.current = snap.plan.codeKey
         setMountCount((n) => n + 1)
@@ -417,7 +553,7 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
           viewId,
           title: titleOverride || compiled.title,
           mediaType: compiled.mediaType,
-          executionModel: compiled.executionModel,
+          executionModel: effectiveExecutionModel,
           pinSummary: summarizePinModes(sourceRecords),
           ...(resolvedRunId && { runId: resolvedRunId }),
           ...(artifactId && { artifactId }),
@@ -480,6 +616,8 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
     viewId,
     owners,
     effectiveFrameUrl,
+    effectiveLiveComm,
+    effectiveExecutionModel,
     titleOverride,
     artifactId,
     artifactRevision,
@@ -536,7 +674,11 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
       data-view-id={viewId}
       data-output-state={effectiveUiState.status}
       data-pin-mode={pinSummary}
-      data-execution-model="local-afm"
+      data-execution-model={effectiveExecutionModel}
+      {...(effectiveLiveComm && {
+        'data-comm-state': commStatus.state,
+        'data-comm-id': effectiveLiveComm.commId,
+      })}
       data-mount-count={String(mountCount)}
       data-data-updates={String(dataUpdates)}
       data-data-digest={dataDigestSummary}
@@ -555,9 +697,13 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
           <span
             data-slot="execution-badge"
             className="rounded border border-separator bg-background px-1.5 py-0.5 font-mono text-[11px] text-ink-muted"
-            title="Standalone local AFM sandbox: save_changes() is a no-op and send() has no notebook kernel."
+            title={
+              effectiveLiveComm
+                ? 'Live notebook kernel comm: bidirectional save_changes() and send() over isolated MessagePort.'
+                : 'Standalone local AFM sandbox: save_changes() is a no-op and send() has no notebook kernel.'
+            }
           >
-            Local AFM
+            {effectiveLiveComm ? 'Live Kernel' : 'Local AFM'}
           </span>
           <span
             data-slot="pin-badge"
@@ -625,6 +771,25 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
         </div>
       </figcaption>
 
+      {effectiveLiveComm &&
+      (commStatus.state === 'superseded' ||
+        commStatus.state === 'closed' ||
+        commStatus.state === 'error') ? (
+        <div
+          role="alert"
+          data-slot="output-comm-status"
+          data-comm-status={commStatus.state}
+          className="flex flex-col gap-0.5 border-b border-separator bg-error-container/25 px-3 py-2 text-xs text-error-ink"
+        >
+          <p className="font-medium">
+            Live kernel comm {commStatus.state}
+          </p>
+          {commStatus.reason ? (
+            <p className="text-ink-muted">{commStatus.reason}</p>
+          ) : null}
+        </div>
+      ) : null}
+
       {effectiveUiState.status === 'loading' ? (
         <div
           role="status"
@@ -664,15 +829,17 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
  * Registered ArtifactView renderer (`theorem-output`) for AFM, Pages anywidget
  * v2, and Pages module view artifacts.
  */
-export const OutputFrameArtifact: FC<RendererProps> = ({ artifact }) => {
+export const OutputFrameArtifact: FC<RendererProps> = ({ artifact, latest }) => {
+  const saved = useSavedArtifact(artifact, latest)
+  const shown = saved.artifact
   const hostEnv = useOutputFrameHostEnvironment()
   const storeThreadId = useArtifactView((s) => s.threadId)
   const threadId = hostEnv.threadId ?? storeThreadId
-  const messageId = hostEnv.messageId ?? artifact.partId
-  const viewId = `artifact:${artifact.artifactId}`
+  const messageId = hostEnv.messageId ?? shown.partId
+  const viewId = `artifact:${shown.artifactId}`
 
   const defaultMediaType = useMemo<OutputViewMediaType | undefined>(() => {
-    const lang = artifact.language?.toLowerCase()
+    const lang = shown.language?.toLowerCase()
     if (lang === 'afm' || lang === 'application/vnd.anywidget.afm+json') {
       return 'application/vnd.anywidget.afm+json'
     }
@@ -684,25 +851,58 @@ export const OutputFrameArtifact: FC<RendererProps> = ({ artifact }) => {
     }
     if (
       lang === 'anywidget' ||
-      lang === 'application/vnd.nteract.anywidget.v2+json'
+      lang === 'application/vnd.nteract.anywidget.v2+json' ||
+      shown.form === 'anywidget'
     ) {
       return 'application/vnd.nteract.anywidget.v2+json'
     }
-    if (artifact.kind === 'module-view') {
+    if (shown.kind === 'module-view' || shown.form === 'module-view') {
       return 'application/vnd.nteract.module-view.v1+json'
     }
     return undefined
-  }, [artifact.kind, artifact.language])
+  }, [shown.form, shown.kind, shown.language])
+
+  if (saved.pending) {
+    return (
+      <div
+        role="status"
+        data-slot="output-loading"
+        className="px-3 py-2 text-xs text-ink-muted"
+      >
+        Opening interactive output…
+      </div>
+    )
+  }
+
+  if (saved.error) {
+    return (
+      <div
+        role="alert"
+        data-slot="output-unavailable"
+        className="flex flex-col gap-1 rounded-md border border-separator bg-error-container/30 px-3 py-3 text-xs text-error-ink"
+      >
+        <p className="font-medium">
+          Interactive output unavailable (saved_document_unreadable)
+        </p>
+        <p className="text-ink-muted">{saved.error}</p>
+      </div>
+    )
+  }
 
   return (
     <OutputFrameView
       viewId={viewId}
-      spec={artifact.content}
+      spec={shown.content}
       defaultMediaType={defaultMediaType}
-      title={artifact.title}
-      artifactId={artifact.artifactId}
-      artifactRevision={artifact.revision}
-      runId={artifact.runId}
+      title={shown.title}
+      artifactId={shown.artifactId}
+      artifactRevision={
+        shown.documentPosition !== undefined
+          ? String(shown.documentPosition)
+          : shown.revision
+      }
+      pinnedRevision={!latest}
+      runId={shown.runId}
       threadId={threadId}
       messageId={messageId}
     />

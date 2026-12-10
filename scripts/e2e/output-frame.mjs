@@ -6,15 +6,300 @@
 //   bun run e2e:output-frame            against Vite dev server
 //   bun run e2e:output-frame --built    against production Vite build
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import readline from 'node:readline'
 import tailwindcss from '@tailwindcss/vite'
 import viteReact from '@vitejs/plugin-react'
 import { chromium } from 'playwright-core'
 import { servePage } from './harness.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
+const workerPyPath = resolve(
+  root,
+  '../Theorem/rustyredcore_THG/crates/theorem-compute/python/notebook_kernel_worker.py',
+)
+
+// Spawn the REAL Python notebook_kernel_worker.py subprocess for live AFM comm E2E.
+const pyProc = spawn('python3', [workerPyPath], {
+  stdio: ['pipe', 'pipe', 'inherit'],
+})
+const pyRl = readline.createInterface({ input: pyProc.stdout })
+let pyReqSeq = 0
+const pyPending = new Map()
+pyRl.on('line', (line) => {
+  const trimmed = line.trim()
+  if (!trimmed) return
+  const msg = JSON.parse(trimmed)
+  const waiter = pyPending.get(msg.id)
+  if (waiter) {
+    pyPending.delete(msg.id)
+    waiter(msg)
+  }
+})
+const pyRpc = (payload) =>
+  new Promise((resolveRpc) => {
+    const id = `e2e_${++pyReqSeq}`
+    pyPending.set(id, resolveRpc)
+    pyProc.stdin.write(`${JSON.stringify({ ...payload, id })}\n`)
+  })
+
+const initCell = await pyRpc({
+  op: 'execute_cell',
+  cell_id: 'cell-live-1',
+  code: `
+import anywidget
+class LiveCounter(anywidget.AnyWidget):
+    _esm = "export default {}"
+    count = 2
+    doubled = 4
+
+w = LiveCounter()
+
+@w.on_change("count")
+def _on_count(change):
+    w.doubled = int(change["new"]) * 2
+
+@w.on_msg
+def _on_msg(widget, content, buffers):
+    total = sum(buffers[0]) if buffers else 0
+    widget.send({"ack": content.get("op"), "total": total}, [bytes([total, 77])])
+
+w
+`,
+})
+assert.equal(initCell.ok, true, `Python kernel init cell failed: ${JSON.stringify(initCell)}`)
+const openedComm = initCell.opened_comms[0]
+assert.ok(openedComm?.comm_id, 'Expected opened Anywidget comm from Python kernel')
+
+let activeLeaseEpoch = 1
+const commStates = new Map([
+  [
+    openedComm.comm_id,
+    {
+      commId: openedComm.comm_id,
+      targetName: openedComm.target_name,
+      modelModule: openedComm.model_module,
+      modelName: openedComm.model_name,
+      seq: 1,
+      state: { ...openedComm.state },
+      bufferPaths: [],
+      buffers: [],
+      closed: false,
+    },
+  ],
+])
+const sseClients = new Set()
+const broadcastSse = (eventName, dataObj) => {
+  const frame = `event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`
+  for (const res of sseClients) {
+    res.write(frame)
+  }
+}
+const sha256Digest = (b64) => {
+  const raw = Buffer.from(b64, 'base64')
+  return {
+    digest: `sha256:${createHash('sha256').update(raw).digest('hex')}`,
+    bytes: raw.byteLength,
+    base64: b64,
+  }
+}
+const readJsonBody = (req) =>
+  new Promise((resolveBody, rejectBody) => {
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      try {
+        const txt = Buffer.concat(chunks).toString('utf8')
+        resolveBody(txt ? JSON.parse(txt) : {})
+      } catch (e) {
+        rejectBody(e)
+      }
+    })
+    req.on('error', rejectBody)
+  })
+
+const notebookApiMiddleware = async (req, res, next) => {
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+  if (req.method === 'GET' && url.pathname === '/api/chat/v1/bootstrap') {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        schema: 'theorem.chat.bootstrap.v1',
+        tenantId: 'e2e-tenant',
+        csrfToken: 'e2e-csrf-token',
+        principalId: 'e2e-principal',
+        projects: { items: [] },
+        uploadLimits: { maxCount: 10, maxTotalBytes: 1048576 },
+      }),
+    )
+    return
+  }
+  if (
+    req.method === 'GET' &&
+    url.pathname === '/api/artifacts/v1/notebooks/nb-e2e/sessions/sess-e2e'
+  ) {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        schema: 'theorem.notebook-runtime-session/1',
+        notebookId: 'nb-e2e',
+        sessionId: 'sess-e2e',
+        leaseEpoch: activeLeaseEpoch,
+        ownerPrincipal: 'e2e-principal',
+        actorLabel: 'theorem:e2e-tenant/principal:e2e-principal',
+        status: activeLeaseEpoch === 1 ? 'running' : 'superseded',
+        runtimeHeads: ['rt-head-1'],
+        commsHeads: ['cm-head-1'],
+        executions: [],
+        comms: Object.fromEntries(commStates.entries()),
+      }),
+    )
+    return
+  }
+  if (
+    req.method === 'GET' &&
+    url.pathname === '/api/artifacts/v1/notebooks/nb-e2e/sessions/sess-e2e/events'
+  ) {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+    })
+    res.write(': connected\n\n')
+    sseClients.add(res)
+    req.on('close', () => sseClients.delete(res))
+    return
+  }
+  if (
+    req.method === 'POST' &&
+    url.pathname === '/api/artifacts/v1/notebooks/nb-e2e/sessions'
+  ) {
+    const body = await readJsonBody(req)
+    if (body.takeover && body.expectedLeaseEpoch === activeLeaseEpoch) {
+      const prev = activeLeaseEpoch
+      activeLeaseEpoch += 1
+      broadcastSse('session_superseded', {
+        type: 'session_superseded',
+        sessionId: 'sess-e2e',
+        leaseEpoch: prev,
+        supersededByEpoch: activeLeaseEpoch,
+      })
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ leaseEpoch: activeLeaseEpoch }))
+      return
+    }
+    res.writeHead(409, { 'content-type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        code: 'notebook_kernel_lease_conflict',
+        detail: 'Active kernel lease already held.',
+      }),
+    )
+    return
+  }
+  const commMatch =
+    /^\/api\/artifacts\/v1\/notebooks\/nb-e2e\/sessions\/sess-e2e\/comms\/([^/]+)$/.exec(
+      url.pathname,
+    )
+  if (req.method === 'POST' && commMatch) {
+    if (req.headers['x-csrf-token'] !== 'e2e-csrf-token') {
+      res.writeHead(403, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ code: 'csrf_invalid', detail: 'Missing CSRF token' }))
+      return
+    }
+    const commId = decodeURIComponent(commMatch[1])
+    const body = await readJsonBody(req)
+    if (body.leaseEpoch !== activeLeaseEpoch) {
+      res.writeHead(409, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          code: 'artifact_outputs_superseded',
+          detail: `Kernel lease epoch ${body.leaseEpoch} superseded by epoch ${activeLeaseEpoch}`,
+        }),
+      )
+      return
+    }
+    const held = commStates.get(commId)
+    if (!held || held.closed) {
+      res.writeHead(410, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ code: 'notebook_comm_closed', detail: 'Comm closed' }))
+      return
+    }
+    if (body.action === 'update') {
+      const delta = body.stateDelta ?? {}
+      const bufsB64 = (body.buffers ?? []).map((b) => b.base64)
+      const ans = await pyRpc({
+        op: 'comm_update',
+        comm_id: commId,
+        state_delta: delta,
+        buffer_paths: body.bufferPaths ?? [],
+        buffers: bufsB64,
+      })
+      held.state = { ...held.state, ...delta, ...(ans.state_delta ?? {}) }
+      const wireBufs = (ans.buffers ?? []).map(sha256Digest)
+      const wireCustom = (ans.custom_messages ?? []).map((m) => ({
+        content: m.content,
+        buffers: (m.buffers ?? []).map(sha256Digest),
+      }))
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          comm: held,
+          stateDelta: { ...delta, ...(ans.state_delta ?? {}) },
+          bufferPaths: ans.buffer_paths ?? [],
+          buffers: wireBufs,
+          customMessages: wireCustom,
+          commsHeads: ['cm-head-2'],
+        }),
+      )
+      return
+    }
+    if (body.action === 'custom') {
+      const bufsB64 = (body.buffers ?? []).map((b) => b.base64)
+      const ans = await pyRpc({
+        op: 'comm_custom',
+        comm_id: commId,
+        content: body.content,
+        buffers: bufsB64,
+      })
+      if (ans.state_delta && Object.keys(ans.state_delta).length > 0) {
+        held.state = { ...held.state, ...ans.state_delta }
+      }
+      const wireBufs = (ans.buffers ?? []).map(sha256Digest)
+      const wireCustom = (ans.custom_messages ?? []).map((m) => ({
+        content: m.content,
+        buffers: (m.buffers ?? []).map(sha256Digest),
+      }))
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          comm: held,
+          stateDelta: ans.state_delta ?? {},
+          bufferPaths: ans.buffer_paths ?? [],
+          buffers: wireBufs,
+          customMessages: wireCustom,
+          commsHeads: ['cm-head-2'],
+        }),
+      )
+      return
+    }
+  }
+  next()
+}
+
+const liveNotebookApiPlugin = {
+  name: 'e2e:live-notebook-api',
+  configureServer(server) {
+    server.middlewares.use(notebookApiMiddleware)
+  },
+  configurePreviewServer(server) {
+    server.middlewares.use(notebookApiMiddleware)
+  },
+}
 
 // Read the exact pinned bootstrap script constants directly from the extracted
 // @nteract/output-frame package (matches src/server/desktop/blocks/listener.ts).
@@ -196,6 +481,7 @@ const unrelatedSiblingStub = {
 }
 
 const pageServer = await servePage('output-frame', [
+  liveNotebookApiPlugin,
   injectBootstrapMeta,
   unrelatedSiblingStub,
   tailwindcss(),
@@ -224,7 +510,7 @@ try {
       runtimeChunkHits.push(url)
     }
     if (
-      url.includes('/api/chat') ||
+      (url.includes('/api/chat') && !url.includes('/api/chat/v1/bootstrap')) ||
       url.includes('/api/models') ||
       url.includes('/mcp')
     ) {
@@ -255,6 +541,8 @@ try {
     '#view-pin [data-slot="theorem-output-frame"][data-output-state="ready"]',
     '#view-code-reload [data-slot="theorem-output-frame"][data-output-state="ready"]',
     '#view-module [data-slot="theorem-output-frame"][data-output-state="ready"]',
+    '#view-live-comm [data-slot="theorem-output-frame"][data-output-state="ready"]',
+    '#view-live-pinned [data-slot="theorem-output-frame"][data-output-state="ready"]',
   ]) {
     try {
       await page.locator(sel).waitFor({ timeout: 20_000 })
@@ -479,6 +767,94 @@ try {
     'pinned view must stay unchanged when live source is deleted',
   )
 
+  // 8b. Verify Slice 2b live kernel-backed AFM comms over separate-origin /__output-frame/v2/
+  // against the REAL Python notebook_kernel_worker.py subprocess, while historical
+  // pinned revision (`latest={false}`) stays frozen on read-only `local-afm`!
+  assert.equal(
+    await page
+      .locator('#view-live-comm [data-slot="theorem-output-frame"]')
+      .getAttribute('data-execution-model'),
+    'live-kernel-comm',
+  )
+  assert.equal(
+    await page
+      .locator('#view-live-comm [data-slot="execution-badge"]')
+      .textContent(),
+    'Live Kernel',
+  )
+  assert.equal(
+    await page
+      .locator('#view-live-pinned [data-slot="theorem-output-frame"]')
+      .getAttribute('data-execution-model'),
+    'local-afm',
+    'historical pinned revision must downgrade to read-only local-afm',
+  )
+  assert.equal(
+    await page
+      .locator('#view-live-pinned [data-slot="execution-badge"]')
+      .textContent(),
+    'Local AFM',
+  )
+  assert.equal(
+    await page.locator('#view-live-comm iframe').getAttribute('sandbox'),
+    'allow-scripts',
+  )
+
+  const liveCommFrame = page.frameLocator('#view-live-comm iframe')
+  const livePinnedFrame = page.frameLocator('#view-live-pinned iframe')
+  await liveCommFrame.locator('#live-state').waitFor()
+  await livePinnedFrame.locator('#live-state').waitFor()
+  assert.equal(
+    await liveCommFrame.locator('#live-state').textContent(),
+    'count:2/doubled:4',
+  )
+  assert.equal(
+    await livePinnedFrame.locator('#live-state').textContent(),
+    'count:2/doubled:4',
+  )
+
+  // Real save_changes() -> Python @w.on_change("count") computes w.doubled = 22!
+  await liveCommFrame.locator('#live-inc-btn').click()
+  await liveCommFrame
+    .locator('#live-state')
+    .filter({ hasText: 'count:11/doubled:22' })
+    .waitFor({ timeout: 10_000 })
+  // Historical pinned view stays completely frozen at count:2/doubled:4!
+  assert.equal(
+    await livePinnedFrame.locator('#live-state').textContent(),
+    'count:2/doubled:4',
+    'pinned historical revision must not mutate when live kernel comm advances',
+  )
+
+  // Real model.send(content, callbacks, [Uint8Array([10, 20, 30])]) -> Python @w.on_msg
+  // sums binary buffer (60) and replies with binary DataView [60, 77]!
+  await liveCommFrame.locator('#live-send-binary').click()
+  await liveCommFrame
+    .locator('#live-custom')
+    .filter({ hasText: '"total":60' })
+    .waitFor({ timeout: 10_000 })
+  const customPayload = JSON.parse(
+    (await liveCommFrame.locator('#live-custom').textContent()) || '{}',
+  )
+  assert.deepEqual(customPayload, {
+    msg: { ack: 'sum', total: 60 },
+    bytes: [60, 77],
+  })
+
+  // Secondary runner supersedes kernel lease (epoch 1 -> 2) -> SSE pushes session_superseded,
+  // host displays visible superseded alert, and iframe fails closed on subsequent send()!
+  await page.locator('#btn-supersede-lease').click()
+  await page
+    .locator(
+      '#view-live-comm [data-slot="output-comm-status"][data-comm-status="superseded"]',
+    )
+    .waitFor({ timeout: 10_000 })
+  await liveCommFrame.locator('#live-send-binary').click()
+  await liveCommFrame
+    .locator('#live-err')
+    .filter({ hasText: 'err:' })
+    .waitFor({ timeout: 5_000 })
+
   // 9. Zero page errors & zero unsolicited model/MCP calls!
   assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`)
   assert.deepEqual(
@@ -488,9 +864,20 @@ try {
   )
 
   console.log(
-    `PASS e2e:output-frame (${pageServer.built ? 'built' : 'dev'}): separate-origin bootstrap (${bootstrapHits} hits), lazy runtime load verified, AFM click+save_changes no-op+send refusal, opaque null origin+CSP isolation, theme sync without state reset, follow live setData (anywidget + module-view FileObject, mount-count=1) vs pin unchanged, close/reopen selection+runRef preserved, controlled code reload v1->v2, tampered/unauthorized/wrong_scope/oversized/unpinned-code/deleted-source unavailable, 0 model calls`,
+    `PASS e2e:output-frame (${pageServer.built ? 'built' : 'dev'}): separate-origin bootstrap (${bootstrapHits} hits), lazy runtime load verified, standalone local-afm + live-kernel-comm (real Python notebook_kernel_worker.py save_changes/@on_change + send/msg:custom binary DataView roundtrip + pinned historical local-afm freeze + 409 lease supersession fail-closed), opaque null origin+CSP isolation, theme sync, follow/pin setData, 0 model calls`,
   )
 } finally {
+  for (const res of sseClients) {
+    try {
+      res.end()
+    } catch {}
+  }
+  sseClients.clear()
+  pyRl.close()
+  try {
+    pyProc.stdin.write(`${JSON.stringify({ id: 'shutdown', op: 'shutdown' })}\n`)
+  } catch {}
+  pyProc.kill('SIGTERM')
   await browser.close()
   await pageServer.close()
   bootstrapServer.close()

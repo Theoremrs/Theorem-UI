@@ -255,6 +255,72 @@ export default {
 };
 `
 
+const LIVE_COMM_WIDGET_ESM = `
+export default {
+  render({ model, el, host }) {
+    const root = document.createElement('div');
+    root.className = 'afm-card';
+
+    const stateEl = document.createElement('div');
+    stateEl.id = 'live-state';
+    const drawState = () => {
+      stateEl.textContent =
+        'count:' + String(model.get('count') ?? 0) +
+        '/doubled:' + String(model.get('doubled') ?? 0);
+    };
+    drawState();
+    model.on('change:count', drawState);
+    model.on('change:doubled', drawState);
+
+    const incBtn = document.createElement('button');
+    incBtn.id = 'live-inc-btn';
+    incBtn.type = 'button';
+    incBtn.textContent = 'Set count=11 + save_changes()';
+    const errEl = document.createElement('div');
+    errEl.id = 'live-err';
+    incBtn.addEventListener('click', () => {
+      try {
+        model.set('count', 11);
+        model.save_changes();
+      } catch (err) {
+        errEl.textContent = 'err:' + (err && err.message ? err.message : String(err));
+      }
+    });
+
+    const binBtn = document.createElement('button');
+    binBtn.id = 'live-send-binary';
+    binBtn.type = 'button';
+    binBtn.textContent = 'Send binary custom msg';
+    const customEl = document.createElement('div');
+    customEl.id = 'live-custom';
+    model.on('msg:custom', (msg, bufs) => {
+      const dv = bufs && bufs[0];
+      const arr = dv ? Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)) : [];
+      customEl.textContent = JSON.stringify({ msg, bytes: arr });
+    });
+    binBtn.addEventListener('click', () => {
+      try {
+        model.send({ op: 'sum' }, undefined, [new Uint8Array([10, 20, 30])]);
+      } catch (err) {
+        errEl.textContent = 'err:' + (err && err.message ? err.message : String(err));
+      }
+    });
+
+    const themeEl = document.createElement('div');
+    themeEl.id = 'live-theme';
+    const drawTheme = (ctx) => {
+      themeEl.textContent = 'theme:' + ctx.theme;
+    };
+    drawTheme(host.getContext());
+    const unsub = host.onContextChange(drawTheme);
+
+    root.append(stateEl, incBtn, binBtn, customEl, errEl, themeEl);
+    el.append(root);
+    return () => unsub();
+  },
+};
+`
+
 const INITIAL_TELEMETRY = JSON.stringify({ region: 'west', value: 100 })
 
 const DOC_ARTIFACT = readArtifact({
@@ -282,6 +348,7 @@ interface BuiltFixtures {
   unpinnedCodeArtifact: NonNullable<ReturnType<typeof readArtifact>>
   codeReloadArtifact: NonNullable<ReturnType<typeof readArtifact>>
   moduleViewArtifact: NonNullable<ReturnType<typeof readArtifact>>
+  liveCommArtifact: NonNullable<ReturnType<typeof readArtifact>>
 }
 
 function App() {
@@ -328,6 +395,17 @@ function App() {
         enc.encode(TELEMETRY_WIDGET_ESM),
       )
       const moduleViewDigest = await digestBytes(enc.encode(MODULE_VIEW_ESM))
+      const liveCommEsmDigest = await digestBytes(
+        enc.encode(LIVE_COMM_WIDGET_ESM),
+      )
+      const sessionResp = await fetch(
+        '/api/artifacts/v1/notebooks/nb-e2e/sessions/sess-e2e',
+      )
+      const sessionJson = (await sessionResp.json()) as {
+        leaseEpoch: number
+        comms: Record<string, { commId: string; state: Record<string, unknown> }>
+      }
+      const firstComm = Object.values(sessionJson.comms)[0]!
       const telemetryHash = (
         await digestBytes(enc.encode(INITIAL_TELEMETRY))
       ).slice('sha256:'.length)
@@ -594,6 +672,28 @@ function App() {
             },
           },
         ),
+        liveCommArtifact: makeArt(
+          'live-kernel-counter',
+          'Live Kernel AFM Counter',
+          'anywidget',
+          'afm',
+          {
+            mediaType: AFM_MEDIA_TYPE,
+            title: 'Live Kernel AFM Counter',
+            _esm: LIVE_COMM_WIDGET_ESM,
+            _esmDigest: liveCommEsmDigest,
+            _css: AFM_WIDGET_CSS,
+            _cssDigest: afmCssDigest,
+            state: firstComm.state,
+            kernelComm: {
+              notebookId: 'nb-e2e',
+              sessionId: 'sess-e2e',
+              commId: firstComm.commId,
+              leaseEpoch: sessionJson.leaseEpoch,
+            },
+          },
+          'run-kernel-1',
+        ),
       })
     })()
   }, [])
@@ -660,6 +760,27 @@ function App() {
           >
             Update Code (v1 → v2)
           </button>
+          <button
+            id="btn-supersede-lease"
+            type="button"
+            onClick={() =>
+              void fetch('/api/artifacts/v1/notebooks/nb-e2e/sessions', {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  'x-csrf-token': 'e2e-csrf-token',
+                  'idempotency-key': crypto.randomUUID(),
+                },
+                body: JSON.stringify({
+                  expectedLeaseEpoch: 1,
+                  takeover: true,
+                }),
+              })
+            }
+            className="rounded border border-separator bg-raised px-3 py-1.5 text-sm"
+          >
+            Supersede Lease (1 → 2)
+          </button>
         </div>
 
         <pre id="asked-refs" className="text-xs">
@@ -705,6 +826,20 @@ function App() {
                 artifact={fixtures.moduleViewArtifact}
                 distance="interactive"
                 latest
+              />
+            </section>
+            <section id="view-live-comm">
+              <ArtifactView
+                artifact={fixtures.liveCommArtifact}
+                distance="interactive"
+                latest
+              />
+            </section>
+            <section id="view-live-pinned">
+              <ArtifactView
+                artifact={fixtures.liveCommArtifact}
+                distance="interactive"
+                latest={false}
               />
             </section>
             <section id="view-tampered">

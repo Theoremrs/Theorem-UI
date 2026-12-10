@@ -739,7 +739,7 @@ export function createOutputViewController(
             expectedMediaType: group.expectedMediaType,
           })
           if (lifecycle.disposed || myGen !== generation) return
-          totalBytes += asset.bytes.byteLength
+          totalBytes += asset.bytes.byteLength * group.names.length
           if (totalBytes > maxTotalBytes) {
             throw new OutputSourceError(
               'oversized',
@@ -844,7 +844,11 @@ export function createOutputViewController(
         })
         unsubscribes.push(unsub)
         if (typeof doc.watchHead === 'function') {
-          unsubscribes.push(doc.watchHead())
+          unsubscribes.push(
+            doc.watchHead(() => {
+              if (!lifecycle.disposed) void resolveAll()
+            }),
+          )
         }
       }
     }

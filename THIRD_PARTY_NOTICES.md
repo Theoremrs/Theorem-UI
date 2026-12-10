@@ -45,12 +45,17 @@ it came under. Packages installed from a registry carry their own licences in
   `bun run verify:output-frame`).
 - Direct runtime dependency: `rxjs@7.8.2` (`Apache-2.0`, already locked in
   `bun.lock`).
-- Generated browser IIFE runtime: `src/lib/output-frame/frame-runtime.gen.ts`
-  (built locally by `scripts/build-output-frame-runtime.mjs` via local
-  `esbuild`; zero remote install scripts).
-- Source/view binding and spec planning idioms in
-  `src/lib/output-frame/{spec.ts,source-resolver.ts}` adapt concepts from
-  `apps/pages/shared/{anywidget-spec,module-view,view-spec}.ts` and
-  `apps/pages/viewer/anywidget-view.ts` at the same pinned commit onto
-  Theorem's existing `AppDocument`, `ArtifactStore`, and `WorkspaceClient`
-  owners (no Pages D1/DO backend copied).
+- Generated browser IIFE runtimes: `src/lib/output-frame/frame-runtime.gen.ts`
+  (standalone `local-afm` + module views) and
+  `src/lib/output-frame/live-comm-runtime.gen.ts` (Slice 2b live kernel-backed
+  AFM comms booted on the same `/__output-frame/v2/` bootstrap; built locally
+  by `scripts/build-output-frame-runtime.mjs` via local `esbuild` with zero
+  remote install scripts and zero modifications to `packages/output-frame`).
+- Source/view binding, spec planning, and live Anywidget comm idioms in
+  `src/lib/output-frame/{spec.ts,source-resolver.ts,live-comm-protocol.ts,live-comm-client.ts}`
+  adapt concepts from `apps/pages/shared/{anywidget-spec,module-view,view-spec}.ts`,
+  `apps/pages/viewer/anywidget-view.ts`, and `packages/notebook-host` live
+  widget comm synchronization (50ms scalar debounce, binary buffer spill, 500ms
+  echo grace) at the same pinned commit onto Theorem's existing `AppDocument`,
+  `ArtifactStore`, `WorkspaceClient`, and notebook runtime session owners (no
+  Pages D1/DO backend or unauthenticated loopback blob server copied).
