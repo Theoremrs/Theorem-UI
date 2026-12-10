@@ -28,6 +28,7 @@ import { useSeen } from '@/hooks/use-seen'
 import {
   attentionLabel,
   primaryProjectId,
+  projectToOpenIn,
   useThreadEdits,
   useMarkSeen,
 } from '@/lib/theorem/organization'
@@ -93,36 +94,56 @@ function StatusMark({
   hint?: string
 }) {
   const [reason] = thread.attention.reasons
-  if (hint)
+  if (reason) {
+    const failed = reason.kind === 'failed'
     return (
       <span
-        data-appearance-recipe="metadata"
-        className="max-w-24 shrink-0 truncate text-ink-muted group-hover/thread:invisible group-has-data-popup-open/thread:invisible"
+        data-slot="thread-status-mark"
+        data-status-kind={failed ? 'failed' : 'attention'}
+        className="flex size-5 shrink-0 items-center justify-center"
       >
-        {hint}
-      </span>
-    )
-  if (reason)
-    return (
-      <span
-        className="flex size-5 shrink-0 items-center justify-center group-hover/thread:invisible group-has-data-popup-open/thread:invisible"
-      >
-        <span aria-hidden className="size-2 rounded-full bg-attention" />
+        {failed ? (
+          <span
+            aria-hidden
+            className="border-error-ink text-error-ink flex size-3.5 items-center justify-center rounded-full border text-[9px] leading-none font-bold"
+          >
+            !
+          </span>
+        ) : (
+          <span aria-hidden className="bg-attention size-2 rounded-full" />
+        )}
         <span className="sr-only">
-          , {reason.kind === 'failed' ? 'failed' : attentionLabel(reason)}
+          , {failed ? 'failed' : attentionLabel(reason)}
         </span>
       </span>
     )
+  }
   if (running)
     return (
       <span
-        className="flex size-5 shrink-0 items-center justify-center group-hover/thread:invisible group-has-data-popup-open/thread:invisible"
+        data-slot="thread-status-mark"
+        data-status-kind="running"
+        className="relative flex size-5 shrink-0 items-center justify-center"
       >
         <span
           aria-hidden
-          className="size-3 animate-spin rounded-full border-[1.5px] border-ink-faint border-t-ink-muted motion-reduce:animate-none"
+          className="border-ink-faint border-t-ink-muted size-3.5 animate-spin rounded-full border-[1.5px] motion-reduce:animate-none"
+        />
+        <span
+          aria-hidden
+          className="bg-ink-muted absolute size-1 rounded-full"
         />
         <span className="sr-only">, running</span>
+      </span>
+    )
+  if (hint)
+    return (
+      <span
+        data-slot="thread-status-hint"
+        data-appearance-recipe="metadata"
+        className="text-ink-muted min-w-0 max-w-20 shrink truncate"
+      >
+        {hint}
       </span>
     )
   return null
@@ -140,7 +161,15 @@ export function RenameField({
   onCommit: (title: string) => void
 }) {
   const [value, setValue] = useState(title)
+  const inputRef = useRef<HTMLInputElement>(null)
   const settled = useRef(false)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      inputRef.current?.focus()
+      inputRef.current?.select()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
   const commit = () => {
     if (settled.current) return
     settled.current = true
@@ -150,18 +179,23 @@ export function RenameField({
   }
   return (
     <Input
+      ref={inputRef}
       autoFocus
       size="sm"
       aria-label={label}
       value={value}
-      className="h-7"
+      className="min-h-(--appearance-navigation-min,2.25rem) w-full"
       onFocus={(event) => event.target.select()}
       onChange={(event) => setValue(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return
-        if (event.key === 'Enter') commit()
-        else if (event.key === 'Escape') {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+          return
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          commit()
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
           settled.current = true
           onDone()
         }
@@ -268,16 +302,37 @@ function Row({
   const edits = useThreadEdits()
   const canStartFrom = !running && !startThread.isPending
 
+  const askedProject = useShell((s) => s.askedProject)
+  const activeOccurrenceProject = projectToOpenIn(
+    thread,
+    askedProject?.threadId === thread.threadId
+      ? askedProject.projectId
+      : undefined,
+  )
+
   const leave = () => {
     if (isOpen) void navigate({ to: '/' })
   }
-  const toProject = () =>
-    useShell.getState().setProjectId(primaryProjectId(thread))
+  const toProject = () => {
+    const shell = useShell.getState()
+    const target = place !== 'unsorted' ? place : undefined
+    shell.askProject(
+      target ? { threadId: thread.threadId, projectId: target } : undefined,
+    )
+    shell.setProjectId(projectToOpenIn(thread, target))
+  }
 
   // The row is the session, whichever of its conversation versions is selected.
-  // A row in the primary project takes the gliding pill, the rest tint.
+  // A row in the active occurrence's project takes the gliding pill, the rest tint.
   const current = isOpen
-  const primary = place === primaryProjectId(thread)
+  const primary = place === activeOccurrenceProject
+  const [primaryReason] = thread.attention.reasons
+  const supportingLine =
+    primaryReason?.kind === 'failed'
+      ? attentionLabel(primaryReason)
+      : thread.later
+        ? `Scheduled · ${wakeLabel(thread.later, views)}`
+        : undefined
   const hintText = !hint
     ? undefined
     : hint === 'later' && thread.later
@@ -288,6 +343,7 @@ function Row({
     <>
       <ThreadMenuItems
         thread={thread}
+        fromPlace={place}
         projects={projects}
         running={views.running}
         served={served}
@@ -340,95 +396,120 @@ function Row({
                 }
               />
             ) : (
-              <SidebarMenuSubButton
-                ref={dragRef}
-                {...dragListeners}
-                data-organize-row={
-                  current ? (primary ? 'primary' : 'also') : undefined
-                }
-                aria-current={current || undefined}
-                data-appearance-part="navigation-row"
-                data-appearance-recipe="ui.label"
-                data-appearance-radius-role="control"
-                data-unread={unread || undefined}
-                {...appearancePair(
-                  'primary',
-                  current ? 'selected' : 'navigation',
-                )}
-                className={cn(
-                  'h-8 w-full translate-x-0 pe-1 data-[organize-row=also]:bg-hover sm:h-8',
-                  'relative z-[1] hover:bg-hover',
-                  isDragging && 'opacity-40',
-                )}
-                render={
-                  <Link
-                    draggable={false}
-                    to="/c/$threadId"
-                    params={{ threadId: thread.threadId }}
-                    // Opening keeps the selected conversation version.
-                    onClick={toProject}
-                  />
-                }
-              >
-                <SessionGlyph
-                  threadId={thread.threadId}
-                  className="text-ink-muted"
-                />
-                <span
+              <div className="flex w-full min-w-0 items-center gap-0.5">
+                <SidebarMenuSubButton
+                  ref={dragRef}
+                  {...dragListeners}
+                  data-organize-row={
+                    current ? (primary ? 'primary' : 'also') : undefined
+                  }
+                  aria-current={current || undefined}
+                  data-appearance-part="navigation-row"
+                  data-appearance-recipe="ui.label"
+                  data-appearance-radius-role="control"
+                  data-unread={unread || undefined}
+                  data-supporting={supportingLine ? 'true' : undefined}
+                  {...appearancePair(
+                    'primary',
+                    current ? 'selected' : 'navigation',
+                  )}
                   className={cn(
-                    'min-w-0 flex-1 truncate',
-                    unread && 'font-semibold',
-                    // A reply being written shows where it is.
-                    running && 'shimmer motion-reduce:animate-none',
+                    'min-h-(--appearance-navigation-min,2.25rem) h-auto min-w-0 flex-1 translate-x-0 py-1 pe-1.5 data-[organize-row=also]:bg-hover',
+                    'relative z-[1] hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                    current &&
+                      'font-medium before:absolute before:inset-y-1.5 before:start-0.5 before:w-0.5 before:rounded-full before:bg-ink/70',
+                    isDragging && 'opacity-40',
                   )}
+                  render={
+                    <Link
+                      draggable={false}
+                      to="/c/$threadId"
+                      params={{ threadId: thread.threadId }}
+                      // Opening keeps the selected conversation version and occurrence project.
+                      onClick={toProject}
+                    />
+                  }
                 >
-                  {thread.origin && !nested && (
-                    // Provenance, not ancestry: a continuation, or a fork
-                    // whose source is not listed here.
-                    <OriginMark kind={thread.origin.kind} />
-                  )}
-                  {title}
-                  {thread.origin && (
-                    <span className="sr-only">
-                      , {originLabel[thread.origin.kind]}
+                  <SessionGlyph
+                    threadId={thread.threadId}
+                    className="text-ink-muted shrink-0"
+                  />
+                  <span className="flex min-w-[5.5rem] flex-1 flex-col justify-center">
+                    <span
+                      className={cn(
+                        'min-w-0 truncate',
+                        unread && 'font-semibold',
+                        running && 'shimmer motion-reduce:animate-none',
+                      )}
+                    >
+                      {thread.origin && !nested && (
+                        <OriginMark kind={thread.origin.kind} />
+                      )}
+                      {title}
+                      {thread.origin && (
+                        <span className="sr-only">
+                          , {originLabel[thread.origin.kind]}
+                        </span>
+                      )}
+                    </span>
+                    {supportingLine && (
+                      <span
+                        data-slot="thread-row-supporting"
+                        data-appearance-recipe="metadata"
+                        className={cn(
+                          'truncate',
+                          primaryReason?.kind === 'failed'
+                            ? 'text-error-ink'
+                            : 'text-ink-muted',
+                        )}
+                      >
+                        {supportingLine}
+                      </span>
+                    )}
+                  </span>
+                  {unread && (
+                    <span className="shrink-0">
+                      <Icon.Chat aria-hidden className="size-3.5" />
+                      <span className="sr-only">, unread reply</span>
                     </span>
                   )}
+                  <StatusMark
+                    thread={thread}
+                    running={running}
+                    hint={hintText}
+                  />
+                </SidebarMenuSubButton>
+                <span className="relative z-[2] flex shrink-0 items-center gap-0.5">
+                  {hasChildren && (
+                    <CollapsibleTrigger
+                      aria-label={expanded ? 'Collapse' : 'Expand'}
+                      className="group/branches text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus flex size-6 items-center justify-center rounded-sm outline-none focus-visible:outline-2 pointer-coarse:size-11"
+                    >
+                      <Icon.ChevronRight className="size-3.5 transition-transform duration-(--duration-snap) ease-snap group-data-panel-open/branches:rotate-90" />
+                    </CollapsibleTrigger>
+                  )}
+                  <Menu>
+                    <MenuTrigger
+                      aria-label={`More options for ${title}`}
+                      className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus data-popup-open:bg-selected flex size-6 items-center justify-center rounded-sm opacity-0 outline-none group-focus-within/thread:opacity-100 group-hover/thread:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 data-popup-open:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
+                    >
+                      <Icon.More className="size-3.5" />
+                    </MenuTrigger>
+                    <MenuPopup
+                      side="right"
+                      align="start"
+                      className="min-w-48"
+                    >
+                      {items}
+                    </MenuPopup>
+                  </Menu>
                 </span>
-                {unread && (
-                  <span className="shrink-0">
-                    <Icon.Chat aria-hidden className="size-3.5" />
-                    <span className="sr-only">, unread reply</span>
-                  </span>
-                )}
-                <StatusMark thread={thread} running={running} hint={hintText} />
-              </SidebarMenuSubButton>
-            )}
-            {!renaming && (
-              <span className="absolute inset-y-0 end-0.5 z-[2] flex items-center gap-0.5">
-                {hasChildren && (
-                  <CollapsibleTrigger
-                    aria-label={expanded ? 'Collapse' : 'Expand'}
-                    className="group/branches hidden size-5 items-center justify-center rounded-sm text-ink-muted group-hover/thread:flex hover:text-ink focus-visible:flex focus-visible:outline-2 focus-visible:outline-focus"
-                  >
-                    <Icon.ChevronRight className="size-3.5 transition-transform duration-(--duration-snap) ease-snap group-data-panel-open/branches:rotate-90" />
-                  </CollapsibleTrigger>
-                )}
-                <Menu>
-                  <MenuTrigger
-                    aria-label={`More options for ${title}`}
-                    className="flex size-5 items-center justify-center rounded-sm text-ink-muted opacity-0 outline-none group-hover/thread:opacity-100 hover:bg-selected hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-selected data-popup-open:opacity-100"
-                  >
-                    <Icon.More className="size-3.5" />
-                  </MenuTrigger>
-                  <MenuPopup side="right" align="start" className="min-w-48">
-                    {items}
-                  </MenuPopup>
-                </Menu>
-              </span>
+              </div>
             )}
           </ContextMenu.Trigger>
           <MenuPopup
             anchor={undefined}
+            finalFocus={renaming ? false : undefined}
             className="min-w-48"
             side="bottom"
             align="start"

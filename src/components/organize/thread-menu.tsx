@@ -55,6 +55,7 @@ const refused = (title: string) => (error: Error) =>
 /** The menu both a row's More button and its right-click open. */
 export function ThreadMenuItems({
   thread,
+  fromPlace,
   projects,
   running,
   served,
@@ -66,6 +67,8 @@ export function ThreadMenuItems({
   onDelete,
 }: {
   thread: ThreadEntry
+  /** Current occurrence's project ID (or 'unsorted') for accessible Move to (N-05). */
+  fromPlace?: string
   projects: readonly ProjectEntry[]
   /** Threads with a run going: the ones this one can wait for. */
   running: readonly ThreadEntry[]
@@ -130,7 +133,47 @@ export function ThreadMenuItems({
         </MenuLinkItem>
       )}
       <MenuSeparator />
-      {served ? (
+      {/* Accessible click/tap + keyboard alternative to thread-to-project drag (N-05 / WCAG 2.5.7),
+          reusing the exact useMoveThread owner operation whether placement is served or local. */}
+      <MenuSub>
+        <MenuSubTrigger>
+          <Icon.Folder className="size-4" />
+          Move to
+        </MenuSubTrigger>
+        <MenuSubPopup className="min-w-44">
+          <MenuRadioGroup
+            value={
+              fromPlace && fromPlace !== 'unsorted' && members.has(fromPlace)
+                ? fromPlace
+                : members.size
+                  ? primary
+                  : 'unsorted'
+            }
+            onValueChange={(value: string) =>
+              mover.move(
+                thread,
+                fromPlace && fromPlace !== 'unsorted'
+                  ? fromPlace
+                  : members.size
+                    ? primary
+                    : 'unsorted',
+                value === 'unsorted' ? null : value,
+              )
+            }
+          >
+            {filed.map((project) => (
+              <MenuRadioItem
+                key={project.projectId}
+                value={project.projectId}
+              >
+                {project.title}
+              </MenuRadioItem>
+            ))}
+            <MenuRadioItem value="unsorted">Recent</MenuRadioItem>
+          </MenuRadioGroup>
+        </MenuSubPopup>
+      </MenuSub>
+      {served && (
         <MenuSub>
           <MenuSubTrigger>
             <Icon.Folder className="size-4" />
@@ -154,36 +197,6 @@ export function ThreadMenuItems({
                 {project.title}
               </MenuCheckboxItem>
             ))}
-          </MenuSubPopup>
-        </MenuSub>
-      ) : (
-        // Without placement a thread lives in one project: moving it changes its home.
-        <MenuSub>
-          <MenuSubTrigger>
-            <Icon.Folder className="size-4" />
-            Move to
-          </MenuSubTrigger>
-          <MenuSubPopup className="min-w-44">
-            <MenuRadioGroup
-              value={members.size ? thread.homeProjectId : 'unsorted'}
-              onValueChange={(value: string) =>
-                mover.move(
-                  thread,
-                  thread.homeProjectId,
-                  value === 'unsorted' ? null : value,
-                )
-              }
-            >
-              {filed.map((project) => (
-                <MenuRadioItem
-                  key={project.projectId}
-                  value={project.projectId}
-                >
-                  {project.title}
-                </MenuRadioItem>
-              ))}
-              <MenuRadioItem value="unsorted">Recent</MenuRadioItem>
-            </MenuRadioGroup>
           </MenuSubPopup>
         </MenuSub>
       )}
