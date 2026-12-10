@@ -3,14 +3,14 @@
 // mapping from JSON Schema to control. Text commits when it settles (blur, Enter), so
 // typing makes one edit, not one per key.
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ClipboardEvent, DragEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Switch } from '@/components/coss/switch'
-import { upload } from '@/lib/patch/assets'
-import { itemsOf, kindForUrl, looksLikeUrl } from '@/lib/patch/kinds'
+import { itemsOf } from '@/lib/patch/kinds'
 import type { ParamField } from '@/lib/patch/schema'
 import type { Item, JsonValue } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
 import { ItemPreview } from './item-preview'
+import { useItemIntake } from './use-item-intake'
 
 const FIELD =
   'nodrag nowheel w-full min-w-0 rounded border border-separator bg-sheet px-1.5 py-0.5 text-xs text-ink outline-none placeholder:text-ink-faint focus-visible:border-focus'
@@ -31,38 +31,62 @@ function TextControl({
   id,
   value,
   multiline,
+  placeholder,
+  label,
+  choices,
   onCommit,
 }: {
   id: string
   value: string
   multiline: boolean
+  placeholder?: string
+  /** The accessible name when no visible label is drawn. */
+  label?: string
+  /** Values the operator suggests. Anything else can still be typed. */
+  choices?: Array<string>
   onCommit: (next: string) => void
 }) {
   const [draft, setDraft] = useDraft(value)
   const commit = () => {
     if (draft !== value) onCommit(draft)
   }
+  const listId = `${id}-choices`
   return multiline ? (
     <textarea
       id={id}
       rows={3}
       value={draft}
+      placeholder={placeholder}
+      aria-label={label}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       className={cn(FIELD, 'resize-y leading-snug')}
     />
   ) : (
-    <input
-      id={id}
-      type="text"
-      value={draft}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) commit()
-      }}
-      className={FIELD}
-    />
+    <>
+      <input
+        id={id}
+        type="text"
+        value={draft}
+        placeholder={placeholder}
+        aria-label={label}
+        list={choices?.length ? listId : undefined}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey)
+            commit()
+        }}
+        className={FIELD}
+      />
+      {choices?.length ? (
+        <datalist id={listId}>
+          {choices.map((choice) => (
+            <option key={choice} value={choice} />
+          ))}
+        </datalist>
+      ) : null}
+    </>
   )
 }
 
@@ -182,14 +206,18 @@ function JsonControl({
 export function ParamControl({
   field,
   value,
+  bare = false,
   onChange,
 }: {
   field: ParamField
   value: JsonValue | undefined
+  /** A text field drawn without its label row: the label is its placeholder. */
+  bare?: boolean
   onChange: (next: JsonValue) => void
 }) {
   const id = useId()
-  const label = (
+  const unlabelled = bare && field.widget.widget === 'text'
+  const label = unlabelled ? null : (
     <label
       htmlFor={id}
       className="truncate text-[11px] text-ink-muted"
@@ -213,6 +241,11 @@ export function ParamControl({
                 : JSON.stringify(value)
           }
           multiline={widget.multiline}
+          placeholder={unlabelled ? field.label : undefined}
+          label={unlabelled ? field.label : undefined}
+          choices={(field.schema.examples ?? []).filter(
+            (example): example is string => typeof example === 'string',
+          )}
           onCommit={onChange}
         />
       )
@@ -297,68 +330,8 @@ export function ItemTray({
 }) {
   const pickId = useId()
   const [draft, setDraft] = useState('')
-  const [busy, setBusy] = useState(0)
-  const [problem, setProblem] = useState<string>()
-  const [over, setOver] = useState(false)
-  // Uploads finish later than the edit that started them: always add to the latest list.
-  const latest = useRef(items)
-  useEffect(() => {
-    latest.current = items
-  }, [items])
-
-  const add = (more: Array<Item>) => {
-    if (more.length) onChange([...latest.current, ...more])
-  }
-
-  const addText = (text: string) => {
-    const trimmed = text.trim()
-    if (!trimmed) return
-    if (looksLikeUrl(trimmed))
-      add([{ kind: kindForUrl(trimmed), body: { at: 'ref', uri: trimmed } }])
-    else add([{ kind: 'text/plain', body: { at: 'inline', value: text } }])
-  }
-
-  const addFiles = async (files: ReadonlyArray<File>) => {
-    if (files.length === 0) return
-    setProblem(undefined)
-    setBusy((count) => count + files.length)
-    for (const file of files) {
-      try {
-        add([await upload(file)])
-      } catch (error) {
-        setProblem(
-          error instanceof Error ? error.message : `Could not add ${file.name}`,
-        )
-      } finally {
-        setBusy((count) => count - 1)
-      }
-    }
-  }
-
-  const onDrop = (event: DragEvent) => {
-    event.preventDefault()
-    event.stopPropagation()
-    setOver(false)
-    const files = [...event.dataTransfer.files]
-    if (files.length) return void addFiles(files)
-    const dropped =
-      event.dataTransfer.getData('text/uri-list') ||
-      event.dataTransfer.getData('text/plain')
-    addText(dropped)
-  }
-
-  const onPaste = (event: ClipboardEvent) => {
-    const files = [...event.clipboardData.files]
-    if (files.length) {
-      event.preventDefault()
-      return void addFiles(files)
-    }
-    const text = event.clipboardData.getData('text/plain')
-    if (looksLikeUrl(text)) {
-      event.preventDefault()
-      addText(text)
-    }
-  }
+  const { addText, addFiles, replace, busy, problem, over, dropHandlers, onPaste } =
+    useItemIntake(items, onChange)
 
   return (
     <div
@@ -368,13 +341,7 @@ export function ItemTray({
         'nodrag flex flex-col gap-1.5 rounded border border-dashed border-separator p-1.5',
         over && 'border-focus bg-selected/40',
       )}
-      onDragOver={(event) => {
-        event.preventDefault()
-        event.stopPropagation()
-        setOver(true)
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={onDrop}
+      {...dropHandlers}
     >
       {items.length > 0 && (
         <ul className="nowheel flex max-h-48 flex-wrap gap-1.5 overflow-auto">
@@ -385,9 +352,7 @@ export function ItemTray({
                 type="button"
                 aria-label="Remove"
                 title="Remove"
-                onClick={() =>
-                  onChange(latest.current.filter((_, at) => at !== index))
-                }
+                onClick={() => replace(index, undefined)}
                 className="absolute -end-1 -top-1 hidden size-4 items-center justify-center rounded-full border border-separator bg-raised text-[10px] leading-none text-ink-muted group-hover/item:flex hover:text-ink focus-visible:flex"
               >
                 ×

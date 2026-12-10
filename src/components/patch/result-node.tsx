@@ -1,0 +1,156 @@
+// SOURCING: @xyflow/react (NodeProps, Handle), lucide-react icons, the patch store.
+// What a step made, as its own card beside the step: one container holding the result
+// and nothing else. It can be moved, wired onward (a wire from the card is a wire from
+// the step), kept as an input of its own, or put away.
+import { Handle, Position } from '@xyflow/react'
+import type { NodeProps, Node as FlowNode } from '@xyflow/react'
+import { Copy, X } from 'lucide-react'
+import { memo } from 'react'
+import { outHandle } from '@/lib/patch/connect'
+import { previewKind } from '@/lib/patch/kinds'
+import { RESULT_IN, RESULT_IN_TOP, resultItems } from '@/lib/patch/result'
+import { humanize } from '@/lib/patch/schema'
+import { usePatch, usePatchStore } from '@/lib/patch/store'
+import type { Item } from '@/lib/patch/types'
+import { cn } from '@/lib/utils'
+import { useCanvasActions } from './canvas-actions'
+import { ItemPreview } from './item-preview'
+import { AddAfter, EdgeSockets, SOCKET } from './patch-node'
+import { SaveToLibrary } from './save-to-library'
+
+export type ResultFlowNode = FlowNode<
+  { ownerId: string; ownerWidth: number; label: string },
+  'result'
+>
+
+const isPicture = (item: Item) =>
+  previewKind(item) === 'image' || previewKind(item) === 'video'
+
+function Items({ items }: { items: ReadonlyArray<Item> }) {
+  const alone = items.length === 1
+  return (
+    <ul className="flex flex-wrap items-start gap-1.5">
+      {items.map((item, index) => (
+        <li
+          key={index}
+          className={cn(
+            'group/item relative',
+            alone || !isPicture(item) ? 'w-full' : 'max-w-full',
+          )}
+        >
+          <ItemPreview item={item} compact={!alone && isPicture(item)} />
+          {isPicture(item) && <SaveToLibrary item={item} />}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
+  const { ownerId } = data
+  const actions = useCanvasActions()
+  const store = usePatchStore()
+  const spec = usePatch((state) => {
+    const owner = state.view?.patch.nodes.find((node) => node.id === ownerId)
+    return owner ? state.specFor(owner.op) : undefined
+  })
+  const status = usePatch((state) => state.view?.status[ownerId])
+  const running = usePatch((state) => ownerId in state.running)
+  const outputs = resultItems(status)
+  if (!outputs) return null
+  const ports = Object.entries(outputs).filter(([, items]) => items.length > 0)
+  const everything = ports.flatMap(([, items]) => items)
+  // Shown from before the last change upstream, or while a new one is being made.
+  const old = status?.freshness !== 'current' || running
+  const titleOf = (port: string) =>
+    spec?.outputs.find((output) => output.name === port)?.title ||
+    humanize(port)
+  return (
+    <div
+      data-slot="result-node"
+      data-node-id={ownerId}
+      data-old={old || undefined}
+      className={cn(
+        'group/node relative w-64 rounded-lg border border-separator bg-raised p-2.5 text-ink shadow-sm',
+        selected && 'border-focus shadow-md',
+      )}
+    >
+      <Handle
+        type="target"
+        id={RESULT_IN}
+        position={Position.Left}
+        isConnectable={false}
+        className={cn(SOCKET, '!top-4 pointer-events-none opacity-0')}
+      />
+      <Handle
+        type="target"
+        id={RESULT_IN_TOP}
+        position={Position.Top}
+        isConnectable={false}
+        className={cn(SOCKET, '!left-6 pointer-events-none opacity-0')}
+      />
+      <div
+        className={cn(
+          'flex flex-col gap-2 transition-opacity',
+          old && 'opacity-55',
+        )}
+      >
+        {ports.map(([port, items]) => (
+          <div key={port} className="flex flex-col gap-1">
+            {ports.length > 1 && (
+              <span className="text-[11px] text-ink-faint">
+                {titleOf(port)}
+              </span>
+            )}
+            <Items items={items} />
+          </div>
+        ))}
+      </div>
+      {old && !running && (
+        <p className="flex items-center gap-1.5 pt-1.5 text-[11px] text-ink-faint">
+          <span title="Something this was made from has changed since">
+            Out of date
+          </span>
+          <button
+            type="button"
+            onClick={() => void store.getState().run(ownerId)}
+            className="nodrag rounded px-1 text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            Update
+          </button>
+        </p>
+      )}
+      {actions && (
+        <div className="absolute end-1 top-1 hidden gap-0.5 group-hover/node:flex focus-within:flex">
+          <button
+            type="button"
+            aria-label="Keep a copy"
+            title="Keep a copy as an input"
+            onClick={() => actions.keep(ownerId, everything)}
+            className="nodrag flex size-5 items-center justify-center rounded border border-separator bg-raised/90 text-ink-muted hover:text-ink"
+          >
+            <Copy aria-hidden="true" className="size-3" />
+          </button>
+          <button
+            type="button"
+            aria-label="Put away"
+            title="Put this away. The step keeps it and can show it again."
+            onClick={() => actions.putResultAway(ownerId)}
+            className="nodrag flex size-5 items-center justify-center rounded border border-separator bg-raised/90 text-ink-muted hover:text-ink"
+          >
+            <X aria-hidden="true" className="size-3" />
+          </button>
+        </div>
+      )}
+      <EdgeSockets
+        side="out"
+        ports={spec?.outputs ?? []}
+        idFor={outHandle}
+        named={false}
+      />
+      <AddAfter nodeId={ownerId} />
+    </div>
+  )
+}
+
+export const ResultNode = memo(ResultNodeView)

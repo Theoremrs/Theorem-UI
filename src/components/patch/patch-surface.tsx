@@ -3,15 +3,17 @@
 // (`?patch=<id>`), and what it opens on when nothing is chosen.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { createPatch, patchKeys } from '@/lib/patch/api'
 import type { PatchTransport } from '@/lib/patch/api'
+import { loadSavedAssets } from '@/lib/patch/assets'
 import { useStore } from 'zustand'
 import { createPatchStore } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
 import { spaceIdFor } from '@/lib/theorem/spaces'
 import { PatchCanvas } from './patch-canvas'
+import type { PatchCanvasHandle } from './patch-canvas'
 
 function TitleField({ store }: { store: PatchStore }) {
   const title = useStore(store, (state) => state.view?.patch.title ?? '')
@@ -84,19 +86,39 @@ export function PatchSurface({
   const loading = useStore(store, (state) => state.loading)
   const loaded = useStore(store, (state) => state.view !== undefined)
   const error = useStore(store, (state) => state.error)
+  const canvas = useRef<PatchCanvasHandle>(null)
   useEffect(() => {
     void store.getState().load(patchId)
     void store.getState().loadCatalog()
+    // Only against a real server: a canvas handed its own transport has no library.
+    if (!send) void loadSavedAssets()
     return () => store.getState().dispose()
-  }, [store, patchId])
+  }, [store, patchId, send])
   return (
     <div data-slot="patch-surface" className="relative h-full w-full">
       {loaded ? (
         <>
-          <PatchCanvas store={store} />
+          <PatchCanvas store={store} handle={canvas} />
           <div className="pointer-events-auto absolute top-3 left-3 z-30 flex items-center gap-2">
             <TitleField store={store} />
+            <Button
+              size="xs"
+              variant="ghost"
+              title="Add a node. You can also press / on the canvas."
+              onClick={() => canvas.current?.openNodeList()}
+            >
+              Add
+            </Button>
             <ShareToggle store={store} />
+            {/* Out of sight until the keyboard reaches it: the canvas as a plain list. */}
+            <Button
+              size="xs"
+              variant="ghost"
+              className="sr-only focus-visible:not-sr-only"
+              onClick={() => canvas.current?.toggleOutline()}
+            >
+              Show as a list
+            </Button>
           </div>
         </>
       ) : (

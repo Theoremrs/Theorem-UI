@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
-import { cleanup, render, waitFor } from '../../../test/blocks/render'
+import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { createLocalHost } from '@/lib/patch/local-host'
 import { createPatchStore } from '@/lib/patch/store'
@@ -65,26 +65,54 @@ async function mount() {
   return { host, store, ...view, nodeEl }
 }
 
+/** Set a field's value the way typing does, so React sees the change. */
+function setNativeValue(element: HTMLTextAreaElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(element),
+    'value',
+  )?.set
+  if (setter) setter.call(element, value)
+  else element.value = value
+}
+
 const buttonsIn = (element: Element | null) =>
   [...(element?.querySelectorAll('button') ?? [])].map((b) =>
     b.textContent.trim(),
   )
 
+/** Icon buttons have no text: find them by their accessible name. */
+const namedButton = (element: Element | null, name: string) =>
+  [...(element?.querySelectorAll('button') ?? [])].find(
+    (button) => button.getAttribute('aria-label') === name,
+  )
+
 describe('patch canvas', () => {
-  test('each node is drawn from its spec, with controls from its parameter schema', async () => {
-    const { nodeEl } = await mount()
+  test('a step shows what it needs to be used; its settings mark opens the rest, all from its spec', async () => {
+    const { store, nodeEl } = await mount()
     const generate = nodeEl('g')!
+    expect(generate.getAttribute('data-face')).toBe('step')
     expect(generate.textContent).toContain('Picture (demo)')
-    expect(generate.textContent).toContain('makes something new')
-    expect(generate.querySelector('[data-widget="select"] select')).toBeTruthy()
-    expect(
-      generate.querySelector('[data-widget="slider"] input[type="range"]'),
-    ).toBeTruthy()
-    expect(generate.querySelector('[role="switch"]')).toBeTruthy()
-    expect(
-      nodeEl('t')!.querySelector('[data-widget="text"] textarea'),
-    ).toBeTruthy()
-    expect(nodeEl('a')!.querySelector('[data-slot="item-tray"]')).toBeTruthy()
+    // Closed: one container with a name, Run, and nothing it does not need.
+    expect(generate.querySelector('[data-widget="slider"]')).toBeNull()
+    expect(generate.querySelector('[role="switch"]')).toBeNull()
+    const settings = [...generate.querySelectorAll('button')].find(
+      (button) => button.getAttribute('aria-label') === 'Settings',
+    )!
+    expect(settings.getAttribute('aria-expanded')).toBe('false')
+    await click(settings)
+    await waitFor(() =>
+      nodeEl('g')!.querySelector('[data-widget="slider"] input[type="range"]'),
+    )
+    const opened = nodeEl('g')!
+    expect(opened.textContent).toContain('makes something new')
+    expect(opened.querySelector('[data-widget="select"] select')).toBeTruthy()
+    expect(opened.querySelector('[role="switch"]')).toBeTruthy()
+    // Opening a node is how it is shown, not something to undo.
+    expect(store.getState().undoStack).toHaveLength(0)
+    // A long text setting is shown up front, without a label row of its own.
+    const template = nodeEl('t')!.querySelector('textarea')!
+    expect(template.getAttribute('placeholder')).toBe('Text')
+    expect(nodeEl('t')!.querySelector('label')).toBeNull()
     // Waiting before any run, in the engine's words.
     expect(generate.textContent).not.toContain('Needs')
     // A node whose operator is not available still draws, and says so plainly.
@@ -93,18 +121,165 @@ describe('patch canvas', () => {
     )
   })
 
-  test('Run on working nodes, none on a pure holder; a generator offers Another once it has a result', async () => {
+  test('an input is one container holding what was put in, with no name, labels or Run', async () => {
     const { store, nodeEl } = await mount()
-    expect(buttonsIn(nodeEl('a'))).not.toContain('Run')
+    const input = nodeEl('a')!
+    expect(input.getAttribute('data-face')).toBe('input')
+    expect(buttonsIn(input)).not.toContain('Run')
+    expect(input.textContent).not.toContain('Input')
+    expect(input.textContent).not.toContain('Items')
+    // What it holds is there to edit where it stands.
+    const held = input.querySelector('textarea[aria-label="Text"]')!
+    expect((held as HTMLTextAreaElement).value).toBe('a lighthouse')
+    // Typing after what is already there adds to the same input.
+    const more = input.querySelector(
+      'textarea[aria-label="Add to this input"]',
+    ) as HTMLTextAreaElement
+    await act(async () => {
+      more.focus()
+      setNativeValue(more, 'at dusk')
+      more.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      more.blur()
+    })
+    await act(() => store.getState().settled())
+    expect(
+      store.getState().view!.patch.nodes.find((node) => node.id === 'a')!
+        .params!.items,
+    ).toEqual([
+      { kind: 'text/plain', body: { at: 'inline', value: 'a lighthouse' } },
+      { kind: 'text/plain', body: { at: 'inline', value: 'at dusk' } },
+    ])
+  })
+
+  test('what a step makes appears beside it as its own card, which can be put away', async () => {
+    const { store, nodeEl, container } = await mount()
+    const card = () =>
+      container.querySelector('[data-slot="result-node"][data-node-id="g"]')
     expect(buttonsIn(nodeEl('t'))).toContain('Run')
     expect(buttonsIn(nodeEl('g'))).toContain('Run')
+    expect(card()).toBeNull()
     const runId = await act(() => store.getState().run('g'))
     await act(() => store.getState().runDone(runId!))
+    // A generator that has made something offers another.
     await waitFor(() => buttonsIn(nodeEl('g')).includes('Another'))
-    expect(
-      nodeEl('g')!.querySelector('[data-slot="node-result"] img'),
-    ).toBeTruthy()
+    await waitFor(() => card())
+    expect(card()!.querySelector('img')).toBeTruthy()
+    // The result is not repeated inside the step.
+    expect(nodeEl('g')!.querySelector('img')).toBeNull()
     expect(nodeEl('g')!.querySelector('[data-mark="done"]')).toBeTruthy()
+    // The step upstream ran too, and has its own card; its wire onward now leaves from it.
+    const upstream = container.querySelector(
+      '[data-slot="result-node"][data-node-id="t"]',
+    )!
+    expect(upstream.textContent).toContain('Paint a lighthouse')
+    // An input never gets a card: it is already its own content.
+    expect(
+      container.querySelector('[data-slot="result-node"][data-node-id="a"]'),
+    ).toBeNull()
+
+    const away = [...card()!.querySelectorAll('button')].find(
+      (button) => button.getAttribute('aria-label') === 'Put away',
+    )!
+    await click(away)
+    await waitFor(() => !card())
+    // Putting a card away removes nothing: the step and its result are still there.
+    expect(store.getState().view!.status.g!.freshness).toBe('current')
+    // It stays away when the step makes something else, and the step offers it back.
+    expect(namedButton(nodeEl('g'), 'Show what this made')).toBeTruthy()
+    expect(namedButton(nodeEl('t'), 'Show what this made')).toBeUndefined()
+    const again = await act(() => store.getState().run('g', 'target'))
+    await act(() => store.getState().runDone(again!))
+    expect(card()).toBeNull()
+    await click(namedButton(nodeEl('g'), 'Show what this made')!)
+    await waitFor(() => card())
+    expect(namedButton(nodeEl('g'), 'Show what this made')).toBeUndefined()
+    // Both are single undo steps.
+    await act(async () => store.getState().undo())
+    await waitFor(() => !card())
+    await act(async () => store.getState().undo())
+    await waitFor(() => card())
+  })
+
+  test('keeping a copy of a result makes an input that holds it', async () => {
+    const { store, container } = await mount()
+    const runId = await act(() => store.getState().run('t'))
+    await act(() => store.getState().runDone(runId!))
+    const card = await waitFor(() =>
+      container.querySelector('[data-slot="result-node"][data-node-id="t"]'),
+    )
+    const keep = [...card.querySelectorAll('button')].find(
+      (button) => button.getAttribute('aria-label') === 'Keep a copy',
+    )!
+    await click(keep)
+    await act(() => store.getState().settled())
+    const added = store
+      .getState()
+      .view!.patch.nodes.filter((node) => !['a', 't', 'g', 'u'].includes(node.id))
+    expect(added).toHaveLength(1)
+    expect(added[0]!.op).toBe('input')
+    expect(JSON.stringify(added[0]!.params!.items)).toContain(
+      'Paint a lighthouse',
+    )
+  })
+
+  test('selecting several inputs offers to combine them into one', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed({
+      id: 'c2',
+      nodes: [
+        { id: 'p', op: 'input', params: { items: ['one'] }, ui: { x: 0, y: 0 } },
+        { id: 'q', op: 'input', params: { items: ['two'] }, ui: { x: 0, y: 200 } },
+        { id: 'm', op: 'merge', ui: { x: 400, y: 0 } },
+      ],
+      wires: [{ id: 'w', from: { node: 'q' }, to: { node: 'm' } }],
+    })
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('c2')
+    await store.getState().loadCatalog()
+    const { container } = await render(
+      <div style={{ width: 1200, height: 700 }}>
+        <PatchCanvas store={store} />
+      </div>,
+    )
+    await waitFor(() => container.querySelector('.react-flow__node[data-id="q"]'))
+    const combine = () =>
+      [...container.querySelectorAll('button')].find(
+        (button) => button.textContent.trim() === 'Combine into one',
+      )
+    expect(combine()).toBeUndefined()
+    // Hold the key that adds to a selection, as React Flow reads it, and click both.
+    const key = navigator.userAgent.includes('Mac') ? 'Meta' : 'Control'
+    const hold = (type: 'keydown' | 'keyup') =>
+      act(async () => {
+        document.dispatchEvent(
+          new KeyboardEvent(type, { key, code: `${key}Left`, bubbles: true }),
+        )
+      })
+    await hold('keydown')
+    for (const id of ['p', 'q']) {
+      const flowNode = container.querySelector<HTMLElement>(
+        `.react-flow__node[data-id="${id}"]`,
+      )!
+      await act(async () => {
+        flowNode.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+    }
+    await hold('keyup')
+    await click(await waitFor(() => combine()))
+    await act(() => store.getState().settled())
+    const patch = store.getState().view!.patch
+    expect(patch.nodes.map((node) => node.id).sort()).toEqual(['m', 'p'])
+    expect(patch.nodes.find((node) => node.id === 'p')!.params!.items).toEqual([
+      { kind: 'text/plain', body: { at: 'inline', value: 'one' } },
+      { kind: 'text/plain', body: { at: 'inline', value: 'two' } },
+    ])
+    // What the second input fed is now fed by the one that is left.
+    expect(patch.wires.map((wire) => [wire.from.node, wire.to.node])).toEqual([
+      ['p', 'm'],
+    ])
   })
 
   test('Backspace in a field types; on the canvas it removes the selected node', async () => {
@@ -156,5 +331,85 @@ describe('patch canvas', () => {
         .view!.patch.nodes.map((node) => node.id)
         .sort(),
     ).toEqual(['a', 'g', 't', 'u'])
+  })
+
+  test('an input is left with Escape, selected, so the next Backspace removes it', async () => {
+    const { store, container, nodeEl } = await mount()
+    const ids = () => store.getState().view!.patch.nodes.map((node) => node.id)
+    const key = (target: Element, name: string) =>
+      act(async () => {
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: name,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+    const flowNode = container.querySelector(
+      '.react-flow__node[data-id="a"]',
+    ) as HTMLElement
+    const draft = nodeEl('a')!.querySelector(
+      'textarea[aria-label="Add to this input"]',
+    ) as HTMLTextAreaElement
+    await act(async () => draft.focus())
+    // The input holds something, so Backspace in its empty last line removes nothing.
+    await key(draft, 'Backspace')
+    await act(() => store.getState().settled())
+    expect(ids()).toContain('a')
+    expect(flowNode.classList.contains('selected')).toBe(false)
+
+    await key(draft, 'Escape')
+    await waitFor(() => flowNode.classList.contains('selected'))
+    // The keyboard is on the node now, not in its text.
+    expect(document.activeElement).toBe(flowNode)
+    await key(flowNode, 'Backspace')
+    await act(() => store.getState().settled())
+    expect(ids()).not.toContain('a')
+    // The canvas keeps the keyboard after the node that had it is gone.
+    const surface = container.querySelector('[data-slot="shared-canvas-host"]')!
+      .parentElement!
+    expect(document.activeElement).toBe(surface)
+    await key(surface, 'z')
+    expect(ids()).not.toContain('a')
+    await act(async () => {
+      surface.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'z',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    await act(() => store.getState().settled())
+    expect(ids()).toContain('a')
+  })
+
+  test('Backspace in an input with nothing in it removes the input', async () => {
+    const { store, nodeEl } = await mount()
+    await act(async () =>
+      store
+        .getState()
+        .edit([{ edit: 'add_node', node: { id: 'e', op: 'input', ui: { x: 0, y: 300 } } }]),
+    )
+    const empty = await waitFor(() => nodeEl('e'))
+    const draft = empty.querySelector(
+      'textarea[aria-label="Add to this input"]',
+    ) as HTMLTextAreaElement
+    await act(async () => {
+      draft.focus()
+      draft.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Backspace',
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    await act(() => store.getState().settled())
+    expect(
+      store.getState().view!.patch.nodes.some((node) => node.id === 'e'),
+    ).toBe(false)
   })
 })

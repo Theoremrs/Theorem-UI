@@ -95,8 +95,11 @@ export function ItemPreview({
           alt={itemName(item)}
           draggable={false}
           className={cn(
-            'block rounded-sm bg-artifact object-contain',
-            compact ? 'size-14 object-cover' : 'max-h-56 w-full',
+            'block rounded-sm',
+            // Alone, a picture keeps its own shape; among others it is a thumbnail.
+            compact
+              ? 'size-14 bg-artifact object-cover'
+              : 'mx-auto max-h-96 max-w-full',
           )}
         />
       ) : (

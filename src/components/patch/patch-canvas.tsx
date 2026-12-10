@@ -1,28 +1,45 @@
 // SOURCING: @xyflow/react (controlled nodes/edges, connection end state,
 // screenToFlowPosition) mounted through the shared canvas host (SharedCanvasHost:
 // scoped viewport, outline view, editor focus handoff), over the patch store.
-// Wiring is never refused; every gesture becomes PatchEdits, one undo step each.
-import { applyNodeChanges, useReactFlow } from '@xyflow/react'
+// Three things are drawn: inputs, steps, and what steps made (a card beside each step,
+// lib/patch/result). Wiring is never refused; every gesture becomes PatchEdits, one
+// undo step each.
+import { useReactFlow } from '@xyflow/react'
 import type {
   FinalConnectionState,
   NodeChange,
   OnConnect,
   OnConnectEnd,
+  OnNodeDrag,
   OnSelectionChangeFunc,
 } from '@xyflow/react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type {
   ClipboardEvent,
   DragEvent,
   KeyboardEvent,
   MouseEvent,
+  Ref,
 } from 'react'
 import {
   SharedCanvasHost,
   SharedCanvasProvider,
 } from '@/components/canvas-host/shared-canvas-host'
-import { upload } from '@/lib/patch/assets'
 import {
+  readPersistedViewport,
+  useScopedCanvasViews,
+} from '@/lib/canvas/scoped-views'
+import { upload } from '@/lib/patch/assets'
+import { combineInputs } from '@/lib/patch/combine'
+import {
+  outHandle,
   outputKinds,
   sourceHandleOf,
   sourcePortOf,
@@ -31,7 +48,26 @@ import {
 } from '@/lib/patch/connect'
 import type { DrawnConnection } from '@/lib/patch/connect'
 import { freshId } from '@/lib/patch/edit'
-import { kindForUrl, looksLikeUrl } from '@/lib/patch/kinds'
+import { positionOf, uiAt, uiOf } from '@/lib/patch/place'
+import type { Point } from '@/lib/patch/place'
+import {
+  MADE_BELOW,
+  RESULT_IN,
+  RESULT_IN_TOP,
+  freeResultOffset,
+  keptResultOffset,
+  ownerOfResult,
+  resultIdFor,
+  resultIsUnder,
+  resultItems,
+  resultPutAway,
+  uiPuttingResultAway,
+  uiShowingResult,
+  uiWithResultOffset,
+  wiringNodeOf,
+} from '@/lib/patch/result'
+import type { Box } from '@/lib/patch/result'
+import { heldField } from '@/lib/patch/role'
 import { PatchStoreContext, usePatch } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
 import type {
@@ -44,41 +80,37 @@ import type {
   Wire,
 } from '@/lib/patch/types'
 import { useStore } from 'zustand'
+import { CanvasActionsContext, askFocus } from './canvas-actions'
+import type { CanvasActions } from './canvas-actions'
 import { keyAction } from './keyboard'
+import { doesWork } from './node-state'
 import { Palette } from './palette'
 import { PatchEdge } from './patch-edge'
 import type { PatchFlowEdge } from './patch-edge'
 import { PatchNode } from './patch-node'
 import type { PatchFlowNode } from './patch-node'
+import { ResultNode } from './result-node'
+import type { ResultFlowNode } from './result-node'
+import { itemForText } from './use-item-intake'
 
-/** The operator that holds whatever is dropped or pasted on the canvas. */
+export { positionOf } from '@/lib/patch/place'
+
+/** The operator that holds whatever is dropped, pasted or typed on the canvas. */
 export const INPUT_OPERATOR = 'input'
 
-const nodeTypes = { patch: PatchNode }
+const nodeTypes = { patch: PatchNode, result: ResultNode }
 const edgeTypes = { patch: PatchEdge }
 
-type Point = { x: number; y: number }
+type CanvasFlowNode = PatchFlowNode | ResultFlowNode
 
-export function positionOf(node: Node, index: number): Point {
-  const ui = node.ui
-  if (
-    ui &&
-    typeof ui === 'object' &&
-    !Array.isArray(ui) &&
-    typeof ui.x === 'number' &&
-    typeof ui.y === 'number'
-  )
-    return { x: ui.x, y: ui.y }
-  return { x: 40 + (index % 4) * 300, y: 40 + Math.floor(index / 4) * 280 }
-}
-
-const uiAt = (node: Node, at: Point): JsonValue => ({
-  ...(node.ui && typeof node.ui === 'object' && !Array.isArray(node.ui)
-    ? node.ui
-    : {}),
-  x: Math.round(at.x),
-  y: Math.round(at.y),
-})
+const INPUT_WIDTH = 256
+const STEP_WIDTH = 256
+// Sizes used until the browser has measured a node.
+const NODE_HEIGHT = 96
+const AFTER_GAP = 128
+const CARD_SIZE = { w: 256, h: 160 }
+const FIT = { padding: 0.2, maxZoom: 1 }
+const COMBINE_TARGET = 'patch-combine-target'
 
 /** Copies of nodes and the wires between them, with fresh ids, moved by `offset`. */
 export function copyNodes(
@@ -137,19 +169,45 @@ type PaletteState = {
   into?: { node: string; handle: string }
 }
 
-function Canvas({ store, title }: { store: PatchStore; title: string }) {
-  const flow = useReactFlow<PatchFlowNode, PatchFlowEdge>()
+/** What only the canvas knows about a drawn node. */
+type Overlay = {
+  selected?: boolean
+  dragging?: boolean
+  resizing?: boolean
+  measured?: { width?: number; height?: number }
+  position?: Point
+  width?: number
+}
+
+/** What a canvas can be asked to do from outside it. */
+export type PatchCanvasHandle = {
+  /** Open the node list in the middle of the canvas. */
+  openNodeList: () => void
+  /** Switch between the canvas and the same things as a plain list. */
+  toggleOutline: () => void
+}
+
+function Canvas({
+  store,
+  title,
+  handle,
+}: {
+  store: PatchStore
+  title: string
+  handle?: Ref<PatchCanvasHandle>
+}) {
+  const flow = useReactFlow<CanvasFlowNode, PatchFlowEdge>()
   const wrapper = useRef<HTMLElement | null>(null)
+  const surface = useRef<HTMLDivElement | null>(null)
   const patch = usePatch((state) => state.view?.patch)
+  const status = usePatch((state) => state.view?.status)
   const patchId = usePatch((state) => state.patchId)
   const catalog = usePatch((state) => state.catalog)
   const error = usePatch((state) => state.error)
-  // What only the canvas knows about a node: selection, measured size, a drag in progress.
-  const [overlay, setOverlay] = useState<
-    Record<string, Partial<PatchFlowNode>>
-  >({})
+  const [overlay, setOverlay] = useState<Record<string, Overlay>>({})
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set())
   const [palette, setPalette] = useState<PaletteState>()
+  const [combineTarget, setCombineTarget] = useState<string>()
   const connected = useRef(false)
   const pointer = useRef<Point>({ x: 120, y: 120 })
 
@@ -157,50 +215,188 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
     (op: string) => store.getState().specFor(op),
     [store],
   )
+  const heldOf = useCallback(
+    (node: Node) => heldField(specFor(node.op)),
+    [specFor],
+  )
 
-  const nodes = useMemo<Array<PatchFlowNode>>(
-    () =>
-      (patch?.nodes ?? []).map((node, index) => {
-        const extra = overlay[node.id]
-        return {
-          ...extra,
-          id: node.id,
-          type: 'patch',
-          // A node being dragged follows the pointer; otherwise the patch says where it is.
-          position:
-            extra?.dragging && extra.position
-              ? extra.position
-              : positionOf(node, index),
-          data: {
-            nodeId: node.id,
-            label: node.label || specFor(node.op)?.title || node.op,
+  const nodes = useMemo<Array<CanvasFlowNode>>(() => {
+    const drawn: Array<CanvasFlowNode> = []
+    // Where everything sits, so a card nobody has placed can find a free spot.
+    const boxes: Array<Box> = []
+    const cards: Array<{ node: Node; at: Point; box: Box }> = []
+    ;(patch?.nodes ?? []).forEach((node, index) => {
+      const extra = overlay[node.id]
+      const spec = specFor(node.op)
+      const isInput = heldField(spec) !== undefined
+      const settled = positionOf(node, index)
+      // A node being dragged follows the pointer; otherwise the patch says where it is.
+      const position =
+        extra?.dragging && extra.position ? extra.position : settled
+      const kept = uiOf(node).w
+      const width = isInput
+        ? extra?.resizing && extra.width
+          ? extra.width
+          : typeof kept === 'number'
+            ? kept
+            : INPUT_WIDTH
+        : undefined
+      drawn.push({
+        id: node.id,
+        type: 'patch',
+        position,
+        selected: extra?.selected,
+        dragging: extra?.dragging,
+        measured: extra?.measured,
+        ...(width === undefined ? {} : { width }),
+        ...(node.id === combineTarget ? { className: COMBINE_TARGET } : {}),
+        data: {
+          nodeId: node.id,
+          label: node.label || spec?.title || node.op,
+        },
+      })
+      const box: Box = {
+        ...settled,
+        w: extra?.measured?.width ?? width ?? STEP_WIDTH,
+        h: extra?.measured?.height ?? NODE_HEIGHT,
+      }
+      boxes.push(box)
+      if (
+        patch &&
+        !isInput &&
+        doesWork(spec, patch, node.id) &&
+        resultItems(status?.[node.id]) &&
+        !resultPutAway(node)
+      )
+        cards.push({ node, at: position, box })
+    })
+    const sizeOf = (id: string) => {
+      const measured = overlay[id]?.measured
+      return {
+        w: measured?.width ?? CARD_SIZE.w,
+        h: measured?.height ?? CARD_SIZE.h,
+      }
+    }
+    // Cards a person placed are in the way of the ones still finding a place.
+    const offsets = new Map<string, Point>()
+    for (const { node, box } of cards) {
+      const kept = keptResultOffset(node)
+      if (!kept) continue
+      offsets.set(node.id, kept)
+      boxes.push({
+        x: box.x + kept.x,
+        y: box.y + kept.y,
+        ...sizeOf(resultIdFor(node.id)),
+      })
+    }
+    for (const { node, box } of cards) {
+      if (offsets.has(node.id)) continue
+      const size = sizeOf(resultIdFor(node.id))
+      const offset = freeResultOffset(
+        box,
+        size,
+        boxes.filter((other) => other !== box),
+      )
+      offsets.set(node.id, offset)
+      boxes.push({ x: box.x + offset.x, y: box.y + offset.y, ...size })
+    }
+    for (const { node, at, box } of cards) {
+      const id = resultIdFor(node.id)
+      const card = overlay[id]
+      const offset = offsets.get(node.id)!
+      drawn.push({
+        id,
+        type: 'result',
+        position:
+          card?.dragging && card.position
+            ? card.position
+            : { x: at.x + offset.x, y: at.y + offset.y },
+        selected: card?.selected,
+        dragging: card?.dragging,
+        measured: card?.measured,
+        data: {
+          ownerId: node.id,
+          ownerWidth: box.w,
+          // Read out in the list view of the canvas.
+          label: `Made by ${node.label || specFor(node.op)?.title || node.op}`,
+        },
+      })
+    }
+    return drawn
+  }, [patch, status, overlay, specFor, combineTarget])
+
+  // A canvas nobody has looked at yet opens with everything in sight. It waits until
+  // every node has been measured, so the fit is to the real picture and not to a guess.
+  const opening = useRef<{ id: string; pending: boolean }>(undefined)
+  const allMeasured =
+    nodes.length > 0 && nodes.every((node) => node.measured?.width)
+  const hasNodes = (patch?.nodes.length ?? 0) > 0
+  useEffect(() => {
+    if (!patchId) return
+    if (opening.current?.id !== patchId)
+      opening.current = {
+        id: patchId,
+        pending:
+          hasNodes &&
+          !readPersistedViewport(`patch:${patchId}`, `patch-view:${patchId}`),
+      }
+    if (!opening.current.pending || !allMeasured) return
+    opening.current.pending = false
+    void flow.fitView(FIT)
+  }, [patchId, hasNodes, allMeasured, flow])
+
+  const edges = useMemo<Array<PatchFlowEdge>>(() => {
+    const cards = new Set(
+      nodes.filter((node) => node.type === 'result').map((node) => node.id),
+    )
+    const drawn: Array<PatchFlowEdge> = (patch?.wires ?? []).map((wire) => {
+      const from = patch?.nodes.find((node) => node.id === wire.from.node)
+      const to = patch?.nodes.find((node) => node.id === wire.to.node)
+      const card = resultIdFor(wire.from.node)
+      return {
+        id: wire.id,
+        type: 'patch',
+        // Once a step has made something, what it feeds is fed from the result.
+        source: cards.has(card) ? card : wire.from.node,
+        target: wire.to.node,
+        sourceHandle: sourceHandleOf(wire, from ? specFor(from.op) : undefined),
+        targetHandle: targetHandleOf(wire, to ? specFor(to.op) : undefined),
+        selected: selectedEdges.has(wire.id),
+        data: { wireId: wire.id, targetId: wire.to.node },
+      }
+    })
+    for (const card of cards) {
+      const ownerId = ownerOfResult(card)!
+      const owner = patch?.nodes.find((node) => node.id === ownerId)
+      const port = owner ? specFor(owner.op)?.outputs[0]?.name : undefined
+      const drawnCard = nodes.find((node) => node.id === card)
+      const drawnOwner = nodes.find((node) => node.id === ownerId)
+      // A card under its step hangs from the step's lower edge.
+      const under =
+        drawnCard?.type === 'result' &&
+        drawnOwner !== undefined &&
+        resultIsUnder(
+          {
+            x: drawnCard.position.x - drawnOwner.position.x,
+            y: drawnCard.position.y - drawnOwner.position.y,
           },
-        }
-      }),
-    [patch, overlay, specFor],
-  )
-
-  const edges = useMemo<Array<PatchFlowEdge>>(
-    () =>
-      (patch?.wires ?? []).map((wire) => {
-        const from = patch?.nodes.find((node) => node.id === wire.from.node)
-        const to = patch?.nodes.find((node) => node.id === wire.to.node)
-        return {
-          id: wire.id,
-          type: 'patch',
-          source: wire.from.node,
-          target: wire.to.node,
-          sourceHandle: sourceHandleOf(
-            wire,
-            from ? specFor(from.op) : undefined,
-          ),
-          targetHandle: targetHandleOf(wire, to ? specFor(to.op) : undefined),
-          selected: selectedEdges.has(wire.id),
-          data: { wireId: wire.id, targetId: wire.to.node },
-        }
-      }),
-    [patch, specFor, selectedEdges],
-  )
+          drawnCard.data.ownerWidth,
+        )
+      drawn.push({
+        id: `made~${ownerId}`,
+        type: 'patch',
+        source: ownerId,
+        target: card,
+        sourceHandle: under ? MADE_BELOW : outHandle(port ?? 'out'),
+        targetHandle: under ? RESULT_IN_TOP : RESULT_IN,
+        selectable: false,
+        focusable: false,
+        deletable: false,
+        data: { wireId: '', targetId: '' },
+      })
+    }
+    return drawn
+  }, [patch, nodes, specFor, selectedEdges])
 
   const edit = useCallback(
     (edits: Array<PatchEdit>) => store.getState().edit(edits),
@@ -208,66 +404,162 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
   )
 
   const onNodesChange = useCallback(
-    (changes: Array<NodeChange<PatchFlowNode>>) => {
-      // Removal goes through the keyboard handler, as one undoable edit.
-      const next = applyNodeChanges(
-        changes.filter((change) => change.type !== 'remove'),
-        nodes,
-      )
-      setOverlay(
-        Object.fromEntries(
-          next.map((node) => [
-            node.id,
-            {
-              selected: node.selected,
-              dragging: node.dragging,
-              measured: node.measured,
-              position: node.position,
-            },
-          ]),
-        ),
-      )
+    (changes: Array<NodeChange<CanvasFlowNode>>) => {
+      // Changes are folded into what is already known rather than rebuilt from the
+      // drawn nodes: two batches can arrive between renders (sizes, as nodes are first
+      // measured), and the second must not undo the first. Removal goes through the
+      // keyboard handler, as one undoable edit.
+      setOverlay((previous) => {
+        const next = { ...previous }
+        for (const change of changes) {
+          if (change.type === 'select')
+            next[change.id] = { ...next[change.id], selected: change.selected }
+          else if (change.type === 'position')
+            next[change.id] = {
+              ...next[change.id],
+              dragging: change.dragging,
+              ...(change.position ? { position: change.position } : {}),
+            }
+          else if (change.type === 'dimensions')
+            next[change.id] = {
+              ...next[change.id],
+              ...(change.resizing === undefined
+                ? {}
+                : { resizing: change.resizing }),
+              ...(change.dimensions
+                ? {
+                    measured: change.dimensions,
+                    ...(change.setAttributes === true ||
+                    change.setAttributes === 'width'
+                      ? { width: change.dimensions.width }
+                      : {}),
+                  }
+                : {}),
+            }
+        }
+        return next
+      })
     },
-    [nodes],
+    [],
   )
 
-  const onNodeDragStop = useCallback(
-    (_: unknown, __: PatchFlowNode, dragged: Array<PatchFlowNode>) => {
+  /** The input under the pointer that a dragged input would be added to. */
+  const inputUnder = useCallback(
+    (event: { clientX: number; clientY: number }, draggedId: string) => {
+      const current = store.getState().view?.patch
+      if (!current) return undefined
+      const dragged = current.nodes.find((node) => node.id === draggedId)
+      if (!dragged || !heldOf(dragged)) return undefined
+      // happy-dom has no hit testing; a browser always does.
+      const under =
+        typeof document.elementsFromPoint === 'function'
+          ? document.elementsFromPoint(event.clientX, event.clientY)
+          : []
+      for (const element of under) {
+        const id = element.closest('.react-flow__node')?.getAttribute('data-id')
+        if (!id || id === draggedId) continue
+        const node = current.nodes.find((candidate) => candidate.id === id)
+        return node && heldOf(node) ? id : undefined
+      }
+      return undefined
+    },
+    [heldOf, store],
+  )
+
+  const onNodeDrag: OnNodeDrag<CanvasFlowNode> = useCallback(
+    (event, node, dragged) => {
+      const target =
+        dragged.length === 1 && 'clientX' in event
+          ? inputUnder(event, node.id)
+          : undefined
+      setCombineTarget((previous) => (previous === target ? previous : target))
+    },
+    [inputUnder],
+  )
+
+  const onNodeDragStop: OnNodeDrag<CanvasFlowNode> = useCallback(
+    (event, node, dragged) => {
+      setCombineTarget(undefined)
       const current = store.getState().view?.patch
       if (!current) return
-      const edits: Array<PatchEdit> = []
-      for (const moved of dragged) {
-        const node = current.nodes.find(
-          (candidate) => candidate.id === moved.id,
+      // One input let go over another: add it to that one.
+      const target =
+        dragged.length === 1 && 'clientX' in event
+          ? inputUnder(event, node.id)
+          : undefined
+      if (target) {
+        const combined = combineInputs(
+          current,
+          [target, node.id],
+          heldOf,
+          target,
         )
-        if (!node) continue
-        const before = positionOf(node, current.nodes.indexOf(node))
+        if (combined) return edit(combined.edits)
+      }
+      // Several things moved at once can change one node's `ui` twice (the node and
+      // its result card), so collect per node before making edits.
+      const next = new Map<string, JsonValue>()
+      const withPending = (found: Node): Node =>
+        next.has(found.id) ? { ...found, ui: next.get(found.id) } : found
+      const movedTo = new Map(dragged.map((moved) => [moved.id, moved.position]))
+      for (const moved of dragged) {
+        if (ownerOfResult(moved.id)) continue
+        const found = current.nodes.find((candidate) => candidate.id === moved.id)
+        if (!found) continue
+        const before = positionOf(found, current.nodes.indexOf(found))
         if (
           Math.round(before.x) === Math.round(moved.position.x) &&
           Math.round(before.y) === Math.round(moved.position.y)
         )
           continue
-        edits.push({
-          edit: 'set_ui',
-          node_id: node.id,
-          ui: uiAt(node, moved.position),
-        })
+        next.set(found.id, uiAt(withPending(found), moved.position))
       }
-      edit(edits)
+      for (const moved of dragged) {
+        const ownerId = ownerOfResult(moved.id)
+        if (!ownerId) continue
+        const owner = current.nodes.find((candidate) => candidate.id === ownerId)
+        if (!owner) continue
+        const ownerAt =
+          movedTo.get(ownerId) ??
+          positionOf(owner, current.nodes.indexOf(owner))
+        const offset = {
+          x: Math.round(moved.position.x - ownerAt.x),
+          y: Math.round(moved.position.y - ownerAt.y),
+        }
+        const before = keptResultOffset(owner)
+        if (before && before.x === offset.x && before.y === offset.y) continue
+        next.set(ownerId, uiWithResultOffset(withPending(owner), offset))
+      }
+      edit(
+        [...next].map(([nodeId, ui]): PatchEdit => ({
+          edit: 'set_ui',
+          node_id: nodeId,
+          ui,
+        })),
+      )
     },
-    [edit, store],
+    [edit, heldOf, inputUnder, store],
   )
 
   const connect = useCallback(
     (drawn: DrawnConnection) => {
       const current = store.getState().view?.patch
       if (!current) return
+      // A result card stands for its step; nothing can be wired into a result.
+      if (ownerOfResult(drawn.target)) return
+      const source = wiringNodeOf(drawn.source)
+      if (source === drawn.target) return
+      // An input holds what a person put in it; it takes nothing from a wire.
+      const target = current.nodes.find((node) => node.id === drawn.target)
+      if (!target || heldOf(target)) return
       const id = freshId('w', (candidate) =>
         current.wires.some((wire) => wire.id === candidate),
       )
-      edit([{ edit: 'connect', wire: wireFor(current, drawn, id) }])
+      edit([
+        { edit: 'connect', wire: wireFor(current, { ...drawn, source }, id) },
+      ])
     },
-    [edit, store],
+    [edit, heldOf, store],
   )
 
   const onConnect: OnConnect = useCallback(
@@ -277,6 +569,17 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
     },
     [connect],
   )
+
+  /** Where to draw the node list so it stays inside the canvas. */
+  const placeList = useCallback((clientX: number, clientY: number): Point => {
+    const bounds = wrapper.current?.getBoundingClientRect()
+    const within = (value: number, room: number) =>
+      Math.max(8, Math.min(value, Math.max(8, room)))
+    return {
+      x: within(clientX - (bounds?.left ?? 0), (bounds?.width ?? 0) - 300),
+      y: within(clientY - (bounds?.top ?? 0), (bounds?.height ?? 0) - 380),
+    }
+  }, [])
 
   const onConnectEnd: OnConnectEnd = useCallback(
     (event, state: FinalConnectionState) => {
@@ -288,7 +591,7 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
       const onNode = under
         ?.closest('.react-flow__node')
         ?.getAttribute('data-id')
-      const fromId = state.fromNode.id
+      const fromId = wiringNodeOf(state.fromNode.id)
       const fromHandle = state.fromHandle
       const current = store.getState().view?.patch
       if (!current) return
@@ -309,15 +612,11 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
           })
         return
       }
-      const bounds = wrapper.current?.getBoundingClientRect()
       const flowPoint = flow.screenToFlowPosition({
         x: point.clientX,
         y: point.clientY,
       })
-      const at = {
-        x: point.clientX - (bounds?.left ?? 0),
-        y: point.clientY - (bounds?.top ?? 0),
-      }
+      const at = placeList(point.clientX, point.clientY)
       if (fromOutput) {
         const from = current.nodes.find((node) => node.id === fromId)
         const takes = outputKinds(
@@ -340,7 +639,7 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
         })
       }
     },
-    [connect, flow, specFor, store],
+    [connect, flow, placeList, specFor, store],
   )
 
   const addNode = useCallback(
@@ -360,7 +659,8 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
       const wireId = freshId('w', (candidate) =>
         current.wires.some((wire) => wire.id === candidate),
       )
-      if (place.from)
+      // An input takes nothing from a wire, so a wire waiting for it is dropped.
+      if (place.from && !heldField(spec))
         edits.push({
           edit: 'connect',
           wire: wireFor(withNode, { ...place.from, target: id }, wireId),
@@ -378,6 +678,7 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
             wireId,
           ),
         })
+      if (heldField(spec)) askFocus(id)
       edit(edits)
       setPalette(undefined)
     },
@@ -386,37 +687,50 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
 
   const openPaletteAt = useCallback(
     (clientX: number, clientY: number) => {
-      const bounds = wrapper.current?.getBoundingClientRect()
       setPalette({
-        at: {
-          x: clientX - (bounds?.left ?? 0),
-          y: clientY - (bounds?.top ?? 0),
-        },
+        at: placeList(clientX, clientY),
         flow: flow.screenToFlowPosition({ x: clientX, y: clientY }),
       })
     },
-    [flow],
+    [flow, placeList],
   )
 
-  const selectedIds = useCallback(
-    () => nodes.filter((node) => node.selected).map((node) => node.id),
-    [nodes],
+  useImperativeHandle(
+    handle,
+    () => ({
+      openNodeList: () => {
+        const bounds = wrapper.current?.getBoundingClientRect()
+        openPaletteAt(
+          (bounds?.left ?? 0) + (bounds?.width ?? 600) / 2 - 144,
+          (bounds?.top ?? 0) + (bounds?.height ?? 400) / 3,
+        )
+      },
+      toggleOutline: () => {
+        const views = useScopedCanvasViews.getState()
+        const viewId = `patch-view:${patchId}`
+        views.setOutlineMode(viewId, !views.views[viewId]?.outlineMode)
+      },
+    }),
+    [openPaletteAt, patchId],
   )
 
   const addHeld = useCallback(
-    (items: Array<Item>, at: Point) => {
+    (items: Array<Item>, at: Point, options: { focus?: boolean } = {}) => {
       const current = store.getState().view?.patch
-      if (!current || items.length === 0) return
+      if (!current || (items.length === 0 && !options.focus)) return
       const id = freshId('n', (candidate) =>
         current.nodes.some((node) => node.id === candidate),
       )
+      if (options.focus) askFocus(id)
       edit([
         {
           edit: 'add_node',
           node: {
             id,
             op: INPUT_OPERATOR,
-            params: { items: items as unknown as JsonValue },
+            ...(items.length
+              ? { params: { items: items as unknown as JsonValue } }
+              : {}),
             ui: { x: Math.round(at.x), y: Math.round(at.y) },
           },
         },
@@ -445,6 +759,103 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
     [addHeld, store],
   )
 
+  /** Selected nodes of the canvas itself, and the steps whose result card is selected. */
+  const selection = useCallback(() => {
+    const chosen = nodes.filter((node) => node.selected).map((node) => node.id)
+    return {
+      nodes: chosen.filter((id) => !ownerOfResult(id)),
+      results: chosen.flatMap((id) => ownerOfResult(id) ?? []),
+    }
+  }, [nodes])
+
+  const combinable = useMemo(() => {
+    const chosen = nodes
+      .filter((node) => node.selected && node.type === 'patch')
+      .map((node) => node.id)
+    return (patch?.nodes ?? [])
+      .filter((node) => chosen.includes(node.id) && heldOf(node))
+      .map((node) => node.id)
+  }, [nodes, patch, heldOf])
+
+  const actions = useMemo<CanvasActions>(
+    () => ({
+      addAfter: (nodeId) => {
+        const current = store.getState().view?.patch
+        const from = current?.nodes.find((node) => node.id === nodeId)
+        if (!current || !from) return
+        // Continue from the result card when the step has one on show.
+        const anchor =
+          wrapper.current?.querySelector(
+            `.react-flow__node[data-id="${CSS.escape(resultIdFor(nodeId))}"]`,
+          ) ??
+          wrapper.current?.querySelector(
+            `.react-flow__node[data-id="${CSS.escape(nodeId)}"]`,
+          )
+        const rect = anchor?.getBoundingClientRect()
+        const edge = { x: rect?.right ?? 0, y: rect?.top ?? 0 }
+        // Far enough along, in canvas units, that the new step's socket names fit in
+        // the space between and do not sit on top of what it follows.
+        const beside = flow.screenToFlowPosition(edge)
+        setPalette({
+          at: placeList(edge.x + 16, edge.y),
+          flow: { x: beside.x + AFTER_GAP, y: beside.y },
+          takes: outputKinds(current, nodeId, '', specFor(from.op)),
+          from: { source: nodeId, target: '' },
+        })
+      },
+      keep: (nodeId, items) => {
+        const card = nodes.find((node) => node.id === resultIdFor(nodeId))
+        const base = card ?? nodes.find((node) => node.id === nodeId)
+        if (!base) return
+        addHeld(structuredClone([...items]), {
+          x: base.position.x,
+          y: base.position.y + (base.measured?.height ?? 200) + 24,
+        })
+      },
+      putResultAway: (nodeId) => {
+        const state = store.getState()
+        const node = state.view?.patch.nodes.find(
+          (candidate) => candidate.id === nodeId,
+        )
+        if (!node) return
+        // What the canvas knew about the card (that it was selected) goes with it.
+        setOverlay(({ [resultIdFor(nodeId)]: _gone, ...rest }) => rest)
+        edit([
+          {
+            edit: 'set_ui',
+            node_id: nodeId,
+            ui: uiPuttingResultAway(node),
+          },
+        ])
+      },
+      select: (nodeId) =>
+        setOverlay((previous) => {
+          const next: Record<string, Overlay> = {}
+          for (const [id, known] of Object.entries(previous))
+            next[id] = known.selected ? { ...known, selected: false } : known
+          next[nodeId] = { ...next[nodeId], selected: true }
+          return next
+        }),
+      showResult: (nodeId) => {
+        const node = store
+          .getState()
+          .view?.patch.nodes.find((candidate) => candidate.id === nodeId)
+        if (!node) return
+        edit([{ edit: 'set_ui', node_id: nodeId, ui: uiShowingResult(node) }])
+      },
+      runAfter: (nodeId) => {
+        const state = store.getState()
+        const fed = new Set(
+          (state.view?.patch.wires ?? [])
+            .filter((wire) => wire.from.node === nodeId)
+            .map((wire) => wire.to.node),
+        )
+        for (const next of fed) void state.run(next)
+      },
+    }),
+    [addHeld, edit, flow, nodes, placeList, specFor, store],
+  )
+
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
       const action = keyAction(event.nativeEvent)
@@ -452,7 +863,7 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
       const state = store.getState()
       const current = state.view?.patch
       if (!current) return
-      const chosen = selectedIds()
+      const chosen = selection()
       switch (action) {
         case 'delete': {
           const edits: Array<PatchEdit> = [
@@ -461,15 +872,30 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
                 current.wires.some(
                   (wire) =>
                     wire.id === wireId &&
-                    !chosen.includes(wire.from.node) &&
-                    !chosen.includes(wire.to.node),
+                    !chosen.nodes.includes(wire.from.node) &&
+                    !chosen.nodes.includes(wire.to.node),
                 ),
               )
               .map((wireId): PatchEdit => ({
                 edit: 'disconnect',
                 wire_id: wireId,
               })),
-            ...chosen.map((nodeId): PatchEdit => ({
+            // Deleting a result card puts that result away; the step stays.
+            ...chosen.results
+              .filter((ownerId) => !chosen.nodes.includes(ownerId))
+              .flatMap((ownerId): Array<PatchEdit> => {
+                const owner = current.nodes.find((node) => node.id === ownerId)
+                return owner
+                  ? [
+                      {
+                        edit: 'set_ui',
+                        node_id: ownerId,
+                        ui: uiPuttingResultAway(owner),
+                      },
+                    ]
+                  : []
+              }),
+            ...chosen.nodes.map((nodeId): PatchEdit => ({
               edit: 'remove_node',
               node_id: nodeId,
             })),
@@ -478,6 +904,9 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
           event.preventDefault()
           setSelectedEdges(new Set())
           edit(edits)
+          // The node that had the keyboard is gone; keep the keyboard on the canvas so
+          // the next key (undo, most likely) still means something.
+          surface.current?.focus()
           return
         }
         case 'run': {
@@ -485,10 +914,22 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
           const inField = (event.target as HTMLElement)
             .closest('[data-node-id]')
             ?.getAttribute('data-node-id')
-          const targets = inField ? [inField] : chosen
+          const targets = inField
+            ? [inField]
+            : [...chosen.nodes, ...chosen.results]
           if (targets.length === 0) return
           event.preventDefault()
-          for (const nodeId of targets) void state.run(nodeId)
+          // Typing that has not been set down yet is set down first.
+          if (document.activeElement instanceof HTMLElement && inField)
+            document.activeElement.blur()
+          for (const nodeId of targets) {
+            const node = current.nodes.find(
+              (candidate) => candidate.id === nodeId,
+            )
+            // An input does nothing itself: send it on to what it feeds.
+            if (node && heldOf(node)) actions.runAfter(nodeId)
+            else void state.run(nodeId)
+          }
           return
         }
         case 'undo':
@@ -500,14 +941,15 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
           state.redo()
           return
         case 'duplicate': {
-          if (chosen.length === 0) return
+          if (chosen.nodes.length === 0) return
           event.preventDefault()
           const picked = current.nodes.filter((node) =>
-            chosen.includes(node.id),
+            chosen.nodes.includes(node.id),
           )
           const inner = current.wires.filter(
             (wire) =>
-              chosen.includes(wire.from.node) && chosen.includes(wire.to.node),
+              chosen.nodes.includes(wire.from.node) &&
+              chosen.nodes.includes(wire.to.node),
           )
           edit(
             copyNodes(
@@ -519,16 +961,16 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
           return
         }
         case 'copy': {
-          if (chosen.length === 0) return
+          if (chosen.nodes.length === 0) return
           clipboard = {
             nodes: structuredClone(
-              current.nodes.filter((node) => chosen.includes(node.id)),
+              current.nodes.filter((node) => chosen.nodes.includes(node.id)),
             ),
             wires: structuredClone(
               current.wires.filter(
                 (wire) =>
-                  chosen.includes(wire.from.node) &&
-                  chosen.includes(wire.to.node),
+                  chosen.nodes.includes(wire.from.node) &&
+                  chosen.nodes.includes(wire.to.node),
               ),
             ),
           }
@@ -543,7 +985,7 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
           return
       }
     },
-    [edit, openPaletteAt, selectedEdges, selectedIds, store],
+    [actions, edit, heldOf, openPaletteAt, selectedEdges, selection, store],
   )
 
   const onPaste = useCallback(
@@ -557,20 +999,10 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
         void addFilesAt(files, center)
         return
       }
-      const text = event.clipboardData.getData('text/plain')
-      if (text.trim()) {
+      const pasted = itemForText(event.clipboardData.getData('text/plain'))
+      if (pasted) {
         event.preventDefault()
-        addHeld(
-          [
-            looksLikeUrl(text)
-              ? {
-                  kind: kindForUrl(text.trim()),
-                  body: { at: 'ref', uri: text.trim() },
-                }
-              : { kind: 'text/plain', body: { at: 'inline', value: text } },
-          ],
-          center,
-        )
+        addHeld([pasted], center)
         return
       }
       const current = store.getState().view?.patch
@@ -594,117 +1026,146 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
         x: event.clientX,
         y: event.clientY,
       })
-      if (files.length) void addFilesAt(files, at)
-      else
-        addHeld(
-          [
-            looksLikeUrl(text)
-              ? {
-                  kind: kindForUrl(text.trim()),
-                  body: { at: 'ref', uri: text.trim() },
-                }
-              : { kind: 'text/plain', body: { at: 'inline', value: text } },
-          ],
-          at,
-        )
+      if (files.length) return void addFilesAt(files, at)
+      const dropped = itemForText(text)
+      if (dropped) addHeld([dropped], at)
     },
     [addFilesAt, addHeld, flow],
   )
 
-  const onSelectionChange: OnSelectionChangeFunc<PatchFlowNode, PatchFlowEdge> =
-    useCallback(({ edges: chosen }) => {
-      setSelectedEdges((previous) => {
-        const next = new Set(chosen.map((edge) => edge.id))
-        if (
-          next.size === previous.size &&
-          [...next].every((id) => previous.has(id))
-        )
-          return previous
-        return next
-      })
-    }, [])
+  const onSelectionChange: OnSelectionChangeFunc<
+    CanvasFlowNode,
+    PatchFlowEdge
+  > = useCallback(({ edges: chosen }) => {
+    setSelectedEdges((previous) => {
+      const next = new Set(chosen.map((edge) => edge.id))
+      if (
+        next.size === previous.size &&
+        [...next].every((id) => previous.has(id))
+      )
+        return previous
+      return next
+    })
+  }, [])
 
   if (!patch || !patchId) return null
 
   return (
-    <div
-      className="relative h-full w-full"
-      onPaste={onPaste}
-      onPointerMove={(event) => {
-        pointer.current = { x: event.clientX, y: event.clientY }
-      }}
-    >
-      <SharedCanvasHost<PatchFlowNode, PatchFlowEdge>
-        canvasId={`patch:${patchId}`}
-        canvasViewId={`patch-view:${patchId}`}
-        title={title}
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
-        onNodesChange={onNodesChange}
-        onNodeDragStop={onNodeDragStop}
-        onConnect={onConnect}
-        onConnectEnd={onConnectEnd}
-        isValidConnection={() => true}
-        onBeforeDelete={async () => false}
-        onSelectionChange={onSelectionChange}
-        onDoubleClick={(event: MouseEvent<HTMLDivElement>) => {
-          if (
-            (event.target as HTMLElement).classList.contains('react-flow__pane')
-          )
-            openPaletteAt(event.clientX, event.clientY)
-        }}
-        onPaneClick={() => setPalette(undefined)}
+    <CanvasActionsContext.Provider value={actions}>
+      <div
+        ref={surface}
+        // Focusable so that a click on empty canvas, or deleting the node that had the
+        // keyboard, leaves the keyboard with the canvas.
+        tabIndex={-1}
+        className="relative h-full w-full outline-none"
         onKeyDown={onKeyDown}
-        onDragOver={(event) => {
-          if (
-            event.dataTransfer.types.includes('Files') ||
-            event.dataTransfer.types.includes('text/plain')
-          )
-            event.preventDefault()
+        onPaste={onPaste}
+        onPointerMove={(event) => {
+          pointer.current = { x: event.clientX, y: event.clientY }
         }}
-        onDrop={onDrop}
-        showHeader={false}
-        wrapperRef={wrapper}
-        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
-        afterFlow={
-          <>
-            {palette && (
-              <Palette
-                operators={catalog}
-                at={palette.at}
-                takes={palette.takes}
-                onPick={(spec) => addNode(spec, palette)}
-                onClose={() => setPalette(undefined)}
-              />
-            )}
-            {error && (
-              <div
-                role="status"
-                className="absolute bottom-3 left-1/2 z-40 flex max-w-md -translate-x-1/2 items-center gap-2 rounded-md border border-separator bg-raised/95 px-3 py-1.5 text-xs text-ink shadow-md"
-              >
-                <span className="min-w-0 flex-1">{error}</span>
-                <button
-                  type="button"
-                  onClick={() => store.getState().clearError()}
-                  className="shrink-0 rounded px-1 text-ink-muted hover:bg-hover hover:text-ink"
+      >
+        <SharedCanvasHost<CanvasFlowNode, PatchFlowEdge>
+          canvasId={`patch:${patchId}`}
+          canvasViewId={`patch-view:${patchId}`}
+          title={title}
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          onNodesChange={onNodesChange}
+          onNodeDrag={onNodeDrag}
+          onNodeDragStop={onNodeDragStop}
+          onConnect={onConnect}
+          onConnectEnd={onConnectEnd}
+          isValidConnection={() => true}
+          onBeforeDelete={async () => false}
+          onSelectionChange={onSelectionChange}
+          onDoubleClick={(event: MouseEvent<HTMLDivElement>) => {
+            // Double-click empty canvas and start typing: the person's action is the input.
+            if (
+              (event.target as HTMLElement).classList.contains(
+                'react-flow__pane',
+              )
+            )
+              addHeld(
+                [],
+                flow.screenToFlowPosition({
+                  x: event.clientX,
+                  y: event.clientY,
+                }),
+                { focus: true },
+              )
+          }}
+          onPaneClick={() => setPalette(undefined)}
+          onDragOver={(event) => {
+            if (
+              event.dataTransfer.types.includes('Files') ||
+              event.dataTransfer.types.includes('text/plain')
+            )
+              event.preventDefault()
+          }}
+          onDrop={onDrop}
+          showHeader={false}
+          // The surface offers the list view itself, out of the way of the canvas.
+          showFloatingOutlineToggle={false}
+          wrapperRef={wrapper}
+          fitView={false}
+          fitViewOptions={FIT}
+          afterFlow={
+            <>
+              {palette && (
+                <Palette
+                  operators={catalog}
+                  at={palette.at}
+                  takes={palette.takes}
+                  onPick={(spec) => addNode(spec, palette)}
+                  onClose={() => setPalette(undefined)}
+                />
+              )}
+              {combinable.length > 1 && (
+                <div className="absolute top-3 left-1/2 z-30 -translate-x-1/2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const current = store.getState().view?.patch
+                      const combined =
+                        current && combineInputs(current, combinable, heldOf)
+                      if (combined) edit(combined.edits)
+                    }}
+                    className="rounded-md border border-separator bg-raised/95 px-2.5 py-1 text-xs font-medium text-ink shadow-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+                  >
+                    Combine into one
+                  </button>
+                </div>
+              )}
+              {error && (
+                <div
+                  role="status"
+                  className="absolute bottom-3 left-1/2 z-40 flex max-w-md -translate-x-1/2 items-center gap-2 rounded-md border border-separator bg-raised/95 px-3 py-1.5 text-xs text-ink shadow-md"
                 >
-                  Dismiss
-                </button>
-              </div>
-            )}
-            {patch.nodes.length === 0 && !palette && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <p className="rounded-md bg-raised/80 px-3 py-2 text-sm text-ink-muted">
-                  Drop or paste anything here, or double-click to add a node
-                </p>
-              </div>
-            )}
-          </>
-        }
-      />
-    </div>
+                  <span className="min-w-0 flex-1">{error}</span>
+                  <button
+                    type="button"
+                    onClick={() => store.getState().clearError()}
+                    className="shrink-0 rounded px-1 text-ink-muted hover:bg-hover hover:text-ink"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+              {patch.nodes.length === 0 && !palette && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <p className="max-w-xs rounded-md bg-raised/80 px-3 py-2 text-center text-sm text-ink-muted">
+                    Double-click and start typing, or drop or paste anything.
+                    Then drag from it to do something with it.
+                  </p>
+                </div>
+              )}
+            </>
+          }
+        />
+      </div>
+    </CanvasActionsContext.Provider>
   )
 }
 
@@ -712,9 +1173,11 @@ function Canvas({ store, title }: { store: PatchStore; title: string }) {
 export function PatchCanvas({
   store,
   title,
+  handle,
 }: {
   store: PatchStore
   title?: string
+  handle?: Ref<PatchCanvasHandle>
 }) {
   const viewTitle = useStore(
     store,
@@ -723,7 +1186,7 @@ export function PatchCanvas({
   return (
     <PatchStoreContext.Provider value={store}>
       <SharedCanvasProvider>
-        <Canvas store={store} title={title ?? viewTitle} />
+        <Canvas store={store} title={title ?? viewTitle} handle={handle} />
       </SharedCanvasProvider>
     </PatchStoreContext.Provider>
   )
