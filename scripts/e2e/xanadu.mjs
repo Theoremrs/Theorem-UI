@@ -217,6 +217,10 @@ try {
   )
   const shadeOutline = await shade.evaluate((el) => getComputedStyle(el).outlineStyle)
   assert.equal(shadeOutline, 'none', 'original passage must not be boxed')
+  const shadeBoxShadow = await shade.evaluate((el) => getComputedStyle(el).boxShadow)
+  assert.equal(shadeBoxShadow, 'none', 'selected/focused passage must have no left-hand side rail')
+  const shadeBorderLeft = await shade.evaluate((el) => getComputedStyle(el).borderLeftWidth)
+  assert.equal(shadeBorderLeft, '0px', 'selected/focused passage must have no left border rail')
   const evapColor = await block('Evaporation cools').evaluate((el) => getComputedStyle(el.querySelector('.aui-md') ?? el).color)
   const breezeColor = await breeze.evaluate((el) => getComputedStyle(el.querySelector('.aui-md') ?? el).color)
   assert.notEqual(breezeColor, evapColor, 'moved passage renders as muted gray trace')
@@ -746,6 +750,11 @@ try {
   await restoredNote
     .getByText('Check the afternoon shade.', { exact: true })
     .waitFor()
+  const commentBorderLeft = await restoredNote
+    .locator('[data-annotation-id]')
+    .first()
+    .evaluate((el) => getComputedStyle(el).borderLeftWidth)
+  assert.equal(commentBorderLeft, '0px', 'pinned comment must have no left-hand side rail')
   const mainHistory = await chat.json('/threads/' + encodeURIComponent(origin))
   const sideHistory = await chat.json(
     '/threads/' + encodeURIComponent(report.discussion),
@@ -888,6 +897,8 @@ try {
   }
   const marginTerm = rail.locator('[data-slot="expressive-terminal"]').first()
   await marginTerm.waitFor({ timeout: 15000 })
+  const termBoxShadow = await marginTerm.evaluate((el) => getComputedStyle(el).boxShadow)
+  assert.equal(termBoxShadow, 'none', 'terminal card must have no left-hand inset side rail')
   await shot('terminal-live')
   await page.emulateMedia({ colorScheme: 'light' })
   await page.evaluate(() => {

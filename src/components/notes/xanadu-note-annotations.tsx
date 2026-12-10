@@ -122,7 +122,7 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
                 key={note.annotationId}
                 data-slot="xanadu-note-annotation-item"
                 data-annotation-id={note.annotationId}
-                className="border-l border-separator pl-2.5"
+                className="flex flex-col gap-1"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span
@@ -200,7 +200,7 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
                     </div>
                   </form>
                 ) : (
-                  <p className="mt-1 whitespace-pre-wrap text-ink">
+                  <p className="whitespace-pre-wrap text-ink">
                     {textBody}
                   </p>
                 )}
