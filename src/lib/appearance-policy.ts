@@ -120,6 +120,24 @@ export const TEXT_RECIPES = {
     tracking: '0.01em',
     scale: 'ui',
   },
+  // Source card title and description (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 T-01/T-02):
+  // 14/20 medium title and 13/19 description following the content text scale.
+  'source.title': {
+    family: 'text',
+    size: 14 / 16,
+    lineHeight: 20 / 14,
+    weight: 500,
+    tracking: 'normal',
+    scale: 'content',
+  },
+  'source.description': {
+    family: 'text',
+    size: 13 / 16,
+    lineHeight: 19 / 13,
+    weight: 400,
+    tracking: 'normal',
+    scale: 'content',
+  },
   // Paper Mono at 14px carries the x-height JetBrains Mono had at 13px.
   code: {
     family: 'mono',

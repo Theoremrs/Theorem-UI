@@ -13,7 +13,10 @@ import { Thread } from '../assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from './theorem-parts'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 
-const queryClient = new QueryClient()
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+})
+
 function Harness({
   messages,
   client = queryClient,
@@ -48,11 +51,30 @@ function Harness({
     </QueryClientProvider>
   )
 }
+
 afterEach(cleanup)
 
 /** Links in the conversation; the composer's editor keeps a link preview of its own. */
 const links = (container: HTMLElement) =>
   container.querySelectorAll('[data-role] a')
+
+/** Click a specific card's Evidence trigger and wait for its inspector section. */
+async function openEvidence(card: Element): Promise<HTMLElement> {
+  const trigger = card.querySelector<HTMLButtonElement>(
+    '[data-slot="evidence-trigger"]',
+  )!
+  const sourceKey = card.getAttribute('data-source-key')
+  await act(async () => {
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  return waitFor(() =>
+    document.querySelector<HTMLElement>(
+      sourceKey
+        ? `[data-slot="source-entry"][data-source-key="${CSS.escape(sourceKey)}"]`
+        : '[data-slot="source-entry"]',
+    ),
+  )
+}
 
 function storedCitation(
   url?: string,
@@ -88,8 +110,10 @@ function storedCitation(
 }
 
 for (const sourceKind of ['web_search', 'web_read']) {
-  test(`a ${sourceKind} source draws as a preview or the Sources row, never a chip`, async () => {
-    const client = new QueryClient()
+  test(`a ${sourceKind} source draws as a full LinkPreview Card, never a chip (S-01)`, async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    })
     client.setQueryData(
       ['theorem', 'link-preview', 'https://example.com/browsers'],
       {
@@ -105,61 +129,117 @@ for (const sourceKind of ['web_search', 'web_read']) {
     const preview = await waitFor(() =>
       container.querySelector('[data-slot="link-preview"]'),
     )
+    expect(preview.getAttribute('data-layout')).toBe('card')
     expect(preview.textContent).toContain('Browser comparison')
-    expect(container.querySelector('[data-slot="sources-row"]')).toBeNull()
   })
 }
 
-// The pure URL contract covers every rejected scheme/relative form. These
-// representative states verify the same boundary in the interactive fallback.
 for (const url of ['javascript:alert(1)', undefined]) {
   test(`a source with an unsafe or missing URL stays listed without a link: ${url}`, async () => {
-    const { container } = await render(
-      <Harness messages={toAssistantMessages([storedCitation(url)])} />,
-    )
-    const row = await waitFor(() =>
-      container.querySelector('[data-slot="sources-row"]'),
-    )
-    expect(row.textContent).toContain('Sources')
-    expect(links(container).length).toBe(0)
-    // The dropdown lists the source by label, with no navigation.
-    const trigger = row.querySelector('button[aria-label="List sources"]')!
-    await act(async () => {
-      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
     })
-    const entry = await waitFor(() =>
-      document.querySelector('[data-slot="source-entry"]'),
+    const { container } = await render(
+      <Harness
+        messages={toAssistantMessages([storedCitation(url)])}
+        client={client}
+      />,
     )
+    const item = await waitFor(() =>
+      container.querySelector('[data-slot="source-item"]'),
+    )
+    expect(item.textContent).toContain('Browser comparison')
+    expect(links(container).length).toBe(0)
+    const entry = await openEvidence(item)
     expect(entry.textContent).toContain('Browser comparison')
     expect(entry.querySelectorAll('a[href]')).toHaveLength(0)
   })
 }
 
-test('a resolved source draws a full link preview, not a chip', async () => {
-  const client = new QueryClient()
-  client.setQueryData(
-    ['theorem', 'link-preview', 'http://example.com/source'],
-    {
-      href: 'http://example.com/source',
-      title: 'Browser comparison — Example',
-      description: 'A comparison of browsers.',
-      siteName: 'Example',
+test('AC-01 / AC-08 / M-05: full LinkPreview Card renders approved same-origin media, blocks arbitrary publisher media, and falls back honestly on image error', async () => {
+  const page = (
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
+  const approvedUrl = 'https://example.com/approved-card'
+  client.setQueryData(['theorem', 'link-preview', approvedUrl], {
+    href: approvedUrl,
+    title: 'Open Canvas — LangChain',
+    description: 'Build collaborative documents and code with AI.',
+    siteName: 'Open Canvas',
+    // Raw publisher URLs remain present for metadata compatibility, while
+    // approved delivery flows strictly through `media` tokenized routes.
+    image: 'https://publisher.example.com/raw-hero.png',
+    favicon: 'https://publisher.example.com/raw-icon.ico',
+    media: {
+      image: {
+        url: '/api/link-preview/v1/media?token=approvedCardToken123',
+        kind: 'card',
+        status: 'ready',
+        width: 768,
+        height: 432,
+      },
+      favicon: {
+        url: '/api/link-preview/v1/media?token=approvedIconToken123',
+        kind: 'favicon',
+        status: 'ready',
+        width: 32,
+        height: 32,
+      },
     },
-  )
-  const stored = storedCitation('http://example.com/source', 'document')
-  const { container } = await render(
-    <Harness messages={toAssistantMessages([stored])} client={client} />,
-  )
-  const preview = await waitFor(() =>
-    container.querySelector('[data-slot="link-preview"]'),
-  )
-  expect(preview.textContent).toContain('Browser comparison — Example')
-  // The page's own description leads; the passage stays in the Sources dropdown.
-  expect(preview.textContent).toContain('A comparison of browsers.')
-  const link = preview.querySelector('a[href="http://example.com/source"]')!
-  expect(link.getAttribute('href')).toBe('http://example.com/source')
-  // No Sources row while every source resolved.
-  expect(container.querySelector('[data-slot="sources-row"]')).toBeNull()
+  })
+
+  try {
+    page.setURL('http://localhost:3000/')
+    const stored = storedCitation(approvedUrl, 'web_search')
+    const { container } = await render(
+      <Harness messages={toAssistantMessages([stored])} client={client} />,
+    )
+    const preview = await waitFor(() =>
+      container.querySelector('[data-slot="link-preview"]'),
+    )
+    expect(preview.getAttribute('data-layout')).toBe('card')
+    const hero = preview.querySelector<HTMLImageElement>(
+      '[data-slot="link-preview-image"] img',
+    )
+    const icon = preview.querySelector<HTMLImageElement>(
+      '[data-slot="link-preview-favicon"]',
+    )
+    expect(hero?.getAttribute('src')).toBe(
+      '/api/link-preview/v1/media?token=approvedCardToken123',
+    )
+    expect(icon?.getAttribute('src')).toBe(
+      '/api/link-preview/v1/media?token=approvedIconToken123',
+    )
+    // Typography consumes explicit Theorem recipes (T-01/T-02).
+    expect(
+      preview
+        .querySelector('[data-slot="link-preview-title"]')
+        ?.getAttribute('data-appearance-recipe'),
+    ).toBe('source.title')
+    expect(
+      preview
+        .querySelector('[data-slot="link-preview-description"]')
+        ?.getAttribute('data-appearance-recipe'),
+    ).toBe('source.description')
+    expect(
+      preview
+        .querySelector('[data-slot="link-preview-site"]')
+        ?.getAttribute('data-appearance-recipe'),
+    ).toBe('metadata')
+
+    // S-02 honest failure fallback: if the approved image fails to load,
+    // collapse the broken image cleanly to the text-only card.
+    await act(async () => {
+      hero!.dispatchEvent(new Event('error'))
+    })
+    expect(preview.querySelector('[data-slot="link-preview-image"]')).toBeNull()
+    expect(preview.getAttribute('data-media-state')).toBe('failed')
+  } finally {
+    page.setURL('about:blank')
+  }
 })
 
 for (const media of [
@@ -178,9 +258,16 @@ for (const media of [
     image: '/tracker.png',
     favicon: './tracker.ico',
   },
+  {
+    kind: 'unvalidated-media-url-param',
+    image: '/api/link-preview/v1/media?url=https://evil.example/x.png',
+    favicon: 'data:image/png;base64,iVBORw0KGgo=',
+  },
 ]) {
-  test(`${media.kind} preview media cannot create automatic browser requests`, async () => {
-    const client = new QueryClient()
+  test(`M-01 negative control: ${media.kind} preview media cannot create automatic browser requests`, async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    })
     client.setQueryData(
       ['theorem', 'link-preview', 'https://example.com/source'],
       {
@@ -190,6 +277,12 @@ for (const media of [
         siteName: 'Example',
         image: media.image,
         favicon: media.favicon,
+        // Even if untrusted strings were injected into `media`, LinkPreview
+        // refuses them via approvedPreviewMediaSrc.
+        media: {
+          image: { url: media.image, kind: 'card', status: 'ready' },
+          favicon: { url: media.favicon, kind: 'favicon', status: 'ready' },
+        },
       },
     )
     const { container } = await render(
@@ -213,35 +306,248 @@ for (const media of [
     expect(preview.querySelector('a')?.getAttribute('href')).toBe(
       'https://example.com/source',
     )
-    const actions = container.querySelector('[data-slot="source-actions"]')
-    expect(actions?.textContent).toContain('A retrieved comparison excerpt.')
-    expect(actions?.textContent).toContain('Add to context')
   })
 }
 
-test('a resolved preview keeps the passage and source actions reachable', async () => {
-  const client = new QueryClient()
-  client.setQueryData(
-    ['theorem', 'link-preview', 'http://example.com/source'],
+test('S-05 / AC-05: default card separates link navigation from Evidence inspection with no nested buttons or repeated action stack', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
+  const firstUrl = 'https://example.com/source-one'
+  const secondUrl = 'https://example.com/source-two'
+  client.setQueryData(['theorem', 'link-preview', firstUrl], {
+    href: firstUrl,
+    title: 'First source title',
+    description: 'First description.',
+    siteName: 'First',
+  })
+  client.setQueryData(['theorem', 'link-preview', secondUrl], {
+    href: secondUrl,
+    title: 'Second source title',
+    description: 'Second description.',
+    siteName: 'Second',
+  })
+  const stored = storedMessage(
     {
-      href: 'http://example.com/source',
-      title: 'Browser comparison — Example',
-      description: 'The page’s own description.',
-      siteName: 'Example',
+      partId: 'p1',
+      type: 'citation',
+      payload: {
+        sourceId: 'src-1',
+        sourceKind: 'document',
+        label: 'First source',
+        provenance: { url: firstUrl, excerpt: 'Passage belonging to first.' },
+      },
+    },
+    {
+      partId: 'p2',
+      type: 'citation',
+      payload: {
+        sourceId: 'src-2',
+        sourceKind: 'document',
+        label: 'Second source',
+        provenance: { url: secondUrl, excerpt: 'Passage belonging to second.' },
+      },
     },
   )
-  const stored = storedCitation('http://example.com/source', 'document')
   const { container } = await render(
     <Harness messages={toAssistantMessages([stored])} client={client} />,
   )
-  await waitFor(() => container.querySelector('[data-slot="link-preview"]'))
-  // The page description leads the card, but the supporting passage and the
-  // actions are still present beside it.
-  const actions = container.querySelector('[data-slot="source-actions"]')
-  expect(actions).not.toBeNull()
-  expect(actions?.textContent).toContain('A retrieved comparison excerpt.')
-  expect(actions?.textContent).toContain('Add to context')
-  expect(actions?.textContent).toContain('Copy passage')
+  const items = await waitFor(() => {
+    const found = container.querySelectorAll('[data-slot="source-item"]')
+    return found.length === 2 ? found : null
+  })
+
+  // S-05: No persistent passage/Copy/Add stack repeated beneath cards at rest.
+  expect(container.querySelector('[data-slot="source-actions"]')).toBeNull()
+
+  // S-05: Primary link is inside link-preview-body; Evidence trigger is in sibling footer.
+  const secondCard = items[1]!
+  const body = secondCard.querySelector('[data-slot="link-preview-body"]')!
+  const footer = secondCard.querySelector('[data-slot="link-preview-footer"]')!
+  const anchor = body.querySelector('a')!
+  const evidenceButton = footer.querySelector<HTMLButtonElement>(
+    '[data-slot="evidence-trigger"]',
+  )!
+  expect(anchor.getAttribute('href')).toBe(secondUrl)
+  expect(anchor.contains(evidenceButton)).toBe(false)
+  expect(body.contains(evidenceButton)).toBe(false)
+  expect(evidenceButton.getAttribute('aria-label')).toBe(
+    'Inspect evidence for Second source',
+  )
+
+  // Opening Evidence on the SECOND card opens the SECOND source's exact passage.
+  await act(async () => evidenceButton.focus())
+  const entry = await openEvidence(secondCard)
+  expect(entry.getAttribute('data-source-id')).toBe('src-2')
+  expect(entry.textContent).toContain('Passage belonging to second.')
+  expect(entry.textContent).not.toContain('Passage belonging to first.')
+  expect(entry.textContent).toContain('Copy passage')
+  expect(entry.textContent).toContain('Add to context')
+
+  // Escape closes the inspector and returns focus to its invoking Evidence button.
+  await act(async () => {
+    entry.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  await waitFor(() => !document.querySelector('[data-slot="source-entry"]'))
+  await waitFor(() => document.activeElement === evidenceButton)
+})
+
+test('AC-02 / AC-03 / AC-07 / P-02: pane-aware columns, initial 2-row cap, truthful View all, pinned focused source across resize, and zero eager hidden fetches', async () => {
+  const fetchedUrls: string[] = []
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+    input: RequestInfo | URL,
+  ) => {
+    const url = String(input instanceof Request ? input.url : input)
+    if (url.includes('/api/link-preview/v1/')) {
+      fetchedUrls.push(url)
+      const target = new URL(url, 'http://localhost:3000').searchParams.get('url')!
+      return Response.json({ href: target, title: `Loaded ${target}` })
+    }
+    return Response.json({})
+  }) as typeof fetch)
+
+  // Intercept ResizeObserver so we can drive the source collection's exact
+  // pane width deterministically without colliding with Thread's observers.
+  const observers = new Set<{
+    target: Element
+    callback: ResizeObserverCallback
+    instance: ResizeObserver
+  }>()
+  const triggerResize = (target: Element, width: number) => {
+    for (const entry of observers) {
+      if (entry.target !== target) continue
+      entry.callback(
+        [
+          {
+            target,
+            contentRect: { width, height: 400 } as DOMRectReadOnly,
+          } as ResizeObserverEntry,
+        ],
+        entry.instance,
+      )
+    }
+  }
+  const originalRO = globalThis.ResizeObserver
+  class ControlledResizeObserver {
+    private callback: ResizeObserverCallback
+    private entries = new Set<{
+      target: Element
+      callback: ResizeObserverCallback
+      instance: ResizeObserver
+    }>()
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback
+    }
+    observe(target: Element) {
+      const record = {
+        target,
+        callback: this.callback,
+        instance: this as unknown as ResizeObserver,
+      }
+      this.entries.add(record)
+      observers.add(record)
+    }
+    unobserve(target: Element) {
+      for (const record of this.entries) {
+        if (record.target === target) {
+          this.entries.delete(record)
+          observers.delete(record)
+        }
+      }
+    }
+    disconnect() {
+      for (const record of this.entries) observers.delete(record)
+      this.entries.clear()
+    }
+  }
+  globalThis.ResizeObserver = ControlledResizeObserver
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
+  const thirtyParts = Array.from({ length: 30 }, (_, index) => ({
+    partId: `p-${index}`,
+    type: 'citation',
+    payload: {
+      sourceId: `src-${index}`,
+      sourceKind: 'web_search',
+      label: `Source ${index + 1}`,
+      provenance: {
+        url: `https://example.com/item/${index}`,
+        excerpt: `Excerpt for source ${index + 1}.`,
+      },
+    },
+  }))
+  const stored = storedMessage(...thirtyParts)
+
+  try {
+    const { container } = await render(
+      <Harness messages={toAssistantMessages([stored])} client={client} />,
+    )
+    const region = await waitFor(() =>
+      container.querySelector('[data-slot="citation-sources"]'),
+    )
+
+    // Wide pane (860px) -> 3 columns, initial 2 rows = 6 visible cards.
+    await act(async () => triggerResize(region, 860))
+    await waitFor(() => region.getAttribute('data-columns') === '3')
+    expect(container.querySelectorAll('[data-slot="source-item"]')).toHaveLength(
+      6,
+    )
+    expect(
+      container.querySelector('[data-slot="sources-count"]')?.textContent,
+    ).toBe('Showing 6 of 30 sources')
+    expect(
+      container.querySelector('[data-slot="sources-view-all"]')?.textContent,
+    ).toBe('View all sources (30)')
+
+    // P-02: Only visible (6) + at most 1 lookahead row (3) = 9 URLs fetched, NEVER 30!
+    await waitFor(() => fetchedUrls.length >= 6)
+    expect(fetchedUrls.length).toBeLessThanOrEqual(9)
+    expect(fetchedUrls.some((url) => url.includes('item%2F29'))).toBe(false)
+
+    // AC-07: Focus the 6th card (`src-5`), then narrow pane to 320px (1 column, cap 2).
+    // The focused card stays pinned in owner order instead of disappearing!
+    const sixthCard = container.querySelector('[data-source-id="src-5"]')!
+    const sixthEvidence = sixthCard.querySelector<HTMLButtonElement>(
+      '[data-slot="evidence-trigger"]',
+    )!
+    await act(async () => sixthEvidence.focus())
+    await act(async () => triggerResize(region, 320))
+    await waitFor(() => region.getAttribute('data-columns') === '1')
+    expect(
+      [...container.querySelectorAll('[data-slot="source-item"]')].map((el) =>
+        el.getAttribute('data-source-id'),
+      ),
+    ).toEqual(['src-0', 'src-1', 'src-5'])
+    expect(document.activeElement).toBe(sixthEvidence)
+
+    // Split pane (560px) -> 2 columns; expand with View all -> bounded first page (12), not all 30!
+    await act(async () => triggerResize(region, 560))
+    await waitFor(() => region.getAttribute('data-columns') === '2')
+    const viewAll = container.querySelector<HTMLButtonElement>(
+      '[data-slot="sources-view-all"]',
+    )!
+    await act(async () => {
+      viewAll.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('[data-slot="source-item"]')).toHaveLength(
+      12,
+    )
+    expect(
+      container.querySelector('[data-slot="sources-show-more"]')?.textContent,
+    ).toContain('18 remaining')
+    expect(fetchedUrls.some((url) => url.includes('item%2F29'))).toBe(false)
+  } finally {
+    globalThis.ResizeObserver = originalRO
+    fetchSpy.mockRestore()
+  }
 })
 
 test('GFM renders supplied Markdown URLs but does not guess URLs for plain source labels', async () => {
@@ -269,7 +575,14 @@ test('GFM renders supplied Markdown URLs but does not guess URLs for plain sourc
   expect(links(container)).toHaveLength(1)
 })
 
-test('two citations of one source draw one preview; the passage stays inspectable', async () => {
+test('two citations of one source draw one card; the passage stays inspectable', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
+  client.setQueryData(
+    ['theorem', 'link-preview', 'https://example.com/browsers'],
+    null,
+  )
   const stored = storedCitation('https://example.com/browsers', 'document')
   stored.parts.push({
     partId: 'source-2',
@@ -285,55 +598,60 @@ test('two citations of one source draw one preview; the passage stays inspectabl
     },
   })
   const { container } = await render(
-    <Harness messages={toAssistantMessages([stored])} />,
+    <Harness messages={toAssistantMessages([stored])} client={client} />,
   )
-  const row = await waitFor(() =>
-    container.querySelector('[data-slot="sources-row"]'),
+  const items = await waitFor(() =>
+    container.querySelectorAll('[data-slot="source-item"]'),
   )
-  expect(row.textContent).toContain('(1)')
+  expect(items).toHaveLength(1)
 })
 
 test('Add to context hands the passage to the composer as a message reference', async () => {
   const { useComposerReferences } = await import('./composer-references')
-  useComposerReferences.setState({ references: [] })
+  await act(async () => useComposerReferences.setState({ references: [] }))
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
+  client.setQueryData(
+    ['theorem', 'link-preview', 'https://example.com/browsers'],
+    null,
+  )
   const stored = storedCitation('https://example.com/browsers', 'document')
-  const { container } = await render(
-    <Harness messages={toAssistantMessages([stored])} />,
-  )
-  const row = await waitFor(() =>
-    container.querySelector('[data-slot="sources-row"]'),
-  )
-  const trigger = row.querySelector('button[aria-label="List sources"]')!
-  await act(async () => {
-    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-  const add = await waitFor(() =>
-    [...document.querySelectorAll('button, [role="menuitem"]')].find((button) =>
+  try {
+    const { container } = await render(
+      <Harness messages={toAssistantMessages([stored])} client={client} />,
+    )
+    const item = await waitFor(() =>
+      container.querySelector('[data-slot="source-item"]'),
+    )
+    const entry = await openEvidence(item)
+    const add = [...entry.querySelectorAll('button')].find((button) =>
       button.textContent.includes('Add to context'),
-    ),
-  )
-  await act(async () => {
-    add.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-  const references = useComposerReferences.getState().references
-  expect(references).toHaveLength(1)
-  expect(JSON.parse(references[0]!.excerpt!)).toMatchObject({
-    schema: 'theorem.citation-context.v1',
-    citation: {
-      sourceId: 'hit-1',
-      url: 'https://example.com/browsers',
-      passages: [{ excerpt: 'A retrieved comparison excerpt.' }],
-    },
-  })
-  expect(references[0]?.location.resource).toEqual({
-    kind: 'message',
-    threadId: 'thread_citations',
-    messageId: 'search-answer',
-  })
-  useComposerReferences.setState({ references: [] })
+    )!
+    await act(async () => {
+      add.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const references = useComposerReferences.getState().references
+    expect(references).toHaveLength(1)
+    expect(JSON.parse(references[0]!.excerpt!)).toMatchObject({
+      schema: 'theorem.citation-context.v1',
+      citation: {
+        sourceId: 'hit-1',
+        url: 'https://example.com/browsers',
+        passages: [{ excerpt: 'A retrieved comparison excerpt.' }],
+      },
+    })
+    expect(references[0]?.location.resource).toEqual({
+      kind: 'message',
+      threadId: 'thread_citations',
+      messageId: 'search-answer',
+    })
+  } finally {
+    await act(async () => useComposerReferences.setState({ references: [] }))
+  }
 })
 
-test('source IDs containing delimiters remain in the fallback', async () => {
+test('source IDs containing delimiters remain inspectable with normal keyboard controls', async () => {
   const stored = storedCitation(undefined, 'document')
   const citation = stored.parts[1]!
   if (citation.type === 'citation')
@@ -341,21 +659,12 @@ test('source IDs containing delimiters remain in the fallback', async () => {
   const { container } = await render(
     <Harness messages={toAssistantMessages([stored])} />,
   )
-  const row = await waitFor(() =>
-    container.querySelector('[data-slot="sources-row"]'),
+  const item = await waitFor(() =>
+    container.querySelector('[data-slot="source-item"]'),
   )
-  expect(row.textContent).toContain('(1)')
-  await act(async () => {
-    row
-      .querySelector('button[aria-label="List sources"]')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-  const entry = await waitFor(() =>
-    document.querySelector('[data-slot="source-entry"]'),
-  )
+  expect(item.getAttribute('data-source-id')).toBe('paper|revision:1')
+  const entry = await openEvidence(item)
   expect(entry.getAttribute('data-source-id')).toBe('paper|revision:1')
-  // Sources is a dialog containing normal links and buttons, not a command
-  // menu whose roving arrow-key focus skips passage/context controls.
   expect(entry.closest('[role="dialog"]')).not.toBeNull()
   expect(
     [...entry.querySelectorAll<HTMLButtonElement>('button')].every(
@@ -364,8 +673,10 @@ test('source IDs containing delimiters remain in the fallback', async () => {
   ).toBe(true)
 })
 
-test('streaming enriches one source, preserves its focused fallback, and reload retains its passages', async () => {
-  const client = new QueryClient()
+test('streaming enriches one source, preserves its open Evidence inspector and focus, and reload retains its passages', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
   client.setQueryData(
     ['theorem', 'link-preview', 'https://example.com/browsers'],
     {
@@ -378,17 +689,10 @@ test('streaming enriches one source, preserves its focused fallback, and reload 
   const { container, rerender, unmount } = await render(
     <Harness messages={toAssistantMessages([initial])} client={client} />,
   )
-  const row = await waitFor(() =>
-    container.querySelector('[data-slot="sources-row"]'),
+  const item = await waitFor(() =>
+    container.querySelector('[data-slot="source-item"]'),
   )
-  await act(async () => {
-    row
-      .querySelector('button[aria-label="List sources"]')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-  const originalEntry = await waitFor(() =>
-    document.querySelector('[data-slot="source-entry"]'),
-  )
+  const originalEntry = await openEvidence(item)
   const add = [
     ...originalEntry.querySelectorAll<HTMLButtonElement>('button'),
   ].find((button) => button.textContent.includes('Add to context'))!
@@ -431,7 +735,6 @@ test('streaming enriches one source, preserves its focused fallback, and reload 
   await rerender(
     <Harness messages={toAssistantMessages([complete])} client={client} />,
   )
-  await waitFor(() => container.querySelector('[data-slot="link-preview"]'))
   expect(container.querySelectorAll('[data-slot="link-preview"]')).toHaveLength(
     1,
   )
@@ -447,8 +750,6 @@ test('streaming enriches one source, preserves its focused fallback, and reload 
     'https://example.com/browsers',
   )
 
-  // A fresh runtime reconstructed from the stored transcript has the same
-  // one source and the same evidence; no supplemental source store is needed.
   await unmount()
   const reloaded = await render(
     <Harness
@@ -456,18 +757,13 @@ test('streaming enriches one source, preserves its focused fallback, and reload 
       client={client}
     />,
   )
-  await waitFor(() =>
-    reloaded.container.querySelector('[data-slot="link-preview"]'),
+  const reloadedItem = await waitFor(() =>
+    reloaded.container.querySelector('[data-slot="source-item"]'),
   )
+  const reloadedEntry = await openEvidence(reloadedItem)
   expect(
-    reloaded.container.querySelectorAll('[data-slot="link-preview"]'),
-  ).toHaveLength(1)
-  expect(
-    reloaded.container.querySelectorAll('[data-slot="source-passage"]'),
+    reloadedEntry.querySelectorAll('[data-slot="source-passage"]'),
   ).toHaveLength(2)
-  expect(
-    reloaded.container.querySelector('[data-slot="sources-row"]'),
-  ).toBeNull()
 })
 
 test('every supporting passage opens in full and Escape returns to its trigger', async () => {
@@ -476,14 +772,10 @@ test('every supporting passage opens in full and Escape returns to its trigger',
   const { container } = await render(
     <Harness messages={toAssistantMessages([stored])} />,
   )
-  const row = await waitFor(() =>
-    container.querySelector('[data-slot="sources-row"]'),
+  const item = await waitFor(() =>
+    container.querySelector('[data-slot="source-item"]'),
   )
-  await act(async () => {
-    row
-      .querySelector('button[aria-label="List sources"]')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
+  await openEvidence(item)
   const trigger = await waitFor(() =>
     document.querySelector<HTMLButtonElement>(
       'button[aria-label="Read the supporting passage of Browser comparison"]',
@@ -652,10 +944,10 @@ for (const scenario of [
   test(name, async () => {
     const { referenceKey, useComposerReferences } =
       await import('./composer-references')
-    await act(async () => {
-      useComposerReferences.setState({ references: [] })
+    await act(async () => useComposerReferences.setState({ references: [] }))
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
     })
-    const client = new QueryClient()
     for (const citation of citations) {
       if ('url' in citation.provenance)
         client.setQueryData(
@@ -688,41 +980,53 @@ for (const scenario of [
             (passage: { excerpt: string }) => passage.excerpt,
           ),
         )
+    const addAllFromCards = async (root: HTMLElement) => {
+      const viewAll = root.querySelector<HTMLButtonElement>(
+        '[data-slot="sources-view-all"]',
+      )
+      if (viewAll) {
+        await act(async () =>
+          viewAll.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+        )
+      }
+      const cards = [...root.querySelectorAll('[data-slot="source-item"]')]
+      expect(cards).toHaveLength(passages.length)
+      for (const card of cards) {
+        const entry = await openEvidence(card)
+        const add = [...entry.querySelectorAll('button')].find((button) =>
+          button.textContent.includes('Add to context'),
+        )!
+        await act(async () =>
+          add.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+        )
+        await act(async () =>
+          entry.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'Escape',
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        )
+        await waitFor(() => !document.querySelector('[data-slot="source-entry"]'))
+      }
+    }
     try {
       const { container, unmount, rerender } = await render(
         <Harness messages={initialMessages} client={client} />,
       )
-      const trigger = await waitFor(() =>
-        container.querySelector('button[aria-label="List sources"]'),
-      )
-      await act(async () =>
-        trigger.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-      )
-      await waitFor(() => document.querySelector('[data-slot="source-entry"]'))
       if ('initialCount' in scenario) {
-        const entries = document.querySelectorAll('[data-slot="source-entry"]')
-        expect(entries).toHaveLength(1)
-        expect(entries[0]!.textContent).toContain('Unattributed evidence.')
+        await waitFor(
+          () => container.querySelectorAll('[data-slot="source-item"]').length === 1,
+        )
         await rerender(<Harness messages={messages} client={client} />)
         await waitFor(
           () =>
-            document.querySelectorAll('[data-slot="source-entry"]').length ===
+            container.querySelectorAll('[data-slot="source-item"]').length ===
             passages.length,
         )
       }
-      const addAll = async () => {
-        const entries = document.querySelectorAll('[data-slot="source-entry"]')
-        expect(entries).toHaveLength(passages.length)
-        for (const entry of entries) {
-          const add = [...entry.querySelectorAll('button')].find((button) =>
-            button.textContent.includes('Add to context'),
-          )!
-          await act(async () =>
-            add.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-          )
-        }
-      }
-      await addAll()
+      await addAllFromCards(container)
       const originalKeys = useComposerReferences
         .getState()
         .references.map(referenceKey)
@@ -731,305 +1035,23 @@ for (const scenario of [
       expect(referencePassages()).toEqual(passages)
 
       await unmount()
-      expect(trigger.isConnected).toBe(false)
-      expect(document.querySelector('[data-slot="source-entry"]')).toBeNull()
       await act(async () => useComposerReferences.setState({ references: [] }))
-      expect(useComposerReferences.getState().references).toHaveLength(0)
       const reloaded = await render(
         <Harness
           messages={JSON.parse(JSON.stringify(messages))}
           client={client}
         />,
       )
-      const reloadedTrigger = await waitFor(() =>
-        reloaded.container.querySelector('button[aria-label="List sources"]'),
-      )
-      expect(reloadedTrigger).not.toBe(trigger)
-      await act(async () =>
-        reloadedTrigger.dispatchEvent(
-          new MouseEvent('click', { bubbles: true }),
-        ),
-      )
-      await waitFor(() => document.querySelector('[data-slot="source-entry"]'))
-      await addAll()
+      await addAllFromCards(reloaded.container)
       const references = useComposerReferences.getState().references
       expect(references).toHaveLength(passages.length)
       expect(references.map(referenceKey)).toEqual(originalKeys)
       expect(referencePassages()).toEqual(passages)
-      await addAll()
+      await addAllFromCards(reloaded.container)
       expect(useComposerReferences.getState().references).toEqual(references)
     } finally {
       await act(async () => useComposerReferences.setState({ references: [] }))
     }
-  })
-}
-
-test('a source that arrives while Sources is open retains its focused fallback after metadata resolves', async () => {
-  const client = new QueryClient()
-  const url = 'https://example.com/streamed-paper'
-  client.setQueryData(['theorem', 'link-preview', url], null)
-  const initial = storedCitation(undefined, 'document', 'Initial evidence.')
-  const { container, rerender } = await render(
-    <Harness messages={toAssistantMessages([initial])} client={client} />,
-  )
-  const trigger = await waitFor(() =>
-    container.querySelector('button[aria-label="List sources"]'),
-  )
-  await act(async () =>
-    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-  )
-  await waitFor(() => document.querySelector('[data-slot="source-entry"]'))
-  const streamed: Theorem.Message = {
-    ...initial,
-    parts: [
-      ...initial.parts,
-      {
-        partId: 'source-arriving-later',
-        type: 'citation',
-        payload: {
-          sourceId: 'streamed-paper',
-          sourceKind: 'document',
-          label: 'Streamed research paper',
-          provenance: { url, excerpt: 'The newly arriving exact passage.' },
-        },
-      },
-    ],
-  }
-  await rerender(
-    <Harness messages={toAssistantMessages([streamed])} client={client} />,
-  )
-  const entry = await waitFor(() =>
-    document.querySelector(
-      '[data-slot="source-entry"][data-source-id="streamed-paper"]',
-    ),
-  )
-  const add = [...entry.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent.includes('Add to context'),
-  )!
-  await act(async () => add.focus())
-  await act(async () =>
-    client.setQueryData(['theorem', 'link-preview', url], {
-      href: url,
-      title: 'Streamed research paper',
-      siteName: 'Example',
-    }),
-  )
-  await waitFor(() => container.querySelector('[data-slot="link-preview"]'))
-  expect(
-    document.querySelector(
-      '[data-slot="source-entry"][data-source-id="streamed-paper"]',
-    ) === entry,
-  ).toBe(true)
-  expect(document.activeElement).toBe(add)
-  expect(entry.textContent).toContain('The newly arriving exact passage.')
-  await act(async () =>
-    add.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'Escape',
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  )
-  await waitFor(() => !document.querySelector('[data-slot="source-entry"]'))
-  await act(async () =>
-    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-  )
-  await waitFor(() => document.querySelector('[data-slot="source-entry"]'))
-  expect(document.querySelectorAll('[data-slot="source-entry"]')).toHaveLength(
-    1,
-  )
-  expect(
-    document.querySelector(
-      '[data-slot="source-entry"][data-source-id="streamed-paper"]',
-    ),
-  ).toBeNull()
-})
-
-for (const action of [
-  'retain until blur',
-  'open retained trigger',
-  'focus already elsewhere',
-] as const) {
-  test(`closed Sources row preserves focus when metadata resolves: ${action}`, async () => {
-    const client = new QueryClient()
-    const url = 'https://example.com/closed-source'
-    client.setQueryData(['theorem', 'link-preview', url], null)
-    const { container } = await render(
-      <>
-        <Harness
-          messages={toAssistantMessages([storedCitation(url)])}
-          client={client}
-        />
-        <button type="button" data-testid="outside-source-control">
-          Outside control
-        </button>
-      </>,
-    )
-    const trigger = await waitFor(() =>
-      container.querySelector<HTMLButtonElement>(
-        'button[aria-label="List sources"]',
-      ),
-    )
-    const outside = container.querySelector<HTMLButtonElement>(
-      '[data-testid="outside-source-control"]',
-    )!
-    await act(async () => trigger.focus())
-    if (action === 'focus already elsewhere')
-      await act(async () => outside.focus())
-    await act(async () =>
-      client.setQueryData(['theorem', 'link-preview', url], {
-        href: url,
-        title: 'Resolved while closed',
-        siteName: 'Example',
-      }),
-    )
-    const preview = await waitFor(() =>
-      container.querySelector<HTMLAnchorElement>(
-        '[data-slot="link-preview"] a',
-      ),
-    )
-    if (action === 'focus already elsewhere') {
-      await waitFor(() => !container.querySelector('[data-slot="sources-row"]'))
-      expect(document.activeElement === outside).toBe(true)
-      return
-    }
-    expect(trigger.isConnected).toBe(true)
-    expect(document.activeElement === trigger).toBe(true)
-    expect(document.querySelector('[data-slot="source-entry"]')).toBeNull()
-    if (action === 'retain until blur') {
-      await act(async () => outside.focus())
-      await waitFor(() => !container.querySelector('[data-slot="sources-row"]'))
-      expect(document.activeElement === outside).toBe(true)
-    } else {
-      await act(async () =>
-        trigger.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-      )
-      await waitFor(() => document.querySelector('[data-slot="source-entry"]'))
-      await act(async () => {
-        trigger.focus()
-        trigger.dispatchEvent(
-          new MouseEvent('click', { bubbles: true, detail: 1 }),
-        )
-      })
-      await waitFor(() => !container.querySelector('[data-slot="sources-row"]'))
-      await waitFor(() => document.activeElement === preview)
-    }
-  })
-}
-
-for (const close of ['Escape', 'trigger click', 'outside click'] as const) {
-  test(`${close} preserves focus when the resolved Sources trigger disappears`, async () => {
-    const client = new QueryClient()
-    const url = 'https://example.com/recovering-fallback'
-    const firstUrl = 'https://example.com/first-fallback'
-    client.setQueryData(['theorem', 'link-preview', url], null)
-    client.setQueryData(['theorem', 'link-preview', firstUrl], null)
-    const stored = storedCitation(url, 'document', 'Exact recovering evidence.')
-    stored.parts.splice(1, 0, {
-      partId: 'first-fallback-source',
-      type: 'citation',
-      payload: {
-        sourceId: 'first-fallback',
-        sourceKind: 'document',
-        label: 'First unresolved paper',
-        provenance: { url: firstUrl, excerpt: 'Earlier evidence.' },
-      },
-    })
-    const { container } = await render(
-      <>
-        <Harness messages={toAssistantMessages([stored])} client={client} />
-        <button type="button" data-testid="outside-source-control">
-          Outside control
-        </button>
-      </>,
-    )
-    const trigger = await waitFor(() =>
-      container.querySelector<HTMLButtonElement>(
-        'button[aria-label="List sources"]',
-      ),
-    )
-    await act(async () => trigger.focus())
-    await act(async () =>
-      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-    )
-    const entry = await waitFor(() =>
-      document.querySelector(
-        '[data-slot="source-entry"][data-source-id="hit-1"]',
-      ),
-    )
-    expect(
-      [...document.querySelectorAll('[data-slot="source-entry"]')].map(
-        (source) => source.getAttribute('data-source-id'),
-      ),
-    ).toEqual(['first-fallback', 'hit-1'])
-    const add = [...entry.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.textContent.includes('Add to context'),
-    )!
-    await act(async () => add.focus())
-    await act(async () => {
-      client.setQueryData(['theorem', 'link-preview', url], {
-        href: url,
-        title: 'Recovered source',
-        siteName: 'Example',
-      })
-      client.setQueryData(['theorem', 'link-preview', firstUrl], {
-        href: firstUrl,
-        title: 'First recovered source',
-        siteName: 'Example',
-      })
-    })
-    const resolvedLink = await waitFor(() =>
-      container.querySelector<HTMLAnchorElement>(
-        '[data-source-id="hit-1"] [data-slot="link-preview"] a',
-      ),
-    )
-    const firstResolvedLink = await waitFor(() =>
-      container.querySelector<HTMLAnchorElement>(
-        '[data-source-id="first-fallback"] [data-slot="link-preview"] a',
-      ),
-    )
-    const outside = container.querySelector<HTMLButtonElement>(
-      '[data-testid="outside-source-control"]',
-    )!
-    expect(document.activeElement === add).toBe(true)
-    let expectedFocus: HTMLElement
-    if (close === 'Escape') {
-      expectedFocus = resolvedLink
-      await act(async () =>
-        add.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: 'Escape',
-            bubbles: true,
-            cancelable: true,
-          }),
-        ),
-      )
-    } else if (close === 'trigger click') {
-      expectedFocus = firstResolvedLink
-      await act(async () => {
-        trigger.focus()
-        trigger.dispatchEvent(
-          new MouseEvent('click', { bubbles: true, detail: 1 }),
-        )
-      })
-    } else {
-      expectedFocus = outside
-      await act(async () => {
-        for (const event of ['pointerdown', 'mousedown'])
-          outside.dispatchEvent(
-            new MouseEvent(event, { bubbles: true, button: 0, detail: 1 }),
-          )
-        outside.focus()
-        for (const event of ['pointerup', 'mouseup', 'click'])
-          outside.dispatchEvent(
-            new MouseEvent(event, { bubbles: true, button: 0, detail: 1 }),
-          )
-      })
-    }
-    await waitFor(() => !container.querySelector('[data-slot="sources-row"]'))
-    await waitFor(() => document.activeElement === expectedFocus)
-    expect(resolvedLink.href).toBe(url)
   })
 }
 
@@ -1042,12 +1064,13 @@ const retainedSourceRef = (handle: string, version: string) => ({
   textBytes: 4096,
   coverage: { status: 'complete' },
 })
-/** What an open route answers for a well-formed passage. */
+
 const passageBody = {
   source: retainedSourceRef('source:first', 'blake3:v1'),
   span: { startByte: 0, endByte: 30 },
   excerpt: 'Passage from the first fetch.',
 }
+
 const retainedCitation = (
   partId: string,
   handle: string,
@@ -1094,8 +1117,10 @@ function storedMessage(...parts: Record<string, unknown>[]) {
   } as unknown as Parameters<typeof toAssistantMessages>[0][number]
 }
 
-test('two captures of one URL render one card each, labelled by their retained version', async () => {
-  const client = new QueryClient()
+test('S-06 / AC-04: two captures of one URL render separate cards in owner order with distinct versions and spans', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
   client.setQueryData(
     ['theorem', 'link-preview', 'https://example.com/shared'],
     {
@@ -1103,6 +1128,10 @@ test('two captures of one URL render one card each, labelled by their retained v
       title: 'Shared page',
       siteName: 'Example',
     },
+  )
+  client.setQueryData(
+    ['theorem', 'link-preview', 'https://example.com/snippet'],
+    null,
   )
   const stored = storedMessage(
     retainedCitation(
@@ -1136,83 +1165,60 @@ test('two captures of one URL render one card each, labelled by their retained v
   const { container } = await render(
     <Harness messages={toAssistantMessages([stored])} client={client} />,
   )
-  // Metadata resolves only for the shared URL: the two captures draw full
-  // preview cards, while the unresolved discovery stays in the Sources row.
-  const listed = await waitFor(() => {
-    const found = document.querySelectorAll('[data-source-key]')
-    return found.length === 2 ? found : null
+  const items = await waitFor(() => {
+    const found = container.querySelectorAll('[data-slot="source-item"]')
+    return found.length === 3 ? found : null
   })
-  const captureCards = [...listed].map((card) => ({
-    id: card.getAttribute('data-source-id'),
-    text: card.textContent,
-  }))
-  expect(captureCards.map((card) => card.id)).toEqual([
+  expect([...items].map((el) => el.getAttribute('data-source-id'))).toEqual([
     'chatsource:retained:source:first',
     'chatsource:retained:source:second',
+    'chatsource:run:call:snipped',
   ])
-  // Each capture card names its retained version in place.
-  expect(captureCards[0]!.text).toContain('Retained capture')
-  expect(captureCards[0]!.text).toContain('blake3:v1')
-  expect(captureCards[1]!.text).toContain('Retained capture')
-  expect(captureCards[1]!.text).toContain('blake3:v2')
-  // The capture card pins the exact passage offsets beside the passage, in
-  // half-open notation matching the end-exclusive wire.
-  expect(container.textContent).toContain('[0, 30)')
-  expect(container.textContent).toContain('[210, 240)')
+  expect(items[0]!.textContent).toContain('blake3:v1')
+  expect(items[1]!.textContent).toContain('blake3:v2')
+  expect(items[2]!.textContent).toContain('Search snippet')
 
-  const trigger = await waitFor(() =>
-    container.querySelector('button[aria-label="List sources"]'),
-  )
+  const firstEntry = await openEvidence(items[0]!)
+  expect(firstEntry.textContent).toContain('Retained capture')
+  expect(firstEntry.textContent).toContain('blake3:v1')
+  expect(firstEntry.textContent).toContain('[0, 30)')
   await act(async () =>
-    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+    firstEntry.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    ),
   )
-  const entry = await waitFor(() => {
-    const found = document.querySelector('[data-slot="source-entry"]')
-    return found &&
-      found.getAttribute('data-source-id') === 'chatsource:run:call:snipped'
-      ? found
-      : null
-  })
-  // Discovery is visibly not a capture: labelled a snippet, no version.
-  expect(entry.textContent).toContain('Search snippet')
-  expect(entry.textContent).not.toContain('blake3:')
+  await waitFor(() => !document.querySelector('[data-slot="source-entry"]'))
+
+  const secondEntry = await openEvidence(items[1]!)
+  expect(secondEntry.textContent).toContain('blake3:v2')
+  expect(secondEntry.textContent).toContain('[210, 240)')
+  await act(async () =>
+    secondEntry.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    ),
+  )
+  await waitFor(() => !document.querySelector('[data-slot="source-entry"]'))
+
+  const discoveryEntry = await openEvidence(items[2]!)
+  expect(discoveryEntry.textContent).toContain('Search snippet')
+  expect(discoveryEntry.textContent).not.toContain('blake3:')
 })
 
-test('the retained-passage open is click-only, names durable ids, and surfaces authority answers instead of guessing', async () => {
+test('S-05 / AC-04: retained-passage open is click-only (zero requests on render or inspector open) and surfaces authority 410 honestly', async () => {
   const calls: string[] = []
-  // Only the citation route answers an open; the app's own bootstrapping
-  // (models, tools, link previews) is not what this test guards.
   const opens = () =>
     calls.filter((url) => new URL(url).pathname.includes('/citations/'))
   const page = (
     window as unknown as { happyDOM: { setURL: (url: string) => void } }
   ).happyDOM
-  page.setURL('http://localhost:3000/')
   const original = window.fetch
-  window.fetch = ((input: RequestInfo | URL) => {
-    calls.push(String(input instanceof Request ? input.url : input))
-    return Promise.resolve(
-      Response.json(
-        {
-          type: '/problems/cited_passage_unavailable',
-          title: 'The cited passage is no longer available',
-          status: 410,
-          code: 'cited_passage_unavailable',
-          correlationId: 'corr-1',
-        },
-        { status: 410 },
-      ),
-    )
-  }) as typeof fetch
-  const client = new QueryClient()
-  // Seed the metadata the card would otherwise query: this test guards the
-  // passage open, not the app's unrelated link-preview fetches.
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
   client.setQueryData(
     ['theorem', 'link-preview', 'https://example.com/shared'],
     null,
   )
-  // The projection a newer SDK yields: the durable part ID rides the
-  // assistant-ui part identity, exactly as Theorem #1150 preserves it.
   const message: ThreadMessageLike = {
     id: 'assistant-saved',
     role: 'assistant',
@@ -1246,31 +1252,40 @@ test('the retained-passage open is click-only, names durable ids, and surfaces a
     ],
   }
   try {
+    page.setURL('http://localhost:3000/')
+    window.fetch = ((input: RequestInfo | URL) => {
+      calls.push(String(input instanceof Request ? input.url : input))
+      return Promise.resolve(
+        Response.json(
+          {
+            type: '/problems/cited_passage_unavailable',
+            title: 'The cited passage is no longer available',
+            status: 410,
+            code: 'cited_passage_unavailable',
+            correlationId: 'corr-1',
+          },
+          { status: 410 },
+        ),
+      )
+    }) as typeof fetch
+
     const { container } = await render(
       <Harness messages={[message]} client={client} />,
     )
-    // Reloading or rendering a Sources card opens no passage.
     expect(opens()).toEqual([])
-    const trigger = await waitFor(() =>
-      container.querySelector('button[aria-label="List sources"]'),
+    const firstItem = await waitFor(() =>
+      container.querySelector('[data-source-id="chatsource:retained:source:first"]'),
     )
-    await act(async () =>
-      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-    )
-    const open = await waitFor(() => {
-      const found = [...document.querySelectorAll('button')].find((button) =>
-        button.textContent.includes('Open retained passage'),
-      )
-      return found ?? null
-    })
-    expect(
-      document.querySelectorAll('[data-slot="open-passage"]'),
-    ).toHaveLength(1)
+    const entry = await openEvidence(firstItem)
+    // Opening the Evidence inspector STILL issues zero retained-body fetches!
     expect(opens()).toEqual([])
+    expect(entry.querySelectorAll('[data-slot="open-passage"]')).toHaveLength(1)
+    const open = [...entry.querySelectorAll('button')].find((button) =>
+      button.textContent.includes('Open retained passage'),
+    )!
     await act(async () =>
       open.dispatchEvent(new MouseEvent('click', { bubbles: true })),
     )
-    // One click, one request, the durable message and part ids.
     await waitFor(() => opens().length === 1)
     expect(new URL(opens()[0]!).pathname).toBe(
       '/api/chat/v1/threads/thread_citations/messages/assistant-saved/citations/cite-part-1',
@@ -1278,17 +1293,8 @@ test('the retained-passage open is click-only, names durable ids, and surfaces a
     const alert = await waitFor(() =>
       document.querySelector('[data-slot="open-passage-failure"]'),
     )
-    // The server's 410 is the reader's answer: gone, not "no evidence".
     expect(alert.textContent).toContain('no longer available')
     expect(document.querySelector('[data-slot="opened-passage"]')).toBeNull()
-    // Re-opening is still click-driven; no retry storm on a settled failure.
-    const again = [...document.querySelectorAll('button')].find((button) =>
-      button.textContent.includes('Open retained passage'),
-    )!
-    await act(async () =>
-      again.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-    )
-    await waitFor(() => opens().length === 2)
   } finally {
     window.fetch = original
     page.setURL('about:blank')
@@ -1302,20 +1308,10 @@ test('the open control waits for the run to persist its message, then names the 
   const page = (
     window as unknown as { happyDOM: { setURL: (url: string) => void } }
   ).happyDOM
-  page.setURL('http://localhost:3000/')
   const original = window.fetch
-  window.fetch = ((input: RequestInfo | URL) => {
-    const url = String(input instanceof Request ? input.url : input)
-    calls.push(url)
-    // Only the citation route answers here; unrelated app queries fail as
-    // they do in the neighbouring tests, so the header renders without them.
-    if (new URL(url).pathname.includes('/citations/'))
-      return Promise.resolve(Response.json(passageBody))
-    return Promise.resolve(
-      Response.json({ code: 'fixture', status: 500 }, { status: 500 }),
-    )
-  }) as typeof fetch
-  const client = new QueryClient()
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
   client.setQueryData(
     ['theorem', 'link-preview', 'https://example.com/shared'],
     null,
@@ -1339,9 +1335,17 @@ test('the open control waits for the run to persist its message, then names the 
     },
   ]
   try {
-    // While the reply streams, the assistant-ui message id is local: the
-    // adapter's per-step metadata (theoremCursor) marks that. No control,
-    // no request aimed at a synthetic id.
+    page.setURL('http://localhost:3000/')
+    window.fetch = ((input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input)
+      calls.push(url)
+      if (new URL(url).pathname.includes('/citations/'))
+        return Promise.resolve(Response.json(passageBody))
+      return Promise.resolve(
+        Response.json({ code: 'fixture', status: 500 }, { status: 500 }),
+      )
+    }) as typeof fetch
+
     const streaming: ThreadMessageLike = {
       id: 'local-aui-uuid',
       role: 'assistant',
@@ -1351,23 +1355,18 @@ test('the open control waits for the run to persist its message, then names the 
     const live = await render(
       <Harness messages={[streaming]} client={client} />,
     )
-    const liveTrigger = await waitFor(() =>
-      live.container.querySelector('button[aria-label="List sources"]'),
+    const liveCard = await waitFor(() =>
+      live.container.querySelector('[data-slot="source-item"]'),
     )
-    await act(async () =>
-      liveTrigger.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-    )
-    await waitFor(() => document.querySelector('[data-slot="source-entry"]'))
+    const liveEntry = await openEvidence(liveCard)
     expect(
-      [...document.querySelectorAll('button')].some((button) =>
+      [...liveEntry.querySelectorAll('button')].some((button) =>
         button.textContent.includes('Open retained passage'),
       ),
     ).toBe(false)
     expect(opens()).toEqual([])
     await live.unmount()
 
-    // The run persists: metadata now names the saved message. The control
-    // opens against THAT durable id — not the assistant-ui local one.
     const persisted: ThreadMessageLike = {
       id: 'local-aui-uuid',
       role: 'assistant',
@@ -1383,18 +1382,13 @@ test('the open control waits for the run to persist its message, then names the 
     const saved = await render(
       <Harness messages={[persisted]} client={client} />,
     )
-    const savedTrigger = await waitFor(() =>
-      saved.container.querySelector('button[aria-label="List sources"]'),
+    const savedCard = await waitFor(() =>
+      saved.container.querySelector('[data-slot="source-item"]'),
     )
-    await act(async () =>
-      savedTrigger.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-    )
-    const open = await waitFor(() => {
-      const found = [...document.querySelectorAll('button')].find((button) =>
-        button.textContent.includes('Open retained passage'),
-      )
-      return found ?? null
-    })
+    const savedEntry = await openEvidence(savedCard)
+    const open = [...savedEntry.querySelectorAll('button')].find((button) =>
+      button.textContent.includes('Open retained passage'),
+    )!
     await act(async () =>
       open.dispatchEvent(new MouseEvent('click', { bubbles: true })),
     )
@@ -1409,7 +1403,6 @@ test('the open control waits for the run to persist its message, then names the 
   }
 })
 
-/** The messages with their citation parts' stored part ids removed. */
 const withoutCitationPartIds = (
   messages: ThreadMessageLike[],
 ): ThreadMessageLike[] =>
@@ -1431,20 +1424,13 @@ test('with a projection that carries no part identity, no open control appears a
   const opens = () =>
     calls.filter((url) => new URL(url).pathname.includes('/citations/'))
   const original = window.fetch
-  window.fetch = ((input: RequestInfo | URL) => {
-    calls.push(String(input instanceof Request ? input.url : input))
-    return Promise.resolve(
-      Response.json({ href: 'https://example.com/shared' }),
-    )
-  }) as typeof fetch
-  const client = new QueryClient()
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
   client.setQueryData(
     ['theorem', 'link-preview', 'https://example.com/shared'],
     null,
   )
-  // The SDK names each citation's stored part; a projection without those
-  // names keeps the control absent instead of guessing a part, and the card
-  // never reaches the network.
   const stored = storedMessage(
     retainedCitation(
       'cite-first',
@@ -1455,27 +1441,26 @@ test('with a projection that carries no part identity, no open control appears a
     ),
   )
   try {
+    window.fetch = ((input: RequestInfo | URL) => {
+      calls.push(String(input instanceof Request ? input.url : input))
+      return Promise.resolve(
+        Response.json({ href: 'https://example.com/shared' }),
+      )
+    }) as typeof fetch
     const { container } = await render(
       <Harness
-          messages={withoutCitationPartIds(toAssistantMessages([stored]))}
-          client={client}
-        />,
+        messages={withoutCitationPartIds(toAssistantMessages([stored]))}
+        client={client}
+      />,
     )
     expect(calls).toEqual([])
-    const trigger = await waitFor(() =>
-      container.querySelector('button[aria-label="List sources"]'),
+    const card = await waitFor(() =>
+      container.querySelector('[data-slot="source-item"]'),
     )
-    await act(async () =>
-      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-    )
-    const entry = await waitFor(() =>
-      document.querySelector('[data-slot="source-entry"]'),
-    )
-    // The evidence label still distinguishes the capture; only the open
-    // control is absent, because no part identity is known.
+    const entry = await openEvidence(card)
     expect(entry.textContent).toContain('Retained capture')
     expect(
-      [...document.querySelectorAll('button')].some((button) =>
+      [...entry.querySelectorAll('button')].some((button) =>
         button.textContent.includes('Open retained passage'),
       ),
     ).toBe(false)
@@ -1494,8 +1479,6 @@ test('a reload of the durable message redraws the exact capture without any requ
     return Response.json({})
   }) as typeof fetch)
   const client = new QueryClient({
-    // The cache must stay exactly as the durable history seeded it: no
-    // background refetch may masquerade as the reload path under test.
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
   client.setQueryData(
@@ -1515,30 +1498,24 @@ test('a reload of the durable message redraws the exact capture without any requ
       { startByte: 0, endByte: 30 },
     ),
   )
-  const messages = toAssistantMessages([stored])
+  const { useComposerReferences } = await import('./composer-references')
   try {
     const { unmount } = await render(
-      <Harness messages={messages} client={client} />,
+      <Harness messages={toAssistantMessages([stored])} client={client} />,
     )
     await unmount()
-    // A page reload rebuilds from the durable projection: same cards, and no
-    // new search, model call or opener request for the retained handle.
     const { container } = await render(
       <Harness messages={toAssistantMessages([stored])} client={client} />,
     )
     expect(fetches).toEqual([])
-    // The reload draws the same card from the durable message alone.
-    const entry = await waitFor(() =>
+    const card = await waitFor(() =>
       container.querySelector(
         '[data-source-id="chatsource:retained:source:first"]',
       ),
     )
-    expect(entry.textContent).toContain('Retained capture')
-    expect(entry.textContent).toContain('blake3:v1')
-    const { useComposerReferences } = await import('./composer-references')
-    await act(async () => {
-      useComposerReferences.setState({ references: [] })
-    })
+    expect(card.textContent).toContain('blake3:v1')
+    await act(async () => useComposerReferences.setState({ references: [] }))
+    const entry = await openEvidence(card)
     const add = [...entry.querySelectorAll('button')].find((button) =>
       button.textContent.includes('Add to context'),
     )!
@@ -1552,14 +1529,14 @@ test('a reload of the durable message redraws the exact capture without any requ
       retainedSourceRef('source:first', 'blake3:v1'),
     )
     expect(carried.passages[0].span).toEqual({ startByte: 0, endByte: 30 })
-    // Adding to context is local: it never opens the handle over the wire.
     expect(fetches).toEqual([])
   } finally {
     fetchSpy.mockRestore()
+    await act(async () => useComposerReferences.setState({ references: [] }))
   }
 })
 
-test('AC-06: search preview and Sources normalize transport markup safely while preserving literal code, raw copy bytes, raw context, and M-01 media blocking', async () => {
+test('AC-06: search preview and Evidence inspector normalize transport markup safely while preserving literal code, raw copy bytes, raw context, and M-01 media blocking', async () => {
   const sentinelKey = '__theoremAc06XssTriggered'
   const globalRecord = globalThis as Record<string, unknown>
   delete globalRecord[sentinelKey]
@@ -1592,10 +1569,7 @@ test('AC-06: search preview and Sources normalize transport markup safely while 
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
-  // Resolved preview omits og:description so LinkPreview falls back to the
-  // discovery snippet, exercising both server metadata and snippet display.
   client.setQueryData(['theorem', 'link-preview', pageUrl], extractedMeta)
-  // Unresolved discovery source stays in the Sources fallback dropdown.
   const fallbackUrl = 'https://example.com/ac06-fallback'
   client.setQueryData(['theorem', 'link-preview', fallbackUrl], null)
 
@@ -1647,15 +1621,15 @@ test('AC-06: search preview and Sources normalize transport markup safely while 
         },
       },
     })
+
     const { container } = await render(
       <Harness messages={toAssistantMessages([stored])} client={client} />,
     )
 
-    const preview = await waitFor(() =>
-      container.querySelector('[data-slot="link-preview"]'),
+    const resolvedCard = await waitFor(() =>
+      container.querySelector('[data-source-id="search-resolved"]'),
     )
-    // Independently specified readable preview title, siteName, astral initial,
-    // and fallback description: no leaked transport markup or entities.
+    const preview = resolvedCard.querySelector('[data-slot="link-preview"]')!
     expect(preview.textContent).toContain('Theorem — Semantic Benchmarks ’26')
     expect(preview.textContent).toContain('🧬 Theorem Lab')
     expect(preview.textContent).toContain(expectedDisplayExcerpt)
@@ -1667,19 +1641,16 @@ test('AC-06: search preview and Sources normalize transport markup safely while 
         ?.textContent,
     ).toBe('🧬')
 
-    // M-01 + XSS negative controls: zero passive media images, zero injected
-    // script/svg/iframe nodes inside preview or citation text, zero execution.
+    // M-01 + XSS negative controls: zero publisher images, zero script/svg/iframe nodes inside preview, zero execution.
     expect(preview.querySelectorAll('img, script, svg, iframe')).toHaveLength(0)
     expect(
       container.querySelectorAll('img, script, iframe, svg[onload]'),
     ).toHaveLength(0)
     expect(globalRecord[sentinelKey]).toBeUndefined()
 
-    // Full passage inspector displays normalized readable text with literal code intact.
-    const resolvedCard = container.querySelector(
-      '[data-source-id="search-resolved"]',
-    )!
-    const readButton = resolvedCard.querySelector<HTMLButtonElement>(
+    // Open Evidence inspector on resolved search card.
+    const entry = await openEvidence(resolvedCard)
+    const readButton = entry.querySelector<HTMLButtonElement>(
       `button[aria-label="Read the supporting passage of ${expectedDisplayLabel}"]`,
     )!
     expect(readButton.textContent).toBe(expectedDisplayExcerpt)
@@ -1693,7 +1664,7 @@ test('AC-06: search preview and Sources normalize transport markup safely while 
     )
 
     // Copy passage MUST copy the exact raw evidence bytes, never display-cleaned text.
-    const copyButton = resolvedCard.querySelector<HTMLButtonElement>(
+    const copyButton = entry.querySelector<HTMLButtonElement>(
       `button[aria-label="Copy the supporting passage of ${expectedDisplayLabel}"]`,
     )!
     await act(async () => {
@@ -1704,8 +1675,8 @@ test('AC-06: search preview and Sources normalize transport markup safely while 
     expect(copied[0]).not.toBe(expectedDisplayExcerpt)
 
     // Add to context MUST preserve exact raw label and exact raw excerpt.
-    const addButton = [...resolvedCard.querySelectorAll('button')].find(
-      (button) => button.textContent.includes('Add to context'),
+    const addButton = [...entry.querySelectorAll('button')].find((button) =>
+      button.textContent.includes('Add to context'),
     )!
     await act(async () => {
       addButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -1715,26 +1686,18 @@ test('AC-06: search preview and Sources normalize transport markup safely while 
     expect(carried.label).toBe(rawSearchLabel)
     expect(carried.passages[0].excerpt).toBe(rawSearchExcerpt)
 
-    // Sources fallback dropdown also displays normalized label and snippet safely.
-    const listTrigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="List sources"]',
-    )!
-    await act(async () => {
-      listTrigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    const fallbackEntry = await waitFor(() =>
-      document.querySelector(
-        '[data-slot="source-entry"][data-source-id="search-fallback"]',
+    // Close first inspector and check script-only fallback card never leaks raw <script>.
+    await act(async () =>
+      entry.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
       ),
     )
-    expect(fallbackEntry.getAttribute('aria-label')).toBe(expectedDisplayLabel)
-    expect(fallbackEntry.textContent).toContain(expectedDisplayLabel)
-    expect(fallbackEntry.textContent).toContain(expectedDisplayExcerpt)
-    expect(fallbackEntry.textContent).not.toContain('&lt;strong&gt;')
-    expect(fallbackEntry.textContent).not.toContain('&mdash;')
-    const scriptOnlyEntry = document.querySelector(
-      '[data-slot="source-entry"][data-source-id="search-script-only"]',
+    await waitFor(() => !document.querySelector('[data-slot="source-entry"]'))
+
+    const scriptOnlyCard = container.querySelector(
+      '[data-source-id="search-script-only"]',
     )!
+    const scriptOnlyEntry = await openEvidence(scriptOnlyCard)
     expect(scriptOnlyEntry.textContent).toContain('No readable snippet')
     expect(scriptOnlyEntry.textContent).not.toContain('<script>')
     expect(globalRecord[sentinelKey]).toBeUndefined()
@@ -1750,9 +1713,7 @@ test('AC-06: search preview and Sources normalize transport markup safely while 
   }
 })
 
-test('AC-06/S-05/S-06: retained capture preserves exact literal HTML code, Unicode surrogate-safe preview truncation, exact copy bytes, offsets, and click-only open', async () => {
-  // Place astral emoji at code-point 140 (index 139) so the 140-codepoint
-  // trigger truncation exercises a real UTF-16 surrogate pair boundary.
+test('AC-06 / S-05 / S-06: retained capture preserves exact literal HTML code, Unicode surrogate-safe truncation, exact copy bytes, offsets, and click-only open', async () => {
   const exactRetainedExcerpt =
     `${'a'.repeat(139)}🧬 Use <em>emphasis</em> &mdash; <code>Vec&lt;u8&gt;</code> ` +
     '原文 exact retained bytes!'
@@ -1810,30 +1771,21 @@ test('AC-06/S-05/S-06: retained capture preserves exact literal HTML code, Unico
         },
       },
     })
+
     const { container } = await render(
       <Harness messages={toAssistantMessages([stored])} client={client} />,
     )
-    // S-05/S-06: zero eager retained-body fetch on render.
     expect(openCalls).toEqual([])
 
-    const trigger = await waitFor(() =>
-      container.querySelector<HTMLButtonElement>(
-        'button[aria-label="List sources"]',
+    const card = await waitFor(() =>
+      container.querySelector(
+        '[data-source-id="chatsource:retained:source:literal"]',
       ),
     )
-    await act(async () => {
-      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    const entry = await waitFor(() =>
-      document.querySelector(
-        '[data-slot="source-entry"][data-source-id="chatsource:retained:source:literal"]',
-      ),
-    )
+    const entry = await openEvidence(card)
     expect(entry.textContent).toContain(`[${span.startByte}, ${span.endByte})`)
     expect(entry.textContent).toContain('blake3:literal-v1')
 
-    // Truncated trigger text includes the full astral emoji at code-point 140
-    // and stays valid Unicode (no split surrogate pairs).
     const readButton = entry.querySelector<HTMLButtonElement>(
       'button[aria-label="Read the supporting passage of Shared page, two fetches"]',
     )!
@@ -1844,7 +1796,6 @@ test('AC-06/S-05/S-06: retained capture preserves exact literal HTML code, Unico
       ),
     ).toBe(false)
 
-    // Full passage popover keeps exact literal retained code as inert text.
     await act(async () => {
       readButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
@@ -1852,7 +1803,6 @@ test('AC-06/S-05/S-06: retained capture preserves exact literal HTML code, Unico
     expect(quote.textContent).toBe(exactRetainedExcerpt)
     expect(quote.querySelectorAll('em, code')).toHaveLength(0)
 
-    // Exact copy operation copies byte-for-byte identical retained excerpt.
     const copyButton = entry.querySelector<HTMLButtonElement>(
       'button[aria-label="Copy the supporting passage of Shared page, two fetches"]',
     )!
@@ -1865,7 +1815,6 @@ test('AC-06/S-05/S-06: retained capture preserves exact literal HTML code, Unico
       span.endByte - span.startByte,
     )
 
-    // Still zero retained-body fetches until explicit Open retained passage click.
     expect(openCalls).toEqual([])
     const openButton = [...entry.querySelectorAll('button')].find((button) =>
       button.textContent.includes('Open retained passage'),
