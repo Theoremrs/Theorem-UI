@@ -258,10 +258,19 @@ async function main() {
     // -------------------------------------------------------------------------
     {
       const page = await context.newPage()
+      await page.addInitScript(() => {
+        try {
+          localStorage.setItem('theorem-ui-theme', 'light')
+        } catch {}
+      })
       await page.goto(`${ORIGIN}/story/populated-shell`, {
         waitUntil: 'networkidle',
       })
       await page.addStyleTag({ content: DEV_OVERLAYS })
+      await page.evaluate(() => {
+        document.documentElement.classList.remove('dark')
+        document.documentElement.style.colorScheme = 'light'
+      })
       await page.waitForSelector('[data-slot="thread-search-bar"]', {
         timeout: 15_000,
       })
@@ -273,6 +282,34 @@ async function main() {
         const chevrons = document.querySelectorAll(
           'button[aria-expanded][aria-label*="sessions in "]',
         ).length
+        const sheet = document.querySelector('.sheet')
+        const navSurface = document.querySelector(
+          '[data-surface-role="navigation"]',
+        )
+        const sheetStyle = sheet ? getComputedStyle(sheet) : null
+        const navStyle = navSurface ? getComputedStyle(navSurface) : null
+        const monograms = Array.from(
+          document.querySelectorAll('[data-slot="project-monogram"]'),
+        ).map((el) => el.getAttribute('data-monogram'))
+        const cardRows = Array.from(
+          document.querySelectorAll('[data-row-card="true"]'),
+        )
+        const hasThreeBands = cardRows.some(
+          (row) =>
+            row.querySelector('[data-row-band="top"]') &&
+            row.querySelector('[data-row-band="middle"]') &&
+            row.querySelector('[data-row-band="bottom"]'),
+        )
+        const hasSettledShelf = Boolean(
+          document.querySelector('[data-slot="settled-group"]'),
+        )
+        const firstMdChildTag =
+          document
+            .querySelector('.aui-md')
+            ?.firstElementChild?.tagName?.toLowerCase() ?? null
+        const sourceCardCount = document.querySelectorAll(
+          '[data-slot="link-preview"]',
+        ).length
         return {
           searchRole: bar?.getAttribute('role'),
           hasAdjacentNewThread: Boolean(newBtn),
@@ -280,6 +317,15 @@ async function main() {
             ? { width: Math.round(newRect.width), height: Math.round(newRect.height) }
             : null,
           projectChevronCount: chevrons,
+          sheetBottomLeftRadius: sheetStyle?.borderBottomLeftRadius ?? null,
+          navTopRightRadius: navStyle?.borderTopRightRadius ?? null,
+          navBottomRightRadius: navStyle?.borderBottomRightRadius ?? null,
+          monograms,
+          composableCardCount: cardRows.length,
+          hasThreeBands,
+          hasSettledShelf,
+          firstMdChildTag,
+          sourceCardCount,
         }
       })
 
@@ -295,6 +341,31 @@ async function main() {
       assert(
         navMetrics.projectChevronCount > 0,
         'AC-15 project disclosure chevrons missing in OrganizedPanel',
+      )
+      assert(
+        navMetrics.sheetBottomLeftRadius === '15px' &&
+          navMetrics.navTopRightRadius === '15px' &&
+          navMetrics.navBottomRightRadius === '15px',
+        `N-01 outer floating sidebar curvature lost (${JSON.stringify({
+          sheetBottomLeftRadius: navMetrics.sheetBottomLeftRadius,
+          navTopRightRadius: navMetrics.navTopRightRadius,
+          navBottomRightRadius: navMetrics.navBottomRightRadius,
+        })})`,
+      )
+      assert(
+        navMetrics.composableCardCount >= 2 &&
+          navMetrics.hasThreeBands &&
+          navMetrics.monograms.includes('TM') &&
+          navMetrics.monograms.includes('PM') &&
+          navMetrics.hasSettledShelf,
+        `N-03 / N-04 T3 composable 3-band cards, monograms, or Settled shelf missing (${JSON.stringify(navMetrics)})`,
+      )
+      assert(
+        navMetrics.firstMdChildTag === 'p' && navMetrics.sourceCardCount === 3,
+        `C-04 / C-06 design-frequency reply did not lead with prose or render 1-row 3-across sources (${JSON.stringify({
+          firstMdChildTag: navMetrics.firstMdChildTag,
+          sourceCardCount: navMetrics.sourceCardCount,
+        })})`,
       )
 
       // Collapse a project via its disclosure button and verify truthful collapsed thread count appears
@@ -370,10 +441,52 @@ async function main() {
         'AC-16 Clear search did not return keyboard focus to the search input',
       )
 
+      // Collapse the noisy second demo failure turn if scrolled to bottom so the primary
+      // design-frequency reply + 1-row 3-across image-led source cards sit clearly in frame.
+      await page.evaluate(() => {
+        document.activeElement?.blur?.()
+        const scroller = document.querySelector('[data-slot="aui_thread-viewport"]')
+        if (scroller) scroller.scrollTop = 0
+      })
+      await page.waitForTimeout(300)
       writeFileSync(
         join(OUT_DIR, 'f-nav-populated-shell.png'),
         await page.screenshot({ type: 'png' }),
       )
+
+      // Capture Dark Mode full shell screenshot (scrolled to show mixed prose + table + steps + 3-up image cards)
+      await page.evaluate(() => {
+        document.documentElement.classList.add('dark')
+        document.documentElement.style.colorScheme = 'dark'
+        const sources = document.querySelector('[data-slot="citation-sources"]')
+        sources?.scrollIntoView({ block: 'center' })
+      })
+      await page.waitForTimeout(250)
+      writeFileSync(
+        join(OUT_DIR, 'f-nav-populated-shell-dark.png'),
+        await page.screenshot({ type: 'png' }),
+      )
+      await page.evaluate(() => {
+        document.documentElement.classList.remove('dark')
+        document.documentElement.style.colorScheme = 'light'
+      })
+      await page.waitForTimeout(120)
+
+      // Open "Sidebar thread rows" customization modal from workspace header menu and capture it
+      await page
+        .locator('button[aria-label="Workspace and sidebar options"]')
+        .click()
+      await page.waitForTimeout(120)
+      await page.getByRole('menuitem', { name: /Sidebar thread rows/i }).click()
+      await page.waitForSelector('[data-slot="sidebar-row-layout-dialog"]', {
+        timeout: 5_000,
+      })
+      await page.waitForTimeout(150)
+      writeFileSync(
+        join(OUT_DIR, 'f-nav-sidebar-row-customizer.png'),
+        await page.screenshot({ type: 'png' }),
+      )
+      await page.keyboard.press('Escape')
       await page.close()
 
       report.scenarios.fNavAc15Ac16 = {

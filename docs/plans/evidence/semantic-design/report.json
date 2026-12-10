@@ -1,7 +1,7 @@
 {
   "spec": "SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1",
   "policy": "theorem-semantic-composition-v1",
-  "timestamp": "2026-12-10T18:34:55.594Z",
+  "timestamp": "2026-12-10T20:10:02.133Z",
   "browserVersion": "Chromium 158.0.8127.89",
   "scenarios": {
     "fGlassAc25": {
@@ -52,13 +52,27 @@
       "searchRole": "search",
       "hasAdjacentNewThread": true,
       "newThreadSize": {
-        "width": 34,
-        "height": 34
+        "width": 28,
+        "height": 28
       },
       "projectChevronCount": 3,
+      "sheetBottomLeftRadius": "15px",
+      "navTopRightRadius": "15px",
+      "navBottomRightRadius": "15px",
+      "monograms": [
+        "OA",
+        "TM",
+        "PM",
+        "OA"
+      ],
+      "composableCardCount": 3,
+      "hasThreeBands": true,
+      "hasSettledShelf": true,
+      "firstMdChildTag": "p",
+      "sourceCardCount": 3,
       "collapsedCountBadge": "13",
       "searchActiveCheck": {
-        "activeId": "_r_n_-thread-app-gallery",
+        "activeId": "_r_i_-thread-app-gallery",
         "targetExists": true,
         "hasClearButton": true
       },

@@ -326,11 +326,13 @@ function Row({
       : place === activeOccurrenceProject ||
         (place === 'unsorted' && thread.memberships.length === 0)
 
-  const clockMs = readAtMs > 0 ? readAtMs : Date.now()
-  const ageLabel = formatRelativeThreadAge(
-    thread.lastMessageAtMs ?? thread.createdAtMs,
-    clockMs,
-  )
+  const ageLabel =
+    readAtMs > 0
+      ? formatRelativeThreadAge(
+          thread.lastMessageAtMs ?? thread.createdAtMs,
+          readAtMs,
+        )
+      : null
 
   const [primaryReason] = thread.attention.reasons
   let status: ThreadRowStatusInfo | null = null
@@ -347,10 +349,13 @@ function Row({
       label: primaryReason.kind === 'review' ? 'Input' : 'Waiting',
     }
   } else if (running) {
-    const runAge = formatRelativeThreadAge(
-      thread.lastMessageAtMs ?? thread.createdAtMs,
-      clockMs,
-    )
+    const runAge =
+      readAtMs > 0
+        ? formatRelativeThreadAge(
+            thread.lastMessageAtMs ?? thread.createdAtMs,
+            readAtMs,
+          )
+        : null
     status = {
       kind: 'working',
       label: runAge && runAge !== 'now' ? `Working ${runAge}` : 'Working',

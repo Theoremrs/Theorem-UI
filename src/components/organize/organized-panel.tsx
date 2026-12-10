@@ -642,13 +642,17 @@ function PinnedGroup({
   const togglePin = useSidebarPrefs((s) => s.togglePin)
   const { projectId: openProjectId } = useParams({ strict: false })
 
-  const entries = pins.flatMap((pin, index) => {
+  type PinnedEntry =
+    | { kind: 'project'; pin: Pin; project: ProjectEntry; index: number }
+    | { kind: 'thread'; pin: Pin; thread: ThreadEntry; index: number }
+
+  const entries = pins.flatMap<PinnedEntry>((pin, index) => {
     if (pin.kind === 'project') {
       const project = projects.find((p) => p.projectId === pin.id)
-      return project ? [{ kind: 'project' as const, pin, project, index }] : []
+      return project ? [{ kind: 'project', pin, project, index }] : []
     }
     const thread = byId.get(pin.id)
-    return thread ? [{ kind: 'thread' as const, pin, thread, index }] : []
+    return thread ? [{ kind: 'thread', pin, thread, index }] : []
   })
 
   if (entries.length === 0) return null
@@ -821,18 +825,19 @@ function SettledGroup({
   readonly readAtMs: number
 }) {
   const [open, setOpen] = useSectionOpen('settled-shelf', false)
-  const clockMs = readAtMs > 0 ? readAtMs : Date.now()
   const settledThreads = useMemo(
     () =>
-      threads
-        .filter(
-          (thread) =>
-            !thread.attention.running &&
-            thread.attention.reasons.length === 0 &&
-            clockMs - lastMoved(thread) >= SETTLED_AGE_MS,
-        )
-        .sort((a, b) => lastMoved(b) - lastMoved(a)),
-    [threads, clockMs],
+      readAtMs <= 0
+        ? []
+        : threads
+            .filter(
+              (thread) =>
+                !thread.attention.running &&
+                thread.attention.reasons.length === 0 &&
+                readAtMs - lastMoved(thread) >= SETTLED_AGE_MS,
+            )
+            .sort((a, b) => lastMoved(b) - lastMoved(a)),
+    [threads, readAtMs],
   )
 
   if (settledThreads.length === 0) return null

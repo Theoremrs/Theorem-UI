@@ -350,72 +350,78 @@ test('C-04: settled response blocks publish theorem-semantic-composition-v1 poli
     '| Option | p95 |\n| --- | --- |\n| WAL | 4.2 ms |',
     '1. Enable WAL.\n2. Verify checkpoint.',
   ].join('\n\n')
-  const msg: ThreadMessageLike = {
-    id: 'msg-freq',
-    role: 'assistant',
-    content: [
-      { type: 'text', text: md, id: 'part-freq' } as unknown as ThreadMessageLike['content'][number],
+  const customBlocks = [
+    block(
+      0,
+      'paragraph',
+      'Opening conversational diagnosis without an artificial title.',
+      'answer',
+      'msg-freq',
+    ),
+    block(
+      1,
+      'table',
+      '| Option | p95 |\n| --- | --- |\n| WAL | 4.2 ms |',
+      'answer',
+      'msg-freq',
+    ),
+    block(
+      2,
+      'list',
+      '1. Enable WAL.\n2. Verify checkpoint.',
+      'answer',
+      'msg-freq',
+    ),
+  ]
+  const freqMsg: Theorem.Message = {
+    ...settled(customBlocks, 'msg-freq'),
+    parts: [
       {
-        type: 'data',
-        name: RESPONSE_BLOCKS_PART,
-        data: {
+        partId: 'answer',
+        type: 'text',
+        payload: {
+          text: md,
+          segment: 0,
+          purpose: 'answer',
           status: 'complete',
-          blocks: [
-            {
-              blockId: 'blk-f1',
-              revisionId: 'rev-f1',
-              contentDigest: 'd1',
-              kind: 'paragraph',
-              markdown: 'Opening conversational diagnosis without an artificial title.',
-              messageId: 'msg-freq',
-              partId: 'part-freq',
-              position: 0,
-            },
-            {
-              blockId: 'blk-f2',
-              revisionId: 'rev-f1',
-              contentDigest: 'd2',
-              kind: 'table',
-              markdown: '| Option | p95 |\n| --- | --- |\n| WAL | 4.2 ms |',
-              messageId: 'msg-freq',
-              partId: 'part-freq',
-              position: 1,
-            },
-            {
-              blockId: 'blk-f3',
-              revisionId: 'rev-f1',
-              contentDigest: 'd3',
-              kind: 'list',
-              markdown: '1. Enable WAL.\n2. Verify checkpoint.',
-              messageId: 'msg-freq',
-              partId: 'part-freq',
-              position: 2,
-            },
-          ],
         },
-      } as unknown as ThreadMessageLike['content'][number],
+      },
+      {
+        partId: 'msg-freq:response_blocks',
+        type: 'response_blocks',
+        payload: {
+          status: 'complete',
+          messageId: 'msg-freq',
+          encoding: 'theorem-chat-block/1',
+          blocks: customBlocks,
+        },
+      },
     ],
   }
 
-  const { container } = await render(<Harness messages={[msg]} />)
-  await waitFor(() => Boolean(container.querySelector('[data-block-id="blk-f1"]')))
+  const { container } = await render(
+    <Harness messages={toAssistantMessages([freqMsg])} />,
+  )
+  await waitFor(() =>
+    Boolean(container.querySelector('[data-block-id="chatblock_msg-freq_0"]')),
+  )
   const root = container.querySelector('.aui-response-blocks')
   expect(root?.getAttribute('data-semantic-policy')).toBe(
     'theorem-semantic-composition-v1',
   )
   expect(
     container
-      .querySelector('[data-block-id="blk-f1"]')
+      .querySelector('[data-block-id="chatblock_msg-freq_0"]')
       ?.getAttribute('data-semantic-template'),
   ).toBe('prose')
   expect(
     container
-      .querySelector('[data-block-id="blk-f2"]')
+      .querySelector('[data-block-id="chatblock_msg-freq_1"]')
       ?.getAttribute('data-semantic-template'),
   ).toBe('comparison-table')
   expect(
     container
-      .querySelector('[data-block-id="blk-f3"]')
+      .querySelector('[data-block-id="chatblock_msg-freq_2"]')
       ?.getAttribute('data-semantic-template'),
   ).toBe('ordered-procedure')
 })

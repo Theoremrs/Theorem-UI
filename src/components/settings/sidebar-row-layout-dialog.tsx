@@ -35,7 +35,6 @@ import type {
   SidebarRowFieldId,
   SidebarRowItemForm,
   SidebarRowItemId,
-  SidebarRowLayout,
   SidebarRowLine,
   SidebarRowToken,
 } from '@/lib/theorem/thread-row-layout'
@@ -759,7 +758,7 @@ function TokenChip({
       <div
         data-layout-key={token.key}
         className={cn(
-          'border-separator text-ink-muted flex min-h-7 min-w-20 flex-1 items-center justify-between gap-1 rounded-lg border border-dashed px-2 py-0.5 text-xs',
+          'border-separator text-ink-muted flex min-h-7 min-w-12 flex-1 basis-12 items-center justify-between gap-0.5 rounded-lg border border-dashed px-1.5 py-0.5 text-xs',
           isDragging && 'opacity-50',
         )}
       >
@@ -794,7 +793,7 @@ function TokenChip({
     <div
       data-layout-key={token.key}
       className={cn(
-        'bg-raised ring-separator text-ink inline-flex min-h-7 max-w-full items-center gap-1 rounded-lg px-2 py-0.5 text-xs shadow-2xs ring-1',
+        'bg-raised ring-separator text-ink inline-flex min-h-7 max-w-full shrink-0 items-center gap-1 rounded-lg px-1.5 py-0.5 text-xs shadow-2xs ring-1',
         isDragging && 'scale-[1.02] opacity-70 shadow-md',
       )}
     >
@@ -822,7 +821,7 @@ function TokenChip({
       {spec.forms ? (
         <select
           aria-label={`${spec.label} display style`}
-          value={token.form ?? spec.defaultForm ?? ''}
+          value={token.form ?? spec.defaultForm}
           onChange={(e) =>
             onFormChange(token.key, e.target.value as SidebarRowItemForm)
           }

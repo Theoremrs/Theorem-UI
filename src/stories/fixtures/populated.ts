@@ -75,10 +75,13 @@ export const populatedMessages = (now: number) => [
       type: 'citation',
       payload: {
         sourceId: 'open-canvas',
-        title: 'Open Canvas — LangChain Preview',
-        url: 'https://opencanvas.example.com/overview',
-        quote: 'Measured p50 = 12.4 ms (<= 15 ms SLA) across virtualised preview galleries.',
-        provenance: { kind: 'web_search', toolName: 'web_search' },
+        sourceKind: 'web_search',
+        label: 'Open Canvas — LangChain Preview',
+        provenance: {
+          url: 'https://opencanvas.example.com/overview',
+          excerpt:
+            'Measured p50 = 12.4 ms (<= 15 ms SLA) across virtualised preview galleries.',
+        },
       },
     },
     {
@@ -86,10 +89,13 @@ export const populatedMessages = (now: number) => [
       type: 'citation',
       payload: {
         sourceId: 'spec-preview',
-        title: 'Theorem Semantic Preview Specification',
-        url: 'https://specs.example.com/semantic-preview',
-        quote: '16:9 bounded card derivatives cap decoded raster memory under 8M pixels.',
-        provenance: { kind: 'web_search', toolName: 'web_search' },
+        sourceKind: 'web_search',
+        label: 'Theorem Semantic Preview Specification',
+        provenance: {
+          url: 'https://specs.example.com/semantic-preview',
+          excerpt:
+            '16:9 bounded card derivatives cap decoded raster memory under 8M pixels.',
+        },
       },
     },
     {
@@ -97,10 +103,13 @@ export const populatedMessages = (now: number) => [
       type: 'citation',
       payload: {
         sourceId: 'intl-reflow',
-        title: 'Multilingual Source Card Typography & Reflow Calibration',
-        url: 'https://intl.example.com/multilingual-reflow',
-        quote: 'Single-row 3-across card collections keep response prose visible above the composer.',
-        provenance: { kind: 'web_search', toolName: 'web_search' },
+        sourceKind: 'web_search',
+        label: 'Multilingual Source Card Typography & Reflow Calibration',
+        provenance: {
+          url: 'https://intl.example.com/multilingual-reflow',
+          excerpt:
+            'Single-row 3-across card collections keep response prose visible above the composer.',
+        },
       },
     },
     {
@@ -108,10 +117,13 @@ export const populatedMessages = (now: number) => [
       type: 'citation',
       payload: {
         sourceId: 'textonly-note',
-        title: 'Text-Only Research Note',
-        url: 'https://textonly.example.com/notes/42',
-        quote: 'Overflow sources remain lazy behind View all without eager thumbnail fetches.',
-        provenance: { kind: 'web_search', toolName: 'web_search' },
+        sourceKind: 'web_search',
+        label: 'Text-Only Research Note',
+        provenance: {
+          url: 'https://textonly.example.com/notes/42',
+          excerpt:
+            'Overflow sources remain lazy behind View all without eager thumbnail fetches.',
+        },
       },
     },
   ]),
