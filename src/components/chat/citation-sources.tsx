@@ -17,10 +17,13 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { askAbout } from '@/components/chat/composer-references'
 import {
   citationContextReference,
+  citationDisplayExcerpt,
+  citationDisplayLabel,
   citationEvidenceKind,
   collectCitationSources,
 } from '@/lib/theorem/citations'
 import type { CitationSource } from '@/lib/theorem/citations'
+import { truncateCodePoints } from '@/lib/theorem/preview-text'
 import {
   openRetainedPassage,
   retainedPassageFailureMessage,
@@ -64,6 +67,10 @@ export const CitationSources: FC = () => {
 const SourceSlot: FC<{ source: CitationSource }> = ({ source }) => {
   const metadata = useLinkMetadata(source.url)
   if (!source.url || !metadata.data) return null
+  const displayLabel = citationDisplayLabel(source)
+  const fallbackDescription = source.passages[0]
+    ? citationDisplayExcerpt(source, source.passages[0].excerpt)
+    : undefined
   // Page authors control metadata image URLs. Keep the complete text card and
   // local site initial without making automatic requests from the viewer.
   return (
@@ -75,8 +82,10 @@ const SourceSlot: FC<{ source: CitationSource }> = ({ source }) => {
       <LinkPreview
         layout="compact"
         href={source.url}
-        title={metadata.data.title ?? source.label}
-        description={metadata.data.description ?? source.passages[0]?.excerpt}
+        title={metadata.data.title ?? displayLabel}
+        description={
+          metadata.data.description ?? (fallbackDescription || undefined)
+        }
         siteName={metadata.data.siteName}
       />
       <EvidenceLine source={source} />
@@ -110,13 +119,14 @@ export const OpenPassage: FC<{
     state.phase === 'result' && state.result.ok
       ? `[${state.result.passage.span.startByte}, ${state.result.passage.span.endByte})`
       : ''
+  const displayLabel = citationDisplayLabel(source)
   return (
     <div data-slot="open-passage" className="flex flex-wrap items-center gap-1">
       <button
         type="button"
         className={sourceControl}
         disabled={state.phase === 'opening'}
-        aria-label={`Open the retained ${label}passage of ${source.label}`}
+        aria-label={`Open the retained ${label}passage of ${displayLabel}`}
         onClick={() => {
           if (state.phase === 'opening') return
           setState({ phase: 'opening' })
@@ -168,6 +178,10 @@ const SourcePassage: FC<{
     source.passages.length > 1
       ? `supporting passage ${index + 1} of ${source.passages.length}`
       : 'supporting passage'
+  const displayLabel = citationDisplayLabel(source)
+  const normalizedExcerpt = citationDisplayExcerpt(source, excerpt)
+  const displayExcerpt = normalizedExcerpt || 'No readable snippet'
+  const previewExcerpt = truncateCodePoints(displayExcerpt, 140, '…')
   const { span, partId } = source.passages[index] ?? {}
   return (
     <div
@@ -177,9 +191,9 @@ const SourcePassage: FC<{
       <Popover>
         <PopoverTrigger
           className={`${sourceControl} min-w-0 text-start leading-relaxed underline decoration-dotted underline-offset-2`}
-          aria-label={`Read the ${passageName} of ${source.label}`}
+          aria-label={`Read the ${passageName} of ${displayLabel}`}
         >
-          {excerpt.length > 140 ? `${excerpt.slice(0, 140)}…` : excerpt}
+          {previewExcerpt}
         </PopoverTrigger>
         <PopoverPopup
           side="right"
@@ -187,20 +201,20 @@ const SourcePassage: FC<{
           className="w-80 max-w-[calc(100vw-2rem)]"
         >
           <PopoverTitle className="sr-only">
-            {source.label}: {passageName}
+            {displayLabel}: {passageName}
           </PopoverTitle>
           <blockquote
             tabIndex={0}
             className="max-h-64 overflow-y-auto whitespace-pre-wrap px-1 text-sm leading-relaxed outline-none focus-visible:outline-2 focus-visible:outline-focus"
           >
-            {excerpt}
+            {displayExcerpt}
           </blockquote>
         </PopoverPopup>
       </Popover>
       <button
         type="button"
         className={sourceControl}
-        aria-label={`Copy the ${passageName} of ${source.label}`}
+        aria-label={`Copy the ${passageName} of ${displayLabel}`}
         onClick={() => void copyToClipboard(excerpt)}
       >
         {isCopied ? (
@@ -503,16 +517,17 @@ const SourcesRow: FC<{ sources: CitationSource[] }> = ({ sources }) => {
 
 const SourceEntry: FC<{ source: CitationSource }> = ({ source }) => {
   const host = source.url ? new URL(source.url).hostname : undefined
+  const displayLabel = citationDisplayLabel(source)
   return (
     <section
       data-slot="source-entry"
       data-source-id={source.sourceId}
       data-source-key={source.key}
-      aria-label={source.label}
+      aria-label={displayLabel}
       className="flex flex-col items-start gap-1"
     >
       <span data-appearance-recipe="ui.section" className="wrap-break-word">
-        {source.label}
+        {displayLabel}
       </span>
       {host && (
         <span data-appearance-recipe="metadata" className="text-ink-muted">

@@ -11,6 +11,11 @@ import dns from 'node:dns/promises'
 import https from 'node:https'
 import http from 'node:http'
 import net from 'node:net'
+import {
+  decodeHtmlEntities,
+  normalizeHtmlMetadataText,
+  truncateCodePoints,
+} from '../lib/theorem/preview-text'
 
 export interface LinkMetadata {
   href: string
@@ -373,31 +378,6 @@ async function fetchPublicWorker(
   }
 }
 
-function numericEntity(digits: string, radix: number): string {
-  const point = parseInt(digits, radix)
-  return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff)
-    ? String.fromCodePoint(point)
-    : '\uFFFD'
-}
-
-const namedEntities: Record<string, string> = {
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&apos;': "'",
-}
-
-// Decode each reference once: decoded ampersands must not start another pass.
-const entity = (text: string): string =>
-  text
-    .replace(/&(?:amp|lt|gt|quot|apos|#[xX][0-9a-fA-F]+|#\d+);/g, (match) => {
-      if (match.charAt(1) !== '#') return namedEntities[match] ?? match
-      const hex = /[xX]/.test(match.charAt(2))
-      return numericEntity(match.slice(hex ? 3 : 2, -1), hex ? 16 : 10)
-    })
-    .trim()
-
 /** Find a tag's closing angle bracket with a forward-only attribute scan.
  *  Quotes delimit quoted values, but remain literal in unquoted values/names. */
 function tagEnd(html: string, cursor: number): number {
@@ -542,14 +522,24 @@ function headFields(head: string): {
     if (templateDepth > 0 || (name !== 'meta' && name !== 'link')) continue
     const attributes = tagAttributes(head, attributesStart, end)
     if (name === 'meta') {
-      const value = entity(attributes.get('content') ?? '')
-      if (!value) continue
+      const rawContent = attributes.get('content') ?? ''
+      if (!rawContent) continue
+      const decodedUrl = decodeHtmlEntities(rawContent).trim()
+      let normalizedText: string | undefined
       for (const attribute of ['property', 'name']) {
         const key = attributes.get(attribute)?.toLowerCase()
-        if (key && !metadata.has(key)) metadata.set(key, value)
+        if (!key || metadata.has(key)) continue
+        const isUrlKey =
+          key === 'og:image' ||
+          key === 'og:image:secure_url' ||
+          key === 'twitter:image'
+        const value = isUrlKey
+          ? decodedUrl
+          : (normalizedText ??= normalizeHtmlMetadataText(rawContent))
+        if (value) metadata.set(key, value)
       }
     } else {
-      const href = entity(attributes.get('href') ?? '')
+      const href = decodeHtmlEntities(attributes.get('href') ?? '').trim()
       if (!href) continue
       for (const rel of (attributes.get('rel') ?? '')
         .toLowerCase()
@@ -590,7 +580,7 @@ export function extractMetadata(html: string, base: URL): LinkMetadata {
   } = headFields(html.slice(0, 200_000))
   const title =
     firstField(metadata, 'og:title', 'twitter:title') ??
-    (entity(documentTitle ?? '') || undefined)
+    (normalizeHtmlMetadataText(documentTitle ?? '') || undefined)
   const description = firstField(
     metadata,
     'og:description',
@@ -607,10 +597,10 @@ export function extractMetadata(html: string, base: URL): LinkMetadata {
     absolute(base, '/favicon.ico')
   return {
     href: base.href,
-    ...(title && { title: title.slice(0, 300) }),
-    ...(description && { description: description.slice(0, 500) }),
+    ...(title && { title: truncateCodePoints(title, 300) }),
+    ...(description && { description: truncateCodePoints(description, 500) }),
     ...(image && { image }),
-    ...(siteName && { siteName: siteName.slice(0, 120) }),
+    ...(siteName && { siteName: truncateCodePoints(siteName, 120) }),
     ...(favicon && { favicon }),
   }
 }

@@ -36,8 +36,10 @@ export function LinkPreview({
   const [failedFavicon, setFailedFavicon] = useState<string | undefined>();
   const safeUrl = safeHref(href);
   const host = hostOf(href);
-  const site = siteName ?? host;
-  const label = title || host || safeUrl || "Untitled link";
+  const site = siteName?.trim() || host;
+  const label = title?.trim() || host || safeUrl || "Untitled link";
+  const summary = description?.trim() || undefined;
+  const siteInitial = site ? (Array.from(site)[0]?.toUpperCase() ?? "?") : "?";
   const hasImage = image !== undefined && image !== "" && failedImage !== image;
   const hasFavicon =
     favicon !== undefined && favicon !== "" && failedFavicon !== favicon;
@@ -94,7 +96,7 @@ export function LinkPreview({
                 "text-muted-foreground flex size-4 shrink-0 items-center justify-center rounded-sm text-[9px] font-medium",
               )}
             >
-              {site?.charAt(0).toUpperCase() ?? "?"}
+              {siteInitial}
             </span>
           )}
           {site ? (
@@ -118,9 +120,9 @@ export function LinkPreview({
             {label}
           </span>
         )}
-        {description ? (
+        {summary ? (
           <span className="text-muted-foreground line-clamp-2 text-xs leading-relaxed">
-            {description}
+            {summary}
           </span>
         ) : null}
       </div>

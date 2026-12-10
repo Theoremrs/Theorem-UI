@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import type { Theorem } from '@/lib/theorem/client'
+import { extractMetadata } from '@/server/link-preview'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from './theorem-parts'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
@@ -651,7 +652,9 @@ for (const scenario of [
   test(name, async () => {
     const { referenceKey, useComposerReferences } =
       await import('./composer-references')
-    useComposerReferences.setState({ references: [] })
+    await act(async () => {
+      useComposerReferences.setState({ references: [] })
+    })
     const client = new QueryClient()
     for (const citation of citations) {
       if ('url' in citation.provenance)
@@ -1533,7 +1536,9 @@ test('a reload of the durable message redraws the exact capture without any requ
     expect(entry.textContent).toContain('Retained capture')
     expect(entry.textContent).toContain('blake3:v1')
     const { useComposerReferences } = await import('./composer-references')
-    useComposerReferences.setState({ references: [] })
+    await act(async () => {
+      useComposerReferences.setState({ references: [] })
+    })
     const add = [...entry.querySelectorAll('button')].find((button) =>
       button.textContent.includes('Add to context'),
     )!
@@ -1551,5 +1556,337 @@ test('a reload of the durable message redraws the exact capture without any requ
     expect(fetches).toEqual([])
   } finally {
     fetchSpy.mockRestore()
+  }
+})
+
+test('AC-06: search preview and Sources normalize transport markup safely while preserving literal code, raw copy bytes, raw context, and M-01 media blocking', async () => {
+  const sentinelKey = '__theoremAc06XssTriggered'
+  const globalRecord = globalThis as Record<string, unknown>
+  delete globalRecord[sentinelKey]
+
+  const rawSearchLabel =
+    'Benchmarks &mdash; &lt;strong&gt;Theorem&lt;/strong&gt; &rsquo;26'
+  const expectedDisplayLabel = 'Benchmarks — Theorem ’26'
+  const rawSearchExcerpt =
+    `<script>globalThis.${sentinelKey}='script'</script>` +
+    `<img src="https://evil.example/track.gif" onerror="globalThis.${sentinelKey}='img'">` +
+    'Measured &lt;em&gt;p50&lt;/em&gt; = 12.4 ms (&le; 15 ms, &plusmn;0.3 &deg;C); ' +
+    'use <code>&lt;em&gt;literal&lt;/em&gt;</code> &amp; `Vec<u8>` &mdash; 🧬 原文.'
+  const expectedDisplayExcerpt =
+    'Measured p50 = 12.4 ms (≤ 15 ms, ±0.3 °C); use <em>literal</em> & `Vec<u8>` — 🧬 原文.'
+
+  const pageUrl = 'https://example.com/ac06-preview'
+  const extractedMeta = extractMetadata(
+    `<html><head>
+      <meta property="og:title" content="Theorem &mdash; &lt;em&gt;Semantic&lt;/em&gt; Benchmarks &rsquo;26">
+      <meta property="og:site_name" content="🧬 &lt;b&gt;Theorem&lt;/b&gt; Lab">
+      <meta property="og:image" content="https://publisher.example/tracker.png">
+      <link rel="icon" href="https://publisher.example/tracker.ico">
+    </head></html>`,
+    new URL(pageUrl),
+  )
+
+  const copied: string[] = []
+  const originalClipboard = navigator.clipboard
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
+  // Resolved preview omits og:description so LinkPreview falls back to the
+  // discovery snippet, exercising both server metadata and snippet display.
+  client.setQueryData(['theorem', 'link-preview', pageUrl], extractedMeta)
+  // Unresolved discovery source stays in the Sources fallback dropdown.
+  const fallbackUrl = 'https://example.com/ac06-fallback'
+  client.setQueryData(['theorem', 'link-preview', fallbackUrl], null)
+
+  const stored = storedMessage(
+    {
+      partId: 'cite-search-resolved',
+      type: 'citation',
+      payload: {
+        sourceId: 'search-resolved',
+        sourceKind: 'web_search',
+        label: rawSearchLabel,
+        provenance: { url: pageUrl, excerpt: rawSearchExcerpt },
+      },
+    },
+    {
+      partId: 'cite-search-fallback',
+      type: 'citation',
+      payload: {
+        sourceId: 'search-fallback',
+        sourceKind: 'web_search',
+        label: rawSearchLabel,
+        provenance: { url: fallbackUrl, excerpt: rawSearchExcerpt },
+      },
+    },
+    {
+      partId: 'cite-search-script-only',
+      type: 'citation',
+      payload: {
+        sourceId: 'search-script-only',
+        sourceKind: 'web_search',
+        label: 'Script-only hit',
+        provenance: {
+          excerpt: `<script>globalThis.${sentinelKey}='only'</script>`,
+        },
+      },
+    },
+  )
+
+  const { useComposerReferences } = await import('./composer-references')
+  await act(async () => {
+    useComposerReferences.setState({ references: [] })
+  })
+  try {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => {
+          copied.push(value)
+        },
+      },
+    })
+    const { container } = await render(
+      <Harness messages={toAssistantMessages([stored])} client={client} />,
+    )
+
+    const preview = await waitFor(() =>
+      container.querySelector('[data-slot="link-preview"]'),
+    )
+    // Independently specified readable preview title, siteName, astral initial,
+    // and fallback description: no leaked transport markup or entities.
+    expect(preview.textContent).toContain('Theorem — Semantic Benchmarks ’26')
+    expect(preview.textContent).toContain('🧬 Theorem Lab')
+    expect(preview.textContent).toContain(expectedDisplayExcerpt)
+    expect(preview.textContent).not.toContain('&lt;em&gt;')
+    expect(preview.textContent).not.toContain('&mdash;')
+    expect(preview.textContent).not.toContain('&rsquo;')
+    expect(
+      preview.querySelector('[data-slot="link-preview-site-initial"]')
+        ?.textContent,
+    ).toBe('🧬')
+
+    // M-01 + XSS negative controls: zero passive media images, zero injected
+    // script/svg/iframe nodes inside preview or citation text, zero execution.
+    expect(preview.querySelectorAll('img, script, svg, iframe')).toHaveLength(0)
+    expect(
+      container.querySelectorAll('img, script, iframe, svg[onload]'),
+    ).toHaveLength(0)
+    expect(globalRecord[sentinelKey]).toBeUndefined()
+
+    // Full passage inspector displays normalized readable text with literal code intact.
+    const resolvedCard = container.querySelector(
+      '[data-source-id="search-resolved"]',
+    )!
+    const readButton = resolvedCard.querySelector<HTMLButtonElement>(
+      `button[aria-label="Read the supporting passage of ${expectedDisplayLabel}"]`,
+    )!
+    expect(readButton.textContent).toBe(expectedDisplayExcerpt)
+    await act(async () => {
+      readButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const quote = await waitFor(() => document.querySelector('blockquote'))
+    expect(quote.textContent).toBe(expectedDisplayExcerpt)
+    expect(quote.querySelectorAll('em, strong, code, script, img')).toHaveLength(
+      0,
+    )
+
+    // Copy passage MUST copy the exact raw evidence bytes, never display-cleaned text.
+    const copyButton = resolvedCard.querySelector<HTMLButtonElement>(
+      `button[aria-label="Copy the supporting passage of ${expectedDisplayLabel}"]`,
+    )!
+    await act(async () => {
+      copyButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await waitFor(() => copied.length === 1)
+    expect(copied[0]).toBe(rawSearchExcerpt)
+    expect(copied[0]).not.toBe(expectedDisplayExcerpt)
+
+    // Add to context MUST preserve exact raw label and exact raw excerpt.
+    const addButton = [...resolvedCard.querySelectorAll('button')].find(
+      (button) => button.textContent.includes('Add to context'),
+    )!
+    await act(async () => {
+      addButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const [ref] = useComposerReferences.getState().references
+    const carried = JSON.parse(ref!.excerpt!).citation
+    expect(carried.label).toBe(rawSearchLabel)
+    expect(carried.passages[0].excerpt).toBe(rawSearchExcerpt)
+
+    // Sources fallback dropdown also displays normalized label and snippet safely.
+    const listTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="List sources"]',
+    )!
+    await act(async () => {
+      listTrigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const fallbackEntry = await waitFor(() =>
+      document.querySelector(
+        '[data-slot="source-entry"][data-source-id="search-fallback"]',
+      ),
+    )
+    expect(fallbackEntry.getAttribute('aria-label')).toBe(expectedDisplayLabel)
+    expect(fallbackEntry.textContent).toContain(expectedDisplayLabel)
+    expect(fallbackEntry.textContent).toContain(expectedDisplayExcerpt)
+    expect(fallbackEntry.textContent).not.toContain('&lt;strong&gt;')
+    expect(fallbackEntry.textContent).not.toContain('&mdash;')
+    const scriptOnlyEntry = document.querySelector(
+      '[data-slot="source-entry"][data-source-id="search-script-only"]',
+    )!
+    expect(scriptOnlyEntry.textContent).toContain('No readable snippet')
+    expect(scriptOnlyEntry.textContent).not.toContain('<script>')
+    expect(globalRecord[sentinelKey]).toBeUndefined()
+  } finally {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: originalClipboard,
+    })
+    await act(async () => {
+      useComposerReferences.setState({ references: [] })
+    })
+    delete globalRecord[sentinelKey]
+  }
+})
+
+test('AC-06/S-05/S-06: retained capture preserves exact literal HTML code, Unicode surrogate-safe preview truncation, exact copy bytes, offsets, and click-only open', async () => {
+  // Place astral emoji at code-point 140 (index 139) so the 140-codepoint
+  // trigger truncation exercises a real UTF-16 surrogate pair boundary.
+  const exactRetainedExcerpt =
+    `${'a'.repeat(139)}🧬 Use <em>emphasis</em> &mdash; <code>Vec&lt;u8&gt;</code> ` +
+    '原文 exact retained bytes!'
+  const utf8Length = new TextEncoder().encode(exactRetainedExcerpt).byteLength
+  const span = { startByte: 64, endByte: 64 + utf8Length }
+  const openCalls: string[] = []
+  const page = (
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM
+  const originalFetch = window.fetch
+  const copied: string[] = []
+  const originalClipboard = navigator.clipboard
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
+  client.setQueryData(
+    ['theorem', 'link-preview', 'https://example.com/shared'],
+    null,
+  )
+
+  const stored = storedMessage(
+    retainedCitation(
+      'cite-literal-1',
+      'source:literal',
+      'blake3:literal-v1',
+      exactRetainedExcerpt,
+      span,
+    ),
+  )
+
+  try {
+    page.setURL('http://localhost:3000/')
+    window.fetch = ((input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (new URL(url).pathname.includes('/citations/')) {
+        openCalls.push(url)
+        return Promise.resolve(
+          Response.json({
+            source: retainedSourceRef('source:literal', 'blake3:literal-v1'),
+            span,
+            excerpt: exactRetainedExcerpt,
+          }),
+        )
+      }
+      return Promise.resolve(
+        Response.json({ code: 'fixture', status: 500 }, { status: 500 }),
+      )
+    }) as typeof fetch
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => {
+          copied.push(value)
+        },
+      },
+    })
+    const { container } = await render(
+      <Harness messages={toAssistantMessages([stored])} client={client} />,
+    )
+    // S-05/S-06: zero eager retained-body fetch on render.
+    expect(openCalls).toEqual([])
+
+    const trigger = await waitFor(() =>
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="List sources"]',
+      ),
+    )
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const entry = await waitFor(() =>
+      document.querySelector(
+        '[data-slot="source-entry"][data-source-id="chatsource:retained:source:literal"]',
+      ),
+    )
+    expect(entry.textContent).toContain(`[${span.startByte}, ${span.endByte})`)
+    expect(entry.textContent).toContain('blake3:literal-v1')
+
+    // Truncated trigger text includes the full astral emoji at code-point 140
+    // and stays valid Unicode (no split surrogate pairs).
+    const readButton = entry.querySelector<HTMLButtonElement>(
+      'button[aria-label="Read the supporting passage of Shared page, two fetches"]',
+    )!
+    expect(readButton.textContent).toBe(`${'a'.repeat(139)}🧬…`)
+    expect(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
+        readButton.textContent,
+      ),
+    ).toBe(false)
+
+    // Full passage popover keeps exact literal retained code as inert text.
+    await act(async () => {
+      readButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const quote = await waitFor(() => document.querySelector('blockquote'))
+    expect(quote.textContent).toBe(exactRetainedExcerpt)
+    expect(quote.querySelectorAll('em, code')).toHaveLength(0)
+
+    // Exact copy operation copies byte-for-byte identical retained excerpt.
+    const copyButton = entry.querySelector<HTMLButtonElement>(
+      'button[aria-label="Copy the supporting passage of Shared page, two fetches"]',
+    )!
+    await act(async () => {
+      copyButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await waitFor(() => copied.length === 1)
+    expect(copied[0]).toBe(exactRetainedExcerpt)
+    expect(new TextEncoder().encode(copied[0]).byteLength).toBe(
+      span.endByte - span.startByte,
+    )
+
+    // Still zero retained-body fetches until explicit Open retained passage click.
+    expect(openCalls).toEqual([])
+    const openButton = [...entry.querySelectorAll('button')].find((button) =>
+      button.textContent.includes('Open retained passage'),
+    )!
+    await act(async () => {
+      openButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await waitFor(() => openCalls.length === 1)
+    const opened = await waitFor(() =>
+      document.querySelector('[data-slot="opened-passage"]'),
+    )
+    expect(opened.textContent).toContain(
+      `[${span.startByte}, ${span.endByte}) from blake3:literal-v1: ${exactRetainedExcerpt}`,
+    )
+    expect(opened.querySelectorAll('em, code')).toHaveLength(0)
+  } finally {
+    window.fetch = originalFetch
+    page.setURL('about:blank')
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: originalClipboard,
+    })
   }
 })
