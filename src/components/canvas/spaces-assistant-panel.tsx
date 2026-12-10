@@ -41,7 +41,7 @@ const STEP_WORDS: Record<string, { doing: string; done: string }> = {
   read_canvas: { doing: 'Reading the canvas', done: 'read the canvas' },
   find_canvas_nodes: { doing: 'Looking up nodes', done: 'looked up nodes' },
   edit_canvas: { doing: 'Changing the canvas', done: 'changed the canvas' },
-  run_canvas_node: { doing: 'Running a step', done: 'ran a step' },
+  run_canvas_node: { doing: 'Running a transformer', done: 'ran a transformer' },
   // The standing tools. A turn usually reaches the canvas through a program
   // it writes, so that is the step a person sees most.
   codemode: { doing: 'Working on it', done: 'worked on it' },

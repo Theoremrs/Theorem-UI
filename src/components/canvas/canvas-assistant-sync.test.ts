@@ -30,7 +30,7 @@ describe('bringing the canvas up to date with the assistant', () => {
     expect(workingLine(['find_canvas_nodes', 'edit_canvas'])).toBe('Changing the canvas…')
     expect(workingLine(['web_search'])).toBe('Using web_search…')
     expect(finishedLine(['find_canvas_nodes', 'edit_canvas', 'edit_canvas', 'run_canvas_node'])).toBe(
-      'Looked up nodes, changed the canvas, ran a step.',
+      'Looked up nodes, changed the canvas, ran a transformer.',
     )
     // A step with no plain name keeps the list as it was.
     expect(finishedLine(['edit_canvas', 'web_search'])).toBe('Completed via edit_canvas, web_search.')

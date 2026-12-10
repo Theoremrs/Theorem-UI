@@ -1,8 +1,8 @@
 // SOURCING: @xyflow/react (NodeProps, Handle), lucide-react icons, the patch store.
-// What a step made, as its own tile beside the step: one container holding the result
+// What a transformer made, as its own tile beside the transformer: one container holding the result
 // and nothing else, drawn as a TouchDesigner viewer is (network.css), on the darkest
 // ground and in the colour of what it holds. It can be moved, wired onward (a wire from
-// the tile is a wire from the step), kept as an input of its own, or put away.
+// the tile is a wire from the transformer), kept as an input of its own, or put away.
 import { Handle, Position } from '@xyflow/react'
 import type { NodeProps, Node as FlowNode } from '@xyflow/react'
 import { Copy, X } from 'lucide-react'
@@ -134,7 +134,7 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
           <button
             type="button"
             aria-label="Put away"
-            title="Put this away. The step keeps it and can show it again."
+            title="Put this away. The transformer keeps it and can show it again."
             onClick={() => actions.putResultAway(ownerId)}
             className="nodrag flex size-5 items-center justify-center rounded-[1px] border border-separator bg-raised text-ink-muted hover:text-ink"
           >

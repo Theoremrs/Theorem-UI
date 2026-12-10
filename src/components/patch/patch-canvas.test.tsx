@@ -87,10 +87,10 @@ const namedButton = (element: Element | null, name: string) =>
   )
 
 describe('patch canvas', () => {
-  test('a step shows what it needs to be used; its settings mark opens the rest, all from its spec', async () => {
+  test('a transformer shows what it needs to be used; its settings mark opens the rest, all from its spec', async () => {
     const { store, nodeEl } = await mount()
     const generate = nodeEl('g')!
-    expect(generate.getAttribute('data-face')).toBe('step')
+    expect(generate.getAttribute('data-face')).toBe('transformer')
     expect(generate.textContent).toContain('Picture (demo)')
     // Closed: one container with a name, Run, and nothing it does not need.
     expect(generate.querySelector('[data-widget="slider"]')).toBeNull()
@@ -117,7 +117,7 @@ describe('patch canvas', () => {
     expect(generate.textContent).not.toContain('Needs')
     // A node whose operator is not available still draws, and says so plainly.
     expect(nodeEl('u')!.textContent).toContain(
-      'This step is not available here',
+      'This transformer is not available here',
     )
   })
 
@@ -236,7 +236,7 @@ describe('patch canvas', () => {
     expect(nodeEl('m')!.querySelector('textarea')).not.toBeNull()
   })
 
-  test('what a step makes appears beside it as its own card, which can be put away', async () => {
+  test('what a transformer makes appears beside it as its own card, which can be put away', async () => {
     const { store, nodeEl, container } = await mount()
     const card = () =>
       container.querySelector('[data-slot="result-node"][data-node-id="g"]')
@@ -249,10 +249,10 @@ describe('patch canvas', () => {
     await waitFor(() => buttonsIn(nodeEl('g')).includes('Another'))
     await waitFor(() => card())
     expect(card()!.querySelector('img')).toBeTruthy()
-    // The result is not repeated inside the step.
+    // The result is not repeated inside the transformer.
     expect(nodeEl('g')!.querySelector('img')).toBeNull()
     expect(nodeEl('g')!.querySelector('[data-mark="done"]')).toBeTruthy()
-    // The step upstream ran too, and has its own card; its wire onward now leaves from it.
+    // The transformer upstream ran too, and has its own card; its wire onward now leaves from it.
     const upstream = container.querySelector(
       '[data-slot="result-node"][data-node-id="t"]',
     )!
@@ -267,9 +267,9 @@ describe('patch canvas', () => {
     )!
     await click(away)
     await waitFor(() => !card())
-    // Putting a card away removes nothing: the step and its result are still there.
+    // Putting a card away removes nothing: the transformer and its result are still there.
     expect(store.getState().view!.status.g!.freshness).toBe('current')
-    // It stays away when the step makes something else, and the step offers it back.
+    // It stays away when the transformer makes something else, and the transformer offers it back.
     expect(namedButton(nodeEl('g'), 'Show what this made')).toBeTruthy()
     expect(namedButton(nodeEl('t'), 'Show what this made')).toBeUndefined()
     const again = await act(() => store.getState().run('g', 'target'))

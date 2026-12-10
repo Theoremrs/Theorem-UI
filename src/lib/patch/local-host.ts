@@ -676,7 +676,7 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
           level: 'problem',
           code: 'unknown_operator',
           node_id: node.id,
-          message: 'This step is not available here',
+          message: 'This transformer is not available here',
         })
       for (const need of nodeStatus[node.id]?.needs ?? [])
         found.push({
@@ -752,7 +752,7 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
             return settle({
               node_id: id,
               state: 'blocked',
-              message: 'Waiting on a step before this one',
+              message: 'Waiting on a transformer before this one',
               blocked_by: blockedBy,
               elapsed_ms: 0,
             })
@@ -780,7 +780,7 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
             return settle({
               node_id: id,
               state: 'failed',
-              message: 'This step is not available here',
+              message: 'This transformer is not available here',
               elapsed_ms: 0,
             })
           const gathered = gather(patch, node, op.spec, outputsOf)

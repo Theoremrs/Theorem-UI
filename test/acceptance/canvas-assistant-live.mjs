@@ -33,7 +33,7 @@ import { chromium } from 'playwright-core'
 const BASE = process.env.CANVAS_UI_URL ?? 'http://127.0.0.1:3111'
 const MODEL_PORT = Number(process.env.CANVAS_MODEL_PORT ?? 8491)
 const MODEL = 'stand-in-model'
-const ASKED = 'Put a Merge after this step, then tell me what it made.'
+const ASKED = 'Put a Merge after this input, then tell me what it made.'
 const ANSWER = 'I put a Merge after it and ran it.'
 /** What the person types into the input. A result is kept by what went into it, so
  *  words the server has seen before can come back already made, with nothing to run. */
@@ -257,7 +257,7 @@ page.on('response', (response) => {
 const settle = (ms = 400) => page.waitForTimeout(ms)
 const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}.png`) })
 const inputs = () => page.locator('[data-slot="patch-node"][data-face="input"]')
-const steps = () => page.locator('[data-slot="patch-node"]:not([data-face="input"])')
+const transformers = () => page.locator('[data-slot="patch-node"]:not([data-face="input"])')
 const wires = () => page.locator('.react-flow__edge:not([data-id^="made~"])')
 
 try {
@@ -286,7 +286,7 @@ try {
   await settle(600)
   await page.mouse.click(1200, 160)
   await settle(600)
-  check('there is one input and no step', (await inputs().count()) === 1 && (await steps().count()) === 0)
+  check('there is one input and no transformer', (await inputs().count()) === 1 && (await transformers().count()) === 0)
 
   // The canvas ground is the whole sheet's ground: it runs under the sidebar
   // and up to the top edge, with no row of chrome above the canvas.
@@ -366,13 +366,13 @@ try {
     check('the program changed and ran the canvas', result.includes('"finished":true') && result.includes('"kind":"merge"'), result.slice(0, 600))
   }
 
-  check('the new step is on the open canvas without a reload', (await steps().count()) === 1, {
-    steps: await steps().count(),
+  check('the new transformer is on the open canvas without a reload', (await transformers().count()) === 1, {
+    steps: await transformers().count(),
   })
   check('it is wired from the selected input', (await wires().count()) === 1, await wires().count())
   // What a step made sits beside it, in a node of its own.
   const holding = await page.locator('.react-flow__node').filter({ hasText: WORDS }).count()
-  check('what the step made is shown beside it', holding === 2, { nodesShowingTheWords: holding })
+  check('what the transformer made is shown beside it', holding === 2, { nodesShowingTheWords: holding })
   const panel = page.locator('[data-slot="spaces-assistant-panel"], [data-slot="spaces-assistant-pill"]').first()
   const panelText = (await panel.count()) ? await panel.innerText() : ''
   if (REAL) check('the chat box shows an answer', panelText.includes(afterProgram?.said?.slice(0, 24) || '\u0000'), panelText.slice(0, 400))
@@ -385,15 +385,15 @@ try {
   await settle(300)
   await page.keyboard.press('ControlOrMeta+z')
   await settle(2000)
-  check('one undo takes the step and its wire away', (await steps().count()) === 0 && (await wires().count()) === 0, {
-    steps: await steps().count(),
+  check('one undo takes the transformer and its wire away', (await transformers().count()) === 0 && (await wires().count()) === 0, {
+    steps: await transformers().count(),
     wires: await wires().count(),
   })
   await shot('assistant-02b-undone')
   await page.keyboard.press('ControlOrMeta+Shift+z')
   await settle(2000)
-  check('redo puts them back', (await steps().count()) === 1 && (await wires().count()) === 1, {
-    steps: await steps().count(),
+  check('redo puts them back', (await transformers().count()) === 1 && (await wires().count()) === 1, {
+    steps: await transformers().count(),
     wires: await wires().count(),
   })
 
@@ -401,8 +401,8 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForSelector('[data-slot="patch-node"]', { timeout: 30_000 }).catch(() => {})
   await settle(2500)
-  check('the step is there after opening the canvas again', (await steps().count()) === 1 && (await wires().count()) === 1, {
-    steps: await steps().count(),
+  check('the transformer is there after opening the canvas again', (await transformers().count()) === 1 && (await wires().count()) === 1, {
+    steps: await transformers().count(),
     wires: await wires().count(),
   })
   await shot('assistant-03-reopened')

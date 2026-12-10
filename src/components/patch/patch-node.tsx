@@ -3,8 +3,8 @@
 // (network.css): a square tile in the colour of what it carries, connectors as tabs on
 // its edges, flags on it and its name under it. Every node is one container and wears
 // one of two faces, chosen from its operator's spec (lib/patch/role): an input holds
-// what a person put in; a step does work and has Run. An input holding one 3D model
-// is the exception to the tile: the model stands on the ground itself (model-stand). What a step made is drawn beside
+// what a person put in; a transformer does work and has Run. An input holding one 3D model
+// is the exception to the tile: the model stands on the ground itself (model-stand). What a transformer made is drawn beside
 // it as its own tile (result-node.tsx). Nothing here knows an operator id.
 import {
   Handle,
@@ -90,7 +90,7 @@ export function StateMark({ mark }: { mark: Mark }) {
   )
 }
 
-/** The small "what next" button on a node's edge: add a step fed by this node. */
+/** The small "what next" button on a node's edge: add a transformer fed by this node. */
 export function AddAfter({ nodeId }: { nodeId: string }) {
   const actions = useCanvasActions()
   if (!actions) return null
@@ -217,7 +217,7 @@ export function NameUnder({
       .getState()
       .edit([{ edit: 'set_label', node_id: node.id, label: label || null }])
   }
-  // A skipped step does nothing, so that is the thing to say about it.
+  // A skipped transformer does nothing, so that is the thing to say about it.
   const saying = node.disabled
     ? 'skipped'
     : mark && mark !== 'done' && mark !== 'empty'
@@ -276,19 +276,19 @@ export function NameUnder({
   )
 }
 
-/** The flag that skips a step: what reaches it goes straight on to what it feeds. */
+/** The flag that skips a transformer: what reaches it goes straight on to what it feeds. */
 function SkipFlag({ node }: { node: Node }) {
   const store = usePatchStore()
   const off = node.disabled === true
   return (
     <button
       type="button"
-      aria-label="Skip this step"
+      aria-label="Skip this transformer"
       aria-pressed={off}
       title={
         off
-          ? 'Skipped: what reaches this step goes straight on. Click to use it again.'
-          : 'Skip this step'
+          ? 'Skipped: what reaches this transformer goes straight on. Click to use it again.'
+          : 'Skip this transformer'
       }
       onClick={() =>
         store
@@ -496,7 +496,7 @@ function StepFace({
       if (wire.to.node === nodeId) handles.add(targetHandleOf(wire, spec))
     return handles
   }, [patch?.wires, nodeId, spec])
-  // Closed, a step shows what it needs to be used; a setting driven by a wire stays
+  // Closed, a transformer shows what it needs to be used; a setting driven by a wire stays
   // in view so the wire has somewhere to land.
   const shown = open
     ? fields
@@ -507,7 +507,7 @@ function StepFace({
   useSocketsMoved(nodeId, `${open}:${shown.map((field) => field.name).join()}`)
 
   if (!patch) return null
-  // The bar says what kind of step this is; the name under the tile says which one.
+  // The bar says what kind of transformer this is; the name under the tile says which one.
   const title = spec?.title || node.op
   const titleOf = (id: string) => {
     const other = patch.nodes.find((candidate) => candidate.id === id)
@@ -518,7 +518,7 @@ function StepFace({
     ? nodeLook({ nodeId, patch, status, lastRun, running, titleOf })
     : {
         mark: 'failed' as const,
-        message: 'This step is not available here',
+        message: 'This transformer is not available here',
         outputs: undefined,
       }
   const action = runLabel(spec, status)
@@ -545,7 +545,7 @@ function StepFace({
     <div
       data-slot="patch-node"
       data-node-id={nodeId}
-      data-face="step"
+      data-face="transformer"
       data-family={family}
       data-selected={selected || undefined}
       data-off={node.disabled || undefined}
@@ -562,7 +562,7 @@ function StepFace({
         type="target"
         id={BODY_HANDLE}
         position={Position.Left}
-        title="Drop anything on this step"
+        title="Drop anything on this transformer"
         className={cn(
           SOCKET,
           '!top-4',
@@ -608,7 +608,7 @@ function StepFace({
         {spec && <SkipFlag node={node} />}
         {fields.length > 0 && <SettingsMark node={node} open={open} />}
       </div>
-      {/* A result card under this step hangs from here. */}
+      {/* A result card under this transformer hangs from here. */}
       <Handle
         type="source"
         id={MADE_BELOW}
@@ -618,7 +618,7 @@ function StepFace({
       />
 
       {!spec && (
-        // A step that is not available still keeps its wires drawn.
+        // A transformer that is not available still keeps its wires drawn.
         <Handle
           type="source"
           id={outHandle('out')}

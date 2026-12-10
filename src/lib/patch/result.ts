@@ -1,7 +1,7 @@
-// SOURCING: none. What a step made is drawn as its own card beside the step. The card
-// is a view of the step's result, not a node in the canvas data: a wire drawn from the
-// card is a wire from the step. Where the card sits, and whether it was put away, are
-// kept in the step's `ui`.
+// SOURCING: none. What a transformer made is drawn as its own card beside the transformer. The card
+// is a view of the transformer's result, not a node in the canvas data: a wire drawn from the
+// card is a wire from the transformer. Where the card sits, and whether it was put away, are
+// kept in the transformer's `ui`.
 import { uiOf, uiWith } from './place'
 import type { Point } from './place'
 import type { JsonValue, Node, NodeStatus, Outputs } from './types'
@@ -10,15 +10,15 @@ const PREFIX = 'result~'
 
 export const resultIdFor = (nodeId: string) => `${PREFIX}${nodeId}`
 
-/** The step a card belongs to, or undefined when the id is an ordinary node's. */
+/** The transformer a card belongs to, or undefined when the id is an ordinary node's. */
 export function ownerOfResult(id: string): string | undefined {
   return id.startsWith(PREFIX) ? id.slice(PREFIX.length) : undefined
 }
 
-/** The node an id stands for when wiring: a card stands for its step. */
+/** The node an id stands for when wiring: a card stands for its transformer. */
 export const wiringNodeOf = (id: string) => ownerOfResult(id) ?? id
 
-/** The socket a step's link to its card lands on, and the pair used when the card sits under the step. */
+/** The socket a transformer's link to its card lands on, and the pair used when the card sits under the transformer. */
 export const RESULT_IN = 'made'
 export const RESULT_IN_TOP = 'made-top'
 export const MADE_BELOW = 'made-below'
@@ -29,7 +29,7 @@ const GAP = 56
 const GAP_BELOW = 28
 const CLEAR = 12
 
-/** Where a person left the card, relative to its step. Undefined until they move it. */
+/** Where a person left the card, relative to its transformer. Undefined until they move it. */
 export function keptResultOffset(node: Node): Point | undefined {
   const kept = uiOf(node).result
   if (
@@ -50,8 +50,8 @@ const hits = (a: Box, b: Box) =>
   b.y < a.y + a.h + CLEAR
 
 /**
- * Where a card goes when nobody has placed it: beside its step, or, when something is
- * already there (the next step in a row, usually), under the step where there is room.
+ * Where a card goes when nobody has placed it: beside its transformer, or, when something is
+ * already there (the next transformer in a row, usually), under the transformer where there is room.
  */
 export function freeResultOffset(
   owner: Box,
@@ -70,7 +70,7 @@ export function freeResultOffset(
   return under
 }
 
-/** Is a card at this offset under its step (rather than beside it)? */
+/** Is a card at this offset under its transformer (rather than beside it)? */
 export const resultIsUnder = (offset: Point, ownerWidth: number) =>
   offset.x < ownerWidth && offset.y > 24
 
@@ -89,8 +89,8 @@ export function resultItems(status: NodeStatus | undefined): Outputs | undefined
 }
 
 /**
- * A card that was put away stays away, whatever the step makes next, until it is asked
- * for again from the step.
+ * A card that was put away stays away, whatever the transformer makes next, until it is asked
+ * for again from the transformer.
  */
 export function resultPutAway(node: Node) {
   const hidden = uiOf(node).result_hidden

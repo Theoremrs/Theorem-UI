@@ -203,7 +203,7 @@
     inset 0 2px 0 var(--fam),
     0 1px 0 rgb(0 0 0 / 0.22);
 }
-/* What a step made is shown as an output is: on the darkest ground there is. */
+/* What a transformer made is shown as an output is: on the darkest ground there is. */
 .patch-network .td-tile.td-view {
   background: var(--td-well);
 }
@@ -212,7 +212,7 @@
   outline: 1.5px solid var(--td-select);
   outline-offset: 3px;
 }
-/* A step that is skipped is still there, and says so: its flag is lit, its tile is
+/* A transformer that is skipped is still there, and says so: its flag is lit, its tile is
    drawn back and the word is under it. */
 .patch-network .td-tile[data-off] {
   border-style: dashed;

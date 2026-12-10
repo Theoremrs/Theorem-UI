@@ -26,7 +26,7 @@ function PatchEdgeView({
 }: EdgeProps<PatchFlowEdge>) {
   const wireId = data?.wireId ?? id
   const targetRun = usePatch((state) => state.lastRun[data?.targetId ?? ''])
-  // A wire from a result tile is a wire from the step that made it.
+  // A wire from a result tile is a wire from the transformer that made it.
   const family = usePatch((state) => {
     const from = wiringNodeOf(source)
     const node = state.view?.patch.nodes.find((found) => found.id === from)

@@ -1,7 +1,7 @@
 // SOURCING: @xyflow/react (controlled nodes/edges, connection end state,
 // screenToFlowPosition) mounted through the shared canvas host (SharedCanvasHost:
 // scoped viewport, outline view, editor focus handoff), over the patch store.
-// Three things are drawn: inputs, steps, and what steps made (a tile beside each step,
+// Three things are drawn: inputs, transformers, and what transformers made (a tile beside each transformer,
 // lib/patch/result). Wiring is never refused; every gesture becomes PatchEdits, one
 // undo step each. The look is a TouchDesigner network's (network.css).
 import { useReactFlow } from '@xyflow/react'
@@ -363,7 +363,7 @@ function Canvas({
       return {
         id: wire.id,
         type: 'patch',
-        // Once a step has made something, what it feeds is fed from the result.
+        // Once a transformer has made something, what it feeds is fed from the result.
         source: cards.has(card) ? card : wire.from.node,
         target: wire.to.node,
         sourceHandle: sourceHandleOf(wire, from ? specFor(from.op) : undefined),
@@ -378,7 +378,7 @@ function Canvas({
       const port = owner ? specFor(owner.op)?.outputs[0]?.name : undefined
       const drawnCard = nodes.find((node) => node.id === card)
       const drawnOwner = nodes.find((node) => node.id === ownerId)
-      // A card under its step hangs from the step's lower edge.
+      // A card under its transformer hangs from the transformer's lower edge.
       const under =
         drawnCard?.type === 'result' &&
         drawnOwner !== undefined &&
@@ -552,7 +552,7 @@ function Canvas({
     (drawn: DrawnConnection) => {
       const current = store.getState().view?.patch
       if (!current) return
-      // A result card stands for its step; nothing can be wired into a result.
+      // A result card stands for its transformer; nothing can be wired into a result.
       if (ownerOfResult(drawn.target)) return
       const source = wiringNodeOf(drawn.source)
       if (source === drawn.target) return
@@ -766,7 +766,7 @@ function Canvas({
     [addHeld, store],
   )
 
-  /** Selected nodes of the canvas itself, and the steps whose result card is selected. */
+  /** Selected nodes of the canvas itself, and the transformers whose result card is selected. */
   const selection = useCallback(() => {
     const chosen = nodes.filter((node) => node.selected).map((node) => node.id)
     return {
@@ -776,7 +776,7 @@ function Canvas({
   }, [nodes])
 
   // What is selected, for the chat box that sends from this canvas. A selected result
-  // card speaks for the step that made it.
+  // card speaks for the transformer that made it.
   useEffect(() => {
     const chosen = selection()
     announceSelection(store, [...new Set([...chosen.nodes, ...chosen.results])])
@@ -797,7 +797,7 @@ function Canvas({
         const current = store.getState().view?.patch
         const from = current?.nodes.find((node) => node.id === nodeId)
         if (!current || !from) return
-        // Continue from the result card when the step has one on show.
+        // Continue from the result card when the transformer has one on show.
         const anchor =
           wrapper.current?.querySelector(
             `.react-flow__node[data-id="${CSS.escape(resultIdFor(nodeId))}"]`,
@@ -807,7 +807,7 @@ function Canvas({
           )
         const rect = anchor?.getBoundingClientRect()
         const edge = { x: rect?.right ?? 0, y: rect?.top ?? 0 }
-        // Far enough along, in canvas units, that the new step's socket names fit in
+        // Far enough along, in canvas units, that the new transformer's socket names fit in
         // the space between and do not sit on top of what it follows.
         const beside = flow.screenToFlowPosition(edge)
         setPalette({
@@ -894,7 +894,7 @@ function Canvas({
                 edit: 'disconnect',
                 wire_id: wireId,
               })),
-            // Deleting a result card puts that result away; the step stays.
+            // Deleting a result card puts that result away; the transformer stays.
             ...chosen.results
               .filter((ownerId) => !chosen.nodes.includes(ownerId))
               .flatMap((ownerId): Array<PatchEdit> => {

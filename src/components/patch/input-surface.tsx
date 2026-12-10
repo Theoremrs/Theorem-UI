@@ -1,7 +1,7 @@
 // SOURCING: native controls, lucide-react icons, the shared item intake hook. The face
 // of an input: one plain container that takes anything. Drop or paste files, type text
 // before or after them, edit text where it stands. Items keep the order they were
-// added in, because that is the order a step receives them in.
+// added in, because that is the order a transformer receives them in.
 import { Paperclip, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { assetUrl } from '@/lib/patch/assets'

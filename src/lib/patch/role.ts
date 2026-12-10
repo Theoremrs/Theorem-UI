@@ -1,12 +1,12 @@
 // SOURCING: none. Which of the canvas's three faces a node wears, read from its
 // operator's spec alone: something a person put in (an input), something that does
-// work (a step), or what a step made (shown as its own card, see result.ts).
+// work (a transformer), or what a transformer made (shown as its own card, see result.ts).
 // Nothing here knows an operator id.
 import { paramFields } from './schema'
 import type { ParamField } from './schema'
 import type { OperatorSpec } from './types'
 
-export type NodeRole = 'input' | 'step'
+export type NodeRole = 'input' | 'transformer'
 
 /**
  * The parameter that holds what a person put on the node. Only an operator that takes
@@ -20,7 +20,7 @@ export function heldField(spec: OperatorSpec | undefined): string | undefined {
 }
 
 export function nodeRole(spec: OperatorSpec | undefined): NodeRole {
-  return heldField(spec) ? 'input' : 'step'
+  return heldField(spec) ? 'input' : 'transformer'
 }
 
 const isMultilineText = (field: ParamField) =>
@@ -33,7 +33,7 @@ const offersChoices = (field: ParamField) =>
   field.schema.examples.length > 0
 
 /**
- * The settings a step shows before it is opened. The operator can name them
+ * The settings a transformer shows before it is opened. The operator can name them
  * (`hints.primary`); otherwise: what it requires, its first long text field (a
  * prompt), and any field that offers choices.
  */

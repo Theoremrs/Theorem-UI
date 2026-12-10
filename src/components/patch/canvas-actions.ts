@@ -5,13 +5,13 @@ import { createContext, useContext } from 'react'
 import type { Item } from '@/lib/patch/types'
 
 export type CanvasActions = {
-  /** Open the node list to add a step fed by this node. */
+  /** Open the node list to add a transformer fed by this node. */
   addAfter: (nodeId: string) => void
   /** Put these items on the canvas as a new input, next to the node they came from. */
   keep: (nodeId: string, items: ReadonlyArray<Item>) => void
-  /** Put a step's result card away. It stays away until it is asked for again. */
+  /** Put a transformer's result card away. It stays away until it is asked for again. */
   putResultAway: (nodeId: string) => void
-  /** Bring a step's result card back. */
+  /** Bring a transformer's result card back. */
   showResult: (nodeId: string) => void
   /** Make this the one selected node, as if it had been clicked. */
   select: (nodeId: string) => void

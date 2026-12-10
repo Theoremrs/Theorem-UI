@@ -3,8 +3,8 @@
 //   x, y           where the node is
 //   w              an input's width, once a person has dragged it wider or narrower
 //   open           a node's settings are showing
-//   result         { dx, dy }: where a person left a step's result card, relative to the
-//                  step (absent until they move it; the canvas finds it a free spot)
+//   result         { dx, dy }: where a person left a transformer's result card, relative to the
+//                  transformer (absent until they move it; the canvas finds it a free spot)
 //   result_hidden  the result card was put away, and stays away until asked for again
 import type { JsonObject, JsonValue, Node } from './types'
 

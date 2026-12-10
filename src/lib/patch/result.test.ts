@@ -17,7 +17,7 @@ import type { Node } from './types'
 const text = { kind: 'text/plain', body: { at: 'inline' as const, value: 'hi' } }
 
 describe('result cards', () => {
-  test('a card stands for its step when wiring', () => {
+  test('a card stands for its transformer when wiring', () => {
     const card = resultIdFor('n_abc')
     expect(ownerOfResult(card)).toBe('n_abc')
     expect(wiringNodeOf(card)).toBe('n_abc')
@@ -36,7 +36,7 @@ describe('result cards', () => {
     ).toEqual({ out: [text] })
   })
 
-  test('it sits beside its step when there is room', () => {
+  test('it sits beside its transformer when there is room', () => {
     const owner = { x: 100, y: 50, w: 256, h: 90 }
     expect(freeResultOffset(owner, { w: 288, h: 160 }, [])).toEqual({
       x: 312,
@@ -50,7 +50,7 @@ describe('result cards', () => {
     ).toEqual({ x: 312, y: 0 })
   })
 
-  test('it goes under its step when the next step is already beside it', () => {
+  test('it goes under its transformer when the next transformer is already beside it', () => {
     const owner = { x: 0, y: 0, w: 256, h: 90 }
     const next = { x: 320, y: 0, w: 256, h: 90 }
     const under = freeResultOffset(owner, { w: 288, h: 160 }, [next])
@@ -60,17 +60,17 @@ describe('result cards', () => {
     expect(resultIsUnder({ x: 312, y: 0 }, owner.w)).toBe(false)
   })
 
-  test('under the step it keeps going down until nothing is in the way', () => {
+  test('under the transformer it keeps going down until nothing is in the way', () => {
     const owner = { x: 0, y: 0, w: 256, h: 90 }
     const beside = { x: 320, y: 0, w: 256, h: 90 }
     const below = { x: 0, y: 130, w: 256, h: 120 }
     const spot = freeResultOffset(owner, { w: 288, h: 160 }, [beside, below])
     expect(spot.x).toBe(0)
-    // Clear of the node that was under the step.
+    // Clear of the node that was under the transformer.
     expect(spot.y).toBeGreaterThanOrEqual(below.y + below.h)
   })
 
-  test('once a person moves it, it stays where they left it relative to the step', () => {
+  test('once a person moves it, it stays where they left it relative to the transformer', () => {
     const node: Node = { id: 'n', op: 'x', ui: { x: 10, y: 20 } }
     expect(keptResultOffset(node)).toBeUndefined()
     const moved: Node = { ...node, ui: uiWithResultOffset(node, { x: 40.4, y: 300.6 }) }

@@ -26,18 +26,18 @@ describe('which face a node wears', () => {
     expect(nodeRole(holder)).toBe('input')
   })
 
-  test('anything that takes something in or does work is a step', () => {
+  test('anything that takes something in or does work is a transformer', () => {
     const port = { name: 'in', kinds: [], required: false, many: true }
-    expect(nodeRole(spec({ params: holding, inputs: [port] }))).toBe('step')
+    expect(nodeRole(spec({ params: holding, inputs: [port] }))).toBe('transformer')
     expect(nodeRole(spec({ params: holding, effect: 'generates' }))).toBe(
-      'step',
+      'transformer',
     )
-    expect(nodeRole(spec())).toBe('step')
-    expect(nodeRole(undefined)).toBe('step')
+    expect(nodeRole(spec())).toBe('transformer')
+    expect(nodeRole(undefined)).toBe('transformer')
   })
 })
 
-describe('what a step shows before it is opened', () => {
+describe('what a transformer shows before it is opened', () => {
   const tool = spec({
     effect: 'generates',
     params: {
