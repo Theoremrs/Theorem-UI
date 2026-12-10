@@ -218,3 +218,19 @@ test('a download is named for the media type its contribution hands over', () =>
     sourceOf(part('diagram', 'mermaid', 'Warp flow'), true).mediaType,
   ).toBe('text/vnd.mermaid')
 })
+
+test('registers theorem.output for AFM, Pages anywidget v2, and module views without disturbing Apps or notebooks', () => {
+  const afm = part('anywidget', 'afm', 'Counter Widget')
+  const moduleView = part('module-view', 'module-view', 'Metrics Explorer')
+  const byLanguage = part('artifact', 'anywidget', 'Bound Widget')
+
+  for (const item of [afm, moduleView, byLanguage]) {
+    expect(representationOf(item, 'preview').renderer).toBe('theorem-output')
+    expect(representationOf(item, 'thing').renderer).toBe('theorem-output')
+    expect(representationOf(item, 'interactive').renderer).toBe('theorem-output')
+    expect(isLive(item, 'interactive')).toBe(false)
+    expect(sourceOf(item, true).mediaType).toBe('application/json')
+  }
+  expect(fileNameOf(afm, true)).toBe('counter-widget.json')
+  expect(UI_CONTRIBUTIONS.some((c) => c.id === 'theorem.output')).toBe(true)
+})

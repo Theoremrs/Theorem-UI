@@ -32,6 +32,7 @@ describe('the built-in handlers', () => {
     ['papers/field-notes.pdf', 'pdf'],
     ['data/runs.csv', 'csv'],
     ['data/runs.tsv', 'csv'],
+    ['data/metrics.parquet', 'parquet'],
     ['package.json', 'json'],
     ['tsconfig.jsonc', 'json'],
     ['map.geojson', 'json'],
@@ -61,6 +62,11 @@ describe('the built-in handlers', () => {
     // The table draws only the rows in view, so it takes larger files.
     expect(opens('data/huge.csv', big)).toBe('csv')
     expect(opens('data/huge.csv', { size: 40 * 1024 * 1024 })).toBe('unknown')
+    // Parquet enforces Sift's 16 MiB in-memory loading guardrail.
+    expect(opens('data/metrics.parquet', big)).toBe('parquet')
+    expect(opens('data/metrics.parquet', { size: 20 * 1024 * 1024 })).toBe(
+      'unknown',
+    )
   })
 
   test('folders open in no built-in handler', () => {

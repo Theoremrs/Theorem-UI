@@ -15,7 +15,11 @@
     "mobile",
     // Standalone published package with its own tsconfig and dependency
     // contract; checked by `tsc --noEmit` in packages/loro-editorjs.
-    "packages/loro-editorjs"
+    "packages/loro-editorjs",
+    // Pinned BSD-3-Clause upstream extraction (nteract/nteract
+    // 29fbe1dd35157de90f42d44e840a5c17353dc021); checked verbatim via
+    // `tsc -p packages/output-frame/tsconfig.json --noEmit`.
+    "packages/output-frame"
   ],
   "compilerOptions": {
     "target": "ES2022",
@@ -32,6 +36,8 @@
       // mounted-slice unit's decision.
       "@theorem/document-engine": ["./packages/document-engine/src/index.ts"],
       "@theorem/loro-editorjs": ["./packages/loro-editorjs/src/index.ts"],
+      "@nteract/output-frame": ["./packages/output-frame/dist/host"],
+      "@nteract/output-frame/*": ["./packages/output-frame/dist/*"],
       "@theorem/annotate": ["./src/lib/blocks/annotate/index.ts"],
       "@theorem/cables": ["./src/lib/blocks/cables/index.ts"],
       "@theorem/cables-runtime-closure": ["./packages/cables-runtime/dist/cables-core.mjs"],

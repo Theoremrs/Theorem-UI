@@ -171,6 +171,85 @@ export default {};
   },
 }
 
+// @nteract/sift and @nteract/sift-csv carry ~12.5 MiB of Rust/Arrow WASM used
+// only in interactive browser exploration. Stubbing them out of non-client SSR
+// keeps the Cloudflare Worker well under its 63.9 MiB uncompressed limit while
+// the browser lazy-loads the real packages and WASM assets.
+const siftServerStub: Plugin = {
+  name: 'theorem:sift-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (id === '@nteract/sift') return '\0theorem:sift'
+    if (id === '@nteract/sift-csv') return '\0theorem:sift-csv'
+    if (id.startsWith('@nteract/sift/') || id.startsWith('@nteract/sift-csv/'))
+      return `\0theorem:sift-asset:${id}`
+  },
+  load(id) {
+    if (id === '\0theorem:sift') {
+      return `const unavailable = () =>
+  Promise.reject(new Error('@nteract/sift runs in the browser, not on the server.'))
+export const SiftTable = () => null
+export const loadTableFile = unavailable
+export const setWasmUrl = () => {}
+export const engineStateToExplorerState = (state) => ({
+  filters: [],
+  sort: [],
+  resultCount: state?.filteredCount ?? 0,
+  totalCount: state?.totalCount ?? 0,
+})
+export const predicateToEnglish = () => ''
+`
+    }
+    if (id === '\0theorem:sift-csv') {
+      return `export const csvToArrowIpc = () =>
+  Promise.reject(new Error('@nteract/sift-csv runs in the browser, not on the server.'))
+export const setWasmUrl = () => {}
+`
+    }
+    if (id.startsWith('\0theorem:sift-asset:')) return `export default ''\n`
+  },
+}
+
+// @nteract/output-frame's browser runtime IIFE (frame-runtime.gen.ts) and
+// iframe host mounter only run in the browser. Stubbing the generated runtime
+// and host mount entry on non-client SSR/Worker builds keeps the Cloudflare
+// Worker bundle small and SSR-safe while leaving @nteract/output-frame/bootstrap
+// available to the local desktop block server.
+const outputFrameServerStub: Plugin = {
+  name: 'theorem:output-frame-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (
+      id === '@/lib/output-frame/frame-runtime.gen' ||
+      id === '#/lib/output-frame/frame-runtime.gen' ||
+      id.endsWith('/lib/output-frame/frame-runtime.gen') ||
+      id.endsWith('/lib/output-frame/frame-runtime.gen.ts')
+    )
+      return '\0theorem:output-frame-runtime'
+    if (id === '@nteract/output-frame') return '\0theorem:output-frame-host'
+  },
+  load(id) {
+    if (id === '\0theorem:output-frame-runtime')
+      return `export const UPSTREAM_COMMIT = ''
+export const FRAME_BOOTSTRAP_SHA256 = ''
+export const FRAME_RUNTIME_SHA256 = ''
+export const FRAME_RUNTIME = ''
+`
+    if (id === '\0theorem:output-frame-host')
+      return `const unavailable = () => {
+  throw new Error('@nteract/output-frame mounts in the browser, not on the server.')
+}
+export const mountModuleOutput = unavailable
+export const mountAnywidgetOutput = unavailable
+export const readHostContext = unavailable
+export const OUTPUT_STYLE_VARIABLES = Object.freeze([])
+export const MAX_WHOLE_FILE_TOTAL = 32 * 1024 * 1024
+`
+  },
+}
+
 // The personal Theorem serves the API and is its OAuth issuer; it grants the
 // theorem-ui client models:invoke. The sign-in authority is pinned here rather
 // than inferred: Theorem's own issuer, read from its OpenID provider document,
@@ -245,6 +324,24 @@ const config = defineConfig({
           new URL('./packages/loro-editorjs/src/index.ts', import.meta.url),
         ),
       },
+      {
+        find: /^@nteract\/output-frame$/,
+        replacement: fileURLToPath(
+          new URL('./packages/output-frame/dist/host.js', import.meta.url),
+        ),
+      },
+      {
+        find: /^@nteract\/output-frame\/styles\.css$/,
+        replacement: fileURLToPath(
+          new URL('./packages/output-frame/src/styles.css', import.meta.url),
+        ),
+      },
+      {
+        find: /^@nteract\/output-frame\/(.+)$/,
+        replacement: `${fileURLToPath(
+          new URL('./packages/output-frame/dist/', import.meta.url),
+        )}$1.js`,
+      },
       ...(cloudflare
         ? [{ find: /^\.\/routeTree\.gen$/, replacement: workerRouteTree }]
         : []),
@@ -257,6 +354,8 @@ const config = defineConfig({
     esbuildServerStub,
     rapierServerStub,
     sceneryServerStub,
+    siftServerStub,
+    outputFrameServerStub,
     tailwindcss(),
     // Noun icons are filled contours on a 100 viewBox with no declared fill.
     svgr({

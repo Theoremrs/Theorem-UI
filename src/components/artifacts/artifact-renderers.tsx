@@ -5,8 +5,10 @@
 // representation with no mounted renderer gets the Theorem card, which says
 // what the artifact is and shows its fallbackText.
 import {
+  Suspense,
   createElement,
   isValidElement,
+  lazy,
   useContext,
   useEffect,
   useMemo,
@@ -308,6 +310,27 @@ const SceneArtifact: FC<RendererProps> = ({ artifact }) => {
   )
 }
 
+const LazyOutputFrameArtifact = lazy(() =>
+  import('./output-frame-renderer').then((m) => ({
+    default: m.OutputFrameArtifact,
+  })),
+)
+
+const OutputArtifact: FC<RendererProps> = (props) => (
+  <Suspense
+    fallback={
+      <div
+        role="status"
+        className="rounded-lg border border-separator bg-raised px-3 py-2 text-xs text-ink-muted"
+      >
+        Loading interactive output…
+      </div>
+    }
+  >
+    <LazyOutputFrameArtifact {...props} />
+  </Suspense>
+)
+
 mountRenderers(
   {
     'theorem-document.reply': DocumentCard,
@@ -324,6 +347,7 @@ mountRenderers(
     'theorem-openui': OpenUIArtifact,
     'theorem-scene.reply': SceneReplyArtifact,
     'theorem-scene': SceneArtifact,
+    'theorem-output': OutputArtifact,
   },
   {
     // A notebook carries its own line of status, Ask and Open, so the reply

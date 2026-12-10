@@ -1,8 +1,8 @@
 // SOURCING: none: the saved document an artifact names, read through the one
 // App document owner (theorem/apps.ts appDocumentFor) with React's
-// useSyncExternalStore, and read again on focus and every 10 seconds while
-// the page is visible, as DocumentApp reads an HTML App's head. No library
-// models a Theorem artifact's current revision.
+// useSyncExternalStore, updated live over authenticated document-head SSE
+// (`app.watchHead`) and refreshed on window focus (retiring blind 10s polling).
+// No library models a Theorem artifact's current revision.
 //
 // Which revision a view shows is one rule for every form. The newest revision
 // in a conversation is the document as saved now: a revision made anywhere
@@ -65,6 +65,24 @@ async function fieldsOf(
         },
       }
     }
+    case 'anywidget':
+    case 'module-view':
+      return {
+        title: publication.title,
+        content: JSON.stringify(
+          {
+            ...publication.spec,
+            mediaType: publication.mediaType,
+            title:
+              typeof publication.spec.title === 'string'
+                ? publication.spec.title
+                : publication.title,
+          },
+          null,
+          2,
+        ),
+        form: publication.form,
+      }
   }
 }
 
@@ -73,6 +91,8 @@ const KIND = {
   openui: ['openui', 'theorem-openui', 'openui'],
   observable: ['observable', 'theorem-observable', 'json'],
   marimo: ['marimo', 'theorem-marimo', 'python'],
+  anywidget: ['anywidget', 'theorem-output', 'json'],
+  'module-view': ['module-view', 'theorem-output', 'json'],
 } as const
 
 /**
@@ -106,35 +126,38 @@ export function documentArtifact(snapshot: AppSnapshot): TheoremArtifact {
   }
 }
 
-/** How often a visible view reads its head again, as DocumentApp does. */
-const REFRESH_MS = 10_000
-
 /**
- * Reads `app`'s head now, again when the page regains focus, and every
- * REFRESH_MS while it is visible, so a revision made elsewhere reaches the
- * view. Answers why the last read failed, until one succeeds.
+ * Reads `app`'s head now, subscribes to authenticated server-pushed head
+ * invalidations (`app.watchHead`), and refreshes when the page regains focus
+ * (retiring blind 10s interval polling). Answers why the last read failed,
+ * until one succeeds.
  */
 function useHead(app: AppDocument | undefined): string | undefined {
   const [error, setError] = useState<string>()
   useEffect(() => {
     if (!app) return
     let active = true
+    const onFailure = (failure: unknown) => {
+      if (active) setError(describeError(failure, 'document'))
+    }
     const read = () =>
       void app.load().then(
         () => active && setError(undefined),
-        (failure: unknown) =>
-          active && setError(describeError(failure, 'document')),
+        onFailure,
       )
     read()
+    const unwatch =
+      typeof app.watchHead === 'function' ? app.watchHead(onFailure) : () => {}
     const refresh = () => {
       if (document.visibilityState === 'visible') read()
     }
-    const timer = setInterval(refresh, REFRESH_MS)
     window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
     return () => {
       active = false
-      clearInterval(timer)
+      unwatch()
       window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
     }
   }, [app])
   return error

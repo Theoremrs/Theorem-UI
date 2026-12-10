@@ -99,6 +99,20 @@
 
   /* The Vault's graph (vault-graph.tsx) marks the open note in the accent. */
   --graph-active: var(--redwood);
+
+  /* @nteract/sift explorer tokens on :root so both inline tables and
+     body-portaled column menus/popovers/sheets follow Theorem palettes
+     across light and .dark modes. */
+  --sift-color-bg: var(--surface-raised);
+  --sift-color-panel: var(--surface-neutral);
+  --sift-color-ink: var(--ink);
+  --sift-color-muted: var(--ink-muted);
+  --sift-color-rule: var(--line-separator);
+  --sift-color-accent: var(--redwood);
+  --sift-color-true: var(--teal);
+  --sift-color-false: var(--error-ink);
+  --sift-font-family: var(--font-sans);
+  --sift-radius-base: var(--appearance-radius-response, 0.375rem);
 }
 
 /* GitHub Sharp Dark: the activity bar's near-black for the rail, the editor's

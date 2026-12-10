@@ -11,13 +11,24 @@ import {
 } from '@tanstack/react-table'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useMemo, useRef } from 'react'
+import { Suspense, lazy, useMemo, useRef, useState } from 'react'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/coss/segmented-control'
 import { useTextFile } from '@/lib/handlers/file-sync'
 import type { FileCardProps, FileViewProps } from '@/lib/handlers/types'
+import { SIFT_LIMITS, delimiterForFile } from '@/lib/sift/limits'
 import { cn } from '@/lib/utils'
 import { FileMessage, textFileMessage } from '../file-status'
 import { parseDelimited } from './delimited'
 import type { Row } from './delimited'
+
+// Lazy-loaded so small CSV files and initial opens stay on the lightweight
+// virtualized table without fetching Sift's WASM assets.
+const SiftExplorer = lazy(() =>
+  import('./sift-explorer').then((mod) => ({ default: mod.SiftExplorer })),
+)
 
 
 const features = tableFeatures({
@@ -131,10 +142,22 @@ function Table({ names, rows }: { names: Array<string>; rows: Array<Row> }) {
 }
 
 export function CsvPanel(file: FileViewProps) {
+  const [mode, setMode] = useState<'table' | 'explore'>('table')
   const text = useTextFile(file)
   const data = useMemo(
     () => (text.text === undefined ? undefined : parseDelimited(text.text)),
     [text.text],
+  )
+  const explorerInput = useMemo(
+    () =>
+      text.text === undefined
+        ? null
+        : {
+            kind: 'csv' as const,
+            text: text.text,
+            delimiter: delimiterForFile(file.path),
+          },
+    [text.text, file.path],
   )
   const message = textFileMessage(text)
   if (message !== null || !data) return <FileMessage>{message}</FileMessage>
@@ -142,20 +165,51 @@ export function CsvPanel(file: FileViewProps) {
     return <FileMessage>This file has no rows.</FileMessage>
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-8 shrink-0 items-center gap-3 border-b border-separator px-3 text-xs text-ink-faint">
-        <span>
-          {data.rows.length} {data.rows.length === 1 ? 'row' : 'rows'},{' '}
-          {data.names.length} {data.names.length === 1 ? 'column' : 'columns'}
-        </span>
-        {data.unreadable > 0 && (
-          <span className="text-error-ink">
-            {data.unreadable} {data.unreadable === 1 ? 'line' : 'lines'} could
-            not be read
+      <div className="flex h-8 shrink-0 items-center justify-between gap-3 border-b border-separator px-3 text-xs text-ink-faint">
+        <div className="flex items-center gap-3">
+          <span>
+            {data.rows.length} {data.rows.length === 1 ? 'row' : 'rows'},{' '}
+            {data.names.length} {data.names.length === 1 ? 'column' : 'columns'}
           </span>
-        )}
+          {data.unreadable > 0 && (
+            <span className="text-error-ink">
+              {data.unreadable} {data.unreadable === 1 ? 'line' : 'lines'} could
+              not be read
+            </span>
+          )}
+        </div>
+        <SegmentedControl
+          size="sm"
+          aria-label="Table view"
+          data-slot="csv-panel-mode"
+        >
+          {(['table', 'explore'] as const).map((next) => (
+            <SegmentedControlItem
+              key={next}
+              size="sm"
+              aria-pressed={mode === next}
+              data-pressed={mode === next ? '' : undefined}
+              onClick={() => setMode(next)}
+            >
+              {next === 'table' ? 'Table' : 'Explore'}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
       </div>
       <div className="min-h-0 flex-1">
-        <Table names={data.names} rows={data.rows} />
+        {mode === 'table' || !explorerInput ? (
+          <Table names={data.names} rows={data.rows} />
+        ) : (
+          <Suspense fallback={<FileMessage>Loading data explorer…</FileMessage>}>
+            <SiftExplorer
+              input={explorerInput}
+              limits={SIFT_LIMITS}
+              className="h-full rounded-none border-0"
+              onFallback={() => setMode('table')}
+              fallbackLabel="Return to lightweight table"
+            />
+          </Suspense>
+        )}
       </div>
     </div>
   )

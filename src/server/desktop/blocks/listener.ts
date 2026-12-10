@@ -2,10 +2,11 @@
 // HTMLRewriter (an HTML app's `theorem:uses` declarations are read, and the
 // bridge script added, while the page streams), Bun.file().type (content
 // types). The routes and checks are this app's own.
+import { BOOTSTRAP_HTML } from '@nteract/output-frame/bootstrap'
 import { BLOCK_DOCUMENT_STYLE } from '#/lib/blocks/document'
 import type { WorkspaceId } from '#/lib/workspace/types'
 import { importMapScript, runtimeModules, vendorModule } from './assets'
-import { framePolicy } from './csp'
+import { framePolicy, outputFramePolicy } from './csp'
 import type { BlockStore } from './store'
 import { readAppToken } from './tokens'
 
@@ -40,6 +41,12 @@ const SCRIPT_HEADERS = {
 }
 
 const IMMUTABLE = 'public, max-age=31536000, immutable'
+
+/** Credential-free bootstrap path served on the separate loopback block origin. */
+export const OUTPUT_FRAME_BOOTSTRAP_PATH = '/__output-frame/v2/'
+
+const OUTPUT_FRAME_PERMISSIONS =
+  'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
 
 const text = (status: number, body: string) =>
   new Response(body, {
@@ -167,6 +174,23 @@ export function createBlockHandler(config: BlockListenerConfig) {
     const [kind, ...rest] = url.pathname.slice(1).split('/')
     try {
       switch (kind) {
+        case '__output-frame': {
+          const isV2 =
+            (rest.length === 1 && rest[0] === 'v2') ||
+            (rest.length === 2 && rest[0] === 'v2' && rest[1] === '')
+          if (!isV2) return text(404, 'Not found')
+          return new Response(
+            request.method === 'HEAD' ? null : BOOTSTRAP_HTML,
+            {
+              headers: {
+                ...SECURITY_HEADERS,
+                'content-type': 'text/html; charset=utf-8',
+                'content-security-policy': outputFramePolicy(config.appOrigin),
+                'permissions-policy': OUTPUT_FRAME_PERMISSIONS,
+              },
+            },
+          )
+        }
         case '__runtime': {
           const module = rest.length === 1 && runtimeModules().get(rest[0]!)
           return module
