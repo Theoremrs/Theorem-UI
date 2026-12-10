@@ -16,6 +16,11 @@ import {
   normalizeHtmlMetadataText,
   truncateCodePoints,
 } from '../lib/theorem/preview-text'
+import {
+  linkPreviewMediaHandler,
+  registerPreviewMedia,
+} from './link-preview-media'
+import type { PreviewMediaDescriptor } from './link-preview-media'
 
 export interface LinkMetadata {
   href: string
@@ -24,6 +29,12 @@ export interface LinkMetadata {
   image?: string
   siteName?: string
   favicon?: string
+  /** Owner-validated same-origin media delivery descriptors (M-01/M-04).
+   *  Registered without eager download during metadata discovery (M-02/P-02). */
+  media?: {
+    image?: PreviewMediaDescriptor
+    favicon?: PreviewMediaDescriptor
+  }
 }
 
 const CACHE_MS = 30 * 60_000
@@ -698,7 +709,31 @@ async function resolveUncachedMetadata(url: URL): Promise<LinkMetadata | null> {
       finalUrl.hash = ''
       const meta = extractMetadata(response.body, finalUrl)
       // A page with no title at all is not a preview worth drawing.
-      if (meta.title || meta.description || meta.image) value = meta
+      if (meta.title || meta.description || meta.image) {
+        // Register approved same-origin media tokens without downloading image
+        // payloads eagerly; actual media fetches happen on visible demand (P-02).
+        const imageDescriptor = registerPreviewMedia(
+          meta.image,
+          'card',
+          finalUrl.href,
+        )
+        const faviconDescriptor = registerPreviewMedia(
+          meta.favicon,
+          'favicon',
+          finalUrl.href,
+        )
+        value = {
+          ...meta,
+          ...(imageDescriptor || faviconDescriptor
+            ? {
+                media: {
+                  ...(imageDescriptor && { image: imageDescriptor }),
+                  ...(faviconDescriptor && { favicon: faviconDescriptor }),
+                },
+              }
+            : {}),
+        }
+      }
     }
   } catch (error) {
     // Admission is temporary, not evidence that the page lacks metadata.
@@ -713,14 +748,19 @@ async function resolveUncachedMetadata(url: URL): Promise<LinkMetadata | null> {
   return value
 }
 
-/** GET /api/link-preview/v1?url=… — metadata, 404 when unavailable,
- *  or an uncached 503 when temporary preview capacity is exhausted. */
+/** GET /api/link-preview/v1?url=… or /api/link-preview/v1/media?token=… —
+ *  metadata, approved same-origin media delivery, 404 when unavailable, or an
+ *  uncached 503 when temporary preview capacity is exhausted. */
 export async function linkPreviewHandler({
   request,
 }: {
   request: Request
 }): Promise<Response> {
-  const href = new URL(request.url).searchParams.get('url')
+  const parsedUrl = new URL(request.url)
+  if (parsedUrl.pathname.replace(/\/+$/, '').endsWith('/media')) {
+    return linkPreviewMediaHandler({ request })
+  }
+  const href = parsedUrl.searchParams.get('url')
   if (!href || !publicHttpUrl(href))
     return Response.json(
       { error: 'A public http(s) url query parameter is required.' },
