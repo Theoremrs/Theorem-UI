@@ -35,6 +35,9 @@ const MODEL_PORT = Number(process.env.CANVAS_MODEL_PORT ?? 8491)
 const MODEL = 'stand-in-model'
 const ASKED = 'Put a Merge after this step, then tell me what it made.'
 const ANSWER = 'I put a Merge after it and ran it.'
+/** What the person types into the input. A result is kept by what went into it, so
+ *  words the server has seen before can come back already made, with nothing to run. */
+const WORDS = process.env.CANVAS_INPUT_TEXT ?? 'a red fox'
 const REAL_KEY = (
   process.env.CANVAS_REAL_MODEL_KEY ??
   (process.env.CANVAS_REAL_MODEL_KEY_FILE
@@ -251,7 +254,7 @@ try {
     null,
     { timeout: 15_000 },
   )
-  await page.keyboard.type('a red fox')
+  await page.keyboard.type(WORDS)
   await settle(600)
   await page.mouse.click(1200, 160)
   await settle(600)
@@ -295,7 +298,7 @@ try {
   check('the model was shown a canvas and how to work on it', Boolean(fromCanvas), asked.map((request) => request.kind))
   const told = fromCanvas?.told ?? ''
   const selectedShown = [...told.matchAll(/\\?"selected\\?":\[\\?"([^"\\]+)\\?"\]/g)].map((match) => match[1])
-  check('it was shown this canvas and what the input holds', told.includes(canvasId) && told.includes('a red fox'), { canvasId })
+  check('it was shown this canvas and what the input holds', told.includes(canvasId) && told.includes(WORDS), { canvasId })
   check('it was shown the node that was selected', selectedShown.length >= 1 && selectedShown[0] === inputId, { selectedShown, inputId })
   // A message sent from a canvas is offered the canvas tools by name.
   check(
@@ -318,7 +321,7 @@ try {
   })
   check('it is wired from the selected input', (await wires().count()) === 1, await wires().count())
   // What a step made sits beside it, in a node of its own.
-  const holding = await page.locator('.react-flow__node').filter({ hasText: 'a red fox' }).count()
+  const holding = await page.locator('.react-flow__node').filter({ hasText: WORDS }).count()
   check('what the step made is shown beside it', holding === 2, { nodesShowingTheWords: holding })
   const panel = page.locator('[data-slot="spaces-assistant-panel"], [data-slot="spaces-assistant-pill"]').first()
   const panelText = (await panel.count()) ? await panel.innerText() : ''
