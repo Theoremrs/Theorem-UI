@@ -197,4 +197,118 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
     expect(committed).toEqual(['日本語タイトル'])
     expect(doneCount).toBe(1)
   })
+
+  test('ComposableThreadRowContent renders 3-band T3 hierarchy, folds absent metadata on ordinary threads, deduplicates project context in folders, and renders ProjectMonogram', async () => {
+    const {
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+      moveSidebarRowToken,
+      setSidebarRowLineKept,
+    } = await import('@/lib/theorem/thread-row-layout')
+    const { ComposableThreadRowContent } = await import('./thread-row-bands')
+    const { ProjectMonogram } = await import('./project-monogram')
+
+    // 1. Rich pinned card thread renders Top (faded metadata), Middle (bold title), and Bottom (model + status)
+    const rich = await render(
+      <div>
+        <ProjectMonogram name="Theorem-UI" />
+        <ComposableThreadRowContent
+          variant="card"
+          layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
+          data={{
+            title: 'Semantic UI 1.1 — readable source previews',
+            projectName: 'Theorem-UI',
+            environmentLabel: 'Personal workspace',
+            outputsLabel: 'Review · 2',
+            branchLabel: 'Layout',
+            providerVendor: 'anthropic',
+            pinned: true,
+            unread: true,
+            isActive: true,
+            status: { kind: 'done', label: 'Done' },
+            ageLabel: '8m',
+          }}
+        />
+      </div>,
+    )
+    expect(
+      rich.container
+        .querySelector('[data-slot="project-monogram"]')
+        ?.getAttribute('data-monogram'),
+    ).toBe('TU')
+    expect(
+      rich.container.querySelector('[data-row-band="top"]')?.textContent,
+    ).toContain('Theorem-UI')
+    expect(
+      rich.container.querySelector('[data-row-band="middle"]')?.textContent,
+    ).toContain('Semantic UI 1.1 — readable source previews')
+    expect(
+      rich.container.querySelector('[data-row-band="bottom"]')?.textContent,
+    ).toContain('Done')
+    await cleanup()
+
+    // 2. Ordinary conversation thread with only a title folds empty Top & Bottom bands under Fit each thread
+    const minimal = await render(
+      <ComposableThreadRowContent
+        variant="card"
+        layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
+        data={{
+          title: 'What can you tell me about P vs NP?',
+        }}
+      />,
+    )
+    expect(minimal.container.querySelector('[data-row-band="top"]')).toBeNull()
+    expect(
+      minimal.container.querySelector('[data-row-band="middle"]')?.textContent,
+    ).toBe('What can you tell me about P vs NP?')
+    expect(
+      minimal.container.querySelector('[data-row-band="bottom"]'),
+    ).toBeNull()
+    await cleanup()
+
+    // 3. Folder sub-row omits redundant projectName/projectIcon already shown on parent Project header
+    const folder = await render(
+      <ComposableThreadRowContent
+        variant="folder"
+        layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
+        data={{
+          title: 'Python SDK client',
+          projectName: 'Theorem',
+          branchLabel: 'Coding',
+          ageLabel: '2h',
+          status: { kind: 'working', label: 'Working 14m' },
+        }}
+      />,
+    )
+    expect(folder.container.textContent).toContain('Python SDK client')
+    expect(folder.container.textContent).toContain('Working 14m')
+    expect(folder.container.textContent).toContain('Coding')
+    expect(folder.container.textContent).not.toContain('Theorem')
+    await cleanup()
+
+    // 4. Same height reserves empty bands; hiding time keeps active status on Top band
+    const hiddenTimeSameHeight = setSidebarRowLineKept(
+      moveSidebarRowToken(DEFAULT_SIDEBAR_ROW_LAYOUT, 'time', 'hidden', 0),
+      'bottom',
+      true,
+    )
+    const kept = await render(
+      <ComposableThreadRowContent
+        variant="card"
+        layout={hiddenTimeSameHeight}
+        data={{
+          title: 'Unify Spaces and Canvas Experience',
+          projectName: 'Theorem',
+          status: { kind: 'input', label: 'Input' },
+          ageLabel: '42m',
+        }}
+      />,
+    )
+    expect(
+      kept.container.querySelector('[data-row-band="top"]')?.textContent,
+    ).toContain('Input')
+    expect(kept.container.textContent).not.toContain('42m')
+    expect(
+      kept.container.querySelector('[data-row-band="bottom"]'),
+    ).not.toBeNull()
+  })
 })

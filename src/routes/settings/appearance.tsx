@@ -52,6 +52,7 @@ import type {
 } from '@/lib/appearance'
 import { LATIN_PROSE_V1_PARAGRAPHS } from '@/lib/appearance-corpus.mjs'
 import { PaletteColors } from '@/components/settings/palette-colors'
+import { SidebarRowLayoutDialog } from '@/components/settings/sidebar-row-layout-dialog'
 import { TerminalAppearanceSettings } from '@/components/settings/terminal-appearance-settings'
 
 export const Route = createFileRoute('/settings/appearance')({
@@ -137,6 +138,7 @@ export function AppearanceSettings() {
   const lifeOverride = useLifeControls((state) => state.shown)
   const lifePlaying = useLifeControls((state) => state.playing)
   const calculations = useCalculationsShown()
+  const [customizingSidebarRows, setCustomizingSidebarRows] = useState(false)
   const reset = () => {
     resetOverrides()
     setTheme('system')
@@ -298,6 +300,31 @@ export function AppearanceSettings() {
         </SettingsBox>
       </SettingsSection>
       <PaletteColors />
+      <SettingsSection
+        title="Sidebar"
+        description="Arrange the details shown on thread rows in the navigation panel."
+      >
+        <SettingsBox>
+          <SettingsRow
+            title="Sidebar thread rows"
+            description="Choose what each thread row shows across its top, middle, and bottom bands, and whether empty bands fold."
+          >
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="customize-sidebar-rows"
+              onClick={() => setCustomizingSidebarRows(true)}
+            >
+              Customize
+            </Button>
+          </SettingsRow>
+        </SettingsBox>
+      </SettingsSection>
+      <SidebarRowLayoutDialog
+        open={customizingSidebarRows}
+        onOpenChange={setCustomizingSidebarRows}
+      />
       <TerminalAppearanceSettings />
       <WorkspaceSection />
       <SettingsSection
