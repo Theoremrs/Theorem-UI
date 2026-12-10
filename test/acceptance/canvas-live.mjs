@@ -114,7 +114,10 @@ try {
 
   await page.getByRole('button', { name: /^New canvas$/ }).first().click()
   await page.waitForURL(/[?&]patch=/, { timeout: 30_000 })
-  await settle(2000)
+  // The canvas is ready when it is drawn and says how to start.
+  await page.locator('[data-slot="patch-surface"] .react-flow__pane').waitFor({ timeout: 60_000 })
+  await page.getByText('Double-click and start typing').waitFor({ timeout: 60_000 })
+  await settle(1500)
 
   // One input, four pictures and some words.
   await page.mouse.dblclick(520, 420)
@@ -203,21 +206,19 @@ try {
     await page.keyboard.press('Tab')
     await settle(800)
     await steps().first().getByRole('button', { name: /^(Run|Another)$/ }).first().click()
-    await page
-      .waitForFunction(
-        () => {
-          const step = document.querySelector('[data-slot="patch-node"]:not([data-face="input"])')
-          return step && !/\b(Stop|Working|Running)\b/.test(step.textContent ?? '')
-        },
-        undefined,
-        { timeout: 90_000 },
-      )
-      .catch(() => {})
+    // Running shows Stop; the run is over when Run (or Another) is offered again.
+    const over = await steps()
+      .first()
+      .getByRole('button', { name: /^(Run|Another|Update)$/ })
+      .first()
+      .waitFor({ timeout: 120_000 })
+      .then(() => true)
+      .catch(() => false)
     await settle(2000)
     const ended = await steps().first().innerText()
     const made = await page.locator('[data-slot="result-node"] img').count()
     await shot('live-05b-after-described-run')
-    check('with a description, Run ends in a picture or a plain reason', made > 0 || (ended !== after && !ASKS.test(ended) && !/[A-Z_]{6,}|\bat \w+\.\w+:\d+|panicked|undefined/.test(ended)), { made, ended })
+    check('with a description, Run ends in a picture or a plain reason', over && (made > 0 || (ended !== after && !ASKS.test(ended) && !/[A-Z_]{6,}|\bat \w+\.\w+:\d+|panicked|undefined/.test(ended))), { over, made, ended })
   } else check('the step offers Run', false, stepText)
 
   // Saving is a thing a person does.
