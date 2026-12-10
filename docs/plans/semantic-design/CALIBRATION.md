@@ -40,8 +40,9 @@ Following the December 10, 2026 human calibration review of the initial Slice 1 
 | `composer.content` | `16px / 24px` (`1rem / 1.5`) | `400` | `Manrope` | `content` |
 | `prose.table` | `16px / 24px` (`1rem / 1.5`) | `400` | `IBM Plex Sans` | `content` |
 | `prose.table-header` | `16px / 24px` (`1rem / 1.5`) | `500` | `IBM Plex Sans` | `content` |
-| `source.title` | `13.5px / 19px` (`0.84375rem / 1.4074`) | `500` | `IBM Plex Sans` | `content` |
-| `source.description` | `12px / 17px` (`0.75rem / 1.4167`) | `400` | `IBM Plex Sans` | `content` |
+| `source.site` | `11.5px / 15px` (`0.71875rem / 1.3043`, `-0.006em`) | `500` | `IBM Plex Sans` | `content` |
+| `source.title` | `13.5px / 16.5px` (`0.84375rem / 1.2222`, `-0.018em`) | `600` | `IBM Plex Sans` | `content` |
+| `source.description` | `12px / 15.5px` (`0.75rem / 1.2917`, `-0.01em`) | `450` | `IBM Plex Sans` | `content` |
 | `ui.label` | `14px / 20px` (`0.875rem / 1.4286`) | `400` | `IBM Plex Sans` | `ui` |
 | `ui.section` | `14px / 20px` (`0.875rem / 1.4286`) | `500` | `IBM Plex Sans` | `ui` |
 | `ui.group` | `15px / 20px` (`0.9375rem / 1.3333`) | `600` | `IBM Plex Sans` | `ui` |

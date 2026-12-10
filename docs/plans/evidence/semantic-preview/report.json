@@ -1,7 +1,7 @@
 {
   "spec": "SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1",
   "story": "response-sources-semantic",
-  "recordedAt": "2026-12-10T17:39:46.164Z",
+  "recordedAt": "2026-12-10T17:46:10.303Z",
   "browser": "Chrome 158.0.8127.89",
   "humanVisualAssessment": "unassessed",
   "liveServerMediaRouteChecks": {
@@ -58,14 +58,14 @@
           196
         ],
         "cardHeights": [
-          212,
-          212,
-          212,
-          212,
-          212,
-          212
+          197,
+          197,
+          197,
+          197,
+          197,
+          197
         ],
-        "maxCardAreaPx2": 41551,
+        "maxCardAreaPx2": 38514,
         "maxRowHeightDeltaPx": 0,
         "layouts": [
           "card",
@@ -144,16 +144,21 @@
         "typography": {
           "title": {
             "fontSize": "13.5px",
-            "lineHeight": "19px",
-            "fontWeight": "500"
+            "lineHeight": "16.5px",
+            "fontWeight": "600",
+            "letterSpacing": "-0.243px"
           },
           "description": {
             "fontSize": "12px",
-            "lineHeight": "17px"
+            "lineHeight": "15.5px",
+            "fontWeight": "450",
+            "letterSpacing": "-0.12px"
           },
           "site": {
-            "fontSize": "12px",
-            "lineHeight": "18px"
+            "fontSize": "11.5px",
+            "lineHeight": "15px",
+            "fontWeight": "500",
+            "letterSpacing": "-0.069px"
           }
         }
       },
@@ -228,14 +233,14 @@
           196
         ],
         "cardHeights": [
-          212,
-          212,
-          212,
-          212,
-          212,
-          212
+          197,
+          197,
+          197,
+          197,
+          197,
+          197
         ],
-        "maxCardAreaPx2": 41551,
+        "maxCardAreaPx2": 38514,
         "maxRowHeightDeltaPx": 0,
         "layouts": [
           "card",
@@ -314,16 +319,21 @@
         "typography": {
           "title": {
             "fontSize": "13.5px",
-            "lineHeight": "19px",
-            "fontWeight": "500"
+            "lineHeight": "16.5px",
+            "fontWeight": "600",
+            "letterSpacing": "-0.243px"
           },
           "description": {
             "fontSize": "12px",
-            "lineHeight": "17px"
+            "lineHeight": "15.5px",
+            "fontWeight": "450",
+            "letterSpacing": "-0.12px"
           },
           "site": {
-            "fontSize": "12px",
-            "lineHeight": "18px"
+            "fontSize": "11.5px",
+            "lineHeight": "15px",
+            "fontWeight": "500",
+            "letterSpacing": "-0.069px"
           }
         }
       }
@@ -373,12 +383,12 @@
           204
         ],
         "cardHeights": [
-          217,
-          217,
-          217,
-          217
+          201,
+          201,
+          201,
+          201
         ],
-        "maxCardAreaPx2": 44192,
+        "maxCardAreaPx2": 41030,
         "maxRowHeightDeltaPx": 0,
         "layouts": [
           "card",
@@ -448,16 +458,21 @@
         "typography": {
           "title": {
             "fontSize": "13.5px",
-            "lineHeight": "19px",
-            "fontWeight": "500"
+            "lineHeight": "16.5px",
+            "fontWeight": "600",
+            "letterSpacing": "-0.243px"
           },
           "description": {
             "fontSize": "12px",
-            "lineHeight": "17px"
+            "lineHeight": "15.5px",
+            "fontWeight": "450",
+            "letterSpacing": "-0.12px"
           },
           "site": {
-            "fontSize": "12px",
-            "lineHeight": "18px"
+            "fontSize": "11.5px",
+            "lineHeight": "15px",
+            "fontWeight": "500",
+            "letterSpacing": "-0.069px"
           }
         }
       }
@@ -501,10 +516,10 @@
           232
         ],
         "cardHeights": [
-          232,
-          232
+          217,
+          217
         ],
-        "maxCardAreaPx2": 53911,
+        "maxCardAreaPx2": 50315,
         "maxRowHeightDeltaPx": 0,
         "layouts": [
           "card",
@@ -558,16 +573,21 @@
         "typography": {
           "title": {
             "fontSize": "13.5px",
-            "lineHeight": "19px",
-            "fontWeight": "500"
+            "lineHeight": "16.5px",
+            "fontWeight": "600",
+            "letterSpacing": "-0.243px"
           },
           "description": {
             "fontSize": "12px",
-            "lineHeight": "17px"
+            "lineHeight": "15.5px",
+            "fontWeight": "450",
+            "letterSpacing": "-0.12px"
           },
           "site": {
-            "fontSize": "12px",
-            "lineHeight": "18px"
+            "fontSize": "11.5px",
+            "lineHeight": "15px",
+            "fontWeight": "500",
+            "letterSpacing": "-0.069px"
           }
         }
       }

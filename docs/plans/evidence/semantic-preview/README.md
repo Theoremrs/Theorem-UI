@@ -10,7 +10,7 @@
 
 - Reconciled `src/components/assistant-ui/elements/link-preview.tsx` against pinned upstream `assistant-ui/assistant-ui` commit `d3378677fdbb88b735a4f837a16ad204d07b6155` (`layout="card"` default, 16:9 lead image above text, `imageOrigins` allowlist).
 - Deliberate Theorem adaptations:
-  1. Scalable calibrated Theorem typography recipes (`source.title` `13.5/19` medium, `source.description` `12/17`, `metadata` `12/18`) instead of fixed upstream pixel sizes (`T-01`/`T-02`).
+  1. Scalable calibrated Theorem typography recipes (`source.site` `11.5/15` medium `-0.006em`, `source.title` `13.5/16.5` semibold `-0.018em`, `source.description` `12/15.5` w450 `-0.01em`) instead of fixed upstream pixel sizes (`T-01`/`T-02`).
   2. Compact 3-across collection budget (`10.75rem..12.75rem` multi-column, `14.5rem` single-column, `10px` gap) fitting 3 cards across the `608px` reading track (`~196×212px`), 2 cards in split panes (`354–535px`), and 1 card below `354px`, with concentric curvature (`--appearance-radius-card: 0.875rem`, `--appearance-radius-card-squircle: 1.375rem` under `@supports (corner-shape: squircle)`, `--appearance-radius-card-inner: 0.25rem`).
   3. Zero per-card footer chrome (`border-t`, `"Search snippet"`, `"blake3:..."`, and per-card `"Evidence"` buttons removed from the card face); provenance, UTF-8 byte spans, `Copy passage`, `Add to context`, `View preview image`, and click-only `Open retained passage` live in a single quiet unboxed `Sources` disclosure below the collection (`S-05`/`S-06`).
   4. Strict approved-route gating via `approvedPreviewMediaSrc` — refuses wildcard `*`, arbitrary publisher URLs, arbitrary same-origin paths, `data:`/`blob:`/`javascript:`, and `?url=` open-proxy queries (`M-01`).

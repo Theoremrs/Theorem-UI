@@ -231,7 +231,7 @@ test('AC-01 / AC-08 / M-05: full LinkPreview Card renders approved same-origin m
       preview
         .querySelector('[data-slot="link-preview-site"]')
         ?.getAttribute('data-appearance-recipe'),
-    ).toBe('metadata')
+    ).toBe('source.site')
 
     // S-02 honest failure fallback: if the approved image fails to load,
     // collapse the broken image cleanly to the text-only card.

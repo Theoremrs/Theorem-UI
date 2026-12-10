@@ -18,8 +18,9 @@
   --recipe-ui-section: 500 0.875rem / 1.4285714286 var(--font-sans);
   --recipe-ui-group: 600 0.9375rem / 1.3333333333 var(--font-sans);
   --recipe-metadata: 400 0.75rem / 1.5 var(--font-sans);
-  --recipe-source-title: 500 calc(0.84375rem * var(--appearance-scale-content)) / 1.4074074074 var(--font-sans);
-  --recipe-source-description: 400 calc(0.75rem * var(--appearance-scale-content)) / 1.4166666667 var(--font-sans);
+  --recipe-source-site: 500 calc(0.71875rem * var(--appearance-scale-content)) / 1.3043478261 var(--font-sans);
+  --recipe-source-title: 600 calc(0.84375rem * var(--appearance-scale-content)) / 1.2222222222 var(--font-sans);
+  --recipe-source-description: 450 calc(0.75rem * var(--appearance-scale-content)) / 1.2916666667 var(--font-sans);
   --recipe-code: 400 0.875rem / 1.5 var(--font-mono);
   --recipe-heading-small: 600 1.1875rem / 1.3684210526 var(--font-sans);
   --recipe-heading-medium: 600 1.375rem / 1.3636363636 var(--font-sans);
@@ -215,13 +216,22 @@
   /* Counts and times line up from row to row. */
   font-variant-numeric: tabular-nums;
 }
+[data-appearance-recipe='source.site'] {
+  font: var(--recipe-source-site);
+  letter-spacing: -0.006em;
+  font-kerning: normal;
+}
 [data-appearance-recipe='source.title'] {
   font: var(--recipe-source-title);
-  letter-spacing: normal;
+  letter-spacing: -0.018em;
+  font-kerning: normal;
+  text-wrap: pretty;
 }
 [data-appearance-recipe='source.description'] {
   font: var(--recipe-source-description);
-  letter-spacing: normal;
+  letter-spacing: -0.01em;
+  font-kerning: normal;
+  text-wrap: pretty;
 }
 [data-appearance-recipe='code'] {
   font: var(--recipe-code);

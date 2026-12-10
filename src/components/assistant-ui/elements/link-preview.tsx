@@ -169,7 +169,7 @@ export function LinkPreview({
       {imageFrame}
       <div
         data-slot="link-preview-body"
-        className="flex min-w-0 flex-1 flex-col gap-1 p-(--appearance-padding-card,0.625rem)"
+        className="flex min-w-0 flex-1 flex-col gap-0.5 px-(--appearance-padding-card,0.625rem) py-2"
       >
         <div className="flex min-w-0 items-center gap-1.5">
           {hasFavicon ? (
@@ -197,7 +197,7 @@ export function LinkPreview({
           {site ? (
             <span
               data-slot="link-preview-site"
-              data-appearance-recipe="metadata"
+              data-appearance-recipe="source.site"
               className="text-ink-muted truncate"
             >
               {site}
@@ -230,7 +230,7 @@ export function LinkPreview({
             data-slot="link-preview-description"
             data-appearance-recipe="source.description"
             className={cn(
-              "text-ink-muted wrap-break-word",
+              "text-ink-muted mt-0.5 wrap-break-word",
               showsMediaSlot ? "line-clamp-1" : "line-clamp-3",
             )}
           >

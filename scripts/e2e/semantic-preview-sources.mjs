@@ -350,13 +350,24 @@ async function main() {
                   fontSize: titleStyle.fontSize,
                   lineHeight: titleStyle.lineHeight,
                   fontWeight: titleStyle.fontWeight,
+                  letterSpacing: titleStyle.letterSpacing,
                 }
               : null,
             description: descStyle
-              ? { fontSize: descStyle.fontSize, lineHeight: descStyle.lineHeight }
+              ? {
+                  fontSize: descStyle.fontSize,
+                  lineHeight: descStyle.lineHeight,
+                  fontWeight: descStyle.fontWeight,
+                  letterSpacing: descStyle.letterSpacing,
+                }
               : null,
             site: siteStyle
-              ? { fontSize: siteStyle.fontSize, lineHeight: siteStyle.lineHeight }
+              ? {
+                  fontSize: siteStyle.fontSize,
+                  lineHeight: siteStyle.lineHeight,
+                  fontWeight: siteStyle.fontWeight,
+                  letterSpacing: siteStyle.letterSpacing,
+                }
               : null,
           },
         }
@@ -566,6 +577,17 @@ async function main() {
         failures.push(
           `${run.name}: card radius ${run.metrics.curvature.cardBorderRadiusPx}px too sharp (<12px)`,
         )
+      if (run.metrics.typography.title) {
+        const titleWeight = Number(run.metrics.typography.title.fontWeight)
+        const titleTracking = parseFloat(run.metrics.typography.title.letterSpacing)
+        const titleLeading = parseFloat(run.metrics.typography.title.lineHeight)
+        if (titleWeight < 600)
+          failures.push(`${run.name}: card title font-weight ${titleWeight} < 600`)
+        if (!(titleTracking < 0))
+          failures.push(`${run.name}: card title letter-spacing ${titleTracking}px not tightened (<0)`)
+        if (titleLeading > 17.5)
+          failures.push(`${run.name}: card title line-height ${titleLeading}px too loose (>17.5px)`)
+      }
       if (
         run.metrics.curvature.innerMarkBorderRadiusPx >
         run.metrics.curvature.cardBorderRadiusPx
