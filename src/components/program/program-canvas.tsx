@@ -268,7 +268,9 @@ function Flow({
         const imageFiles = files.filter(
           (f) =>
             f.type.startsWith('image/') ||
-            /\.(png|jpe?g|webp|gif)$/i.test(f.name),
+            /\.(png|jpe?g|webp|gif|avif|bmp|svg|ico|tiff?|heic|heif)$/i.test(
+              f.name,
+            ),
         )
         const otherFiles = files.filter((f) => !imageFiles.includes(f))
         imageFiles.forEach((file) => void uploadImageAsNode(file))
@@ -777,7 +779,9 @@ function Flow({
           const pos = { x: at.x + index * 36, y: at.y + index * 36 }
           if (
             file.type.startsWith('image/') ||
-            /\.(png|jpe?g|webp|gif)$/i.test(file.name)
+            /\.(png|jpe?g|webp|gif|avif|bmp|svg|ico|tiff?|heic|heif)$/i.test(
+              file.name,
+            )
           ) {
             void uploadImageAsNode(file, pos)
           } else {

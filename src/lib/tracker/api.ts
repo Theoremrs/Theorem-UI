@@ -5,6 +5,7 @@
 // Theorem UI surfaces always invoke typed `/api/...` owners directly and never
 // tunnel product reads or mutations through `/mcp`.
 
+import { prepareImageForUpload } from '@/lib/media/prepare-image-upload'
 import { bootstrap, cachedCsrfToken } from '@/lib/theorem/client'
 
 export class TrackerApiError extends Error {
@@ -90,23 +91,46 @@ async function requestJson<T>(
     }
   }
   const text = await response.text()
-  const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
+  let parsed: Record<string, unknown> | null = null
+  if (text) {
+    try {
+      const candidate: unknown = JSON.parse(text)
+      if (candidate && typeof candidate === 'object') {
+        parsed = candidate as Record<string, unknown>
+      }
+    } catch {
+      parsed = null
+    }
+  }
   if (!response.ok) {
     const code =
-      typeof parsed.code === 'string'
+      typeof parsed?.code === 'string'
         ? parsed.code
-        : typeof parsed.error === 'string'
+        : typeof parsed?.error === 'string'
           ? parsed.error
           : `http_${response.status}`
+    const plainFallback =
+      response.status === 413
+        ? 'Image upload was rejected as too large by the server.'
+        : text.trim().slice(0, 240)
     const message =
-      typeof parsed.detail === 'string'
+      typeof parsed?.detail === 'string' && parsed.detail.trim()
         ? parsed.detail
-        : typeof parsed.message === 'string'
+        : typeof parsed?.message === 'string' && parsed.message.trim()
           ? parsed.message
-          : `Request failed with status ${response.status}`
+          : typeof parsed?.title === 'string' && parsed.title.trim()
+            ? parsed.title
+            : plainFallback || `Request failed with status ${response.status}`
     throw new TrackerApiError(response.status, code, message)
   }
-  return parsed as T
+  if (text && parsed === null) {
+    throw new TrackerApiError(
+      response.status,
+      'invalid_json',
+      'Unexpected non-JSON response from Theorem server.',
+    )
+  }
+  return (parsed ?? {}) as T
 }
 
 export type ResourceLocationRef = {
@@ -441,7 +465,7 @@ export function createTrackerClient(opts: ClientOptions = {}) {
       )
     },
 
-    uploadMediaAsset(
+    async uploadMediaAsset(
       file: Blob | File,
       params: {
         artifactId?: string
@@ -449,19 +473,18 @@ export function createTrackerClient(opts: ClientOptions = {}) {
         filename?: string
       } = {},
     ) {
+      const prepared = await prepareImageForUpload(file, params.filename)
       const search = new URLSearchParams()
       if (params.artifactId) search.set('artifactId', params.artifactId)
       if (params.slotId) search.set('slotId', params.slotId)
-      const resolvedName =
-        params.filename ?? (file instanceof File ? file.name : undefined)
-      if (resolvedName) search.set('filename', resolvedName)
+      if (prepared.filename) search.set('filename', prepared.filename)
       const qs = search.toString()
       const headers = buildHeaders(
         opts,
         true,
         `media-upload:${params.artifactId ?? 'raw'}:${params.slotId ?? 'slot'}`,
       )
-      headers['content-type'] = file.type || 'image/png'
+      headers['content-type'] = prepared.contentType || 'image/png'
       return requestJson<{
         asset: MediaAssetWire
         contentUrl: string
@@ -472,7 +495,7 @@ export function createTrackerClient(opts: ClientOptions = {}) {
         {
           method: 'POST',
           headers,
-          body: file,
+          body: prepared.blob,
         },
         opts,
       )

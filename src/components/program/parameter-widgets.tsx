@@ -89,9 +89,9 @@ export function ImageUploadControl({
     if (!file) return
     if (
       !file.type.startsWith('image/') &&
-      !/\.(png|jpe?g|webp|gif)$/i.test(file.name)
+      !/\.(png|jpe?g|webp|gif|avif|bmp|svg|ico|tiff?|heic|heif)$/i.test(file.name)
     ) {
-      setErrorText('Choose an image file (PNG, JPEG, or WebP).')
+      setErrorText('Choose an image file (PNG, JPEG, WebP, GIF, or AVIF).')
       return
     }
     setUploading(true)
@@ -128,7 +128,7 @@ export function ImageUploadControl({
       <input
         id={inputId}
         type="file"
-        accept="image/*"
+        accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.avif,.bmp,.svg,.heic,.heif"
         disabled={uploading}
         className="sr-only"
         aria-label={`Upload ${label}`}
@@ -180,7 +180,7 @@ export function ImageUploadControl({
             {uploading ? 'Uploading image…' : 'Upload image'}
           </span>
           <span className="text-[11px] text-ink-faint">
-            Drop PNG, JPEG, or WebP here
+            Click or drop an image
           </span>
         </label>
       )}
@@ -323,10 +323,12 @@ export function MediaAssetsControl({
 
   async function uploadFiles(files: FileList | File[]) {
     const list = Array.from(files).filter(
-      (file) => file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name),
+      (file) =>
+        file.type.startsWith('image/') ||
+        /\.(png|jpe?g|webp|gif|avif|bmp|svg|ico|tiff?|heic|heif)$/i.test(file.name),
     )
     if (list.length === 0) {
-      setErrorText('Choose one or more image files (PNG, JPEG, or WebP).')
+      setErrorText('Choose one or more image files (PNG, JPEG, WebP, GIF, or AVIF).')
       return
     }
     setUploading(true)
@@ -400,7 +402,7 @@ export function MediaAssetsControl({
         <input
           id={inputId}
           type="file"
-          accept="image/*"
+          accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.avif,.bmp,.svg,.heic,.heif"
           multiple
           disabled={uploading}
           className="sr-only"
