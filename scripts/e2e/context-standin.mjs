@@ -26,6 +26,8 @@ const BRIEF_START = '{"brief_id"'
 
 const requests = []
 let releaseMain
+let releasePeer
+let releaseObs
 
 const answer = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -145,6 +147,19 @@ function callFor(body) {
       },
     }
   }
+  if (
+    text(asked?.content) === 'Run a two-step check while waiting for peer observations.' &&
+    results.length === 0 &&
+    offers(body, 'codemode')
+  ) {
+    return {
+      name: 'codemode',
+      arguments: {
+        language: 'python',
+        code: "{'step': 1}",
+      },
+    }
+  }
   const day = movedTo(body)
   if (day && offers(body, PROPOSE)) {
     if (results.length === 0)
@@ -228,6 +243,28 @@ function reply(body) {
   if (question.includes('[Addressed to @CourtyardPeer')) {
     return 'Peer finding: shade and thermal mass reduce peak indoor gain together.'
   }
+  if (question === 'Run a two-step check while waiting for peer observations.') {
+    const systemText = (body?.messages ?? [])
+      .filter((m) => m.role === 'system')
+      .map((m) => text(m.content))
+      .join('\n')
+    const hasBoundary =
+      systemText.includes('[XANADU_PEER_OBSERVATIONS') &&
+      systemText.includes('west colonnade blocks late sun')
+    return hasBoundary
+      ? 'Observed mid-run: west colonnade blocks late sun.'
+      : 'No mid-run peer observation reached the safe checkpoint.'
+  }
+  if (question === 'Summarize the pinned field note and courtyard block.') {
+    const sources = spansOf(body, 'xanadu_block')
+    const joined = sources.map((s) => s.content ?? '').join('\n')
+    return sources.length === 2 &&
+      joined.includes('Trees shade the eastern wall') &&
+      joined.includes('Shade keeps direct sun') &&
+      !joined.includes('REVISED_UNPINNED_NOTE_CANARY')
+      ? 'Field note and courtyard block both admitted: eastern wall trees + courtyard shade.'
+      : 'Pinned document and chat block were not both admitted.'
+  }
   if (question.includes('How do the two ideas work together?')) {
     const sources = spansOf(body, 'xanadu_block')
     return sources.length === 2
@@ -269,6 +306,18 @@ createServer(async (req, res) => {
     releaseMain?.()
     return answer(res, 200, { held: Boolean(releaseMain) })
   }
+  if (req.url === '/__xanadu_peer_hold' && req.method === 'GET')
+    return answer(res, 200, { held: Boolean(releasePeer) })
+  if (req.url === '/__xanadu_peer_release' && req.method === 'POST') {
+    releasePeer?.()
+    return answer(res, 200, { held: Boolean(releasePeer) })
+  }
+  if (req.url === '/__xanadu_obs_hold' && req.method === 'GET')
+    return answer(res, 200, { held: Boolean(releaseObs) })
+  if (req.url === '/__xanadu_obs_release' && req.method === 'POST') {
+    releaseObs?.()
+    return answer(res, 200, { held: Boolean(releaseObs) })
+  }
   if (req.url === '/__requests' && req.method === 'GET')
     return answer(res, 200, requests)
   if (req.url === '/__requests' && req.method === 'DELETE') {
@@ -293,12 +342,41 @@ createServer(async (req, res) => {
     recordSpans: recordSpans(body),
     modelSpans: modelSpans(body),
   })
-  if (text(sinceAsked(body).asked?.content) === 'Hold the main courtyard calculation.') {
+  const latestAsked = text(sinceAsked(body).asked?.content)
+  if (latestAsked === 'Hold the main courtyard calculation.') {
     await new Promise((resolve) => {
-      const timer = setTimeout(() => releaseMain?.(), 60000)
+      const timer = setTimeout(() => releaseMain?.(), 90000)
       releaseMain = () => {
         clearTimeout(timer)
         releaseMain = undefined
+        resolve()
+      }
+    })
+  }
+  if (
+    latestAsked.endsWith('Hold peer lane for targeted stop.') &&
+    !latestAsked.startsWith('You are formulating')
+  ) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => releasePeer?.(), 60000)
+      releasePeer = () => {
+        clearTimeout(timer)
+        releasePeer = undefined
+        resolve()
+      }
+      req.on('close', () => releasePeer?.())
+    })
+  }
+  if (
+    latestAsked === 'Run a two-step check while waiting for peer observations.' &&
+    offers(body, 'codemode') &&
+    sinceAsked(body).after.filter((m) => m.role === 'tool').length === 0
+  ) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => releaseObs?.(), 60000)
+      releaseObs = () => {
+        clearTimeout(timer)
+        releaseObs = undefined
         resolve()
       }
     })

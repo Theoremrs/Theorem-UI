@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import {
+  amendXanaduAnnotation,
   cancelExecutionLane,
   getThreadRoster,
   handoffTerminal,
@@ -14,11 +15,14 @@ import {
   queryRlmGraph,
   registerTerminalPresence,
   requestParticipantReply,
+  retractXanaduAnnotation,
   startDiscussionFromSeeds,
   traverseLineage,
   undoChatBlockPlacement,
   updateParticipantState,
   updateTerminalSignalAttention,
+  XanaduActivityGap,
+  XanaduActivityProjector,
 } from './xanadu'
 
 const page = (
@@ -385,6 +389,122 @@ describe('lib/theorem/xanadu native HTTP client', () => {
         surface: { kind: 'main_thread', threadId: 't1' },
       })
       expect(t.record.presenceId).toBe('chatterm_9')
+    } finally {
+      restore()
+    }
+  })
+
+  test('XanaduActivityProjector tracks independent lanes, detects gaps, resnapshots, and client supports annotation amend/retract', async () => {
+    const projector = new XanaduActivityProjector('t1')
+    projector.apply({
+      eventId: 'e1',
+      threadId: 't1',
+      seq: 1,
+      laneId: 'lane_a',
+      participantId: 'peer-a',
+      kind: 'LANE.STARTED',
+      causalKey: 'c1',
+      payload: { runId: 'run-a', modelId: 'claude', provider: 'anthropic' },
+    })
+    projector.apply({
+      eventId: 'e2',
+      threadId: 't1',
+      seq: 2,
+      kind: 'CONTRIBUTION.COMMITTED',
+      causalKey: 'c2',
+      payload: { messageId: 'm-note' },
+    })
+    expect(projector.cursor).toBe(2)
+    expect(projector.transcriptTouches).toBe(1)
+    expect(projector.lanes.get('lane_a')?.state).toBe('running')
+
+    // Gap at seq 4 throws XanaduActivityGap without advancing cursor.
+    expect(() =>
+      projector.apply({
+        eventId: 'e4',
+        threadId: 't1',
+        seq: 4,
+        laneId: 'lane_a',
+        kind: 'LANE.SETTLED',
+        payload: { settledMessageId: 'm-reply' },
+      }),
+    ).toThrow(XanaduActivityGap)
+    expect(projector.cursor).toBe(2)
+
+    projector.resnapshot([
+      {
+        eventId: 'e1',
+        threadId: 't1',
+        seq: 1,
+        laneId: 'lane_a',
+        participantId: 'peer-a',
+        kind: 'LANE.STARTED',
+        payload: { runId: 'run-a' },
+      },
+      {
+        eventId: 'e2',
+        threadId: 't1',
+        seq: 2,
+        laneId: 'lane_a',
+        participantId: 'peer-a',
+        kind: 'LANE.SETTLED',
+        payload: { settledMessageId: 'm-reply' },
+      },
+    ])
+    expect(projector.cursor).toBe(2)
+    expect(projector.lanes.get('lane_a')?.state).toBe('settled')
+    expect(projector.lanes.get('lane_a')?.settledMessageId).toBe('m-reply')
+
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'PATCH /api/xanadu/v1/annotations/:annotationId': (
+        { annotationId },
+        request,
+      ) =>
+        request.json().then((body) => {
+          expect(annotationId).toBe('ann_1')
+          expect(request.headers.get('if-match')).toBe('2')
+          expect(body.annotationId).toBe('ann_1')
+          expect(body.expectedRevision).toBe(2)
+          expect(body.bodies[0].text).toBe('Updated document note')
+          return {
+            record: {
+              annotationId: 'ann_1',
+              revision: 3,
+              author: { principalId: 'alice' },
+              bodies: body.bodies,
+              targets: [],
+            },
+          }
+        }),
+      'POST /api/xanadu/v1/annotations/:annotationId/retract': (
+        { annotationId },
+        request,
+      ) =>
+        request.json().then((body) => {
+          expect(annotationId).toBe('ann_1')
+          expect(request.headers.get('if-match')).toBe('3')
+          expect(body).toEqual({ reason: 'obsolete' })
+          return {
+            record: {
+              annotationId: 'ann_1',
+              revision: 4,
+              author: { principalId: 'alice' },
+              bodies: [],
+              targets: [],
+            },
+          }
+        }),
+    })
+    try {
+      const amended = await amendXanaduAnnotation(
+        'ann_1',
+        2,
+        'Updated document note',
+      )
+      expect(amended.record.revision).toBe(3)
+      const retracted = await retractXanaduAnnotation('ann_1', 3, 'obsolete')
+      expect(retracted.record.revision).toBe(4)
     } finally {
       restore()
     }
