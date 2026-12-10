@@ -1,10 +1,11 @@
+import { useMemo } from 'react'
 import type { FC } from 'react'
 import { TextMessagePartProvider, useAuiState } from '@assistant-ui/react'
 import { MarkdownText } from '../assistant-ui/elements/markdown-text'
 import { useXanaduSurface, XANADU_DRAG_MIME } from './xanadu-surface'
 
 /**
- * Settled response blocks (Xanadu 1.0, M1).
+ * Settled response blocks (Xanadu 1.0, M1; SPEC-THEOREM-UI-SEMANTIC-DESIGN 1.1 C-03 / AC-12).
  *
  * The chat owner turns each settled assistant text part into addressable
  * blocks and sends them as one derived `response_blocks` part per message,
@@ -27,6 +28,19 @@ export type ResponseBlockKind =
   | 'composite'
   | 'other'
 
+export const KNOWN_BLOCK_KINDS: ReadonlySet<ResponseBlockKind> = new Set([
+  'paragraph',
+  'heading',
+  'list',
+  'code',
+  'quote',
+  'table',
+  'rule',
+  'html',
+  'composite',
+  'other',
+])
+
 export type ResponseBlock = {
   blockId: string
   revisionId: string
@@ -42,6 +56,12 @@ export type ResponseBlock = {
 const isString = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0
 
+function normalizeBlockKind(value: unknown): ResponseBlockKind {
+  return isString(value) && KNOWN_BLOCK_KINDS.has(value as ResponseBlockKind)
+    ? (value as ResponseBlockKind)
+    : 'other'
+}
+
 /** One block as the wire carries it, or `undefined` when it is malformed. */
 function parseBlock(value: unknown): ResponseBlock | undefined {
   if (typeof value !== 'object' || value === null) return undefined
@@ -52,7 +72,9 @@ function parseBlock(value: unknown): ResponseBlock | undefined {
     !isString(block.partId) ||
     !isString(block.messageId) ||
     typeof block.markdown !== 'string' ||
-    typeof block.position !== 'number'
+    typeof block.position !== 'number' ||
+    !Number.isInteger(block.position) ||
+    block.position < 0
   ) {
     return undefined
   }
@@ -60,12 +82,55 @@ function parseBlock(value: unknown): ResponseBlock | undefined {
     blockId: block.blockId,
     revisionId: block.revisionId,
     contentDigest: isString(block.contentDigest) ? block.contentDigest : '',
-    kind: (isString(block.kind) ? block.kind : 'other') as ResponseBlockKind,
+    kind: normalizeBlockKind(block.kind),
     markdown: block.markdown,
     messageId: block.messageId,
     partId: block.partId,
     position: block.position,
   }
+}
+
+function hasContiguousPositions(blocks: readonly ResponseBlock[]): boolean {
+  if (blocks.length === 0) return false
+  const sortedAll = [...blocks].sort((a, b) => a.position - b.position)
+  if (sortedAll.every((b, idx) => b.position === idx)) return true
+
+  const byPart = new Map<string, ResponseBlock[]>()
+  for (const block of blocks) {
+    const list = byPart.get(block.partId)
+    if (list) list.push(block)
+    else byPart.set(block.partId, [block])
+  }
+  for (const list of byPart.values()) {
+    const sorted = [...list].sort((a, b) => a.position - b.position)
+    if (!sorted.every((b, idx) => b.position === idx)) return false
+  }
+  return true
+}
+
+/**
+ * Validates one settled `response_blocks` payload all-or-nothing (C-03 / AC-12).
+ * Any unsettled status, malformed block entry, duplicate blockId, or position gap
+ * rejects the incomplete block set so the caller renders the complete canonical
+ * Markdown fallback without silently omitting paragraphs or inventing trace IDs.
+ */
+export function parseSettledBlocksPayload(payload: unknown): ResponseBlock[] {
+  if (typeof payload !== 'object' || payload === null) return []
+  const record = payload as { status?: unknown; blocks?: unknown }
+  if (record.status !== undefined && record.status !== 'complete') return []
+  if (!Array.isArray(record.blocks) || record.blocks.length === 0) return []
+
+  const parsedBlocks: ResponseBlock[] = []
+  const seenIds = new Set<string>()
+  for (const raw of record.blocks) {
+    const parsed = parseBlock(raw)
+    if (!parsed || seenIds.has(parsed.blockId)) return []
+    seenIds.add(parsed.blockId)
+    parsedBlocks.push(parsed)
+  }
+
+  if (!hasContiguousPositions(parsedBlocks)) return []
+  return parsedBlocks.sort((left, right) => left.position - right.position)
 }
 
 /**
@@ -79,27 +144,78 @@ export function extractAllBlocks(parts: readonly unknown[]): ResponseBlock[] {
     if (candidate.type !== 'data' || candidate.name !== RESPONSE_BLOCKS_PART) {
       continue
     }
-    const blocks = (candidate.data as { blocks?: unknown } | undefined)?.blocks
-    if (!Array.isArray(blocks)) continue
-    for (const raw of blocks) {
-      const parsed = parseBlock(raw)
-      if (parsed) result.push(parsed)
-    }
+    const settledBlocks = parseSettledBlocksPayload(candidate.data)
+    result.push(...settledBlocks)
   }
   return result.sort((left, right) => left.position - right.position)
 }
 
+function lexicalTokensOf(markdown: string): string[] {
+  return markdown.match(/[\p{L}\p{N}]+/gu) ?? []
+}
+
+function coversCanonicalText(
+  canonicalText: string,
+  blocks: readonly ResponseBlock[],
+): boolean {
+  const trimmedCanonical = canonicalText.trim()
+  if (trimmedCanonical.length === 0) return true
+  const joined = blocks.map((b) => b.markdown).join('\n\n')
+  if (joined.trim().length === 0) return false
+  const expectedTokens = lexicalTokensOf(trimmedCanonical)
+  const actualTokens = lexicalTokensOf(joined)
+  if (expectedTokens.length !== actualTokens.length) return false
+  for (let i = 0; i < expectedTokens.length; i += 1) {
+    if (expectedTokens[i] !== actualTokens[i]) return false
+  }
+  return true
+}
+
+function canonicalTextForPart(
+  parts: readonly unknown[],
+  partId: string,
+): string | undefined {
+  for (const raw of parts) {
+    if (typeof raw !== 'object' || raw === null) continue
+    const candidate = raw as {
+      type?: unknown
+      id?: unknown
+      partId?: unknown
+      text?: unknown
+    }
+    if (
+      candidate.type === 'text' &&
+      (candidate.id === partId || candidate.partId === partId) &&
+      typeof candidate.text === 'string'
+    ) {
+      return candidate.text
+    }
+  }
+  return undefined
+}
+
 /**
  * The settled blocks a message published for one of its text parts, in
- * order. Empty when the message carries none: the text is still streaming,
- * was cut short, or predates blocks.
+ * order. Empty when the message carries none, is still streaming, or has an
+ * incomplete/partial-invalid block set that would omit canonical text (C-03 / AC-12).
  */
 export function blocksForPart(
   parts: readonly unknown[],
   partId: string | undefined,
 ): ResponseBlock[] {
   if (!partId) return []
-  return extractAllBlocks(parts).filter((block) => block.partId === partId)
+  const matching = extractAllBlocks(parts).filter(
+    (block) => block.partId === partId,
+  )
+  if (matching.length === 0) return []
+  const canonicalText = canonicalTextForPart(parts, partId)
+  if (
+    canonicalText !== undefined &&
+    !coversCanonicalText(canonicalText, matching)
+  ) {
+    return []
+  }
+  return matching
 }
 
 /**
@@ -114,7 +230,10 @@ export const ReplyText: FC<{
 }> = ({ partId, running }) => {
   const parts = useAuiState((s) => s.message.parts)
   const xanadu = useXanaduSurface()
-  const blocks = running ? [] : blocksForPart(parts, partId)
+  const blocks = useMemo(
+    () => (running ? [] : blocksForPart(parts, partId)),
+    [running, parts, partId],
+  )
   if (blocks.length === 0) {
     return (
       <div data-block-state="provisional" className="contents">
