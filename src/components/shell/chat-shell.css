@@ -79,12 +79,14 @@
 .appearance-navigation [data-appearance-spacing-role='group-controls'] {
   gap: var(--appearance-gap-group);
 }
-[data-appearance-preset='calm'] .appearance-shell .sheet {
-  border-radius: 0;
-  box-shadow: none;
-}
 [data-appearance-preset='calm'] .appearance-shell .lift-glow {
   display: none;
+}
+/* When FloatingCard is portaled into SidebarFloatHost over a full-bleed stage,
+   it sits outside .sheet's overflow-hidden clip; preserve its bottom-start 15px curve. */
+[data-sidebar-float][data-active='true']
+  :is(.panel-lift, [data-surface-role='navigation']) {
+  border-end-start-radius: var(--panel-radius, 15px);
 }
 [data-appearance-part='rail'] button,
 [data-appearance-part='rail'] a {

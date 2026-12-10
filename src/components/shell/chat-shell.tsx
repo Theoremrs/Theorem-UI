@@ -562,7 +562,7 @@ function DesktopShell(route: DockRoute) {
           <div aria-hidden="true" className="lift-glow" />
           <div
             data-active-surface={full ? undefined : ''}
-            className="sheet relative h-full overflow-hidden rounded-xl bg-sheet shadow-sheet"
+            className="sheet relative h-full overflow-hidden rounded-(--panel-radius) bg-sheet shadow-sheet"
           >
             {/* Dockview layers its panels with z-index; isolate keeps them under the Vault. */}
             <div inert={vault} className="isolate flex h-full flex-col">

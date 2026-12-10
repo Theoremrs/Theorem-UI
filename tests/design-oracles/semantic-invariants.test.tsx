@@ -194,4 +194,20 @@ describe('systemic UI anti-chrome, nesting, curvature, and color-science invaria
     expect(stylesCss).toContain('@media (forced-colors: active)')
     expect(stageCss).toContain('@media (forced-colors: active)')
   })
+
+  test('5. Preserved floating shell & sidebar outer curvature (N-01): Calm and Expressive retain rounded 15px sheet/panel corners and smooth rail-junction fillet', async () => {
+    const [chatShellCss, chatShellTsx, floatingCardTsx] = await Promise.all([
+      readFile(resolve(root, 'src/components/shell/chat-shell.css'), 'utf8'),
+      readFile(resolve(root, 'src/components/shell/chat-shell.tsx'), 'utf8'),
+      readFile(resolve(root, 'src/components/shell/floating-card.tsx'), 'utf8'),
+    ])
+
+    // Calm preset must not flatten .sheet to sharp 90-degree corners (border-radius: 0)
+    expect(chatShellCss).not.toMatch(/\.sheet\s*\{[^}]*border-radius:\s*0/)
+    // Both .sheet and FloatingCard share --panel-radius (15px, matching --junction-corner: 15px)
+    expect(floatingCardTsx).toContain('[--panel-radius:15px]')
+    expect(chatShellTsx).toContain('rounded-(--panel-radius)')
+    // Portaled floating sidebar over full-bleed stage preserves bottom-start corner curvature
+    expect(chatShellCss).toContain('[data-sidebar-float][data-active=')
+  })
 })
