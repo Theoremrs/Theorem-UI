@@ -481,6 +481,8 @@ export function createTrackerClient(opts: ClientOptions = {}) {
         artifactId?: string
         slotId?: string
         filename?: string
+        /** Save it to the library too. Left out, the server keeps it as a working file. */
+        library?: boolean
       } = {},
     ) {
       const prepared = await prepareImageForUpload(file, params.filename)
@@ -488,6 +490,8 @@ export function createTrackerClient(opts: ClientOptions = {}) {
       if (params.artifactId) search.set('artifactId', params.artifactId)
       if (params.slotId) search.set('slotId', params.slotId)
       if (prepared.filename) search.set('filename', prepared.filename)
+      if (params.library !== undefined)
+        search.set('library', String(params.library))
       const qs = search.toString()
       const headers = buildHeaders(
         opts,

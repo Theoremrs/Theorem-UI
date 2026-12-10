@@ -3,9 +3,13 @@
 // passes PNG/JPEG/WebP/GIF through untouched and converts other images to PNG), and
 // display through GET /api/media/v1/assets/<id> (program-node.tsx, parameter-widgets.tsx).
 // The one place the canvas turns an item reference into a URL, or a file into an item.
-// Uploaded files become items on the node; nothing is added to a library.
+// Adding a file to a canvas does not save it: it is uploaded as a working file
+// (`library=false`) unless the person turned on "Save what I add" (lib/patch/prefs).
+// Saving one to the library is its own action (`setInLibrary`).
+import { create } from 'zustand'
 import { createTrackerClient } from '@/lib/tracker/api'
 import { cachedCsrfToken } from '@/lib/theorem/client'
+import { useCanvasPrefs } from './prefs'
 import { ASSET_URI_PREFIX } from './types'
 import type { Item } from './types'
 
@@ -51,25 +55,112 @@ type UploadAnswer = {
     digest?: string
     mediaType?: string
     byteLength?: number
+    /** Whether the file is in the person's library, not only used on a canvas. */
+    inLibrary?: boolean
   }
 }
 
-/** POST raw bytes to the media route, for files that are not images. */
-async function uploadRaw(file: File): Promise<UploadAnswer> {
+function writeHeaders(purpose: string): Record<string, string> {
   const headers: Record<string, string> = {
     accept: 'application/json',
-    'content-type': file.type || 'application/octet-stream',
-    'idempotency-key': `canvas-upload:${crypto.randomUUID()}`,
+    'idempotency-key': `${purpose}:${crypto.randomUUID()}`,
   }
   const csrf = cachedCsrfToken()
   if (csrf) headers['x-csrf-token'] = csrf
+  return headers
+}
+
+/** POST raw bytes to the media route, for files that are not images. */
+async function uploadRaw(file: File, library: boolean): Promise<UploadAnswer> {
   const response = await fetch(
-    `${MEDIA_ASSETS}/upload?filename=${encodeURIComponent(file.name)}`,
-    { method: 'POST', credentials: 'include', headers, body: file },
+    `${MEDIA_ASSETS}/upload?filename=${encodeURIComponent(file.name)}&library=${library}`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        ...writeHeaders('canvas-upload'),
+        'content-type': file.type || 'application/octet-stream',
+      },
+      body: file,
+    },
   )
   if (!response.ok)
     throw new Error(`Could not upload ${file.name} (${response.status})`)
   return (await response.json()) as UploadAnswer
+}
+
+/**
+ * What this session has learned about which stored files are in the library, so every
+ * place a file is shown agrees. A file it has not heard about counts as not saved.
+ */
+export const useSavedAssets = create<{ saved: Record<string, boolean> }>(
+  () => ({ saved: {} }),
+)
+
+function noteSaved(uri: string, saved: boolean) {
+  useSavedAssets.setState((state) => ({
+    saved: { ...state.saved, [uri]: saved },
+  }))
+}
+
+/**
+ * Learn which stored files are already in the library, so a file saved on another day
+ * shows as saved. The server lists the newest 200 at most; anything older stays unknown
+ * until it is clicked. Quiet on failure: unknown is the same as before asking.
+ */
+export async function loadSavedAssets(): Promise<void> {
+  try {
+    const response = await fetch(`${MEDIA_ASSETS}?limit=200`, {
+      credentials: 'include',
+      headers: { accept: 'application/json' },
+    })
+    if (!response.ok) return
+    const answer = (await response.json()) as {
+      assets?: Array<{ assetId?: string; inLibrary?: boolean }>
+    }
+    const found: Record<string, boolean> = {}
+    for (const asset of answer.assets ?? [])
+      if (asset.assetId && asset.inLibrary !== false) found[asset.assetId] = true
+    // What this session already learned (a save, a take-out) is newer than the list.
+    useSavedAssets.setState((state) => ({ saved: { ...found, ...state.saved } }))
+  } catch {
+    // Offline or refused: saved state stays unknown.
+  }
+}
+
+/** Is this reference a stored file that can be saved to the library? */
+export const isStoredAsset = (uri: string) => uri.startsWith(ASSET_URI_PREFIX)
+
+/**
+ * Save a stored file to the library, or take it out. Taking it out does not remove it
+ * from any canvas that uses it. Answers whether it is in the library now.
+ */
+export async function setInLibrary(
+  uri: string,
+  saved: boolean,
+): Promise<boolean> {
+  const response = await fetch(
+    `${MEDIA_ASSETS}/${encodeURIComponent(uri)}/library`,
+    {
+      method: 'PUT',
+      credentials: 'include',
+      headers: {
+        ...writeHeaders('canvas-library'),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ saved }),
+    },
+  )
+  if (!response.ok)
+    throw new Error(
+      saved
+        ? `Could not save this to your library (${response.status})`
+        : `Could not take this out of your library (${response.status})`,
+    )
+  const answer = (await response.json()) as UploadAnswer
+  const now = answer.asset.inLibrary ?? saved
+  noteSaved(uri, now)
+  return now
 }
 
 /**
@@ -97,12 +188,18 @@ export async function uploadFile(file: File): Promise<Item> {
       meta: { name: file.name },
     }
   }
-  const answer = isImage(file)
+  const library = useCanvasPrefs.getState().saveWhatIAdd
+  const answer: UploadAnswer = isImage(file)
     ? await createTrackerClient().uploadMediaAsset(file, {
         filename: file.name,
+        library,
       })
-    : await uploadRaw(file)
-  return itemFromAsset(answer.asset, file)
+    : await uploadRaw(file, library)
+  const item = itemFromAsset(answer.asset, file)
+  // The same file may already be saved from before; the server says which.
+  if (item.body.at === 'ref' && answer.asset.inLibrary !== undefined)
+    noteSaved(item.body.uri, answer.asset.inLibrary)
+  return item
 }
 
 /** The item for a stored upload. The server's id already starts with `asset:`. */

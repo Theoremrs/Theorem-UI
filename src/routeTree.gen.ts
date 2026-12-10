@@ -34,6 +34,7 @@ import { Route as LoginCodeRouteImport } from './routes/login_.code'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as SettingsAiRouteImport } from './routes/settings/ai'
 import { Route as SettingsAppearanceRouteImport } from './routes/settings/appearance'
+import { Route as SettingsCanvasRouteImport } from './routes/settings/canvas'
 import { Route as SettingsCompanionsRouteImport } from './routes/settings/companions'
 import { Route as SettingsConnectionsRouteImport } from './routes/settings/connections'
 import { Route as SettingsImportRouteImport } from './routes/settings/import'
@@ -233,6 +234,11 @@ const SettingsAiRoute = SettingsAiRouteImport.update({
 const SettingsAppearanceRoute = SettingsAppearanceRouteImport.update({
   id: '/appearance',
   path: '/appearance',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsCanvasRoute = SettingsCanvasRouteImport.update({
+  id: '/canvas',
+  path: '/canvas',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsCompanionsRoute = SettingsCompanionsRouteImport.update({
@@ -663,6 +669,7 @@ export interface FileRoutesByFullPath {
   '/login/code': typeof LoginCodeRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
+  '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
   '/settings/import': typeof SettingsImportRoute
@@ -762,6 +769,7 @@ export interface FileRoutesByTo {
   '/login/code': typeof LoginCodeRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
+  '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
   '/settings/import': typeof SettingsImportRoute
@@ -865,6 +873,7 @@ export interface FileRoutesById {
   '/login_/code': typeof LoginCodeRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
+  '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
   '/settings/import': typeof SettingsImportRoute
@@ -969,6 +978,7 @@ export interface FileRouteTypes {
     | '/login/code'
     | '/settings/ai'
     | '/settings/appearance'
+    | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
     | '/settings/import'
@@ -1068,6 +1078,7 @@ export interface FileRouteTypes {
     | '/login/code'
     | '/settings/ai'
     | '/settings/appearance'
+    | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
     | '/settings/import'
@@ -1170,6 +1181,7 @@ export interface FileRouteTypes {
     | '/login_/code'
     | '/settings/ai'
     | '/settings/appearance'
+    | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
     | '/settings/import'
@@ -1501,6 +1513,13 @@ declare module '@tanstack/react-router' {
       path: '/appearance'
       fullPath: '/settings/appearance'
       preLoaderRoute: typeof SettingsAppearanceRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/canvas': {
+      id: '/settings/canvas'
+      path: '/canvas'
+      fullPath: '/settings/canvas'
+      preLoaderRoute: typeof SettingsCanvasRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/companions': {
@@ -2086,6 +2105,7 @@ const ChatRouteWithChildren = ChatRoute._addFileChildren(ChatRouteChildren)
 interface SettingsRouteChildren {
   SettingsAiRoute: typeof SettingsAiRoute
   SettingsAppearanceRoute: typeof SettingsAppearanceRoute
+  SettingsCanvasRoute: typeof SettingsCanvasRoute
   SettingsCompanionsRoute: typeof SettingsCompanionsRoute
   SettingsConnectionsRoute: typeof SettingsConnectionsRoute
   SettingsImportRoute: typeof SettingsImportRoute
@@ -2103,6 +2123,7 @@ interface SettingsRouteChildren {
 const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsAiRoute: SettingsAiRoute,
   SettingsAppearanceRoute: SettingsAppearanceRoute,
+  SettingsCanvasRoute: SettingsCanvasRoute,
   SettingsCompanionsRoute: SettingsCompanionsRoute,
   SettingsConnectionsRoute: SettingsConnectionsRoute,
   SettingsImportRoute: SettingsImportRoute,
