@@ -721,3 +721,112 @@ export function serializeMessageCanonicalMarkdown(
 
   return chunks.join('\n\n')
 }
+
+const ORDERED_LIST_PREFIX = /^\s*\d+[.)]\s/m
+
+/**
+ * Deterministically maps a settled response block's syntactic `kind` + Markdown
+ * to its `theorem-semantic-composition-v1` representation template (C-04).
+ */
+export function classifyBlockSemanticTemplate(
+  kind: string,
+  markdown: string,
+): SemanticTemplateId {
+  switch (kind) {
+    case 'table':
+      return 'comparison-table'
+    case 'list':
+      return ORDERED_LIST_PREFIX.test(markdown)
+        ? 'ordered-procedure'
+        : 'ordinary-list'
+    case 'code':
+      return 'code-diff'
+    case 'quote':
+      return 'quote-evidence'
+    default:
+      return 'prose'
+  }
+}
+
+export interface DesignFrequencyProfile {
+  readonly leadsWithProse: boolean
+  readonly headingCount: number
+  readonly paragraphCount: number
+  readonly templates: readonly SemanticTemplateId[]
+}
+
+/**
+ * Diagnostic profile of an authored Markdown reply's rhetorical & structural
+ * design frequency (SPEC §4.3–4.4, C-04..C-06): checks whether the reply leads
+ * with conversational prose instead of an immediate heading and inventories the
+ * distinct semantic section representations used across the response.
+ */
+export function analyzeDesignFrequency(markdown: string): DesignFrequencyProfile {
+  const blocks: Array<{ kind: string; text: string }> = []
+  const lines = markdown.trim().split('\n')
+  let idx = 0
+  while (idx < lines.length) {
+    const line = lines[idx] ?? ''
+    if (line.trim() === '') {
+      idx += 1
+      continue
+    }
+    if (/^\s*```/.test(line)) {
+      const start = idx
+      idx += 1
+      while (idx < lines.length && !/^\s*```/.test(lines[idx] ?? '')) {
+        idx += 1
+      }
+      idx += 1
+      blocks.push({ kind: 'code', text: lines.slice(start, idx).join('\n') })
+      continue
+    }
+    if (/^\s*#{1,6}\s+/.test(line)) {
+      blocks.push({ kind: 'heading', text: line })
+      idx += 1
+      continue
+    }
+    const chunk: string[] = []
+    while (
+      idx < lines.length &&
+      (lines[idx] ?? '').trim() !== '' &&
+      !/^\s*```/.test(lines[idx] ?? '') &&
+      !/^\s*#{1,6}\s+/.test(lines[idx] ?? '')
+    ) {
+      chunk.push(lines[idx] ?? '')
+      idx += 1
+    }
+    const text = chunk.join('\n')
+    if (/^\s*\|.+\|\s*\n\s*\|[\s:-]+\|/m.test(text)) {
+      blocks.push({ kind: 'table', text })
+    } else if (/^\s*(?:\d+[.)]|[-*+])\s+/m.test(text)) {
+      blocks.push({ kind: 'list', text })
+    } else if (/^\s*>\s+/m.test(text)) {
+      blocks.push({ kind: 'quote', text })
+    } else {
+      blocks.push({ kind: 'paragraph', text })
+    }
+  }
+
+  const first = blocks[0]
+  const leadsWithProse = Boolean(first && first.kind !== 'heading')
+  const headingCount = blocks.filter((b) => b.kind === 'heading').length
+  const paragraphCount = blocks.filter((b) => b.kind === 'paragraph').length
+  const seen = new Set<SemanticTemplateId>()
+  const templates: SemanticTemplateId[] = []
+  for (const block of blocks) {
+    if (block.kind === 'heading') continue
+    const template = classifyBlockSemanticTemplate(block.kind, block.text)
+    if (!seen.has(template)) {
+      seen.add(template)
+      templates.push(template)
+    }
+  }
+
+  return {
+    leadsWithProse,
+    headingCount,
+    paragraphCount,
+    templates,
+  }
+}

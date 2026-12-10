@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { SHIPPED_FILES } from '@/stories/fixtures/response-styles-seed'
 import {
   SEMANTIC_COMPOSITION_POLICY_ID,
+  analyzeDesignFrequency,
+  classifyBlockSemanticTemplate,
   selectSectionRepresentation,
   serializeMessageCanonicalMarkdown,
 } from './semantic-composition'
@@ -253,5 +255,51 @@ describe('theorem-semantic-composition-v1 (C-01..C-07, P-01, AC-11, AC-21)', () 
     }
     const elapsedMs = performance.now() - start
     expect(elapsedMs).toBeLessThan(200)
+  })
+
+  test('C-04 / C-05 / C-06: classifyBlockSemanticTemplate and analyzeDesignFrequency identify section variety and heading restraint', () => {
+    expect(classifyBlockSemanticTemplate('paragraph', 'Direct answer.')).toBe(
+      'prose',
+    )
+    expect(
+      classifyBlockSemanticTemplate('table', '| A | B |\n| --- | --- |'),
+    ).toBe('comparison-table')
+    expect(
+      classifyBlockSemanticTemplate('list', '1. First step\n2. Second step'),
+    ).toBe('ordered-procedure')
+    expect(
+      classifyBlockSemanticTemplate('list', '- First item\n- Second item'),
+    ).toBe('ordinary-list')
+    expect(classifyBlockSemanticTemplate('code', '```ts\nx()\n```')).toBe(
+      'code-diff',
+    )
+    expect(classifyBlockSemanticTemplate('quote', '> Exact passage')).toBe(
+      'quote-evidence',
+    )
+
+    const natural = analyzeDesignFrequency(
+      [
+        'The **grid** wins on a cold start; the **list** wins past 200 items.',
+        '| Layout | First paint |\n| --- | --- |\n| Grid | 180 ms |',
+        'Both share `useGallery()`, so the gap is decode cost.',
+        '### Recommended rollout',
+        '1. Virtualise the list.\n2. Request `preview=thumb`.',
+        '```tsx\nconst rows = useVirtualizer({ count: 500 })\n```',
+      ].join('\n\n'),
+    )
+    expect(natural.leadsWithProse).toBe(true)
+    expect(natural.headingCount).toBe(1)
+    expect(natural.templates).toEqual([
+      'prose',
+      'comparison-table',
+      'ordered-procedure',
+      'code-diff',
+    ])
+
+    const headingHeavy = analyzeDesignFrequency(
+      '## Summary\n\nOne sentence.\n\n## Details\n\nAnother sentence.',
+    )
+    expect(headingHeavy.leadsWithProse).toBe(false)
+    expect(headingHeavy.headingCount).toBe(2)
   })
 })

@@ -343,3 +343,79 @@ test('F-MIXED / AC-11: mounted Thread Copy button copies complete canonical Mark
     })
   }
 })
+
+test('C-04: settled response blocks publish theorem-semantic-composition-v1 policy and section-specific data-semantic-template roles', async () => {
+  const md = [
+    'Opening conversational diagnosis without an artificial title.',
+    '| Option | p95 |\n| --- | --- |\n| WAL | 4.2 ms |',
+    '1. Enable WAL.\n2. Verify checkpoint.',
+  ].join('\n\n')
+  const msg: ThreadMessageLike = {
+    id: 'msg-freq',
+    role: 'assistant',
+    content: [
+      { type: 'text', text: md, id: 'part-freq' } as unknown as ThreadMessageLike['content'][number],
+      {
+        type: 'data',
+        name: RESPONSE_BLOCKS_PART,
+        data: {
+          status: 'complete',
+          blocks: [
+            {
+              blockId: 'blk-f1',
+              revisionId: 'rev-f1',
+              contentDigest: 'd1',
+              kind: 'paragraph',
+              markdown: 'Opening conversational diagnosis without an artificial title.',
+              messageId: 'msg-freq',
+              partId: 'part-freq',
+              position: 0,
+            },
+            {
+              blockId: 'blk-f2',
+              revisionId: 'rev-f1',
+              contentDigest: 'd2',
+              kind: 'table',
+              markdown: '| Option | p95 |\n| --- | --- |\n| WAL | 4.2 ms |',
+              messageId: 'msg-freq',
+              partId: 'part-freq',
+              position: 1,
+            },
+            {
+              blockId: 'blk-f3',
+              revisionId: 'rev-f1',
+              contentDigest: 'd3',
+              kind: 'list',
+              markdown: '1. Enable WAL.\n2. Verify checkpoint.',
+              messageId: 'msg-freq',
+              partId: 'part-freq',
+              position: 2,
+            },
+          ],
+        },
+      } as unknown as ThreadMessageLike['content'][number],
+    ],
+  }
+
+  const { container } = await render(<Harness messages={[msg]} />)
+  await waitFor(() => Boolean(container.querySelector('[data-block-id="blk-f1"]')))
+  const root = container.querySelector('.aui-response-blocks')
+  expect(root?.getAttribute('data-semantic-policy')).toBe(
+    'theorem-semantic-composition-v1',
+  )
+  expect(
+    container
+      .querySelector('[data-block-id="blk-f1"]')
+      ?.getAttribute('data-semantic-template'),
+  ).toBe('prose')
+  expect(
+    container
+      .querySelector('[data-block-id="blk-f2"]')
+      ?.getAttribute('data-semantic-template'),
+  ).toBe('comparison-table')
+  expect(
+    container
+      .querySelector('[data-block-id="blk-f3"]')
+      ?.getAttribute('data-semantic-template'),
+  ).toBe('ordered-procedure')
+})

@@ -3,30 +3,29 @@ import type { ToolGroup } from '@/lib/theorem/connections'
 import type { Pin } from '@/lib/theorem/sidebar-prefs'
 import { message } from './thread'
 
-/** A project and two sessions, so the shelf shows both tile kinds. */
+/** Pinned sessions and a project so the sidebar showcases 3-band T3 cards and monogram pins. */
 export const POPULATED_PINS: readonly Pin[] = [
-  { kind: 'project', id: 'project-atlas' },
   { kind: 'thread', id: 'thread-python-sdk' },
+  { kind: 'thread', id: 'thread-app-gallery' },
   { kind: 'thread', id: 'thread-graph-memory' },
+  { kind: 'project', id: 'project-atlas' },
 ]
 
-const REPLY = `## Which layout loads faster
-
-The **grid** wins on a cold start; the **list** wins once the gallery passes a few hundred apps. Both read the same \`useGallery()\` query, so the difference is all in how much each one draws on the first frame.
+const REPLY = `The **grid** wins on a cold start; the **list** wins once the gallery passes a few hundred apps. Both read the same \`useGallery()\` query, so the difference comes down to how much each view decodes on the first frame.
 
 | Layout | First paint | Apps drawn at once | Memory at 500 apps |
-| --- | --- | --- | --- |
+| --- | ---: | ---: | ---: |
 | Grid | 180 ms | 24 | 61 MB |
 | List | 240 ms | 60 | 38 MB |
 | List, virtualised | 150 ms | 18 | 22 MB |
 
-The grid draws fewer tiles up front because each one is larger, but every tile decodes a full-size preview. The list draws more rows, though each row is text and a 32px icon.
+The grid draws fewer tiles up front because each tile is larger, yet every visible tile decodes a full-resolution preview. The list renders more rows per screen, each holding only text and a 32px icon.
 
-### What I would change
+### Recommended rollout
 
-1. Virtualise the list with \`@tanstack/react-virtual\`, which the notes pane already uses.
-2. Ask Theorem for \`preview=thumb\` on grid tiles instead of decoding the original image.
-3. Keep \`staleTime\` at five minutes so switching layouts reads the cache rather than refetching.
+1. Virtualise the list with \`@tanstack/react-virtual\`, matching the notes pane.
+2. Request \`preview=thumb\` on grid tiles instead of decoding the original screenshot.
+3. Keep \`staleTime\` at five minutes so toggling views reads the query cache without refetching.
 
 \`\`\`tsx
 const rows = useVirtualizer({
@@ -36,7 +35,7 @@ const rows = useVirtualizer({
 })
 \`\`\`
 
-With those three changes the list is the faster layout at every size I tried, and the grid stays the better one for browsing by picture. I would ship the list as the default and keep the grid one click away.`
+With those three changes the virtualised list leads at every catalog size while the grid stays one click away for visual browsing.`
 
 export const populatedMessages = (now: number) => [
   message(
@@ -70,6 +69,50 @@ export const populatedMessages = (now: number) => [
       partId: 'work-result-2',
       type: 'tool_result',
       payload: { toolCallId: 'work-2', toolName: 'run_benchmark', output: '3 layouts, 3 sizes, 9 runs each.' },
+    },
+    {
+      partId: 'pop-cite-1',
+      type: 'citation',
+      payload: {
+        sourceId: 'open-canvas',
+        title: 'Open Canvas — LangChain Preview',
+        url: 'https://opencanvas.example.com/overview',
+        quote: 'Measured p50 = 12.4 ms (<= 15 ms SLA) across virtualised preview galleries.',
+        provenance: { kind: 'web_search', toolName: 'web_search' },
+      },
+    },
+    {
+      partId: 'pop-cite-2',
+      type: 'citation',
+      payload: {
+        sourceId: 'spec-preview',
+        title: 'Theorem Semantic Preview Specification',
+        url: 'https://specs.example.com/semantic-preview',
+        quote: '16:9 bounded card derivatives cap decoded raster memory under 8M pixels.',
+        provenance: { kind: 'web_search', toolName: 'web_search' },
+      },
+    },
+    {
+      partId: 'pop-cite-3',
+      type: 'citation',
+      payload: {
+        sourceId: 'intl-reflow',
+        title: 'Multilingual Source Card Typography & Reflow Calibration',
+        url: 'https://intl.example.com/multilingual-reflow',
+        quote: 'Single-row 3-across card collections keep response prose visible above the composer.',
+        provenance: { kind: 'web_search', toolName: 'web_search' },
+      },
+    },
+    {
+      partId: 'pop-cite-4',
+      type: 'citation',
+      payload: {
+        sourceId: 'textonly-note',
+        title: 'Text-Only Research Note',
+        url: 'https://textonly.example.com/notes/42',
+        quote: 'Overflow sources remain lazy behind View all without eager thumbnail fetches.',
+        provenance: { kind: 'web_search', toolName: 'web_search' },
+      },
     },
   ]),
 ]

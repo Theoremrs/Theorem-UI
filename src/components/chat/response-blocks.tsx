@@ -1,6 +1,10 @@
 import { useMemo } from 'react'
 import type { FC } from 'react'
 import { TextMessagePartProvider, useAuiState } from '@assistant-ui/react'
+import {
+  SEMANTIC_COMPOSITION_POLICY_ID,
+  classifyBlockSemanticTemplate,
+} from '@/lib/theorem/semantic-composition'
 import { MarkdownText } from '../assistant-ui/elements/markdown-text'
 import { useXanaduSurface, XANADU_DRAG_MIME } from './xanadu-surface'
 
@@ -242,8 +246,16 @@ export const ReplyText: FC<{
     )
   }
   return (
-    <div className="aui-response-blocks" data-source-part={partId}>
+    <div
+      className="aui-response-blocks"
+      data-source-part={partId}
+      data-semantic-policy={SEMANTIC_COMPOSITION_POLICY_ID}
+    >
       {blocks.map((block) => {
+        const semanticTemplate = classifyBlockSemanticTemplate(
+          block.kind,
+          block.markdown,
+        )
         const traces = xanadu.tracesByBlockId.get(block.blockId) ?? []
         const isTraced = traces.length > 0
         const isSelected = xanadu.selectedBlockIds.has(block.blockId)
@@ -277,6 +289,7 @@ export const ReplyText: FC<{
             data-block-id={block.blockId}
             data-block-revision={block.revisionId}
             data-block-kind={block.kind}
+            data-semantic-template={semanticTemplate}
             data-block-message={block.messageId}
             data-block-state="settled"
             data-block-trace={isTraced ? 'moved' : undefined}

@@ -1157,10 +1157,10 @@
   font-weight: 600;
   line-height: inherit;
 }
-/* Paragraphs avoid a lone last word; headings break into even lines. */
-.aui-md :is(.aui-md-p, .aui-md-li),
+/* Paragraphs, list items, and quotations avoid lone trailing words; headings break into even lines. */
+.aui-md :is(.aui-md-p, .aui-md-li, .aui-md-blockquote),
 [data-appearance-recipe='prose'],
-.theorem-note .ProseMirror :is(p, li) {
+.theorem-note .ProseMirror :is(p, li, blockquote) {
   text-wrap: pretty;
 }
 .aui-md :is(h1, h2, h3, h4, h5, h6),
@@ -1187,20 +1187,19 @@
   color: color-mix(in oklab, var(--ink) 60%, light-dark(#000, #fff));
 }
 
-/* Inline code reads as part of its sentence: regular-weight mono at the
-   prose's size in the reading ink, on a faint neutral fill with no border.
-   Its padding is horizontal only, so it never grows the line. */
+/* Inline code reads as a crisp editorial pill within its sentence: regular-weight
+   mono optically matched to prose x-height, on a subtle perceptual fill with an
+   inset hairline ring that never increases line-box height. */
 .aui-md-inline-code {
   font-family: var(--appearance-font-mono, var(--font-mono));
-  /* Paper Mono's x-height is 0.51 of its size against Plex's 0.52, so code
-     at 0.95em sits level with the words around it. */
-  font-size: 0.95em;
+  font-size: 0.89em;
   font-weight: 400;
   letter-spacing: normal;
   color: inherit;
-  background: color-mix(in oklab, currentColor 7%, transparent);
-  border-radius: 0.25em;
-  padding: 0 0.25em;
+  background: color-mix(in oklab, currentColor 6.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 13%, transparent);
+  border-radius: 0.3125em;
+  padding: 0.05em 0.35em;
   overflow-wrap: anywhere;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
