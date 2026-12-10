@@ -295,6 +295,25 @@ describe('a dock', () => {
       }).corner,
     ).toBe('top-start')
   })
+
+  test('N-07 / AC-26: offsets start corners clear of a full-height floating sidebar over a full-bleed stage', async () => {
+    frame({
+      mode: 'expanded',
+      width: 1390,
+      height: 894,
+      exclusions: [
+        // Floating glass sidebar over left 260px
+        { x: 0, y: 0, width: 260, height: 894 },
+        // Centered floating composer in right column (510..1140)
+        { x: 510, y: 760, width: 630, height: 118 },
+      ],
+    })
+    place(stageAt(1390, 894))
+    const { container } = await render(dock('Parameters'))
+    const dockEl = slot(container, 'dock')!
+    expect(dockEl.dataset.corner).toBe('bottom-start')
+    expect(dockEl.style.insetInlineStart).toBe('270px')
+  })
 })
 
 describe('a canvas', () => {

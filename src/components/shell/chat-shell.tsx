@@ -12,6 +12,14 @@ import { ThemeToggle } from '@/components/settings/theme-toggle'
 import { LifeSheet } from '@/components/life/life-backdrop'
 import { FloatingCard, FLOATING_CARD_VARS } from './floating-card'
 import { ComposerFloatHost } from './composer-float'
+import {
+  SidebarFloatHost,
+  followSidebarBox,
+  placeSidebar,
+  useSidebarFloat,
+} from './sidebar-float'
+import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
+import { createPortal } from 'react-dom'
 import './chat-shell.css'
 import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
@@ -117,6 +125,7 @@ function NavigationDrawer({
         <Drawer.Viewport className="fixed inset-0 z-50 flex items-stretch justify-start">
           <Drawer.Popup
             data-appearance-part="drawer"
+            data-runtime-exclusion={open ? '' : undefined}
             style={{ '--drawer-panel': `${panelWidth}px` } as CSSProperties}
             className={`appearance-navigation-drawer flex h-full max-w-full outline-none ${FLOATING_CARD_VARS} [--sheet-inset:3px]`}
           >
@@ -125,7 +134,7 @@ function NavigationDrawer({
               <Rail />
             </div>
             <div className="min-w-0 flex-1 py-(--sheet-inset)">
-              <GlassPanel />
+              <DrawerGlassPanel />
             </div>
           </Drawer.Popup>
         </Drawer.Viewport>
@@ -163,7 +172,6 @@ function DockView() {
     // composer above it while the sidebar retains its full height.
     <div
       data-workbench-anchor=""
-      data-workspace-area=""
       className="relative h-full pb-(--workbench-reserve,0px)"
     >
       {/* Dockview layers its panels with z-index; isolate keeps them under the page. */}
@@ -185,29 +193,63 @@ function DockView() {
           </OnIdePage>
         </div>
       )}
-      {/* Last, so the scene a focused artifact opens stands over the
-          conversation it took the workspace from (workspace-surface.tsx). */}
-      <WorkspaceSurface />
     </div>
   )
 }
 const PANEL = 'panel'
 
-/**
- * The side panel as a card lifted off the sheet: inset from the sheet's edges,
- * rounded on every corner and casting a shadow, with the rail's tab for its
- * mode bridging the gap to it. As frosted glass the Life field runs under the
- * whole sheet, so it shows through the card, blurred; under liquid glass the
- * card is a liquid pane curved on all four edges.
- */
-function GlassPanel() {
-  // Writing in Notes sets the navigation on the ground beside the page.
+function DrawerGlassPanel() {
   const writing = useWorkspaceRole((s) => s.role) === 'writing'
   const grounded = useShellMode() === 'notes' && writing
   return (
     <FloatingCard grounded={grounded}>
       <ContextPanel />
     </FloatingCard>
+  )
+}
+
+/**
+ * The side panel as a card lifted off the sheet: inset from the sheet's edges,
+ * rounded on every corner and casting a shadow, with the rail's tab for its
+ * mode bridging the gap to it. While a focused artifact owns the full-bleed
+ * workspace stage (N-01, N-07), the card DOM node moves into SidebarFloatHost
+ * (z-[31], matching ComposerFloatHost) without remounting ContextPanel so the
+ * full-bleed artifact extends underneath the floating glass sidebar.
+ */
+function GlassPanel() {
+  // Writing in Notes sets the navigation on the ground beside the page.
+  const writing = useWorkspaceRole((s) => s.role) === 'writing'
+  const mode = useShellMode()
+  const grounded = mode === 'notes' && writing
+  const hasFocusedArtifact = useArtifactRuntimes((s) => s.expanded !== undefined)
+  const floating = hasFocusedArtifact && mode === 'chat'
+  const float = useSidebarFloat()
+  const slot = useRef<HTMLDivElement>(null)
+  const [layer] = useState(() => {
+    const element = document.createElement('div')
+    element.style.height = '100%'
+    element.style.width = '100%'
+    return element
+  })
+
+  useLayoutEffect(() => {
+    const element = slot.current
+    if (!element) return
+    const placement = { floating, layer, slot: element, float }
+    placeSidebar(placement)
+    return followSidebarBox(placement)
+  }, [floating, float, layer])
+
+  return (
+    <>
+      <div ref={slot} data-sidebar-slot="" className="h-full w-full" />
+      {createPortal(
+        <FloatingCard grounded={grounded}>
+          <ContextPanel />
+        </FloatingCard>,
+        layer,
+      )}
+    </>
   )
 }
 
@@ -339,7 +381,9 @@ function SheetSplit({
     return () => cancelAnimationFrame(frame)
   }, [split, panelOpen, overlay])
 
-  // The width a drag leaves the panel at is the width it reopens with.
+  // The width a drag leaves the panel at is the width it reopens with, and an
+  // external width update (such as the floated sash over a full-bleed stage)
+  // resizes the split panel in lockstep.
   useEffect(() => {
     const panel = split?.getPanel(PANEL)
     if (!panel) return
@@ -349,6 +393,14 @@ function SheetSplit({
     })
     return () => listener.dispose()
   }, [split])
+
+  useEffect(() => {
+    const panel = split?.getPanel(PANEL)
+    if (!panel || !panel.api.isVisible) return
+    if (Math.abs(panel.width - preferredWidth) > 1) {
+      panel.api.setSize({ size: preferredWidth })
+    }
+  }, [split, preferredWidth])
 
   return (
     <DockRouteContext.Provider value={route}>
@@ -481,7 +533,10 @@ function DesktopShell(route: DockRoute) {
       }
       className={`appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`}
     >
-      <div className="appearance-docked-rail" data-appearance-width-role="rail">
+      <div
+        className="appearance-docked-rail relative z-[31]"
+        data-appearance-width-role="rail"
+      >
         <Rail collapsible workspaceFull={full} />
       </div>
       {/* A docked cabinet reserves its width here (side-terminal sets
@@ -511,7 +566,10 @@ function DesktopShell(route: DockRoute) {
           >
             {/* Dockview layers its panels with z-index; isolate keeps them under the Vault. */}
             <div inert={vault} className="isolate flex h-full flex-col">
-              <div className="min-h-0 flex-1">
+              <div
+                data-workspace-area=""
+                className="relative min-h-0 flex-1"
+              >
                 {/* The field runs under the panel as well as the conversation,
                   while the conversation is the sheet's view. */}
                 <LifeSheet active={mode === 'chat' && !full}>
@@ -520,6 +578,12 @@ function DesktopShell(route: DockRoute) {
                     onOpenSidebar={() => setDrawerOpen(true)}
                   />
                 </LifeSheet>
+                {/* Full-bleed workspace stage across the entire sheet so focused
+                    artifacts extend underneath the floating glass sidebar and
+                    composer (N-01, N-07). */}
+                <div className="pointer-events-none absolute inset-x-0 top-0 bottom-(--workbench-reserve,0px) z-1">
+                  <WorkspaceSurface />
+                </div>
               </div>
               {ide && <IdeStatusBar />}
             </div>
@@ -600,6 +664,7 @@ export function ChatShell({
           focused artifact owns the workspace: above the runtime stage, below
           menus and drawers, at the workspace's foot. Outside the conversation's
           isolated column, which is what traps the composer under the scene. */}
+      <SidebarFloatHost />
       <ComposerFloatHost />
       <AgentComposer projectId={projectId} />
       <ContextActionsMenu />

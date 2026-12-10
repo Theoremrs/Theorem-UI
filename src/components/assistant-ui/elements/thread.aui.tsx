@@ -412,8 +412,10 @@ const ThreadRoot: FC<{
 
           <ThreadPrimitive.ViewportFooter
             ref={footerRef}
-            // Covers the messages scrolling under it, a hosted App's included.
-            data-runtime-occluder=""
+            // Covers inline messages scrolling under it while the conversation
+            // is visible; when a focused artifact conceals the thread and floats
+            // the composer out, the hidden footer must not clip the full-bleed stage.
+            data-runtime-occluder={concealed ? undefined : ''}
             className={cn(
               'appearance-composer-track aui-thread-viewport-footer flex flex-col overflow-visible pb-4 md:pb-6',
               !isEmpty && 'sticky bottom-0 mt-auto',
