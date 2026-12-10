@@ -259,6 +259,28 @@ try {
   await page.mouse.click(1200, 160)
   await settle(600)
   check('there is one input and no step', (await inputs().count()) === 1 && (await steps().count()) === 0)
+
+  // The canvas ground is the whole sheet's ground: it runs under the sidebar
+  // and up to the top edge, with no row of chrome above the canvas.
+  const ground = await page.evaluate(() => {
+    const box = (element) => {
+      if (!element) return null
+      const rect = element.getBoundingClientRect()
+      return [rect.x, rect.y, rect.width, rect.height].map(Math.round)
+    }
+    const grid = document.querySelector('[data-slot="ground-grid"]')
+    return {
+      grid: box(grid),
+      sheet: box(document.querySelector('.sheet')),
+      inHost: Boolean(grid?.closest('[data-slot="ground-host"]')),
+      topRow: Boolean(document.querySelector('[data-slot="spaces-breadcrumb-header"]')),
+    }
+  })
+  check(
+    'the canvas ground fills the sheet with no row above it',
+    ground.inHost && !ground.topRow && Boolean(ground.grid) && String(ground.grid) === String(ground.sheet),
+    ground,
+  )
   await inputs().first().click({ position: { x: 12, y: 12 } })
   await settle(600)
   await shot('assistant-01-input-selected')

@@ -15,6 +15,8 @@ import { ComposerFloatHost } from './composer-float'
 import './chat-shell.css'
 import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
+import { useOnNetworkGround } from './network-ground'
+import { setGroundHost } from '@/lib/patch/ground'
 import { useProjectHomeTitle } from '@/components/projects/project-home'
 import { PANEL_WIDTH, useShell } from './shell-state'
 import { WorkspaceSurface } from './workspace-surface'
@@ -66,12 +68,27 @@ const VaultWorkspace = lazy(() =>
 
 const iconButton = 'size-9 p-2'
 
-function ChatHeader({ onOpenSidebar }: { onOpenSidebar: () => void }) {
+function ChatHeader({
+  onOpenSidebar,
+  floating = false,
+}: {
+  onOpenSidebar: () => void
+  /**
+   * Over the node canvas: its controls stand on the ground at the sheet's top
+   * corners, with no bar and no title, and the canvas takes the row between.
+   */
+  floating?: boolean
+}) {
   const threadTitle = useThreadDisplayTitle()
   const title = useProjectHomeTitle() ?? threadTitle
   const mode = useShellMode()
   return (
-    <header className="flex h-14 shrink-0 items-center gap-1 px-2">
+    <header
+      className={cn(
+        'flex h-14 shrink-0 items-center gap-1 px-2',
+        floating && 'pointer-events-none *:pointer-events-auto',
+      )}
+    >
       <TooltipIconButton
         tooltip="Open sidebar"
         aria-label="Open sidebar"
@@ -85,7 +102,12 @@ function ChatHeader({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       >
         <Icon.NewChat className="size-[18px]" />
       </ThreadListPrimitive.New>
-      <h1 className="min-w-0 truncate px-2 text-sm text-ink-muted">
+      <h1
+        className={cn(
+          'min-w-0 truncate px-2 text-sm text-ink-muted',
+          floating && 'sr-only',
+        )}
+      >
         {mode === 'chat' ? title || 'New chat' : modeLabel(mode)}
       </h1>
       <div className="ms-auto">
@@ -236,6 +258,7 @@ function SheetSplit({
   )
   const preferredWidth = useShell((s) => s.panelWidth)
   const [overlay, setOverlay] = useState(false)
+  const onNetworkGround = useOnNetworkGround()
   useEffect(() => {
     const remember = (event: FocusEvent) => {
       if (
@@ -354,14 +377,27 @@ function SheetSplit({
     <DockRouteContext.Provider value={route}>
       <div
         ref={host}
-        className="flex h-full min-w-0 flex-col"
+        className={cn(
+          'relative flex h-full min-w-0 flex-col',
+          // The header's controls stand over the canvas, which keeps clear of them.
+          onNetworkGround &&
+            (overlay || !panelOpen) &&
+            '[--canvas-inset-end:2.75rem] [--canvas-inset-start:5.25rem]',
+        )}
         data-appearance-part="shell-allocation"
       >
         {(overlay || !panelOpen) && (
-          <div className="appearance-compact-header">
+          <div
+            className={cn(
+              'appearance-compact-header',
+              onNetworkGround &&
+                'pointer-events-none absolute inset-x-0 top-0 z-20',
+            )}
+          >
             {/* With room to dock it, the panel comes back docked; only a
                 sheet too narrow for it takes the drawer. */}
             <ChatHeader
+              floating={onNetworkGround}
               onOpenSidebar={
                 overlay
                   ? onOpenSidebar
@@ -472,6 +508,8 @@ function DesktopShell(route: DockRoute) {
   const covered = useCabinetExpanded()
   const [vaultLoaded, setVaultLoaded] = useState(vault)
   if (vault && !vaultLoaded) setVaultLoaded(true)
+  // The node canvas's ground is the sheet's, under the navigation and the dock.
+  const onNetworkGround = useOnNetworkGround()
   return (
     <div
       data-appearance-part="shell"
@@ -479,7 +517,10 @@ function DesktopShell(route: DockRoute) {
       data-workspace-role={
         mode === 'notes' && !full ? workspaceRole : undefined
       }
-      className={`appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`}
+      className={cn(
+        `appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`,
+        onNetworkGround && 'on-network-ground',
+      )}
     >
       <div className="appearance-docked-rail" data-appearance-width-role="rail">
         <Rail collapsible workspaceFull={full} />
@@ -509,6 +550,14 @@ function DesktopShell(route: DockRoute) {
             data-active-surface={full ? undefined : ''}
             className="sheet relative h-full overflow-hidden rounded-xl bg-sheet shadow-sheet"
           >
+            {/* Where a node canvas rules its ground, under everything the sheet
+                holds (lib/patch/ground). Offered only while Spaces shows one. */}
+            <div
+              ref={onNetworkGround ? setGroundHost : undefined}
+              aria-hidden="true"
+              data-slot="ground-host"
+              className="pointer-events-none absolute inset-0"
+            />
             {/* Dockview layers its panels with z-index; isolate keeps them under the Vault. */}
             <div inert={vault} className="isolate flex h-full flex-col">
               <div className="min-h-0 flex-1">

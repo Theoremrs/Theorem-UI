@@ -13,6 +13,8 @@ import { useStore } from 'zustand'
 import { createPatchStore } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
 import { spaceIdFor } from '@/lib/theorem/spaces'
+import { GroundGrid } from './ground-grid'
+import './network.css'
 import { PatchCanvas } from './patch-canvas'
 import type { PatchCanvasHandle } from './patch-canvas'
 
@@ -108,7 +110,9 @@ export function PatchSurface({
       {loaded ? (
         <>
           <PatchCanvas store={store} handle={canvas} />
-          <div className="pointer-events-auto absolute top-3 left-3 z-30 flex items-center gap-2">
+          {/* Clear of the shell's controls when they stand over the canvas
+              (--canvas-inset-start, set by the shell with the navigation closed). */}
+          <div className="pointer-events-auto absolute start-[calc(var(--canvas-inset-start,0px)+0.75rem)] top-3.5 z-30 flex items-center gap-2">
             <TitleField store={store} />
             <Button
               size="xs"
@@ -167,8 +171,15 @@ export function useNewCanvas() {
 /** What Spaces opens on with no canvas chosen. */
 export function PatchHome({ projectId }: { projectId?: string }) {
   const newCanvas = useNewCanvas()
+  // The start screen stands on the same ruled ground a canvas does.
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
   return (
-    <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center">
+    <div
+      ref={setBox}
+      data-slot="patch-home"
+      className="patch-network relative isolate flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
+    >
+      <GroundGrid anchor={box} />
       <p className="max-w-sm text-sm text-ink-muted">
         Pick a canvas from the sidebar, or start a new one. Drop in anything and
         connect it to see what it makes.

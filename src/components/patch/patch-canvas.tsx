@@ -4,7 +4,7 @@
 // Three things are drawn: inputs, steps, and what steps made (a tile beside each step,
 // lib/patch/result). Wiring is never refused; every gesture becomes PatchEdits, one
 // undo step each. The look is a TouchDesigner network's (network.css).
-import { Background, BackgroundVariant, useReactFlow } from '@xyflow/react'
+import { useReactFlow } from '@xyflow/react'
 import type {
   FinalConnectionState,
   NodeChange,
@@ -94,6 +94,7 @@ import { ResultNode } from './result-node'
 import type { ResultFlowNode } from './result-node'
 import { itemForText } from './use-item-intake'
 import './network.css'
+import { CanvasGround } from './ground-grid'
 
 export { positionOf } from '@/lib/patch/place'
 
@@ -102,27 +103,9 @@ export const INPUT_OPERATOR = 'input'
 
 const nodeTypes = { patch: PatchNode, result: ResultNode }
 
-// The ground a TouchDesigner network is laid on: a fine ruling and a coarser one over
-// it. The second layer is clear, so the first shows through it.
-const NETWORK_GRID = (
-  <>
-    <Background
-      id="network-minor"
-      variant={BackgroundVariant.Lines}
-      gap={24}
-      lineWidth={1}
-      color="var(--td-grid)"
-    />
-    <Background
-      id="network-major"
-      variant={BackgroundVariant.Lines}
-      gap={120}
-      lineWidth={1}
-      color="var(--td-grid-major)"
-      bgColor="transparent"
-    />
-  </>
-)
+// The ground a TouchDesigner network is laid on: a fine ruling and a heavier one over
+// it, drawn under the whole sheet where the shell offers it (ground-grid.tsx).
+const NETWORK_GRID = <CanvasGround />
 const edgeTypes = { patch: PatchEdge }
 
 type CanvasFlowNode = PatchFlowNode | ResultFlowNode

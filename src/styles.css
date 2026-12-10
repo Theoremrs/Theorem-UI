@@ -489,6 +489,55 @@
   box-shadow: 0 1px 3px #0000000a;
 }
 
+/* The node canvas's ground (components/patch/network.css draws the canvas on it):
+   a flat neutral, ruled fine and every fifth line heavier. A network is dark, and
+   the light mode still gets one a person can read. Spaces showing a node canvas
+   makes the sheet this ground (shell/network-ground.ts), so everything that paints
+   the sheet's field (the sheet, the rail's tab, the glass renderer) paints the
+   ground, the ruling runs under the navigation and the chat box, and no row of
+   chrome stands above the canvas (owner, 2026-12-10). */
+.patch-network,
+.on-network-ground {
+  --td-ground: #d6d7db;
+  --td-grid: rgb(0 0 0 / 0.045);
+  --td-grid-major: rgb(0 0 0 / 0.1);
+}
+.dark .patch-network,
+.dark .on-network-ground,
+.on-network-ground.dark {
+  --td-ground: #1a1c21;
+  --td-grid: rgb(255 255 255 / 0.038);
+  --td-grid-major: rgb(255 255 255 / 0.065);
+}
+.on-network-ground {
+  --sheet-top: var(--td-ground);
+  --sheet-shade: var(--td-ground);
+  --sheet-field: linear-gradient(var(--td-ground), var(--td-ground));
+}
+/* A flat sheet names its own colour on itself (appearance.css), and so does the
+   rail's tab where it opens onto the sheet; on this ground both are the ground. */
+:root .appearance-shell.on-network-ground .bg-sheet {
+  --sheet-shade: var(--td-ground);
+  --sheet-field: linear-gradient(var(--td-ground), var(--td-ground));
+}
+:root
+  .appearance-shell.on-network-ground
+  .rail-junction[data-joins='sheet']
+  > * {
+  background-color: var(--td-ground);
+  background-image: none;
+}
+/* Only the ruled ground ever lies under the navigation here, and the glass's blur
+   washes its hairlines out (measured 2026-12-10: at 8px none of the ruling is left).
+   So the pane shows the ground sharp and thins its body further, and the ruling is
+   seen to run on under it. The chat box keeps its blur: nodes pass beneath it. */
+.appearance-shell.on-network-ground
+  [data-surface-role='navigation'].appearance-surface.surface-liquid {
+  --lg-show: 0.8;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* Notes, writing or browsing (design amendment 1.2 §1, Paper reference): the
    rail, the navigation, the tab rows and the gaps between them are one
    ground, and only paper rises. Everything that paints the sheet's field (the

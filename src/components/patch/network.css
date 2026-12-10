@@ -13,12 +13,13 @@
    Everything is scoped to `.patch-network`. The app's own colour tokens are
    re-pointed inside that scope, so the controls a node already uses pick the look
    up without each one being restyled. Both colour modes are given: a network is
-   dark, and a person who chose the light mode still gets one they can read. */
+   dark, and a person who chose the light mode still gets one they can read.
+
+   The ground's own colours (--td-ground and its two rulings) are in styles.css, with
+   the shell's rules for a sheet that is this ground: the sheet takes them before this
+   file has loaded. */
 
 .patch-network {
-  --td-ground: #d6d7db;
-  --td-grid: rgb(0 0 0 / 0.045);
-  --td-grid-major: rgb(0 0 0 / 0.1);
   --td-tile: #ececef;
   --td-well: #fbfbfc;
   --td-line: #a9abb3;
@@ -72,9 +73,6 @@
 }
 
 .dark .patch-network {
-  --td-ground: #1a1c21;
-  --td-grid: rgb(255 255 255 / 0.038);
-  --td-grid-major: rgb(255 255 255 / 0.065);
   --td-tile: #2a2c32;
   --td-well: #16171b;
   --td-line: #474a53;
@@ -108,8 +106,36 @@
   --fam: var(--td-fam-any);
 }
 
+/* The ruled ground (ground-grid.tsx). In the shell it is one layer under the whole
+   sheet, so the canvas over it is clear; on its own it fills the canvas and paints
+   the ground itself. The heavy ruling is listed first so it lies over the fine one. */
+.ground-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--td-grid-major) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--td-grid-major) 1px, transparent 1px),
+    linear-gradient(to right, var(--ground-fine) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--ground-fine) 1px, transparent 1px);
+  background-size:
+    var(--ground-major) var(--ground-major),
+    var(--ground-major) var(--ground-major),
+    var(--ground-minor) var(--ground-minor),
+    var(--ground-minor) var(--ground-minor);
+  background-position: var(--ground-x) var(--ground-y);
+  --ground-fine: var(--td-grid);
+}
+.ground-grid[data-coarse] {
+  --ground-fine: transparent;
+}
+.ground-grid:not([data-shared]) {
+  z-index: -1;
+  background-color: var(--td-ground);
+}
+
 .patch-network .react-flow {
-  --xy-background-color: var(--td-ground);
+  --xy-background-color: transparent;
   --xy-edge-stroke: var(--td-wire);
   --xy-edge-stroke-selected: var(--td-select);
   --xy-connectionline-stroke: var(--td-select);
