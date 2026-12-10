@@ -150,6 +150,128 @@ export function evidenceMessages(): Theorem.Message[] {
   ]
 }
 
+const retainedReadCitation = (
+  partId: string,
+  handle: string,
+  version: string,
+  label: string,
+  url: string,
+  excerpt: string,
+  startByte: number,
+): Theorem.StoredPart => {
+  const byteLength = new TextEncoder().encode(excerpt).byteLength
+  return {
+    partId,
+    type: 'citation',
+    payload: {
+      sourceId: `chatsource:retained:${handle}`,
+      sourceKind: 'web_read',
+      label,
+      provenance: {
+        url,
+        excerpt,
+        source: {
+          handle,
+          version,
+          extractionVersion: 'extractor/2',
+          textBasis: 'utf8-extracted-text',
+          textBytes: 4096,
+          coverage: { status: 'complete' },
+        },
+        span: { startByte, endByte: startByte + byteLength },
+      },
+    },
+  }
+}
+
+/** Slice 1 semantic source-preview story fixture (F-SOURCE + F-EVIDENCE + AC-06):
+ *  8 sources in owner order covering approved media cards, same-URL two-version
+ *  retained captures, missing-image text fallback, untrusted publisher media
+ *  blocking (M-01), CJK/RTL/long title reflow, escaped markup + literal code
+ *  (AC-06), and bounded initial 2-row disclosure with View all (S-04/P-02). */
+export function semanticSourcesMessages(): Theorem.Message[] {
+  return [
+    message('semantic-sources-ask', 'user', ASKED_AT, [
+      said(
+        'semantic-sources-ask-text',
+        'Summarize the preview architecture, media privacy boundary, and evidence provenance across these eight sources.',
+      ),
+    ]),
+    message('semantic-sources-answer', 'assistant', ASKED_AT + 38_000, [
+      said(
+        'semantic-sources-answer-text',
+        'Web research sources render as full image-led Link Preview cards in a pane-aware 1–3 column collection bounded to two rows at rest. Approved thumbnails arrive only through the same-origin media route, untrusted publisher media is refused without passive browser requests, distinct retained captures of the same URL stay separate, and each card exposes a dedicated Evidence inspector outside its primary link.',
+      ),
+      citation(
+        'sem-src-1',
+        'open-canvas',
+        'Open Canvas &mdash; &lt;strong&gt;LangChain&lt;/strong&gt; Preview',
+        'https://opencanvas.example.com/overview',
+        'Measured &lt;em&gt;p50&lt;/em&gt; = 12.4 ms (&le; 15 ms SLA); use <code>&lt;em&gt;literal&lt;/em&gt;</code> &amp; `Vec<u8>` &mdash; 🧬 原文.',
+        'web_search',
+      ),
+      retainedReadCitation(
+        'sem-src-2',
+        'source:spec-v1',
+        'blake3:spec-v1',
+        'Semantic Preview Spec (Capture v1)',
+        'https://specs.example.com/semantic-preview',
+        'Capture v1 exact bytes: Use <em>emphasis</em> and &mdash; in templates; 16rem min card width.',
+        0,
+      ),
+      retainedReadCitation(
+        'sem-src-3',
+        'source:spec-v2',
+        'blake3:spec-v2',
+        'Semantic Preview Spec (Capture v2)',
+        'https://specs.example.com/semantic-preview',
+        'Capture v2 exact bytes: Revised 16:9 lead image contract with 8M pixel header ceiling.',
+        180,
+      ),
+      citation(
+        'sem-src-4',
+        'missing-media',
+        'Text-Only Research Note',
+        'https://textonly.example.com/notes/42',
+        'No hero image was published for this technical note; it keeps its owner order as a clean text card.',
+        'web_search',
+      ),
+      citation(
+        'sem-src-5',
+        'untrusted-media',
+        'Untrusted Publisher Media Control',
+        'https://untrusted-publisher.example/report',
+        'This source carries only an unapproved external publisher image URL, which must never trigger a passive browser request.',
+        'web_search',
+      ),
+      citation(
+        'sem-src-6',
+        'intl-cjk-rtl',
+        '🧬 原文 · العربية — Multilingual Source Card Typography & Reflow Calibration Notes',
+        'https://intl.example.com/multilingual-reflow',
+        'Multilingual prose, RTL markers, and enlarged content scale must reflow cleanly without horizontal scroll.',
+        'web_search',
+      ),
+      citation(
+        'sem-src-7',
+        'overflow-7',
+        'Overflow Source Seven (Hidden Initially)',
+        'https://overflow.example.com/source-7',
+        'Folded behind View all sources at rest; metadata/media must remain lazy until revealed.',
+        'web_search',
+      ),
+      citation(
+        'sem-src-8',
+        'overflow-8',
+        'Overflow Source Eight (Hidden Initially)',
+        'https://overflow.example.com/source-8',
+        'Eighth source confirming truthful total count and complete reachability after View all.',
+        'web_read',
+      ),
+    ]),
+  ]
+}
+
 /** A coding answer: a failed step kept beside the useful output, a source
  *  for the fix, and the changed file as a chip. Review/apply is Phase 2 and
  *  is not claimed here. */

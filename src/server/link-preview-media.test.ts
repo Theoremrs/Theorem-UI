@@ -330,7 +330,7 @@ describe('linkPreviewMediaHandler & F-MEDIA controls (M-01..M-05, AC-08..AC-10)'
       "default-src 'none'",
     )
     const body = new Uint8Array(await response.arrayBuffer())
-    expect(body).toEqual(pngBytes)
+    expect(Array.from(body)).toEqual(Array.from(pngBytes))
 
     // Reopen serves from resident cache with zero additional publisher fetches.
     const cached = await callMedia(imageQuery)

@@ -131,20 +131,19 @@ export function scenarios(h) {
       },
     ],
     'response-evidence': [
-      // The resolved source draws a full link preview; the failed one stays
-      // in the Sources row, whose dropdown opens by keyboard with the exact
-      // passage and the source's actions.
+      // Both distinct sources draw full LinkPreview cards (the twice-cited
+      // source draws one card); each exposes a dedicated Evidence popover.
       async (page) => {
         await page.waitForTimeout(600)
-        const preview = page.locator('[data-slot="link-preview"]')
-        const onePreview = (await preview.count()) === 1
-        const previewTitle = await preview.first().textContent()
-        const trigger = page.locator('button[aria-label="List sources"]')
+        const cards = page.locator('[data-slot="source-item"]')
+        const twoDistinctCards = (await cards.count()) === 2
+        const firstCard = page.locator('[data-slot="source-item"][data-source-id="notes-latency"]')
+        const secondCard = page.locator('[data-slot="source-item"][data-source-id="report-weekly"]')
+        const previewTitle = await firstCard.textContent()
+        const trigger = secondCard.locator('[data-slot="evidence-trigger"]')
         await trigger.focus()
         await page.keyboard.press('Enter')
-        await page.waitForTimeout(500)
-        // The failed source's own excerpt is in the dropdown; the resolved
-        // source's passage lives on its preview card.
+        await page.waitForTimeout(400)
         const passage = await sees(
           page,
           'Week 46 summary: both retrieval paths improved',
@@ -159,27 +158,28 @@ export function scenarios(h) {
           return a?.getAttribute('href')
         })
         await snap(page, 'response-evidence-sources', 1024, 900)
+        await page.keyboard.press('Escape')
         return {
-          'one source cited twice draws one preview': onePreview,
+          'one source cited twice draws one card (two distinct total)': twoDistinctCards,
           'the preview names the source': (previewTitle ?? '').includes(
             'Retrieval latency notes',
           ),
-          'keyboard opens the Sources dropdown with the exact passage': passage,
-          'the dropdown offers Open source and Add to context': actions,
+          'keyboard opens the Evidence popover with the exact passage': passage,
+          'the inspector offers Open source and Add to context': actions,
           'Open source goes to the source itself':
             link === 'https://reports.example.com/weekly/46',
         }
       },
-      // Add to context from the dropdown: the passage becomes a composer
-      // reference on the durable message, not pasted text.
+      // Add to context from the Evidence inspector: the passage becomes a
+      // composer reference on the durable message, not pasted text.
       async (page) => {
-        await page.waitForTimeout(600)
-        await page.locator('button[aria-label="List sources"]').click()
-        await page.waitForTimeout(500)
-        // The dropdown's source entry carries the actions as buttons.
+        await page.waitForTimeout(400)
+        const secondCard = page.locator('[data-slot="source-item"][data-source-id="report-weekly"]')
+        await secondCard.locator('[data-slot="evidence-trigger"]').click()
+        await page.waitForTimeout(400)
         await page
           .locator(
-            '[data-slot="source-entry"] button:has-text("Add to context")',
+            '[data-slot="source-entry"][data-source-id="report-weekly"] button:has-text("Add to context")',
           )
           .click()
         await page.waitForTimeout(400)
@@ -188,20 +188,23 @@ export function scenarios(h) {
           return list?.textContent ?? ''
         })
         await snap(page, 'response-evidence-context', 1024, 900)
+        await page.keyboard.press('Escape')
         return {
           'the composer carries the source as a reference': reference.includes(
             'Weekly performance report',
           ),
         }
       },
-      // Exact passage inspection works on the successful preview path as well
-      // as fallback. Keyboard dismissal returns to the invoking control.
+      // Exact passage inspection works on the resolved card as well.
       async (page) => {
+        const firstCard = page.locator('[data-slot="source-item"][data-source-id="notes-latency"]')
+        await firstCard.locator('[data-slot="evidence-trigger"]').click()
         const trigger = page
           .getByRole('button', {
             name: /Read the supporting passage of Retrieval latency notes/,
           })
           .first()
+        await trigger.waitFor({ state: 'visible' })
         await trigger.focus()
         await page.keyboard.press('Enter')
         const passage = page
@@ -213,35 +216,37 @@ export function scenarios(h) {
           'Search p50 fell from 320ms to 210ms between Tue and Mon; Read p50 fell from 180ms to 120ms over the same window. Ranking accounts for most of the difference.'
         await page.keyboard.press('Escape')
         await passage.waitFor({ state: 'hidden' })
+        const returnedToTrigger = await trigger.evaluate(
+          (el) => el === document.activeElement,
+        )
+        await page.keyboard.press('Escape')
         return {
           'a resolved preview retains its exact supporting passage': exact,
-          'Escape returns passage focus to its trigger': await trigger.evaluate(
-            (el) => el === document.activeElement,
-          ),
+          'Escape returns passage focus to its trigger': returnedToTrigger,
         }
       },
       // Two sources from one assistant message are independent references.
       async (page) => {
-        const addResolved = page
-          .locator('[data-source-id="notes-latency"]')
-          .getByRole('button', { name: 'Add to context', exact: true })
-        const fallback = page.locator(
-          '[data-slot="source-entry"][data-source-id="report-weekly"]',
-        )
-        await addResolved.click()
-        await page
-          .getByRole('button', { name: 'List sources', exact: true })
-          .click()
-        await fallback
-          .getByRole('button', { name: 'Add to context', exact: true })
-          .click()
+        const firstCard = page.locator('[data-slot="source-item"][data-source-id="notes-latency"]')
+        const secondCard = page.locator('[data-slot="source-item"][data-source-id="report-weekly"]')
+        await firstCard.locator('[data-slot="evidence-trigger"]').click()
+        const firstEntry = page.locator('[data-slot="source-entry"][data-source-id="notes-latency"]')
+        await firstEntry.getByRole('button', { name: 'Add to context', exact: true }).click()
         await page.keyboard.press('Escape')
-        // Closing controls remain mounted during the popover's exit animation.
-        await fallback.waitFor({ state: 'hidden' })
+        await firstEntry.waitFor({ state: 'hidden' })
+
+        await secondCard.locator('[data-slot="evidence-trigger"]').click()
+        const secondEntry = page.locator('[data-slot="source-entry"][data-source-id="report-weekly"]')
+        await secondEntry.getByRole('button', { name: 'Add to context', exact: true }).click()
+        await page.keyboard.press('Escape')
+        await secondEntry.waitFor({ state: 'hidden' })
+
         const context = page.locator('ul[aria-label="Context"]')
         await context.waitFor({ state: 'visible' })
         const before = await context.innerText()
-        await addResolved.click()
+        await firstCard.locator('[data-slot="evidence-trigger"]').click()
+        await firstEntry.getByRole('button', { name: 'Add to context', exact: true }).click()
+        await page.keyboard.press('Escape')
         const after = await context.innerText()
         return {
           'distinct sources in one message both reach the composer':
