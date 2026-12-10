@@ -67,6 +67,7 @@ export type PatchState = {
   /** Specs for an operator: the view's, else the catalog's. */
   specFor: (op: string) => OperatorSpec | undefined
   clearError: () => void
+  /** Stop polling and sending. Opening a canvas with `load` starts it again. */
   dispose: () => void
 }
 
@@ -300,6 +301,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       loading: false,
 
       async load(patchId) {
+        // Opening a canvas brings a store that was let go back to work. A surface
+        // lets go in an effect cleanup and opens again in the replayed effect, with
+        // this same store, so letting go cannot be final.
+        disposed = false
         set({ patchId, loading: true, error: undefined })
         try {
           const view = answerOf(

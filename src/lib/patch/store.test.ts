@@ -78,6 +78,34 @@ describe('patch store', () => {
     void store
   })
 
+  test('a store let go and opened again still saves and runs', async () => {
+    // What a surface does when its effect is cleaned up and replayed with the same
+    // store: React does this on every mount in development, and when a view is hidden
+    // and shown again.
+    const { host, store } = await open()
+    store.getState().dispose()
+    await store.getState().load('p1')
+
+    store.getState().edit([
+      { edit: 'set_param', node_id: 't', name: 'template', value: 'Paint {{in}}' },
+    ])
+    const landed = await Promise.race([
+      store.getState().settled().then(() => true),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), 300)),
+    ])
+    expect(landed).toBe(true)
+    const kept = await host.send({ action: 'get', patch_id: 'p1' })
+    if (kept.result !== 'patch') throw new Error('expected a canvas')
+    expect(
+      kept.view.patch.nodes.find((node) => node.id === 't')!.params,
+    ).toEqual({ template: 'Paint {{in}}' })
+
+    const runId = await store.getState().run('t')
+    expect(runId).toBeTruthy()
+    await store.getState().runDone(runId!)
+    expect(store.getState().lastRun.t?.state).toBeTruthy()
+  })
+
   test('edits reach the host in order, each against the last confirmed revision', async () => {
     const { host, store } = await open()
     store.getState().edit([{ edit: 'set_title', title: 'One' }])
