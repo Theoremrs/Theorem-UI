@@ -46,7 +46,10 @@ export function PinnedComments({
       className="mt-2 text-xs"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary className="w-fit cursor-pointer text-ink-muted">
+      <summary
+        data-appearance-recipe="ui.label"
+        className="w-fit cursor-pointer rounded px-1 py-0.5 text-ink-muted transition-colors hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+      >
         Comments
       </summary>
       {open && (
@@ -64,9 +67,12 @@ export function PinnedComments({
               <div
                 key={note.annotationId}
                 data-annotation-id={note.annotationId}
-                className="mt-2 border-l border-edge pl-2"
+                className="mt-2 border-l border-separator pl-2.5"
               >
-                <span className="text-ink-muted">
+                <span
+                  data-appearance-recipe="metadata"
+                  className="text-ink-muted"
+                >
                   {note.author.principalId === principal
                     ? 'You'
                     : note.author.displayName || note.author.principalId}
@@ -100,11 +106,11 @@ export function PinnedComments({
               onChange={(e) => setDraft(e.target.value)}
               disabled={save.isPending}
               placeholder="Comment on this passage…"
-              className="w-full resize-y rounded border border-edge bg-transparent p-2 text-ink"
+              className="w-full resize-y rounded-md border border-separator bg-surface-raised/60 p-2 text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
             />
             <button
               disabled={!draft.trim() || save.isPending}
-              className="text-ink-muted disabled:opacity-50"
+              className="rounded px-2 py-1 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50 [@media(pointer:coarse)]:min-h-11"
             >
               Post comment
             </button>

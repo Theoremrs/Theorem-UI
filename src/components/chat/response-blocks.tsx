@@ -81,9 +81,21 @@ export function extractAllBlocks(parts: readonly unknown[]): ResponseBlock[] {
     }
     const blocks = (candidate.data as { blocks?: unknown } | undefined)?.blocks
     if (!Array.isArray(blocks)) continue
+    const partBlocks: ResponseBlock[] = []
+    let malformed = false
     for (const raw of blocks) {
       const parsed = parseBlock(raw)
-      if (parsed) result.push(parsed)
+      if (!parsed) {
+        malformed = true
+        break
+      }
+      partBlocks.push(parsed)
+    }
+    // C-03 / AC-12: If any block in a response_blocks part is malformed, abandon
+    // partial block decomposition for that part so <ReplyText /> renders the
+    // complete canonical <MarkdownText /> without silently dropping prose.
+    if (!malformed) {
+      result.push(...partBlocks)
     }
   }
   return result.sort((left, right) => left.position - right.position)
@@ -235,7 +247,7 @@ export const ReplyText: FC<{
                     }
                   }
                 }}
-                className="absolute -left-7 top-0.5 flex h-6 w-6 cursor-grab select-none touch-none items-center justify-center rounded text-ink-muted opacity-0 transition-opacity hover:bg-white/[0.06] hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 active:cursor-grabbing"
+                className="absolute -left-7 top-0.5 flex h-6 w-6 cursor-grab select-none touch-none items-center justify-center rounded text-ink-muted opacity-0 transition-opacity hover:bg-surface-hover hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing [@media(pointer:coarse)]:-left-11 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:opacity-70"
               >
                 <svg
                   width="10"

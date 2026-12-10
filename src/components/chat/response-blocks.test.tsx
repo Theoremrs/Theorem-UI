@@ -193,3 +193,20 @@ test('text without published blocks stays provisional and has no identity', asyn
   expect(container.querySelector('[data-block-id]')).toBeNull()
   expect(container.textContent).toContain('Second idea')
 })
+
+test('C-03 / AC-12: a response_blocks part with any malformed block falls back to complete canonical MarkdownText instead of dropping prose', async () => {
+  const message = settled()
+  const blocksPart = message.parts.find((p) => p.type === 'response_blocks')!
+  const rawBlocks = blocksPart.payload.blocks as Array<Record<string, unknown>>
+  // Corrupt the second block's revisionId so partial decomposition would drop it.
+  rawBlocks[1] = { ...rawBlocks[1], revisionId: '' }
+  const { container } = await render(
+    <Harness messages={toAssistantMessages([message])} />,
+  )
+  await waitFor(() =>
+    container.querySelector('[data-block-state="provisional"]'),
+  )
+  expect(container.querySelector('[data-block-id]')).toBeNull()
+  expect(container.textContent).toContain('First idea.')
+  expect(container.textContent).toContain('Second idea')
+})

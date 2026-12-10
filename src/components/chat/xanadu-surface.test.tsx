@@ -489,3 +489,106 @@ test('X34/X35/X47: expressive terminal keeps runtime truth orthogonal to agent s
     ),
   ).toMatch(/^M.*C/)
 })
+
+test('X19/X25/X34: multi-destination previews omit nested rules, active lanes support targeted Stop, and terminals expose keyboard/click surface relocation', async () => {
+  let stoppedLane = ''
+  let relocatedTo = ''
+
+  const { container } = await render(
+    <div>
+      <XanaduMarginPanel
+        placements={[]}
+        focusedTracePreviews={[
+          {
+            placementId: 'p-1',
+            destinationThreadId: 'thread-alpha',
+            destinationTitle: 'Alpha Synthesis',
+            blockId: 'b-1',
+            revisionId: 'r-1',
+            mountedInMargin: false,
+            previewExcerpt: 'Shade cools the eastern wall.',
+          },
+          {
+            placementId: 'p-2',
+            destinationThreadId: 'thread-beta',
+            destinationTitle: 'Beta Synthesis',
+            blockId: 'b-1',
+            revisionId: 'r-1',
+            mountedInMargin: false,
+            previewExcerpt: 'Night breeze carries heat away.',
+          },
+        ]}
+        onOpenAlongside={() => {}}
+        onPromoteSideThread={() => {}}
+      />
+      <XanaduParticipantBar
+        participants={[
+          {
+            membershipId: 'mem-a',
+            participantId: 'peer-alpha',
+            displayName: 'Alpha',
+            modelFamily: 'Anthropic',
+            modelId: 'claude-sonnet',
+            state: 'active',
+            audience: 'whole_activity',
+          },
+        ]}
+        runningLanes={[
+          {
+            laneId: 'lane-alpha-1',
+            participantId: 'peer-alpha',
+            displayName: 'Alpha',
+            modelId: 'claude-sonnet',
+            state: 'running',
+          },
+        ]}
+        onCancelLane={(id) => {
+          stoppedLane = id
+        }}
+      />
+      <ExpressiveTerminalCard
+        terminal={{
+          presenceId: 'chatterm_2',
+          sessionId: 'sess-99',
+          ptyId: 'pty-99',
+          cwd: '/workspace',
+          surface: 'main_thread',
+          activeController: 'human:h',
+          currentPrincipal: 'human:h',
+          runtimeLabel: 'Running',
+          runtimeIcon: 'terminal',
+          tone: 'discovery',
+          persistentAttention: false,
+          shouldPulse: false,
+          accessibleLabel: 'Terminal (Running)',
+          outputTail: 'streaming...',
+        }}
+        canRelocateToDiscussion
+        onRelocateSurface={(_id, dest) => {
+          relocatedTo = dest
+        }}
+      />
+    </div>,
+  )
+
+  const previews = container.querySelectorAll(
+    '[data-slot="xanadu-destination-preview"]',
+  )
+  expect(previews).toHaveLength(2)
+  expect(container.querySelector('hr')).toBeNull()
+  expect(container.textContent).not.toContain('Derived conversation')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="xanadu-cancel-lane"]',
+    )!,
+  )
+  expect(stoppedLane).toBe('lane-alpha-1')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="terminal-relocate-margin"]',
+    )!,
+  )
+  expect(relocatedTo).toBe('margin')
+})

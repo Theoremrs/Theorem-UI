@@ -4,7 +4,13 @@ import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { STANDIN, UI } from './config.mjs'
-import { check, finish, open, SHOTS } from './lib.mjs'
+import {
+  coreTerminals,
+  coreVersion,
+  ideHostEnabled,
+  setPrincipals,
+} from './ide-host.mjs'
+import { check, finish, open, READ, SHOTS } from './lib.mjs'
 import { turns } from './turns.mjs'
 
 if (process.env.E2E_CONTEXT_STANDIN !== '1')
@@ -216,6 +222,26 @@ try {
   assert.notEqual(breezeColor, evapColor, 'moved passage renders as muted gray trace')
   report.traceVisual = { curveD, shadeOutline, evapColor, breezeColor }
   await shot('margin')
+  // Verify Light-mode semantic token parity (`THEOREM-UI-SEMANTIC-DESIGN` v1.1)
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.evaluate(() => {
+    try {
+      localStorage.setItem('theme', 'light')
+    } catch {}
+    document.documentElement.classList.remove('dark')
+  })
+  await page.waitForTimeout(200)
+  const lightShadeOutline = await shade.evaluate((el) => getComputedStyle(el).outlineStyle)
+  assert.equal(lightShadeOutline, 'none', 'original passage remains unboxed in light mode')
+  await shot('margin-light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.evaluate(() => {
+    try {
+      localStorage.setItem('theme', 'dark')
+    } catch {}
+    document.documentElement.classList.add('dark')
+  })
+  await page.waitForTimeout(150)
   await breeze.hover()
   await page.waitForTimeout(150)
   await shot('margin-offset')
@@ -515,10 +541,150 @@ try {
       ),
     )
   report.reloaded = pins.map((p) => p.placementId)
+  // Mounted UI direct peer addressing, targeted Stop (`LANE.CANCELLED`), passive note
+  // auto-refreshing into the transcript without plumbing chrome, and safe-checkpoint
+  // mid-run peer observation delivery across an open tool exchange (`X24`, `X25`, `X28`, `X33`, `X46`).
+  const participantBar = page.locator('[data-slot="xanadu-participants"]')
+  await participantBar.waitFor({ timeout: 30000 })
+  await participantBar.getByRole('button', { name: /CourtyardPeer/ }).first().click()
+  const directBox = page.getByLabel('Direct request to CourtyardPeer')
+  await directBox.waitFor()
+  await directBox.fill('Hold peer lane for targeted stop.')
+  await page.locator('[data-slot="xanadu-send-direct-request"]').click()
+  try {
+    for (let i = 0; i < 100; i++) {
+      if ((await (await fetch(STANDIN + '/__xanadu_peer_hold')).json()).held) break
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    assert.equal(
+      (await (await fetch(STANDIN + '/__xanadu_peer_hold')).json()).held,
+      true,
+      'peer lane held in flight for targeted Stop check',
+    )
+    const cancelBtn = page.locator('[data-slot="xanadu-cancel-lane"]').first()
+    await cancelBtn.waitFor({ timeout: 15000 })
+    await shot('active-lane-stop')
+    await cancelBtn.click()
+    let cancelledEvent = false
+    for (let i = 0; i < 80; i++) {
+      const evs = await (
+        await context.request.get(
+          UI +
+            '/api/xanadu/v1/threads/' +
+            encodeURIComponent(report.discussion) +
+            '/events?afterSeq=0&limit=100',
+        )
+      ).json()
+      if (evs.events.some((e) => e.kind === 'LANE.CANCELLED')) {
+        cancelledEvent = true
+        break
+      }
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    assert.ok(cancelledEvent, 'targeted Stop emitted LANE.CANCELLED')
+    await cancelBtn.waitFor({ state: 'detached', timeout: 15000 })
+  } finally {
+    await fetch(STANDIN + '/__xanadu_peer_release', { method: 'POST' })
+  }
+
+  // Mounted passive note (`Post note`) refreshes into transcript automatically via XanaduActivityProjector
+  if (!(await directBox.isVisible())) {
+    await participantBar.getByRole('button', { name: /CourtyardPeer/ }).first().click()
+  }
+  await directBox.waitFor()
+  const beforeMountedNote = (await captured()).length
+  await directBox.fill('Mounted passive note without invoking a model.')
+  await page.locator('[data-slot="xanadu-post-contribution"]').click()
+  await page
+    .getByText('Mounted passive note without invoking a model.', { exact: true })
+    .first()
+    .waitFor({ timeout: 20000 })
+  assert.equal(
+    (await captured()).length,
+    beforeMountedNote,
+    'mounted Post note did not invoke model',
+  )
+  assert.equal(
+    await page.getByText('Note · no model run').count(),
+    0,
+    'no plumbing copy rendered on passive contribution',
+  )
+
+  // Mid-run safe-checkpoint peer observation delivery across open tool batch (`X28`)
+  const discMain = page.getByRole('textbox', { name: 'Message input' }).first()
+  await discMain.fill('Run a two-step check while waiting for peer observations.')
+  await discMain.press('Enter')
+  try {
+    for (let i = 0; i < 100; i++) {
+      if ((await (await fetch(STANDIN + '/__xanadu_obs_hold')).json()).held) break
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    assert.equal(
+      (await (await fetch(STANDIN + '/__xanadu_obs_hold')).json()).held,
+      true,
+      'two-step run held on step 1 while observation arrives',
+    )
+    const midObsRes = await context.request.post(
+      UI + '/api/xanadu/v1/threads/' + encodeURIComponent(report.discussion) + '/contributions',
+      {
+        headers: await chat.writing(),
+        data: {
+          text: 'Mid-run peer observation: west colonnade blocks late sun.',
+        },
+      },
+    )
+    assert.equal(midObsRes.status(), 201)
+  } finally {
+    await fetch(STANDIN + '/__xanadu_obs_release', { method: 'POST' })
+  }
+  await page
+    .getByText('Observed mid-run: west colonnade blocks late sun.', { exact: true })
+    .first()
+    .waitFor({ timeout: 45000 })
+  await chat.ended()
+  const obsSecondCall = (await captured())
+    .slice(firstRequest)
+    .map((r) => r.body)
+    .reverse()
+    .find((b) =>
+      JSON.stringify(b.messages ?? []).includes(
+        'Run a two-step check while waiting for peer observations.',
+      ) && (b.messages ?? []).some((m) => m.role === 'tool'),
+    )
+  assert.ok(obsSecondCall, 'captured post-tool-batch second request')
+  const obsUsers = obsSecondCall.messages.filter((m) => m.role === 'user')
+  assert.ok(
+    obsUsers.every(
+      (m) => !JSON.stringify(m.content).includes('west colonnade blocks late sun'),
+    ),
+    'peer observation never injected as fake user speech',
+  )
+  assert.ok(
+    obsSecondCall.messages
+      .filter((m) => m.role === 'system')
+      .some((m) => JSON.stringify(m.content).includes('[XANADU_PEER_OBSERVATIONS')),
+    'peer observation delivered at safe checkpoint in system boundary context',
+  )
+  report.safeCheckpointObservation = {
+    deliveredInSystemBoundary: true,
+    fakeUserMessages: 0,
+  }
   save()
   await page.goto(UI + '/c/' + encodeURIComponent(origin))
   await page.reload()
   await shade.waitFor({ timeout: 30000 })
+  // Verify multi-destination preview renders cleanly without `<hr>` or `"Derived conversation"`
+  await shade.hover()
+  await shade.focus()
+  const destPreview = page.locator('[data-slot="xanadu-destination-preview"]').first()
+  if ((await destPreview.count()) > 0) {
+    assert.equal(await destPreview.locator('hr').count(), 0, 'no nested hr in destination preview')
+    assert.equal(
+      await destPreview.getByText('Derived conversation').count(),
+      0,
+      'no plumbing label in destination preview',
+    )
+  }
   await chat.send('Continue the main courtyard discussion.', { box: main })
   const continued = await chat.ended()
   assert.equal(continued.outcome, 'completed')
@@ -603,14 +769,59 @@ try {
     }),
     'registered compute operation read pinned revision, ancestors, annotations, and invited peer',
   )
-  // Verify expressive terminal presence registration, relocation retaining sessionId/ptyId,
-  // orthogonal signal publish + persisted acknowledgement across reload, and explicit handoff.
+  // Verify expressive terminal presence registration (against live Herdr PTY when IDE host is bound!),
+  // mounted relocation across main_thread -> margin retaining sessionId/ptyId without restart,
+  // orthogonal signal publish + persisted acknowledgement across reload, and 403 -> 200 controller input gating (`X34`, `X35`, `X47`).
+  let liveSessionId = 'sess-e2e-xanadu'
+  let livePtyId = 'pty-e2e-xanadu'
+  let liveWorkspaceId = null
+  if (ideHostEnabled) {
+    const envIdentity = await (
+      await context.request.get(`${UI}/api/environment/v1/bootstrap`, READ)
+    ).json()
+    setPrincipals([envIdentity.principalId])
+    liveWorkspaceId = mainHistory.thread.projectId
+      .replace(/[^A-Za-z0-9_-]/g, '-')
+      .slice(0, 80)
+    const openWs = await context.request.post(`${UI}/api/environment/v1/workspaces`, {
+      headers: await chat.writing(),
+      data: { workspace_id: liveWorkspaceId },
+    })
+    assert.ok(openWs.ok(), `opened IDE host workspace ${liveWorkspaceId}`)
+    // Bogus non-existent session must be refused by live host verification (`X34`)
+    const fakeReg = await context.request.post(UI + '/api/xanadu/v1/terminals/register', {
+      headers: await chat.writing(),
+      data: {
+        sessionId: 'nonexistent-pty-' + randomUUID(),
+        ptyId: '',
+        cwd: '',
+        initialController: 'agent:worker-e2e',
+        surface: { kind: 'main_thread', threadId: origin },
+      },
+    })
+    assert.equal(fakeReg.status(), 404, 'synthetic non-existent terminal session refused')
+    const openedPty = await context.request.post(
+      `${UI}/api/environment/v1/workspaces/${encodeURIComponent(liveWorkspaceId)}/operations/terminal.open`,
+      {
+        headers: await chat.writing(),
+        data: { backend: 'herdr', name: 'courtyard-live-pty', cols: 100, rows: 24 },
+      },
+    )
+    assert.equal(openedPty.status(), 200, 'opened live Herdr PTY session')
+    const openedJson = await openedPty.json()
+    liveSessionId = openedJson.session
+    livePtyId = ''
+    assert.ok(
+      coreTerminals().some((t) => t.state === 'live'),
+      `Herdr core (${coreVersion()}) holds live PTY process`,
+    )
+  }
   const termReg = await context.request.post(UI + '/api/xanadu/v1/terminals/register', {
     headers: await chat.writing(),
     data: {
-      sessionId: 'sess-e2e-xanadu',
-      ptyId: 'pty-e2e-xanadu',
-      cwd: '/workspace/courtyard',
+      sessionId: liveSessionId,
+      ptyId: livePtyId,
+      cwd: livePtyId ? '/workspace/courtyard' : '',
       initialController: 'agent:worker-e2e',
       surface: { kind: 'main_thread', threadId: origin },
     },
@@ -618,24 +829,28 @@ try {
   assert.equal(termReg.status(), 201)
   const regBody = await termReg.json()
   const presenceId = regBody.record.presenceId
-  const termReloc = await context.request.post(
-    UI + '/api/xanadu/v1/terminals/' + encodeURIComponent(presenceId) + '/relocate',
-    {
-      headers: await chat.writing({ 'If-Match': String(regBody.record.revision) }),
-      data: { surface: { kind: 'margin', threadId: origin } },
-    },
-  )
-  assert.equal(termReloc.status(), 200)
-  const relocBody = await termReloc.json()
-  assert.equal(relocBody.record.sessionId, 'sess-e2e-xanadu')
-  assert.equal(relocBody.record.ptyId, 'pty-e2e-xanadu')
+  const resolvedPtyId = regBody.record.ptyId
+  assert.ok(resolvedPtyId, 'resolved authoritative ptyId')
+  if (ideHostEnabled && liveWorkspaceId) {
+    // Before explicit handoff, human browser input must be refused with 403 terminal_control_required (`X47`)
+    const deniedInput = await context.request.post(
+      `${UI}/api/environment/v1/workspaces/${encodeURIComponent(liveWorkspaceId)}/operations/terminal.input`,
+      {
+        headers: await chat.writing(),
+        data: { session: liveSessionId, bytes: 'echo UNAUTHORIZED\n' },
+      },
+    )
+    assert.equal(deniedInput.status(), 403, 'input refused before explicit handoff')
+    const deniedJson = await deniedInput.json()
+    assert.equal(deniedJson.code, 'terminal_control_required')
+  }
   const termSig = await context.request.post(
     UI + '/api/xanadu/v1/terminals/' + encodeURIComponent(presenceId) + '/signals',
     {
-      headers: await chat.writing({ 'If-Match': String(relocBody.record.revision) }),
+      headers: await chat.writing({ 'If-Match': String(regBody.record.revision) }),
       data: {
         presenceId,
-        expectedRevision: relocBody.record.revision,
+        expectedRevision: regBody.record.revision,
         authorPrincipal: 'bound-by-server',
         kind: 'discovery',
         summary: 'Shade coefficient measured at 0.72',
@@ -648,6 +863,81 @@ try {
   assert.equal(termSig.status(), 201)
   const sigBody = await termSig.json()
   const signalId = sigBody.record.signals[0].signalId
+  // Verify mounted main-thread terminal renders and relocates into margin via mounted UI click!
+  await page.reload()
+  const mainTerm = page
+    .locator('[data-slot="xanadu-main-terminals"] [data-slot="expressive-terminal"]')
+    .first()
+  await mainTerm.waitFor({ timeout: 20000 })
+  const liveCountBeforeReloc = ideHostEnabled
+    ? coreTerminals().filter((t) => t.state === 'live').length
+    : 1
+  const relocResp = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().endsWith('/relocate'),
+  )
+  await mainTerm.locator('[data-slot="terminal-relocate-margin"]').click()
+  const relocBody = await (await relocResp).json()
+  assert.equal(relocBody.record.sessionId, liveSessionId)
+  assert.equal(relocBody.record.ptyId, resolvedPtyId)
+  if (ideHostEnabled) {
+    assert.equal(
+      coreTerminals().filter((t) => t.state === 'live').length,
+      liveCountBeforeReloc,
+      'relocating live Herdr PTY did not spawn or restart a process',
+    )
+  }
+  const marginTerm = rail.locator('[data-slot="expressive-terminal"]').first()
+  await marginTerm.waitFor({ timeout: 15000 })
+  await shot('terminal-live')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.evaluate(() => {
+    try {
+      localStorage.setItem('theme', 'light')
+    } catch {}
+    document.documentElement.classList.remove('dark')
+  })
+  await page.waitForTimeout(150)
+  await shot('terminal-live-light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.evaluate(() => {
+    try {
+      localStorage.setItem('theme', 'dark')
+    } catch {}
+    document.documentElement.classList.add('dark')
+  })
+  // Explicit handoff via mounted UI button unlocks live PTY input (`X47`)
+  const handoffResp = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().endsWith('/handoff'),
+  )
+  await marginTerm.locator('[data-slot="terminal-request-handoff"]').click()
+  const handoffBody = await (await handoffResp).json()
+  let liveEchoVerified = false
+  if (ideHostEnabled && liveWorkspaceId) {
+    const allowedInput = await context.request.post(
+      `${UI}/api/environment/v1/workspaces/${encodeURIComponent(liveWorkspaceId)}/operations/terminal.input`,
+      {
+        headers: await chat.writing(),
+        data: { session: liveSessionId, bytes: 'echo XANADU_PTY_$((36+36))\n' },
+      },
+    )
+    assert.equal(allowedInput.status(), 200, 'input accepted after explicit handoff')
+    for (let i = 0; i < 40; i++) {
+      const attached = await context.request.post(
+        `${UI}/api/environment/v1/workspaces/${encodeURIComponent(liveWorkspaceId)}/operations/terminal.attach`,
+        {
+          headers: await chat.writing(),
+          data: { session: liveSessionId },
+        },
+      )
+      const attText = await attached.text()
+      if (attText.includes('XANADU_PTY_72')) {
+        liveEchoVerified = true
+        break
+      }
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.ok(liveEchoVerified, 'live Herdr PTY executed command after explicit handoff')
+  }
   const termAck = await context.request.patch(
     UI +
       '/api/xanadu/v1/terminals/' +
@@ -655,7 +945,7 @@ try {
       '/signals/' +
       encodeURIComponent(signalId),
     {
-      headers: await chat.writing({ 'If-Match': String(sigBody.record.revision) }),
+      headers: await chat.writing({ 'If-Match': String(handoffBody.record.revision) }),
       data: { attention: { status: 'acknowledged', by: 'bound-by-server', atMs: 0 } },
     },
   )
@@ -668,6 +958,9 @@ try {
     ptyId: ackBody.record.ptyId,
     signalId,
     attention: ackBody.record.signals[0].attention.status,
+    liveHerdrCore: ideHostEnabled ? coreVersion() : null,
+    inputRefusedBeforeHandoff: ideHostEnabled,
+    liveEchoAfterHandoff: liveEchoVerified,
   }
   save()
 } catch (error) {

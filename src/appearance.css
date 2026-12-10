@@ -1119,13 +1119,18 @@
   margin-block-start: var(--appearance-subheading-gap);
 }
 /* Moved settled blocks stay in normal prose flow, gently dimmed in grayscale with no box chrome (XR-013, X18). */
-.aui-response-blocks > [data-block-id]:focus,
+.aui-response-blocks > [data-block-id]:focus {
+  outline: none;
+}
 .aui-response-blocks > [data-block-id]:focus-visible {
   outline: none;
+  box-shadow: inset 2px 0 0 var(--focus);
+  padding-inline-start: 0.5rem;
 }
 @media (forced-colors: active) {
   .aui-response-blocks > [data-block-id]:focus-visible {
     outline: 2px solid Highlight;
+    box-shadow: none;
   }
 }
 .aui-response-block-trace {
@@ -1142,26 +1147,26 @@
   :is(h1, h2, h3, h4, h5, h6, .aui-md-strong) {
   color: var(--ink-muted);
 }
-/* Active trace highlight (hover or active margin counterpart): no box around
-   the original passage; lift the ink gently and underline softly where the
-   curvilinear highlight line connects. */
-.aui-response-block-trace:is(:hover, [data-trace-active='true']) {
+/* Active trace highlight (hover, keyboard focus, or active margin counterpart):
+   no box around the original passage; lift the ink gently and underline softly
+   where the curvilinear highlight line connects. */
+.aui-response-block-trace:is(:hover, :focus-visible, [data-trace-active='true']) {
   filter: none;
 }
 .appearance-assistant-prose
-  .aui-response-block-trace:is(:hover, [data-trace-active='true'])
+  .aui-response-block-trace:is(:hover, :focus-visible, [data-trace-active='true'])
   .aui-md {
-  color: color-mix(in oklab, var(--ink) 84%, #b89b6a 16%);
+  color: color-mix(in oklab, var(--ink) 82%, var(--ochre-ink) 18%);
   text-decoration-line: underline;
-  text-decoration-color: color-mix(in oklab, #b89b6a 45%, transparent);
+  text-decoration-color: color-mix(in oklab, var(--ochre) 52%, transparent);
   text-decoration-thickness: 1px;
   text-underline-offset: 0.25em;
 }
 [data-slot='xanadu-margin-item'][data-highlighted='true'] {
-  color: color-mix(in oklab, var(--ink) 86%, #b89b6a 14%);
+  color: color-mix(in oklab, var(--ink) 84%, var(--ochre-ink) 16%);
 }
 .aui-response-block-selected {
-  box-shadow: inset 2px 0 0 color-mix(in oklab, #b89b6a 75%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--ochre) 78%, transparent);
   padding-inline-start: 0.625rem;
 }
 /* Simple items sit a quarter line apart; a list of paragraphs keeps the
@@ -2045,9 +2050,117 @@
 /* T-02 / T-04: Relax multi-line clamps when keyboard focus lands inside a card
    so truncated titles/descriptions remain readable without navigating away. */
 [data-slot='link-preview']:focus-within
-  :is([data-slot='link-preview-title'], [data-slot='link-preview-description']) {
+  :is([data-slot='link-preview-title'], [data-slot='link-preview-description']),
+[data-slot='xanadu-destination-preview']:focus-within
+  [data-slot='xanadu-destination-excerpt'] {
   display: block;
   -webkit-line-clamp: unset;
   line-clamp: unset;
   overflow: visible;
+}
+
+/* Xanadu destination preview & expressive terminal cards
+   (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 S-01..S-04, G-01..G-03, A-01..A-04):
+   Single depth-1 enclosing surface, perceptual OKLab hairline, concentric inner
+   radii, G2 squircle progressive enhancement, semantic tone accents, and
+   reduced-motion / forced-colors parity. */
+[data-slot='xanadu-destination-preview'],
+[data-slot='expressive-terminal'] {
+  background-color: var(--surface-raised);
+  border: var(--appearance-border) solid
+    color-mix(in oklab, var(--line-separator) 78%, transparent);
+  border-radius: var(--appearance-radius-card);
+  overflow: clip;
+  transition:
+    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+[data-slot='xanadu-destination-preview']:hover {
+  border-color: color-mix(
+    in oklab,
+    var(--ochre) 42%,
+    var(--line-separator)
+  );
+  background-color: color-mix(
+    in oklab,
+    var(--surface-hover) 40%,
+    var(--surface-raised)
+  );
+}
+[data-slot='expressive-terminal'] {
+  --xanadu-term-accent: var(--ink-muted);
+  box-shadow: inset 3px 0 0
+    color-mix(in oklab, var(--xanadu-term-accent) 72%, transparent);
+}
+[data-slot='expressive-terminal'][data-signal-tone='discovery'] {
+  --xanadu-term-accent: var(--term-cyan, var(--link));
+}
+[data-slot='expressive-terminal']:is(
+    [data-signal-tone='warning'],
+    [data-signal-tone='usage_limit']
+  ) {
+  --xanadu-term-accent: var(--ochre-ink);
+}
+[data-slot='expressive-terminal'][data-signal-tone='critical'] {
+  --xanadu-term-accent: var(--error-ink);
+}
+[data-slot='expressive-terminal'][data-signal-tone='completed'] {
+  --xanadu-term-accent: var(--term-green, var(--ochre-ink));
+}
+[data-slot='terminal-output-tail'] {
+  border-radius: var(--appearance-radius-card-inner);
+  background-color: color-mix(
+    in oklab,
+    var(--surface-neutral) 72%,
+    var(--surface-raised)
+  );
+}
+@supports (corner-shape: squircle) {
+  [data-slot='xanadu-destination-preview'],
+  [data-slot='expressive-terminal'] {
+    border-radius: var(--appearance-radius-card-squircle);
+    corner-shape: squircle;
+  }
+  [data-slot='terminal-output-tail'] {
+    corner-shape: squircle;
+  }
+}
+@keyframes xanadu-terminal-attention-pulse {
+  0%,
+  100% {
+    border-color: color-mix(in oklab, var(--line-separator) 78%, transparent);
+  }
+  50% {
+    border-color: color-mix(
+      in oklab,
+      var(--xanadu-term-accent) 56%,
+      var(--line-separator)
+    );
+  }
+}
+[data-slot='expressive-terminal'][data-pulse='true'] {
+  animation: xanadu-terminal-attention-pulse 2.2s ease-in-out 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='xanadu-destination-preview'],
+  [data-slot='expressive-terminal'] {
+    transition: none;
+    animation: none;
+  }
+}
+:root[data-appearance-motion='reduced'] [data-slot='expressive-terminal'] {
+  animation: none !important;
+}
+@media (forced-colors: active) {
+  [data-slot='xanadu-destination-preview'],
+  [data-slot='expressive-terminal'] {
+    background-color: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    box-shadow: none;
+    animation: none;
+  }
+  [data-slot='xanadu-trace-leader'] {
+    color: Highlight;
+  }
 }

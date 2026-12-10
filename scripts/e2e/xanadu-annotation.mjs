@@ -5,7 +5,9 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { request } from 'playwright-core'
 import { DATA_DIR, STANDIN, UI } from './config.mjs'
+import { open, READ, SHOTS } from './lib.mjs'
 import { canonicalOf, DOCS } from './notes-port/kit.mjs'
+import { turns } from './turns.mjs'
 
 assert.equal(process.env.E2E_CONTEXT_STANDIN, '1')
 const http = await request.newContext({
@@ -48,8 +50,18 @@ try {
     )
     assert.equal(
       doc.summary.revision.contentDigest,
-      evidence.document.revision.contentDigest,
+      (evidence.revisedDocument ?? evidence.document).revision.contentDigest,
     )
+    if (evidence.mountedNoteAnnotationId) {
+      const mountedSaved = await read(
+        '/api/xanadu/v1/annotations/' +
+          encodeURIComponent(evidence.mountedNoteAnnotationId),
+      )
+      assert.equal(
+        mountedSaved.bodies[0]?.text,
+        'Eastern wall canopy note (verified).',
+      )
+    }
     const snap = await read(
       '/api/chat/v1/threads/' + encodeURIComponent(evidence.source.threadId),
     )
@@ -179,13 +191,169 @@ try {
     const last = await retracted.json()
     assert.equal(last.record.lifecycle.status, 'retracted')
     assert.equal(last.record.motivation, 'replying')
+
+    // Exercise mounted Notes `Annotations` tool pane (`X09` second consumer on shared headless substrate)
+    let mountedNoteAnnotationId = null
+    let mixedDiscussion = null
+    let revisedDoc = null
+    const session = await open('/notes/' + encodeURIComponent(document.documentId))
+    try {
+      const { page } = session
+      await page.locator('.note-page .ProseMirror').first().waitFor(READ)
+      const annTab = page
+        .getByRole('tab', { name: 'Annotations' })
+        .or(page.getByRole('button', { name: 'Annotations' }))
+        .first()
+      await annTab.click()
+      const notePane = page.locator('[data-slot="xanadu-note-annotations"]')
+      await notePane.waitFor({ timeout: 20000 })
+      await notePane
+        .getByRole('textbox', { name: 'Annotate this document' })
+        .fill('Eastern wall canopy note.')
+      const createdInUi = page.waitForResponse(
+        (r) =>
+          r.url().endsWith('/xanadu/v1/annotations') &&
+          r.request().method() === 'POST',
+      )
+      await notePane.locator('[data-slot="xanadu-post-note-annotation"]').click()
+      const createdNoteAnn = await (await createdInUi).json()
+      mountedNoteAnnotationId = createdNoteAnn.record.annotationId
+      await notePane
+        .getByText('Eastern wall canopy note.', { exact: true })
+        .waitFor()
+      await notePane.locator('[data-slot="xanadu-amend-note-annotation"]').first().click()
+      const editArea = notePane.getByRole('textbox', {
+        name: 'Edit document annotation',
+      })
+      await editArea.fill('Eastern wall canopy note (verified).')
+      const amendedInUi = page.waitForResponse(
+        (r) =>
+          r.url().includes('/xanadu/v1/annotations/') &&
+          r.request().method() === 'PATCH',
+      )
+      await notePane.getByRole('button', { name: 'Save', exact: true }).click()
+      const amendedUiResp = await amendedInUi
+      assert.equal(amendedUiResp.status(), 200, await amendedUiResp.text())
+      await notePane
+        .getByText('Eastern wall canopy note (verified).', { exact: true })
+        .waitFor()
+      await page.screenshot({
+        path: join(SHOTS, 'xanadu-notes-annotations.png'),
+      })
+      assert.equal(
+        await count(),
+        before,
+        'Notes and cross-product annotations invoked no model',
+      )
+
+      // Start a mixed Document Engine v2 + Chat Block discussion pinned at the initial
+      // document revision, then revise the document and verify historical revision context admission!
+      const threadSnap = await read(
+        '/api/chat/v1/threads/' + encodeURIComponent(existing),
+      )
+      const seededRes = await write(
+        'POST',
+        '/api/xanadu/v1/discussions/from-seeds',
+        {
+          projectId: threadSnap.thread.projectId,
+          title: 'Mixed Document + Chat Synthesis',
+          seeds: [
+            { kind: 'resource', location: doc },
+            {
+              kind: 'chat_block',
+              threadId: source.threadId,
+              messageId: source.messageId,
+              blockId: source.blockId,
+              revisionId: source.revisionId,
+            },
+          ],
+        },
+      )
+      assert.equal(seededRes.status(), 201, await seededRes.text())
+      const seeded = (await seededRes.json()).record
+      const revisedMarkdown =
+        'Courtyard field note. REVISED_UNPINNED_NOTE_CANARY.'
+      const revisedBytes = Buffer.from(await canonicalOf(revisedMarkdown))
+      const revKey = randomUUID()
+      const revRes = await write(
+        'PUT',
+        '/api/documents/v2/documents/' +
+          encodeURIComponent(document.documentId),
+        {
+          schema: DOCS,
+          idempotencyKey: revKey,
+          documentId: document.documentId,
+          expectedRevision: document.revision,
+          body: {
+            title: 'Field note',
+            documentKind: 'authored',
+            markdownProjection: revisedMarkdown,
+            canonical: {
+              placement: 'inline',
+              bytesBase64: revisedBytes.toString('base64'),
+              size: revisedBytes.length,
+              digest:
+                'sha256:' +
+                createHash('sha256').update(revisedBytes).digest('hex'),
+            },
+          },
+        },
+        document.revision.position,
+        revKey,
+      )
+      assert.ok(revRes.ok(), await revRes.text())
+      revisedDoc = (await revRes.json()).document
+
+      const chat = turns(session)
+      await page.goto(UI + '/c/' + encodeURIComponent(seeded.thread.threadId))
+      const box = page.getByRole('textbox', { name: 'Message input' }).first()
+      await box.waitFor({ timeout: 30000 })
+      await chat.send('Summarize the pinned field note and courtyard block.', {
+        box,
+      })
+      await page
+        .getByText(
+          'Field note and courtyard block both admitted: eastern wall trees + courtyard shade.',
+          { exact: true },
+        )
+        .first()
+        .waitFor({ timeout: 45000 })
+      const finishedRun = await chat.ended()
+      const admission = await read(
+        '/api/chat/v1/runs/' +
+          encodeURIComponent(finishedRun.runId) +
+          '/context-admission',
+      )
+      const xanaduEntries = admission.entries.filter((e) => e.xanadu)
+      assert.equal(
+        xanaduEntries.length,
+        2,
+        'both Document Engine v2 seed and chat block admitted',
+      )
+      mixedDiscussion = {
+        threadId: seeded.thread.threadId,
+        runId: finishedRun.runId,
+        pinnedDocRevision: document.revision.position,
+        latestDocRevision: revisedDoc.revision.position,
+        admittedSources: xanaduEntries.map((e) => ({
+          sourceId: e.sourceId,
+          contentRef: e.contentRef,
+        })),
+      }
+    } finally {
+      await session.browser.close()
+    }
+
     writeFileSync(
       file,
       JSON.stringify(
         {
           document,
+          revisedDocument: revisedDoc,
           source,
           annotation: last.record,
+          mountedNoteAnnotationId,
+          mixedDiscussion,
           receipts: [
             first.receipt,
             (await amended.json()).receipt,
@@ -199,7 +367,9 @@ try {
       ),
     )
   }
-  assert.equal(await count(), before)
+  if (process.argv.includes('--reopen')) {
+    assert.equal(await count(), before)
+  }
   console.log(
     'PASS native document and chat annotation',
     process.argv.includes('--reopen')

@@ -7,10 +7,8 @@ import {
 } from '@assistant-ui/react'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { ThreadMessage } from '@/components/assistant-ui/elements/thread.aui'
-import {
-  createSideChatModel,
-  type SideChatModel,
-} from '@/lib/workbench/conversation/side-chat-model'
+import { createSideChatModel } from '@/lib/workbench/conversation/side-chat-model'
+import type { SideChatModel } from '@/lib/workbench/conversation/side-chat-model'
 import { IndependentTranscript } from './xanadu-surface'
 
 export function AdjacentDiscussion({
@@ -55,20 +53,20 @@ function DiscussionRuntime({ model }: { model: SideChatModel }) {
           </ThreadPrimitive.Messages>
           <ComposerPrimitive.Root
             data-slot="xanadu-side-thread-composer"
-            className="mt-3 flex items-end gap-2 border-t border-edge pt-3"
+            className="mt-3 flex items-end gap-2 border-t border-separator pt-3"
           >
             <ComposerPrimitive.Input
               aria-label="Reply to side discussion"
               placeholder="Reply here…"
-              className="min-w-0 flex-1 resize-none bg-transparent text-sm"
+              className="min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-0.5 text-sm text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
             />
             <AuiIf condition={(s) => !s.thread.isRunning}>
-              <ComposerPrimitive.Send className="text-xs text-ink-muted">
+              <ComposerPrimitive.Send className="rounded px-2 py-1 text-xs font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11">
                 Send
               </ComposerPrimitive.Send>
             </AuiIf>
             <AuiIf condition={(s) => s.thread.isRunning}>
-              <ComposerPrimitive.Cancel className="text-xs text-ink-muted">
+              <ComposerPrimitive.Cancel className="rounded px-2 py-1 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11">
                 Stop
               </ComposerPrimitive.Cancel>
             </AuiIf>

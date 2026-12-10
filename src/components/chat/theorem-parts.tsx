@@ -1245,12 +1245,13 @@ const XanaduParticipantPart: DataMessagePartComponent = ({ data }) => {
   return (
     <div
       data-slot="xanadu-message-attribution"
+      data-appearance-recipe="metadata"
       data-participant-id={str(payload.participantId)}
       data-lane-id={str(payload.laneId)}
       className="mt-1.5 flex items-center gap-1.5 text-[11px] text-ink-muted"
     >
-      <span className="font-medium text-[#b89b6a]">@{displayName}</span>
-      {modelId && <span className="opacity-75">· {modelId}</span>}
+      <span className="font-medium text-ochre-ink">@{displayName}</span>
+      {modelId && <span className="text-ink-muted">· {modelId}</span>}
     </div>
   )
 }
@@ -1262,10 +1263,11 @@ const XanaduAddressPart: DataMessagePartComponent = ({ data }) => {
   return (
     <div
       data-slot="xanadu-message-address"
+      data-appearance-recipe="metadata"
       data-participant-id={str(payload.participantId)}
-      className="mt-1 text-[11px] text-[#b89b6a]"
+      className="mt-1 text-[11px] text-ochre-ink"
     >
-      Direct request to @{displayName}
+      Addressed to @{displayName}
     </div>
   )
 }
@@ -1274,12 +1276,18 @@ const XanaduContributionPart: DataMessagePartComponent = ({ data }) => {
   const payload = object(data)
   if (payload.nonInvoking !== true) return null
   const addressed = str(payload.addressedParticipantId)
+  const displayName = str(payload.displayName)
   return (
     <div
       data-slot="xanadu-contribution-badge"
+      data-appearance-recipe="metadata"
       className="mt-1 text-[11px] text-ink-muted"
     >
-      {addressed ? `Note to @${addressed} · no model run` : 'Note · no model run'}
+      {addressed
+        ? `Note for @${addressed}`
+        : displayName
+          ? `Observation · @${displayName}`
+          : 'Note'}
     </div>
   )
 }
