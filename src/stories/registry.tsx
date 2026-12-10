@@ -6,6 +6,7 @@ import {
   ProgrammableCanvasStudioStory,
   ProgrammableCanvasTrackerStory,
 } from './programmable-canvas-stories'
+import { PatchCanvasStory } from './patch-canvas-story'
 import { RuntimeAppStory } from './fixtures/runtime-app'
 import { TERMINAL_READABILITY_CONVERSATION } from './fixtures/terminal-readability'
 import { AppearanceControls } from './appearance-controls'
@@ -1912,6 +1913,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'note-kinds': NoteKindsStory,
   'canvas-note-types': CanvasNoteTypesStory,
   'program-note': ProgramNoteStory,
+  'patch-canvas': PatchCanvasStory,
   'programmable-canvas-stack': ProgrammableCanvasStackStory,
   'programmable-canvas-tracker': ProgrammableCanvasTrackerStory,
   'programmable-canvas-artifacts': ProgrammableCanvasArtifactsStory,

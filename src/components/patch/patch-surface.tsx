@@ -1,0 +1,127 @@
+// SOURCING: @tanstack/react-query (the canvas list), @tanstack/react-router (Spaces
+// search), the patch store over the native `patch` tool. What Spaces shows for a canvas
+// (`?patch=<id>`), and what it opens on when nothing is chosen.
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { useEffect, useMemo, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { createPatch, patchKeys } from '@/lib/patch/api'
+import type { PatchTransport } from '@/lib/patch/api'
+import { useStore } from 'zustand'
+import { createPatchStore } from '@/lib/patch/store'
+import type { PatchStore } from '@/lib/patch/store'
+import { spaceIdFor } from '@/lib/theorem/spaces'
+import { PatchCanvas } from './patch-canvas'
+
+function TitleField({ store }: { store: PatchStore }) {
+  const title = useStore(store, (state) => state.view?.patch.title ?? '')
+  // While editing, the field holds its own draft; otherwise it shows the canvas name.
+  const [draft, setDraft] = useState<string>()
+  const commit = () => {
+    const trimmed = draft?.trim()
+    if (trimmed && trimmed !== title)
+      store.getState().edit([{ edit: 'set_title', title: trimmed }])
+    setDraft(undefined)
+  }
+  return (
+    <input
+      aria-label="Canvas name"
+      value={draft ?? title}
+      placeholder="Untitled canvas"
+      onFocus={() => setDraft(title)}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Escape') {
+          setDraft(title)
+          event.currentTarget.blur()
+        }
+      }}
+      className="w-56 rounded-md border border-transparent bg-raised/80 px-2 py-1 text-sm font-semibold text-ink outline-none backdrop-blur-xs placeholder:text-ink-faint hover:border-separator focus-visible:border-focus"
+    />
+  )
+}
+
+/** One open canvas. Owns its store for as long as it is open. */
+export function PatchSurface({
+  patchId,
+  send,
+}: {
+  patchId: string
+  send?: PatchTransport
+}) {
+  // One store per mounted canvas; Spaces mounts a new surface for each canvas id.
+  const store = useMemo(() => createPatchStore(send ? { send } : {}), [send])
+  const loading = useStore(store, (state) => state.loading)
+  const loaded = useStore(store, (state) => state.view !== undefined)
+  const error = useStore(store, (state) => state.error)
+  useEffect(() => {
+    void store.getState().load(patchId)
+    void store.getState().loadCatalog()
+    return () => store.getState().dispose()
+  }, [store, patchId])
+  return (
+    <div data-slot="patch-surface" className="relative h-full w-full">
+      {loaded ? (
+        <>
+          <PatchCanvas store={store} />
+          <div className="pointer-events-auto absolute top-3 left-3 z-30">
+            <TitleField store={store} />
+          </div>
+        </>
+      ) : (
+        <div className="flex h-full items-center justify-center text-sm text-ink-muted">
+          {loading
+            ? 'Opening canvas…'
+            : (error ?? 'This canvas could not be opened')}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Make a canvas, optionally in a Space, and open it. */
+export function useNewCanvas() {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  return useMutation({
+    mutationFn: ({ projectId }: { projectId?: string }) =>
+      createPatch({
+        title: 'Untitled canvas',
+        ...(projectId ? { space_id: spaceIdFor(projectId) } : {}),
+      }),
+    onSuccess: (view, { projectId }) => {
+      void client.invalidateQueries({ queryKey: patchKeys.list() })
+      void navigate({
+        to: '/spaces',
+        search: {
+          patch: view.patch.id,
+          ...(projectId ? { space: projectId } : {}),
+        },
+      })
+    },
+  })
+}
+
+/** What Spaces opens on with no canvas chosen. */
+export function PatchHome({ projectId }: { projectId?: string }) {
+  const newCanvas = useNewCanvas()
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center">
+      <p className="max-w-sm text-sm text-ink-muted">
+        Pick a canvas from the sidebar, or start a new one. Drop in anything and
+        connect it to see what it makes.
+      </p>
+      <Button
+        disabled={newCanvas.isPending}
+        onClick={() => newCanvas.mutate({ projectId })}
+      >
+        {newCanvas.isPending ? 'Starting…' : 'New canvas'}
+      </Button>
+      {newCanvas.error && (
+        <p className="text-xs text-destructive">{newCanvas.error.message}</p>
+      )}
+    </div>
+  )
+}

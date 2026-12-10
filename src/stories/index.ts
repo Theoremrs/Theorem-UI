@@ -826,6 +826,12 @@ export const STORIES: readonly StoryMeta[] = [
     ],
   },
   {
+    id: 'patch-canvas',
+    title: 'Canvas: creative engine over the reference host (input, text, picture; fan-in; stale; waiting)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
     id: 'programmable-canvas-stack',
     title: 'Programmable Canvas 1.0: Node component stack, sealed fields, Graph Lisp source map, and shared canvas host',
     lane: 'original',

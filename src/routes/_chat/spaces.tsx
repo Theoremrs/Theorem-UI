@@ -3,6 +3,8 @@ import { createFileRoute } from '@tanstack/react-router'
 export type WorkbenchRepresentation = 'graph' | 'split' | 'output'
 
 export type SpacesSearch = {
+  /** The id of a canvas (a patch on the creative engine) open in Spaces. */
+  patch?: string
   /** The node id of a programmable canvas / computational graph open in Spaces. */
   program?: string
   /** The space id of an independent saved spatial canvas open in Spaces. */
@@ -22,7 +24,7 @@ export type SpacesSearch = {
 export const Route = createFileRoute('/_chat/spaces')({
   validateSearch: (search: Record<string, unknown>): SpacesSearch => {
     const out: SpacesSearch = {}
-    for (const key of ['program', 'canvas', 'space', 'view', 'sessions'] as const) {
+    for (const key of ['patch', 'program', 'canvas', 'space', 'view', 'sessions'] as const) {
       const value = search[key]
       if (typeof value === 'string' && value) out[key] = value
     }

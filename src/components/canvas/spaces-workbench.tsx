@@ -7,6 +7,7 @@ import { useSearch } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { useShell } from '@/components/shell/shell-state'
 import { ProgramSurface } from '@/components/program/program-surface'
+import { PatchHome, PatchSurface } from '@/components/patch/patch-surface'
 import type { SpacesSearch } from '@/routes/_chat/spaces'
 import { Canvas } from './canvas'
 import { SpacesAssistantPanel } from './spaces-assistant-panel'
@@ -21,12 +22,18 @@ export function SpacesWorkbench() {
     }
   }, [search.space])
 
-  const surface =
-    search.canvas && !search.program && !search.view && !search.sessions ? (
-      <Canvas requestedSpaceId={search.canvas} />
-    ) : (
-      <ProgramSurface />
-    )
+  // A canvas (`?patch=`) opens on the creative engine, and so does Spaces with nothing
+  // chosen. Earlier programs, session graphs and legacy boards keep their own surfaces,
+  // so their deep links still open.
+  const surface = search.patch ? (
+    <PatchSurface key={search.patch} patchId={search.patch} />
+  ) : search.program || search.view || search.sessions ? (
+    <ProgramSurface />
+  ) : search.canvas ? (
+    <Canvas requestedSpaceId={search.canvas} />
+  ) : (
+    <PatchHome projectId={search.space} />
+  )
 
   return (
     <div className="relative h-full w-full min-w-0">

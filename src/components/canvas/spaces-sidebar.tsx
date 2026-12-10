@@ -51,7 +51,15 @@ import { useCommandPalette } from '@/components/shell/command-palette'
 import { useActiveProject } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
 import { ComputeMachinePopover } from '@/components/program/compute-machine-popover'
-import { useNewGraph } from '@/components/program/new-graph'
+import {
+  PatchRow,
+  projectOfPatch,
+  usePatchActions,
+  usePatchList,
+} from '@/components/patch/patch-sidebar-rows'
+import type { PatchDragPayload } from '@/components/patch/patch-sidebar-rows'
+import { useNewCanvas } from '@/components/patch/patch-surface'
+import type { PatchSummary } from '@/lib/patch/types'
 import { ToolError } from '@/components/program/section'
 import {
   listSavedCanvases,
@@ -79,6 +87,7 @@ import { SpaceNotes } from './space-notes'
 import { useCanvasView } from './canvas-view'
 
 type SpacesSearch = {
+  patch?: string
   program?: string
   canvas?: string
   space?: string
@@ -91,6 +100,9 @@ type CanvasDragPayload = {
   name: string
   fromProjectId: string | undefined
 }
+
+/** A row being dragged: an earlier program canvas, or a canvas on the creative engine. */
+type DraggedRow = CanvasDragPayload | PatchDragPayload
 
 type SpaceDropPayload = {
   projectId: string | undefined
@@ -572,6 +584,8 @@ function SpaceGroupRow({
   project,
   allSpaces,
   isDefaultSpace,
+  patches,
+  activePatchId,
   programs,
   spatialCanvases,
   activeProgramId,
@@ -588,6 +602,8 @@ function SpaceGroupRow({
   project: Theorem.Project
   allSpaces: readonly Theorem.Project[]
   isDefaultSpace: boolean
+  patches: readonly PatchSummary[]
+  activePatchId: string | undefined
   programs: readonly ProgramSummary[]
   spatialCanvases: readonly SavedCanvasSummary[]
   activeProgramId: string | undefined
@@ -599,22 +615,23 @@ function SpaceGroupRow({
   onDuplicateBoard: (canvas: SavedCanvasSummary) => void
   onArchiveBoard: (canvas: SavedCanvasSummary) => void
   creatingCanvas: boolean
-  dragging: CanvasDragPayload | undefined
+  dragging: DraggedRow | undefined
 }) {
   const navigate = useNavigate()
   const rootSpaceId = spaceIdFor(project.projectId)
   const hasActiveChild =
+    patches.some((p) => p.id === activePatchId) ||
     programs.some((p) => p.node_id === activeProgramId) ||
     spatialCanvases.some((c) => c.id === activeCanvasId) ||
     activeCanvasId === rootSpaceId
 
   const [storedOpen, setOpen] = useSpaceOpen(
     `space-tree:${project.projectId}`,
-    isDefaultSpace || programs.length > 0,
+    isDefaultSpace || programs.length > 0 || patches.length > 0,
   )
   const open = storedOpen || hasActiveChild
   const subtree = `space-tree-${project.projectId}`
-  const totalCount = programs.length + spatialCanvases.length
+  const totalCount = patches.length + programs.length + spatialCanvases.length
 
   const { setNodeRef, isOver } = useDroppable({
     id: `space-drop:${project.projectId}`,
@@ -726,6 +743,17 @@ function SpaceGroupRow({
           id={subtree}
           className="ms-4 me-0 gap-px border-l-0 pe-0"
         >
+          {patches.map((summary) => (
+            <PatchRow
+              key={summary.id}
+              summary={summary}
+              owningProjectId={project.projectId}
+              allSpaces={allSpaces}
+              active={activePatchId === summary.id}
+              nested
+            />
+          ))}
+
           {programs.map((program) => (
             <CanvasProgramRow
               key={program.node_id}
@@ -777,6 +805,8 @@ function SpaceGroupRow({
 }
 
 function FreeCanvasesSection({
+  freePatches,
+  activePatchId,
   freePrograms,
   freeBoards,
   allSpaces,
@@ -789,6 +819,8 @@ function FreeCanvasesSection({
   onArchiveBoard,
   dragging,
 }: {
+  freePatches: readonly PatchSummary[]
+  activePatchId: string | undefined
   freePrograms: readonly ProgramSummary[]
   freeBoards: readonly SavedCanvasSummary[]
   allSpaces: readonly Theorem.Project[]
@@ -799,14 +831,15 @@ function FreeCanvasesSection({
   onDeleteCanvas: (programId: string) => void
   onDuplicateBoard: (canvas: SavedCanvasSummary) => void
   onArchiveBoard: (canvas: SavedCanvasSummary) => void
-  dragging: CanvasDragPayload | undefined
+  dragging: DraggedRow | undefined
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: 'free-canvases-drop',
     data: { projectId: undefined } satisfies SpaceDropPayload,
   })
   const canAccept = Boolean(dragging && dragging.fromProjectId !== undefined)
-  const hasItems = freePrograms.length > 0 || freeBoards.length > 0
+  const hasItems =
+    freePatches.length > 0 || freePrograms.length > 0 || freeBoards.length > 0
   if (!hasItems && !canAccept) return null
 
   return (
@@ -819,6 +852,15 @@ function FreeCanvasesSection({
       </SidebarGroupLabel>
       <SidebarGroupContent>
         <SidebarMenu className="gap-px">
+          {freePatches.map((summary) => (
+            <PatchRow
+              key={summary.id}
+              summary={summary}
+              owningProjectId={undefined}
+              allSpaces={allSpaces}
+              active={activePatchId === summary.id}
+            />
+          ))}
           {freePrograms.map((program) => (
             <CanvasProgramRow
               key={program.node_id}
@@ -925,7 +967,7 @@ export function SpacesSidebar() {
     )
   }, [rawProjects, organization?.projects])
   const [creatingSpace, setCreatingSpace] = useState(false)
-  const [dragging, setDragging] = useState<CanvasDragPayload>()
+  const [dragging, setDragging] = useState<DraggedRow>()
 
   const programsQuery = useQuery({
     queryKey: programKeys.list(),
@@ -937,7 +979,9 @@ export function SpacesSidebar() {
     retry: false,
   })
 
-  const newGraph = useNewGraph()
+  const patchesQuery = usePatchList()
+  const patchActions = usePatchActions()
+  const newCanvas = useNewCanvas()
   const moveCanvas = useMoveCanvasToSpace()
   const renameCanvas = useRenameCanvas()
   const deleteCanvas = useDeleteCanvas()
@@ -1030,38 +1074,63 @@ export function SpacesSidebar() {
       }
     }
 
-    return { freePrograms, freeBoards, programsBySpace, boardsBySpace }
-  }, [spaces, programsQuery.data, savedCanvasesQuery.data])
+    const freePatches: PatchSummary[] = []
+    const patchesBySpace = new Map<string, PatchSummary[]>()
+    for (const summary of patchesQuery.data ?? []) {
+      const owner = projectOfPatch(summary, spaceIds)
+      if (owner) {
+        const list = patchesBySpace.get(owner) ?? []
+        list.push(summary)
+        patchesBySpace.set(owner, list)
+      } else {
+        freePatches.push(summary)
+      }
+    }
+
+    return {
+      freePatches,
+      patchesBySpace,
+      freePrograms,
+      freeBoards,
+      programsBySpace,
+      boardsBySpace,
+    }
+  }, [spaces, programsQuery.data, savedCanvasesQuery.data, patchesQuery.data])
 
   const handleNewFreeCanvas = () => {
-    newGraph.mutate({})
+    newCanvas.mutate({})
   }
 
   const handleNewSpaceCanvas = (projectId: string) => {
     useShell.getState().setProjectId(projectId)
     useShell.getState().setOrganizeOpen(`space-tree:${projectId}`, true)
-    newGraph.mutate({
-      projectId,
-      spaceId: spaceIdFor(projectId),
-    })
+    newCanvas.mutate({ projectId })
   }
 
   const handleDragStart = ({ active }: DragStartEvent) => {
-    const payload = active.data.current as CanvasDragPayload | undefined
-    if (payload?.programId) setDragging(payload)
+    const payload = active.data.current as DraggedRow | undefined
+    if (payload) setDragging(payload)
   }
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     setDragging(undefined)
     cancelReleaseClick()
     if (!over) return
-    const payload = active.data.current as CanvasDragPayload | undefined
+    const payload = active.data.current as DraggedRow | undefined
     const target = over.data.current as SpaceDropPayload | undefined
-    if (!payload?.programId || !target) return
+    if (!payload || !target) return
     if (payload.fromProjectId === target.projectId) return
     if (target.projectId) {
       useShell.getState().setOrganizeOpen(`space-tree:${target.projectId}`, true)
     }
+    if ('kind' in payload) {
+      patchActions.move.mutate({
+        patchId: payload.patchId,
+        projectId: target.projectId,
+      })
+      return
+    }
+    if (!payload.programId) return
     moveCanvas.mutate({
       programId: payload.programId,
       projectId: target.projectId,
@@ -1098,13 +1167,13 @@ export function SpacesSidebar() {
         <SidebarMenuItem>
           <SidebarMenuButton
             data-appearance-recipe="ui.label"
-            disabled={newGraph.isPending}
+            disabled={newCanvas.isPending}
             className="text-ink-muted hover:bg-hover hover:text-ink"
             onClick={handleNewFreeCanvas}
           >
             <Icon.AddNode aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">
-              {newGraph.isPending ? 'Creating canvas…' : 'New canvas'}
+              {newCanvas.isPending ? 'Creating canvas…' : 'New canvas'}
             </span>
           </SidebarMenuButton>
         </SidebarMenuItem>
@@ -1117,8 +1186,10 @@ export function SpacesSidebar() {
       >
         <ToolError
           error={
+            patchesQuery.error ??
+            patchActions.error ??
             programsQuery.error ??
-            newGraph.error ??
+            newCanvas.error ??
             moveCanvas.error ??
             renameCanvas.error ??
             deleteCanvas.error ??
@@ -1166,6 +1237,10 @@ export function SpacesSidebar() {
                       project={space}
                       allSpaces={spaces}
                       isDefaultSpace={space.projectId === defaultSpaceId}
+                      patches={
+                        grouped.patchesBySpace.get(space.projectId) ?? []
+                      }
+                      activePatchId={search.patch}
                       programs={
                         grouped.programsBySpace.get(space.projectId) ?? []
                       }
@@ -1186,7 +1261,7 @@ export function SpacesSidebar() {
                       }
                       onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
                       onArchiveBoard={(c) => archiveBoard.mutate(c)}
-                      creatingCanvas={newGraph.isPending}
+                      creatingCanvas={newCanvas.isPending}
                       dragging={dragging}
                     />
                   ))}
@@ -1196,6 +1271,8 @@ export function SpacesSidebar() {
 
             {/* 2. Free / ungrouped Canvases BELOW Spaces */}
             <FreeCanvasesSection
+              freePatches={grouped.freePatches}
+              activePatchId={search.patch}
               freePrograms={grouped.freePrograms}
               freeBoards={grouped.freeBoards}
               allSpaces={spaces}
