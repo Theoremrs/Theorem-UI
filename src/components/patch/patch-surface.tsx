@@ -41,7 +41,7 @@ function TitleField({ store }: { store: PatchStore }) {
           event.currentTarget.blur()
         }
       }}
-      className="w-56 rounded-md border border-transparent bg-raised/80 px-2 py-1 text-sm font-semibold text-ink outline-none backdrop-blur-xs placeholder:text-ink-faint hover:border-separator focus-visible:border-focus"
+      className="w-56 rounded-[1px] border border-separator bg-raised px-2 py-1 font-mono text-xs font-medium text-ink outline-none placeholder:text-ink-faint hover:border-ink-faint focus-visible:border-focus"
     />
   )
 }
@@ -101,7 +101,10 @@ export function PatchSurface({
     }
   }, [store, patchId, send])
   return (
-    <div data-slot="patch-surface" className="relative h-full w-full">
+    <div
+      data-slot="patch-surface"
+      className="patch-network relative h-full w-full"
+    >
       {loaded ? (
         <>
           <PatchCanvas store={store} handle={canvas} />

@@ -8,6 +8,7 @@
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { couldTake } from '@/lib/patch/connect'
+import { familyOfSpec } from '@/lib/patch/look'
 import { heldField } from '@/lib/patch/role'
 import { humanize } from '@/lib/patch/schema'
 import type { OperatorSpec } from '@/lib/patch/types'
@@ -251,7 +252,7 @@ export function Palette({
       role="dialog"
       aria-label="Add a node"
       data-slot="patch-palette"
-      className="nodrag nowheel absolute z-50 w-72 overflow-hidden rounded-xl border border-separator bg-raised/95 text-ink shadow-xl backdrop-blur-md"
+      className="nodrag nowheel absolute z-50 w-72 overflow-hidden rounded-[2px] border border-separator bg-raised text-ink shadow-xl"
       style={{ left: at.x, top: at.y }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -284,7 +285,7 @@ export function Palette({
         }}
         placeholder={takes ? 'What should happen to this?' : 'Add a node'}
         aria-label="Search nodes"
-        className="h-9 w-full border-b border-separator bg-transparent px-3 text-sm outline-none placeholder:text-ink-faint"
+        className="h-8 w-full border-b border-separator bg-sheet px-2.5 font-mono text-xs outline-none placeholder:text-ink-faint"
       />
       <div
         ref={list}
@@ -342,8 +343,13 @@ export function Palette({
                 index === active && 'bg-hover',
               )}
             >
-              <span className="flex w-full items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">
+              <span
+                className="flex w-full items-baseline gap-2"
+                data-family={familyOfSpec(row.spec)}
+              >
+                {/* The colour the node will wear, as TouchDesigner's own list shows. */}
+                <span aria-hidden="true" className="td-swatch self-center" />
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
                   {row.spec.title}
                 </span>
                 {row.aside && (
@@ -353,7 +359,7 @@ export function Palette({
                 )}
               </span>
               {row.spec.summary && (
-                <span className="line-clamp-1 text-[11px] text-ink-muted">
+                <span className="line-clamp-1 ps-[15px] text-[11px] text-ink-muted">
                   {row.spec.summary}
                 </span>
               )}

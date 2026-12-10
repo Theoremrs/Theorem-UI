@@ -16,6 +16,14 @@
 // Start the server with a model list that names the stand-in, for example
 //   THEOREM_MODELS_JSON=<file> FIXTURE_API_KEY=anything THEOREM_DISABLE_KEYCHAIN=1
 // where the file is what `modelsJson()` below prints with `--models`.
+//
+// To try a real model instead, give a key and the same server setup:
+//   CANVAS_REAL_MODEL_KEY_FILE=<file holding the key>   (or CANVAS_REAL_MODEL_KEY)
+//   CANVAS_REAL_MODEL_URL=https://openrouter.ai/api/v1/chat/completions
+//   CANVAS_REAL_MODEL=<model id sent upstream; default is the role's model>
+// The stand-in then relays every request to that model and records what it was
+// offered and what it called, so the run says how a real model went about it.
+// The key is read here and sent only upstream; it is never written or printed.
 // Exits 1 when any check fails.
 import fs from 'node:fs'
 import http from 'node:http'
@@ -27,6 +35,15 @@ const MODEL_PORT = Number(process.env.CANVAS_MODEL_PORT ?? 8491)
 const MODEL = 'stand-in-model'
 const ASKED = 'Put a Merge after this step, then tell me what it made.'
 const ANSWER = 'I put a Merge after it and ran it.'
+const REAL_KEY = (
+  process.env.CANVAS_REAL_MODEL_KEY ??
+  (process.env.CANVAS_REAL_MODEL_KEY_FILE
+    ? fs.readFileSync(process.env.CANVAS_REAL_MODEL_KEY_FILE, 'utf8')
+    : '')
+).trim()
+const REAL = REAL_KEY !== ''
+const REAL_URL = process.env.CANVAS_REAL_MODEL_URL ?? 'https://openrouter.ai/api/v1/chat/completions'
+const CANVAS_TOOLS = ['read_canvas', 'find_canvas_nodes', 'edit_canvas', 'run_canvas_node']
 
 /**
  * The model list a server needs to reach the stand-in. The chat box names no
@@ -76,6 +93,57 @@ ran = invoke(binding_id=run, arguments={"nodeId": "all"})["result"]
 
 /** Every request the server sent the stand-in, and what it was answered. */
 const asked = []
+
+/** A call a model made, cut down to what says how it went about the work. */
+const brief = (call) => {
+  const name = call?.function?.name
+  let given = {}
+  try {
+    given = JSON.parse(call?.function?.arguments ?? '{}')
+  } catch {}
+  if (name === 'codemode') return { name, code: String(given.code ?? '').slice(0, 1200) }
+  return { name, arguments: JSON.stringify(given).slice(0, 700) }
+}
+
+/** Relay one request to the real model and record what came back. */
+async function relay(body, told, last, offered, response) {
+  const hasToolAnswer = last.role === 'tool'
+  const entry = { kind: 'relayed', told, offered, last, called: [] }
+  asked.push(entry)
+  try {
+    const upstream = await fetch(REAL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${REAL_KEY}` },
+      body: JSON.stringify({ ...body, model: process.env.CANVAS_REAL_MODEL ?? body.model }),
+    })
+    const text = await upstream.text()
+    entry.status = upstream.status
+    let answer = {}
+    try {
+      answer = JSON.parse(text)
+    } catch {}
+    const message = answer?.choices?.[0]?.message ?? {}
+    entry.called = (message.tool_calls ?? []).map(brief)
+    entry.said = typeof message.content === 'string' ? message.content.slice(0, 600) : ''
+    if (upstream.status >= 400) entry.refused = text.slice(0, 400)
+    entry.kind = told.startsWith('Return the formulation')
+      ? 'formulation'
+      : entry.called.length === 0 && hasToolAnswer
+        ? 'after-program'
+        : told.includes('The person sent this message from a canvas')
+          ? hasToolAnswer
+            ? 'working'
+            : 'from-canvas'
+          : 'no-canvas'
+    response.writeHead(upstream.status, { 'Content-Type': 'application/json' })
+    response.end(text)
+  } catch (error) {
+    entry.refused = String(error?.message ?? error).slice(0, 300)
+    response.writeHead(502, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({ error: { message: 'the model could not be reached' } }))
+  }
+}
+
 const model = http.createServer((request, response) => {
   let raw = ''
   request.on('data', (chunk) => (raw += chunk))
@@ -93,6 +161,7 @@ const model = http.createServer((request, response) => {
     // program has run when any message carries one, not only the last.
     const last = messages.findLast((message) => message.role === 'tool') ?? messages.at(-1) ?? {}
     const offered = (body.tools ?? []).map((tool) => tool?.function?.name)
+    if (REAL) return void relay(body, told, last, offered, response)
     let message
     let kind
     if (told.startsWith('Return the formulation')) {
@@ -173,7 +242,15 @@ try {
 
   // One input holding some words, then selected.
   await page.mouse.dblclick(520, 380)
-  await settle()
+  // The new input takes the cursor a few frames after it is drawn; a key typed before
+  // that goes to the canvas. Wait for the cursor, not for a length of time.
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.tagName === 'TEXTAREA' &&
+      !!document.activeElement.closest('[data-slot="patch-node"]'),
+    null,
+    { timeout: 15_000 },
+  )
   await page.keyboard.type('a red fox')
   await settle(600)
   await page.mouse.click(1200, 160)
@@ -205,10 +282,11 @@ try {
   await settle(1500)
   await shot('assistant-02-step-arrived')
   // The canvas changes while the turn is still going; wait for the turn to end.
-  for (let waited = 0; waited < 90 && !asked.some((request) => request.kind === 'after-program'); waited++)
+  // A real model takes as many rounds as it takes, each as long as it takes.
+  for (let waited = 0; waited < (REAL ? 300 : 90) && !asked.some((request) => request.kind === 'after-program' || request.refused); waited++)
     await settle(1000)
-  await page.getByText(ANSWER).first().waitFor({ timeout: 30_000 }).catch(() => {})
-  await settle(1500)
+  if (!REAL) await page.getByText(ANSWER).first().waitFor({ timeout: 30_000 }).catch(() => {})
+  await settle(REAL ? 4000 : 1500)
   await shot('assistant-02-after-answer')
 
   check('the server took the message', answers[0] === 201, { answers, refusals })
@@ -219,9 +297,21 @@ try {
   const selectedShown = [...told.matchAll(/\\?"selected\\?":\[\\?"([^"\\]+)\\?"\]/g)].map((match) => match[1])
   check('it was shown this canvas and what the input holds', told.includes(canvasId) && told.includes('a red fox'), { canvasId })
   check('it was shown the node that was selected', selectedShown.length >= 1 && selectedShown[0] === inputId, { selectedShown, inputId })
+  // A message sent from a canvas is offered the canvas tools by name.
+  check(
+    'it was offered the canvas tools beside its standing ones',
+    CANVAS_TOOLS.every((name) => fromCanvas?.offered.includes(name)) && fromCanvas?.offered.includes('codemode'),
+    fromCanvas?.offered,
+  )
   const afterProgram = asked.find((request) => request.kind === 'after-program')
   const result = typeof afterProgram?.last?.content === 'string' ? afterProgram.last.content.replaceAll('\\', '') : ''
-  check('the program changed and ran the canvas', result.includes('"finished":true') && result.includes('"kind":"merge"'), result.slice(0, 600))
+  if (REAL) {
+    const refused = asked.filter((request) => request.refused)
+    check('the real model answered every request', refused.length === 0, refused.map((request) => `${request.status}: ${request.refused}`))
+    check('the real model finished its turn', Boolean(afterProgram), asked.map((request) => request.kind))
+  } else {
+    check('the program changed and ran the canvas', result.includes('"finished":true') && result.includes('"kind":"merge"'), result.slice(0, 600))
+  }
 
   check('the new step is on the open canvas without a reload', (await steps().count()) === 1, {
     steps: await steps().count(),
@@ -232,7 +322,8 @@ try {
   check('what the step made is shown beside it', holding === 2, { nodesShowingTheWords: holding })
   const panel = page.locator('[data-slot="spaces-assistant-panel"], [data-slot="spaces-assistant-pill"]').first()
   const panelText = (await panel.count()) ? await panel.innerText() : ''
-  check('the chat box shows the answer', panelText.includes(ANSWER), panelText.slice(0, 300))
+  if (REAL) check('the chat box shows an answer', panelText.includes(afterProgram?.said?.slice(0, 24) || '\u0000'), panelText.slice(0, 400))
+  else check('the chat box shows the answer', panelText.includes(ANSWER), panelText.slice(0, 300))
   check('the chat box does not show a tool by its internal name', !/codemode|edit_canvas|run_canvas_node/.test(panelText), panelText.slice(0, 300))
 
   // The assistant's change is one undo on the open canvas, and one redo.
@@ -272,7 +363,20 @@ try {
 }
 
 const failed = checks.filter((entry) => !entry.ok)
-fs.writeFileSync(path.join(OUT, 'canvas-assistant-live.json'), JSON.stringify({ checks, asked: asked.map(({ kind, offered }) => ({ kind, offered })) }, null, 2))
+// How the model went about it, one line a request: what it called, and what each
+// call was answered with when that was a refusal.
+const rounds = asked.map(({ kind, offered, called, said, status, last }) => ({
+  kind,
+  offered,
+  ...(called ? { called } : {}),
+  ...(said ? { said } : {}),
+  ...(status ? { status } : {}),
+  ...(last?.role === 'tool' && typeof last.content === 'string' ? { answeredWith: last.content.replaceAll('\\', '').slice(0, 500) } : {}),
+}))
+fs.writeFileSync(path.join(OUT, 'canvas-assistant-live.json'), JSON.stringify({ real: REAL, checks, asked: rounds }, null, 2))
+if (REAL)
+  for (const [index, round] of rounds.entries())
+    console.log(`round ${index + 1} [${round.kind}] ${(round.called ?? []).map((call) => call.name).join(', ') || (round.said ? 'answered' : 'nothing')}`)
 for (const entry of checks) console.log(`${entry.ok ? 'ok  ' : 'FAIL'} ${entry.name}${entry.ok || entry.detail === undefined ? '' : `\n     ${JSON.stringify(entry.detail).slice(0, 900)}`}`)
 console.log(`${checks.length - failed.length}/${checks.length} checks passed`)
 process.exit(failed.length ? 1 : 0)

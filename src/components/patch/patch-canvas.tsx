@@ -1,10 +1,10 @@
 // SOURCING: @xyflow/react (controlled nodes/edges, connection end state,
 // screenToFlowPosition) mounted through the shared canvas host (SharedCanvasHost:
 // scoped viewport, outline view, editor focus handoff), over the patch store.
-// Three things are drawn: inputs, steps, and what steps made (a card beside each step,
+// Three things are drawn: inputs, steps, and what steps made (a tile beside each step,
 // lib/patch/result). Wiring is never refused; every gesture becomes PatchEdits, one
-// undo step each.
-import { useReactFlow } from '@xyflow/react'
+// undo step each. The look is a TouchDesigner network's (network.css).
+import { Background, BackgroundVariant, useReactFlow } from '@xyflow/react'
 import type {
   FinalConnectionState,
   NodeChange,
@@ -93,6 +93,7 @@ import type { PatchFlowNode } from './patch-node'
 import { ResultNode } from './result-node'
 import type { ResultFlowNode } from './result-node'
 import { itemForText } from './use-item-intake'
+import './network.css'
 
 export { positionOf } from '@/lib/patch/place'
 
@@ -100,6 +101,28 @@ export { positionOf } from '@/lib/patch/place'
 export const INPUT_OPERATOR = 'input'
 
 const nodeTypes = { patch: PatchNode, result: ResultNode }
+
+// The ground a TouchDesigner network is laid on: a fine ruling and a coarser one over
+// it. The second layer is clear, so the first shows through it.
+const NETWORK_GRID = (
+  <>
+    <Background
+      id="network-minor"
+      variant={BackgroundVariant.Lines}
+      gap={24}
+      lineWidth={1}
+      color="var(--td-grid)"
+    />
+    <Background
+      id="network-major"
+      variant={BackgroundVariant.Lines}
+      gap={120}
+      lineWidth={1}
+      color="var(--td-grid-major)"
+      bgColor="transparent"
+    />
+  </>
+)
 const edgeTypes = { patch: PatchEdge }
 
 type CanvasFlowNode = PatchFlowNode | ResultFlowNode
@@ -1114,6 +1137,8 @@ function Canvas({
           }}
           onDrop={onDrop}
           showHeader={false}
+          className="patch-network"
+          background={NETWORK_GRID}
           // The surface offers the list view itself, out of the way of the canvas.
           showFloatingOutlineToggle={false}
           wrapperRef={wrapper}

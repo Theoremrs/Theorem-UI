@@ -1,8 +1,10 @@
-// SOURCING: @xyflow/react (NodeProps, Handle, NodeResizeControl, useConnection), React
-// Flow UI BaseHandle styling, lucide-react icons, and the patch store. Every node is one
-// container and wears one of two faces, chosen from its operator's spec (lib/patch/role):
-// an input holds what a person put in; a step does work and has Run. What a step made
-// is drawn beside it as its own card (result-node.tsx). Nothing here knows an operator id.
+// SOURCING: @xyflow/react (NodeProps, Handle, NodeResizeControl, useConnection),
+// lucide-react icons, and the patch store. The look is TouchDesigner's network
+// (network.css): a square tile in the colour of what it carries, connectors as tabs on
+// its edges, flags on it and its name under it. Every node is one container and wears
+// one of two faces, chosen from its operator's spec (lib/patch/role): an input holds
+// what a person put in; a step does work and has Run. What a step made is drawn beside
+// it as its own tile (result-node.tsx). Nothing here knows an operator id.
 import {
   Handle,
   NodeResizeControl,
@@ -11,8 +13,8 @@ import {
   useUpdateNodeInternals,
 } from '@xyflow/react'
 import type { NodeProps, Node as FlowNode } from '@xyflow/react'
-import { Eye, Plus, SlidersHorizontal } from 'lucide-react'
-import { memo, useEffect, useMemo } from 'react'
+import { Eye, Plus, Power, SlidersHorizontal } from 'lucide-react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import {
   BODY_HANDLE,
   inHandle,
@@ -21,6 +23,13 @@ import {
   targetHandleOf,
 } from '@/lib/patch/connect'
 import { itemsOf, kindLabel } from '@/lib/patch/kinds'
+import {
+  familyOfItems,
+  familyOfKinds,
+  familyOfNode,
+  nodeName,
+} from '@/lib/patch/look'
+import type { Family } from '@/lib/patch/look'
 import { uiOf, uiWith } from '@/lib/patch/place'
 import { MADE_BELOW, resultItems, resultPutAway } from '@/lib/patch/result'
 import { essentialFields, heldField } from '@/lib/patch/role'
@@ -42,8 +51,8 @@ import { ParamControl } from './param-widgets'
 
 export type PatchFlowNode = FlowNode<{ nodeId: string; label: string }, 'patch'>
 
-export const SOCKET =
-  '!size-2.5 !rounded-full !border !border-separator !bg-raised transition-opacity hover:!border-focus hover:!bg-selected'
+/** A connector: a tab on the tile's edge, in the colour of what it takes or gives. */
+export const SOCKET = 'td-socket transition-opacity'
 
 const EFFECT_HINT: Record<Effect, string | undefined> = {
   pure: undefined,
@@ -54,9 +63,9 @@ const EFFECT_HINT: Record<Effect, string | undefined> = {
 
 const MARK_DOT: Record<Mark, string> = {
   running: 'bg-primary animate-pulse',
-  done: 'bg-emerald-500/80',
+  done: 'bg-emerald-500/85',
   stale: 'border border-ink-faint bg-transparent',
-  waiting: 'bg-amber-500/80',
+  waiting: 'bg-amber-500/85',
   failed: 'bg-destructive',
   empty: 'hidden',
 }
@@ -71,7 +80,7 @@ export function StateMark({ mark }: { mark: Mark }) {
     >
       <span
         aria-hidden="true"
-        className={cn('size-1.5 rounded-full', MARK_DOT[mark])}
+        className={cn('td-light', MARK_DOT[mark])}
       />
       <span className="sr-only">{MARK_LABEL[mark]}</span>
     </span>
@@ -88,7 +97,7 @@ export function AddAfter({ nodeId }: { nodeId: string }) {
       aria-label="Do something with this"
       title="Do something with this"
       onClick={() => actions.addAfter(nodeId)}
-      className="nodrag absolute -end-2.5 -bottom-2.5 z-10 hidden size-5 items-center justify-center rounded-full border border-separator bg-raised text-ink-muted shadow-sm group-hover/node:flex hover:border-focus hover:text-ink focus-visible:flex"
+      className="nodrag absolute -end-2.5 -bottom-2.5 z-10 hidden size-5 items-center justify-center rounded-[1px] border border-separator bg-raised text-ink-muted group-hover/node:flex hover:border-focus hover:text-ink focus-visible:flex"
     >
       <Plus aria-hidden="true" className="size-3" />
     </button>
@@ -130,6 +139,7 @@ export function EdgeSockets({
       {ports.map((port, index) => (
         <div
           key={port.name}
+          data-family={familyOfKinds(port.kinds)}
           className={cn(
             'absolute h-0 w-0',
             side === 'in' ? 'start-0' : 'end-0',
@@ -149,7 +159,7 @@ export function EdgeSockets({
           <span
             data-slot="socket-name"
             className={cn(
-              'pointer-events-none absolute top-0 -translate-y-1/2 rounded bg-raised/95 px-1 text-[11px] leading-4 whitespace-nowrap text-ink-muted transition-opacity',
+              'pointer-events-none absolute top-0 -translate-y-1/2 rounded-[1px] bg-raised/95 px-1 font-mono text-[10.5px] leading-4 whitespace-nowrap text-ink-muted transition-opacity',
               side === 'in' ? 'end-2.5' : 'start-2.5',
               named ? 'opacity-100' : 'opacity-0 group-hover/node:opacity-100',
             )}
@@ -165,6 +175,119 @@ export function EdgeSockets({
         </div>
       ))}
     </>
+  )
+}
+
+/**
+ * The name under a tile, as TouchDesigner writes it, and beside it what the node is
+ * doing when that is worth saying. Double-click the name (or press Enter on it) to give
+ * the node a name of your own; clear it to go back to the one it was given.
+ */
+export function NameUnder({
+  node,
+  title,
+  mark,
+}: {
+  node: Node
+  /** The kind's title, which the given name is made from. */
+  title: string
+  mark?: Mark
+}) {
+  const store = usePatchStore()
+  const patch = usePatch((state) => state.view?.patch)
+  const [renaming, setRenaming] = useState(false)
+  if (!patch) return null
+  const name = nodeName(patch, node, title)
+  const commit = (typed: string) => {
+    setRenaming(false)
+    const label = typed.trim()
+    if (label === (node.label ?? '')) return
+    store
+      .getState()
+      .edit([{ edit: 'set_label', node_id: node.id, label: label || null }])
+  }
+  // A skipped step does nothing, so that is the thing to say about it.
+  const saying = node.disabled
+    ? 'skipped'
+    : mark && mark !== 'done' && mark !== 'empty'
+      ? MARK_LABEL[mark].toLowerCase()
+      : undefined
+  return (
+    <div data-slot="node-name" className="td-under">
+      {renaming ? (
+        <input
+          autoFocus
+          aria-label="Name"
+          defaultValue={node.label ?? ''}
+          placeholder={name}
+          className="td-name-field nodrag nopan"
+          onFocus={(event) => event.currentTarget.select()}
+          onBlur={(event) => commit(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            // The canvas has its own keys; while a name is typed they are the field's.
+            event.stopPropagation()
+            if (event.key === 'Enter') event.currentTarget.blur()
+            else if (event.key === 'Escape') {
+              event.currentTarget.value = node.label ?? ''
+              event.currentTarget.blur()
+            }
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          title="Double-click to rename"
+          className="td-name nodrag"
+          onDoubleClick={(event) => {
+            event.stopPropagation()
+            setRenaming(true)
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== 'F2') return
+            event.preventDefault()
+            event.stopPropagation()
+            setRenaming(true)
+          }}
+        >
+          {name}
+        </button>
+      )}
+      {saying && (
+        <span
+          className="td-state"
+          data-mark={node.disabled ? 'skipped' : mark}
+          aria-hidden="true"
+        >
+          {saying}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** The flag that skips a step: what reaches it goes straight on to what it feeds. */
+function SkipFlag({ node }: { node: Node }) {
+  const store = usePatchStore()
+  const off = node.disabled === true
+  return (
+    <button
+      type="button"
+      aria-label="Skip this step"
+      aria-pressed={off}
+      title={
+        off
+          ? 'Skipped: what reaches this step goes straight on. Click to use it again.'
+          : 'Skip this step'
+      }
+      onClick={() =>
+        store
+          .getState()
+          .edit([{ edit: 'set_disabled', node_id: node.id, disabled: !off }])
+      }
+      className="td-flag td-quiet nodrag"
+    >
+      <Power aria-hidden="true" className="size-3" />
+    </button>
   )
 }
 
@@ -199,17 +322,20 @@ function InputFace({
     store
       .getState()
       .edit([{ edit: 'set_param', node_id: node.id, name, value }])
+  const items = itemsOf(node.params?.[held])
+  // Nothing in it yet means someone is about to type.
+  const family: Family = items.length > 0 ? familyOfItems(items) : 'text'
   return (
     <div
       data-slot="patch-node"
       data-node-id={node.id}
       data-face="input"
+      data-family={family}
+      data-selected={selected || undefined}
       className={cn(
-        'group/node relative w-full min-w-48 rounded-lg border border-separator bg-raised text-ink shadow-sm',
+        'td-tile group/node w-full min-w-48',
         // Another input held over this one: letting go adds it here.
         'in-[.patch-combine-target]:border-focus in-[.patch-combine-target]:ring-2 in-[.patch-combine-target]:ring-focus/40',
-        selected && 'border-focus shadow-md',
-        node.disabled && 'opacity-60',
       )}
     >
       {/* An input takes nothing from a wire; this only keeps an old wire into it drawn. */}
@@ -237,8 +363,8 @@ function InputFace({
       />
       <InputSurface
         nodeId={node.id}
-        items={itemsOf(node.params?.[held])}
-        onChange={(items) => setParam(held, items)}
+        items={items}
+        onChange={(next) => setParam(held, next)}
         onAddAfter={actions ? () => actions.addAfter(node.id) : undefined}
         onLeave={actions ? () => actions.select(node.id) : undefined}
         onDiscard={() =>
@@ -249,11 +375,11 @@ function InputFace({
         <SettingsMark
           node={node}
           open={open}
-          className="absolute end-1 top-1 hidden group-hover/node:flex focus-visible:flex aria-expanded:flex"
+          className="td-quiet absolute end-1 top-1.5"
         />
       )}
       {open && others.length > 0 && (
-        <div className="flex flex-col gap-1.5 border-t border-separator/70 px-2.5 py-2">
+        <div className="td-part flex flex-col gap-1.5 px-2.5 py-2">
           {others.map((field) => (
             <ParamControl
               key={field.name}
@@ -271,6 +397,7 @@ function InputFace({
         named={false}
       />
       <AddAfter nodeId={node.id} />
+      <NameUnder node={node} title={spec.title} />
     </div>
   )
 }
@@ -304,10 +431,7 @@ function SettingsMark({
           { record: false },
         )
       }
-      className={cn(
-        'nodrag size-5 shrink-0 items-center justify-center rounded text-ink-faint hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus aria-expanded:text-ink',
-        className ?? 'flex',
-      )}
+      className={cn('td-flag nodrag', className)}
     >
       <SlidersHorizontal aria-hidden="true" className="size-3" />
     </button>
@@ -353,7 +477,8 @@ function StepFace({
   useSocketsMoved(nodeId, `${open}:${shown.map((field) => field.name).join()}`)
 
   if (!patch) return null
-  const title = node.label || spec?.title || node.op
+  // The bar says what kind of step this is; the name under the tile says which one.
+  const title = spec?.title || node.op
   const titleOf = (id: string) => {
     const other = patch.nodes.find((candidate) => candidate.id === id)
     if (!other) return id
@@ -381,6 +506,7 @@ function StepFace({
   const conversions = lastRun?.conversions ?? []
   const inputs = spec?.inputs ?? []
   const outputs = spec?.outputs ?? []
+  const family = familyOfNode(spec, look.outputs)
 
   const setParam = (name: string, value: JsonValue) =>
     store.getState().edit([{ edit: 'set_param', node_id: nodeId, name, value }])
@@ -390,11 +516,10 @@ function StepFace({
       data-slot="patch-node"
       data-node-id={nodeId}
       data-face="step"
-      className={cn(
-        'group/node relative w-64 rounded-lg border border-separator bg-raised text-ink shadow-sm',
-        selected && 'border-focus shadow-md',
-        node.disabled && 'opacity-60',
-      )}
+      data-family={family}
+      data-selected={selected || undefined}
+      data-off={node.disabled || undefined}
+      className="td-tile group/node w-64"
       style={{
         minHeight: Math.max(
           socketsHeight(inputs.length),
@@ -414,12 +539,9 @@ function StepFace({
           !wiredInto.has(BODY_HANDLE) && 'pointer-events-none opacity-0',
         )}
       />
-      <div className="flex items-center gap-1.5 py-1.5 ps-2.5 pe-1.5">
+      <div className="td-bar">
         <StateMark mark={look.mark} />
-        <span
-          className="min-w-0 flex-1 truncate text-[13px] leading-tight font-semibold"
-          title={about || undefined}
-        >
+        <span className="td-title" title={about || undefined}>
           {title}
         </span>
         {works &&
@@ -427,7 +549,8 @@ function StepFace({
             <button
               type="button"
               onClick={() => void store.getState().cancel(nodeId)}
-              className="nodrag shrink-0 rounded px-1.5 py-0.5 text-[11px] text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+              data-running=""
+              className="td-run nodrag"
             >
               Stop
             </button>
@@ -435,7 +558,7 @@ function StepFace({
             <button
               type="button"
               onClick={() => void store.getState().run(nodeId, action.force)}
-              className="nodrag shrink-0 rounded border border-separator px-2 py-0.5 text-[11px] font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+              className="td-run nodrag"
             >
               {action.label}
             </button>
@@ -447,11 +570,12 @@ function StepFace({
             aria-label="Show what this made"
             title="Show what this made"
             onClick={() => actions.showResult(nodeId)}
-            className="nodrag flex size-5 shrink-0 items-center justify-center rounded text-ink-faint hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+            className="td-flag nodrag"
           >
             <Eye aria-hidden="true" className="size-3" />
           </button>
         )}
+        {spec && <SkipFlag node={node} />}
         {fields.length > 0 && <SettingsMark node={node} open={open} />}
       </div>
       {/* A result card under this step hangs from here. */}
@@ -474,13 +598,13 @@ function StepFace({
       )}
 
       {open && about && (
-        <p className="px-2.5 pb-1 text-[11px] leading-snug text-ink-faint">
+        <p className="td-part px-2.5 py-1.5 text-[11px] leading-snug text-ink-faint">
           {about}
         </p>
       )}
 
       {shown.length > 0 && (
-        <div className="flex flex-col gap-1.5 pt-0.5 pb-2">
+        <div className="td-part flex flex-col gap-1.5 py-2">
           {shown.map((field) => {
             const driven = wiredInto.has(paramHandle(field.name))
             return (
@@ -503,7 +627,7 @@ function StepFace({
                 {driven ? (
                   <span className="flex items-center justify-between text-[11px] text-ink-muted">
                     <span>{field.label}</span>
-                    <span className="text-ink-faint">from a wire</span>
+                    <span className="td-value">from a wire</span>
                   </span>
                 ) : (
                   <ParamControl
@@ -520,7 +644,7 @@ function StepFace({
       )}
 
       {(look.message || notes.length > 0 || conversions.length > 0) && (
-        <div className="flex flex-col gap-0.5 border-t border-separator/70 px-2.5 py-1.5 text-[11px] leading-snug">
+        <div className="td-part flex flex-col gap-0.5 px-2.5 py-1.5 text-[11px] leading-snug">
           {look.message && (
             <p
               role={look.mark === 'failed' ? 'alert' : undefined}
@@ -561,6 +685,7 @@ function StepFace({
         named={open && outputs.length > 1}
       />
       {outputs.length > 0 && <AddAfter nodeId={nodeId} />}
+      <NameUnder node={node} title={title} mark={look.mark} />
     </div>
   )
 }

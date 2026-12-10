@@ -1,7 +1,8 @@
 // SOURCING: native form controls styled with the app's tokens (as the shared canvas
 // host's own controls are), the coss Switch for booleans, and lib/patch/schema for the
 // mapping from JSON Schema to control. Text commits when it settles (blur, Enter), so
-// typing makes one edit, not one per key.
+// typing makes one edit, not one per key. A short setting is one dense row, name on the
+// left and value on the right, as a parameter is in TouchDesigner and in a ComfyUI node.
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Switch } from '@/components/coss/switch'
@@ -13,7 +14,7 @@ import { ItemPreview } from './item-preview'
 import { useItemIntake } from './use-item-intake'
 
 const FIELD =
-  'nodrag nowheel w-full min-w-0 rounded border border-separator bg-sheet px-1.5 py-0.5 text-xs text-ink outline-none placeholder:text-ink-faint focus-visible:border-focus'
+  'nodrag nowheel w-full min-w-0 rounded-[1px] border border-separator bg-sheet px-1.5 py-0.5 text-xs text-ink outline-none placeholder:text-ink-faint focus-visible:border-focus'
 
 function useDraft<T>(value: T) {
   const [draft, setDraft] = useState(value)
@@ -133,7 +134,7 @@ function NumberControl({
           onBlur={commit}
           className="nodrag nowheel min-w-0 flex-1 accent-[var(--color-primary,currentColor)]"
         />
-        <span className="w-8 shrink-0 text-end text-[11px] text-ink-muted tabular-nums">
+        <span className="td-value w-8 shrink-0 text-end tabular-nums">
           {draft}
         </span>
       </span>
@@ -152,7 +153,7 @@ function NumberControl({
       onKeyDown={(event) => {
         if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) commit()
       }}
-      className={cn(FIELD, 'tabular-nums')}
+      className={cn(FIELD, 'td-value text-end tabular-nums')}
     />
   )
 }
@@ -307,8 +308,22 @@ export function ParamControl({
       control = <JsonControl id={id} value={value} onCommit={onChange} />
       break
   }
+  // A value that fits on a line sits beside its name; anything longer goes under it.
+  const short =
+    label !== null &&
+    (widget.widget === 'select' ||
+      widget.widget === 'number' ||
+      widget.widget === 'slider' ||
+      (widget.widget === 'text' && !widget.multiline))
   return (
-    <span data-widget={widget.widget} className="flex min-w-0 flex-col gap-0.5">
+    <span
+      data-widget={widget.widget}
+      className={
+        short
+          ? 'grid min-w-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-x-2'
+          : 'flex min-w-0 flex-col gap-0.5'
+      }
+    >
       {label}
       {control}
     </span>
