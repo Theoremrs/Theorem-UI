@@ -1,6 +1,6 @@
 // SOURCING: the Notes command registry (components/notes/commands: the Notes commands group, with their shortcuts) and Theorem's Files search through lib/theorem/notes-index/search (the Notes group), as the other groups read their lists; assistant-ui's command-palette element (assistant-ui/elements/command-palette) in coss ui's command dialog backdrop and viewport over a Base UI Dialog, Base UI's glass for menus (glass/menu-glass), @tanstack/react-router (navigation), lib/theorem/models (catalog and pick), lib/theorem/catalog (plugins and skills), lib/theorem/organization (threads across every project)
 import { Dialog } from '@base-ui/react/dialog'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, SVGProps } from 'react'
@@ -52,7 +52,10 @@ import { useMediaHits } from '@/lib/theorem/notes-index/media'
 import { useNoteHits } from '@/lib/theorem/notes-index/search'
 import type { NoteHitBlock } from '@/lib/theorem/notes-index/search'
 import { createNote, noteLibraryKey, primeNote } from '@/lib/theorem/notes'
-import { listPrograms, programKeys } from '@/lib/program/api'
+import {
+  projectOfPatch,
+  usePatchList,
+} from '@/components/patch/patch-sidebar-rows'
 
 installDefaultNotesCommands()
 
@@ -135,11 +138,8 @@ function useGroups(
   const { starred, selected, select } = usePickedModels()
   const { plugins, skills } = useCatalogEntries()
   const { data: organization } = useOrganization()
-  const { data: canvases = [] } = useQuery({
-    queryKey: programKeys.list(),
-    queryFn: listPrograms,
-    retry: false,
-  })
+  // The canvases Spaces lists (components/patch); earlier program canvases are retired.
+  const { data: canvases = [] } = usePatchList()
   const activityHosted = useActivityView((s) => s.hosts > 0)
 
   return useMemo(() => {
@@ -254,29 +254,26 @@ function useGroups(
           void navigate({ to: '/spaces', search: { space: space.projectId } })
         },
       }))
+    const knownSpaces = new Set(projectTitle.keys())
     const canvasEntries: Entry[] = canvases.map((canvas) => {
-      const owningSpaceId =
-        canvas.project_id ??
-        (canvas.space_id?.startsWith('space:project:')
-          ? canvas.space_id.slice('space:project:'.length)
-          : undefined)
+      const owningSpaceId = projectOfPatch(canvas, knownSpaces)
       const owningSpaceTitle = owningSpaceId
         ? projectTitle.get(owningSpaceId)
         : undefined
       return {
-        id: `canvas:${canvas.node_id}`,
-        label: canvas.name || 'Untitled canvas',
+        id: `canvas:${canvas.id}`,
+        label: canvas.title || 'Untitled canvas',
         hint: owningSpaceTitle ?? 'Free canvas',
-        keywords: `canvas space graph ${canvas.intent ?? ''} ${owningSpaceTitle ?? ''}`,
-        Mark: Icon.Graph,
+        keywords: `canvas space ${owningSpaceTitle ?? ''}`,
+        Mark: Icon.Canvas,
         run: () => {
           close()
           if (owningSpaceId) useShell.getState().setProjectId(owningSpaceId)
           void navigate({
             to: '/spaces',
             search: owningSpaceId
-              ? { program: canvas.node_id, space: owningSpaceId }
-              : { program: canvas.node_id },
+              ? { patch: canvas.id, space: owningSpaceId }
+              : { patch: canvas.id },
           })
         },
       }

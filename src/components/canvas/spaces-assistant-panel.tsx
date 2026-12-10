@@ -1,7 +1,11 @@
 // Floating, collapsible live assistant reply surface for Spaces mode.
 // Because the shared bottom Composer floats over `/spaces` while the full Chat
 // `<Thread>` stays mounted behind it, sending a message from Spaces needs an
-// immediate, visible reply & error surface right above the WorkbenchDock.
+// immediate, visible reply & error surface right above the composer.
+// Each turn is labelled with the target it was sent for (lib/canvas/assistant-scope).
+// That target is read from the earlier program canvas document, which no Spaces
+// surface opens any more, so turns are labelled "General chat"; the "return to the
+// canvas this started on" links went with those canvases.
 import { useAuiState } from '@assistant-ui/react'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronDown, ExternalLink, MessageSquare, Sparkles } from 'lucide-react'
@@ -14,7 +18,6 @@ import {
   useSpacesAssistantScope,
 } from '@/lib/canvas/assistant-scope'
 import type { SpacesTurnTarget } from '@/lib/canvas/assistant-scope'
-import { useProgramDoc } from '@/lib/program/store'
 import { cn } from '@/lib/utils'
 
 function extractMessageText(content: readonly unknown[]): {
@@ -53,7 +56,6 @@ export function SpacesAssistantPanel() {
   const isRunning = useAuiState((s) => s.thread.isRunning)
   const threadId = useAuiState((s) => s.threadListItem.remoteId)
   const threadTitle = useAuiState((s) => s.threadListItem.title)
-  const openCanvasId = useProgramDoc((doc) => doc.nodeId)
   const turnTargets = useSpacesAssistantScope((s) => s.turnTargets)
   const latestByThread = useSpacesAssistantScope((s) => s.latestByThread)
   const pendingTarget = useSpacesAssistantScope((s) => s.pendingTarget)
@@ -84,8 +86,9 @@ export function SpacesAssistantPanel() {
     }
   }, [threadId, baseline.threadId, messages.length, isRunning])
 
-  // Measure the live WorkbenchDock container (including any diagnostic pill) so
-  // the assistant panel always sits cleanly above it without overlapping.
+  // Measure a workbench dock container (including any diagnostic pill) so the
+  // assistant panel sits above it without overlapping. The program canvas dock that
+  // rendered this slot is retired; with no dock found the panel sits above the composer.
   useEffect(() => {
     const measure = () => {
       const dock = document.querySelector<HTMLElement>(
@@ -122,7 +125,7 @@ export function SpacesAssistantPanel() {
       mutations?.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [open, openCanvasId, composerInset.bottomPx])
+  }, [open, composerInset.bottomPx])
 
   const sessionMessages = messages.slice(
     Math.min(baseline.count, messages.length),
@@ -198,29 +201,12 @@ export function SpacesAssistantPanel() {
 
   const activeThreadTarget =
     (threadId ? latestByThread[threadId] : undefined) ?? pendingTarget
-  const isFromOtherCanvas = Boolean(
-    activeThreadTarget?.mode === 'canvas' &&
-      activeThreadTarget.canvasNodeId &&
-      openCanvasId &&
-      activeThreadTarget.canvasNodeId !== openCanvasId,
-  )
-
-  const openTargetCanvas = (canvasNodeId: string) => {
-    void navigate({
-      to: '/spaces',
-      search: (prev) => ({
-        ...(prev as Record<string, unknown>),
-        program: canvasNodeId,
-      }),
-    })
-  }
 
   return (
     <section
       aria-label="Spaces assistant replies"
       data-slot="spaces-assistant-panel"
       data-origin-canvas-id={activeThreadTarget?.canvasNodeId ?? ''}
-      data-origin-mismatch={isFromOtherCanvas ? 'true' : undefined}
       style={{ bottom: `${dockBottomPx}px` }}
       className="pointer-events-auto absolute left-1/2 z-30 flex w-[min(620px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-separator/90 bg-raised/96 text-ink shadow-xl backdrop-blur-md"
     >
@@ -276,28 +262,6 @@ export function SpacesAssistantPanel() {
         </div>
       </header>
 
-      {isFromOtherCanvas && activeThreadTarget?.canvasNodeId && (
-        <div
-          data-slot="spaces-assistant-origin-banner"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3.5 py-1.5 text-[11px] text-amber-600 dark:text-amber-300"
-        >
-          <span className="truncate">
-            This activity started on{' '}
-            <strong className="font-semibold">
-              {activeThreadTarget.canvasName ?? 'another canvas'}
-            </strong>{' '}
-            (not the canvas currently open).
-          </span>
-          <button
-            type="button"
-            onClick={() => openTargetCanvas(activeThreadTarget.canvasNodeId!)}
-            className="shrink-0 rounded-md border border-amber-500/35 bg-raised/90 px-2 py-0.5 text-[11px] font-medium text-ink transition-colors hover:bg-hover"
-          >
-            Return to {activeThreadTarget.canvasName ?? 'canvas'}
-          </button>
-        </div>
-      )}
-
       <div
         ref={scrollRef}
         className="max-h-[36dvh] space-y-2.5 overflow-y-auto px-3.5 py-3 text-xs leading-relaxed [overscroll-behavior:contain]"
@@ -331,12 +295,6 @@ export function SpacesAssistantPanel() {
                     turnIdx,
                   ))
             if (isUser && resolvedTarget) lastTarget = resolvedTarget
-            const targetMismatch = Boolean(
-              resolvedTarget?.mode === 'canvas' &&
-                resolvedTarget.canvasNodeId &&
-                openCanvasId &&
-                resolvedTarget.canvasNodeId !== openCanvasId,
-            )
 
             return (
               <div
@@ -359,15 +317,6 @@ export function SpacesAssistantPanel() {
                           }`
                         : 'General chat'}
                     </span>
-                    {targetMismatch && resolvedTarget.canvasNodeId && (
-                      <button
-                        type="button"
-                        onClick={() => openTargetCanvas(resolvedTarget.canvasNodeId!)}
-                        className="font-medium text-amber-600 underline hover:text-amber-500 dark:text-amber-300"
-                      >
-                        Open
-                      </button>
-                    )}
                   </div>
                 )}
                 <div

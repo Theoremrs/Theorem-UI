@@ -1,10 +1,9 @@
 // Focused behavioral tests for Computational Workbench 1.0 & Spaces absorbing Canvas:
-// - WorkbenchDock toolbar semantics, toggle aria-pressed, and 1-click Fix trigger
-// - ContextualInspector closed-at-rest, Parameters+Output primary tabs, `<details>`
-//   secondary disclosures, zero scalar `<input type="range">` sliders
-// - WorkbenchOutputStage live image/HTML/metrics/empty projections from receipt
 // - ComputeMachinePopover live GPU machine connectivity via `/api/chat/v1/machines`
 // - SpacesSidebar grouping canvases under Spaces mirroring Chat Projects -> Threads
+// - the program canvas's node, card, start panel and selection bar views
+// The workbench dock, contextual inspector and output stage were retired with the
+// program canvases Spaces used to open, and their tests with them.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   Outlet,
@@ -27,16 +26,14 @@ import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { SpacesSidebar } from '@/components/canvas/spaces-sidebar'
 import { SidebarProvider } from '@/components/coss/sidebar'
+import { setPatchTransport } from '@/lib/patch/api'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import { useProgramDoc } from '@/lib/program/store'
 import { ComputeMachinePopover } from './compute-machine-popover'
-import { ContextualInspector } from './contextual-inspector'
 import { NoteNodeView } from './program-annotations'
 import { ProgramNodeView } from './program-node'
 import { SelectionBar } from './selection-bar'
 import { StartPanel } from './start-panel'
-import { WorkbenchDock } from './workbench-dock'
-import { WorkbenchOutputStage } from './workbench-output-stage'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -59,7 +56,10 @@ function mockFetch(fn: (input: RequestInfo | URL) => Promise<Response>) {
 beforeAll(() => page.setURL('http://localhost:3000/spaces'))
 afterAll(() => page.setURL('about:blank'))
 
+const afterEachRestore: Array<() => void> = []
+
 afterEach(async () => {
+  for (const restore of afterEachRestore.splice(0)) restore()
   useProgramDoc.getState().close()
   await cleanup()
   globalThis.fetch = originalGlobalFetch
@@ -188,232 +188,6 @@ function openSampleDoc() {
 }
 
 describe('Computational Workbench 1.0 & Spaces absorption', () => {
-  test('WorkbenchDock exposes toolbar semantics, toggle-only aria-pressed, and 1-click Fix trigger', async () => {
-    openSampleDoc()
-    useProgramDoc.getState().setVerdict({
-      status: 'refused',
-      code: 'graph_change_trigger_unbounded',
-      message: 'graph_change triggers require at least one label or property',
-      nodeIds: [],
-    })
-
-    let mode: 'graph' | 'split' | 'output' = 'graph'
-    let inspectorOpen = false
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const router = makeRouter(
-      <QueryClientProvider client={client}>
-        <ReactFlowProvider>
-          <WorkbenchDock
-            representation={mode}
-            onChangeRepresentation={(next) => {
-              mode = next
-            }}
-            inspectorOpen={inspectorOpen}
-            onToggleInspector={() => {
-              inspectorOpen = !inspectorOpen
-            }}
-            canvasViewId="program-view:test"
-          />
-        </ReactFlowProvider>
-      </QueryClientProvider>,
-    )
-
-    const { container } = await render(<RouterProvider router={router} />)
-    const toolbar = await waitFor(() =>
-      container.querySelector<HTMLElement>('[role="toolbar"]'),
-    )
-    expect(toolbar).toBeTruthy()
-    // Live status region must stay outside role="toolbar" (Modern Web Guidance).
-    const statusRegion = container.querySelector('[role="status"]')
-    expect(statusRegion).toBeTruthy()
-    expect(toolbar.contains(statusRegion)).toBe(false)
-
-    // Action buttons (Add, Run) must NOT carry aria-pressed; toggle buttons (Graph, Split, Output, Inspect) MUST.
-    const buttons = Array.from(toolbar.querySelectorAll('button'))
-    const addBtn = buttons.find((b) => b.textContent?.includes('Add'))
-    const runBtn = buttons.find((b) => b.textContent?.includes('Run'))
-    const graphBtn = buttons.find((b) => b.textContent?.trim() === 'Graph')
-    const inspectBtn = buttons.find((b) => b.textContent?.includes('Inspect'))
-    expect(addBtn?.hasAttribute('aria-pressed')).toBe(false)
-    expect(runBtn?.hasAttribute('aria-pressed')).toBe(false)
-    expect(graphBtn?.getAttribute('aria-pressed')).toBe('true')
-    expect(inspectBtn?.getAttribute('aria-pressed')).toBe('false')
-
-    // Actionable diagnostic pill offers 1-click Fix trigger for unbounded graph_change.
-    const fixBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Fix trigger'),
-    )
-    expect(fixBtn).toBeTruthy()
-    await act(async () => {
-      fixBtn?.click()
-    })
-    const fixedTrigger = useProgramDoc.getState().program?.trigger
-    expect(fixedTrigger?.kind).toBe('graph_change')
-    if (fixedTrigger?.kind === 'graph_change') {
-      expect(fixedTrigger.labels.length).toBeGreaterThan(0)
-    }
-
-    // Regression guard: toggling run.active false -> true must never violate Rules of Hooks.
-    await act(async () => {
-      useProgramDoc.getState().beginRun('run:live-1')
-    })
-    await waitFor(() => container.textContent?.includes('Running…'))
-    expect(container.textContent).toContain('Running…')
-  })
-
-  test('ContextualInspector stays closed at rest, prioritizes Parameters+Output, tucks engineering tools in <details>, and uses zero scalar sliders', async () => {
-    openSampleDoc()
-    useProgramDoc.getState().select('transform_1')
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-
-    // Closed at rest
-    const closed = await render(
-      <QueryClientProvider client={client}>
-        <ContextualInspector
-          open={false}
-          pinned={false}
-          onClose={() => {}}
-          onTogglePin={() => {}}
-          onOpenSplit={() => {}}
-          onRun={() => {}}
-          running={false}
-        />
-      </QueryClientProvider>,
-    )
-    expect(closed.container.querySelector('[data-slot="contextual-inspector"]')).toBeNull()
-    await closed.unmount()
-
-    // Open on demand
-    const { container } = await render(
-      <QueryClientProvider client={client}>
-        <ContextualInspector
-          open={true}
-          pinned={false}
-          onClose={() => {}}
-          onTogglePin={() => {}}
-          onOpenSplit={() => {}}
-          onRun={() => {}}
-          running={false}
-        />
-      </QueryClientProvider>,
-    )
-    const aside = container.querySelector('[data-slot="contextual-inspector"]')
-    expect(aside).toBeTruthy()
-    expect(aside?.textContent).toContain('Transform Image')
-    expect(aside?.textContent).toContain('Parameters')
-    expect(aside?.textContent).toContain('Output')
-
-    // Zero ordinary scalar <input type="range"> sliders (CW-06)
-    expect(aside?.querySelectorAll('input[type="range"]').length).toBe(0)
-
-    // Secondary diagnostics are tucked inside collapsed <details> disclosures; zero Permission/Only advise jargon.
-    expect(aside?.textContent).not.toContain('Only advise')
-    const details = Array.from(aside?.querySelectorAll('details') ?? [])
-    expect(details.length).toBeGreaterThanOrEqual(3)
-    for (const disclosure of details) {
-      expect(disclosure.hasAttribute('open')).toBe(false)
-    }
-    const summaries = details.map((d) => d.querySelector('summary')?.textContent ?? '')
-    expect(summaries.some((s) => s.includes('Graph Lisp'))).toBe(true)
-    expect(summaries.some((s) => s.includes('Run log'))).toBe(true)
-  })
-
-  test('WorkbenchOutputStage shows honest empty state before run and renders live transformed image & HTML App iframe from receipt', async () => {
-    openSampleDoc()
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-
-    let ran = false
-    const empty = await render(
-      <QueryClientProvider client={client}>
-        <WorkbenchOutputStage
-          onRun={() => {
-            ran = true
-          }}
-          running={false}
-        />
-      </QueryClientProvider>,
-    )
-    expect(empty.container.textContent).toContain('has not run yet')
-    const runBtn = Array.from(empty.container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Run canvas'),
-    )
-    expect(runBtn).toBeTruthy()
-    await act(async () => {
-      runBtn?.click()
-    })
-    expect(ran).toBe(true)
-    await empty.unmount()
-
-    // Inject evaluated receipt outputs for Transform Image + Publish HTML App
-    useProgramDoc.setState({
-      receipt: {
-        run_id: 'run:1',
-        program_id: 'sha256:img',
-        receipt_id: 'rcpt:1',
-        validation: { program_id: 'sha256:img', checks: [] },
-        events: [],
-        final_liveness: { transform_1: 'dormant', publish_html_1: 'dormant' },
-        tweak_overlay: {},
-        runtime_receipts: {},
-        inspections: {
-          transform_1: {
-            node_id: 'transform_1',
-            pinned: false,
-            stale: false,
-            outputs: {
-              storage: 'inline',
-              value: {
-                assetId: 'asset:transformed-1',
-                contentUrl: '/api/media/v1/assets/asset:transformed-1',
-                width: 320,
-                height: 180,
-                originalWidth: 640,
-                originalHeight: 360,
-                originAssetId: 'asset:orig-1',
-              },
-            },
-          },
-          publish_html_1: {
-            node_id: 'publish_html_1',
-            pinned: false,
-            stale: false,
-            outputs: {
-              storage: 'inline',
-              value: {
-                form: 'html-app',
-                artifactId: 'html:publish_html_1',
-                title: 'Preview Board',
-                revision: 2,
-                publication: {
-                  html: '<!doctype html><html><body><h1>Live Preview</h1></body></html>',
-                },
-              },
-            },
-          },
-        },
-      },
-    })
-    useProgramDoc.getState().select('publish_html_1')
-
-    const live = await render(
-      <QueryClientProvider client={client}>
-        <WorkbenchOutputStage onRun={() => {}} running={false} />
-      </QueryClientProvider>,
-    )
-    const iframe = live.container.querySelector('iframe')
-    expect(iframe).toBeTruthy()
-    expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts')
-    expect(iframe?.getAttribute('srcdoc')).toContain('Live Preview')
-
-    // Switch focus to Transform Image node and verify real dimensions render
-    await act(async () => {
-      useProgramDoc.getState().select('transform_1')
-    })
-    await waitFor(() => live.container.textContent?.includes('320 × 180'))
-    expect(live.container.textContent).toContain('320 × 180')
-    expect(live.container.textContent).toContain('Derived')
-  })
-
   test('ComputeMachinePopover surfaces GPU machines directly from /api/chat/v1/machines', async () => {
     mockFetch(async (input: RequestInfo | URL) => {
       const url = urlOf(input)
@@ -482,32 +256,6 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         )
       }
-      if (url.includes('/api/environment/v1/tools/programmable_graph/call')) {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            result: {
-              ok: true,
-              result: {
-                programs: [
-                  {
-                    node_id: 'prog-free',
-                    name: 'Quick Scratchpad',
-                    node_count: 0,
-                  },
-                  {
-                    node_id: 'prog-1',
-                    name: 'Portrait Lighting Pipeline',
-                    node_count: 4,
-                    project_id: 'proj-design',
-                  },
-                ],
-              },
-            },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        )
-      }
       if (url.includes('/api/spaces/v1/canvases')) {
         return new Response(JSON.stringify({ canvases: [] }), {
           status: 200,
@@ -525,6 +273,33 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
         headers: { 'Content-Type': 'application/json' },
       })
     })
+
+    // The canvases Spaces lists come from the canvas host: one free, one in a Space.
+    const restoreTransport = setPatchTransport(async (request) =>
+      request.action === 'list'
+        ? {
+            result: 'patches',
+            patches: [
+              {
+                id: 'patch-free',
+                title: 'Quick Scratchpad',
+                revision: 1,
+                updated_at: '2026-12-01T00:00:00Z',
+                node_count: 0,
+              },
+              {
+                id: 'patch-1',
+                title: 'Portrait Lighting Pipeline',
+                space_id: 'space:project:proj-design',
+                revision: 3,
+                updated_at: '2026-12-01T00:00:00Z',
+                node_count: 4,
+              },
+            ],
+          }
+        : { result: 'refused', code: 'not_found', message: 'not in this test' },
+    )
+    afterEachRestore.push(restoreTransport)
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const router = makeRouter(

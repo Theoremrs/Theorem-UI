@@ -12,7 +12,6 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
 import CodeMirror, { EditorView } from '@uiw/react-codemirror'
 import type { Extension } from '@uiw/react-codemirror'
 import { Fragment, useMemo, useState } from 'react'
@@ -680,9 +679,12 @@ function Derivation({ derivationId }: { derivationId: string }) {
   )
 }
 
-/** Theorem saves a compound change over the draft, or as a new draft of a published program. */
+/**
+ * Theorem saves a compound change over the draft, or as a new draft of a published
+ * program. Spaces no longer opens program canvases (they are retired), so a new draft
+ * is listed but not navigated to.
+ */
 function useCompoundChange() {
-  const navigate = useNavigate()
   const client = useQueryClient()
   const openId = useProgramDoc((doc) => doc.nodeId)
   return (saved: CompoundChange) => {
@@ -701,7 +703,6 @@ function useCompoundChange() {
       })
     } else {
       void client.invalidateQueries({ queryKey: programKeys.list() })
-      void navigate({ to: '/spaces', search: { program: saved.node_id } })
     }
   }
 }
@@ -738,8 +739,8 @@ function Compound({
     mutationFn: () => collapseNode(programId, node.id),
     onSuccess: changed,
   })
-  const navigate = useNavigate()
   const client = useQueryClient()
+  // The fork is saved and listed; Spaces no longer opens program canvases.
   const fork = useMutation({
     mutationFn: async (interiorProgram: ProgramDefinition) => {
       const copy = await forkProgram(
@@ -749,9 +750,8 @@ function Compound({
       )
       return saveProgram(copy, {})
     },
-    onSuccess: (saved) => {
+    onSuccess: () => {
       void client.invalidateQueries({ queryKey: programKeys.list() })
-      void navigate({ to: '/spaces', search: { program: saved.node_id } })
     },
   })
   const expandedHere =

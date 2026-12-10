@@ -1,13 +1,15 @@
-// Unified Spaces workbench surface (absorbs legacy `/canvas` into `/spaces`):
-//   Spaces (durable spatial organization) -> Unified computational canvas
-//   (Objects · Documents · Programs · Artifacts)
-// Defaults directly to the Unified computational canvas (`ProgramSurface`) while
-// still opening any explicit legacy saved spatial board (`?canvas=...`) cleanly.
+// Unified Spaces workbench surface (absorbs legacy `/canvas` into `/spaces`).
+// A canvas (`?patch=`) opens on the creative engine (`PatchSurface`), and Spaces with
+// nothing chosen opens its start screen (`PatchHome`). Session graphs (`?view=`,
+// `?sessions=`) and legacy saved spatial boards (`?canvas=`) keep their own surfaces.
+// Earlier program canvases are retired: `?program=` is not read, so an old link lands
+// on the start screen.
 import { useSearch } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { useShell } from '@/components/shell/shell-state'
-import { ProgramSurface } from '@/components/program/program-surface'
 import { PatchHome, PatchSurface } from '@/components/patch/patch-surface'
+import { SessionGraphSurface } from '@/components/sessions/session-graph-canvas'
+import { parseScope, scopeParam } from '@/lib/theorem/sessions'
 import type { SpacesSearch } from '@/routes/_chat/spaces'
 import { Canvas } from './canvas'
 import { SpacesAssistantPanel } from './spaces-assistant-panel'
@@ -22,13 +24,13 @@ export function SpacesWorkbench() {
     }
   }, [search.space])
 
-  // A canvas (`?patch=`) opens on the creative engine, and so does Spaces with nothing
-  // chosen. Earlier programs, session graphs and legacy boards keep their own surfaces,
-  // so their deep links still open.
+  const scope = parseScope(search.sessions)
   const surface = search.patch ? (
     <PatchSurface key={search.patch} patchId={search.patch} />
-  ) : search.program || search.view || search.sessions ? (
-    <ProgramSurface />
+  ) : search.view ? (
+    <SessionGraphSurface key={`view:${search.view}`} viewId={search.view} />
+  ) : scope ? (
+    <SessionGraphSurface key={scopeParam(scope)} scope={scope} />
   ) : search.canvas ? (
     <Canvas requestedSpaceId={search.canvas} />
   ) : (

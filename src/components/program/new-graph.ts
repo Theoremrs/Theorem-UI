@@ -1,7 +1,7 @@
-// SOURCING: @tanstack/react-query and @tanstack/react-router over Theorem's blank,
-// gallery_fork and save actions; both start a graph with the same steps.
+// SOURCING: @tanstack/react-query over Theorem's blank, gallery_fork and save
+// actions; both start a graph with the same steps. Spaces no longer opens these
+// program canvases (they are retired), so a new graph is saved but not navigated to.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
 import {
   blankProgram,
   forkStarter,
@@ -24,8 +24,6 @@ type NewGraph = {
   starter?: ProgramDefinition
   /** Fill this blank draft instead of starting another. */
   replacing?: string
-  /** Leave no history entry behind, for a graph nobody asked for by name. */
-  replace?: boolean
   /** Grouping Space (project) this canvas belongs to in the Spaces sidebar. */
   projectId?: string
   /** Underlying theorem-space id associated with this canvas. */
@@ -36,7 +34,6 @@ type NewGraph = {
 
 export function useNewGraph() {
   const client = useQueryClient()
-  const navigate = useNavigate()
   return useMutation({
     mutationFn: async ({
       starter,
@@ -79,23 +76,14 @@ export function useNewGraph() {
         replacing,
       )
     },
-    onSuccess: (saved, { replacing, replace, projectId }) => {
+    onSuccess: (_saved, { replacing }) => {
       void client.invalidateQueries({ queryKey: programKeys.list() })
       if (replacing) {
         // The open graph gives way to its replacement, so nothing of it is saved over it.
         if (useProgramDoc.getState().nodeId === replacing)
           useProgramDoc.getState().close()
         void client.invalidateQueries({ queryKey: programKeys.load(replacing) })
-        return
       }
-      void navigate({
-        to: '/spaces',
-        search: {
-          program: saved.node_id,
-          ...(projectId ? { space: projectId } : {}),
-        },
-        replace,
-      })
     },
   })
 }

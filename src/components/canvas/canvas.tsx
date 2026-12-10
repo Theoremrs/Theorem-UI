@@ -57,7 +57,7 @@ import { useContextMenu } from '@/components/context-actions/context-actions'
 import type { ContextTarget } from '@/components/context-actions/context-actions'
 import { selectedTextIn } from '@/components/notes/note-panel'
 import { ComputeMachinePopover } from '@/components/program/compute-machine-popover'
-import { useNewGraph } from '@/components/program/new-graph'
+import { useNewCanvas } from '@/components/patch/patch-surface'
 import { useFloatingComposerInset } from '@/components/shell/composer-float'
 import { noteSource, useComposer } from './composer-state'
 import { useActiveProject } from '@/components/shell/projects'
@@ -334,7 +334,8 @@ function Surface({
   const flow = useReactFlow<CanvasNode, Edge>()
   const { resolvedTheme } = useTheme()
   const composerInset = useFloatingComposerInset(14)
-  const newWorkflow = useNewGraph()
+  // A canvas started from a board opens on the creative engine, in the board's Space.
+  const startCanvas = useNewCanvas()
   const { spaceId } = seed
   const record = useSpaceRecord(seed)
   const space = record.data?.space
@@ -1043,16 +1044,9 @@ function Surface({
             <MoreHorizontal className="size-3.5" />
           </MenuTrigger>
           <MenuPopup side="bottom" align="start" sideOffset={6}>
-            <MenuItem
-              onClick={() =>
-                newWorkflow.mutate({
-                  projectId,
-                  spaceId,
-                })
-              }
-            >
+            <MenuItem onClick={() => startCanvas.mutate({ projectId })}>
               <Workflow className="size-3.5" />
-              New computational canvas
+              New canvas
             </MenuItem>
             <MenuSeparator />
             <MenuItem
@@ -1144,18 +1138,13 @@ function Surface({
             type="button"
             variant="outline"
             size="sm"
-            disabled={newWorkflow.isPending}
-            onClick={() =>
-              newWorkflow.mutate({
-                projectId,
-                spaceId,
-              })
-            }
+            disabled={startCanvas.isPending}
+            onClick={() => startCanvas.mutate({ projectId })}
             className="h-11 gap-1.5 rounded-xl border-separator bg-raised px-3 text-xs font-medium text-ink shadow-md hover:bg-hover"
-            title="Start a computational workflow canvas in this space"
+            title="Start a new canvas in this space"
           >
             <Workflow aria-hidden="true" className="size-4 text-ink-muted" />
-            Workflow
+            New canvas
           </Button>
         </div>
       </Panel>
