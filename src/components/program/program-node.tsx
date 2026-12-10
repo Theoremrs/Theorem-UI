@@ -398,8 +398,9 @@ function NodeFrame({
           className={cn(
             'grid size-5 shrink-0 place-items-center rounded bg-artifact text-ink-muted',
             state?.ring,
-            !state && outcome === 'cached' && 'text-emerald-400',
-            !state && outcome === 'done' && 'text-emerald-400',
+            !state && stale && 'text-amber-500',
+            !state && !stale && outcome === 'cached' && 'text-emerald-400',
+            !state && !stale && outcome === 'done' && 'text-emerald-400',
           )}
         >
           <Mark className="size-3.5" />
@@ -426,12 +427,16 @@ function NodeFrame({
           </span>
         )}
         {stale && !state && !node.muted && !node.bypassed && (
-          <span
-            className="shrink-0 rounded bg-amber-500/12 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-400"
-            title="Upstream inputs changed since last run"
+          <button
+            type="button"
+            data-slot="node-stale-badge"
+            className="nodrag inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-500 hover:bg-amber-500/25"
+            title="Previous result: inputs changed since last run — Run to update"
+            onClick={() => openInspector(id)}
           >
-            Stale
-          </span>
+            <span className="size-1.5 rounded-full bg-amber-500" />
+            Previous
+          </button>
         )}
         {pinned && (
           <Icon.Pin
@@ -448,14 +453,15 @@ function NodeFrame({
             title={`Lint ${lint}`}
           />
         )}
-        {outcome && zoomTier !== 'far' && !node.muted && !node.bypassed && (
+        {outcome && !stale && zoomTier !== 'far' && !node.muted && !node.bypassed && (
           <button
             type="button"
-            className="nodrag inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-400 hover:bg-emerald-500/20"
-            title="Inspect node output"
+            data-slot="node-current-badge"
+            className="nodrag inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-500 hover:bg-emerald-500/20"
+            title="Current output — click to inspect"
             onClick={() => openInspector(id)}
           >
-            <span className="size-1.5 rounded-full bg-emerald-400" />
+            <span className="size-1.5 rounded-full bg-emerald-500" />
             {formatDisplayLabel(outcome)}
           </button>
         )}
@@ -640,7 +646,7 @@ export const ProgramNodeView = memo(function ProgramNodeView({
         <ChosenAffordance node={node} />
         {/* Viewer-first TouchDesigner ordering: live output stage sits above parameters */}
         {node.block_id !== 'theorem.media.image_input' && (
-          <NodeOutputPreview nodeId={id} />
+          <NodeOutputPreview nodeId={id} stale={data.stale} />
         )}
         {zoomTier !== 'far' && (
           <ParameterWidgets
@@ -680,13 +686,16 @@ function ViewOutputButton({ nodeId }: { nodeId: string }) {
 function NodeOutputPreview({
   nodeId,
   compact = false,
+  stale = false,
 }: {
   nodeId: string
   compact?: boolean
+  stale?: boolean
 }) {
   const outputRef = useProgramDoc(
     (doc) => doc.receipt?.inspections[nodeId]?.outputs,
   )
+  const runId = useProgramDoc((doc) => doc.receipt?.run_id)
   const raw =
     outputRef && 'value' in outputRef && outputRef.value && typeof outputRef.value === 'object'
       ? (outputRef.value as Record<string, unknown>)
@@ -742,12 +751,38 @@ function NodeOutputPreview({
       : undefined
     const vertexCount =
       typeof raw.vertexCount === 'number' ? raw.vertexCount : undefined
+    const modelId =
+      typeof raw.modelId === 'string' &&
+      raw.modelId.trim() &&
+      raw.modelId !== 'user:upload' &&
+      raw.modelId !== 'theorem:image-transform'
+        ? raw.modelId.trim()
+        : undefined
     return (
       <div
         data-slot="node-output-preview"
+        data-stale={stale ? 'true' : undefined}
         className="border-t border-separator/80 px-2.5 py-2"
       >
-        <div className="group/preview relative overflow-hidden rounded border border-separator/70 bg-sheet">
+        {stale && !compact && (
+          <div
+            data-slot="node-output-stale-banner"
+            className="mb-1.5 flex items-center justify-between gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 font-sans text-[10px] font-medium text-amber-600 dark:text-amber-300"
+          >
+            <span>Previous result · Inputs changed</span>
+            {runId && (
+              <span className="shrink-0 opacity-80 tabular-nums">
+                #{runId.slice(-6)}
+              </span>
+            )}
+          </div>
+        )}
+        <div
+          className={cn(
+            'group/preview relative overflow-hidden rounded border bg-sheet',
+            stale ? 'border-amber-500/40' : 'border-separator/70',
+          )}
+        >
           <img
             src={`${directContentUrl}?variant=preview&maxEdge=1024`}
             alt={directAssetId ?? nodeId}
@@ -815,14 +850,16 @@ function NodeOutputPreview({
         ) : null}
         {!compact && (
           <div className="mt-1 flex items-center justify-between gap-1 font-sans text-[11px] text-ink-muted tabular-nums">
-            <span className="truncate">
+            <span className="truncate" title={modelId ?? directAssetId}>
               {widthPx && heightPx
                 ? `${widthPx} × ${heightPx}`
                 : obsCount !== undefined
                   ? `${obsCount} view${obsCount === 1 ? '' : 's'}${vertexCount ? ` · ${vertexCount.toLocaleString()} verts` : ''}`
-                  : origin
-                    ? 'Derived image'
-                    : 'Durable asset'}
+                  : modelId
+                    ? modelId.split('/').pop()
+                    : origin
+                      ? 'Derived image'
+                      : 'Saved image'}
             </span>
             <ViewOutputButton nodeId={nodeId} />
           </div>

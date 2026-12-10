@@ -51,6 +51,10 @@ import {
 } from './response-styles'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
 import { useShell } from '@/components/shell/shell-state'
+import {
+  buildSpacesCanvasContextReference,
+  useSpacesAssistantScope,
+} from '@/lib/canvas/assistant-scope'
 import { documentThreadIds } from '@/lib/documents/ask-store'
 import { settleKitExpression, useKitClock, useKitSource } from '@/lib/kit/store'
 import {
@@ -1108,10 +1112,36 @@ function useTheoremThreadRuntime() {
           const { id: localId, remoteId: existingId } = aui.threadListItem.getState()
           const recipient = agentTurnOptions(existingId ?? localId, localId)
           const draft = recipientDraftKey(localId, recipient.agent ?? null)
-          const references = given ?? (options.runConfig.custom?.theoremRunInput === true
+          const composerRefs = given ?? (options.runConfig.custom?.theoremRunInput === true
             ? [] : useComposerReferences.getState().forDraft(draft))
+          const inSpaces =
+            typeof window !== 'undefined' &&
+            window.location.pathname.startsWith('/spaces')
+          const spacesScope =
+            inSpaces &&
+            !given &&
+            options.runConfig.custom?.theoremRunInput !== true
+              ? buildSpacesCanvasContextReference()
+              : undefined
+          const references = spacesScope?.reference
+            ? [...composerRefs, spacesScope.reference]
+            : composerRefs
           const isNew = !existingId
           const { remoteId } = await aui.threadListItem.initialize()
+          if (spacesScope) {
+            const lastUser = [...options.messages]
+              .reverse()
+              .find((m) => m.role === 'user')
+            const userTurnIndex = options.messages.filter(
+              (m) => m.role === 'user',
+            ).length
+            useSpacesAssistantScope.getState().recordSendTarget(
+              remoteId,
+              lastUser?.id,
+              Math.max(0, userTurnIndex - 1),
+              spacesScope.target,
+            )
+          }
           // A new chat's response settings were kept as a draft until it had a thread to belong to.
           if (isNew) useGenerationOverrides.getState().adopt(remoteId)
           // The override belongs on the thread; what is not there yet goes with the turn below.
@@ -1131,7 +1161,7 @@ function useTheoremThreadRuntime() {
           } : options
           const turn = runTurn(remoteId,composed,modelTurnOptions,()=>{
             // Recovery replays its saved request; only a newly accepted send consumes these references.
-            if (!given) useComposerReferences.getState().consumeForDraft(draft, references)
+            if (!given) useComposerReferences.getState().consumeForDraft(draft, composerRefs)
             consumePendingStyle(remoteId, style.responseStyle, queryClient)
           })
           for await (const step of timed(turn)) {

@@ -40,6 +40,7 @@ import {
 } from '@/components/coss/popover'
 import { Button } from '@/components/ui/button'
 import { useFloatingComposerInset } from '@/components/shell/composer-float'
+import { useSpacesAssistantScope } from '@/lib/canvas/assistant-scope'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { freeSpot } from '@/lib/free-spot'
 import {
@@ -51,6 +52,7 @@ import {
   saveProgram,
 } from '@/lib/program/api'
 import { relayoutProgram } from '@/lib/program/flow'
+import { formatDisplayLabel } from '@/lib/program/parameters'
 import { startProgramRun } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
@@ -204,6 +206,7 @@ export function WorkbenchDock({
   useDockRovingFallback(toolbarRef)
 
   const program = useProgramDoc((doc) => doc.program)
+  const openId = useProgramDoc((doc) => doc.nodeId)
   const selection = useProgramDoc((doc) => doc.selection)
   const selected = useProgramDoc((doc) => doc.selected)
   const verdict = useProgramDoc((doc) => doc.verdict)
@@ -232,11 +235,22 @@ export function WorkbenchDock({
   const canRedo = useProgramDoc((doc) => doc.future.length > 0)
   const undo = useProgramDoc((doc) => doc.undo)
   const redo = useProgramDoc((doc) => doc.redo)
+  const scopeMode = useSpacesAssistantScope((s) => s.mode)
+  const toggleScopeMode = useSpacesAssistantScope((s) => s.toggleMode)
 
   const hasNodes = (program?.nodes.length ?? 0) > 0
   const selectedNodeIds = selection.filter((id) =>
     program?.nodes.some((n) => n.id === id),
   )
+  const selectedNodeLabel =
+    selectedNodeIds.length === 1
+      ? (() => {
+          const found = program?.nodes.find((n) => n.id === selectedNodeIds[0])
+          return found ? found.contract?.name || formatDisplayLabel(found.id) : undefined
+        })()
+      : selectedNodeIds.length > 1
+        ? `${selectedNodeIds.length} nodes`
+        : undefined
 
   const fork = useMutation({
     mutationFn: async () => {
@@ -751,6 +765,53 @@ export function WorkbenchDock({
           </Menu>
         </div>
       </div>
+
+      {/* Explicit composer target scope indicator directly above the floating composer (`MM-06`) */}
+      {program && (
+        <div
+          data-slot="spaces-composer-target"
+          data-scope-mode={scopeMode}
+          data-target-canvas-id={scopeMode === 'canvas' ? (openId ?? '') : ''}
+          className="pointer-events-auto flex max-w-full items-center gap-2 rounded-full border border-separator/85 bg-raised/92 px-3 py-1 text-[11px] text-ink-muted shadow-xs backdrop-blur-md"
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              'size-1.5 shrink-0 rounded-full',
+              scopeMode === 'canvas' ? 'bg-primary' : 'bg-ink-faint',
+            )}
+          />
+          <span className="truncate">
+            {scopeMode === 'canvas' ? (
+              <>
+                <span className="font-medium text-ink">Target:</span>{' '}
+                <span className="text-ink">{program.name || 'Untitled canvas'}</span>
+                {' · '}
+                <span>{selectedNodeLabel ?? 'Whole canvas'}</span>
+              </>
+            ) : (
+              <>
+                <span className="font-medium text-ink">Target:</span> General chat
+                (canvas detached)
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              toggleScopeMode()
+              setStatusMessage(
+                scopeMode === 'canvas'
+                  ? 'Switched assistant target to General chat'
+                  : `Switched assistant target to ${program.name || 'this canvas'}`,
+              )
+            }}
+            className="shrink-0 rounded-full border border-separator/80 bg-sheet/80 px-2 py-0.5 text-[10px] font-medium text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            {scopeMode === 'canvas' ? 'General chat' : 'Target canvas'}
+          </button>
+        </div>
+      )}
 
       {/* Live region kept strictly outside role="toolbar" per Modern Web Guidance */}
       <p role="status" aria-live="polite" className="sr-only">

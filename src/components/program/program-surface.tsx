@@ -25,6 +25,10 @@ import type { LintSeverity } from '@/lib/program/compute'
 import type { ProgramDefinition } from '@/lib/program/contracts'
 import { layoutProgram } from '@/lib/program/flow'
 import type { ProgramNodeData } from '@/lib/program/flow'
+import {
+  computeNodeInputSignatures,
+  evaluateNodeFreshness,
+} from '@/lib/program/freshness'
 import { reattachProgramRun, stopFollowing } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
@@ -318,6 +322,8 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
   const program = useProgramDoc((doc) => doc.program)
   const openId = useProgramDoc((doc) => doc.nodeId)
   const receipt = useProgramDoc((doc) => doc.receipt)
+  const receiptBasis = useProgramDoc((doc) => doc.receiptBasis)
+  const tweaks = useProgramDoc((doc) => doc.tweaks)
   const pins = useProgramDoc((doc) => doc.layout.pins)
   const diagnostics = useProgramDoc((doc) => doc.diagnostics)
   const proposal = useProgramDoc((doc) => doc.proposal)
@@ -398,12 +404,21 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
 
   const extras = useMemo(() => {
     const out: Record<string, Partial<ProgramNodeData>> = {}
+    const currentSignatures = program
+      ? computeNodeInputSignatures(program, tweaks, pins)
+      : {}
     for (const id of Object.keys(pins ?? {})) out[id] = { pinned: true }
     for (const inspection of Object.values(receipt?.inspections ?? {})) {
+      const freshness = evaluateNodeFreshness(
+        inspection.node_id,
+        currentSignatures,
+        receipt,
+        receiptBasis,
+      )
       out[inspection.node_id] = {
         ...out[inspection.node_id],
         pinned: inspection.pinned || out[inspection.node_id]?.pinned,
-        stale: inspection.stale,
+        stale: freshness.isStale,
       }
     }
     for (const [id, found] of Object.entries(diagnostics)) {
@@ -429,7 +444,7 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
       }
     }
     return out
-  }, [pins, receipt, diagnostics, verdict, proposal])
+  }, [program, tweaks, pins, receipt, receiptBasis, diagnostics, verdict, proposal])
 
   if (loaded.isError) {
     return (

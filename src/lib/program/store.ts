@@ -24,6 +24,8 @@ import type {
 } from './api'
 import { validateEdge } from './api'
 import { nodeIdFor } from './flow'
+import { computeNodeInputSignatures } from './freshness'
+import type { RunBasis } from './freshness'
 import { declaredParameters } from './parameters'
 
 type Positions = Record<string, { x: number; y: number }>
@@ -41,6 +43,7 @@ export type ProgramVerdict =
 
 const GROUP_PADDING = { top: 48, side: 24 }
 const MAX_HISTORY = 40
+const HISTORY_COALESCE_MS = 800
 
 type HistorySnapshot = {
   program: ProgramDefinition
@@ -67,6 +70,10 @@ type ProgramDoc = {
   proposal: PendingProposal | undefined
   proposalPlaces: Positions
   receipt: ProgramRunReceipt | undefined
+  /** Input signatures captured when the receipt's run started (`MM-02`). */
+  receiptBasis: RunBasis | undefined
+  /** Input signatures captured when the currently active run started (`MM-02`). */
+  activeRunBasis: RunBasis | undefined
   /** The run being followed: its events as they arrive, until a receipt replaces them. */
   run: LiveRun | undefined
   liveness: Record<string, ProcessLiveness>
@@ -86,8 +93,15 @@ type ProgramDoc = {
   /** Bounded undo / redo history snapshots for the open canvas. */
   past: Array<HistorySnapshot>
   future: Array<HistorySnapshot>
+  /** Internal coalescing metadata for rapid typing edits (`MM-01`). */
+  historyGroupKey: string | undefined
+  historyGroupAt: number
+  /** Pre-drag snapshot for coalescing node drags into one undoable step (`MM-01`). */
+  dragBaseline: HistorySnapshot | undefined
   undo: () => void
   redo: () => void
+  beginMoveTransaction: () => void
+  commitMoveTransaction: () => void
   open: (loaded: LoadedProgram, positions: Positions) => void
   close: () => void
   saved: (nodeId: string, contentId: string, definition: number) => void
@@ -113,6 +127,7 @@ type ProgramDoc = {
   duplicateNodes: (nodeIds: Array<string>) => Array<string>
   patchNode: (nodeId: string, patch: Partial<ProgramNode>) => void
   removeNode: (nodeId: string) => void
+  removeNodes: (nodeIds: Array<string>) => void
   setIdentity: (identity: { name?: string; intent?: string }) => void
   setSpaceMembership: (membership: {
     projectId: string | undefined
@@ -142,8 +157,8 @@ type ProgramDoc = {
   attach: (nodeId: string, attachment: NodeAttachment) => void
   detach: (nodeId: string, attachmentId: string) => void
   setLisp: (revisions: ProgramLayout['lisp']) => void
-  report: (receipt: ProgramRunReceipt) => void
-  beginRun: (runId?: string) => void
+  report: (receipt: ProgramRunReceipt, basis?: RunBasis) => void
+  beginRun: (runId?: string, basis?: RunBasis) => void
   runStarted: (runId: string) => void
   runEvent: (event: LiveRunEvent) => void
   runSettled: (failure?: string, failureNode?: string) => void
@@ -183,36 +198,132 @@ function withChosenBindings(program: ProgramDefinition): ProgramDefinition {
   }
 }
 
-const edited = (
-  doc: ProgramDoc,
-  program: ProgramDefinition,
-): Pick<
-  ProgramDoc,
-  'program' | 'revision' | 'definitionRevision' | 'run' | 'past' | 'future'
-> => {
-  const past = doc.program
-    ? [
-        ...doc.past.slice(-(MAX_HISTORY - 1)),
-        { program: doc.program, layout: doc.layout, positions: doc.positions },
-      ]
-    : doc.past
+function snapshotOf(doc: ProgramDoc): HistorySnapshot | undefined {
+  if (!doc.program) return undefined
   return {
-    program,
-    revision: doc.revision + 1,
-    definitionRevision: doc.definitionRevision + 1,
-    // Clear stale run failure banner as soon as the user edits the graph.
-    run: doc.run?.failure
-      ? { ...doc.run, failure: undefined, failureNode: undefined }
-      : doc.run,
-    past,
-    future: [],
+    program: doc.program,
+    layout: doc.layout,
+    positions: doc.positions,
   }
 }
 
-const laidOut = (doc: ProgramDoc, layout: ProgramLayout) => ({
+/**
+ * Push an undo boundary and ALWAYS invalidate the redo branch (`MM-01`).
+ * Coalesces rapid consecutive typing edits on the same target key within 800ms
+ * while still clearing `future` immediately on any mutation after Undo.
+ */
+function recordHistory(
+  doc: ProgramDoc,
+  coalesceKey?: string,
+): Pick<
+  ProgramDoc,
+  'past' | 'future' | 'historyGroupKey' | 'historyGroupAt' | 'dragBaseline'
+> {
+  const now = Date.now()
+  const snap = snapshotOf(doc)
+  if (
+    coalesceKey &&
+    doc.historyGroupKey === coalesceKey &&
+    now - doc.historyGroupAt < HISTORY_COALESCE_MS &&
+    doc.past.length > 0
+  ) {
+    return {
+      past: doc.past,
+      future: [],
+      historyGroupKey: coalesceKey,
+      historyGroupAt: now,
+      dragBaseline: undefined,
+    }
+  }
+  const past = snap
+    ? [...doc.past.slice(-(MAX_HISTORY - 1)), snap]
+    : doc.past
+  return {
+    past,
+    future: [],
+    historyGroupKey: coalesceKey,
+    historyGroupAt: coalesceKey ? now : 0,
+    dragBaseline: undefined,
+  }
+}
+
+const edited = (
+  doc: ProgramDoc,
+  program: ProgramDefinition,
+  coalesceKey?: string,
+): Pick<
+  ProgramDoc,
+  | 'program'
+  | 'revision'
+  | 'definitionRevision'
+  | 'run'
+  | 'past'
+  | 'future'
+  | 'historyGroupKey'
+  | 'historyGroupAt'
+  | 'dragBaseline'
+> => ({
+  program,
+  revision: doc.revision + 1,
+  definitionRevision: doc.definitionRevision + 1,
+  // Clear stale run failure banner as soon as the user edits the graph.
+  run: doc.run?.failure
+    ? { ...doc.run, failure: undefined, failureNode: undefined }
+    : doc.run,
+  ...recordHistory(doc, coalesceKey),
+})
+
+/** Layout-only mutation: undoable and clears redo branch, without bumping `definitionRevision`. */
+const laidOut = (
+  doc: ProgramDoc,
+  layout: ProgramLayout,
+  coalesceKey?: string,
+) => ({
+  layout,
+  revision: doc.revision + 1,
+  ...recordHistory(doc, coalesceKey),
+})
+
+/** Per-frame drag update without creating per-pixel undo history entries (`MM-01`). */
+const laidOutRaw = (doc: ProgramDoc, layout: ProgramLayout) => ({
   layout,
   revision: doc.revision + 1,
 })
+
+function layoutOrPositionsMoved(before: HistorySnapshot, doc: ProgramDoc): boolean {
+  const keys = new Set([
+    ...Object.keys(before.positions),
+    ...Object.keys(doc.positions),
+  ])
+  for (const key of keys) {
+    const a = before.positions[key]
+    const b = doc.positions[key]
+    if (!a || !b || a.x !== b.x || a.y !== b.y) return true
+  }
+  const prevNotes = before.layout.notes ?? []
+  const nextNotes = doc.layout.notes ?? []
+  if (prevNotes.length !== nextNotes.length) return true
+  for (let i = 0; i < prevNotes.length; i++) {
+    if (
+      prevNotes[i]!.x !== nextNotes[i]!.x ||
+      prevNotes[i]!.y !== nextNotes[i]!.y
+    ) {
+      return true
+    }
+  }
+  const prevGroups = before.layout.groups ?? []
+  const nextGroups = doc.layout.groups ?? []
+  if (prevGroups.length !== nextGroups.length) return true
+  for (let i = 0; i < prevGroups.length; i++) {
+    if (
+      prevGroups[i]!.x !== nextGroups[i]!.x ||
+      prevGroups[i]!.y !== nextGroups[i]!.y
+    ) {
+      return true
+    }
+  }
+  return false
+}
 
 /** Where a node is on the canvas, whichever group it is positioned inside. */
 function absolute(doc: ProgramDoc, id: string) {
@@ -255,6 +366,8 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
   proposal: undefined,
   proposalPlaces: {},
   receipt: undefined,
+  receiptBasis: undefined,
+  activeRunBasis: undefined,
   run: undefined,
   liveness: {},
   outcomes: {},
@@ -266,11 +379,15 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
   generation: 0,
   past: [],
   future: [],
+  historyGroupKey: undefined,
+  historyGroupAt: 0,
+  dragBaseline: undefined,
   undo: () =>
     set((doc) => {
       if (!doc.program || doc.past.length === 0) return doc
       const previous = doc.past[doc.past.length - 1]
       if (!previous) return doc
+      const programChanged = previous.program !== doc.program
       return {
         program: previous.program,
         layout: previous.layout,
@@ -280,8 +397,13 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
           { program: doc.program, layout: doc.layout, positions: doc.positions },
           ...doc.future.slice(0, MAX_HISTORY - 1),
         ],
+        historyGroupKey: undefined,
+        historyGroupAt: 0,
+        dragBaseline: undefined,
         revision: doc.revision + 1,
-        definitionRevision: doc.definitionRevision + 1,
+        definitionRevision: programChanged
+          ? doc.definitionRevision + 1
+          : doc.definitionRevision,
         run: doc.run?.failure
           ? { ...doc.run, failure: undefined, failureNode: undefined }
           : doc.run,
@@ -292,6 +414,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       if (!doc.program || doc.future.length === 0) return doc
       const [next, ...rest] = doc.future
       if (!next) return doc
+      const programChanged = next.program !== doc.program
       return {
         program: next.program,
         layout: next.layout,
@@ -301,8 +424,33 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
           { program: doc.program, layout: doc.layout, positions: doc.positions },
         ],
         future: rest,
+        historyGroupKey: undefined,
+        historyGroupAt: 0,
+        dragBaseline: undefined,
         revision: doc.revision + 1,
-        definitionRevision: doc.definitionRevision + 1,
+        definitionRevision: programChanged
+          ? doc.definitionRevision + 1
+          : doc.definitionRevision,
+      }
+    }),
+  beginMoveTransaction: () =>
+    set((doc) => {
+      const snap = snapshotOf(doc)
+      return snap ? { dragBaseline: snap } : doc
+    }),
+  commitMoveTransaction: () =>
+    set((doc) => {
+      const baseline = doc.dragBaseline
+      if (!baseline) return doc
+      if (!layoutOrPositionsMoved(baseline, doc)) {
+        return { dragBaseline: undefined }
+      }
+      return {
+        past: [...doc.past.slice(-(MAX_HISTORY - 1)), baseline],
+        future: [],
+        historyGroupKey: undefined,
+        historyGroupAt: 0,
+        dragBaseline: undefined,
       }
     }),
   open: (loaded, positions) => {
@@ -328,6 +476,8 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       proposal: undefined,
       proposalPlaces: {},
       receipt: undefined,
+      receiptBasis: undefined,
+      activeRunBasis: undefined,
       run: undefined,
       liveness: {},
       outcomes: {},
@@ -338,6 +488,9 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       generation: get().generation + 1,
       past: [],
       future: [],
+      historyGroupKey: undefined,
+      historyGroupAt: 0,
+      dragBaseline: undefined,
     })
   },
   close: () =>
@@ -350,9 +503,14 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       selection: [],
       proposal: undefined,
       receipt: undefined,
+      receiptBasis: undefined,
+      activeRunBasis: undefined,
       run: undefined,
       past: [],
       future: [],
+      historyGroupKey: undefined,
+      historyGroupAt: 0,
+      dragBaseline: undefined,
     })),
   saved: (nodeId, contentId, definition) =>
     set({ nodeId, contentId, savedDefinition: definition }),
@@ -373,12 +531,12 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
   setVerdict: (verdict) => set({ verdict }),
   setIdentity: (identity) =>
     set((doc) =>
-      doc.program ? edited(doc, { ...doc.program, ...identity }) : {},
+      doc.program ? edited(doc, { ...doc.program, ...identity }, 'identity') : {},
     ),
   place: (nodeId, x, y) =>
     set((doc) => {
       if (doc.layout.notes?.some((note) => note.id === nodeId)) {
-        return laidOut(doc, {
+        return laidOutRaw(doc, {
           ...doc.layout,
           notes: doc.layout.notes.map((note) =>
             note.id === nodeId ? { ...note, x, y } : note,
@@ -386,7 +544,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
         })
       }
       if (doc.layout.groups?.some((group) => group.id === nodeId)) {
-        return laidOut(doc, {
+        return laidOutRaw(doc, {
           ...doc.layout,
           groups: doc.layout.groups.map((group) =>
             group.id === nodeId ? { ...group, x, y } : group,
@@ -411,12 +569,16 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
     }),
   patchNote: (id, patch) =>
     set((doc) =>
-      laidOut(doc, {
-        ...doc.layout,
-        notes: doc.layout.notes?.map((note) =>
-          note.id === id ? { ...note, ...patch } : note,
-        ),
-      }),
+      laidOut(
+        doc,
+        {
+          ...doc.layout,
+          notes: doc.layout.notes?.map((note) =>
+            note.id === id ? { ...note, ...patch } : note,
+          ),
+        },
+        `note:${id}`,
+      ),
     ),
   removeNote: (id) =>
     set((doc) =>
@@ -485,12 +647,16 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
     }),
   patchGroup: (id, patch) =>
     set((doc) =>
-      laidOut(doc, {
-        ...doc.layout,
-        groups: doc.layout.groups?.map((group) =>
-          group.id === id ? { ...group, ...patch } : group,
-        ),
-      }),
+      laidOut(
+        doc,
+        {
+          ...doc.layout,
+          groups: doc.layout.groups?.map((group) =>
+            group.id === id ? { ...group, ...patch } : group,
+          ),
+        },
+        `group:${id}`,
+      ),
     ),
   setRoute: (edgeId, route) =>
     set((doc) => {
@@ -518,6 +684,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       return {
         positions: { ...doc.positions, ...updates },
         revision: doc.revision + 1,
+        ...recordHistory(doc),
       }
     }),
   duplicateNodes: (nodeIds) => {
@@ -580,17 +747,19 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
         ),
       })
     }),
-  removeNode: (nodeId) =>
+  removeNode: (nodeId) => get().removeNodes([nodeId]),
+  removeNodes: (nodeIds) =>
     set((doc) => {
-      if (!doc.program) return doc
+      if (!doc.program || nodeIds.length === 0) return doc
+      const gone = new Set(nodeIds)
       return {
         ...edited(
           doc,
           withChosenBindings({
             ...doc.program,
-            nodes: doc.program.nodes.filter((node) => node.id !== nodeId),
+            nodes: doc.program.nodes.filter((node) => !gone.has(node.id)),
             edges: doc.program.edges.filter(
-              (edge) => edge.from_node !== nodeId && edge.to_node !== nodeId,
+              (edge) => !gone.has(edge.from_node) && !gone.has(edge.to_node),
             ),
           }),
         ),
@@ -598,11 +767,11 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
           ...doc.layout,
           groups: doc.layout.groups?.map((group) => ({
             ...group,
-            members: group.members.filter((id) => id !== nodeId),
+            members: group.members.filter((id) => !gone.has(id)),
           })),
         },
-        selected: doc.selected === nodeId ? undefined : doc.selected,
-        selection: doc.selection.filter((id) => id !== nodeId),
+        selected: doc.selected && gone.has(doc.selected) ? undefined : doc.selected,
+        selection: doc.selection.filter((id) => !gone.has(id)),
       }
     }),
   setSpaceMembership: ({ projectId, spaceId }) =>
@@ -633,16 +802,20 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
   setParameter: (nodeId, name, value) =>
     set((doc) => {
       if (!doc.program) return doc
-      return edited(doc, {
-        ...doc.program,
-        nodes: doc.program.nodes.map((node) => {
-          if (node.id !== nodeId) return node
-          const parameters = { ...node.parameters }
-          if (value === undefined) delete parameters[name]
-          else parameters[name] = value as JsonValue
-          return { ...node, parameters }
-        }),
-      })
+      return edited(
+        doc,
+        {
+          ...doc.program,
+          nodes: doc.program.nodes.map((node) => {
+            if (node.id !== nodeId) return node
+            const parameters = { ...node.parameters }
+            if (value === undefined) delete parameters[name]
+            else parameters[name] = value as JsonValue
+            return { ...node, parameters }
+          }),
+        },
+        `param:${nodeId}:${name}`,
+      )
     }),
   promoteParameter: (nodeId, name, shapeId) =>
     set((doc) => {
@@ -791,20 +964,53 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       layout: { ...doc.layout, lisp },
       revision: doc.revision + 1,
     })),
-  report: (receipt) =>
-    set({
-      receipt,
-      liveness: receipt.final_liveness,
+  report: (receipt, basis) =>
+    set((doc) => {
+      const resolvedBasis: RunBasis | undefined =
+        basis ??
+        doc.activeRunBasis ??
+        (doc.program
+          ? {
+              runId: receipt.run_id,
+              definitionRevision: doc.definitionRevision,
+              nodeSignatures: computeNodeInputSignatures(
+                doc.program,
+                doc.tweaks,
+                doc.layout.pins,
+              ),
+            }
+          : undefined)
+      return {
+        receipt,
+        receiptBasis: resolvedBasis
+          ? { ...resolvedBasis, runId: receipt.run_id }
+          : undefined,
+        activeRunBasis: undefined,
+        liveness: receipt.final_liveness,
+      }
     }),
   setLiveness: (nodeId, liveness) =>
     set((doc) => ({ liveness: { ...doc.liveness, [nodeId]: liveness } })),
-  beginRun: (runId) =>
-    set({
+  beginRun: (runId, basis) =>
+    set((doc) => ({
       run: { runId, events: [], active: true },
-      receipt: undefined,
+      // Keep the last successful receipt visible while a rerun executes or if it fails (`MM-02`).
+      activeRunBasis:
+        basis ??
+        (doc.program
+          ? {
+              runId,
+              definitionRevision: doc.definitionRevision,
+              nodeSignatures: computeNodeInputSignatures(
+                doc.program,
+                doc.tweaks,
+                doc.layout.pins,
+              ),
+            }
+          : undefined),
       liveness: {},
       outcomes: {},
-    }),
+    })),
   runStarted: (runId) =>
     set((doc) => ({
       run: doc.run && { ...doc.run, runId },
@@ -1120,7 +1326,7 @@ export async function insertNode(
     to_node: edge.to_node === node.id ? placed.id : edge.to_node,
   }))
   useProgramDoc.setState({
-    program: {
+    ...edited(doc, {
       ...doc.program,
       nodes: [...doc.program.nodes, placed],
       edges: [
@@ -1134,13 +1340,11 @@ export async function insertNode(
         ),
         ...wires,
       ],
-    },
+    }),
     verdicts: { ...doc.verdicts, ...judged.verdicts },
     positions: { ...doc.positions, [placed.id]: at },
     selected: placed.id,
     selection: [placed.id],
-    revision: doc.revision + 1,
-    definitionRevision: doc.definitionRevision + 1,
   })
   return {}
 }
@@ -1158,15 +1362,13 @@ export function insertImageNode(
     parameters: { ...(node.parameters ?? {}), assetId },
   }
   useProgramDoc.setState({
-    program: {
+    ...edited(doc, {
       ...doc.program,
       nodes: [...doc.program.nodes, placed],
-    },
+    }),
     positions: { ...doc.positions, [placed.id]: at },
     selected: placed.id,
     selection: [placed.id],
-    revision: doc.revision + 1,
-    definitionRevision: doc.definitionRevision + 1,
   })
   return placed.id
 }
@@ -1224,16 +1426,14 @@ export async function spliceExisting(
   // Another drop, or an edit, may have wired the node or moved the wire meanwhile.
   if (!doc.program || !spliceable(doc.program, nodeId, edgeId)) return {}
   useProgramDoc.setState({
-    program: {
+    ...edited(doc, {
       ...doc.program,
       edges: [
         ...doc.program.edges.filter((edge) => edge.id !== edgeId),
         ...judged.edges,
       ],
-    },
+    }),
     verdicts: { ...doc.verdicts, ...judged.verdicts },
-    revision: doc.revision + 1,
-    definitionRevision: doc.definitionRevision + 1,
   })
   return { spliced: true }
 }

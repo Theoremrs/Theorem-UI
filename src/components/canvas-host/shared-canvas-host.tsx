@@ -161,6 +161,7 @@ export type SharedCanvasHostProps<
   connectionMode?: ConnectionMode
   connectionLineType?: ConnectionLineType
   onBeforeDelete?: OnBeforeDelete<TNode, TEdge>
+  onNodeDragStart?: OnNodeDrag<TNode>
   onNodeDragStop?: OnNodeDrag<TNode>
   onNodeDoubleClick?: (event: ReactMouseEvent, node: TNode) => void
   onEdgeDoubleClick?: (event: ReactMouseEvent, edge: TEdge) => void
@@ -298,6 +299,7 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
   connectionMode,
   connectionLineType,
   onBeforeDelete,
+  onNodeDragStart,
   onNodeDragStop,
   onNodeDoubleClick,
   onEdgeDoubleClick,
@@ -692,6 +694,7 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
             connectionMode={connectionMode}
             connectionLineType={connectionLineType}
             onBeforeDelete={onBeforeDelete}
+            onNodeDragStart={onNodeDragStart}
             onNodeDragStop={onNodeDragStop}
             onNodeDoubleClick={onNodeDoubleClick}
             onEdgeDoubleClick={onEdgeDoubleClick}

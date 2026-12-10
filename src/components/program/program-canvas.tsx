@@ -749,9 +749,14 @@ function Flow({
     [],
   )
 
+  const onNodeDragStart = useCallback<OnNodeDrag<CanvasFlowNode>>(() => {
+    useProgramDoc.getState().beginMoveTransaction()
+  }, [])
+
   // Dropping a free node on a wire puts it on that wire, all or nothing.
   const onNodeDragStop = useCallback<OnNodeDrag<CanvasFlowNode>>(
     (event, node) => {
+      useProgramDoc.getState().commitMoveTransaction()
       const point = 'changedTouches' in event ? event.changedTouches[0] : event
       if (!point) return
       const wire = document
@@ -835,6 +840,7 @@ function Flow({
       onReconnectStart={onReconnectStart}
       onReconnectEnd={onReconnectEnd}
       onBeforeDelete={onBeforeDelete}
+      onNodeDragStart={onNodeDragStart}
       onNodeDragStop={onNodeDragStop}
       zoomOnDoubleClick={false}
       onDoubleClick={(event) => {

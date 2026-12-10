@@ -465,6 +465,16 @@ export function createTrackerClient(opts: ClientOptions = {}) {
       )
     },
 
+    listMediaAssets(limit = 48) {
+      return requestJson<{
+        assets: Array<MediaAssetWire & { contentUrl: string; previewUrl: string }>
+      }>(
+        `/api/media/v1/assets?limit=${encodeURIComponent(String(limit))}`,
+        { method: 'GET', headers: buildHeaders(opts, false) },
+        opts,
+      )
+    },
+
     async uploadMediaAsset(
       file: Blob | File,
       params: {

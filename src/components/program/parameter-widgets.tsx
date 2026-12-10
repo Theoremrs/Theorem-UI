@@ -1,9 +1,15 @@
 // SOURCING: coss ui Select, NumberField, Switch and Input, the project's vendored Base UI
 // kit. Rows generate from the parameters the node's contract declares; one component
 // covers every block, per the spec's one-renderer law.
+import { useQuery } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
-import { ImagePlus, Replace, X } from 'lucide-react'
+import { FolderOpen, ImagePlus, Replace, X } from 'lucide-react'
 import { Input } from '@/components/coss/input'
+import {
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
+} from '@/components/coss/popover'
 import { Textarea } from '@/components/coss/textarea'
 import {
   NumberField,
@@ -83,8 +89,15 @@ export function ImageUploadControl({
   const client = useMemo(() => createTrackerClient(), [])
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null)
   const [errorText, setErrorText] = useState<string | null>(null)
+  const savedAssets = useQuery({
+    queryKey: ['media-assets', 'list'],
+    queryFn: () => client.listMediaAssets(36),
+    enabled: pickerOpen,
+    staleTime: 10_000,
+  })
 
   async function uploadFile(file: File | undefined) {
     if (!file) return
@@ -182,7 +195,7 @@ export function ImageUploadControl({
             <button
               type="button"
               aria-label="Clear image"
-              title="Remove image"
+              title="Clear from this node (keeps saved image)"
               onClick={() => onChange('')}
               className="inline-flex size-6 items-center justify-center rounded-md border border-separator bg-raised/92 text-ink shadow-sm backdrop-blur-xs hover:bg-destructive hover:text-white"
             >
@@ -191,22 +204,76 @@ export function ImageUploadControl({
           </div>
         </div>
       ) : (
-        <label
-          htmlFor={inputId}
-          className={
-            dragging
-              ? 'flex min-h-28 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-focus bg-hover/70 px-3 py-4 text-center text-xs text-ink'
-              : 'flex min-h-28 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-separator bg-sheet/60 px-3 py-4 text-center text-xs text-ink-muted transition-colors hover:border-ink-faint hover:bg-hover/40 hover:text-ink'
-          }
-        >
-          <ImagePlus aria-hidden="true" className="size-5 opacity-75" />
-          <span className="font-medium">
-            {uploading ? 'Uploading image…' : 'Upload image'}
-          </span>
-          <span className="text-[11px] text-ink-faint">
-            Click or drop an image
-          </span>
-        </label>
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor={inputId}
+            className={
+              dragging
+                ? 'flex min-h-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-focus bg-hover/70 px-3 py-3 text-center text-xs text-ink'
+                : 'flex min-h-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-separator bg-sheet/60 px-3 py-3 text-center text-xs text-ink-muted transition-colors hover:border-ink-faint hover:bg-hover/40 hover:text-ink'
+            }
+          >
+            <ImagePlus aria-hidden="true" className="size-5 opacity-75" />
+            <span className="font-medium">
+              {uploading ? 'Uploading image…' : 'Upload image'}
+            </span>
+            <span className="text-[11px] text-ink-faint">
+              Click or drop an image
+            </span>
+          </label>
+          <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+            <PopoverTrigger
+              render={
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  data-slot="choose-saved-image"
+                  className="nodrag w-full justify-center gap-1.5 text-[11px]"
+                />
+              }
+            >
+              <FolderOpen aria-hidden="true" className="size-3" />
+              Choose saved image
+            </PopoverTrigger>
+            <PopoverPopup align="start" className="nodrag nowheel w-72 p-2">
+              <div className="mb-1.5 text-[11px] font-medium text-ink">
+                Saved images
+              </div>
+              {savedAssets.isLoading ? (
+                <p className="py-4 text-center text-xs text-ink-muted">
+                  Loading saved images…
+                </p>
+              ) : (savedAssets.data?.assets.length ?? 0) === 0 ? (
+                <p className="py-4 text-center text-xs text-ink-muted">
+                  No saved images yet. Upload or produce one first.
+                </p>
+              ) : (
+                <div className="grid max-h-56 grid-cols-3 gap-1.5 overflow-y-auto">
+                  {savedAssets.data!.assets.map((asset) => (
+                    <button
+                      key={asset.assetId}
+                      type="button"
+                      title={asset.prompt || asset.assetId}
+                      onClick={() => {
+                        onChange(asset.assetId)
+                        setPickerOpen(false)
+                      }}
+                      className="group relative aspect-square overflow-hidden rounded-md border border-separator bg-sheet hover:border-focus focus-visible:outline-2 focus-visible:outline-focus"
+                    >
+                      <img
+                        src={asset.previewUrl}
+                        alt={asset.prompt || asset.assetId}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </PopoverPopup>
+          </Popover>
+        </div>
       )}
 
       {errorText ? (

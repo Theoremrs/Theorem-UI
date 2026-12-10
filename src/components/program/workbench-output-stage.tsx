@@ -1,14 +1,38 @@
 // Live Artifact Output Stage for Computational Workbench Split & Output views (CW-05, CW-07).
 // Projects the exact evaluated output from `useProgramDoc`'s canonical receipt without
 // starting a second runtime or fabricating preview data.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { CopyPlus, Download, ExternalLink, Play } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { LiveMixedArtifact } from '@/components/artifacts/live-mixed-artifact'
+import {
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
+} from '@/components/coss/popover'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import {
+  blankProgram,
+  listPrograms,
+  loadProgram,
+  programKeys,
+  saveProgram,
+} from '@/lib/program/api'
+import {
+  computeNodeInputSignatures,
+  evaluateNodeFreshness,
+} from '@/lib/program/freshness'
 import { formatDisplayLabel } from '@/lib/program/parameters'
-import { useProgramDoc } from '@/lib/program/store'
+import {
+  IMAGE_INPUT_ENTRY,
+  nodeFromEntry,
+  useProgramDoc,
+} from '@/lib/program/store'
 import type { MixedArtifactWire } from '@/lib/tracker/api'
 import { cn } from '@/lib/utils'
+import { freeName } from './new-graph'
 import { useWorkbenchUi } from './workbench-ui'
 
 /**
@@ -99,6 +123,7 @@ type OutputCandidate = {
   raw: Record<string, unknown> | undefined
   status: 'ready' | 'running' | 'failed' | 'not-run'
   stale: boolean
+  runId: string | undefined
 }
 
 function isOutputBlock(blockId: string, kind: string): boolean {
@@ -118,10 +143,14 @@ export function useWorkbenchOutputs(): {
 } {
   const program = useProgramDoc((doc) => doc.program)
   const receipt = useProgramDoc((doc) => doc.receipt)
+  const receiptBasis = useProgramDoc((doc) => doc.receiptBasis)
+  const tweaks = useProgramDoc((doc) => doc.tweaks)
+  const pins = useProgramDoc((doc) => doc.layout.pins)
   const liveness = useProgramDoc((doc) => doc.liveness)
 
   return useMemo(() => {
     if (!program) return { candidates: [], hasEvaluatedOutput: false }
+    const currentSignatures = computeNodeInputSignatures(program, tweaks, pins)
     const candidates: OutputCandidate[] = []
     for (const node of program.nodes) {
       const inspection = receipt?.inspections[node.id]
@@ -143,13 +172,20 @@ export function useWorkbenchOutputs(): {
             : raw
               ? 'ready'
               : 'not-run'
+      const freshness = evaluateNodeFreshness(
+        node.id,
+        currentSignatures,
+        receipt,
+        receiptBasis,
+      )
       candidates.push({
         nodeId: node.id,
         title: node.contract?.name || formatDisplayLabel(node.id),
         blockId: node.block_id,
         raw,
         status,
-        stale: Boolean(inspection?.stale),
+        stale: freshness.isStale,
+        runId: freshness.runId,
       })
     }
     // Prefer terminal artifact/sink outputs first so the most useful artifact shows immediately.
@@ -170,7 +206,7 @@ export function useWorkbenchOutputs(): {
       candidates,
       hasEvaluatedOutput: candidates.some((c) => c.raw !== undefined),
     }
-  }, [program, receipt, liveness])
+  }, [program, tweaks, pins, receipt, receiptBasis, liveness])
 }
 
 export function WorkbenchOutputStage({
@@ -255,13 +291,15 @@ export function WorkbenchOutputStage({
                   aria-hidden="true"
                   className={cn(
                     'size-1.5 rounded-full',
-                    candidate.status === 'ready'
-                      ? 'bg-emerald-400'
-                      : candidate.status === 'running'
-                        ? 'bg-primary animate-pulse'
-                        : candidate.status === 'failed'
-                          ? 'bg-destructive'
-                          : 'bg-ink-faint/50',
+                    candidate.status === 'running'
+                      ? 'bg-primary animate-pulse'
+                      : candidate.status === 'failed'
+                        ? 'bg-destructive'
+                        : candidate.status === 'ready' && candidate.stale
+                          ? 'bg-amber-400'
+                          : candidate.status === 'ready'
+                            ? 'bg-emerald-400'
+                            : 'bg-ink-faint/50',
                   )}
                 />
                 <span className="truncate">{candidate.title}</span>
@@ -269,11 +307,38 @@ export function WorkbenchOutputStage({
             )
           })}
         </div>
-        {active.stale && (
-          <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-400">
-            Stale · Run to refresh
+        {active.stale ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span
+              data-slot="output-freshness-badge"
+              data-freshness="stale"
+              className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-500"
+            >
+              Previous result · Inputs changed
+            </span>
+            {onRun && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={running}
+                onClick={onRun}
+              >
+                <Play className="size-3" />
+                {running ? 'Running…' : 'Update'}
+              </Button>
+            )}
+          </div>
+        ) : active.raw && active.status === 'ready' ? (
+          <span
+            data-slot="output-freshness-badge"
+            data-freshness="current"
+            className="shrink-0 rounded bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-500"
+          >
+            Current
+            {active.runId ? ` · #${active.runId.slice(-6)}` : ''}
           </span>
-        )}
+        ) : null}
       </div>
 
       {/* Main output viewport */}
@@ -456,6 +521,8 @@ function OutputContent({
         ? raw.previewContentUrl
         : undefined
   if (contentUrl) {
+    const assetId =
+      typeof raw.assetId === 'string' ? raw.assetId : undefined
     const width = typeof raw.width === 'number' ? raw.width : undefined
     const height = typeof raw.height === 'number' ? raw.height : undefined
     const origW =
@@ -464,34 +531,96 @@ function OutputContent({
       typeof raw.originalHeight === 'number' ? raw.originalHeight : undefined
     const originAssetId =
       typeof raw.originAssetId === 'string' ? raw.originAssetId : undefined
+    const modelId =
+      typeof raw.modelId === 'string' &&
+      raw.modelId.trim() &&
+      raw.modelId !== 'user:upload'
+        ? raw.modelId.trim()
+        : undefined
+    const prompt =
+      typeof raw.prompt === 'string' && raw.prompt.trim()
+        ? raw.prompt.trim()
+        : undefined
     const operations = Array.isArray(raw.operations)
       ? raw.operations.filter((o): o is string => typeof o === 'string')
       : []
+    const ext =
+      raw.mediaType === 'image/jpeg'
+        ? 'jpg'
+        : raw.mediaType === 'image/webp'
+          ? 'webp'
+          : raw.mediaType === 'image/gif'
+            ? 'gif'
+            : 'png'
 
     return (
-      <div className="flex flex-col gap-3">
-        <div className="overflow-hidden rounded-xl border border-separator bg-raised/60">
+      <div className="flex flex-col gap-3" data-slot="durable-image-output">
+        <div
+          className={cn(
+            'overflow-hidden rounded-xl border bg-raised/60',
+            candidate.stale ? 'border-amber-500/45' : 'border-separator',
+          )}
+        >
           <img
             src={contentUrl}
             alt={candidate.title}
             className="mx-auto block max-h-[58dvh] w-full object-contain"
           />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator/80 bg-raised px-3 py-2 text-xs text-ink-muted tabular-nums">
-          <span className="font-medium text-ink">
-            {width && height
-              ? `${width} × ${height} px`
-              : candidate.title}
-            {origW && origH && (origW !== width || origH !== height)
-              ? ` (from ${origW} × ${origH})`
-              : ''}
-          </span>
-          {operations.length > 0 && <span>{operations.join(' · ')}</span>}
-          {originAssetId && (
-            <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-[11px] text-amber-400">
-              Derived asset
+        <div className="flex flex-col gap-2 rounded-lg border border-separator/80 bg-raised px-3 py-2.5 text-xs text-ink-muted">
+          <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+            <span className="font-medium text-ink">
+              {width && height
+                ? `${width} × ${height} px`
+                : candidate.title}
+              {origW && origH && (origW !== width || origH !== height)
+                ? ` (from ${origW} × ${origH})`
+                : ''}
             </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {modelId && (
+                <span className="rounded bg-sheet px-1.5 py-0.5 text-[11px] text-ink">
+                  {modelId}
+                </span>
+              )}
+              {operations.length > 0 && <span>{operations.join(' · ')}</span>}
+              {originAssetId && (
+                <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-[11px] text-amber-500">
+                  Derived image
+                </span>
+              )}
+            </div>
+          </div>
+          {prompt && (
+            <p className="line-clamp-2 text-[11px] text-ink-muted" title={prompt}>
+              Instruction: “{prompt}”
+            </p>
           )}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator/60 pt-2">
+            <span className="text-[11px] text-ink-faint tabular-nums">
+              {candidate.stale
+                ? `Previous result from run ${candidate.runId ? `#${candidate.runId.slice(-6)}` : 'earlier'}`
+                : candidate.runId
+                  ? `Saved image · Run #${candidate.runId.slice(-6)}`
+                  : 'Saved image'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <a
+                href={contentUrl}
+                download={`${candidate.nodeId}.${ext}`}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-separator bg-sheet px-2.5 text-[11px] font-medium text-ink transition-colors hover:bg-hover"
+              >
+                <Download aria-hidden="true" className="size-3" />
+                Download
+              </a>
+              {assetId && (
+                <UseImageInCanvasButton
+                  assetId={assetId}
+                  sourceTitle={candidate.title}
+                />
+              )}
+            </div>
+          </div>
         </div>
       </div>
     )
@@ -608,5 +737,159 @@ function SpatialPassesStage({
         />
       </div>
     </div>
+  )
+}
+
+/**
+ * Reuse a produced durable image asset directly in a new or existing canvas without
+ * requiring HTML/Mixed Artifact publishing (Step C: cross-canvas reuse).
+ */
+function UseImageInCanvasButton({
+  assetId,
+  sourceTitle,
+}: {
+  assetId: string
+  sourceTitle: string
+}) {
+  const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
+  const client = useQueryClient()
+  const currentCanvasId = useProgramDoc((doc) => doc.nodeId)
+  const canvases = useQuery({
+    queryKey: programKeys.list(),
+    queryFn: listPrograms,
+    enabled: open,
+  })
+
+  const placeInNewCanvas = useMutation({
+    mutationFn: async () => {
+      const existing = await client.ensureQueryData({
+        queryKey: programKeys.list(),
+        queryFn: listPrograms,
+      })
+      const base = await blankProgram()
+      const named = {
+        ...base,
+        name: freeName(
+          `${sourceTitle} reuse`,
+          new Set(existing.map((p) => p.name)),
+        ),
+      }
+      const imgNode = nodeFromEntry(named, IMAGE_INPUT_ENTRY)
+      const boundNode = {
+        ...imgNode,
+        parameters: { ...(imgNode.parameters ?? {}), assetId },
+      }
+      const next = { ...named, nodes: [boundNode] }
+      return saveProgram(next, {
+        nodes: { [boundNode.id]: { x: 180, y: 180 } },
+      })
+    },
+    onSuccess: (saved) => {
+      setOpen(false)
+      void client.invalidateQueries({ queryKey: programKeys.list() })
+      void navigate({
+        to: '/spaces',
+        search: { program: saved.node_id },
+      })
+    },
+  })
+
+  const placeInExistingCanvas = useMutation({
+    mutationFn: async (targetNodeId: string) => {
+      const loaded = await loadProgram(targetNodeId)
+      const imgNode = nodeFromEntry(loaded.program, IMAGE_INPUT_ENTRY)
+      const boundNode = {
+        ...imgNode,
+        parameters: { ...(imgNode.parameters ?? {}), assetId },
+      }
+      const existingCoords = Object.values(loaded.layout?.nodes ?? {})
+      const maxX = existingCoords.reduce((acc, p) => Math.max(acc, p.x), 80)
+      const nextLayout = {
+        ...(loaded.layout ?? {}),
+        nodes: {
+          ...(loaded.layout?.nodes ?? {}),
+          [boundNode.id]: { x: maxX + 320, y: 160 },
+        },
+      }
+      const nextProgram = {
+        ...loaded.program,
+        nodes: [...loaded.program.nodes, boundNode],
+      }
+      return saveProgram(nextProgram, nextLayout, targetNodeId)
+    },
+    onSuccess: (saved) => {
+      setOpen(false)
+      void client.invalidateQueries({ queryKey: programKeys.list() })
+      void client.invalidateQueries({ queryKey: programKeys.load(saved.node_id) })
+      void navigate({
+        to: '/spaces',
+        search: { program: saved.node_id },
+      })
+    },
+  })
+
+  const otherCanvases = (canvases.data ?? []).filter(
+    (c) => c.node_id !== currentCanvasId,
+  )
+  const busy = placeInNewCanvas.isPending || placeInExistingCanvas.isPending
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-slot="use-in-another-canvas"
+          />
+        }
+      >
+        <CopyPlus aria-hidden="true" className="size-3" />
+        Use in another canvas
+      </PopoverTrigger>
+      <PopoverPopup align="end" className="w-64 p-1.5">
+        <div className="flex flex-col gap-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => placeInNewCanvas.mutate()}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-ink transition-colors hover:bg-hover disabled:opacity-50"
+          >
+            <CopyPlus aria-hidden="true" className="size-3.5 text-primary" />
+            <span>
+              {placeInNewCanvas.isPending
+                ? 'Creating canvas…'
+                : 'New canvas with this image'}
+            </span>
+          </button>
+          {otherCanvases.length > 0 && (
+            <>
+              <div className="px-2.5 pt-1 text-[10px] font-medium tracking-wide text-ink-faint uppercase">
+                Add to existing canvas
+              </div>
+              <div className="max-h-48 overflow-y-auto">
+                {otherCanvases.slice(0, 12).map((canvas) => (
+                  <button
+                    key={canvas.node_id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => placeInExistingCanvas.mutate(canvas.node_id)}
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-ink transition-colors hover:bg-hover disabled:opacity-50"
+                  >
+                    <span className="truncate">{canvas.name}</span>
+                    <ExternalLink
+                      aria-hidden="true"
+                      className="size-3 shrink-0 text-ink-faint"
+                    />
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </PopoverPopup>
+    </Popover>
   )
 }

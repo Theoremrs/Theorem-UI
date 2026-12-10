@@ -191,7 +191,7 @@ export function SelectionBar() {
   const program = useProgramDoc((doc) => doc.program)
   const group = useProgramDoc((doc) => doc.group)
   const patchNode = useProgramDoc((doc) => doc.patchNode)
-  const removeNode = useProgramDoc((doc) => doc.removeNode)
+  const removeNodes = useProgramDoc((doc) => doc.removeNodes)
   const duplicateNodes = useProgramDoc((doc) => doc.duplicateNodes)
   const openInspector = useWorkbenchUi((s) => s.openInspector)
   const [publishing, setPublishing] = useState(false)
@@ -394,11 +394,9 @@ export function SelectionBar() {
         />
         <button
           type="button"
-          aria-label={`Delete ${nodeIds.length === 1 ? 'operator' : `${nodeIds.length} operators`}`}
-          title="Delete selected"
-          onClick={() => {
-            for (const id of nodeIds) removeNode(id)
-          }}
+          aria-label={`Remove ${nodeIds.length === 1 ? 'operator' : `${nodeIds.length} operators`} from canvas`}
+          title="Remove from canvas (keeps saved images)"
+          onClick={() => removeNodes(nodeIds)}
           className="inline-flex size-7 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-destructive/12 hover:text-destructive focus-visible:outline-2 focus-visible:outline-focus"
         >
           <Trash2 aria-hidden="true" className="size-3.5" />
