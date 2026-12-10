@@ -230,4 +230,120 @@ describe('Automatic workflow native HTTP client', () => {
     const mut = await takeOverAutomaticRun('run-missing')
     expect(mut).toEqual({ status: 'not-served' })
   })
+
+  test('normalizes Rust camelCase AutomaticRunView wire payloads across budget, findings, escalation, and finish report', async () => {
+    responseBody = {
+      runId: 'run-camel-1',
+      workflowMode: 'automatic',
+      automatic: {
+        workflowMode: 'automatic',
+        phase: 'escalated',
+        contractHash: 'sha256:contract',
+        intentId: 'intent:camel:1',
+        intentRevision: 2,
+        envelopeId: 'env:camel:1',
+        envelopeDigest: 'sha256:envcamel',
+        envelopePreset: 'full_access_isolated',
+        round: 2,
+        roundsOpened: 2,
+        maxCorrectionRounds: 4,
+        roundsRemaining: 2,
+        stallCount: 1,
+        stallRounds: 2,
+        onStall: 'escalate',
+        deadlineMs: 1_700_003_600_000,
+        reservePointMs: 1_700_003_300_000,
+        escalationsUsed: 1,
+        maxEscalations: 3,
+        escalationsRemaining: 2,
+        autoResumesUsed: 0,
+        maxAutoResumes: 1,
+        autoResumesRemaining: 1,
+        bestRound: 1,
+        bestWorkspaceRevision: '90b21a3b1df6130f4633ac37f112e15cae9573a2',
+        terminalOutcome: 'closed_incomplete:stalled',
+        obligations: { discharged: 2, total: 3 },
+        openFindingsBySeverity: { blocker: 0, major: 1, minor: 2, nit: 0 },
+        budgetRemaining: {
+          maxOutputTokens: 32_000,
+          outputTokensUsed: 12_000,
+          outputTokensRemaining: 20_000,
+          maxCostMicrounits: 2_000_000,
+          paidCostMicrounits: 500_000,
+          costMicrounitsRemaining: 1_500_000,
+          maxSteps: 40,
+          stepsUsed: 10,
+          stepsRemaining: 30,
+        },
+        lastReceipt: {
+          kind: 'round',
+          round: 2,
+          actor: 'verifier:1',
+          timestampMs: 1_700_001_000_000,
+          hash: 'rcpt:round:2',
+        },
+        activeEscalation: {
+          requestId: 'esc:camel:1',
+          proposedAction: 'Authorize destructive git clean',
+          trigger: 'destructive_action',
+          evidence: 'git clean -fd',
+          onAllow: 'Resume executing',
+          onDeny: 'Enter wrap-up',
+          expiresAtMs: 1_700_003_300_000,
+          destructive: true,
+        },
+        finishReport: {
+          statusLight: 'yellow',
+          selfVerified: false,
+          unverified: false,
+          reasons: ['closed_incomplete:Stalled'],
+          workspaceBranch: 'auto/run-camel-1',
+          finalCommit: '90b21a3b1df6130f4633ac37f112e15cae9573a2',
+          handoffLocation: '/worktrees/automatic/run-camel-1',
+          sourceImplemented: ['S10 controls'],
+          locallyTested: ['bun test automatic-runs'],
+          integrated: [],
+          deployed: [],
+          boundHits: ['stall_rounds'],
+          guesses: ['assumed default port'],
+        },
+      },
+    }
+
+    const snap = await inspectRunWorkflow('run-camel-1')
+    expect(snap.status).toBe('served')
+    if (snap.status === 'served') {
+      const auto = snap.automatic
+      expect(auto?.intent_id).toBe('intent:camel:1')
+      expect(auto?.intent_revision).toBe(2)
+      expect(auto?.envelope_preset).toBe('full_access_isolated')
+      expect(auto?.max_correction_rounds).toBe(4)
+      expect(auto?.budget_remaining?.output_tokens_remaining).toBe(20_000)
+      expect(auto?.budget_remaining?.cost_microunits_remaining).toBe(1_500_000)
+      expect(auto?.open_findings_by_severity?.major).toBe(1)
+      expect(auto?.last_receipt?.receipt_id).toBe('rcpt:round:2')
+      expect(auto?.active_escalation).toEqual({
+        request_id: 'esc:camel:1',
+        cause: 'destructive_action',
+        summary: 'Authorize destructive git clean',
+        command: 'git clean -fd',
+        proposal_digest: undefined,
+        risk: 'high',
+        expires_at_ms: 1_700_003_300_000,
+      })
+      expect(auto?.finish_report).toEqual({
+        light: 'yellow',
+        self_verified: false,
+        unverified: false,
+        reasons: ['closed_incomplete:Stalled'],
+        final_commit: '90b21a3b1df6130f4633ac37f112e15cae9573a2',
+        source_implemented: ['S10 controls'],
+        locally_tested: ['bun test automatic-runs'],
+        integrated: [],
+        deployed: [],
+        bounds_hit: ['stall_rounds'],
+        guesses: ['assumed default port'],
+      })
+    }
+  })
 })

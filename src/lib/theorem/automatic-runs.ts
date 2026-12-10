@@ -387,14 +387,174 @@ export type AutomaticMutationResult<T = AutomaticRunView> =
   | { status: 'not-served' }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
-  Boolean(v) && typeof v === 'object'
+  Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+
+const asStr = (v: unknown): string | undefined =>
+  typeof v === 'string' ? v : undefined
+
+const asNum = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? v : undefined
+
+const asBool = (v: unknown): boolean | undefined =>
+  typeof v === 'boolean' ? v : undefined
+
+const asStrArr = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((item): item is string => typeof item === 'string') : []
+
+function normalizeBudgetRemaining(raw: unknown): AutomaticBudgetRemaining | undefined {
+  if (!isObj(raw)) return undefined
+  return {
+    max_output_tokens: asNum(raw.max_output_tokens ?? raw.maxOutputTokens),
+    output_tokens_used: asNum(raw.output_tokens_used ?? raw.outputTokensUsed),
+    output_tokens_remaining: asNum(
+      raw.output_tokens_remaining ?? raw.outputTokensRemaining,
+    ),
+    max_cost_microunits: asNum(raw.max_cost_microunits ?? raw.maxCostMicrounits),
+    paid_cost_microunits: asNum(raw.paid_cost_microunits ?? raw.paidCostMicrounits),
+    cost_microunits_remaining: asNum(
+      raw.cost_microunits_remaining ?? raw.costMicrounitsRemaining,
+    ),
+    max_steps: asNum(raw.max_steps ?? raw.maxSteps),
+    steps_used: asNum(raw.steps_used ?? raw.stepsUsed),
+    steps_remaining: asNum(raw.steps_remaining ?? raw.stepsRemaining),
+  }
+}
+
+function normalizeLastReceipt(raw: unknown): AutomaticLastReceipt | undefined {
+  if (!isObj(raw)) return undefined
+  const kind = asStr(raw.kind)
+  if (!kind) return undefined
+  return {
+    receipt_id:
+      asStr(raw.receipt_id ?? raw.receiptId ?? raw.hash) ?? `${kind}:${asNum(raw.round) ?? 0}`,
+    kind,
+    round: asNum(raw.round) ?? 0,
+    actor: asStr(raw.actor) ?? 'driver',
+    timestamp_ms: asNum(raw.timestamp_ms ?? raw.timestampMs) ?? 0,
+    summary: asStr(raw.summary),
+  }
+}
+
+function normalizeActiveEscalation(
+  raw: unknown,
+): AutomaticActiveEscalation | undefined {
+  if (!isObj(raw)) return undefined
+  const requestId = asStr(raw.request_id ?? raw.requestId)
+  if (!requestId) return undefined
+  const risk: 'default' | 'high' =
+    raw.risk === 'high' || raw.destructive === true ? 'high' : 'default'
+  return {
+    request_id: requestId,
+    cause: asStr(raw.cause ?? raw.trigger) ?? 'escalation_required',
+    summary:
+      asStr(raw.summary ?? raw.proposedAction ?? raw.proposed_action) ??
+      'Automatic run paused on an out-of-envelope or ambiguous decision',
+    command: asStr(raw.command ?? raw.evidence),
+    proposal_digest: asStr(raw.proposal_digest ?? raw.proposalDigest),
+    risk,
+    expires_at_ms: asNum(raw.expires_at_ms ?? raw.expiresAtMs),
+  }
+}
+
+function normalizeFinishReport(raw: unknown): AutomaticFinishSummary | undefined {
+  if (!isObj(raw)) return undefined
+  const lightRaw = asStr(raw.light ?? raw.status_light ?? raw.statusLight)
+  const light: AutomaticFinishSummary['light'] =
+    lightRaw === 'green' || lightRaw === 'yellow' || lightRaw === 'red'
+      ? lightRaw
+      : 'yellow'
+  return {
+    light,
+    self_verified: asBool(raw.self_verified ?? raw.selfVerified) ?? false,
+    unverified: asBool(raw.unverified) ?? false,
+    reasons: asStrArr(raw.reasons),
+    final_commit: asStr(raw.final_commit ?? raw.finalCommit),
+    source_implemented: asStrArr(raw.source_implemented ?? raw.sourceImplemented),
+    locally_tested: asStrArr(raw.locally_tested ?? raw.locallyTested),
+    integrated: asStrArr(raw.integrated),
+    deployed: asStrArr(raw.deployed),
+    bounds_hit: asStrArr(raw.bounds_hit ?? raw.bound_hits ?? raw.boundHits),
+    guesses: asStrArr(raw.guesses),
+  }
+}
 
 export function readAutomaticRunView(raw: unknown): AutomaticRunView | undefined {
   if (!isObj(raw)) return undefined
-  if (typeof raw.phase !== 'string' || typeof raw.intent_id !== 'string') {
+  const phase = asStr(raw.phase)
+  const intentId = asStr(raw.intent_id ?? raw.intentId)
+  if (!phase || !intentId) {
     return undefined
   }
-  return raw as unknown as AutomaticRunView
+  const workflowRaw = asStr(raw.workflow_mode ?? raw.workflowMode)
+  const workflowMode: WorkflowMode =
+    workflowRaw === 'interactive' ? 'interactive' : 'automatic'
+
+  const obligationsRaw = raw.obligations
+  const obligations: AutomaticObligationSummary | undefined = isObj(obligationsRaw)
+    ? {
+        discharged: asNum(obligationsRaw.discharged) ?? 0,
+        total: asNum(obligationsRaw.total) ?? 0,
+      }
+    : undefined
+
+  const findingsRaw = raw.open_findings_by_severity ?? raw.openFindingsBySeverity
+  const openFindings: AutomaticFindingsBySeverity | undefined = isObj(findingsRaw)
+    ? {
+        blocker: asNum(findingsRaw.blocker) ?? 0,
+        major: asNum(findingsRaw.major) ?? 0,
+        minor: asNum(findingsRaw.minor) ?? 0,
+        nit: asNum(findingsRaw.nit) ?? 0,
+      }
+    : undefined
+
+  const terminalRaw = raw.terminal_outcome ?? raw.terminalOutcome
+  const terminalOutcome: Record<string, unknown> | undefined = isObj(terminalRaw)
+    ? terminalRaw
+    : typeof terminalRaw === 'string'
+      ? { outcome: terminalRaw }
+      : undefined
+
+  const phaseDetail = isObj(raw.phase_detail ?? raw.phaseDetail)
+    ? ((raw.phase_detail ?? raw.phaseDetail) as Record<string, unknown>)
+    : { phase }
+
+  return {
+    workflow_mode: workflowMode,
+    phase,
+    phase_detail: phaseDetail,
+    intent_id: intentId,
+    intent_revision: asNum(raw.intent_revision ?? raw.intentRevision) ?? 1,
+    envelope_id: asStr(raw.envelope_id ?? raw.envelopeId) ?? '',
+    envelope_digest: asStr(raw.envelope_digest ?? raw.envelopeDigest) ?? '',
+    envelope_preset: asStr(raw.envelope_preset ?? raw.envelopePreset),
+    round: asNum(raw.round) ?? 0,
+    rounds_opened: asNum(raw.rounds_opened ?? raw.roundsOpened) ?? 0,
+    max_correction_rounds:
+      asNum(raw.max_correction_rounds ?? raw.maxCorrectionRounds) ?? 0,
+    stall_count: asNum(raw.stall_count ?? raw.stallCount) ?? 0,
+    stall_rounds: asNum(raw.stall_rounds ?? raw.stallRounds) ?? 0,
+    deadline_ms: asNum(raw.deadline_ms ?? raw.deadlineMs) ?? 0,
+    reserve_point_ms: asNum(raw.reserve_point_ms ?? raw.reservePointMs) ?? 0,
+    escalations_used: asNum(raw.escalations_used ?? raw.escalationsUsed) ?? 0,
+    max_escalations: asNum(raw.max_escalations ?? raw.maxEscalations) ?? 0,
+    auto_resumes_used: asNum(raw.auto_resumes_used ?? raw.autoResumesUsed) ?? 0,
+    max_auto_resumes: asNum(raw.max_auto_resumes ?? raw.maxAutoResumes) ?? 0,
+    best_round: asNum(raw.best_round ?? raw.bestRound),
+    best_workspace_revision: asStr(
+      raw.best_workspace_revision ?? raw.bestWorkspaceRevision,
+    ),
+    terminal_outcome: terminalOutcome,
+    obligations,
+    open_findings_by_severity: openFindings,
+    budget_remaining: normalizeBudgetRemaining(
+      raw.budget_remaining ?? raw.budgetRemaining,
+    ),
+    last_receipt: normalizeLastReceipt(raw.last_receipt ?? raw.lastReceipt),
+    active_escalation: normalizeActiveEscalation(
+      raw.active_escalation ?? raw.activeEscalation,
+    ),
+    finish_report: normalizeFinishReport(raw.finish_report ?? raw.finishReport),
+  }
 }
 
 export async function inspectRunWorkflow(

@@ -228,14 +228,15 @@ test('AIW-S05, AIW-S07 & AIW-U05: Stop shows Stop requested until cancelled, and
     ),
   ).toEqual([])
 
-  // Remount and press explicit Stop: card immediately reflects "Stop requested".
-  serverAutomatic = baseView({ phase: 'cancelling' })
+  // Remount while still running, then press explicit Stop: card immediately reflects "Stop requested".
   const second = await mountWithQuery(
     <AutomaticRunCard runId="run:ui-1" seed={running} />,
   )
   const stopBtn = second.container.querySelector<HTMLButtonElement>(
     '[data-action="stop"]',
   )!
+  expect(stopBtn.disabled).toBe(false)
+  serverAutomatic = baseView({ phase: 'cancelling' })
   await act(async () => {
     stopBtn.click()
   })
