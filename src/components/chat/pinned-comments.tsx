@@ -67,7 +67,7 @@ export function PinnedComments({
               <div
                 key={note.annotationId}
                 data-annotation-id={note.annotationId}
-                className="mt-2 border-l border-separator pl-2.5"
+                className="mt-2.5 flex flex-col gap-0.5"
               >
                 <span
                   data-appearance-recipe="metadata"

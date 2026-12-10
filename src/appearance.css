@@ -1118,19 +1118,14 @@
 .aui-response-blocks > :has(> .aui-md > :is(h3, h4, h5, h6):first-child) + * {
   margin-block-start: var(--appearance-subheading-gap);
 }
-/* Moved settled blocks stay in normal prose flow, gently dimmed in grayscale with no box chrome (XR-013, X18). */
-.aui-response-blocks > [data-block-id]:focus {
-  outline: none;
-}
+/* Moved settled blocks stay in normal prose flow, gently dimmed in grayscale with no box or side-rail chrome (XR-013, X18). */
+.aui-response-blocks > [data-block-id]:focus,
 .aui-response-blocks > [data-block-id]:focus-visible {
   outline: none;
-  box-shadow: inset 2px 0 0 var(--focus);
-  padding-inline-start: 0.5rem;
 }
 @media (forced-colors: active) {
   .aui-response-blocks > [data-block-id]:focus-visible {
     outline: 2px solid Highlight;
-    box-shadow: none;
   }
 }
 .aui-response-block-trace {
@@ -1165,9 +1160,21 @@
 [data-slot='xanadu-margin-item'][data-highlighted='true'] {
   color: color-mix(in oklab, var(--ink) 84%, var(--ochre-ink) 16%);
 }
-.aui-response-block-selected {
-  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--ochre) 78%, transparent);
-  padding-inline-start: 0.625rem;
+.appearance-assistant-prose .aui-response-block-selected .aui-md {
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in oklab, var(--ochre) 62%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.25em;
+}
+.appearance-assistant-prose
+  .aui-response-blocks
+  > [data-block-id]:focus-visible
+  .aui-md {
+  color: color-mix(in oklab, var(--ink) 86%, var(--ochre-ink) 14%);
+  text-decoration-line: underline;
+  text-decoration-color: var(--ochre-ink);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.25em;
 }
 /* Simple items sit a quarter line apart; a list of paragraphs keeps the
    paragraph gap between them, once. A nested list hangs a quarter line
@@ -2089,11 +2096,12 @@
 }
 [data-slot='expressive-terminal'] {
   --xanadu-term-accent: var(--ink-muted);
-  box-shadow: inset 3px 0 0
-    color-mix(in oklab, var(--xanadu-term-accent) 72%, transparent);
+}
+[data-slot='expressive-terminal'] [data-slot='terminal-runtime-badge'] > svg {
+  color: var(--xanadu-term-accent);
 }
 [data-slot='expressive-terminal'][data-signal-tone='discovery'] {
-  --xanadu-term-accent: var(--term-cyan, var(--link));
+  --xanadu-term-accent: var(--redwood-ink);
 }
 [data-slot='expressive-terminal']:is(
     [data-signal-tone='warning'],
@@ -2105,7 +2113,7 @@
   --xanadu-term-accent: var(--error-ink);
 }
 [data-slot='expressive-terminal'][data-signal-tone='completed'] {
-  --xanadu-term-accent: var(--term-green, var(--ochre-ink));
+  --xanadu-term-accent: var(--teal-ink);
 }
 [data-slot='terminal-output-tail'] {
   border-radius: var(--appearance-radius-card-inner);

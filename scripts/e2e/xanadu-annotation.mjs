@@ -237,6 +237,11 @@ try {
       await notePane
         .getByText('Eastern wall canopy note (verified).', { exact: true })
         .waitFor()
+      const noteItemBorderLeft = await notePane
+        .locator('[data-slot="xanadu-note-annotation-item"]')
+        .first()
+        .evaluate((el) => getComputedStyle(el).borderLeftWidth)
+      assert.equal(noteItemBorderLeft, '0px', 'note annotation item must have no left-hand side rail')
       await page.screenshot({
         path: join(SHOTS, 'xanadu-notes-annotations.png'),
       })
