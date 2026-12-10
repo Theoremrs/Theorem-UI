@@ -1,7 +1,7 @@
 // SOURCING: Reconciled Assistant UI LinkPreview Card (d3378677), shared
 // link-metadata query with trusted same-origin media descriptors, and Base UI
-// (coss) Popover for per-source Evidence inspection (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1
-// S-01 through S-07, M-01, M-05, P-02).
+// (coss) Popover for quiet collection-level Evidence inspection
+// (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 S-01..S-07, M-01, M-05, P-02, T-01..T-04).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FC } from 'react'
 import { useAuiState } from '@assistant-ui/react'
@@ -35,6 +35,8 @@ import {
   COLLECTION_GAP_PX,
   EXPANDED_PAGE_SIZE,
   PREFERRED_MAX_CARD_REM,
+  SINGLE_COLUMN_MAX_CARD_REM,
+  approvedPreviewMediaSrc,
   computeSourceColumns,
   effectiveMinCardWidthPx,
   selectAcquisitionKeys,
@@ -44,10 +46,13 @@ import {
 export { citationUrl } from '@/lib/theorem/citations'
 export type { CitationSource } from '@/lib/theorem/citations'
 
-const sourceControl =
-  'inline-flex min-h-8 items-center gap-1 rounded-sm px-1.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11'
+const inspectorControl =
+  'inline-flex min-h-7 min-w-6 items-center gap-1 rounded-sm px-1.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11'
 
-const DEFAULT_FALLBACK_PANE_WIDTH_PX = 560
+const quietCollectionTrigger =
+  'inline-flex min-h-6 items-center gap-1 rounded-xs px-0.5 text-ink-muted underline-offset-3 outline-none transition-colors hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11'
+
+const DEFAULT_FALLBACK_PANE_WIDTH_PX = 608
 
 /** Read effective root font size and content scale from the live document so
  *  column fit scales with user typography enlargement (S-03 / T-02). */
@@ -118,16 +123,23 @@ export function useCitationSources(): CitationSource[] {
 }
 
 /**
- * Pane-aware, bounded collection of full image-led Assistant UI LinkPreview
- * Cards with discoverable per-source Evidence inspection and visibility-gated
- * metadata/media acquisition (S-01 through S-07, M-01, P-02).
+ * Pane-aware, bounded collection of pure Assistant UI LinkPreview Cards with
+ * zero per-card chrome and one quiet collection-level Sources/Evidence
+ * disclosure below the grid (S-01 through S-07, M-01, P-02, T-01..T-04).
  */
 export const CitationSources: FC = () => {
   const sources = useCitationSources()
+  const backendTotalCount = useAuiState((s) => {
+    const custom = s.message.metadata.custom as
+      | { theoremTotalSources?: number }
+      | undefined
+    return custom?.theoremTotalSources
+  })
   const containerRef = useRef<HTMLElement | null>(null)
   const viewAllRef = useRef<HTMLButtonElement | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [expandedLimit, setExpandedLimit] = useState(EXPANDED_PAGE_SIZE)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const [pinnedKeys, setPinnedKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   )
@@ -152,8 +164,9 @@ export const CitationSources: FC = () => {
         expanded,
         expandedLimit,
         pinnedKeys,
+        backendTotalCount,
       }),
-    [sources, columns, expanded, expandedLimit, pinnedKeys],
+    [sources, columns, expanded, expandedLimit, pinnedKeys, backendTotalCount],
   )
 
   const acquisitionKeys = useMemo(
@@ -180,25 +193,36 @@ export const CitationSources: FC = () => {
   if (sources.length === 0) return null
 
   const gridColumns = Math.max(1, columns)
+  const maxCardRem =
+    gridColumns === 1 ? SINGLE_COLUMN_MAX_CARD_REM : PREFERRED_MAX_CARD_REM
+
+  const countSummary = selection.isPartialLoad
+    ? `${selection.visible.length} of ${selection.loadedCount} loaded (${selection.totalCount} sources)`
+    : selection.hasHidden
+      ? `${selection.visible.length} of ${selection.totalCount} sources`
+      : `${selection.totalCount} ${selection.totalCount === 1 ? 'source' : 'sources'}`
 
   return (
     <section
       ref={containerRef}
       data-slot="citation-sources"
       data-columns={gridColumns}
-      data-pane-width={measuredWidth !== null ? Math.round(measuredWidth) : undefined}
+      data-pane-width={
+        measuredWidth !== null ? Math.round(measuredWidth) : undefined
+      }
       data-source-count={selection.totalCount}
+      data-loaded-count={selection.loadedCount}
       data-visible-count={selection.visible.length}
       aria-label={`Sources (${selection.totalCount})`}
-      className="mt-3 flex w-full min-w-0 flex-col gap-2.5"
+      className="mt-2.5 flex w-full min-w-0 flex-col gap-1.5 [container-type:inline-size]"
     >
       <ul
         role="list"
         data-slot="source-grid"
-        className="grid w-full min-w-0 list-none items-start justify-start p-0"
+        className="grid w-full min-w-0 list-none items-stretch justify-start p-0"
         style={{
           gap: `${COLLECTION_GAP_PX}px`,
-          gridTemplateColumns: `repeat(${gridColumns}, minmax(0, min(100%, calc(${PREFERRED_MAX_CARD_REM}rem * var(--appearance-scale-content, 1)))))`,
+          gridTemplateColumns: `repeat(${gridColumns}, minmax(0, min(100%, calc(${maxCardRem}rem * var(--appearance-scale-content, 1)))))`,
         }}
       >
         {selection.visible.map((source) => (
@@ -216,62 +240,82 @@ export const CitationSources: FC = () => {
         <SourceLookaheadPrefetch key={source.key} url={source.url!} />
       ))}
 
-      {(selection.hasHidden || selection.canCollapse) && (
-        <div
-          data-slot="sources-collection-controls"
-          className="flex flex-wrap items-center gap-2"
-        >
-          <span
-            data-slot="sources-count"
-            data-appearance-recipe="metadata"
-            className="text-ink-muted"
-          >
-            Showing {selection.visible.length} of {selection.totalCount} sources
-          </span>
-          {!expanded && selection.hasHidden && (
+      <div
+        data-slot="sources-collection-controls"
+        data-appearance-recipe="metadata"
+        className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-ink-muted"
+      >
+        <SourcesEvidencePopover
+          sources={sources}
+          countSummary={countSummary}
+          open={inspectorOpen}
+          onOpenChange={setInspectorOpen}
+        />
+
+        {!expanded && selection.hasHidden && (
+          <>
+            <span aria-hidden="true" className="select-none text-ink-muted/60">
+              ·
+            </span>
             <button
               ref={viewAllRef}
               type="button"
               data-slot="sources-view-all"
-              className={sourceControl}
+              aria-label={`Show all (${selection.loadedCount} sources)`}
+              className={quietCollectionTrigger}
               onClick={() => {
                 setExpanded(true)
                 setExpandedLimit(
-                  Math.max(EXPANDED_PAGE_SIZE, selection.initialCap + gridColumns * 2),
+                  Math.max(
+                    EXPANDED_PAGE_SIZE,
+                    selection.initialCap + gridColumns * 2,
+                  ),
                 )
               }}
             >
-              View all sources ({selection.totalCount})
+              Show all
             </button>
-          )}
-          {expanded && selection.hasMoreInExpanded && (
+          </>
+        )}
+
+        {expanded && selection.hasMoreInExpanded && (
+          <>
+            <span aria-hidden="true" className="select-none text-ink-muted/60">
+              ·
+            </span>
             <button
               type="button"
               data-slot="sources-show-more"
-              className={sourceControl}
+              className={quietCollectionTrigger}
               onClick={() =>
                 setExpandedLimit((limit) => limit + EXPANDED_PAGE_SIZE)
               }
             >
-              Show more sources ({selection.hiddenCount} remaining)
+              Show more ({selection.hiddenCount})
             </button>
-          )}
-          {selection.canCollapse && (
+          </>
+        )}
+
+        {selection.canCollapse && (
+          <>
+            <span aria-hidden="true" className="select-none text-ink-muted/60">
+              ·
+            </span>
             <button
               type="button"
               data-slot="sources-show-fewer"
-              className={sourceControl}
+              className={quietCollectionTrigger}
               onClick={() => {
                 setExpanded(false)
                 setExpandedLimit(EXPANDED_PAGE_SIZE)
                 queueMicrotask(() => viewAllRef.current?.focus())
               }}
             >
-              Show fewer sources
+              Show less
             </button>
-          )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
     </section>
   )
 }
@@ -286,12 +330,11 @@ const SourceCardItem: FC<{
   onPinChange: (key: string, pinned: boolean) => void
 }> = ({ source, onPinChange }) => {
   const metadata = useLinkMetadata(source.url)
-  const [inspectorOpen, setInspectorOpen] = useState(false)
   const [focused, setFocused] = useState(false)
 
   useEffect(() => {
-    onPinChange(source.key, inspectorOpen || focused)
-  }, [source.key, inspectorOpen, focused, onPinChange])
+    onPinChange(source.key, focused)
+  }, [source.key, focused, onPinChange])
 
   useEffect(
     () => () => {
@@ -320,20 +363,12 @@ const SourceCardItem: FC<{
           ? 'overloaded'
           : 'absent'
 
-  const evidenceKind = citationEvidenceKind(source)
-  const compactBadge =
-    evidenceKind === 'retained' && source.capture
-      ? `Retained · ${source.capture.version}`
-      : evidenceKind === 'discovery'
-        ? 'Search snippet'
-        : 'Source'
-
   return (
     <li
       data-slot="source-item"
       data-source-id={source.sourceId}
       data-source-key={source.key}
-      className="min-w-0"
+      className="flex min-w-0"
       onFocusCapture={() => setFocused(true)}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
@@ -343,6 +378,7 @@ const SourceCardItem: FC<{
     >
       <LinkPreview
         layout="card"
+        className="h-full"
         href={source.url}
         title={metadata.data?.title ?? displayLabel}
         description={
@@ -352,90 +388,128 @@ const SourceCardItem: FC<{
         image={approvedImage}
         favicon={approvedFavicon}
         mediaState={mediaState}
-        deferMediaCollapse={focused || inspectorOpen}
-        footer={
-          <>
-            <span
-              data-slot="evidence-badge"
-              data-appearance-recipe="metadata"
-              className="min-w-0 truncate text-ink-muted"
-            >
-              {compactBadge}
-            </span>
-            <SourceEvidenceInspector
-              source={source}
-              displayLabel={displayLabel}
-              open={inspectorOpen}
-              onOpenChange={setInspectorOpen}
-            />
-          </>
-        }
+        deferMediaCollapse={focused}
       />
     </li>
   )
 }
 
-/** Discoverable Evidence control and Popover inspector per source (S-05/S-06).
- *  Lives in the card's sibling footer outside the primary link hit area. */
-const SourceEvidenceInspector: FC<{
-  source: CitationSource
-  displayLabel: string
+/** Quiet collection-level Sources & Evidence popover (S-05/S-06).
+ *  Keeps all provenance, exact byte spans, Copy passage, Add to context,
+ *  and click-only Open retained passage reachable without adding any bottom
+ *  subsection or self-explaining meta-labels onto the cards themselves. */
+const SourcesEvidencePopover: FC<{
+  sources: readonly CitationSource[]
+  countSummary: string
   open: boolean
   onOpenChange: (open: boolean) => void
-}> = ({ source, displayLabel, open, onOpenChange }) => {
-  const host = source.url ? new URL(source.url).hostname : undefined
-  const passageCount = source.passages.length
+}> = ({ sources, countSummary, open, onOpenChange }) => {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger
         data-slot="evidence-trigger"
-        aria-label={`Inspect evidence for ${displayLabel}`}
-        className={`${sourceControl} shrink-0 font-medium`}
+        aria-label={`${countSummary} — inspect supporting passages`}
+        className={quietCollectionTrigger}
       >
-        <Icon.Link aria-hidden className="size-3 shrink-0" />
-        <span>
-          Evidence{passageCount > 1 ? ` (${passageCount})` : ''}
-        </span>
+        <span data-slot="sources-count">{countSummary}</span>
       </PopoverTrigger>
       <PopoverPopup
         side="bottom"
-        align="end"
-        className="w-88 max-w-[calc(100vw-2rem)]"
+        align="start"
+        className="w-92 max-w-[calc(100vw-2rem)]"
       >
         <PopoverTitle className="sr-only">
-          Evidence for {displayLabel}
+          Sources and supporting passages ({sources.length})
         </PopoverTitle>
-        <section
-          data-slot="source-entry"
-          data-source-id={source.sourceId}
-          data-source-key={source.key}
-          aria-label={displayLabel}
-          className="flex max-h-96 flex-col items-start gap-1.5 overflow-y-auto"
+        <div
+          data-slot="sources-inspector"
+          className="flex max-h-96 flex-col divide-y divide-separator/60 overflow-y-auto overscroll-contain"
         >
-          <span data-appearance-recipe="ui.section" className="wrap-break-word">
-            {displayLabel}
-          </span>
-          {host && (
-            <span data-appearance-recipe="metadata" className="text-ink-muted">
-              {host}
-            </span>
-          )}
-          <EvidenceLine source={source} />
-          {source.url && (
-            <a
-              href={source.url}
-              target="_blank"
-              rel="noreferrer"
-              className={sourceControl}
-            >
-              <Icon.Detach aria-hidden className="size-3" />
-              Open source
-            </a>
-          )}
-          <SourceActions source={source} />
-        </section>
+          {sources.map((source) => (
+            <SourceInspectorEntry
+              key={source.key}
+              source={source}
+              enabled={open}
+            />
+          ))}
+        </div>
       </PopoverPopup>
     </Popover>
+  )
+}
+
+const SourceInspectorEntry: FC<{
+  source: CitationSource
+  enabled: boolean
+}> = ({ source, enabled }) => {
+  const metadata = useLinkMetadata(source.url, { enabled })
+  const displayLabel = citationDisplayLabel(source)
+  const resolvedTitle = metadata.data?.title ?? displayLabel
+  const resolvedDescription = metadata.data?.description
+  const approvedImage = approvedPreviewMediaSrc(metadata.data?.media?.image?.url)
+  const host = source.url ? new URL(source.url).hostname : undefined
+
+  return (
+    <section
+      data-slot="source-entry"
+      data-source-id={source.sourceId}
+      data-source-key={source.key}
+      aria-label={resolvedTitle}
+      className="flex flex-col items-start gap-1 py-2.5 first:pt-0.5 last:pb-0.5"
+    >
+      <span data-appearance-recipe="ui.section" className="wrap-break-word">
+        {resolvedTitle}
+      </span>
+      {resolvedTitle !== displayLabel && (
+        <span
+          data-appearance-recipe="metadata"
+          className="wrap-break-word text-ink-muted"
+        >
+          {displayLabel}
+        </span>
+      )}
+      {resolvedDescription && (
+        <p
+          data-appearance-recipe="metadata"
+          className="wrap-break-word text-ink-muted"
+        >
+          {resolvedDescription}
+        </p>
+      )}
+      {host && (
+        <span data-appearance-recipe="metadata" className="text-ink-muted">
+          {host}
+        </span>
+      )}
+      <EvidenceLine source={source} />
+      <div className="flex flex-wrap items-center gap-1">
+        {source.url && (
+          <a
+            href={source.url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Open source — ${resolvedTitle}`}
+            className={inspectorControl}
+          >
+            <Icon.Detach aria-hidden="true" className="size-3" />
+            Open source
+          </a>
+        )}
+        {approvedImage && metadata.data?.media?.image?.status === 'ready' && (
+          <a
+            data-slot="view-preview-media"
+            href={approvedImage}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`View preview image — ${resolvedTitle}`}
+            className={inspectorControl}
+          >
+            View preview image
+          </a>
+        )}
+      </div>
+      <SourceActions source={source} />
+    </section>
   )
 }
 
@@ -458,8 +532,10 @@ export const OpenPassage: FC<{
     | { phase: 'idle' | 'opening' }
     | { phase: 'result'; result: RetainedPassageResult }
   >({ phase: 'idle' })
-  const label =
-    source.passages.length > 1 ? `passage ${passageNumber + 1} of ` : ''
+  const suffix =
+    source.passages.length > 1
+      ? ` (${passageNumber + 1} of ${source.passages.length})`
+      : ''
   const range =
     state.phase === 'result' && state.result.ok
       ? `[${state.result.passage.span.startByte}, ${state.result.passage.span.endByte})`
@@ -469,9 +545,13 @@ export const OpenPassage: FC<{
     <div data-slot="open-passage" className="flex flex-wrap items-center gap-1">
       <button
         type="button"
-        className={sourceControl}
+        className={inspectorControl}
         disabled={state.phase === 'opening'}
-        aria-label={`Open the retained ${label}passage of ${displayLabel}`}
+        aria-label={
+          state.phase === 'opening'
+            ? `Opening… — ${displayLabel}`
+            : `Open retained passage${suffix} — ${displayLabel}`
+        }
         onClick={() => {
           if (state.phase === 'opening') return
           setState({ phase: 'opening' })
@@ -481,7 +561,7 @@ export const OpenPassage: FC<{
           )
         }}
       >
-        <Icon.Open aria-hidden className="size-3" />
+        <Icon.Open aria-hidden="true" className="size-3" />
         {state.phase === 'opening' ? 'Opening…' : 'Open retained passage'}
       </button>
       {state.phase === 'result' &&
@@ -534,8 +614,9 @@ const SourcePassage: FC<{
     >
       <Popover>
         <PopoverTrigger
-          className={`${sourceControl} min-w-0 text-start leading-relaxed underline decoration-dotted underline-offset-2`}
-          aria-label={`Read the ${passageName} of ${displayLabel}`}
+          data-slot="passage-quote-trigger"
+          aria-label={`${previewExcerpt} — ${passageName} of ${displayLabel}`}
+          className={`${inspectorControl} min-w-0 text-start leading-relaxed underline decoration-dotted underline-offset-2`}
         >
           {previewExcerpt}
         </PopoverTrigger>
@@ -549,7 +630,7 @@ const SourcePassage: FC<{
           </PopoverTitle>
           <blockquote
             tabIndex={0}
-            className="max-h-64 overflow-y-auto whitespace-pre-wrap px-1 text-sm leading-relaxed outline-none focus-visible:outline-2 focus-visible:outline-focus"
+            className="max-h-64 overflow-y-auto overscroll-contain whitespace-pre-wrap px-1 text-sm leading-relaxed outline-none focus-visible:outline-2 focus-visible:outline-focus"
           >
             {displayExcerpt}
           </blockquote>
@@ -557,14 +638,18 @@ const SourcePassage: FC<{
       </Popover>
       <button
         type="button"
-        className={sourceControl}
-        aria-label={`Copy the ${passageName} of ${displayLabel}`}
+        className={inspectorControl}
+        aria-label={
+          isCopied
+            ? `Copied — ${passageName} of ${displayLabel}`
+            : `Copy passage — ${passageName} of ${displayLabel}`
+        }
         onClick={() => void copyToClipboard(excerpt)}
       >
         {isCopied ? (
-          <Icon.Copied aria-hidden className="size-3" />
+          <Icon.Copied aria-hidden="true" className="size-3" />
         ) : (
-          <Icon.Copy aria-hidden className="size-3" />
+          <Icon.Copy aria-hidden="true" className="size-3" />
         )}
         {isCopied ? 'Copied' : 'Copy passage'}
       </button>
@@ -591,10 +676,8 @@ const SourcePassage: FC<{
   )
 }
 
-/** What the wire itself proves about where this evidence came from. Only
- * retained captures name a version; the handle is a reference, not a claim
- * that it can still be opened — bounded opening belongs to the server's
- * `source_read`, which rechecks authority when called. */
+/** What the wire itself proves about where this evidence came from — shown
+ *  strictly inside the on-demand inspector popover, never on resting cards. */
 const EvidenceLine: FC<{ source: CitationSource }> = ({ source }) => {
   const kind = citationEvidenceKind(source)
   if (kind === 'discovery')
@@ -622,15 +705,7 @@ const EvidenceLine: FC<{ source: CitationSource }> = ({ source }) => {
             : ''}
       </span>
     )
-  return (
-    <span
-      data-slot="evidence-kind"
-      data-appearance-recipe="metadata"
-      className="text-ink-muted"
-    >
-      No capture reference
-    </span>
-  )
+  return null
 }
 
 const SourceActions: FC<{ source: CitationSource }> = ({ source }) => {
@@ -650,6 +725,7 @@ const SourceActions: FC<{ source: CitationSource }> = ({ source }) => {
       (s.message.metadata.custom as { theoremRunId?: string } | undefined)
         ?.theoremRunId,
   )
+  const displayLabel = citationDisplayLabel(source)
   const [contextError, setContextError] = useState<string | null>(null)
   if (source.passages.length === 0 && !threadId) return null
   return (
@@ -667,7 +743,8 @@ const SourceActions: FC<{ source: CitationSource }> = ({ source }) => {
       {threadId && (
         <button
           type="button"
-          className={sourceControl}
+          className={inspectorControl}
+          aria-label={`Add to context — ${displayLabel}`}
           onClick={() => {
             try {
               askAbout(
@@ -688,7 +765,7 @@ const SourceActions: FC<{ source: CitationSource }> = ({ source }) => {
             }
           }}
         >
-          <Icon.Chat aria-hidden className="size-3" />
+          <Icon.Chat aria-hidden="true" className="size-3" />
           Add to context
         </button>
       )}

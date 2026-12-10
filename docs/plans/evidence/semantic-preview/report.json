@@ -1,7 +1,7 @@
 {
   "spec": "SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1",
   "story": "response-sources-semantic",
-  "recordedAt": "2026-12-10T06:54:04.796Z",
+  "recordedAt": "2026-12-10T17:39:46.164Z",
   "browser": "Chrome 158.0.8127.89",
   "humanVisualAssessment": "unassessed",
   "liveServerMediaRouteChecks": {
@@ -26,7 +26,8 @@
         "/api/link-preview/v1/media?token=story_hero_canvas_01",
         "/api/link-preview/v1/media?token=story_icon_canvas_01",
         "/api/link-preview/v1/media?token=story_hero_spec_02",
-        "/api/link-preview/v1/media?token=story_icon_spec_02"
+        "/api/link-preview/v1/media?token=story_icon_spec_02",
+        "/api/link-preview/v1/media?token=story_hero_intl_06"
       ],
       "mediaRequestsAfterExpand": [
         "/api/link-preview/v1/media?token=story_hero_canvas_01",
@@ -37,33 +38,58 @@
       ],
       "metrics": {
         "paneWidthPx": 608,
-        "columns": 2,
+        "columns": 3,
         "totalSources": 8,
-        "visibleCount": 4,
+        "visibleCount": 6,
         "visibleSourceIds": [
           "open-canvas",
           "chatsource:retained:source:spec-v1",
           "chatsource:retained:source:spec-v2",
-          "missing-media"
+          "missing-media",
+          "untrusted-media",
+          "intl-cjk-rtl"
         ],
         "cardWidths": [
-          298,
-          298,
-          298,
-          298
+          196,
+          196,
+          196,
+          196,
+          196,
+          196
         ],
+        "cardHeights": [
+          212,
+          212,
+          212,
+          212,
+          212,
+          212
+        ],
+        "maxCardAreaPx2": 41551,
+        "maxRowHeightDeltaPx": 0,
         "layouts": [
+          "card",
+          "card",
           "card",
           "card",
           "card",
           "card"
         ],
+        "buttonsInsideCards": 0,
+        "cardFooterChromeCount": 0,
+        "nestedBorderedDescendants": 0,
         "nestedButtonsInLinks": 0,
         "persistentActionsAtRest": 0,
-        "countText": "Showing 4 of 8 sources",
-        "viewAllText": "View all sources (8)",
+        "leakedPlumbingLabelsAtRest": false,
+        "countText": "6 of 8 sources",
+        "viewAllText": "Show all",
         "horizontalOverflowPx": 0,
-        "untrustedCardImgCount": null,
+        "untrustedCardImgCount": 0,
+        "curvature": {
+          "cardBorderRadiusPx": 22,
+          "cardCornerShape": "superellipse(2)",
+          "innerMarkBorderRadiusPx": 4
+        },
         "renderedImages": [
           {
             "slot": "link-preview-image",
@@ -106,17 +132,24 @@
             "complete": true,
             "naturalWidth": 32,
             "naturalHeight": 32
+          },
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_intl_06",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
           }
         ],
         "typography": {
           "title": {
-            "fontSize": "14px",
-            "lineHeight": "20px",
+            "fontSize": "13.5px",
+            "lineHeight": "19px",
             "fontWeight": "500"
           },
           "description": {
-            "fontSize": "13px",
-            "lineHeight": "19px"
+            "fontSize": "12px",
+            "lineHeight": "17px"
           },
           "site": {
             "fontSize": "12px",
@@ -142,7 +175,7 @@
         ],
         "untrustedCardImgCountAfterExpand": 0,
         "intlHeroLoadedAfterExpand": true,
-        "intlHeroSkippedBeforeExpand": true,
+        "duplicateEmojiPresent": false,
         "retainedBodyRequestsBeforeOpen": 0
       }
     },
@@ -163,43 +196,70 @@
         "/api/link-preview/v1/media?token=story_hero_canvas_01",
         "/api/link-preview/v1/media?token=story_icon_canvas_01",
         "/api/link-preview/v1/media?token=story_hero_spec_02",
-        "/api/link-preview/v1/media?token=story_icon_spec_02"
+        "/api/link-preview/v1/media?token=story_icon_spec_02",
+        "/api/link-preview/v1/media?token=story_hero_intl_06"
       ],
       "mediaRequestsAfterExpand": [
         "/api/link-preview/v1/media?token=story_hero_canvas_01",
         "/api/link-preview/v1/media?token=story_icon_canvas_01",
         "/api/link-preview/v1/media?token=story_hero_spec_02",
-        "/api/link-preview/v1/media?token=story_icon_spec_02"
+        "/api/link-preview/v1/media?token=story_icon_spec_02",
+        "/api/link-preview/v1/media?token=story_hero_intl_06"
       ],
       "metrics": {
         "paneWidthPx": 608,
-        "columns": 2,
+        "columns": 3,
         "totalSources": 8,
-        "visibleCount": 4,
+        "visibleCount": 6,
         "visibleSourceIds": [
           "open-canvas",
           "chatsource:retained:source:spec-v1",
           "chatsource:retained:source:spec-v2",
-          "missing-media"
+          "missing-media",
+          "untrusted-media",
+          "intl-cjk-rtl"
         ],
         "cardWidths": [
-          298,
-          298,
-          298,
-          298
+          196,
+          196,
+          196,
+          196,
+          196,
+          196
         ],
+        "cardHeights": [
+          212,
+          212,
+          212,
+          212,
+          212,
+          212
+        ],
+        "maxCardAreaPx2": 41551,
+        "maxRowHeightDeltaPx": 0,
         "layouts": [
+          "card",
+          "card",
           "card",
           "card",
           "card",
           "card"
         ],
+        "buttonsInsideCards": 0,
+        "cardFooterChromeCount": 0,
+        "nestedBorderedDescendants": 0,
         "nestedButtonsInLinks": 0,
         "persistentActionsAtRest": 0,
-        "countText": "Showing 4 of 8 sources",
-        "viewAllText": "View all sources (8)",
+        "leakedPlumbingLabelsAtRest": false,
+        "countText": "6 of 8 sources",
+        "viewAllText": "Show all",
         "horizontalOverflowPx": 0,
-        "untrustedCardImgCount": null,
+        "untrustedCardImgCount": 0,
+        "curvature": {
+          "cardBorderRadiusPx": 22,
+          "cardCornerShape": "superellipse(2)",
+          "innerMarkBorderRadiusPx": 4
+        },
         "renderedImages": [
           {
             "slot": "link-preview-image",
@@ -242,17 +302,24 @@
             "complete": true,
             "naturalWidth": 32,
             "naturalHeight": 32
+          },
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_intl_06",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
           }
         ],
         "typography": {
           "title": {
-            "fontSize": "14px",
-            "lineHeight": "20px",
+            "fontSize": "13.5px",
+            "lineHeight": "19px",
             "fontWeight": "500"
           },
           "description": {
-            "fontSize": "13px",
-            "lineHeight": "19px"
+            "fontSize": "12px",
+            "lineHeight": "17px"
           },
           "site": {
             "fontSize": "12px",
@@ -264,7 +331,7 @@
     {
       "name": "split-dark",
       "viewport": {
-        "width": 720,
+        "width": 1280,
         "height": 900
       },
       "colorScheme": "dark",
@@ -278,16 +345,18 @@
         "/api/link-preview/v1/media?token=story_hero_canvas_01",
         "/api/link-preview/v1/media?token=story_icon_canvas_01",
         "/api/link-preview/v1/media?token=story_hero_spec_02",
-        "/api/link-preview/v1/media?token=story_icon_spec_02"
+        "/api/link-preview/v1/media?token=story_icon_spec_02",
+        "/api/link-preview/v1/media?token=story_hero_intl_06"
       ],
       "mediaRequestsAfterExpand": [
         "/api/link-preview/v1/media?token=story_hero_canvas_01",
         "/api/link-preview/v1/media?token=story_icon_canvas_01",
         "/api/link-preview/v1/media?token=story_hero_spec_02",
-        "/api/link-preview/v1/media?token=story_icon_spec_02"
+        "/api/link-preview/v1/media?token=story_icon_spec_02",
+        "/api/link-preview/v1/media?token=story_hero_intl_06"
       ],
       "metrics": {
-        "paneWidthPx": 608,
+        "paneWidthPx": 420,
         "columns": 2,
         "totalSources": 8,
         "visibleCount": 4,
@@ -298,23 +367,40 @@
           "missing-media"
         ],
         "cardWidths": [
-          298,
-          298,
-          298,
-          298
+          204,
+          204,
+          204,
+          204
         ],
+        "cardHeights": [
+          217,
+          217,
+          217,
+          217
+        ],
+        "maxCardAreaPx2": 44192,
+        "maxRowHeightDeltaPx": 0,
         "layouts": [
           "card",
           "card",
           "card",
           "card"
         ],
+        "buttonsInsideCards": 0,
+        "cardFooterChromeCount": 0,
+        "nestedBorderedDescendants": 0,
         "nestedButtonsInLinks": 0,
         "persistentActionsAtRest": 0,
-        "countText": "Showing 4 of 8 sources",
-        "viewAllText": "View all sources (8)",
+        "leakedPlumbingLabelsAtRest": false,
+        "countText": "4 of 8 sources",
+        "viewAllText": "Show all",
         "horizontalOverflowPx": 0,
         "untrustedCardImgCount": null,
+        "curvature": {
+          "cardBorderRadiusPx": 22,
+          "cardCornerShape": "superellipse(2)",
+          "innerMarkBorderRadiusPx": 4
+        },
         "renderedImages": [
           {
             "slot": "link-preview-image",
@@ -361,13 +447,13 @@
         ],
         "typography": {
           "title": {
-            "fontSize": "14px",
-            "lineHeight": "20px",
+            "fontSize": "13.5px",
+            "lineHeight": "19px",
             "fontWeight": "500"
           },
           "description": {
-            "fontSize": "13px",
-            "lineHeight": "19px"
+            "fontSize": "12px",
+            "lineHeight": "17px"
           },
           "site": {
             "fontSize": "12px",
@@ -411,19 +497,34 @@
           "chatsource:retained:source:spec-v1"
         ],
         "cardWidths": [
-          348,
-          348
+          232,
+          232
         ],
+        "cardHeights": [
+          232,
+          232
+        ],
+        "maxCardAreaPx2": 53911,
+        "maxRowHeightDeltaPx": 0,
         "layouts": [
           "card",
           "card"
         ],
+        "buttonsInsideCards": 0,
+        "cardFooterChromeCount": 0,
+        "nestedBorderedDescendants": 0,
         "nestedButtonsInLinks": 0,
         "persistentActionsAtRest": 0,
-        "countText": "Showing 2 of 8 sources",
-        "viewAllText": "View all sources (8)",
+        "leakedPlumbingLabelsAtRest": false,
+        "countText": "2 of 8 sources",
+        "viewAllText": "Show all",
         "horizontalOverflowPx": 0,
         "untrustedCardImgCount": null,
+        "curvature": {
+          "cardBorderRadiusPx": 22,
+          "cardCornerShape": "superellipse(2)",
+          "innerMarkBorderRadiusPx": 4
+        },
         "renderedImages": [
           {
             "slot": "link-preview-image",
@@ -456,13 +557,13 @@
         ],
         "typography": {
           "title": {
-            "fontSize": "14px",
-            "lineHeight": "20px",
+            "fontSize": "13.5px",
+            "lineHeight": "19px",
             "fontWeight": "500"
           },
           "description": {
-            "fontSize": "13px",
-            "lineHeight": "19px"
+            "fontSize": "12px",
+            "lineHeight": "17px"
           },
           "site": {
             "fontSize": "12px",

@@ -1,10 +1,12 @@
 // SOURCING: Pure pane-aware source collection, bounded disclosure, visibility
 // acquisition window, and trusted preview-media origin admission
-// (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 S-03, S-04, S-06, M-01, P-02).
+// (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 S-03, S-04, S-06, M-01, P-02;
+// calibrated 2026-12-10 for compact 3-across reading-track cards).
 
-export const PREFERRED_MIN_CARD_REM = 16
-export const PREFERRED_MAX_CARD_REM = 24
-export const COLLECTION_GAP_PX = 12
+export const PREFERRED_MIN_CARD_REM = 10.75
+export const PREFERRED_MAX_CARD_REM = 12.75
+export const SINGLE_COLUMN_MAX_CARD_REM = 14.5
+export const COLLECTION_GAP_PX = 10
 export const MAX_SOURCE_COLUMNS = 3
 export const INITIAL_MAX_ROWS = 2
 export const EXPANDED_PAGE_SIZE = 12
@@ -18,8 +20,10 @@ export function effectiveMinCardWidthPx(
   rootFontSizePx = 16,
   contentScale = 1,
 ): number {
-  const root = Number.isFinite(rootFontSizePx) && rootFontSizePx > 0 ? rootFontSizePx : 16
-  const scale = Number.isFinite(contentScale) && contentScale > 0 ? contentScale : 1
+  const root =
+    Number.isFinite(rootFontSizePx) && rootFontSizePx > 0 ? rootFontSizePx : 16
+  const scale =
+    Number.isFinite(contentScale) && contentScale > 0 ? contentScale : 1
   return PREFERRED_MIN_CARD_REM * root * scale
 }
 
@@ -40,7 +44,10 @@ export function computeSourceColumns(
       ? minCardWidthPx
       : effectiveMinCardWidthPx()
   const gap = Number.isFinite(gapPx) && gapPx >= 0 ? gapPx : COLLECTION_GAP_PX
-  const fit = Math.max(1, Math.floor((availableWidthPx + gap) / (minWidth + gap)))
+  const fit = Math.max(
+    1,
+    Math.floor((availableWidthPx + gap) / (minWidth + gap)),
+  )
   return Math.min(sourceCount, MAX_SOURCE_COLUMNS, fit)
 }
 
@@ -49,12 +56,16 @@ export interface SourceDisclosureOptions {
   expanded: boolean
   expandedLimit: number
   pinnedKeys?: ReadonlySet<string>
+  /** Optional authoritative backend total when only a subset of sources was loaded (S-04). */
+  backendTotalCount?: number
 }
 
 export interface SourceDisclosureSelection<T extends { key: string }> {
   visible: T[]
   initialCap: number
+  loadedCount: number
   totalCount: number
+  isPartialLoad: boolean
   hiddenCount: number
   hasHidden: boolean
   hasMoreInExpanded: boolean
@@ -63,21 +74,34 @@ export interface SourceDisclosureSelection<T extends { key: string }> {
 
 /**
  * Bound the initial collection to at most two rows (`min(n, 2c)`) while
- * preserving exact owner order, truthful counts, bounded expansion paging,
- * and temporary retention of focused/inspected items across resize (S-04/AC-07).
+ * preserving exact owner order, truthful loaded vs total counts, bounded
+ * expansion paging, and temporary retention of focused/inspected items across
+ * resize (S-04/AC-07).
  */
 export function selectVisibleSources<T extends { key: string }>(
   sources: readonly T[],
   options: SourceDisclosureOptions,
 ): SourceDisclosureSelection<T> {
-  const totalCount = sources.length
-  const columns = Math.max(1, Math.min(MAX_SOURCE_COLUMNS, options.columns || 1))
-  const initialCap = Math.min(totalCount, INITIAL_MAX_ROWS * columns)
-  if (totalCount === 0) {
+  const loadedCount = sources.length
+  const reportedTotal =
+    typeof options.backendTotalCount === 'number' &&
+    Number.isFinite(options.backendTotalCount) &&
+    options.backendTotalCount > loadedCount
+      ? Math.floor(options.backendTotalCount)
+      : loadedCount
+  const isPartialLoad = reportedTotal > loadedCount
+  const columns = Math.max(
+    1,
+    Math.min(MAX_SOURCE_COLUMNS, options.columns || 1),
+  )
+  const initialCap = Math.min(loadedCount, INITIAL_MAX_ROWS * columns)
+  if (loadedCount === 0) {
     return {
       visible: [],
       initialCap: 0,
-      totalCount: 0,
+      loadedCount: 0,
+      totalCount: reportedTotal,
+      isPartialLoad,
       hiddenCount: 0,
       hasHidden: false,
       hasMoreInExpanded: false,
@@ -85,25 +109,27 @@ export function selectVisibleSources<T extends { key: string }>(
     }
   }
   const activeLimit = options.expanded
-    ? Math.min(totalCount, Math.max(initialCap, options.expandedLimit))
+    ? Math.min(loadedCount, Math.max(initialCap, options.expandedLimit))
     : initialCap
   const pinned = options.pinnedKeys
   const visible: T[] = []
-  for (let i = 0; i < totalCount; i++) {
+  for (let i = 0; i < loadedCount; i++) {
     const item = sources[i]!
     if (i < activeLimit || pinned?.has(item.key)) {
       visible.push(item)
     }
   }
-  const hiddenCount = Math.max(0, totalCount - visible.length)
+  const hiddenCount = Math.max(0, loadedCount - visible.length)
   return {
     visible,
     initialCap,
-    totalCount,
+    loadedCount,
+    totalCount: reportedTotal,
+    isPartialLoad,
     hiddenCount,
     hasHidden: hiddenCount > 0,
     hasMoreInExpanded: options.expanded && hiddenCount > 0,
-    canCollapse: options.expanded && totalCount > initialCap,
+    canCollapse: options.expanded && loadedCount > initialCap,
   }
 }
 

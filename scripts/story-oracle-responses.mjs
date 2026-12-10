@@ -132,15 +132,14 @@ export function scenarios(h) {
     ],
     'response-evidence': [
       // Both distinct sources draw full LinkPreview cards (the twice-cited
-      // source draws one card); each exposes a dedicated Evidence popover.
+      // source draws one card); one quiet collection-level Sources popover inspects passages.
       async (page) => {
         await page.waitForTimeout(600)
         const cards = page.locator('[data-slot="source-item"]')
         const twoDistinctCards = (await cards.count()) === 2
         const firstCard = page.locator('[data-slot="source-item"][data-source-id="notes-latency"]')
-        const secondCard = page.locator('[data-slot="source-item"][data-source-id="report-weekly"]')
         const previewTitle = await firstCard.textContent()
-        const trigger = secondCard.locator('[data-slot="evidence-trigger"]')
+        const trigger = page.locator('[data-slot="evidence-trigger"]')
         await trigger.focus()
         await page.keyboard.press('Enter')
         await page.waitForTimeout(400)
@@ -152,7 +151,10 @@ export function scenarios(h) {
           (await sees(page, 'Open source')) &&
           (await sees(page, 'Add to context'))
         const link = await page.evaluate(() => {
-          const a = [...document.querySelectorAll('a[href]')].find((x) =>
+          const entry = document.querySelector(
+            '[data-slot="source-entry"][data-source-id="report-weekly"]',
+          )
+          const a = [...(entry?.querySelectorAll('a[href]') ?? [])].find((x) =>
             x.textContent.includes('Open source'),
           )
           return a?.getAttribute('href')
@@ -164,18 +166,17 @@ export function scenarios(h) {
           'the preview names the source': (previewTitle ?? '').includes(
             'Retrieval latency notes',
           ),
-          'keyboard opens the Evidence popover with the exact passage': passage,
+          'keyboard opens the Sources popover with the exact passage': passage,
           'the inspector offers Open source and Add to context': actions,
           'Open source goes to the source itself':
             link === 'https://reports.example.com/weekly/46',
         }
       },
-      // Add to context from the Evidence inspector: the passage becomes a
+      // Add to context from the Sources inspector: the passage becomes a
       // composer reference on the durable message, not pasted text.
       async (page) => {
         await page.waitForTimeout(400)
-        const secondCard = page.locator('[data-slot="source-item"][data-source-id="report-weekly"]')
-        await secondCard.locator('[data-slot="evidence-trigger"]').click()
+        await page.locator('[data-slot="evidence-trigger"]').click()
         await page.waitForTimeout(400)
         await page
           .locator(
@@ -197,12 +198,11 @@ export function scenarios(h) {
       },
       // Exact passage inspection works on the resolved card as well.
       async (page) => {
-        const firstCard = page.locator('[data-slot="source-item"][data-source-id="notes-latency"]')
-        await firstCard.locator('[data-slot="evidence-trigger"]').click()
+        await page.locator('[data-slot="evidence-trigger"]').click()
         const trigger = page
-          .getByRole('button', {
-            name: /Read the supporting passage of Retrieval latency notes/,
-          })
+          .locator(
+            '[data-slot="source-entry"][data-source-id="notes-latency"] [data-slot="passage-quote-trigger"]',
+          )
           .first()
         await trigger.waitFor({ state: 'visible' })
         await trigger.focus()
@@ -227,25 +227,20 @@ export function scenarios(h) {
       },
       // Two sources from one assistant message are independent references.
       async (page) => {
-        const firstCard = page.locator('[data-slot="source-item"][data-source-id="notes-latency"]')
-        const secondCard = page.locator('[data-slot="source-item"][data-source-id="report-weekly"]')
-        await firstCard.locator('[data-slot="evidence-trigger"]').click()
+        const sourcesTrigger = page.locator('[data-slot="evidence-trigger"]')
+        await sourcesTrigger.click()
         const firstEntry = page.locator('[data-slot="source-entry"][data-source-id="notes-latency"]')
-        await firstEntry.getByRole('button', { name: 'Add to context', exact: true }).click()
+        const secondEntry = page.locator('[data-slot="source-entry"][data-source-id="report-weekly"]')
+        await firstEntry.locator('button:has-text("Add to context")').click()
+        await secondEntry.locator('button:has-text("Add to context")').click()
         await page.keyboard.press('Escape')
         await firstEntry.waitFor({ state: 'hidden' })
-
-        await secondCard.locator('[data-slot="evidence-trigger"]').click()
-        const secondEntry = page.locator('[data-slot="source-entry"][data-source-id="report-weekly"]')
-        await secondEntry.getByRole('button', { name: 'Add to context', exact: true }).click()
-        await page.keyboard.press('Escape')
-        await secondEntry.waitFor({ state: 'hidden' })
 
         const context = page.locator('ul[aria-label="Context"]')
         await context.waitFor({ state: 'visible' })
         const before = await context.innerText()
-        await firstCard.locator('[data-slot="evidence-trigger"]').click()
-        await firstEntry.getByRole('button', { name: 'Add to context', exact: true }).click()
+        await sourcesTrigger.click()
+        await firstEntry.locator('button:has-text("Add to context")').click()
         await page.keyboard.press('Escape')
         const after = await context.innerText()
         return {

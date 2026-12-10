@@ -18,8 +18,8 @@
   --recipe-ui-section: 500 0.875rem / 1.4285714286 var(--font-sans);
   --recipe-ui-group: 600 0.9375rem / 1.3333333333 var(--font-sans);
   --recipe-metadata: 400 0.75rem / 1.5 var(--font-sans);
-  --recipe-source-title: 500 calc(0.875rem * var(--appearance-scale-content)) / 1.4285714286 var(--font-sans);
-  --recipe-source-description: 400 calc(0.8125rem * var(--appearance-scale-content)) / 1.4615384615 var(--font-sans);
+  --recipe-source-title: 500 calc(0.84375rem * var(--appearance-scale-content)) / 1.4074074074 var(--font-sans);
+  --recipe-source-description: 400 calc(0.75rem * var(--appearance-scale-content)) / 1.4166666667 var(--font-sans);
   --recipe-code: 400 0.875rem / 1.5 var(--font-mono);
   --recipe-heading-small: 600 1.1875rem / 1.3684210526 var(--font-sans);
   --recipe-heading-medium: 600 1.375rem / 1.3636363636 var(--font-sans);
@@ -34,10 +34,21 @@
   --appearance-editor-toolbar-gap: 0.5rem;
   --appearance-radius-control: 0.375rem;
   --appearance-radius-field: 0.5rem;
-  /* A bounded response block (chart, preview, file tree, terminal output):
+  /* A bounded response block (chart, file tree, terminal output):
      tighter than a message, wider than a control (interactive-responses
      plan §5, ~6px). */
   --appearance-radius-response: 0.375rem;
+  /* Source preview cards: mathematically concentric curvature family
+     (R_inner = max(4px, R_outer - padding)) with progressive G2 squircle
+     superellipse corners calibrated for superellipse(2) diagonal clearance
+     ((1 - 2^-0.25) * 22px = 3.5px, proportional to the 15px composer curve). */
+  --appearance-radius-card: 0.875rem;
+  --appearance-radius-card-squircle: 1.375rem;
+  --appearance-padding-card: 0.625rem;
+  --appearance-radius-card-inner: max(
+    0.25rem,
+    calc(var(--appearance-radius-card) - var(--appearance-padding-card))
+  );
   /* Messages, artifacts, code blocks and the composer share one wider corner
      (15px, owner's choice 2026-11-17). */
   --appearance-radius-message: 0.9375rem;
@@ -1923,4 +1934,74 @@
   .evidence-chart-axis {
     stroke: CanvasText;
   }
+}
+
+/* Source preview cards (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 S-01..S-04, T-01..T-04):
+   Single enclosing surface (zero nested card borders or internal dividers),
+   perceptual OKLab hairline, concentric inner radii, and G2 squircle progressive
+   enhancement. */
+[data-slot='link-preview'] {
+  background-color: var(--surface-raised);
+  border: var(--appearance-border) solid
+    color-mix(in oklab, var(--line-separator) 78%, transparent);
+  border-radius: var(--appearance-radius-card);
+  overflow: clip;
+  transition:
+    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    translate 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+@supports (corner-shape: squircle) {
+  [data-slot='link-preview'] {
+    border-radius: var(--appearance-radius-card-squircle);
+    corner-shape: squircle;
+  }
+  [data-slot='link-preview-favicon'],
+  [data-slot='link-preview-site-initial'] {
+    corner-shape: squircle;
+  }
+}
+[data-slot='link-preview-favicon'],
+[data-slot='link-preview-site-initial'] {
+  border-radius: var(--appearance-radius-card-inner);
+}
+[data-slot='link-preview']:has([data-slot='link-preview-title']:hover) {
+  border-color: color-mix(
+    in oklab,
+    var(--line-control) 34%,
+    var(--line-separator)
+  );
+  background-color: color-mix(
+    in oklab,
+    var(--surface-hover) 45%,
+    var(--surface-raised)
+  );
+  translate: 0 -1px;
+}
+[data-slot='link-preview']:has([data-slot='link-preview-title']:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='link-preview'] {
+    transition: none;
+  }
+  [data-slot='link-preview']:has([data-slot='link-preview-title']:hover) {
+    translate: none;
+  }
+}
+@media (forced-colors: active) {
+  [data-slot='link-preview'] {
+    background-color: Canvas;
+    border-color: CanvasText;
+  }
+}
+/* T-02 / T-04: Relax multi-line clamps when keyboard focus lands inside a card
+   so truncated titles/descriptions remain readable without navigating away. */
+[data-slot='link-preview']:focus-within
+  :is([data-slot='link-preview-title'], [data-slot='link-preview-description']) {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
 }

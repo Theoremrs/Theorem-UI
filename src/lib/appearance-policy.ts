@@ -120,20 +120,21 @@ export const TEXT_RECIPES = {
     tracking: '0.01em',
     scale: 'ui',
   },
-  // Source card title and description (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 T-01/T-02):
-  // 14/20 medium title and 13/19 description following the content text scale.
+  // Source card title and description (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 T-01/T-02,
+  // calibrated 2026-12-10 against upstream LinkPreview d3378677 and compact 3-up cards):
+  // 13.5/19 medium title and 12/17 description following the content text scale.
   'source.title': {
     family: 'text',
-    size: 14 / 16,
-    lineHeight: 20 / 14,
+    size: 13.5 / 16,
+    lineHeight: 19 / 13.5,
     weight: 500,
     tracking: 'normal',
     scale: 'content',
   },
   'source.description': {
     family: 'text',
-    size: 13 / 16,
-    lineHeight: 19 / 13,
+    size: 12 / 16,
+    lineHeight: 17 / 12,
     weight: 400,
     tracking: 'normal',
     scale: 'content',

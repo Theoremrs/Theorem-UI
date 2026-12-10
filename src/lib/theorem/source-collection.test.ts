@@ -12,19 +12,20 @@ import {
 const items = (count: number) =>
   Array.from({ length: count }, (_, index) => ({ key: `src:${index}` }))
 
-describe('computeSourceColumns (S-03 pane-aware formula)', () => {
-  const m = effectiveMinCardWidthPx(16, 1) // 256px
-  const g = COLLECTION_GAP_PX // 12px
+describe('computeSourceColumns (S-03 pane-aware formula, calibrated 3-across reading track)', () => {
+  const m = effectiveMinCardWidthPx(16, 1) // 172px (10.75rem)
+  const g = COLLECTION_GAP_PX // 10px
 
   test('computes 0, 1, 2, and 3 columns accurately across pane boundaries', () => {
     expect(computeSourceColumns(900, 0, m, g)).toBe(0)
     expect(computeSourceColumns(320, 8, m, g)).toBe(1)
-    // Boundary for 2 columns: 2*256 + 12 = 524px
-    expect(computeSourceColumns(523, 8, m, g)).toBe(1)
-    expect(computeSourceColumns(524, 8, m, g)).toBe(2)
-    // Boundary for 3 columns: 3*256 + 2*12 = 792px
-    expect(computeSourceColumns(791, 8, m, g)).toBe(2)
-    expect(computeSourceColumns(792, 8, m, g)).toBe(3)
+    // Boundary for 2 columns: 2*172 + 10 = 354px
+    expect(computeSourceColumns(353, 8, m, g)).toBe(1)
+    expect(computeSourceColumns(354, 8, m, g)).toBe(2)
+    // Boundary for 3 columns: 3*172 + 2*10 = 536px (fits 3 compact cards in 608px reading track)
+    expect(computeSourceColumns(535, 8, m, g)).toBe(2)
+    expect(computeSourceColumns(536, 8, m, g)).toBe(3)
+    expect(computeSourceColumns(608, 8, m, g)).toBe(3)
     // Never exceeds 3 columns or source count
     expect(computeSourceColumns(1800, 8, m, g)).toBe(3)
     expect(computeSourceColumns(1800, 2, m, g)).toBe(2)
@@ -32,11 +33,11 @@ describe('computeSourceColumns (S-03 pane-aware formula)', () => {
   })
 
   test('reduces columns when content scale enlarges instead of shrinking text (T-02)', () => {
-    const enlargedMin = effectiveMinCardWidthPx(16, 1.5) // 384px
-    expect(computeSourceColumns(800, 8, m, g)).toBe(3)
-    expect(computeSourceColumns(800, 8, enlargedMin, g)).toBe(2)
-    const doubleMin = effectiveMinCardWidthPx(16, 2) // 512px
-    expect(computeSourceColumns(800, 8, doubleMin, g)).toBe(1)
+    const enlargedMin = effectiveMinCardWidthPx(16, 1.5) // 258px
+    expect(computeSourceColumns(608, 8, m, g)).toBe(3)
+    expect(computeSourceColumns(608, 8, enlargedMin, g)).toBe(2)
+    const doubleMin = effectiveMinCardWidthPx(16, 2) // 344px
+    expect(computeSourceColumns(608, 8, doubleMin, g)).toBe(1)
   })
 })
 
@@ -60,13 +61,29 @@ describe('selectVisibleSources & selectAcquisitionKeys (S-04 / P-02 / AC-03)', (
         expandedLimit: EXPANDED_PAGE_SIZE,
       })
       expect(selection.visible).toHaveLength(expectedInitial)
+      expect(selection.loadedCount).toBe(count)
       expect(selection.totalCount).toBe(count)
+      expect(selection.isPartialLoad).toBe(false)
       expect(selection.hiddenCount).toBe(count - expectedInitial)
       expect(selection.hasHidden).toBe(count > expectedInitial)
       expect(selection.visible.map((s) => s.key)).toEqual(
         list.slice(0, expectedInitial).map((s) => s.key),
       )
     }
+  })
+
+  test('distinguishes loaded subset from authoritative backend total when partial (S-04)', () => {
+    const list = items(8)
+    const selection = selectVisibleSources(list, {
+      columns: 3,
+      expanded: false,
+      expandedLimit: EXPANDED_PAGE_SIZE,
+      backendTotalCount: 24,
+    })
+    expect(selection.visible).toHaveLength(6)
+    expect(selection.loadedCount).toBe(8)
+    expect(selection.totalCount).toBe(24)
+    expect(selection.isPartialLoad).toBe(true)
   })
 
   test('retains a focused/inspected source beyond the initial cap on resize in owner order (AC-07)', () => {
@@ -85,7 +102,7 @@ describe('selectVisibleSources & selectAcquisitionKeys (S-04 / P-02 / AC-03)', (
     expect(selection.hiddenCount).toBe(5)
   })
 
-  test('pages large collections on View all and restricts acquisition to visible + 1 lookahead row', () => {
+  test('pages large collections on Show all and restricts acquisition to visible + 1 lookahead row', () => {
     const list = items(200)
     const collapsed = selectVisibleSources(list, {
       columns: 3,

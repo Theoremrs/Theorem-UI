@@ -58,22 +58,25 @@ afterEach(cleanup)
 const links = (container: HTMLElement) =>
   container.querySelectorAll('[data-role] a')
 
-/** Click a specific card's Evidence trigger and wait for its inspector section. */
+/** Open the quiet collection-level Sources inspector and locate the matching source entry. */
 async function openEvidence(card: Element): Promise<HTMLElement> {
-  const trigger = card.querySelector<HTMLButtonElement>(
+  const sourceKey = card.getAttribute('data-source-key')
+  const selector = sourceKey
+    ? `[data-slot="source-entry"][data-source-key="${CSS.escape(sourceKey)}"]`
+    : '[data-slot="source-entry"]'
+  const existing = document.querySelector<HTMLElement>(selector)
+  if (existing) return existing
+  const root =
+    card.closest('[data-slot="citation-sources"]') ??
+    card.ownerDocument.querySelector('[data-slot="citation-sources"]') ??
+    card
+  const trigger = root.querySelector<HTMLButtonElement>(
     '[data-slot="evidence-trigger"]',
   )!
-  const sourceKey = card.getAttribute('data-source-key')
   await act(async () => {
     trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
-  return waitFor(() =>
-    document.querySelector<HTMLElement>(
-      sourceKey
-        ? `[data-slot="source-entry"][data-source-key="${CSS.escape(sourceKey)}"]`
-        : '[data-slot="source-entry"]',
-    ),
-  )
+  return waitFor(() => document.querySelector<HTMLElement>(selector))
 }
 
 function storedCitation(
@@ -357,25 +360,38 @@ test('S-05 / AC-05: default card separates link navigation from Evidence inspect
     return found.length === 2 ? found : null
   })
 
-  // S-05: No persistent passage/Copy/Add stack repeated beneath cards at rest.
+  // S-01 / S-05 / Anti-chrome invariant: Pure LinkPreview cards carry ZERO bottom
+  // subsection, ZERO buttons inside cards, and ZERO resting meta-plumbing labels.
   expect(container.querySelector('[data-slot="source-actions"]')).toBeNull()
+  expect(container.querySelector('[data-slot="link-preview-footer"]')).toBeNull()
+  expect(container.querySelector('[data-slot="evidence-badge"]')).toBeNull()
+  expect(
+    container.querySelectorAll('[data-slot="link-preview"] button'),
+  ).toHaveLength(0)
+  const restingText = container.textContent
+  expect(restingText).not.toContain('Search snippet')
+  expect(restingText).not.toContain('Retained ·')
+  expect(restingText).not.toContain('Showing ')
 
-  // S-05: Primary link is inside link-preview-body; Evidence trigger is in sibling footer.
+  // S-05: Primary link is inside link-preview-body; quiet Sources disclosure sits
+  // outside the card list with WCAG 2.5.3 Label-in-Name compliance.
   const secondCard = items[1]!
   const body = secondCard.querySelector('[data-slot="link-preview-body"]')!
-  const footer = secondCard.querySelector('[data-slot="link-preview-footer"]')!
   const anchor = body.querySelector('a')!
-  const evidenceButton = footer.querySelector<HTMLButtonElement>(
+  const evidenceButton = container.querySelector<HTMLButtonElement>(
     '[data-slot="evidence-trigger"]',
   )!
   expect(anchor.getAttribute('href')).toBe(secondUrl)
   expect(anchor.contains(evidenceButton)).toBe(false)
-  expect(body.contains(evidenceButton)).toBe(false)
-  expect(evidenceButton.getAttribute('aria-label')).toBe(
-    'Inspect evidence for Second source',
-  )
+  expect(secondCard.contains(evidenceButton)).toBe(false)
+  expect(evidenceButton.textContent).toBe('2 sources')
+  expect(
+    evidenceButton
+      .getAttribute('aria-label')
+      ?.startsWith(evidenceButton.textContent),
+  ).toBe(true)
 
-  // Opening Evidence on the SECOND card opens the SECOND source's exact passage.
+  // Opening the quiet Sources disclosure exposes each source's exact passage separately.
   await act(async () => evidenceButton.focus())
   const entry = await openEvidence(secondCard)
   expect(entry.getAttribute('data-source-id')).toBe('src-2')
@@ -384,7 +400,7 @@ test('S-05 / AC-05: default card separates link navigation from Evidence inspect
   expect(entry.textContent).toContain('Copy passage')
   expect(entry.textContent).toContain('Add to context')
 
-  // Escape closes the inspector and returns focus to its invoking Evidence button.
+  // Escape closes the inspector and returns focus to the invoking trigger.
   await act(async () => {
     entry.dispatchEvent(
       new KeyboardEvent('keydown', {
@@ -494,31 +510,31 @@ test('AC-02 / AC-03 / AC-07 / P-02: pane-aware columns, initial 2-row cap, truth
       container.querySelector('[data-slot="citation-sources"]'),
     )
 
-    // Wide pane (860px) -> 3 columns, initial 2 rows = 6 visible cards.
-    await act(async () => triggerResize(region, 860))
+    // Reading-column pane (608px) -> 3 compact columns, initial 2 rows = 6 visible cards.
+    await act(async () => triggerResize(region, 608))
     await waitFor(() => region.getAttribute('data-columns') === '3')
     expect(container.querySelectorAll('[data-slot="source-item"]')).toHaveLength(
       6,
     )
     expect(
       container.querySelector('[data-slot="sources-count"]')?.textContent,
-    ).toBe('Showing 6 of 30 sources')
+    ).toBe('6 of 30 sources')
     expect(
       container.querySelector('[data-slot="sources-view-all"]')?.textContent,
-    ).toBe('View all sources (30)')
+    ).toBe('Show all')
 
     // P-02: Only visible (6) + at most 1 lookahead row (3) = 9 URLs fetched, NEVER 30!
     await waitFor(() => fetchedUrls.length >= 6)
     expect(fetchedUrls.length).toBeLessThanOrEqual(9)
     expect(fetchedUrls.some((url) => url.includes('item%2F29'))).toBe(false)
 
-    // AC-07: Focus the 6th card (`src-5`), then narrow pane to 320px (1 column, cap 2).
+    // AC-07: Focus the 6th card's link (`src-5`), then narrow pane to 320px (1 column, cap 2).
     // The focused card stays pinned in owner order instead of disappearing!
     const sixthCard = container.querySelector('[data-source-id="src-5"]')!
-    const sixthEvidence = sixthCard.querySelector<HTMLButtonElement>(
-      '[data-slot="evidence-trigger"]',
+    const sixthLink = sixthCard.querySelector<HTMLAnchorElement>(
+      '[data-slot="link-preview-title"]',
     )!
-    await act(async () => sixthEvidence.focus())
+    await act(async () => sixthLink.focus())
     await act(async () => triggerResize(region, 320))
     await waitFor(() => region.getAttribute('data-columns') === '1')
     expect(
@@ -526,10 +542,10 @@ test('AC-02 / AC-03 / AC-07 / P-02: pane-aware columns, initial 2-row cap, truth
         el.getAttribute('data-source-id'),
       ),
     ).toEqual(['src-0', 'src-1', 'src-5'])
-    expect(document.activeElement).toBe(sixthEvidence)
+    expect(document.activeElement).toBe(sixthLink)
 
-    // Split pane (560px) -> 2 columns; expand with View all -> bounded first page (12), not all 30!
-    await act(async () => triggerResize(region, 560))
+    // Split pane (420px) -> 2 columns; expand with Show all -> bounded first page (12), not all 30!
+    await act(async () => triggerResize(region, 420))
     await waitFor(() => region.getAttribute('data-columns') === '2')
     const viewAll = container.querySelector<HTMLButtonElement>(
       '[data-slot="sources-view-all"]',
@@ -542,7 +558,7 @@ test('AC-02 / AC-03 / AC-07 / P-02: pane-aware columns, initial 2-row cap, truth
     )
     expect(
       container.querySelector('[data-slot="sources-show-more"]')?.textContent,
-    ).toContain('18 remaining')
+    ).toContain('Show more (18)')
     expect(fetchedUrls.some((url) => url.includes('item%2F29'))).toBe(false)
   } finally {
     globalThis.ResizeObserver = originalRO
@@ -778,7 +794,7 @@ test('every supporting passage opens in full and Escape returns to its trigger',
   await openEvidence(item)
   const trigger = await waitFor(() =>
     document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Read the supporting passage of Browser comparison"]',
+      '[data-slot="passage-quote-trigger"]',
     ),
   )
   expect(trigger.textContent).not.toBe(excerpt)
@@ -1174,9 +1190,10 @@ test('S-06 / AC-04: two captures of one URL render separate cards in owner order
     'chatsource:retained:source:second',
     'chatsource:run:call:snipped',
   ])
-  expect(items[0]!.textContent).toContain('blake3:v1')
-  expect(items[1]!.textContent).toContain('blake3:v2')
-  expect(items[2]!.textContent).toContain('Search snippet')
+  // Anti-chrome invariant: resting card faces never print raw hashes or plumbing taxonomy.
+  expect(items[0]!.textContent).not.toContain('blake3:v1')
+  expect(items[1]!.textContent).not.toContain('blake3:v2')
+  expect(items[2]!.textContent).not.toContain('Search snippet')
 
   const firstEntry = await openEvidence(items[0]!)
   expect(firstEntry.textContent).toContain('Retained capture')
@@ -1513,9 +1530,10 @@ test('a reload of the durable message redraws the exact capture without any requ
         '[data-source-id="chatsource:retained:source:first"]',
       ),
     )
-    expect(card.textContent).toContain('blake3:v1')
+    expect(card.textContent).not.toContain('blake3:v1')
     await act(async () => useComposerReferences.setState({ references: [] }))
     const entry = await openEvidence(card)
+    expect(entry.textContent).toContain('blake3:v1')
     const add = [...entry.querySelectorAll('button')].find((button) =>
       button.textContent.includes('Add to context'),
     )!
@@ -1636,10 +1654,12 @@ test('AC-06: search preview and Evidence inspector normalize transport markup sa
     expect(preview.textContent).not.toContain('&lt;em&gt;')
     expect(preview.textContent).not.toContain('&mdash;')
     expect(preview.textContent).not.toContain('&rsquo;')
+    // Leading pictogram emoji in siteName (`🧬 Theorem Lab`) suppresses the
+    // redundant initial badge so `🧬` is never duplicated.
     expect(
-      preview.querySelector('[data-slot="link-preview-site-initial"]')
-        ?.textContent,
-    ).toBe('🧬')
+      preview.querySelector('[data-slot="link-preview-site-initial"]'),
+    ).toBeNull()
+    expect(preview.textContent).not.toContain('🧬🧬')
 
     // M-01 + XSS negative controls: zero publisher images, zero script/svg/iframe nodes inside preview, zero execution.
     expect(preview.querySelectorAll('img, script, svg, iframe')).toHaveLength(0)
@@ -1651,7 +1671,7 @@ test('AC-06: search preview and Evidence inspector normalize transport markup sa
     // Open Evidence inspector on resolved search card.
     const entry = await openEvidence(resolvedCard)
     const readButton = entry.querySelector<HTMLButtonElement>(
-      `button[aria-label="Read the supporting passage of ${expectedDisplayLabel}"]`,
+      '[data-slot="passage-quote-trigger"]',
     )!
     expect(readButton.textContent).toBe(expectedDisplayExcerpt)
     await act(async () => {
@@ -1665,7 +1685,7 @@ test('AC-06: search preview and Evidence inspector normalize transport markup sa
 
     // Copy passage MUST copy the exact raw evidence bytes, never display-cleaned text.
     const copyButton = entry.querySelector<HTMLButtonElement>(
-      `button[aria-label="Copy the supporting passage of ${expectedDisplayLabel}"]`,
+      `button[aria-label="Copy passage — supporting passage of ${expectedDisplayLabel}"]`,
     )!
     await act(async () => {
       copyButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -1787,7 +1807,7 @@ test('AC-06 / S-05 / S-06: retained capture preserves exact literal HTML code, U
     expect(entry.textContent).toContain('blake3:literal-v1')
 
     const readButton = entry.querySelector<HTMLButtonElement>(
-      'button[aria-label="Read the supporting passage of Shared page, two fetches"]',
+      '[data-slot="passage-quote-trigger"]',
     )!
     expect(readButton.textContent).toBe(`${'a'.repeat(139)}🧬…`)
     expect(
@@ -1804,7 +1824,7 @@ test('AC-06 / S-05 / S-06: retained capture preserves exact literal HTML code, U
     expect(quote.querySelectorAll('em, code')).toHaveLength(0)
 
     const copyButton = entry.querySelector<HTMLButtonElement>(
-      'button[aria-label="Copy the supporting passage of Shared page, two fetches"]',
+      'button[aria-label="Copy passage — supporting passage of Shared page, two fetches"]',
     )!
     await act(async () => {
       copyButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
