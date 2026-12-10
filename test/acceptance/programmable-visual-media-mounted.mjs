@@ -162,38 +162,73 @@ async function mountMixedArtifactInSpacesWorkbench(page, csrf, artifactId, title
     throw new Error(`Failed to upsert ${artifactId}: ${JSON.stringify(up)}`)
   }
 
-  // Create a real program canvas with `theorem.artifact.compose_mixed` and run it so `/spaces?program=<id>` mounts `<LiveMixedArtifact>`!
-  const programId = `pv-canvas-${artifactId}-${Date.now()}`
+  // Create a real program canvas with `theorem.artifact.compose_mixed` via canonical `blank` + `save`
+  // so `/spaces?program=<saved.node_id>` mounts `<LiveMixedArtifact>` in the real WorkbenchOutputStage!
+  const blankRes = await apiPost(
+    page,
+    csrf,
+    '/api/environment/v1/tools/programmable_graph/call',
+    { action: 'blank' },
+  )
+  const blankEnv = blankRes.json?.result ?? blankRes.json?.structuredContent ?? blankRes.json
+  const baseProgram = blankEnv?.program
+  if (!blankRes.ok || !baseProgram) {
+    throw new Error(`Failed to fetch blank program template: ${JSON.stringify(blankRes)}`)
+  }
+  const program = {
+    ...baseProgram,
+    name: `Visual Bench ${title} ${artifactId}`,
+    intent: `Verify ${artifactId} in mounted Spaces workbench`,
+    nodes: [
+      {
+        id: 'compose',
+        kind: 'sink',
+        block_id: 'theorem.artifact.compose_mixed',
+        sink_id: artifactId,
+        asserts: false,
+        effect: 'advisory',
+        parameters: {
+          artifact_id: artifactId,
+          title,
+          procedural_source: proceduralSource,
+          parameters,
+        },
+        contract: {
+          id: 'contract:theorem.artifact.compose_mixed',
+          name: 'Compose Mixed Artifact',
+          version: '1.0.0',
+          description: 'Persist canonical MixedEditableArtifact with durable slots & revision history',
+          capabilities: [
+            {
+              name: 'compose_mixed_artifact',
+              description: 'Compose mixed artifact',
+              input_schema: { type: 'object', properties: {} },
+              has_side_effects: true,
+            },
+          ],
+        },
+        inputs: [],
+        outputs: [{ id: 'artifact', shape_id: 'theorem.artifact.mixed.v1' }],
+        bypassed: false,
+        muted: false,
+      },
+    ],
+    edges: [],
+  }
   const createProg = await apiPost(
     page,
     csrf,
     '/api/environment/v1/tools/programmable_graph_apply/call',
     {
-      action: 'publish',
-      definition: {
-        id: programId,
-        name: `Visual Bench ${title}`,
-        version: 1,
-        nodes: [
-          {
-            id: 'compose',
-            kind: 'sink',
-            label: title,
-            operation_id: 'theorem.artifact.compose_mixed',
-            config: {
-              artifact_id: artifactId,
-              title,
-              procedural_source: proceduralSource,
-              parameters,
-            },
-          },
-        ],
-        edges: [],
-      },
+      action: 'save',
+      program,
+      layout: { nodes: { compose: { x: 180, y: 180 } } },
     },
   )
-  if (!createProg.ok) {
-    throw new Error(`Failed to publish canvas ${programId}: ${JSON.stringify(createProg)}`)
+  const saveEnv = createProg.json?.result ?? createProg.json?.structuredContent ?? createProg.json
+  const programId = saveEnv?.node_id
+  if (!createProg.ok || !programId) {
+    throw new Error(`Failed to save canvas for ${artifactId}: ${JSON.stringify(createProg)}`)
   }
 
   await page.goto(`${BASE_URL}/spaces?program=${encodeURIComponent(programId)}`, {
