@@ -21,6 +21,7 @@ import {
   chunkBytes,
 } from './artifact-store'
 import type {
+  ArtifactSourceHeadEvent,
   ArtifactStore,
   ChunkObservation,
   TraceChunk,
@@ -624,4 +625,34 @@ test('blobs above 1 MiB stream raw binary up to 5 MiB with SHA-256 verification 
     retired: true,
   })
   unsub()
+
+  // Fatal EventSource close (readyState === 2, e.g. HTTP 403) triggers resync while transient CONNECTING (0) does not.
+  const errListeners = new Map<string, Set<(event: MessageEvent) => void>>()
+  let state = 0
+  const customStore = artifactStore({
+    eventSource: () => ({
+      get readyState() {
+        return state
+      },
+      addEventListener(type, fn) {
+        const set = errListeners.get(type) ?? new Set()
+        set.add(fn)
+        errListeners.set(type, set)
+      },
+      removeEventListener(type, fn) {
+        errListeners.get(type)?.delete(fn)
+      },
+      close() {},
+    }),
+  })
+  const resyncEvents: ArtifactSourceHeadEvent[] = []
+  const unsubErr = customStore.subscribeSourceHead('telemetry/latest', (ev) =>
+    resyncEvents.push(ev),
+  )
+  for (const fn of errListeners.get('error') ?? []) fn({} as MessageEvent)
+  expect(resyncEvents).toHaveLength(0)
+  state = 2
+  for (const fn of errListeners.get('error') ?? []) fn({} as MessageEvent)
+  expect(resyncEvents).toEqual([{ type: 'resync' }])
+  unsubErr()
 })

@@ -61,6 +61,7 @@ export type ArtifactSourceHeadEvent =
   | { type: 'resync' }
 
 export interface EventSourceLike {
+  readyState?: number
   addEventListener: (
     type: string,
     listener: (event: MessageEvent) => void,
@@ -373,13 +374,21 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
       const handleResync = () => {
         onEvent({ type: 'resync' })
       }
+      const handleError = () => {
+        // readyState 2 === EventSource.CLOSED (fatal HTTP 401/403/404 refusal); trigger resync to surface refusal.
+        if (source.readyState === 2) {
+          onEvent({ type: 'resync' })
+        }
+      }
       source.addEventListener('source_head.updated', handleUpdated)
       source.addEventListener('source_head.retired', handleRetired)
       source.addEventListener('source_head.resync', handleResync)
+      source.addEventListener('error', handleError)
       return () => {
         source.removeEventListener('source_head.updated', handleUpdated)
         source.removeEventListener('source_head.retired', handleRetired)
         source.removeEventListener('source_head.resync', handleResync)
+        source.removeEventListener('error', handleError)
         source.close()
       }
     },

@@ -59,6 +59,7 @@ export interface DocumentHeadEvent {
 }
 
 export interface DocumentEventSourceLike {
+  readyState?: number
   addEventListener: (
     type: string,
     listener: (event: MessageEvent) => void,
@@ -273,11 +274,20 @@ export class AppDocument {
         const onResync = () => {
           reload()
         }
+        const onStreamError = () => {
+          // readyState 2 === EventSource.CLOSED (e.g. HTTP 401/403/404 revocation/deletion).
+          // Transient reconnects (readyState 0 === CONNECTING) recover via the server's initial snapshot frame.
+          if (stream.readyState === 2) {
+            reload()
+          }
+        }
         stream.addEventListener('document.head', onHead)
         stream.addEventListener('document.resync', onResync)
+        stream.addEventListener('error', onStreamError)
         this.headStreamCleanup = () => {
           stream.removeEventListener('document.head', onHead)
           stream.removeEventListener('document.resync', onResync)
+          stream.removeEventListener('error', onStreamError)
           stream.close()
         }
       }

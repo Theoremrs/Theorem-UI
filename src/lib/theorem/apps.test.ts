@@ -213,9 +213,13 @@ test('anywidget and module-view publications roundtrip and watchHead reloads on 
   })
   const listeners = new Map<string, Set<(event: MessageEvent) => void>>()
   let closed = false
+  const streamState = { readyState: 1 }
   const fakeEventSource = (url: string) => {
     expect(url).toContain('/api/documents/v2/documents/app-document/events')
     return {
+      get readyState() {
+        return streamState.readyState
+      },
       addEventListener(type: string, fn: (event: MessageEvent) => void) {
         const set = listeners.get(type) ?? new Set()
         set.add(fn)
@@ -239,7 +243,8 @@ test('anywidget and module-view publications roundtrip and watchHead reloads on 
   expect(first.form).toBe('anywidget')
   expect(first.publication).toEqual(widgetPub as never)
 
-  const unsub = app.watchHead()
+  const headErrors: unknown[] = []
+  const unsub = app.watchHead((err) => headErrors.push(err))
   await server.remote(
     JSON.stringify({ ...widgetPub, title: 'Counter v2' }),
   )
@@ -259,6 +264,18 @@ test('anywidget and module-view publications roundtrip and watchHead reloads on 
   }
   await new Promise((r) => setTimeout(r, 20))
   expect(app.getSnapshot()?.revision.position).toBe(2)
+
+  // Fatal SSE stream closure (readyState === 2, e.g. HTTP 403 revocation) reloads and surfaces error.
+  server.api.get = async () => {
+    throw new TheoremError({ statusCode: 403, body: { code: 'tenant_scope' } })
+  }
+  streamState.readyState = 2
+  for (const fn of listeners.get('error') ?? []) {
+    fn({} as MessageEvent)
+  }
+  await new Promise((r) => setTimeout(r, 20))
+  expect(headErrors).toHaveLength(1)
+
   unsub()
   expect(closed).toBe(true)
 })

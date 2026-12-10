@@ -152,10 +152,12 @@ function useHead(app: AppDocument | undefined): string | undefined {
       if (document.visibilityState === 'visible') read()
     }
     window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
     return () => {
       active = false
       unwatch()
       window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
     }
   }, [app])
   return error
