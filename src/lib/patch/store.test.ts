@@ -41,6 +41,57 @@ async function open(patch: Patch = SEED) {
 }
 
 describe('patch store', () => {
+  test('a change made elsewhere is taken in and can be undone like one of the person\'s own', async () => {
+    const { host, store } = await open()
+    const edits = () => host.requests.filter((request) => request.action === 'edit').length
+    // The assistant changes the canvas through the same host, not through this store.
+    const elsewhere = await host.send({
+      action: 'edit',
+      patch_id: 'p1',
+      edits: [
+        { edit: 'add_node', node: { id: 'all', op: 'merge', ui: { x: 760, y: 40 } } },
+        { edit: 'connect', wire: { id: 'w3', from: { node: 't' }, to: { node: 'all' } } },
+        { edit: 'set_param', node_id: 't', name: 'template', value: 'Paint {{in}}' },
+      ],
+    })
+    expect(elsewhere.result).toBe('patch')
+    const sent = edits()
+    expect(store.getState().view?.patch.nodes.map((node) => node.id)).toEqual(['a', 't', 'g'])
+
+    await store.getState().adoptRemote()
+    const taken = store.getState()
+    expect(taken.view?.patch.nodes.map((node) => node.id)).toEqual(['a', 't', 'g', 'all'])
+    expect(taken.view?.patch.wires.map((wire) => wire.id)).toEqual(['w1', 'w2', 'w3'])
+    expect(taken.confirmed?.revision).toBe(2)
+    expect(taken.undoStack).toHaveLength(1)
+    // Taking it in sends nothing: the host already holds it.
+    expect(edits()).toBe(sent)
+
+    // Undo is one step, and it reaches the host.
+    store.getState().undo()
+    await store.getState().settled()
+    expect(edits()).toBe(sent + 1)
+    const held = async () => {
+      const answer = await host.send({ action: 'get', patch_id: 'p1' })
+      if (answer.result !== 'patch') throw new Error('expected a canvas')
+      return answer.view.patch
+    }
+    expect((await held()).nodes.map((node) => node.id)).toEqual(['a', 't', 'g'])
+    expect((await held()).nodes.find((node) => node.id === 't')?.params).toEqual({
+      template: 'Draw {{in}}',
+    })
+    expect((await held()).wires.map((wire) => wire.id)).toEqual(['w1', 'w2'])
+
+    store.getState().redo()
+    await store.getState().settled()
+    expect((await held()).nodes.map((node) => node.id)).toEqual(['a', 't', 'g', 'all'])
+
+    // Nothing changed since: nothing more to undo.
+    const steps = store.getState().undoStack.length
+    await store.getState().adoptRemote()
+    expect(store.getState().undoStack).toHaveLength(steps)
+  })
+
   test('an edit shows at once, before the host answers, then adopts the new revision', async () => {
     const { host, store } = await open()
     let release!: () => void

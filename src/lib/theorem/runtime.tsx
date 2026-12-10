@@ -56,6 +56,7 @@ import {
   useSpacesAssistantScope,
 } from '@/lib/canvas/assistant-scope'
 import { documentThreadIds } from '@/lib/documents/ask-store'
+import { openCanvasSaved } from '@/lib/patch/open-canvas'
 import { settleKitExpression, useKitClock, useKitSource } from '@/lib/kit/store'
 import {
   describeError,
@@ -1117,12 +1118,16 @@ function useTheoremThreadRuntime() {
           const inSpaces =
             typeof window !== 'undefined' &&
             window.location.pathname.startsWith('/spaces')
-          const spacesScope =
+          const fromSpaces =
             inSpaces &&
             !given &&
             options.runConfig.custom?.theoremRunInput !== true
-              ? buildSpacesCanvasContextReference()
-              : undefined
+          // The assistant reads the canvas as it is saved, so what the person just
+          // changed is saved before the message that asks about it goes.
+          if (fromSpaces) await openCanvasSaved()
+          const spacesScope = fromSpaces
+            ? buildSpacesCanvasContextReference()
+            : undefined
           const references = spacesScope?.reference
             ? [...composerRefs, spacesScope.reference]
             : composerRefs

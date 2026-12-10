@@ -2,10 +2,8 @@
 // Because the shared bottom Composer floats over `/spaces` while the full Chat
 // `<Thread>` stays mounted behind it, sending a message from Spaces needs an
 // immediate, visible reply & error surface right above the composer.
-// Each turn is labelled with the target it was sent for (lib/canvas/assistant-scope).
-// That target is read from the earlier program canvas document, which no Spaces
-// surface opens any more, so turns are labelled "General chat"; the "return to the
-// canvas this started on" links went with those canvases.
+// Each turn is labelled with the canvas it was sent from and what was selected on it
+// (lib/canvas/assistant-scope); a turn sent with no canvas open is "General chat".
 import { useAuiState } from '@assistant-ui/react'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronDown, ExternalLink, MessageSquare, Sparkles } from 'lucide-react'
@@ -36,6 +34,36 @@ function extractMessageText(content: readonly unknown[]): {
     }
   }
   return { text: chunks.join('\n\n'), tools }
+}
+
+/** What the assistant is doing, for the steps a person would recognize. */
+const STEP_WORDS: Record<string, { doing: string; done: string }> = {
+  read_canvas: { doing: 'Reading the canvas', done: 'read the canvas' },
+  find_canvas_nodes: { doing: 'Looking up nodes', done: 'looked up nodes' },
+  edit_canvas: { doing: 'Changing the canvas', done: 'changed the canvas' },
+  run_canvas_node: { doing: 'Running a step', done: 'ran a step' },
+  // The standing tools. A turn usually reaches the canvas through a program
+  // it writes, so that is the step a person sees most.
+  codemode: { doing: 'Working on it', done: 'worked on it' },
+  search_tools: { doing: 'Checking what it can use', done: 'checked what it can use' },
+  recall: { doing: 'Recalling earlier work', done: 'recalled earlier work' },
+  grep: { doing: 'Searching', done: 'searched' },
+}
+
+/** "Changing the canvas…" while a turn works. */
+export function workingLine(tools: ReadonlyArray<string>): string {
+  const last = tools.at(-1)
+  if (!last) return 'Working on your request…'
+  return `${STEP_WORDS[last]?.doing ?? `Using ${last}`}…`
+}
+
+/** "Looked up nodes, changed the canvas." for a turn that said nothing itself. */
+export function finishedLine(tools: ReadonlyArray<string>): string {
+  const steps = [...new Set(tools)].map((tool) => STEP_WORDS[tool]?.done)
+  if (steps.length === 0 || steps.some((step) => !step))
+    return `Completed via ${tools.join(', ')}.`
+  const line = steps.join(', ')
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)}.`
 }
 
 function extractMessageError(status: unknown): string | null {
@@ -206,7 +234,7 @@ export function SpacesAssistantPanel() {
     <section
       aria-label="Spaces assistant replies"
       data-slot="spaces-assistant-panel"
-      data-origin-canvas-id={activeThreadTarget?.canvasNodeId ?? ''}
+      data-origin-canvas-id={activeThreadTarget?.canvasId ?? ''}
       style={{ bottom: `${dockBottomPx}px` }}
       className="pointer-events-auto absolute left-1/2 z-30 flex w-[min(620px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-separator/90 bg-raised/96 text-ink shadow-xl backdrop-blur-md"
     >
@@ -300,7 +328,7 @@ export function SpacesAssistantPanel() {
               <div
                 key={msg.id}
                 data-role={msg.role}
-                data-target-canvas-id={resolvedTarget?.canvasNodeId ?? ''}
+                data-target-canvas-id={resolvedTarget?.canvasId ?? ''}
                 className={cn(
                   'flex flex-col gap-1',
                   isUser ? 'items-end' : 'items-start',
@@ -331,13 +359,11 @@ export function SpacesAssistantPanel() {
                     <span>{text}</span>
                   ) : !isUser && isRunning && !errorText ? (
                     <span className="text-ink-muted">
-                      {tools.length > 0
-                        ? `Using ${tools[tools.length - 1]}…`
-                        : 'Working on your request…'}
+                      {workingLine(tools)}
                     </span>
                   ) : !isUser && tools.length > 0 && !errorText ? (
                     <span className="text-ink-muted">
-                      Completed via {tools.join(', ')}.
+                      {finishedLine(tools)}
                     </span>
                   ) : null}
 

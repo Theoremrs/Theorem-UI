@@ -12,6 +12,7 @@ import { SessionGraphSurface } from '@/components/sessions/session-graph-canvas'
 import { parseScope, scopeParam } from '@/lib/theorem/sessions'
 import type { SpacesSearch } from '@/routes/_chat/spaces'
 import { Canvas } from './canvas'
+import { CanvasAssistantSync } from './canvas-assistant-sync'
 import { SpacesAssistantPanel } from './spaces-assistant-panel'
 
 export function SpacesWorkbench() {
@@ -40,6 +41,7 @@ export function SpacesWorkbench() {
   return (
     <div className="relative h-full w-full min-w-0">
       {surface}
+      <CanvasAssistantSync />
       <SpacesAssistantPanel />
     </div>
   )

@@ -215,3 +215,85 @@ export function freshId(
     if (!taken?.(id)) return id
   }
 }
+
+function alike(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const left = Object.entries(a).filter(([, value]) => value !== undefined)
+  const right = Object.entries(b).filter(([, value]) => value !== undefined)
+  return (
+    left.length === right.length &&
+    left.every(([key, value]) =>
+      alike(value, (b as Record<string, unknown>)[key]),
+    )
+  )
+}
+
+/**
+ * The edits that turn `from` into `to`. A change that arrived whole from somewhere else
+ * (the assistant's) becomes edits this way, so it can be undone like a person's own.
+ * Applying them to `from` gives `to`'s nodes, wires and name; nodes and wires that are
+ * new come last, in `to`'s order.
+ */
+export function diffEdits(from: Patch, to: Patch): Array<PatchEdit> {
+  const edits: Array<PatchEdit> = []
+  const before = new Map(from.nodes.map((node) => [node.id, node]))
+  const after = new Map(to.nodes.map((node) => [node.id, node]))
+  const wiresBefore = new Map(from.wires.map((wire) => [wire.id, wire]))
+  const wiresAfter = new Map(to.wires.map((wire) => [wire.id, wire]))
+  const gone = from.nodes.filter((node) => !after.has(node.id))
+  const leaving = new Set(gone.map((node) => node.id))
+
+  // A wire that is gone or goes somewhere else now comes off first. One on a node that
+  // is leaving goes with its node.
+  for (const wire of from.wires) {
+    if (alike(wiresAfter.get(wire.id), wire)) continue
+    if (leaving.has(wire.from.node) || leaving.has(wire.to.node)) continue
+    edits.push({ edit: 'disconnect', wire_id: wire.id })
+  }
+  for (const node of gone) edits.push({ edit: 'remove_node', node_id: node.id })
+
+  for (const node of to.nodes) {
+    const was = before.get(node.id)
+    if (!was) {
+      edits.push({ edit: 'add_node', node: clone(node) })
+      continue
+    }
+    const node_id = node.id
+    if (was.op !== node.op)
+      edits.push({ edit: 'set_operator', node_id, op: node.op })
+    if ((was.label ?? null) !== (node.label ?? null))
+      edits.push({ edit: 'set_label', node_id, label: node.label ?? null })
+    if ((was.disabled ?? false) !== (node.disabled ?? false))
+      edits.push({
+        edit: 'set_disabled',
+        node_id,
+        disabled: node.disabled ?? false,
+      })
+    if (!alike(was.ui ?? null, node.ui ?? null))
+      edits.push({ edit: 'set_ui', node_id, ui: clone(node.ui ?? null) })
+    const names = new Set([
+      ...Object.keys(was.params ?? {}),
+      ...Object.keys(node.params ?? {}),
+    ])
+    for (const name of names) {
+      const value = node.params?.[name]
+      if (alike(was.params?.[name], value)) continue
+      edits.push({
+        edit: 'set_param',
+        node_id,
+        name,
+        value: value === undefined ? null : clone(value),
+      })
+    }
+  }
+
+  for (const wire of to.wires) {
+    if (alike(wiresBefore.get(wire.id), wire)) continue
+    edits.push({ edit: 'connect', wire: clone(wire) })
+  }
+  if ((from.title ?? '') !== (to.title ?? ''))
+    edits.push({ edit: 'set_title', title: to.title ?? '' })
+  return edits
+}

@@ -1,21 +1,24 @@
 // Explicit canvas / selection target contract for the Spaces floating composer (`MM-06`).
 //
-// Makes the assistant's target predictable BEFORE sending (showing the open canvas and
-// selected node vs General chat), transmits a verified `kind: "canvas"` context reference
-// to Core, and pins every Spaces turn to the canvas where it was sent so navigating from
-// Canvas A to Canvas B never misattributes Canvas A's reply to Canvas B.
+// A message sent from Spaces goes with the canvas that is open and the nodes selected on
+// it, as a `kind: "canvas"` context reference. Core reads that canvas from its owner
+// (`theorem_agent_stream/conversation_canvas.rs`), shows the assistant a summary of it,
+// and lets the assistant read, change and run it. Every Spaces turn stays pinned to the
+// canvas it was sent from, so navigating from Canvas A to Canvas B never misattributes
+// Canvas A's reply to Canvas B.
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { create } from 'zustand'
-import { formatDisplayLabel } from '@/lib/program/parameters'
-import { useProgramDoc } from '@/lib/program/store'
+import { openCanvasSnapshot } from '@/lib/patch/open-canvas'
+
+/** The `objectType` Core reads as "a canvas the assistant can work on". */
+export const CANVAS_OBJECT_TYPE = 'theorem.canvas.patch'
 
 export type SpacesScopeMode = 'canvas' | 'general'
 
 export type SpacesTurnTarget = {
   mode: SpacesScopeMode
-  canvasNodeId?: string
+  canvasId?: string
   canvasName?: string
-  contentId?: string
   selectedNodeIds: Array<string>
   selectedNodeLabel?: string
   sentAtMs: number
@@ -72,59 +75,40 @@ export const useSpacesAssistantScope = create<SpacesAssistantScopeState>((set) =
   clearPending: () => set({ pendingTarget: undefined }),
 }))
 
-/** Resolve the live canvas & selection snapshot from `useProgramDoc` for UI display or transmission. */
+/** The open canvas and what is selected on it, for display or for sending. */
 export function currentSpacesTargetSnapshot(
   mode: SpacesScopeMode = useSpacesAssistantScope.getState().mode,
 ): SpacesTurnTarget {
-  const doc = useProgramDoc.getState()
-  if (mode !== 'canvas' || !doc.nodeId || !doc.program) {
+  const open = mode === 'canvas' ? openCanvasSnapshot() : undefined
+  if (!open) {
     return {
       mode: 'general',
       selectedNodeIds: [],
       sentAtMs: Date.now(),
     }
   }
-  const selectedProgramNodes = doc.selection
-    .map((id) => doc.program!.nodes.find((n) => n.id === id))
-    .filter((n): n is NonNullable<typeof n> => Boolean(n))
-  const selectedNodeIds = selectedProgramNodes.map((n) => n.id)
-  const selectedNodeLabel =
-    selectedProgramNodes.length === 1
-      ? selectedProgramNodes[0]!.contract?.name ||
-        formatDisplayLabel(selectedProgramNodes[0]!.id)
-      : selectedProgramNodes.length > 1
-        ? `${selectedProgramNodes.length} selected nodes`
-        : undefined
   return {
     mode: 'canvas',
-    canvasNodeId: doc.nodeId,
-    canvasName: doc.program.name || 'Untitled canvas',
-    contentId: doc.contentId,
-    selectedNodeIds,
-    selectedNodeLabel,
+    canvasId: open.canvasId,
+    canvasName: open.title,
+    selectedNodeIds: open.selectedNodeIds,
+    selectedNodeLabel: open.selectedLabel,
     sentAtMs: Date.now(),
   }
 }
 
 /**
- * Build the canonical `kind: "canvas"` context reference admitted by Core
- * (`conversation_work/inputs.rs`) when sending from `/spaces` with Canvas scope active.
+ * Build the `kind: "canvas"` context reference Core admits when a message is sent from
+ * `/spaces` with a canvas open. It names the canvas and the selected nodes and nothing
+ * of their contents: Core reads the canvas itself, as the person, when the turn starts.
+ * No revision is pinned; the sender waits for the canvas to be saved instead
+ * (`openCanvasSaved`), so what Core reads is what the person sees.
  */
 export function buildSpacesCanvasContextReference(
   mode: SpacesScopeMode = useSpacesAssistantScope.getState().mode,
 ): { reference?: TheoremContextReference; target: SpacesTurnTarget } {
   const target = currentSpacesTargetSnapshot(mode)
-  const doc = useProgramDoc.getState()
-  if (target.mode !== 'canvas' || !target.canvasNodeId || !doc.program) {
-    return { target }
-  }
-  // Only pin `revision` when local edits have already been confirmed saved to Core;
-  // unsaved local edits omit `revision` so Core admits the saved canvas by `objectId`
-  // without spuriously rejecting an in-flight autosave.
-  const pinnedRevision =
-    doc.contentId && doc.definitionRevision === doc.savedDefinition
-      ? doc.contentId
-      : undefined
+  if (target.mode !== 'canvas' || !target.canvasId) return { target }
   const label = target.selectedNodeLabel
     ? `Canvas: ${target.canvasName} · ${target.selectedNodeLabel}`
     : `Canvas: ${target.canvasName}`
@@ -132,18 +116,12 @@ export function buildSpacesCanvasContextReference(
     location: {
       resource: {
         kind: 'canvas',
-        objectId: target.canvasNodeId,
-        objectType: 'theorem.canvas',
+        objectId: target.canvasId,
+        objectType: CANVAS_OBJECT_TYPE,
       },
-      ...(pinnedRevision ? { revision: pinnedRevision } : {}),
     },
     label,
-    excerpt: JSON.stringify({
-      canvasNodeId: target.canvasNodeId,
-      canvasName: target.canvasName,
-      selectedNodeIds: target.selectedNodeIds,
-      selectedNodeLabel: target.selectedNodeLabel,
-    }),
+    excerpt: JSON.stringify({ selectedNodeIds: target.selectedNodeIds }),
   } as unknown as TheoremContextReference
   return { reference, target }
 }

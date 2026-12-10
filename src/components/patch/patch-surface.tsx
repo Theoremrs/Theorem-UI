@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { createPatch, patchKeys } from '@/lib/patch/api'
 import type { PatchTransport } from '@/lib/patch/api'
 import { loadSavedAssets } from '@/lib/patch/assets'
+import { announceCanvas } from '@/lib/patch/open-canvas'
 import { useStore } from 'zustand'
 import { createPatchStore } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
@@ -92,7 +93,12 @@ export function PatchSurface({
     void store.getState().loadCatalog()
     // Only against a real server: a canvas handed its own transport has no library.
     if (!send) void loadSavedAssets()
-    return () => store.getState().dispose()
+    // The chat box sends from the open canvas and brings back what the assistant did.
+    const closed = announceCanvas(store)
+    return () => {
+      closed()
+      store.getState().dispose()
+    }
   }, [store, patchId, send])
   return (
     <div data-slot="patch-surface" className="relative h-full w-full">

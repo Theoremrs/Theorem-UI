@@ -10,7 +10,7 @@ import { createStore } from 'zustand/vanilla'
 import type { StoreApi } from 'zustand/vanilla'
 import { answerOf, PatchRefused, sendPatch } from './api'
 import type { PatchTransport } from './api'
-import { applyEdits, invertEdits } from './edit'
+import { applyEdits, diffEdits, invertEdits } from './edit'
 import type {
   Force,
   NodeRun,
@@ -60,6 +60,11 @@ export type PatchState = {
   cancel: (nodeId: string) => Promise<void>
   /** Resolves when every edit has been answered. */
   settled: () => Promise<void>
+  /**
+   * Take what the host holds now, after something else changed the canvas (the
+   * assistant, from the conversation). What changed becomes one undo step.
+   */
+  adoptRemote: () => Promise<void>
   /** Resolves when a run is done (or no longer known). */
   runDone: (runId: string) => Promise<void>
   /** Offer this canvas as a node in every canvas's list, or stop offering it. */
@@ -467,6 +472,37 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       settled() {
         if (!inflight && get().pending.length === 0) return Promise.resolve()
         return new Promise<void>((resolve) => idleWaiters.push(resolve))
+      },
+
+      async adoptRemote() {
+        const { patchId } = get()
+        if (!patchId || disposed) return
+        // The person's own changes land first, so the difference is only the other's.
+        await get().settled()
+        const before = get().confirmed
+        try {
+          const fresh = answerOf(
+            await send({ action: 'get', patch_id: patchId }),
+            'patch',
+          ).view
+          // A change the person started meanwhile is reconciled when it is sent.
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+          if (inflight || get().pending.length > 0 || disposed) return
+          const forward =
+            before && before.revision !== fresh.revision
+              ? diffEdits(before.patch, fresh.patch)
+              : []
+          adopt(fresh)
+          if (before && forward.length > 0) {
+            const backward = invertEdits(before.patch, forward)
+            set((state) => ({
+              undoStack: [...state.undoStack, { forward, backward }],
+              redoStack: [],
+            }))
+          }
+        } catch (error) {
+          set({ error: describe(error) })
+        }
       },
 
       runDone(runId) {

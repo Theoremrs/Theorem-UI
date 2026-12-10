@@ -48,6 +48,7 @@ import {
 } from '@/lib/patch/connect'
 import type { DrawnConnection } from '@/lib/patch/connect'
 import { freshId } from '@/lib/patch/edit'
+import { announceSelection } from '@/lib/patch/open-canvas'
 import { positionOf, uiAt, uiOf } from '@/lib/patch/place'
 import type { Point } from '@/lib/patch/place'
 import {
@@ -767,6 +768,13 @@ function Canvas({
       results: chosen.flatMap((id) => ownerOfResult(id) ?? []),
     }
   }, [nodes])
+
+  // What is selected, for the chat box that sends from this canvas. A selected result
+  // card speaks for the step that made it.
+  useEffect(() => {
+    const chosen = selection()
+    announceSelection(store, [...new Set([...chosen.nodes, ...chosen.results])])
+  }, [selection, store])
 
   const combinable = useMemo(() => {
     const chosen = nodes

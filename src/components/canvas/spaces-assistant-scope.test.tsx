@@ -1,31 +1,49 @@
-// Regression tests for MM-06: visible & transmitted canvas/selection target contract
-// and origin-canvas attribution across Canvas A -> Canvas B navigation.
-import { beforeEach, describe, expect, it } from 'bun:test'
-import type { ProgramDefinition } from '@/lib/program/contracts'
-import { IMAGE_INPUT_ENTRY, nodeFromEntry, useProgramDoc } from '@/lib/program/store'
+// Regression tests for MM-06: the canvas a Spaces message is sent from, what is selected
+// on it, and origin-canvas attribution across Canvas A -> Canvas B navigation.
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
+  CANVAS_OBJECT_TYPE,
   buildSpacesCanvasContextReference,
   resolveMessageTarget,
   useSpacesAssistantScope,
 } from '@/lib/canvas/assistant-scope'
+import { createLocalHost } from '@/lib/patch/local-host'
+import {
+  announceCanvas,
+  announceSelection,
+  useOpenCanvas,
+} from '@/lib/patch/open-canvas'
+import { createPatchStore } from '@/lib/patch/store'
+import type { PatchStore } from '@/lib/patch/store'
 
-function makeCanvas(name: string, nodeId: string): ProgramDefinition {
-  const base: ProgramDefinition = {
-    tenant_id: 'Travis-Gilbert',
-    name,
-    intent: '',
-    authority: 'advisory',
-    environment: { bindings: [] },
-    trigger: { kind: 'graph_change', labels: ['CanvasDraft'], properties: [] },
-    budget: { max_invocations: 100, window_seconds: 3600, max_cost_microunits: 0 },
-    approval: { mode: 'require_side_effects', grant_ids: [] },
-    nodes: [],
-    edges: [],
-    metadata: {},
+const host = createLocalHost({ delayMs: 0 })
+let made = 0
+
+/** Open a canvas with one input and one text step, as Spaces does. */
+async function openCanvas(title: string): Promise<PatchStore> {
+  const id = `canvas-${++made}`
+  host.seed({
+    id,
+    title,
+    nodes: [
+      { id: 'idea', op: 'input', label: 'Idea' },
+      { id: 'line', op: 'text.template' },
+    ],
+    wires: [],
+  })
+  const store = createPatchStore({ send: host.send, pollMs: 0 })
+  await store.getState().load(id)
+  announceCanvas(store)
+  return store
+}
+
+type SentReference = {
+  location: {
+    resource: { kind: string; objectId: string; objectType: string }
+    revision?: string
   }
-  const img = nodeFromEntry(base, IMAGE_INPUT_ENTRY)
-  img.id = nodeId
-  return { ...base, nodes: [img] }
+  label: string
+  excerpt: string
 }
 
 describe('MM-06: Spaces assistant canvas target contract and cross-canvas attribution', () => {
@@ -36,78 +54,81 @@ describe('MM-06: Spaces assistant canvas target contract and cross-canvas attrib
       latestByThread: {},
       pendingTarget: undefined,
     })
-    useProgramDoc.getState().open(
-      {
-        node_id: 'program-draft:test:canvas-a',
-        content_id: 'sha256:rev-a',
-        program: makeCanvas('Canvas Alpha', 'img-alpha'),
-        layout: {},
-      },
-      { 'img-alpha': { x: 100, y: 100 } },
-    )
+  })
+  afterEach(() => {
+    useOpenCanvas.setState({ store: undefined, selected: [] })
   })
 
-  it('builds a canonical kind=canvas context reference with revision and selected node in canvas mode', () => {
-    useProgramDoc.getState().select('img-alpha')
+  it('sends the open canvas and the selected node, and nothing of their contents', async () => {
+    const store = await openCanvas('Canvas Alpha')
+    announceSelection(store, ['idea', 'not-on-the-canvas'])
     const { reference, target } = buildSpacesCanvasContextReference('canvas')
-    expect(target.mode).toBe('canvas')
-    expect(target.canvasNodeId).toBe('program-draft:test:canvas-a')
-    expect(target.canvasName).toBe('Canvas Alpha')
-    expect(target.selectedNodeIds).toEqual(['img-alpha'])
-    expect(target.selectedNodeLabel).toBe('Image')
-
-    expect(reference).toBeDefined()
-    const refObj = reference as unknown as {
-      location: {
-        resource: { kind: string; objectId: string; objectType: string }
-        revision?: string
-      }
-      label: string
-      excerpt: string
-    }
-    expect(refObj.location.resource.kind).toBe('canvas')
-    expect(refObj.location.resource.objectId).toBe('program-draft:test:canvas-a')
-    expect(refObj.location.revision).toBe('sha256:rev-a')
-    expect(refObj.label).toContain('Canvas Alpha')
-    expect(JSON.parse(refObj.excerpt)).toMatchObject({
-      canvasNodeId: 'program-draft:test:canvas-a',
-      selectedNodeIds: ['img-alpha'],
+    const canvasId = store.getState().patchId!
+    expect(target).toMatchObject({
+      mode: 'canvas',
+      canvasId,
+      canvasName: 'Canvas Alpha',
+      selectedNodeIds: ['idea'],
+      selectedNodeLabel: 'Idea',
     })
+
+    const sent = reference as unknown as SentReference
+    expect(sent.location.resource).toEqual({
+      kind: 'canvas',
+      objectId: canvasId,
+      objectType: CANVAS_OBJECT_TYPE,
+    })
+    // No revision is pinned: Core reads the canvas itself when the turn starts.
+    expect(sent.location.revision).toBeUndefined()
+    expect(sent.label).toBe('Canvas: Canvas Alpha · Idea')
+    expect(JSON.parse(sent.excerpt)).toEqual({ selectedNodeIds: ['idea'] })
   })
 
-  it('detaches canvas reference cleanly in General chat mode', () => {
-    const { reference, target } = buildSpacesCanvasContextReference('general')
-    expect(target.mode).toBe('general')
-    expect(reference).toBeUndefined()
+  it('names a step by its kind when it has no name, and counts several', async () => {
+    const store = await openCanvas('Canvas Alpha')
+    announceSelection(store, ['line'])
+    expect(buildSpacesCanvasContextReference('canvas').target.selectedNodeLabel).toBe('Text')
+    announceSelection(store, ['idea', 'line'])
+    expect(buildSpacesCanvasContextReference('canvas').target.selectedNodeLabel).toBe('2 nodes')
+    announceSelection(store, [])
+    const { reference, target } = buildSpacesCanvasContextReference('canvas')
+    expect(target.selectedNodeLabel).toBeUndefined()
+    expect((reference as unknown as SentReference).label).toBe('Canvas: Canvas Alpha')
   })
 
-  it('keeps a request started on Canvas A attributed to Canvas A after navigating to Canvas B', () => {
+  it('sends no canvas in General chat mode, or with no canvas open', async () => {
+    await openCanvas('Canvas Alpha')
+    const general = buildSpacesCanvasContextReference('general')
+    expect(general.target.mode).toBe('general')
+    expect(general.reference).toBeUndefined()
+    // The same call in canvas mode does send one: the mode is what withheld it.
+    expect(buildSpacesCanvasContextReference('canvas').reference).toBeDefined()
+
+    useOpenCanvas.setState({ store: undefined, selected: [] })
+    const closed = buildSpacesCanvasContextReference('canvas')
+    expect(closed.target.mode).toBe('general')
+    expect(closed.reference).toBeUndefined()
+  })
+
+  it('keeps a request started on Canvas A attributed to Canvas A after navigating to Canvas B', async () => {
+    const alpha = await openCanvas('Canvas Alpha')
     const { target: targetA } = buildSpacesCanvasContextReference('canvas')
     useSpacesAssistantScope
       .getState()
       .recordSendTarget('thread-1', 'msg-user-1', 0, targetA)
 
-    // User navigates to Canvas B while the turn for Canvas A is in flight or completing.
-    useProgramDoc.getState().open(
-      {
-        node_id: 'program-draft:test:canvas-b',
-        content_id: 'sha256:rev-b',
-        program: makeCanvas('Canvas Beta', 'img-beta'),
-        layout: {},
-      },
-      { 'img-beta': { x: 120, y: 120 } },
-    )
-
-    const currentOpenId = useProgramDoc.getState().nodeId
+    // The person opens Canvas B while the turn for Canvas A is in flight or completing.
+    const beta = await openCanvas('Canvas Beta')
+    const openNow = useOpenCanvas.getState().store?.getState().patchId
     const attributed = resolveMessageTarget(
       useSpacesAssistantScope.getState(),
       'thread-1',
       'msg-user-1',
       0,
     )
-    expect(currentOpenId).toBe('program-draft:test:canvas-b')
-    expect(attributed?.canvasNodeId).toBe('program-draft:test:canvas-a')
+    expect(openNow).toBe(beta.getState().patchId)
+    expect(attributed?.canvasId).toBe(alpha.getState().patchId)
     expect(attributed?.canvasName).toBe('Canvas Alpha')
-    expect(attributed?.canvasNodeId !== currentOpenId).toBe(true)
+    expect(attributed?.canvasId !== openNow).toBe(true)
   })
 })
