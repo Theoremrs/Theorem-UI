@@ -21,10 +21,56 @@ import type {
 
 export const ARTIFACT_ROUTE = '/api/apps/v1/artifacts'
 
-/** The most bytes one blob holds; the backend refuses more (MAX_ARTIFACT_BLOB_BYTES). */
-export const MAX_BLOB_BYTES = 1024 * 1024
+/** The most bytes one blob holds; the backend refuses more (MAX_ARTIFACT_BLOB_BYTES = 5 MiB). */
+export const MAX_BLOB_BYTES = 5 * 1024 * 1024
+/** Threshold above which `putBlob` switches from legacy JSON base64 to raw binary streaming. */
+export const JSON_BLOB_LIMIT_BYTES = 1024 * 1024
 /** The most observations one chunk holds (MAX_CHUNK_OBSERVATIONS). */
 export const MAX_CHUNK_OBSERVATIONS = 4096
+
+export const ARTIFACT_SOURCE_HEAD_SCHEMA = 'theorem.artifact-source-head/1'
+
+export type ArtifactSourceHeadTarget =
+  | { kind: 'blob'; digest: Digest }
+  | { kind: 'result'; resultId: Digest; contentDigest: Digest }
+
+export interface ArtifactSourceHead {
+  schema: typeof ARTIFACT_SOURCE_HEAD_SCHEMA | string
+  headId: string
+  revision: IntegerText
+  target: ArtifactSourceHeadTarget
+  mediaType: string
+  runId?: string
+  updatedBy: string
+  updatedAtMs: IntegerText
+  retired: boolean
+}
+
+export interface ArtifactSourceHeadUpdate {
+  headId: string
+  expectedRevision?: IntegerText
+  target: ArtifactSourceHeadTarget
+  mediaType: string
+  runId?: string
+  retired?: boolean
+}
+
+export type ArtifactSourceHeadEvent =
+  | { type: 'updated'; head: ArtifactSourceHead }
+  | { type: 'retired'; head: ArtifactSourceHead }
+  | { type: 'resync' }
+
+export interface EventSourceLike {
+  addEventListener: (
+    type: string,
+    listener: (event: MessageEvent) => void,
+  ) => void
+  removeEventListener: (
+    type: string,
+    listener: (event: MessageEvent) => void,
+  ) => void
+  close: () => void
+}
 
 /** One observation as a chunk records it: its place, its time and its state's digest. */
 export interface ChunkObservation {
@@ -90,6 +136,8 @@ export interface ArtifactStoreOptions {
   request?: Request
   /** The session's CSRF token; `fresh` asks for a new one after a 403. */
   csrf?: (fresh: boolean) => Promise<string>
+  /** EventSource factory for authenticated SSE subscriptions (source-head events). */
+  eventSource?: (url: string) => EventSourceLike
 }
 
 async function sessionCsrf(fresh: boolean) {
@@ -122,6 +170,12 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
   const request: Request =
     options.request ?? ((input, init) => window.fetch(input, init))
   const csrf = options.csrf ?? sessionCsrf
+  const openEventSource =
+    options.eventSource ??
+    ((url: string): EventSourceLike | null =>
+      typeof EventSource !== 'undefined'
+        ? new EventSource(url)
+        : null)
 
   async function answer<T>(response: Response): Promise<T> {
     // A refusal is read for its own words. The typed records answer JSON; a
@@ -148,19 +202,28 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
     return body as T
   }
 
-  const read = async <T>(path: string, query: Record<string, string>) =>
+  const read = async <T>(
+    path: string,
+    query: Record<string, string>,
+    signal?: AbortSignal,
+  ) =>
     answer<T>(
       await request(`${ARTIFACT_ROUTE}/${path}?${new URLSearchParams(query)}`, {
         method: 'GET',
+        ...(signal && { signal }),
       }),
     )
 
   /** A write with CSRF and one Idempotency-Key, sent again once with a fresh token after a 403. */
-  async function write<T>(path: string, body: unknown): Promise<T> {
+  async function write<T>(
+    path: string,
+    body: unknown,
+    method: 'POST' | 'PUT' = 'POST',
+  ): Promise<T> {
     const key = crypto.randomUUID()
     const send = async (fresh: boolean) =>
       request(`${ARTIFACT_ROUTE}/${path}`, {
-        method: 'POST',
+        method,
         headers: {
           'content-type': 'application/json',
           'X-CSRF-Token': await csrf(fresh),
@@ -192,7 +255,46 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
           'artifact_blob_invalid',
           `A blob holds 1 to ${MAX_BLOB_BYTES} bytes.`,
         )
+      if (bytes.length > JSON_BLOB_LIMIT_BYTES) {
+        return store.putBlobRaw(bytes)
+      }
       return write('blobs', { base64: base64Of(bytes) })
+    },
+    /** Streams raw binary bytes up to MAX_BLOB_BYTES (5 MiB) without base64 JSON bloat. */
+    async putBlobRaw(
+      bytes: Uint8Array,
+    ): Promise<{ digest: Digest; bytes: IntegerText }> {
+      if (bytes.length === 0 || bytes.length > MAX_BLOB_BYTES)
+        throw new ArtifactRefused(
+          400,
+          'artifact_blob_invalid',
+          `A blob holds 1 to ${MAX_BLOB_BYTES} bytes.`,
+        )
+      const digest = await digestBytes(bytes)
+      const key = crypto.randomUUID()
+      const payload = new Uint8Array(bytes)
+      const send = async (fresh: boolean) =>
+        request(`${ARTIFACT_ROUTE}/blobs/raw`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/octet-stream',
+            'X-Theorem-Blob-Sha256': digest,
+            'X-CSRF-Token': await csrf(fresh),
+            'Idempotency-Key': key,
+          },
+          body: payload,
+        })
+      const first = await send(false)
+      const stored = await answer<{ digest: Digest; bytes: IntegerText }>(
+        first.status === 403 ? await send(true) : first,
+      )
+      if (stored.digest !== digest)
+        throw new ArtifactRefused(
+          502,
+          'artifact_blob_mismatch',
+          'The stored blob digest did not match the uploaded bytes.',
+        )
+      return stored
     },
     async blob(digest: Digest): Promise<Uint8Array> {
       const found = await read<{ base64: string }>('blobs', { digest })
@@ -204,6 +306,82 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
           'The bytes read do not match their digest.',
         )
       return bytes
+    },
+    /** Streams raw binary bytes from `/api/apps/v1/artifacts/blobs/raw` and verifies SHA-256. */
+    async blobRaw(
+      digest: Digest,
+      readOptions: { signal?: AbortSignal } = {},
+    ): Promise<Uint8Array> {
+      const response = await request(
+        `${ARTIFACT_ROUTE}/blobs/raw?${new URLSearchParams({ digest })}`,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/octet-stream' },
+          ...(readOptions.signal && { signal: readOptions.signal }),
+        },
+      )
+      if (!response.ok) {
+        await answer<never>(response)
+      }
+      const headerDigest = response.headers.get('X-Theorem-Blob-Sha256')
+      if (headerDigest && headerDigest !== digest)
+        throw new ArtifactRefused(
+          502,
+          'artifact_blob_mismatch',
+          'The blob digest header did not match the requested digest.',
+        )
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if ((await digestBytes(bytes)) !== digest)
+        throw new ArtifactRefused(
+          502,
+          'artifact_blob_mismatch',
+          'The bytes read do not match their digest.',
+        )
+      return bytes
+    },
+    sourceHead: (
+      headId: string,
+      readOptions: { signal?: AbortSignal } = {},
+    ): Promise<ArtifactSourceHead> =>
+      read('source-heads', { head_id: headId }, readOptions.signal),
+    putSourceHead: (
+      update: ArtifactSourceHeadUpdate,
+    ): Promise<ArtifactSourceHead> => write('source-heads', update, 'PUT'),
+    subscribeSourceHead(
+      headId: string,
+      onEvent: (event: ArtifactSourceHeadEvent) => void,
+    ): () => void {
+      const url = `${ARTIFACT_ROUTE}/source-heads/events?${new URLSearchParams({ head_id: headId })}`
+      const source = openEventSource(url)
+      if (!source) return () => {}
+      const handleUpdated = (event: MessageEvent) => {
+        try {
+          const head = JSON.parse(String(event.data)) as ArtifactSourceHead
+          onEvent({ type: head.retired ? 'retired' : 'updated', head })
+        } catch {
+          onEvent({ type: 'resync' })
+        }
+      }
+      const handleRetired = (event: MessageEvent) => {
+        try {
+          const head = JSON.parse(String(event.data)) as ArtifactSourceHead
+          onEvent({ type: 'retired', head })
+        } catch {
+          onEvent({ type: 'resync' })
+        }
+      }
+      const handleResync = () => {
+        onEvent({ type: 'resync' })
+      }
+      source.addEventListener('source_head.updated', handleUpdated)
+      source.addEventListener('source_head.retired', handleRetired)
+      source.addEventListener('source_head.resync', handleResync)
+      return () => {
+        source.removeEventListener('source_head.updated', handleUpdated)
+        source.removeEventListener('source_head.retired', handleRetired)
+        source.removeEventListener('source_head.resync', handleResync)
+        source.close()
+      }
     },
     putRun: (run: RunRef): Promise<RunRef> => write('runs', run),
     /** The whole run: the backend answers it in bounded pages, read here in order. */

@@ -244,6 +244,10 @@ function pinnedCacheKey(
       return binding.mode === 'pin'
         ? `${scopeKey}|${id}|${binding.position ?? ''}|${binding.contentDigest ?? ''}`
         : null
+    case 'source-head':
+      return binding.mode === 'pin'
+        ? `${scopeKey}|${id}|${binding.revision ?? ''}|${binding.contentDigest ?? ''}`
+        : null
   }
 }
 
@@ -436,7 +440,10 @@ export async function resolveSourceBinding(
             `Artifact result ${binding.resultId} content digest mismatch.`,
           )
         }
-        bytes = await store.blob(ref.content)
+        bytes =
+          typeof store.blobRaw === 'function'
+            ? await store.blobRaw(ref.content, { signal: options.signal })
+            : await store.blob(ref.content)
       } catch (error) {
         if (error instanceof OutputSourceError) throw error
         if (error instanceof ArtifactRefused) {
@@ -485,7 +492,10 @@ export async function resolveSourceBinding(
       const store = owners.artifacts ?? artifactStore()
       let bytes: Uint8Array
       try {
-        bytes = await store.blob(binding.digest)
+        bytes =
+          typeof store.blobRaw === 'function'
+            ? await store.blobRaw(binding.digest, { signal: options.signal })
+            : await store.blob(binding.digest)
       } catch (error) {
         if (error instanceof ArtifactRefused) {
           const code: OutputSourceErrorCode =
@@ -519,6 +529,102 @@ export async function resolveSourceBinding(
         mediaType: normalizeMedia(binding.mediaType),
         revision: binding.digest,
         canonicalId,
+      }
+      break
+    }
+
+    case 'source-head': {
+      const store = owners.artifacts ?? artifactStore()
+      if (typeof store.sourceHead !== 'function') {
+        throw new OutputSourceError(
+          'owner_unavailable',
+          `Artifact store does not support source-head "${binding.headId}".`,
+        )
+      }
+      let head: Awaited<ReturnType<ArtifactStore['sourceHead']>>
+      let bytes: Uint8Array
+      let targetDigest: Digest
+      let resultRefValue: ResultRef | undefined
+      try {
+        head = await store.sourceHead(binding.headId, {
+          signal: options.signal,
+        })
+        assertNotAborted(options.signal)
+        if (head.retired) {
+          throw new OutputSourceError(
+            'missing',
+            `Source head "${binding.headId}" has been retired.`,
+          )
+        }
+        targetDigest =
+          head.target.kind === 'blob'
+            ? head.target.digest
+            : head.target.contentDigest
+        if (binding.mode === 'pin') {
+          if (binding.revision && head.revision !== binding.revision) {
+            throw new OutputSourceError(
+              'pin_mismatch',
+              `Pinned source head "${binding.headId}" is at revision ${head.revision}, expected ${binding.revision}.`,
+            )
+          }
+          if (binding.contentDigest && targetDigest !== binding.contentDigest) {
+            throw new OutputSourceError(
+              'pin_mismatch',
+              `Pinned source head "${binding.headId}" digest changed.`,
+            )
+          }
+        }
+        if (head.target.kind === 'result') {
+          const ref = await store.result(head.target.resultId)
+          assertNotAborted(options.signal)
+          if (!(await resultIdHolds(ref)) || ref.content !== targetDigest) {
+            throw new OutputSourceError(
+              'tampered',
+              `Source head "${binding.headId}" result failed canonical verification.`,
+            )
+          }
+          resultRefValue = ref
+        }
+        bytes =
+          typeof store.blobRaw === 'function'
+            ? await store.blobRaw(targetDigest, { signal: options.signal })
+            : await store.blob(targetDigest)
+      } catch (error) {
+        if (error instanceof OutputSourceError) throw error
+        if (error instanceof ArtifactRefused) {
+          const code: OutputSourceErrorCode =
+            error.status === 401 || error.status === 403
+              ? 'unauthorized'
+              : error.code === 'artifact_blob_mismatch'
+                ? 'tampered'
+                : 'missing'
+          throw new OutputSourceError(code, error.message, { cause: error })
+        }
+        throw new OutputSourceError(
+          'missing',
+          `Source head "${binding.headId}" is unavailable.`,
+          { cause: error },
+        )
+      }
+      assertNotAborted(options.signal)
+      assertSizeBound(bytes, maxAssetBytes, canonicalId)
+      const actualDigest = await digestBytes(bytes)
+      assertNotAborted(options.signal)
+      if (actualDigest !== targetDigest) {
+        throw new OutputSourceError(
+          'tampered',
+          `Source head "${binding.headId}" bytes failed SHA-256 verification.`,
+        )
+      }
+      assertExpectedMedia(head.mediaType, expectedMedia, canonicalId)
+      resolved = {
+        bytes: new Uint8Array(bytes),
+        digest: actualDigest,
+        mediaType: normalizeMedia(head.mediaType),
+        revision: head.revision,
+        canonicalId,
+        ...(resultRefValue && { resultRef: resultRefValue }),
+        ...(head.runId && { runId: head.runId }),
       }
       break
     }
@@ -699,6 +805,7 @@ export function createOutputViewController(
   function subscribeFollowOwners() {
     const watchedFiles = new Set<string>()
     const watchedDocs = new Set<string>()
+    const watchedHeads = new Set<string>()
 
     for (const dep of compiled.dependencies) {
       if (bindingModeOf(dep.binding) !== 'follow') continue
@@ -706,6 +813,8 @@ export function createOutputViewController(
         watchedFiles.add(dep.binding.path)
       } else if (dep.binding.kind === 'document') {
         watchedDocs.add(dep.binding.documentId)
+      } else if (dep.binding.kind === 'source-head') {
+        watchedHeads.add(dep.binding.headId)
       }
     }
 
@@ -734,6 +843,21 @@ export function createOutputViewController(
           if (!lifecycle.disposed) void resolveAll()
         })
         unsubscribes.push(unsub)
+        if (typeof doc.watchHead === 'function') {
+          unsubscribes.push(doc.watchHead())
+        }
+      }
+    }
+
+    if (watchedHeads.size > 0) {
+      const store = owners.artifacts ?? artifactStore()
+      if (typeof store.subscribeSourceHead === 'function') {
+        for (const headId of watchedHeads) {
+          const unsub = store.subscribeSourceHead(headId, () => {
+            if (!lifecycle.disposed) void resolveAll()
+          })
+          unsubscribes.push(unsub)
+        }
       }
     }
   }

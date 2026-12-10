@@ -89,6 +89,14 @@ export type TheoremSourceBinding =
       mediaType: string
     }
   | {
+      kind: 'source-head'
+      headId: string
+      mode: BindingMode
+      revision?: IntegerText
+      contentDigest?: Digest
+      mediaType?: string
+    }
+  | {
       kind: 'inline'
       text?: string
       base64?: string
@@ -138,6 +146,7 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 const IMPORT_NAME = /^[a-z][a-z0-9-]{0,63}$/
 const DATA_ALIAS = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/
 const MODEL_ID = /^[A-Za-z0-9_-]{1,128}$/
+const SOURCE_HEAD_ID = /^[A-Za-z0-9._:/-]{1,128}$/
 const HEX_64 = /^[0-9a-f]{64}$/
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -182,6 +191,8 @@ export function canonicalSourceId(binding: TheoremSourceBinding): string {
       return `result:${binding.resultId}`
     case 'blob':
       return `blob:${binding.digest}`
+    case 'source-head':
+      return `source-head:${binding.headId}`
     case 'inline':
       return `inline:${binding.digest}`
   }
@@ -318,6 +329,46 @@ function parseSourceBinding(
         digest: raw.digest,
         mode: 'pin',
         mediaType: normalizeMime(raw.mediaType),
+      }
+      break
+    }
+    case 'source-head': {
+      if (
+        typeof raw.headId !== 'string' ||
+        !SOURCE_HEAD_ID.test(raw.headId) ||
+        raw.headId.includes('..')
+      ) {
+        throw new Error(
+          `${location}.headId must be 1..=128 ASCII [A-Za-z0-9._:/-] characters without "..".`,
+        )
+      }
+      const mode = raw.mode
+      if (mode !== 'follow' && mode !== 'pin') {
+        throw new Error(`${location}.mode must be "follow" or "pin".`)
+      }
+      if (raw.contentDigest !== undefined && !isDigest(raw.contentDigest)) {
+        throw new Error(`${location}.contentDigest must be a sha256 digest.`)
+      }
+      if (
+        mode === 'pin' &&
+        !nonEmptyString(raw.revision, 64) &&
+        raw.contentDigest === undefined
+      ) {
+        throw new Error(
+          `${location} pinned source-head binding requires revision or contentDigest.`,
+        )
+      }
+      parsed = {
+        kind: 'source-head',
+        headId: raw.headId,
+        mode,
+        ...(nonEmptyString(raw.revision, 64) && { revision: raw.revision }),
+        ...(raw.contentDigest !== undefined && {
+          contentDigest: raw.contentDigest,
+        }),
+        ...(nonEmptyString(raw.mediaType, 128) && {
+          mediaType: normalizeMime(raw.mediaType),
+        }),
       }
       break
     }

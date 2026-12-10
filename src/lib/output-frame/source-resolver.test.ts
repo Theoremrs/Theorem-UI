@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { backend } from '../../../test/blocks/artifact-backend'
 import { digestBytes } from '@/lib/blocks/artifact-runtime/digest'
 import { resultRef } from '@/lib/blocks/artifact-runtime/context'
 import type { ArtifactStore } from '@/lib/theorem/artifact-store'
@@ -707,6 +708,106 @@ describe('output-frame source resolver and view controller', () => {
     await new Promise((r) => setTimeout(r, 25))
 
     expect(diffs).toEqual(['initial', 'data', 'code-changed'])
+    ctrl.dispose()
+  })
+
+  test('streams >1 MiB raw blobs and follows scoped mutable source-head SSE updates until retirement', async () => {
+    const fake = backend()
+    const bigPayload = new Uint8Array(1_250_000)
+    for (let i = 0; i < bigPayload.length; i++) bigPayload[i] = i & 0xff
+    const storedBig = await fake.store.putBlobRaw(bigPayload)
+
+    const v1Bytes = enc.encode(JSON.stringify({ step: 1 }))
+    const storedV1 = await fake.store.putBlobRaw(v1Bytes)
+    const head1 = await fake.store.putSourceHead({
+      headId: 'outputs/live-table',
+      target: { kind: 'blob', digest: storedV1.digest },
+      mediaType: 'application/json',
+    })
+
+    const esm = 'export default {}'
+    const esmDigest = await digestBytes(enc.encode(esm))
+    const spec = compileOutputViewSpec({
+      mediaType: PAGES_ANYWIDGET_MEDIA_TYPE,
+      title: 'Live Source Head + Raw Blob',
+      module: {
+        kind: 'inline',
+        text: esm,
+        mediaType: 'text/javascript',
+        digest: esmDigest,
+      },
+      state: { live: null, bin: null },
+      buffers: [
+        {
+          source: {
+            kind: 'source-head',
+            headId: 'outputs/live-table',
+            mode: 'follow',
+            mediaType: 'application/json',
+          },
+          path: ['live'],
+        },
+        {
+          source: {
+            kind: 'blob',
+            digest: storedBig.digest,
+            mode: 'pin',
+            mediaType: 'application/octet-stream',
+          },
+          path: ['bin'],
+        },
+      ],
+    })
+    if (!spec.ok) throw new Error(spec.error)
+
+    const updates: Array<string> = []
+    const unavailableCodes: Array<string> = []
+    const ctrl = createOutputViewController({
+      viewId: 'source-head-live',
+      compiled: spec.compiled,
+      owners: {
+        scopeKey: 'tenant:live-head',
+        artifacts: fake.store,
+      },
+      onUpdate: (snap) => {
+        if (snap.status === 'ready') {
+          const liveAsset = snap.resolved[spec.compiled.dependencies[1]!.name]!
+          const bigAsset = snap.resolved[spec.compiled.dependencies[2]!.name]!
+          expect(bigAsset.bytes.byteLength).toBe(bigPayload.byteLength)
+          updates.push(dec.decode(liveAsset.bytes))
+        } else if (snap.status === 'unavailable') {
+          unavailableCodes.push(snap.code)
+        }
+      },
+    })
+
+    await ctrl.start()
+    expect(updates).toEqual(['{"step":1}'])
+    expect(fake.log).toContain('GET blobs/raw')
+
+    // Push rev 2 over source-head SSE
+    const v2Bytes = enc.encode(JSON.stringify({ step: 2 }))
+    const storedV2 = await fake.store.putBlobRaw(v2Bytes)
+    const head2 = await fake.store.putSourceHead({
+      headId: 'outputs/live-table',
+      expectedRevision: head1.revision,
+      target: { kind: 'blob', digest: storedV2.digest },
+      mediaType: 'application/json',
+    })
+    await new Promise((r) => setTimeout(r, 25))
+    expect(updates).toEqual(['{"step":1}', '{"step":2}'])
+
+    // Retiring the head immediately transitions the mounted view to unavailable
+    await fake.store.putSourceHead({
+      headId: 'outputs/live-table',
+      expectedRevision: head2.revision,
+      target: { kind: 'blob', digest: storedV2.digest },
+      mediaType: 'application/json',
+      retired: true,
+    })
+    await new Promise((r) => setTimeout(r, 25))
+    expect(unavailableCodes).toEqual(['missing'])
+
     ctrl.dispose()
   })
 })

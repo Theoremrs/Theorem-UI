@@ -260,4 +260,66 @@ describe('output-frame spec parser and planner', () => {
       titleChanged: false,
     })
   })
+
+  test('supports scoped mutable source-head bindings in follow and pin modes while keeping code assets pinned', async () => {
+    const esm = 'export default {}'
+    const esmDigest = await digestBytes(utf8(esm))
+
+    const followData = compileOutputViewSpec({
+      mediaType: PAGES_ANYWIDGET_MEDIA_TYPE,
+      title: 'Live Head View',
+      module: {
+        kind: 'inline',
+        text: esm,
+        mediaType: 'text/javascript',
+        digest: esmDigest,
+      },
+      state: { rows: null },
+      buffers: [
+        {
+          source: {
+            kind: 'source-head',
+            headId: 'analysis/telemetry:latest',
+            mode: 'follow',
+            mediaType: 'application/json',
+          },
+          path: ['rows'],
+        },
+      ],
+    })
+    expect(followData.ok).toBe(true)
+
+    const pinnedMissingRef = compileOutputViewSpec({
+      mediaType: PAGES_ANYWIDGET_MEDIA_TYPE,
+      module: {
+        kind: 'inline',
+        text: esm,
+        mediaType: 'text/javascript',
+        digest: esmDigest,
+      },
+      state: { rows: null },
+      buffers: [
+        {
+          source: {
+            kind: 'source-head',
+            headId: 'analysis/telemetry:latest',
+            mode: 'pin',
+          },
+          path: ['rows'],
+        },
+      ],
+    })
+    expect(pinnedMissingRef.ok).toBe(false)
+
+    const unpinnedCodeHead = compileOutputViewSpec({
+      mediaType: PAGES_ANYWIDGET_MEDIA_TYPE,
+      module: {
+        kind: 'source-head',
+        headId: 'widgets/live',
+        mode: 'follow',
+        mediaType: 'text/javascript',
+      },
+    })
+    expect(unpinnedCodeHead.ok).toBe(false)
+  })
 })
