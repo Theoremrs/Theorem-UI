@@ -172,6 +172,28 @@ export const UI_CONTRIBUTIONS: ReadonlyArray<ArtifactContribution> = [
     locators: ['entity'],
     followsTheme: true,
   }),
+  // Portable Anywidget (AFM) and Pages source-bound module/widget views,
+  // isolated inside @nteract/output-frame on a separate opaque origin.
+  // Local AFM execution only (no fake kernel sync or host IPC).
+  contribution('theorem.output', 'Interactive output', {
+    provider: 'theorem-ui',
+    kinds: ['output', 'anywidget', 'module-view'],
+    media: [
+      'application/vnd.anywidget.afm+json',
+      'application/vnd.nteract.anywidget.v2+json',
+      'application/vnd.nteract.module-view.v1+json',
+    ],
+    schemas: ['theorem.output-frame/1'],
+    presentations: [
+      presentation('artifact_native', 'theorem-output', [
+        'preview',
+        'thing',
+        'interactive',
+      ]),
+    ],
+    locators: ['entity'],
+    followsTheme: true,
+  }),
 ]
 
 const invalid = validateAll(UI_CONTRIBUTIONS)
@@ -184,6 +206,9 @@ const MEDIA: Record<string, string> = {
   html: 'text/html',
   markdown: 'text/markdown',
   mermaid: 'text/vnd.mermaid',
+  afm: 'application/vnd.anywidget.afm+json',
+  anywidget: 'application/vnd.nteract.anywidget.v2+json',
+  'module-view': 'application/vnd.nteract.module-view.v1+json',
 }
 
 /**
@@ -341,6 +366,11 @@ const SOURCES: Record<
     mediaType: 'application/json',
     load: async () =>
       JSON.stringify(artifact.scene?.scenePackage ?? {}, null, 2),
+  }),
+  'theorem.output': (artifact) => ({
+    noun: 'Output spec',
+    mediaType: 'application/json',
+    load: inline(artifact),
   }),
   'theorem.diagram': (artifact) => ({
     noun: '',

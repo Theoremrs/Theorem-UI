@@ -8,6 +8,8 @@
 // right drawer shows). DESIGN.md: "the generic module boundary is refined
 // from working surfaces".
 import {
+  Suspense,
+  lazy,
   useContext,
   useEffect,
   useId,
@@ -509,6 +511,59 @@ function AppModule({ settings }: ModuleViewProps) {
   )
 }
 
+const LazyPageOutputFrame = lazy(() =>
+  import('@/components/artifacts/output-frame-renderer').then((m) => ({
+    default: m.OutputFrameView,
+  })),
+)
+
+function OutputFramePageModule({
+  instanceId,
+  path,
+  settings,
+  emit,
+  arranging,
+}: ModuleViewProps) {
+  const pageId = usePageId()
+  const { client } = useVaultClient()
+  const specText = text(settings.spec)
+  const title = text(settings.title)
+  const owners = useMemo(
+    () =>
+      client
+        ? {
+            scopeKey: `page:${pageId ?? 'local'}:${client.workspace.id}`,
+            workspace: client,
+          }
+        : undefined,
+    [client, pageId],
+  )
+  if (arranging)
+    return <Empty>The interactive output runs here while the page is in use.</Empty>
+  if (!specText)
+    return (
+      <Empty>
+        Paste a pinned Anywidget (AFM) or source-bound output spec in its
+        settings.
+      </Empty>
+    )
+  return (
+    <div className="p-3">
+      <Suspense
+        fallback={<Empty>Loading interactive output…</Empty>}
+      >
+        <LazyPageOutputFrame
+          viewId={moduleViewKey(pageId, `${path}:${instanceId}`)}
+          spec={specText}
+          title={title || undefined}
+          owners={owners}
+          onAsk={(reference) => emit('added', reference)}
+        />
+      </Suspense>
+    </div>
+  )
+}
+
 function TextModule({ settings, output }: ModuleViewProps) {
   const body = text(settings.text)
   useEffect(() => output('text', body), [output, body])
@@ -697,6 +752,18 @@ export const BUILTIN_MODULES: ReadonlyArray<ModuleDefinition> = [
       },
     ],
     Component: AppModule,
+  }),
+  builtin({
+    id: 'theorem.output',
+    label: 'Interactive output',
+    description:
+      'A sandboxed Anywidget (AFM) or source-bound module view, following or pinning Theorem sources.',
+    settings: [
+      { name: 'title', label: 'Title', kind: 'text', default: '' },
+      { name: 'spec', label: 'Output spec (JSON)', kind: 'textarea', default: '' },
+    ],
+    events: [{ name: 'added', label: 'Added to chat', type: 'reference' }],
+    Component: OutputFramePageModule,
   }),
   builtin({
     id: 'theorem.text',

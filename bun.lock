@@ -174,6 +174,7 @@
         "remark-math": "^6.0.0",
         "remark-parse": "^11.0.0",
         "reveal.js": "6.0.2",
+        "rxjs": "7.8.2",
         "scenerystack": "3.0.0",
         "shiki": "^4.5.0",
         "sucrase": "3.35.1",

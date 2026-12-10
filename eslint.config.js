@@ -54,6 +54,10 @@ export default [
       // Standalone published package: own tsconfig, dependency contract and
       // Editor.js/dom globals (see packages/loro-editorjs/README.md).
       'packages/loro-editorjs/**',
+      // Pinned BSD-3-Clause upstream extraction (nteract/nteract
+      // 29fbe1dd35157de90f42d44e840a5c17353dc021), kept verbatim for manifest verification.
+      'packages/output-frame/**',
+      'src/lib/output-frame/frame-runtime.gen.ts',
       'dist/**',
       '.delta/**',
       '.output/**',

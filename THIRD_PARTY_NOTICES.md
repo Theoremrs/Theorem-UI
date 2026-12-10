@@ -32,3 +32,25 @@ it came under. Packages installed from a registry carry their own licences in
   `node_modules/@nteract/sift/lib/THIRD_PARTY_NOTICES.md` and
   `node_modules/@nteract/sift-csv/lib/THIRD_PARTY_NOTICES.md` and must accompany
   any redistribution shipping the WASM assets.
+
+## nteract Output Frame (`@nteract/output-frame`)
+
+- Source: https://github.com/nteract/nteract (`packages/output-frame`), pinned
+  verbatim at commit `29fbe1dd35157de90f42d44e840a5c17353dc021` (unpublished on
+  npm, verified E404 on 2026-12-10).
+- Licence: BSD-3-Clause. Copyright (c) 2024, runtimed / nteract contributors.
+- Full licence text: `packages/output-frame/LICENSE`.
+- Integrity manifest: `packages/output-frame/UPSTREAM_MANIFEST.json` (SHA-256
+  and byte-length lock for all 23 extracted files; verified by
+  `bun run verify:output-frame`).
+- Direct runtime dependency: `rxjs@7.8.2` (`Apache-2.0`, already locked in
+  `bun.lock`).
+- Generated browser IIFE runtime: `src/lib/output-frame/frame-runtime.gen.ts`
+  (built locally by `scripts/build-output-frame-runtime.mjs` via local
+  `esbuild`; zero remote install scripts).
+- Source/view binding and spec planning idioms in
+  `src/lib/output-frame/{spec.ts,source-resolver.ts}` adapt concepts from
+  `apps/pages/shared/{anywidget-spec,module-view,view-spec}.ts` and
+  `apps/pages/viewer/anywidget-view.ts` at the same pinned commit onto
+  Theorem's existing `AppDocument`, `ArtifactStore`, and `WorkspaceClient`
+  owners (no Pages D1/DO backend copied).
