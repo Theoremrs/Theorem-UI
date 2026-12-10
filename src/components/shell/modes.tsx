@@ -139,6 +139,7 @@ export function ModeView({
               covered={mode !== 'chat'}
               concealed={concealed}
               composerFloating={concealed || mode === 'spaces'}
+              composerPerch={mode !== 'spaces'}
             />
           </XanaduThreadWorkspace>
         </LifeBackdrop>

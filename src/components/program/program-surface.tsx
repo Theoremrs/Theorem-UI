@@ -202,11 +202,34 @@ function OpenProgramInner({
     if (!running) triggerRun()
   }, [runNonce, running, triggerRun])
 
+  // Cmd/Ctrl+Z (Undo) & Cmd/Ctrl+Shift+Z (Redo) for canvas mutations.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return
+      if (event.key.toLowerCase() !== 'z') return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      event.preventDefault()
+      if (event.shiftKey) useProgramDoc.getState().redo()
+      else useProgramDoc.getState().undo()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const canvasId = openId ?? `program:${program.name}`
   const canvasViewId = `program-view:${canvasId}`
   const stageBottomPadding = composerInset.visible
     ? Math.round(composerInset.bottomPx + 74)
     : 76
+  const dockInspectorBesideStage = inspectorOpen && representation !== 'graph'
 
   return (
     <div
@@ -215,31 +238,47 @@ function OpenProgramInner({
       className="@container relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-sheet"
     >
       {/* Interchangeable primary representations: Graph | Split | Output */}
-      <div
-        className={
-          representation === 'split'
-            ? 'grid min-h-0 flex-1 grid-cols-1 @[880px]:grid-cols-[minmax(0,1.2fr)_minmax(340px,1fr)]'
-            : 'relative flex min-h-0 flex-1 flex-col'
-        }
-      >
-        {representation !== 'output' && (
-          <div className="relative min-h-0 min-w-0 flex-1">
-            <ProgramCanvas extras={extras} />
-          </div>
-        )}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div
+          className={
+            representation === 'split'
+              ? 'grid min-h-0 min-w-0 flex-1 grid-cols-1 @[880px]:grid-cols-[minmax(0,1.2fr)_minmax(340px,1fr)]'
+              : 'relative flex min-h-0 min-w-0 flex-1 flex-col'
+          }
+        >
+          {representation !== 'output' && (
+            <div className="relative min-h-0 min-w-0 flex-1">
+              <ProgramCanvas extras={extras} />
+            </div>
+          )}
 
-        {representation !== 'graph' && (
-          <div
-            data-slot="workbench-output-pane"
-            style={{ paddingBottom: `${stageBottomPadding}px` }}
-            className={
-              representation === 'split'
-                ? 'flex min-h-0 min-w-0 flex-col border-t border-separator bg-sheet @[880px]:border-t-0 @[880px]:border-l'
-                : 'mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col'
-            }
-          >
-            <WorkbenchOutputStage onRun={triggerRun} running={running} />
-          </div>
+          {representation !== 'graph' && (
+            <div
+              data-slot="workbench-output-pane"
+              style={{ paddingBottom: `${stageBottomPadding}px` }}
+              className={
+                representation === 'split'
+                  ? 'flex min-h-0 min-w-0 flex-col border-t border-separator bg-sheet @[880px]:border-t-0 @[880px]:border-l'
+                  : 'mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col'
+              }
+            >
+              <WorkbenchOutputStage onRun={triggerRun} running={running} />
+            </div>
+          )}
+        </div>
+
+        {/* Docked side-by-side in Split/Output so Inspector never covers outputs */}
+        {dockInspectorBesideStage && (
+          <ContextualInspector
+            open={inspectorOpen}
+            pinned={inspectorPinned}
+            docked
+            onClose={closeInspector}
+            onTogglePin={togglePin}
+            onOpenSplit={() => setRepresentation('split')}
+            onRun={triggerRun}
+            running={running}
+          />
         )}
       </div>
 
@@ -253,16 +292,18 @@ function OpenProgramInner({
         saveError={saveError}
       />
 
-      {/* Contextual floating inspector — closed at rest, opens on demand */}
-      <ContextualInspector
-        open={inspectorOpen}
-        pinned={inspectorPinned}
-        onClose={closeInspector}
-        onTogglePin={togglePin}
-        onOpenSplit={() => setRepresentation('split')}
-        onRun={triggerRun}
-        running={running}
-      />
+      {/* Floating inspector overlay in Graph-only view */}
+      {!dockInspectorBesideStage && (
+        <ContextualInspector
+          open={inspectorOpen}
+          pinned={inspectorPinned}
+          onClose={closeInspector}
+          onTogglePin={togglePin}
+          onOpenSplit={() => setRepresentation('split')}
+          onRun={triggerRun}
+          running={running}
+        />
+      )}
     </div>
   )
 }
@@ -337,6 +378,8 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
               Object.fromEntries(pairs.filter((pair) => pair !== undefined)),
             )
         }
+      }).catch(() => {
+        // Ignore transient edge validation failure on initial open.
       })
     })
     return () => {

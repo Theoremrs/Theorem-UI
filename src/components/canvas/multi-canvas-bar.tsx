@@ -54,7 +54,7 @@ export function MultiCanvasBar({
   const [busy, setBusy] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [duplicateTitle, setDuplicateTitle] = useState('')
-  const [duplicateMode, setDuplicateMode] = useState<'shared_references' | 'copied_resources'>(
+  const [duplicateMode, setDuplicateMode] = useState<'shared_references' | 'remapped_references'>(
     'shared_references',
   )
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
@@ -305,9 +305,9 @@ export function MultiCanvasBar({
               <input
                 type="radio"
                 name="duplicate-mode"
-                value="copied_resources"
-                checked={duplicateMode === 'copied_resources'}
-                onChange={() => setDuplicateMode('copied_resources')}
+                value="remapped_references"
+                checked={duplicateMode === 'remapped_references'}
+                onChange={() => setDuplicateMode('remapped_references')}
               />
               <span>Copy resources into new standalone items</span>
             </label>

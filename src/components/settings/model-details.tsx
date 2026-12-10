@@ -104,6 +104,7 @@ export function ModelDetails({
   model,
   starred,
   inUse,
+  onSelect,
   onClose,
   returnFocusTo,
 }: {
@@ -112,6 +113,7 @@ export function ModelDetails({
   starred: boolean
   /** Whether a turn runs on this model now. */
   inUse: boolean
+  onSelect?: (ref: string | undefined) => void
   onClose: () => void
   /** The control that opened the panel; focus returns to it on close. */
   returnFocusTo: React.RefObject<HTMLElement | null>
@@ -156,6 +158,18 @@ export function ModelDetails({
                   </Badge>
                 )}
               </SheetDescription>
+              {onSelect && (
+                <div className="pt-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={inUse ? 'outline' : 'default'}
+                    onClick={() => onSelect(inUse ? undefined : model.ref)}
+                  >
+                    {inUse ? 'Use server default' : 'Set as default'}
+                  </Button>
+                </div>
+              )}
             </SheetHeader>
             <SheetPanel>
               <dl className="flex flex-col gap-4">

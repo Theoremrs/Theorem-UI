@@ -170,12 +170,18 @@ function parseModelOptions(raw: unknown): ModelOption[] {
 /** The body of `GET /api/chat/v1/models`, parsed once where it enters. */
 export function parseModelList(raw: unknown): ModelList {
   const body = record(raw) ?? {}
-  const status = record(body.openrouter)?.status
+  const openrouter = record(body.openrouter)
+  const status = openrouter?.status
   const list: ModelList = {
     models: parseModelOptions(body.models),
-    openrouter: status === 'live' || status === 'cached' ? status : 'unavailable',
+    openrouter:
+      status === 'live'
+        ? 'live'
+        : status === 'cached' || status === 'stale'
+          ? 'cached'
+          : 'unavailable',
   }
-  if (status === 'unavailable') {
+  if (status === 'unavailable' && typeof openrouter?.error === 'string' && openrouter.error.trim()) {
     list.openrouterError = 'unavailable'
   }
   if (typeof body.defaultRef === 'string') list.defaultRef = body.defaultRef

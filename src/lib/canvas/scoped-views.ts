@@ -4,6 +4,7 @@
 // Common host code never implies a singleton canvas or shared global view state:
 // every mounted canvas host binds an explicit (canvasId, canvasViewId) pair.
 import { create } from 'zustand'
+import { mutate } from '@/lib/theorem/client'
 
 export type CanvasViewport = {
   x: number
@@ -264,43 +265,47 @@ export async function createSavedCanvas(params: {
   csrfToken?: string
   fetchImpl?: typeof fetch
 }): Promise<SavedCanvasSummary> {
-  const fetcher = params.fetchImpl ?? fetch
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    'idempotency-key': `create-canvas:${crypto.randomUUID()}`,
-  }
-  if (params.csrfToken) headers['x-csrf-token'] = params.csrfToken
-  const res = await fetcher('/api/spaces/v1', {
-    method: 'POST',
-    credentials: 'include',
-    headers,
-    body: JSON.stringify({
-      title: params.title,
-      ...(params.spaceId ? { spaceId: params.spaceId } : {}),
-      ...(params.parent ? { parent: params.parent } : {}),
-    }),
-  })
-  if (!res.ok) throw new Error(`Failed to create canvas (${res.status})`)
-  const record = (await res.json()) as {
-    revision: number
-    space: {
-      id: string
-      title: string
-      role?: string
-      parent?: string
-      project?: { kind: string; id: string }
-      archived?: boolean
+  const run = async (csrfHeaders: Record<string, string>) => {
+    const fetcher = params.fetchImpl ?? fetch
+    const headers: Record<string, string> = {
+      ...csrfHeaders,
+      'content-type': 'application/json',
+      'idempotency-key': `create-canvas:${crypto.randomUUID()}`,
+    }
+    if (params.csrfToken) headers['x-csrf-token'] = params.csrfToken
+    const res = await fetcher('/api/spaces/v1', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify({
+        title: params.title,
+        ...(params.spaceId ? { spaceId: params.spaceId } : {}),
+        ...(params.parent ? { parent: params.parent } : {}),
+      }),
+    })
+    if (!res.ok) throw new Error(`Failed to create canvas (${res.status})`)
+    const record = (await res.json()) as {
+      revision: number
+      space: {
+        id: string
+        title: string
+        role?: string
+        parent?: string
+        project?: { kind: string; id: string }
+        archived?: boolean
+      }
+    }
+    return {
+      id: record.space.id,
+      title: record.space.title,
+      revision: record.revision,
+      archived: Boolean(record.space.archived),
+      role: record.space.role,
+      parent: record.space.parent,
+      projectId: record.space.project?.id,
     }
   }
-  return {
-    id: record.space.id,
-    title: record.space.title,
-    revision: record.revision,
-    archived: Boolean(record.space.archived),
-    role: record.space.role,
-    parent: record.space.parent,
-    projectId: record.space.project?.id,
-  }
+  return params.fetchImpl || params.csrfToken ? run({}) : mutate(run)
 }
 
 export async function mutateCanvasLifecycle(params: {
@@ -311,34 +316,41 @@ export async function mutateCanvasLifecycle(params: {
   csrfToken?: string
   fetchImpl?: typeof fetch
 }): Promise<SavedCanvasSummary> {
-  const fetcher = params.fetchImpl ?? fetch
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    'idempotency-key': `${params.action}-canvas:${params.spaceId}:${crypto.randomUUID()}`,
-  }
-  if (params.csrfToken) headers['x-csrf-token'] = params.csrfToken
-  if (params.revision !== undefined) headers['if-match'] = `"${params.revision}"`
-  const res = await fetcher(`/api/spaces/v1/${encodeURIComponent(params.spaceId)}/${params.action}`, {
-    method: 'POST',
-    credentials: 'include',
-    headers,
-    body: JSON.stringify(params.body ?? {}),
-  })
-  if (!res.ok) throw new Error(`Canvas ${params.action} failed (${res.status})`)
-  const record = (await res.json()) as {
-    revision: number
-    space: {
-      id: string
-      title: string
-      archived?: boolean
-      duplicated_from?: SavedCanvasSummary['duplicatedFrom']
+  const run = async (csrfHeaders: Record<string, string>) => {
+    const fetcher = params.fetchImpl ?? fetch
+    const headers: Record<string, string> = {
+      ...csrfHeaders,
+      'content-type': 'application/json',
+      'idempotency-key': `${params.action}-canvas:${params.spaceId}:${crypto.randomUUID()}`,
+    }
+    if (params.csrfToken) headers['x-csrf-token'] = params.csrfToken
+    if (params.revision !== undefined) headers['if-match'] = `"${params.revision}"`
+    const res = await fetcher(
+      `/api/spaces/v1/${encodeURIComponent(params.spaceId)}/${params.action}`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify(params.body ?? {}),
+      },
+    )
+    if (!res.ok) throw new Error(`Canvas ${params.action} failed (${res.status})`)
+    const record = (await res.json()) as {
+      revision: number
+      space: {
+        id: string
+        title: string
+        archived?: boolean
+        duplicated_from?: SavedCanvasSummary['duplicatedFrom']
+      }
+    }
+    return {
+      id: record.space.id,
+      title: record.space.title,
+      revision: record.revision,
+      archived: Boolean(record.space.archived),
+      duplicatedFrom: record.space.duplicated_from,
     }
   }
-  return {
-    id: record.space.id,
-    title: record.space.title,
-    revision: record.revision,
-    archived: Boolean(record.space.archived),
-    duplicatedFrom: record.space.duplicated_from,
-  }
+  return params.fetchImpl || params.csrfToken ? run({}) : mutate(run)
 }

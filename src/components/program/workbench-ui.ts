@@ -44,7 +44,7 @@ type WorkbenchUiState = {
 export const useWorkbenchUi = create<WorkbenchUiState>()((set) => ({
   inspectorOpen: false,
   inspectorPinned: false,
-  minimapOpen: true,
+  minimapOpen: false,
   hoveredNodeId: undefined,
   outputFocusNonce: 0,
   outputFocusNodeId: undefined,

@@ -22,6 +22,7 @@ import {
 import { Icon } from '@/components/icons'
 import { ComputeMachinePopover } from '@/components/program/compute-machine-popover'
 import { useProjects } from '@/components/shell/projects'
+import { useShell } from '@/components/shell/shell-state'
 import { programKeys } from '@/lib/program/api'
 import { useProgramDoc } from '@/lib/program/store'
 import { useOrganization } from '@/lib/theorem/organization'
@@ -59,6 +60,25 @@ export function SpacesHeader({ actions }: { actions?: ReactNode }) {
   const hasSpatialGpuNodes = Boolean(
     program?.nodes.some((n) => n.block_id.startsWith('theorem.spatial.')),
   )
+  const sidebarCollapsed = useShell((s) => Boolean(s.panelCollapsed.spaces))
+
+  const assignSpace = (nextProjectId: string | undefined) => {
+    setSpaceMembership({
+      projectId: nextProjectId,
+      spaceId: nextProjectId ? spaceIdFor(nextProjectId) : undefined,
+    })
+    if (nextProjectId) {
+      useShell.getState().setProjectId(nextProjectId)
+    }
+    void navigate({
+      to: '/spaces',
+      search: (prev: Record<string, unknown>) => ({
+        ...prev,
+        space: nextProjectId,
+      }),
+      replace: true,
+    })
+  }
 
   return (
     <header
@@ -106,12 +126,7 @@ export function SpacesHeader({ actions }: { actions?: ReactNode }) {
                   >
                     <MenuItem
                       disabled={!projectId}
-                      onClick={() =>
-                        setSpaceMembership({
-                          projectId: undefined,
-                          spaceId: undefined,
-                        })
-                      }
+                      onClick={() => assignSpace(undefined)}
                     >
                       <Icon.Canvas className="size-3.5" />
                       Free canvas
@@ -121,12 +136,7 @@ export function SpacesHeader({ actions }: { actions?: ReactNode }) {
                       <MenuItem
                         key={space.projectId}
                         disabled={space.projectId === projectId}
-                        onClick={() =>
-                          setSpaceMembership({
-                            projectId: space.projectId,
-                            spaceId: spaceIdFor(space.projectId),
-                          })
-                        }
+                        onClick={() => assignSpace(space.projectId)}
                       >
                         <Icon.Spaces className="size-3.5" />
                         <span className="truncate">{space.title}</span>
@@ -171,7 +181,7 @@ export function SpacesHeader({ actions }: { actions?: ReactNode }) {
       )}
 
       <div className="ms-auto flex shrink-0 items-center gap-1.5">
-        {hasSpatialGpuNodes && (
+        {hasSpatialGpuNodes && sidebarCollapsed && (
           <ComputeMachinePopover variant="pill" highlightWhenEmpty />
         )}
         {actions}

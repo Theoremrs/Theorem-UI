@@ -1,26 +1,19 @@
-// Client-side image upload preparation & pre-transmit compression for
-// Theorem's native `POST /api/media/v1/assets/upload` endpoint.
+// Client-side lossless image preparation for Theorem's native
+// `POST /api/media/v1/assets/upload` endpoint.
 //
-// - Normal PNG/JPEG/WebP/GIF files <= 10 MiB pass through bit-for-bit untouched
-//   (zero re-encoding, zero quality loss).
-// - Large studio/DSLR images (> 10 MiB — including 20 MB, 50 MB, 100+ MB files)
-//   are compressed cleanly in-browser *before* network transmission using
-//   alpha-preserving WebP / progressive JPEG so the user is never blocked by an
-//   upload size wall and wire transfers stay fast.
-// - Non-wire formats decodable by the browser (AVIF, BMP, SVG, ICO, TIFF, or
-//   HEIC in WebKit) are transparently converted to PNG/WebP before upload.
+// Core persists original PNG, JPEG, WebP, and GIF bytes bit-for-bit losslessly
+// in RustyRed's content-addressed object store (never silently downscaling or
+// lossily re-encoding original user assets).
+//
+// - Valid PNG, JPEG, WebP, and GIF files of ANY size pass through untouched.
+// - Other browser-decodable formats (AVIF, BMP, SVG, ICO, TIFF, WebKit HEIC)
+//   are converted losslessly at native 1:1 resolution to PNG.
 
 export type SupportedWireImageType =
   | 'image/png'
   | 'image/jpeg'
   | 'image/webp'
   | 'image/gif'
-
-/**
- * Target pre-transmit payload budget (10 MiB raw ≈ 13.3 MiB base64 in durable
- * storage, comfortably below Core's 11 MiB verbatim budget and 64 MiB HTTP cap).
- */
-export const MAX_DIRECT_UPLOAD_BYTES = 10 * 1024 * 1024
 
 /**
  * Inspect leading magic bytes matching Core's `detect_image_media_type`.
@@ -95,13 +88,9 @@ function isHeicLike(file: Blob | File, filename?: string): boolean {
   return Boolean(filename && /\.(heic|heif)$/i.test(filename))
 }
 
-function canvasToBlob(
-  canvas: HTMLCanvasElement,
-  mimeType: string,
-  quality?: number,
-): Promise<Blob | null> {
+function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob), mimeType, quality)
+    canvas.toBlob((blob) => resolve(blob), 'image/png')
   })
 }
 
@@ -160,17 +149,14 @@ export type PreparedImageUpload = {
   blob: Blob
   contentType: string
   filename?: string
-  /** True when the image was compressed or transcoded before transmit. */
-  compressed?: boolean
 }
 
 /**
  * Prepare a user-selected `Blob`/`File` for `POST /api/media/v1/assets/upload`.
- * - Valid PNG/JPEG/WebP/GIF files <= `MAX_DIRECT_UPLOAD_BYTES` pass through untouched.
- * - Larger assets (20 MB, 50 MB, 100+ MB) are compressed client-side before transmit
- *   via alpha-preserving WebP / progressive JPEG.
- * - Other browser-decodable formats (AVIF, BMP, SVG, ICO, TIFF, WebKit HEIC) are
- *   transparently converted to PNG or WebP.
+ * - Valid PNG/JPEG/WebP/GIF files pass through 100% bit-for-bit untouched
+ *   regardless of resolution or file size (no destructive downscaling).
+ * - Other browser-decodable formats (AVIF, BMP, SVG, ICO, TIFF, WebKit HEIC)
+ *   are converted losslessly at native 1:1 resolution to PNG.
  */
 export async function prepareImageForUpload(
   file: Blob | File,
@@ -181,8 +167,9 @@ export async function prepareImageForUpload(
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer())
   const detected = detectImageMagicType(head)
 
-  if (detected && file.size <= MAX_DIRECT_UPLOAD_BYTES) {
-    return { blob: file, contentType: detected, filename, compressed: false }
+  // Lossless pass-through for all supported wire image formats.
+  if (detected) {
+    return { blob: file, contentType: detected, filename }
   }
 
   // Non-browser / DOM-stub test environments lack a real 2D canvas encoder:
@@ -197,9 +184,8 @@ export async function prepareImageForUpload(
   if (!canEncodeCanvas) {
     return {
       blob: file,
-      contentType: detected ?? (file.type || 'image/png'),
+      contentType: file.type || 'image/png',
       filename,
-      compressed: false,
     }
   }
 
@@ -218,85 +204,23 @@ export async function prepareImageForUpload(
   }
 
   try {
-    const oversized = file.size > MAX_DIRECT_UPLOAD_BYTES
-    const longest = Math.max(decoded.width, decoded.height)
-
-    const render = async (
-      maxEdge: number,
-      mime: 'image/png' | 'image/webp' | 'image/jpeg',
-      quality?: number,
-    ): Promise<Blob | null> => {
-      const scale = longest > maxEdge ? maxEdge / longest : 1
-      const w = Math.max(1, Math.round(decoded.width * scale))
-      const h = Math.max(1, Math.round(decoded.height * scale))
-      const canvas = document.createElement('canvas')
-      canvas.width = w
-      canvas.height = h
-      const ctx = canvas.getContext('2d')
-      if (!ctx) return null
-      if (mime === 'image/jpeg') {
-        ctx.fillStyle = '#ffffff'
-        ctx.fillRect(0, 0, w, h)
-      }
-      decoded.draw(ctx, w, h)
-      const blob = await canvasToBlob(canvas, mime, quality)
-      // Guard against browsers that silently fall back to PNG when WebP encoding is unsupported.
-      if (blob && mime === 'image/webp' && blob.type !== 'image/webp') {
-        return null
-      }
-      return blob
+    const canvas = document.createElement('canvas')
+    canvas.width = decoded.width
+    canvas.height = decoded.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      throw new Error('Could not convert image format in this browser.')
     }
-
-    // 1. Format conversion for small non-wire images (AVIF/BMP/SVG/ICO/HEIC):
-    //    preserve native pixels losslessly as PNG when it fits under budget.
-    if (!oversized) {
-      const pngBlob = await render(longest, 'image/png')
-      if (pngBlob && pngBlob.size <= MAX_DIRECT_UPLOAD_BYTES) {
-        return {
-          blob: pngBlob,
-          contentType: 'image/png',
-          filename: replaceExtension(filename, 'png'),
-          compressed: true,
-        }
-      }
+    decoded.draw(ctx, decoded.width, decoded.height)
+    const pngBlob = await canvasToPngBlob(canvas)
+    if (!pngBlob) {
+      throw new Error('Could not encode image to PNG.')
     }
-
-    // 2. Large assets (> 10 MiB, including 20-100+ MB studio/camera images):
-    //    try full-res WebP first (preserves alpha & achieves 4-10x compression),
-    //    then progressively reduce max dimension & quality across WebP and JPEG
-    //    so any real-world image compresses cleanly under budget before transmit.
-    const steps: Array<{
-      maxEdge: number
-      mime: 'image/webp' | 'image/jpeg'
-      quality: number
-      ext: 'webp' | 'jpg'
-    }> = [
-      { maxEdge: longest, mime: 'image/webp', quality: 0.92, ext: 'webp' },
-      { maxEdge: Math.min(longest, 4096), mime: 'image/webp', quality: 0.9, ext: 'webp' },
-      { maxEdge: Math.min(longest, 4096), mime: 'image/jpeg', quality: 0.9, ext: 'jpg' },
-      { maxEdge: Math.min(longest, 3072), mime: 'image/webp', quality: 0.86, ext: 'webp' },
-      { maxEdge: Math.min(longest, 3072), mime: 'image/jpeg', quality: 0.86, ext: 'jpg' },
-      { maxEdge: Math.min(longest, 2560), mime: 'image/webp', quality: 0.82, ext: 'webp' },
-      { maxEdge: Math.min(longest, 2048), mime: 'image/jpeg', quality: 0.82, ext: 'jpg' },
-      { maxEdge: Math.min(longest, 1536), mime: 'image/webp', quality: 0.78, ext: 'webp' },
-      { maxEdge: Math.min(longest, 1280), mime: 'image/jpeg', quality: 0.76, ext: 'jpg' },
-    ]
-
-    for (const step of steps) {
-      const blob = await render(step.maxEdge, step.mime, step.quality)
-      if (blob && blob.size <= MAX_DIRECT_UPLOAD_BYTES) {
-        return {
-          blob,
-          contentType: step.mime,
-          filename: replaceExtension(filename, step.ext),
-          compressed: true,
-        }
-      }
+    return {
+      blob: pngBlob,
+      contentType: 'image/png',
+      filename: replaceExtension(filename, 'png'),
     }
-
-    throw new Error(
-      'Could not compress this image to fit within the upload budget.',
-    )
   } finally {
     decoded.cleanup()
   }

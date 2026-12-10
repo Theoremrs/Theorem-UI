@@ -60,6 +60,7 @@ import {
   type SavedCanvasSummary,
 } from '@/lib/canvas/scoped-views'
 import {
+  deleteProgram,
   listPrograms,
   listSessionGraphs,
   loadProgram,
@@ -138,11 +139,21 @@ function useMoveCanvasToSpace() {
         openDoc.setSpaceMembership({ projectId, spaceId })
         const updated = useProgramDoc.getState()
         if (updated.program) {
-          await saveProgram(
+          const saved = await saveProgram(
             updated.program,
             { ...updated.layout, nodes: updated.positions },
             programId,
           )
+          // Mark the live document saved so ProgramSurface's debounced auto-save
+          // does not fire a redundant second write for the same move.
+          const current = useProgramDoc.getState()
+          if (current.nodeId === programId) {
+            current.saved(
+              saved.node_id,
+              saved.content_id,
+              current.definitionRevision,
+            )
+          }
         }
         return
       }
@@ -164,6 +175,74 @@ function useMoveCanvasToSpace() {
   })
 }
 
+function useRenameCanvas() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({
+      programId,
+      name,
+    }: {
+      programId: string
+      name: string
+    }) => {
+      const trimmed = name.trim()
+      if (!trimmed) return
+      const openDoc = useProgramDoc.getState()
+      if (openDoc.nodeId === programId && openDoc.program) {
+        openDoc.setIdentity({ name: trimmed })
+        const updated = useProgramDoc.getState()
+        if (updated.program) {
+          const saved = await saveProgram(
+            updated.program,
+            { ...updated.layout, nodes: updated.positions },
+            programId,
+          )
+          const current = useProgramDoc.getState()
+          if (current.nodeId === programId) {
+            current.saved(
+              saved.node_id,
+              saved.content_id,
+              current.definitionRevision,
+            )
+          }
+        }
+        return
+      }
+      const loaded = await loadProgram(programId)
+      await saveProgram(
+        { ...loaded.program, name: trimmed },
+        loaded.layout ?? {},
+        programId,
+      )
+    },
+    onSuccess: (_data, vars) => {
+      void queryClient.invalidateQueries({ queryKey: programKeys.list() })
+      void queryClient.invalidateQueries({
+        queryKey: programKeys.load(vars.programId),
+      })
+    },
+  })
+}
+
+function useDeleteCanvas() {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  return useMutation({
+    mutationFn: async (programId: string) => {
+      await deleteProgram(programId)
+      return programId
+    },
+    onSuccess: (programId) => {
+      void queryClient.invalidateQueries({ queryKey: programKeys.list() })
+      queryClient.removeQueries({ queryKey: programKeys.load(programId) })
+      if (useProgramDoc.getState().nodeId === programId) {
+        useProgramDoc.getState().close()
+        void navigate({ to: '/spaces', search: {} })
+      }
+    },
+  })
+}
+
 function CanvasProgramRow({
   program,
   owningProjectId,
@@ -171,6 +250,8 @@ function CanvasProgramRow({
   active,
   nested,
   onMove,
+  onRename,
+  onDelete,
 }: {
   program: ProgramSummary
   owningProjectId: string | undefined
@@ -178,8 +259,12 @@ function CanvasProgramRow({
   active: boolean
   nested?: boolean
   onMove: (programId: string, projectId: string | undefined) => void
+  onRename: (programId: string, name: string) => void
+  onDelete: (programId: string) => void
 }) {
   const navigate = useNavigate()
+  const [renaming, setRenaming] = useState(false)
+  const [renameDraft, setRenameDraft] = useState(program.name || '')
   const activity = programHasActivity(program)
   const linkSearch = owningProjectId
     ? { program: program.node_id, space: owningProjectId }
@@ -193,9 +278,42 @@ function CanvasProgramRow({
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `canvas:${program.node_id}`,
     data: dragData,
+    disabled: renaming,
   })
 
-  const triggerInner = (
+  const commitRename = () => {
+    const trimmed = renameDraft.trim()
+    setRenaming(false)
+    if (trimmed && trimmed !== program.name) {
+      onRename(program.node_id, trimmed)
+    } else {
+      setRenameDraft(program.name || '')
+    }
+  }
+
+  const triggerInner = renaming ? (
+    <input
+      type="text"
+      autoFocus
+      aria-label="Rename canvas"
+      value={renameDraft}
+      onChange={(event) => setRenameDraft(event.target.value)}
+      onBlur={commitRename}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation()
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          commitRename()
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
+          setRenameDraft(program.name || '')
+          setRenaming(false)
+        }
+      }}
+      className="h-6 min-w-0 flex-1 rounded border border-focus bg-raised px-1.5 text-xs text-ink outline-none"
+    />
+  ) : (
     <>
       <Icon.Graph className="size-3.5 shrink-0 text-ink-muted" />
       <span className="min-w-0 flex-1 truncate">
@@ -215,7 +333,9 @@ function CanvasProgramRow({
     </>
   )
 
-  const linkEl = (
+  const linkEl = renaming ? (
+    <div className="flex w-full items-center gap-1.5" />
+  ) : (
     <Link
       to="/spaces"
       search={linkSearch}
@@ -250,6 +370,15 @@ function CanvasProgramRow({
         Open output view
       </MenuItem>
       <MenuSeparator />
+      <MenuItem
+        onClick={() => {
+          setRenameDraft(program.name || 'Untitled canvas')
+          setRenaming(true)
+        }}
+      >
+        <Icon.Edit className="size-4" />
+        Rename
+      </MenuItem>
       {allSpaces.length > 0 && (
         <MenuSub>
           <MenuSubTrigger>
@@ -276,6 +405,14 @@ function CanvasProgramRow({
           Move to Free canvases
         </MenuItem>
       )}
+      <MenuSeparator />
+      <MenuItem
+        className="text-destructive focus:text-destructive"
+        onClick={() => onDelete(program.node_id)}
+      >
+        <Icon.Delete className="size-4" />
+        Delete canvas
+      </MenuItem>
     </MenuPopup>
   )
 
@@ -441,6 +578,8 @@ function SpaceGroupRow({
   activeCanvasId,
   onNewCanvas,
   onMoveCanvas,
+  onRenameCanvas,
+  onDeleteCanvas,
   onDuplicateBoard,
   onArchiveBoard,
   creatingCanvas,
@@ -455,6 +594,8 @@ function SpaceGroupRow({
   activeCanvasId: string | undefined
   onNewCanvas: (projectId: string) => void
   onMoveCanvas: (programId: string, projectId: string | undefined) => void
+  onRenameCanvas: (programId: string, name: string) => void
+  onDeleteCanvas: (programId: string) => void
   onDuplicateBoard: (canvas: SavedCanvasSummary) => void
   onArchiveBoard: (canvas: SavedCanvasSummary) => void
   creatingCanvas: boolean
@@ -594,6 +735,8 @@ function SpaceGroupRow({
               active={activeProgramId === program.node_id}
               nested
               onMove={onMoveCanvas}
+              onRename={onRenameCanvas}
+              onDelete={onDeleteCanvas}
             />
           ))}
 
@@ -640,6 +783,8 @@ function FreeCanvasesSection({
   activeProgramId,
   activeCanvasId,
   onMoveCanvas,
+  onRenameCanvas,
+  onDeleteCanvas,
   onDuplicateBoard,
   onArchiveBoard,
   dragging,
@@ -650,6 +795,8 @@ function FreeCanvasesSection({
   activeProgramId: string | undefined
   activeCanvasId: string | undefined
   onMoveCanvas: (programId: string, projectId: string | undefined) => void
+  onRenameCanvas: (programId: string, name: string) => void
+  onDeleteCanvas: (programId: string) => void
   onDuplicateBoard: (canvas: SavedCanvasSummary) => void
   onArchiveBoard: (canvas: SavedCanvasSummary) => void
   dragging: CanvasDragPayload | undefined
@@ -680,6 +827,8 @@ function FreeCanvasesSection({
               allSpaces={allSpaces}
               active={activeProgramId === program.node_id}
               onMove={onMoveCanvas}
+              onRename={onRenameCanvas}
+              onDelete={onDeleteCanvas}
             />
           ))}
           {freeBoards.map((canvas) => (
@@ -790,6 +939,8 @@ export function SpacesSidebar() {
 
   const newGraph = useNewGraph()
   const moveCanvas = useMoveCanvasToSpace()
+  const renameCanvas = useRenameCanvas()
+  const deleteCanvas = useDeleteCanvas()
 
   const duplicateBoard = useMutation({
     mutationFn: (canvas: SavedCanvasSummary) =>
@@ -969,6 +1120,8 @@ export function SpacesSidebar() {
             programsQuery.error ??
             newGraph.error ??
             moveCanvas.error ??
+            renameCanvas.error ??
+            deleteCanvas.error ??
             duplicateBoard.error ??
             archiveBoard.error
           }
@@ -1025,6 +1178,12 @@ export function SpacesSidebar() {
                       onMoveCanvas={(programId, projectId) =>
                         moveCanvas.mutate({ programId, projectId })
                       }
+                      onRenameCanvas={(programId, name) =>
+                        renameCanvas.mutate({ programId, name })
+                      }
+                      onDeleteCanvas={(programId) =>
+                        deleteCanvas.mutate(programId)
+                      }
                       onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
                       onArchiveBoard={(c) => archiveBoard.mutate(c)}
                       creatingCanvas={newGraph.isPending}
@@ -1045,6 +1204,10 @@ export function SpacesSidebar() {
               onMoveCanvas={(programId, projectId) =>
                 moveCanvas.mutate({ programId, projectId })
               }
+              onRenameCanvas={(programId, name) =>
+                renameCanvas.mutate({ programId, name })
+              }
+              onDeleteCanvas={(programId) => deleteCanvas.mutate(programId)}
               onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
               onArchiveBoard={(c) => archiveBoard.mutate(c)}
               dragging={dragging}

@@ -150,6 +150,12 @@ export function ComputeMachinePopover({
                 </p>
               )}
 
+              {remove.isError && (
+                <p role="alert" className="text-xs text-destructive">
+                  {describeError(remove.error)}
+                </p>
+              )}
+
               {!machines.isPending && list.length === 0 && !adding && (
                 <div className="rounded-lg border border-dashed border-separator bg-sheet/60 p-3 text-xs text-ink-muted">
                   <p className="font-medium text-ink">No GPU machine connected</p>
@@ -217,6 +223,12 @@ export function ComputeMachinePopover({
                             ))}
                           </div>
                         )}
+                        {machine.capabilities.length === 1 &&
+                          machine.capabilities[0]?.toLowerCase() === 'runpod' && (
+                            <p className="mt-1.5 text-[11px] leading-snug text-ink-muted">
+                              Account connected — add a spatial GPU worker URL to run 3D pose &amp; ControlNet nodes.
+                            </p>
+                          )}
                       </li>
                     )
                   })}

@@ -83,6 +83,7 @@ export function ImageUploadControl({
   const client = useMemo(() => createTrackerClient(), [])
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null)
   const [errorText, setErrorText] = useState<string | null>(null)
 
   async function uploadFile(file: File | undefined) {
@@ -94,6 +95,13 @@ export function ImageUploadControl({
       setErrorText('Choose an image file (PNG, JPEG, WebP, GIF, or AVIF).')
       return
     }
+    // Immediate local object-URL preview while the lossless original transfers.
+    const nextLocalUrl =
+      typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null
+    if (localPreviewUrl && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(localPreviewUrl)
+    }
+    setLocalPreviewUrl(nextLocalUrl)
     setUploading(true)
     setErrorText(null)
     try {
@@ -101,7 +109,15 @@ export function ImageUploadControl({
         filename: file.name,
       })
       onChange(uploaded.asset.assetId)
+      if (nextLocalUrl && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(nextLocalUrl)
+      }
+      setLocalPreviewUrl(null)
     } catch (err) {
+      if (nextLocalUrl && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(nextLocalUrl)
+      }
+      setLocalPreviewUrl(null)
       setErrorText(describeError(err))
     } finally {
       setUploading(false)
@@ -138,14 +154,22 @@ export function ImageUploadControl({
         }}
       />
 
-      {assetId ? (
+      {assetId || localPreviewUrl ? (
         <div className="group/img relative overflow-hidden rounded-lg border border-separator/80 bg-sheet">
           <img
-            src={`/api/media/v1/assets/${encodeURIComponent(assetId)}`}
+            src={
+              localPreviewUrl ??
+              `/api/media/v1/assets/${encodeURIComponent(assetId)}?variant=preview&maxEdge=1024`
+            }
             alt={label}
             loading="lazy"
             className="max-h-52 w-full object-contain"
           />
+          {uploading ? (
+            <div className="absolute inset-x-0 bottom-0 bg-raised/85 px-2 py-1 text-center text-[11px] font-medium text-ink backdrop-blur-xs">
+              Uploading original…
+            </div>
+          ) : null}
           <div className="invisible absolute top-1.5 right-1.5 flex items-center gap-1 group-focus-within/img:visible group-hover/img:visible">
             <label
               htmlFor={inputId}
@@ -641,10 +665,12 @@ export function ParameterWidgets({
   node,
   compact = true,
   connected,
+  exclude,
 }: {
   node: ProgramNode
   compact?: boolean
   connected?: Array<string>
+  exclude?: Array<string>
 }) {
   const edges = useProgramDoc((doc) => doc.program?.edges)
   const wiredInputs = useMemo(() => {
@@ -662,9 +688,12 @@ export function ParameterWidgets({
     return set
   }, [connected, edges, node.id])
 
+  const excludeSet = useMemo(() => new Set(exclude ?? []), [exclude])
   const rows = declaredParameters(node).filter(
     (parameter) =>
-      !isLongParameter(parameter) && !wiredInputs.has(parameter.name),
+      !isLongParameter(parameter) &&
+      !wiredInputs.has(parameter.name) &&
+      !excludeSet.has(parameter.name),
   )
   if (rows.length === 0) return null
   return (

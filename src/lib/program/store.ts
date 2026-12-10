@@ -40,6 +40,13 @@ export type ProgramVerdict =
     }
 
 const GROUP_PADDING = { top: 48, side: 24 }
+const MAX_HISTORY = 40
+
+type HistorySnapshot = {
+  program: ProgramDefinition
+  layout: ProgramLayout
+  positions: Positions
+}
 
 type ProgramDoc = {
   nodeId: string | undefined
@@ -76,6 +83,11 @@ type ProgramDoc = {
   revision: number
   /** Counts opens and closes, so work that waited can tell its document is gone. */
   generation: number
+  /** Bounded undo / redo history snapshots for the open canvas. */
+  past: Array<HistorySnapshot>
+  future: Array<HistorySnapshot>
+  undo: () => void
+  redo: () => void
   open: (loaded: LoadedProgram, positions: Positions) => void
   close: () => void
   saved: (nodeId: string, contentId: string, definition: number) => void
@@ -174,11 +186,28 @@ function withChosenBindings(program: ProgramDefinition): ProgramDefinition {
 const edited = (
   doc: ProgramDoc,
   program: ProgramDefinition,
-): Pick<ProgramDoc, 'program' | 'revision' | 'definitionRevision'> => ({
-  program,
-  revision: doc.revision + 1,
-  definitionRevision: doc.definitionRevision + 1,
-})
+): Pick<
+  ProgramDoc,
+  'program' | 'revision' | 'definitionRevision' | 'run' | 'past' | 'future'
+> => {
+  const past = doc.program
+    ? [
+        ...doc.past.slice(-(MAX_HISTORY - 1)),
+        { program: doc.program, layout: doc.layout, positions: doc.positions },
+      ]
+    : doc.past
+  return {
+    program,
+    revision: doc.revision + 1,
+    definitionRevision: doc.definitionRevision + 1,
+    // Clear stale run failure banner as soon as the user edits the graph.
+    run: doc.run?.failure
+      ? { ...doc.run, failure: undefined, failureNode: undefined }
+      : doc.run,
+    past,
+    future: [],
+  }
+}
 
 const laidOut = (doc: ProgramDoc, layout: ProgramLayout) => ({
   layout,
@@ -235,6 +264,47 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
   diagnostics: {},
   revision: 0,
   generation: 0,
+  past: [],
+  future: [],
+  undo: () =>
+    set((doc) => {
+      if (!doc.program || doc.past.length === 0) return doc
+      const previous = doc.past[doc.past.length - 1]
+      if (!previous) return doc
+      return {
+        program: previous.program,
+        layout: previous.layout,
+        positions: previous.positions,
+        past: doc.past.slice(0, -1),
+        future: [
+          { program: doc.program, layout: doc.layout, positions: doc.positions },
+          ...doc.future.slice(0, MAX_HISTORY - 1),
+        ],
+        revision: doc.revision + 1,
+        definitionRevision: doc.definitionRevision + 1,
+        run: doc.run?.failure
+          ? { ...doc.run, failure: undefined, failureNode: undefined }
+          : doc.run,
+      }
+    }),
+  redo: () =>
+    set((doc) => {
+      if (!doc.program || doc.future.length === 0) return doc
+      const [next, ...rest] = doc.future
+      if (!next) return doc
+      return {
+        program: next.program,
+        layout: next.layout,
+        positions: next.positions,
+        past: [
+          ...doc.past.slice(-(MAX_HISTORY - 1)),
+          { program: doc.program, layout: doc.layout, positions: doc.positions },
+        ],
+        future: rest,
+        revision: doc.revision + 1,
+        definitionRevision: doc.definitionRevision + 1,
+      }
+    }),
   open: (loaded, positions) => {
     // The same program coming back from the server keeps what was selected on it.
     const { nodeId, selected } = get()
@@ -266,6 +336,8 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       diagnostics: {},
       revision: 0,
       generation: get().generation + 1,
+      past: [],
+      future: [],
     })
   },
   close: () =>
@@ -279,6 +351,8 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       proposal: undefined,
       receipt: undefined,
       run: undefined,
+      past: [],
+      future: [],
     })),
   saved: (nodeId, contentId, definition) =>
     set({ nodeId, contentId, savedDefinition: definition }),
@@ -575,14 +649,14 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       if (!doc.program) return doc
       return edited(doc, {
         ...doc.program,
-        nodes: doc.program.nodes.map((node) =>
-          node.id === nodeId
-            ? {
-                ...node,
-                inputs: [...node.inputs, { id: name, shape_id: shapeId }],
-              }
-            : node,
-        ),
+        nodes: doc.program.nodes.map((node) => {
+          if (node.id !== nodeId) return node
+          if (node.inputs.some((port) => port.id === name)) return node
+          return {
+            ...node,
+            inputs: [...node.inputs, { id: name, shape_id: shapeId }],
+          }
+        }),
       })
     }),
   demoteParameter: (nodeId, name) =>
@@ -936,30 +1010,74 @@ async function judgeEdges(
   const stamp = crypto.randomUUID().slice(0, 8)
   const edges: Array<ProgramEdge> = []
   const verdicts: Record<string, EdgeVerdict> = {}
-  if (connect.from && node.inputs[0]) {
-    const verdict = await validateEdge(connect.from.port, node.inputs[0])
-    if (verdict.status === 'mismatch')
-      return { refused: { message: verdict, at: 'from' } }
+  if (connect.from && node.inputs.length > 0) {
+    let matchedPort: ProgramPort | undefined
+    let matchedVerdict: EdgeVerdict | undefined
+    let fallbackVerdict: EdgeVerdict | undefined
+    for (const candidate of node.inputs) {
+      const verdict = await validateEdge(connect.from.port, candidate)
+      if (verdict.status === 'compatible') {
+        matchedPort = candidate
+        matchedVerdict = verdict
+        break
+      }
+      if (!matchedPort && verdict.status === 'undetermined') {
+        matchedPort = candidate
+        matchedVerdict = verdict
+      } else if (!fallbackVerdict) {
+        fallbackVerdict = verdict
+      }
+    }
+    if (!matchedPort || !matchedVerdict) {
+      return {
+        refused: {
+          message: fallbackVerdict ?? { status: 'mismatch' },
+          at: 'from',
+        },
+      }
+    }
     const id = `${connect.from.node}-${node.id}-${stamp}`
-    verdicts[id] = verdict
+    verdicts[id] = matchedVerdict
     edges.push({
       id,
       from_node: connect.from.node,
       from_port: connect.from.port.id,
       to_node: node.id,
-      to_port: node.inputs[0].id,
+      to_port: matchedPort.id,
     })
   }
-  if (connect.to && node.outputs[0]) {
-    const verdict = await validateEdge(node.outputs[0], connect.to.port)
-    if (verdict.status === 'mismatch')
-      return { refused: { message: verdict, at: 'to' } }
+  if (connect.to && node.outputs.length > 0) {
+    let matchedPort: ProgramPort | undefined
+    let matchedVerdict: EdgeVerdict | undefined
+    let fallbackVerdict: EdgeVerdict | undefined
+    for (const candidate of node.outputs) {
+      const verdict = await validateEdge(candidate, connect.to.port)
+      if (verdict.status === 'compatible') {
+        matchedPort = candidate
+        matchedVerdict = verdict
+        break
+      }
+      if (!matchedPort && verdict.status === 'undetermined') {
+        matchedPort = candidate
+        matchedVerdict = verdict
+      } else if (!fallbackVerdict) {
+        fallbackVerdict = verdict
+      }
+    }
+    if (!matchedPort || !matchedVerdict) {
+      return {
+        refused: {
+          message: fallbackVerdict ?? { status: 'mismatch' },
+          at: 'to',
+        },
+      }
+    }
     const id = `${node.id}-${connect.to.node}-${stamp}`
-    verdicts[id] = verdict
+    verdicts[id] = matchedVerdict
     edges.push({
       id,
       from_node: node.id,
-      from_port: node.outputs[0].id,
+      from_port: matchedPort.id,
       to_node: connect.to.node,
       to_port: connect.to.port.id,
     })

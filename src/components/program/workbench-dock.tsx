@@ -17,9 +17,11 @@ import {
   MoreHorizontal,
   Play,
   Plus,
+  Redo2,
   SlidersHorizontal,
   SplitSquareHorizontal,
   Sparkles,
+  Undo2,
   Workflow,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -59,6 +61,30 @@ import { usePalette } from './palette'
 import { useWorkbenchOutputs } from './workbench-output-stage'
 
 const NOTE_SIZE = { width: 240, height: 140 }
+
+function formatDiagnosticMessage(raw: string): string {
+  // Unwrap upstream JSON error envelopes like `media transport error: HTTP 402: {"error":{"message":"..."}}`
+  const jsonStart = raw.indexOf('{')
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(raw.slice(jsonStart)) as {
+        error?: { message?: string }
+        message?: string
+        detail?: string
+        title?: string
+      }
+      const extracted =
+        parsed.error?.message ?? parsed.detail ?? parsed.message ?? parsed.title
+      if (typeof extracted === 'string' && extracted.trim()) {
+        return extracted.trim()
+      }
+    } catch {
+      const msgMatch = raw.match(/"message"\s*:\s*"([^"]+)"/)
+      if (msgMatch?.[1]) return msgMatch[1]
+    }
+  }
+  return raw
+}
 
 function useDockRovingFallback(ref: React.RefObject<HTMLDivElement | null>) {
   useEffect(() => {
@@ -200,7 +226,12 @@ export function WorkbenchDock({
   )
   const setOutlineMode = useScopedCanvasViews((s) => s.setOutlineMode)
   const [statusMessage, setStatusMessage] = useState('')
-  const [dismissedFailure, setDismissedFailure] = useState<string | undefined>()
+  const [dismissedFailureKey, setDismissedFailureKey] = useState<string | undefined>()
+  const [profileOpen, setProfileOpen] = useState(false)
+  const canUndo = useProgramDoc((doc) => doc.past.length > 0)
+  const canRedo = useProgramDoc((doc) => doc.future.length > 0)
+  const undo = useProgramDoc((doc) => doc.undo)
+  const redo = useProgramDoc((doc) => doc.redo)
 
   const hasNodes = (program?.nodes.length ?? 0) > 0
   const selectedNodeIds = selection.filter((id) =>
@@ -244,14 +275,18 @@ export function WorkbenchDock({
   const openOperatorBrowser = () => {
     if (representation === 'output') onChangeRepresentation('graph')
     const { anchor, screen } = centerPoint()
-    openPalette(anchor, screen)
+    const barRect = toolbarRef.current?.getBoundingClientRect()
+    const anchorScreen = barRect
+      ? { x: Math.max(16, barRect.left), y: barRect.top }
+      : screen
+    openPalette(anchor, anchorScreen)
     setStatusMessage('Opened operator browser')
   }
 
   const handleAutoLayout = async () => {
     const doc = useProgramDoc.getState()
     if (!doc.program) return
-    const placed = await relayoutProgram(doc.program, doc.layout)
+    const placed = await relayoutProgram(doc.program, doc.layout, doc.sizes)
     doc.applyLayout(placed.positions, placed.groups)
     setStatusMessage('Arranged canvas layout')
     requestAnimationFrame(() => {
@@ -267,21 +302,40 @@ export function WorkbenchDock({
         : 'Run once'
 
   // Actionable diagnostic summary (never blocks composer or Add/Run controls)
+  const runFailureKey = run?.failure
+    ? `${run.runId ?? 'local'}:${run.failure}`
+    : undefined
   const activeError =
     saveError ??
     (verdict?.status === 'refused' ? verdict.message : undefined) ??
-    (run?.failure && run.failure !== dismissedFailure ? run.failure : undefined)
+    (run?.failure && runFailureKey !== dismissedFailureKey
+      ? run.failure
+      : undefined)
 
   const isUnboundedTrigger =
     verdict?.status === 'refused' &&
     verdict.code === 'graph_change_trigger_unbounded'
 
-  const isMissingKeyError = Boolean(
+  const isApprovalNeededError = Boolean(
+    activeError && /needs approval|authorization/i.test(activeError),
+  )
+
+  const isInsufficientCreditsError = Boolean(
     activeError &&
-      /openrouter|api[_ ]?key|credential|unauthorized|missing_credential/i.test(
+      /HTTP 402|insufficient.*credit|balance|add more credits|openrouter_credits/i.test(
         activeError,
       ),
   )
+
+  const isMissingKeyError = Boolean(
+    !isInsufficientCreditsError &&
+      activeError &&
+      /no configured.*credential|api[_ ]?key|missing_credential|unauthorized|HTTP 401/i.test(
+        activeError,
+      ),
+  )
+
+  const displayError = activeError ? formatDiagnosticMessage(activeError) : undefined
 
   // Dynamic gap above live floating composer: 12px desktop / 10px compact.
   // Because `[data-slot="computational-workbench"]` sets `container-type: inline-size`,
@@ -300,20 +354,29 @@ export function WorkbenchDock({
       className="pointer-events-none fixed inset-x-0 z-30 flex flex-col items-center gap-2 px-3 transition-[bottom] duration-150 ease-out motion-reduce:transition-none"
     >
       {/* Actionable inline diagnostic pill above the dock */}
-      {activeError && (
+      {activeError && displayError && (
         <div
           role="alert"
           data-slot="workbench-diagnostic-pill"
-          className="pointer-events-auto flex max-w-xl items-center gap-2 rounded-lg border border-destructive/40 bg-raised/95 px-3 py-1.5 text-xs text-ink shadow-md backdrop-blur-md"
+          className="pointer-events-auto flex max-w-2xl items-center gap-2 rounded-lg border border-destructive/40 bg-raised/95 px-3 py-2 text-xs text-ink shadow-md backdrop-blur-md"
         >
           <AlertTriangle
             aria-hidden="true"
             className="size-3.5 shrink-0 text-destructive"
           />
-          <span className="min-w-0 flex-1 truncate" title={activeError}>
-            {activeError}
+          <span className="min-w-0 flex-1 line-clamp-2 leading-snug" title={displayError}>
+            {displayError}
           </span>
-          {isMissingKeyError ? (
+          {isInsufficientCreditsError ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => void navigate({ to: '/settings/keys' })}
+            >
+              Manage keys
+            </Button>
+          ) : isMissingKeyError ? (
             <Button
               type="button"
               size="xs"
@@ -321,6 +384,17 @@ export function WorkbenchDock({
               onClick={() => void navigate({ to: '/settings/keys' })}
             >
               Add API key
+            </Button>
+          ) : isApprovalNeededError ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                if (!inspectorOpen) onToggleInspector()
+              }}
+            >
+              Review approval
             </Button>
           ) : isUnboundedTrigger ? (
             <Button
@@ -353,12 +427,13 @@ export function WorkbenchDock({
             >
               Inspect node
             </Button>
-          ) : run?.failure ? (
+          ) : null}
+          {runFailureKey ? (
             <button
               type="button"
               aria-label="Dismiss run error"
-              onClick={() => setDismissedFailure(run.failure)}
-              className="rounded p-0.5 text-ink-muted hover:bg-hover hover:text-ink"
+              onClick={() => setDismissedFailureKey(runFailureKey)}
+              className="shrink-0 rounded p-0.5 text-ink-muted hover:bg-hover hover:text-ink"
             >
               <Icon.Close className="size-3.5" />
             </button>
@@ -416,7 +491,7 @@ export function WorkbenchDock({
                 <span>{running ? 'Running…' : 'Run'}</span>
               </button>
 
-              <Popover>
+              <Popover open={profileOpen} onOpenChange={setProfileOpen}>
                 <PopoverTrigger
                   render={
                     <button
@@ -446,8 +521,15 @@ export function WorkbenchDock({
                           apply: () =>
                             setTrigger({
                               kind: 'graph_change',
-                              labels: ['CanvasDraft'],
-                              properties: [],
+                              labels:
+                                program?.trigger.kind === 'graph_change' &&
+                                program.trigger.labels.length > 0
+                                  ? program.trigger.labels
+                                  : ['CanvasDraft'],
+                              properties:
+                                program?.trigger.kind === 'graph_change'
+                                  ? program.trigger.properties
+                                  : [],
                             }),
                         },
                         {
@@ -469,6 +551,7 @@ export function WorkbenchDock({
                         aria-pressed={option.active}
                         onClick={() => {
                           option.apply()
+                          setProfileOpen(false)
                           setStatusMessage(`Set execution mode to ${option.label}`)
                         }}
                         className={cn(
@@ -584,6 +667,27 @@ export function WorkbenchDock({
               <MoreHorizontal aria-hidden="true" className="size-4" />
             </MenuTrigger>
             <MenuPopup side="top" align="end" sideOffset={8} className="min-w-48">
+              <MenuItem
+                disabled={!canUndo}
+                onClick={() => {
+                  undo()
+                  setStatusMessage('Undid last change')
+                }}
+              >
+                <Undo2 className="size-4" />
+                Undo (⌘Z)
+              </MenuItem>
+              <MenuItem
+                disabled={!canRedo}
+                onClick={() => {
+                  redo()
+                  setStatusMessage('Redid change')
+                }}
+              >
+                <Redo2 className="size-4" />
+                Redo (⌘⇧Z)
+              </MenuItem>
+              <MenuSeparator />
               <MenuItem
                 onClick={() => {
                   const spot = freeSpot(

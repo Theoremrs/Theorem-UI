@@ -171,7 +171,8 @@ describe('canvas typography and capitalization normalization', () => {
     expect(text).toContain('Data')
     expect(text).toContain('Media')
     expect(text).toContain('Artifact')
-    expect(text).toContain('Artifact ID')
+    // Internal auto-allocated artifact_id is kept out of the viewer-first node card.
+    expect(text).not.toContain('Artifact ID')
     expect(text).toContain('Title')
     expect(text).toContain('HTML template')
     // Zero font-mono classes on the canvas node card.

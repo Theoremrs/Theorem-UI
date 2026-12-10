@@ -936,7 +936,7 @@ export function NodeInspector() {
         </Section>
       )}
       <Section title="Component stack & port promotion">
-        <NodeComponentStackPanel node={node} />
+        <NodeComponentStackPanel key={node.id} node={node} />
       </Section>
       <Section title="Contract">
         <p className="text-ink">{node.contract.description}</p>

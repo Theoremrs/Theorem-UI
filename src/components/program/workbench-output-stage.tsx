@@ -1,7 +1,7 @@
 // Live Artifact Output Stage for Computational Workbench Split & Output views (CW-05, CW-07).
 // Projects the exact evaluated output from `useProgramDoc`'s canonical receipt without
 // starting a second runtime or fabricating preview data.
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { LiveMixedArtifact } from '@/components/artifacts/live-mixed-artifact'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,88 @@ import { formatDisplayLabel } from '@/lib/program/parameters'
 import { useProgramDoc } from '@/lib/program/store'
 import type { MixedArtifactWire } from '@/lib/tracker/api'
 import { cn } from '@/lib/utils'
+import { useWorkbenchUi } from './workbench-ui'
+
+/**
+ * Sandboxed HTML App preview frame that resolves authenticated same-origin
+ * `/api/media/v1/assets/...` images into inline `data:` URIs before passing
+ * `srcDoc` to `<iframe sandbox="allow-scripts">` (preserving opaque origin
+ * isolation without breaking image rendering).
+ */
+function HtmlAppPreviewFrame({
+  title,
+  htmlDoc,
+  compact,
+}: {
+  title: string
+  htmlDoc: string
+  compact?: boolean
+}) {
+  const [resolvedHtml, setResolvedHtml] = useState(htmlDoc)
+
+  useEffect(() => {
+    let cancelled = false
+    const matches = [
+      ...htmlDoc.matchAll(/src="(\/api\/media\/v1\/assets\/[^"]+)"/g),
+    ]
+    if (matches.length === 0) {
+      setResolvedHtml(htmlDoc)
+      return
+    }
+    const uniqueUrls = [
+      ...new Set(
+        matches.map((m) => m[1]).filter((u): u is string => Boolean(u)),
+      ),
+    ]
+    void Promise.all(
+      uniqueUrls.map(async (url) => {
+        try {
+          const res = await fetch(url, { credentials: 'include' })
+          if (!res.ok) return [url, null] as const
+          const blob = await res.blob()
+          const dataUrl = await new Promise<string | null>((resolve) => {
+            const reader = new FileReader()
+            reader.onload = () =>
+              resolve(typeof reader.result === 'string' ? reader.result : null)
+            reader.onerror = () => resolve(null)
+            reader.readAsDataURL(blob)
+          })
+          return [url, dataUrl] as const
+        } catch {
+          return [url, null] as const
+        }
+      }),
+    ).then((entries) => {
+      if (cancelled) return
+      let next = htmlDoc
+      for (const [url, dataUrl] of entries) {
+        if (dataUrl) {
+          next = next.split(`src="${url}"`).join(`src="${dataUrl}"`)
+        }
+      }
+      setResolvedHtml(next)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [htmlDoc])
+
+  return (
+    <div
+      className={cn(
+        'overflow-hidden rounded-xl border border-separator bg-raised',
+        compact ? 'h-[420px]' : 'h-[62dvh] min-h-[420px]',
+      )}
+    >
+      <iframe
+        title={title}
+        sandbox="allow-scripts"
+        srcDoc={resolvedHtml}
+        className="block h-full w-full border-0 bg-sheet"
+      />
+    </div>
+  )
+}
 
 type OutputCandidate = {
   nodeId: string
@@ -104,7 +186,15 @@ export function WorkbenchOutputStage({
 }) {
   const { candidates } = useWorkbenchOutputs()
   const selectedNode = useProgramDoc((doc) => doc.selected)
+  const outputFocusNodeId = useWorkbenchUi((s) => s.outputFocusNodeId)
+  const outputFocusNonce = useWorkbenchUi((s) => s.outputFocusNonce)
   const [chosenId, setChosenId] = useState<string | undefined>(undefined)
+
+  useEffect(() => {
+    if (outputFocusNonce > 0 && outputFocusNodeId) {
+      setChosenId(outputFocusNodeId)
+    }
+  }, [outputFocusNonce, outputFocusNodeId])
 
   const active = useMemo(() => {
     if (chosenId) {
@@ -267,19 +357,11 @@ function OutputContent({
             HTML app · Rev {typeof raw.revision === 'number' ? raw.revision : 1}
           </span>
         </div>
-        <div
-          className={cn(
-            'overflow-hidden rounded-xl border border-separator bg-raised',
-            compact ? 'h-[420px]' : 'h-[62dvh] min-h-[420px]',
-          )}
-        >
-          <iframe
-            title={String(raw.title ?? candidate.title)}
-            sandbox="allow-scripts"
-            srcDoc={htmlDoc}
-            className="block h-full w-full border-0 bg-sheet"
-          />
-        </div>
+        <HtmlAppPreviewFrame
+          title={String(raw.title ?? candidate.title)}
+          htmlDoc={htmlDoc}
+          compact={compact}
+        />
       </div>
     )
   }

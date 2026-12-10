@@ -9,6 +9,7 @@ import { useShell } from '@/components/shell/shell-state'
 import { ProgramSurface } from '@/components/program/program-surface'
 import type { SpacesSearch } from '@/routes/_chat/spaces'
 import { Canvas } from './canvas'
+import { SpacesAssistantPanel } from './spaces-assistant-panel'
 
 export function SpacesWorkbench() {
   const search = useSearch({ strict: false }) as SpacesSearch
@@ -20,9 +21,17 @@ export function SpacesWorkbench() {
     }
   }, [search.space])
 
-  if (search.canvas && !search.program && !search.view && !search.sessions) {
-    return <Canvas requestedSpaceId={search.canvas} />
-  }
+  const surface =
+    search.canvas && !search.program && !search.view && !search.sessions ? (
+      <Canvas requestedSpaceId={search.canvas} />
+    ) : (
+      <ProgramSurface />
+    )
 
-  return <ProgramSurface />
+  return (
+    <div className="relative h-full w-full min-w-0">
+      {surface}
+      <SpacesAssistantPanel />
+    </div>
+  )
 }

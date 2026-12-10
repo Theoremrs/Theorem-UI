@@ -16,10 +16,7 @@ import {
   useStoreApi,
 } from '@xyflow/react'
 import { Map as MapIcon, X } from 'lucide-react'
-import {
-  SharedCanvasHost,
-  SharedCanvasProvider,
-} from '@/components/canvas-host/shared-canvas-host'
+import { SharedCanvasHost } from '@/components/canvas-host/shared-canvas-host'
 import '@xyflow/react/dist/style.css'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTheme } from 'next-themes'
@@ -209,13 +206,38 @@ function Flow({
       // Images placed onto a canvas become first-class connectable `Image` nodes
       // with an Asset output handle (never dead unconnectable document cards).
       if (picked.shape === 'image') {
-        const match = picked.markdown.match(
+        const assetMatch = picked.markdown.match(
           /\/api\/media\/v1\/assets\/([^)\s"'`]+)/,
         )
-        if (match?.[1]) {
-          const assetId = decodeURIComponent(match[1])
+        if (assetMatch?.[1]) {
+          const assetId = decodeURIComponent(assetMatch[1])
           const spot = freeSpotFor({ width: 280, height: 260 }, targetAt)
           insertImageNode(assetId, spot)
+          return
+        }
+        // Promote `/api/chat/v1/uploads/{uploadId}/content` picker uploads into durable media assets.
+        const uploadMatch = picked.markdown.match(
+          /\/api\/chat\/v1\/uploads\/([^/)\s"'`]+)\/content/,
+        )
+        if (uploadMatch?.[1]) {
+          const uploadId = decodeURIComponent(uploadMatch[1])
+          const spot = freeSpotFor({ width: 280, height: 260 }, targetAt)
+          void fetch(
+            `/api/chat/v1/uploads/${encodeURIComponent(uploadId)}/content`,
+            { credentials: 'include' },
+          )
+            .then(async (res) => {
+              if (!res.ok) throw new Error(`Upload read failed (${res.status})`)
+              const blob = await res.blob()
+              const file = new File([blob], picked.title || 'image.png', {
+                type: blob.type || 'image/png',
+              })
+              const uploaded = await mediaClient.uploadMediaAsset(file, {
+                filename: file.name,
+              })
+              insertImageNode(uploaded.asset.assetId, spot)
+            })
+            .catch((err: unknown) => refuseAt(null, describeError(err)))
           return
         }
       }
@@ -532,14 +554,19 @@ function Flow({
                 target: nodeId,
                 targetHandle: handleId,
               })
+          const targetDir = fromOutput ? 'in' : 'out'
           void (
             fromOutput ? validateEdge(mine, other) : validateEdge(other, mine)
-          ).then((verdict) => {
-            verdicts.current.set(key, verdict)
-            useProgramDoc
-              .getState()
-              .setDragVerdict(`${node.id}/${other.id}`, verdict.status)
-          })
+          )
+            .then((verdict) => {
+              verdicts.current.set(key, verdict)
+              useProgramDoc
+                .getState()
+                .setDragVerdict(`${node.id}:${targetDir}:${other.id}`, verdict.status)
+            })
+            .catch(() => {
+              // Ignore transient validation failure during pointer drag.
+            })
         }
       }
     },
@@ -965,9 +992,7 @@ export function ProgramCanvas({
 }: {
   extras: Record<string, Partial<ProgramNodeData>>
 }) {
-  return (
-    <SharedCanvasProvider>
-      <Flow extras={extras} />
-    </SharedCanvasProvider>
-  )
+  // OpenProgram already owns the single <SharedCanvasProvider>; do NOT wrap a
+  // second provider here or WorkbenchDock / SelectionBar read an empty store.
+  return <Flow extras={extras} />
 }

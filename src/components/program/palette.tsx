@@ -108,6 +108,19 @@ function byOutcomeSection(entries: Array<CatalogEntry>) {
     const label = outcomeSectionFor(entry)
     sections.set(label, [...(sections.get(label) ?? []), entry])
   }
+  // Within Media & images, put Image input first so starting from an uploaded photo is immediate.
+  const mediaPriority = (id: string) => {
+    if (id === 'theorem.media.image_input') return 0
+    if (id === 'theorem.media.image_transform') return 1
+    if (id === 'theorem.media.image_generate') return 2
+    if (id === 'theorem.media.image_edit') return 3
+    return 4
+  }
+  for (const [label, members] of sections) {
+    if (label === 'Programs · Media & images') {
+      members.sort((a, b) => mediaPriority(a.id) - mediaPriority(b.id))
+    }
+  }
   return [...sections].sort(([a], [b]) => {
     const ai = SECTION_ORDER.indexOf(a as (typeof SECTION_ORDER)[number])
     const bi = SECTION_ORDER.indexOf(b as (typeof SECTION_ORDER)[number])
@@ -168,18 +181,35 @@ export function Palette() {
   }
   const at = screen ?? flow.flowToScreenPosition(anchor)
 
-  // Merge registry-derived executable operators & published compositions from
-  // `/api/spaces/v1/capability-graph` ahead of legacy catalog rows (zero duplicates).
+  // Only surface genuinely runnable operators backed by Core runtime adapters
+  // when the capability graph has loaded (avoiding ~55 unrunnable catalog stubs).
   const mergedEntries: Array<CatalogEntry> = (() => {
     const base = entries.data ?? []
-    if (scoped || !capabilityGraph.data) return base
+    const baseById = new Map(base.map((entry) => [entry.id, entry]))
+    if (scoped) {
+      if (!capabilityGraph.data) return base
+      const runnableIds = new Set(
+        capabilityGraph.data.nodes.filter((n) => n.executable).map((n) => n.id),
+      )
+      const filtered = base.filter(
+        (entry) => runnableIds.size === 0 || runnableIds.has(entry.id),
+      )
+      return filtered.length > 0 ? filtered : base
+    }
+    if (!capabilityGraph.data) {
+      return base.filter((entry) => entry.id.startsWith('theorem.'))
+    }
     const byId = new Map<string, CatalogEntry>()
     for (const capNode of capabilityGraph.data.nodes) {
+      if (!capNode.executable) continue
+      // Prefer full catalog entry (richer input_schema / enum / defaults) when available.
+      const rich = baseById.get(capNode.id)
+      if (rich) {
+        byId.set(rich.id, rich)
+        continue
+      }
       const converted = capabilityNodeToCatalogEntry(capNode)
       if (converted) byId.set(converted.id, converted)
-    }
-    for (const entry of base) {
-      if (!byId.has(entry.id)) byId.set(entry.id, entry)
     }
     return [...byId.values()]
   })()
@@ -224,7 +254,12 @@ export function Palette() {
   const item = (entry: CatalogEntry) => {
     const isGpu = entry.id.toLowerCase().includes('.spatial.')
     const title = entry.class_name ?? formatDisplayLabel(entry.id)
-    const description = entry.contract?.description
+    const rawDesc = entry.contract?.description
+    const description = rawDesc
+      ?.replace(/\s*\(never raw base64[^)]*\)/gi, '')
+      .replace(/\s*via\s+[a-z0-9_:]+/gi, '')
+      .replace(/\s*\(requires both image input and image output\)/gi, '')
+      .trim()
     const portCount = entry.input_ports.length + entry.output_ports.length
     return (
       <Command.Item
@@ -277,6 +312,9 @@ export function Palette() {
     )
   }
 
+  const openUpward =
+    typeof window !== 'undefined' && at.y > window.innerHeight * 0.55
+
   return (
     <Popover.Root
       open
@@ -291,9 +329,10 @@ export function Palette() {
             getBoundingClientRect: () =>
               DOMRect.fromRect({ ...at, width: 0, height: 0 }),
           }}
-          side="bottom"
+          side={openUpward ? 'top' : 'bottom'}
           align="start"
-          collisionPadding={12}
+          sideOffset={8}
+          collisionPadding={16}
         >
           <Popover.Popup
             data-slot="operator-browser"
@@ -332,9 +371,9 @@ export function Palette() {
                 className="h-10 w-full border-b border-separator bg-transparent px-3 text-sm outline-none placeholder:text-ink-faint"
               />
               <Command.List className="max-h-88 overflow-y-auto p-1.5 [overscroll-behavior:contain]">
-                {entries.isPending && (
+                {entries.isPending && mergedEntries.length === 0 && (
                   <Command.Loading className="px-2.5 py-2 text-xs text-ink-muted">
-                    Loading capabilities…
+                    Loading operators…
                   </Command.Loading>
                 )}
                 {entries.isError && mergedEntries.length === 0 && (
@@ -360,7 +399,7 @@ export function Palette() {
                 ) : null}
 
                 {/* Programs & Media operators FIRST so Image, Transform, Generate & Edit are 1 click away */}
-                {scoped || search
+                {scoped
                   ? mergedEntries.map(item)
                   : byOutcomeSection(mergedEntries).map(([group, members]) => (
                       <Command.Group

@@ -150,7 +150,13 @@ function PrimaryParameters({ node }: { node: ProgramNode }) {
 
   return (
     <div className="flex flex-col gap-3 p-3.5 text-xs">
-      {primaryShort.length > 0 && <ParameterWidgets node={node} compact={false} />}
+      {primaryShort.length > 0 && (
+        <ParameterWidgets
+          node={node}
+          compact={false}
+          exclude={['artifact_id', 'artifactId']}
+        />
+      )}
       {primaryLong.map((param) => (
         <PrimaryCodeEditor
           key={`${node.id}:${param.name}`}
@@ -221,6 +227,7 @@ function LazyDisclosure({
 export function ContextualInspector({
   open,
   pinned,
+  docked = false,
   onClose,
   onTogglePin,
   onOpenSplit,
@@ -229,6 +236,8 @@ export function ContextualInspector({
 }: {
   open: boolean
   pinned: boolean
+  /** When true (Split/Output view), renders as a flex sibling instead of floating over outputs. */
+  docked?: boolean
   onClose: () => void
   onTogglePin: () => void
   onOpenSplit: () => void
@@ -258,11 +267,15 @@ export function ContextualInspector({
           ? `Inspector for ${node.contract?.name || formatDisplayLabel(node.id)}`
           : 'Canvas inspector'
       }
-      style={{
-        bottom: `${bottomClearance}px`,
-      }}
+      style={
+        docked
+          ? { paddingBottom: `${bottomClearance}px` }
+          : { bottom: `${bottomClearance}px` }
+      }
       className={cn(
-        'pointer-events-auto fixed top-14 right-3 z-20 flex w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border border-separator bg-raised/95 text-ink shadow-xl backdrop-blur-md max-md:inset-x-3 max-md:top-auto max-md:max-h-[52dvh] max-md:w-auto',
+        docked
+          ? 'flex h-full w-[min(340px,36vw)] shrink-0 flex-col overflow-hidden border-l border-separator bg-raised text-ink'
+          : 'pointer-events-auto fixed top-14 right-3 z-20 flex w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border border-separator bg-raised/95 text-ink shadow-xl backdrop-blur-md max-md:inset-x-3 max-md:top-auto max-md:max-h-[52dvh] max-md:w-auto',
       )}
     >
       {/* Clean operator header */}

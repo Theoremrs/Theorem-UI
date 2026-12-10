@@ -74,10 +74,10 @@ describe('MultiCanvasBar (C-10 / AC-22)', () => {
     })
     expect(selected).toContain('canvas-b')
 
-    // Open Duplicate dialog, pick copied_resources, submit form.
+    // Open Duplicate dialog, pick remapped_references, submit form.
     await click(buttonNamed(container, 'Duplicate')!)
     const copiedRadio = container.querySelector<HTMLInputElement>(
-      'input[type="radio"][value="copied_resources"]',
+      'input[type="radio"][value="remapped_references"]',
     )!
     await click(copiedRadio)
     const dupForm = copiedRadio.closest('form')!
@@ -89,6 +89,6 @@ describe('MultiCanvasBar (C-10 / AC-22)', () => {
 
     expect(selected).toContain('canvas-dup')
     const dupReq = requests.find((r) => r.url.includes('/duplicate'))
-    expect(dupReq?.body?.mode).toBe('copied_resources')
+    expect(dupReq?.body?.mode).toBe('remapped_references')
   })
 })

@@ -1,5 +1,6 @@
 // SOURCING: @tanstack/react-query (the person's provider keys at /api/chat/v1/credentials, through lib/theorem/passthrough; Theorem stores and verifies them, the UI never sees one back)
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { programKeys } from '@/lib/program/api'
 import { mutate } from './client'
 import { modelListQuery } from './models'
 import { theoremJson } from './passthrough'
@@ -37,6 +38,7 @@ export function useCredentialMutations(provider: string) {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: credentialsKey }),
       queryClient.invalidateQueries({ queryKey: modelListQuery.queryKey }),
+      queryClient.invalidateQueries({ queryKey: programKeys.catalog() }),
     ])
   const path = `/api/chat/v1/credentials/${encodeURIComponent(provider)}`
   const save = useMutation({

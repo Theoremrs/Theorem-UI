@@ -67,8 +67,17 @@ const HEADER = 44
 const ROW = 28
 const PADDING = 12
 
-export const nodeHeight = (node: ProgramNode) =>
-  HEADER + PADDING + Math.max(1, node.inputs.length + node.outputs.length) * ROW
+export const nodeHeight = (node: ProgramNode) => {
+  const base =
+    HEADER +
+    PADDING +
+    Math.max(1, node.inputs.length + node.outputs.length) * ROW
+  const hasViewer =
+    node.block_id.startsWith('theorem.media.') ||
+    node.block_id.startsWith('theorem.artifact.') ||
+    node.block_id.startsWith('theorem.spatial.')
+  return hasViewer ? Math.max(base, 320) : Math.max(base, 148)
+}
 
 export type PortClass =
   | 'table'
@@ -135,6 +144,18 @@ const box = (node: ProgramNode): LayoutLeaf => ({
   width: NODE_WIDTH,
   height: nodeHeight(node),
 })
+
+const sizedBox = (
+  node: ProgramNode,
+  sizes?: Record<string, { width: number; height: number }>,
+): LayoutLeaf => {
+  const measured = sizes?.[node.id]
+  return {
+    id: node.id,
+    width: Math.max(NODE_WIDTH, measured?.width ?? 0),
+    height: Math.max(nodeHeight(node), measured?.height ?? 0),
+  }
+}
 
 const wires = (program: ProgramDefinition) =>
   program.edges.map((edge) => ({
@@ -429,9 +450,11 @@ const GROUP_INSETS = { top: 48, left: 24, bottom: 24, right: 24 }
 export async function relayoutProgram(
   program: ProgramDefinition,
   layout: ProgramLayout,
+  sizes?: Record<string, { width: number; height: number }>,
 ) {
   const groups = layout.groups ?? []
   const grouped = new Set(groups.flatMap((group) => group.members))
+  const toBox = (node: ProgramNode) => sizedBox(node, sizes)
   const laid = await layOut(
     {
       nodes: [
@@ -439,9 +462,9 @@ export async function relayoutProgram(
           id: group.id,
           members: program.nodes
             .filter((node) => group.members.includes(node.id))
-            .map(box),
+            .map(toBox),
         })),
-        ...program.nodes.filter((node) => !grouped.has(node.id)).map(box),
+        ...program.nodes.filter((node) => !grouped.has(node.id)).map(toBox),
       ],
       edges: wires(program),
     },

@@ -156,10 +156,10 @@ const BYPASSED_HATCH =
 const MUTED_HATCH = `${BYPASSED_HATCH}, repeating-linear-gradient(-45deg, transparent 0 7px, var(--line-separator) 7px 8px)`
 
 /** What a drag in progress says about a port: Theorem's answer, or not a place to land. */
-function useDragState(nodeId: string, portId: string) {
+function useDragState(nodeId: string, direction: 'in' | 'out', portId: string) {
   return useProgramDoc(
     (doc) =>
-      doc.dragVerdicts[`${nodeId}/${portId}`] ??
+      doc.dragVerdicts[`${nodeId}:${direction}:${portId}`] ??
       (Object.keys(doc.dragVerdicts).length > 0 ? 'none' : undefined),
   )
 }
@@ -241,7 +241,7 @@ function PortRow({
   parameter?: boolean
   connected?: boolean
 }) {
-  const drag = useDragState(nodeId, port.id)
+  const drag = useDragState(nodeId, direction, port.id)
   return (
     <li
       data-slot-direction={direction}
@@ -643,7 +643,11 @@ export const ProgramNodeView = memo(function ProgramNodeView({
           <NodeOutputPreview nodeId={id} />
         )}
         {zoomTier !== 'far' && (
-          <ParameterWidgets node={node} connected={connected} />
+          <ParameterWidgets
+            node={node}
+            connected={connected}
+            exclude={['artifact_id', 'artifactId']}
+          />
         )}
       </BaseNodeContent>
     </NodeFrame>
@@ -745,7 +749,7 @@ function NodeOutputPreview({
       >
         <div className="group/preview relative overflow-hidden rounded border border-separator/70 bg-sheet">
           <img
-            src={directContentUrl}
+            src={`${directContentUrl}?variant=preview&maxEdge=1024`}
             alt={directAssetId ?? nodeId}
             loading="lazy"
             className={compact ? 'max-h-24 w-full object-contain' : 'max-h-48 w-full object-contain'}
@@ -760,10 +764,18 @@ function NodeOutputPreview({
             <div className="nodrag invisible absolute top-1.5 right-1.5 flex items-center gap-1 group-focus-within/preview:visible group-hover/preview:visible">
               <a
                 href={directContentUrl}
-                download={`${nodeId}.png`}
+                download={`${nodeId}.${
+                  raw.mediaType === 'image/jpeg'
+                    ? 'jpg'
+                    : raw.mediaType === 'image/webp'
+                      ? 'webp'
+                      : raw.mediaType === 'image/gif'
+                        ? 'gif'
+                        : 'png'
+                }`}
                 onClick={(event) => event.stopPropagation()}
-                aria-label={`Download ${nodeId} image`}
-                title="Download image"
+                aria-label={`Download ${nodeId} original image`}
+                title="Download original image"
                 className="inline-flex size-6 items-center justify-center rounded-md border border-separator bg-raised/92 text-ink shadow-sm backdrop-blur-xs transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
               >
                 <Download className="size-3" />
@@ -879,11 +891,25 @@ function NodeOutputPreview({
 
   // 3. Published Observable / OpenUI / HTML App artifact preview
   if (typeof raw.form === 'string' && typeof raw.artifactId === 'string') {
+    const boundAssetId =
+      typeof raw.boundAssetId === 'string' && raw.boundAssetId.trim()
+        ? raw.boundAssetId.trim()
+        : undefined
     return (
       <div
         data-slot="node-output-preview"
         className="border-t border-separator/80 bg-sheet/60 px-2.5 py-2 text-[10px]"
       >
+        {boundAssetId && (
+          <div className="mb-1.5 overflow-hidden rounded border border-separator/70 bg-sheet">
+            <img
+              src={`/api/media/v1/assets/${encodeURIComponent(boundAssetId)}?variant=preview&maxEdge=1024`}
+              alt={String(raw.title ?? raw.artifactId)}
+              loading="lazy"
+              className={compact ? 'max-h-20 w-full object-contain' : 'max-h-40 w-full object-contain'}
+            />
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2">
           <span className="rounded bg-sky-500/12 px-1.5 py-0.5 font-sans font-medium text-sky-400">
             {formatDisplayLabel(raw.form)}
@@ -1111,7 +1137,7 @@ function SchemaPortRow({
   direction: 'in' | 'out'
   parameter?: boolean
 }) {
-  const drag = useDragState(nodeId, port.id)
+  const drag = useDragState(nodeId, direction, port.id)
   const tabular =
     portClass(port.shape_id, Boolean(port.column_contract)) === 'table'
   return (

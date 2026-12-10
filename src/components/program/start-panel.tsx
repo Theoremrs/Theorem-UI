@@ -20,6 +20,7 @@ import { useShell } from '@/components/shell/shell-state'
 import { listStarters, programKeys } from '@/lib/program/api'
 import type { ProgramDefinition } from '@/lib/program/contracts'
 import { useProgramDoc } from '@/lib/program/store'
+import { useOrganization } from '@/lib/theorem/organization'
 import { spaceIdFor } from '@/lib/theorem/spaces'
 import { useNewGraph } from './new-graph'
 import { ToolError } from './section'
@@ -86,18 +87,26 @@ export function StartPanel({
   const openProgram = useProgramDoc((doc) => doc.program)
   const addNote = useProgramDoc((doc) => doc.addNote)
   const projectId = useShell((s) => s.projectId)
+  const { data: organization } = useOrganization()
+  const isInbox = Boolean(
+    projectId &&
+      organization?.projects.some(
+        (p) => p.projectId === projectId && p.isInbox,
+      ),
+  )
+  const nonInboxProjectId = projectId && !isInbox ? projectId : undefined
   const fromTemplate = useNewGraph()
   const templates = starters.data ?? []
 
-  // Prioritize creative/artifact/image starters ahead of legacy standing monitors.
-  const featured = templates.slice(0, 4)
+  // Show all outcome templates (Process image, Edit image, Explore data, Image to artifact, Spatial portrait).
+  const featured = templates
   const hasOpenCanvas = Boolean(openProgram)
 
   return (
     <Panel
       position="top-center"
       data-slot="workbench-start-panel"
-      className="mt-16 flex w-[min(620px,calc(100vw-32px))] flex-col gap-4 rounded-2xl border border-separator/90 bg-raised/92 p-5 shadow-xl backdrop-blur-md"
+      className="mt-4 flex max-h-[calc(100%-190px)] w-[min(620px,calc(100vw-32px))] flex-col gap-3 overflow-y-auto rounded-2xl border border-separator/90 bg-raised/92 p-4 shadow-xl backdrop-blur-md [overscroll-behavior:contain]"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
@@ -189,7 +198,7 @@ export function StartPanel({
                 ? openProgram.metadata.project_id
                 : replacing
                   ? undefined
-                  : projectId
+                  : nonInboxProjectId
             return (
               <button
                 key={starter.name}

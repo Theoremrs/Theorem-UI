@@ -19,13 +19,22 @@ describe('prepareImageForUpload & TrackerApi non-JSON resilience', () => {
     expect(detectImageMagicType(new Uint8Array([0x42, 0x4d, 0, 0, 0, 0, 0, 0]))).toBeNull()
   })
 
-  test('passes valid PNG/JPEG/WebP/GIF through bit-for-bit untouched with canonical contentType', async () => {
+  test('passes valid PNG/JPEG/WebP/GIF through bit-for-bit untouched with canonical contentType, including >16 MiB originals', async () => {
     // Mislabeled MIME type on a real PNG still resolves to image/png via magic bytes.
     const file = new File([PNG_HEAD], 'mislabeled.jpg', { type: 'application/octet-stream' })
     const prepared = await prepareImageForUpload(file)
     expect(prepared.blob).toBe(file)
     expect(prepared.contentType).toBe('image/png')
     expect(prepared.filename).toBe('mislabeled.jpg')
+
+    // Large original assets (>16 MiB) are NEVER silently downscaled or re-encoded on ingest.
+    const largeBytes = new Uint8Array(20 * 1024 * 1024)
+    largeBytes.set(PNG_HEAD, 0)
+    const largeFile = new File([largeBytes], 'hi-res-master.png', { type: 'image/png' })
+    const largePrepared = await prepareImageForUpload(largeFile)
+    expect(largePrepared.blob).toBe(largeFile)
+    expect(largePrepared.blob.size).toBe(20 * 1024 * 1024)
+    expect(largePrepared.contentType).toBe('image/png')
   })
 
   test('uploadMediaAsset surfaces plain-text 413 cleanly instead of JSON.parse SyntaxError', async () => {
