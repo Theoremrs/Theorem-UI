@@ -410,13 +410,13 @@
 }
 .appearance-surface[data-surface-role='composer']:is(
     [data-material='glass'],
-    [data-material='liquid']
+    [data-material='liquid']:not([data-liquid='live'])
   ) {
   border-color: var(--glass-edge);
 }
 .appearance-surface[data-surface-role='composer']:is(
     [data-material='glass'],
-    [data-material='liquid']
+    [data-material='liquid']:not([data-liquid='live'])
   ):focus-within {
   border-color: var(--glass-edge-focus);
 }
@@ -2001,9 +2001,17 @@
   }
 }
 @media (forced-colors: active) {
-  [data-slot='link-preview'] {
+  [data-slot='link-preview'],
+  .glass-menu,
+  .appearance-surface:is(
+      [data-surface-role='composer'],
+      [data-surface-role='navigation']
+    ) {
     background-color: Canvas;
+    color: CanvasText;
     border-color: CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 /* T-02 / T-04: Relax multi-line clamps when keyboard focus lands inside a card
