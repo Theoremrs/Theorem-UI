@@ -17,8 +17,8 @@ export function assetUrl(
   options: { preview?: number } = {},
 ): string | undefined {
   if (uri.startsWith(ASSET_URI_PREFIX)) {
-    const id = uri.slice(ASSET_URI_PREFIX.length)
-    const base = `${MEDIA_ASSETS}/${encodeURIComponent(id)}`
+    // The media route is keyed by the whole id, `asset:` included.
+    const base = `${MEDIA_ASSETS}/${encodeURIComponent(uri)}`
     return options.preview
       ? `${base}?variant=preview&maxEdge=${options.preview}`
       : base
@@ -102,12 +102,21 @@ export async function uploadFile(file: File): Promise<Item> {
         filename: file.name,
       })
     : await uploadRaw(file)
-  const asset = answer.asset
+  return itemFromAsset(answer.asset, file)
+}
+
+/** The item for a stored upload. The server's id already starts with `asset:`. */
+export function itemFromAsset(
+  asset: UploadAnswer['asset'],
+  file: { name: string; type: string },
+): Item {
   return {
     kind: asset.mediaType || file.type || 'application/octet-stream',
     body: {
       at: 'ref',
-      uri: `${ASSET_URI_PREFIX}${asset.assetId}`,
+      uri: asset.assetId.startsWith(ASSET_URI_PREFIX)
+        ? asset.assetId
+        : `${ASSET_URI_PREFIX}${asset.assetId}`,
       ...(asset.digest ? { digest: asset.digest } : {}),
       ...(asset.byteLength ? { bytes: asset.byteLength } : {}),
     },

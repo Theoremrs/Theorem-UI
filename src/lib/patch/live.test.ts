@@ -1,8 +1,11 @@
 // A live check of the canvas store against a running Theorem server. It runs
 // only when PATCH_LIVE_URL names one (for example http://127.0.0.1:8480); with
-// no server it is skipped, and a skip is not a pass.
+// no server it is skipped, and a skip is not a pass. The tool route wants a
+// verified identity with graph:read and graph:write, so pass a token the
+// server was started with in PATCH_LIVE_TOKEN.
 //
-//   PATCH_LIVE_URL=http://127.0.0.1:8480 bun test src/lib/patch/live.test.ts
+//   PATCH_LIVE_URL=http://127.0.0.1:8480 PATCH_LIVE_TOKEN=... \
+//     bun test src/lib/patch/live.test.ts
 import { describe, expect, test } from 'bun:test'
 import { NativeToolError } from '@/lib/theorem/native'
 import { answerOf, refusedAnswer } from './api'
@@ -12,12 +15,25 @@ import type { PatchTransport } from './api'
 import type { PatchResponse } from './types'
 
 const base = process.env.PATCH_LIVE_URL?.replace(/\/$/, '')
+const token = process.env.PATCH_LIVE_TOKEN
+const identity: Record<string, string> = token
+  ? { authorization: `Bearer ${token}` }
+  : {}
 
-type Envelope = { ok?: boolean; isError?: boolean; result?: unknown }
+type Envelope = {
+  ok?: boolean
+  isError?: boolean
+  result?: unknown
+  /** Set when the route itself says no (no identity, missing scope). */
+  title?: string
+  code?: string
+}
 
 /** The native tool route, called the way the generated client calls it. */
 async function connect(): Promise<PatchTransport> {
-  const bootstrap = await fetch(`${base}/api/chat/v1/bootstrap`)
+  const bootstrap = await fetch(`${base}/api/chat/v1/bootstrap`, {
+    headers: identity,
+  })
   const cookie = bootstrap.headers
     .getSetCookie()
     .map((line) => line.split(';')[0])
@@ -29,6 +45,7 @@ async function connect(): Promise<PatchTransport> {
       {
         method: 'POST',
         headers: {
+          ...identity,
           'content-type': 'application/json',
           'x-csrf-token': csrfToken,
           'idempotency-key': crypto.randomUUID(),
@@ -40,7 +57,12 @@ async function connect(): Promise<PatchTransport> {
     const envelope = (await response.json()) as Envelope
     if (!response.ok || envelope.ok === false || envelope.isError) {
       const refused = refusedAnswer(
-        new NativeToolError('patch', 'refused', undefined, envelope),
+        new NativeToolError(
+          'patch',
+          envelope.title ?? 'refused',
+          envelope.code,
+          envelope,
+        ),
       )
       if (refused) return refused
     }
