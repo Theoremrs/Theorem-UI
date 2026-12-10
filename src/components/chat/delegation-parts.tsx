@@ -40,6 +40,7 @@ import {
 } from '@/lib/theorem/delegations'
 import { useSpecialistAppRequests } from '@/lib/blocks/app-operations'
 import { useSpecialistPythonRequests } from '@/lib/python/operations'
+import { useAutomaticContractDialog } from '@/lib/theorem/automatic-runs'
 import type {
   ChangeAdmission,
   ChangeSetEntry,
@@ -872,6 +873,26 @@ const IntentCard: DataMessagePartComponent = ({ data }) => {
           </Section>
         )}
         <Notes title="Constraints" items={intent.constraints} />
+        {intent.status === 'open' && (
+          <div className="flex items-center justify-end border-t border-separator px-4 py-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-action="run-automatically"
+              onClick={() =>
+                useAutomaticContractDialog.getState().openDialog({
+                  intentId: intent.intentId,
+                  goal: intent.goal,
+                  criteria: intent.successCriteria.map((c) => c.text),
+                  nonGoals: intent.nonGoals.map((g) => g.text),
+                })
+              }
+            >
+              Run automatically
+            </Button>
+          </div>
+        )}
       </CollapsibleContent>
     </CollapsibleRoot>
   )

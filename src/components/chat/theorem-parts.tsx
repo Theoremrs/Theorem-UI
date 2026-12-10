@@ -27,6 +27,11 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import type { FC, ReactNode } from 'react'
 import { ApprovalCard } from '@/components/assistant-ui/elements/approval-card'
 import type { ApprovalState } from '@/components/assistant-ui/elements/approval-card'
+import { AutomaticContractDialog } from '@/components/chat/automatic-contract-dialog'
+import {
+  AUTOMATIC_RUN_PART,
+  AutomaticRunPart,
+} from '@/components/chat/automatic-run-card'
 import { CodeFile } from '@/components/assistant-ui/elements/code-file'
 import {
   Collapsible,
@@ -1257,6 +1262,7 @@ const RENDERERS = (
     // A change the assistant proposes to a saved record: nothing is saved until the person approves.
     ['theorem-record_change_proposal', RecordChangeProposalPart],
     ['theorem-record_change_outcome', RecordChangeOutcomePart],
+    [AUTOMATIC_RUN_PART, AutomaticRunPart],
     ...DELEGATION_RENDERERS,
   ] satisfies Array<[string, DataMessagePartComponent]>
 )
@@ -1356,6 +1362,7 @@ export function TheoremPartRenderers() {
       {RENDERERS.map(([name, render]) => (
         <DataRenderer key={name} name={name} render={render} />
       ))}
+      <AutomaticContractDialog />
     </>
   )
 }
