@@ -1,8 +1,9 @@
-// SOURCING: ui/button (the two actions), the owner's reference of 2026-12-10 (a profile
-// card: a mark and a name with its state, a ruled strip of three figures, rows of a small
-// mark, a label and a value ruled off with dashes, and the actions across the foot).
-// Markup after the card pattern: an article labelled by its heading, a description list
-// for the figures, a footer for the actions.
+// SOURCING: ui/button (the two actions), the owner's reference of 2026-12-10 (a profile:
+// a mark and a name with its state, a ruled strip of three figures, rows of a small
+// mark, a label and a value ruled off with dashes, then the actions) and their note of
+// the same day that it is a part of the sidebar, on the sidebar's own ground, not a card
+// laid on it, with small actions. Markup after the card pattern: an article labelled by
+// its heading, a description list for the figures, a footer for the actions.
 import { cloneElement, useId, useState } from 'react'
 import type { ComponentType, ReactElement, ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
@@ -178,7 +179,7 @@ function LinkRow({ link }: { link: ContextLink }) {
 }
 
 /**
- * The resource open in the active view, as a card under the sidebar's search: its mark,
+ * The resource open in the active view, at the head of the sidebar under its search: its mark,
  * name and state, up to three figures, a few stable rows, and at most two actions.
  */
 export function ContextHeader({
@@ -200,7 +201,8 @@ export function ContextHeader({
       aria-labelledby={model.rename ? undefined : heading}
       aria-label={model.rename ? `${model.kind}: ${shown}` : undefined}
       className={cn(
-        'flex shrink-0 flex-col gap-2 rounded-[10px] border border-separator/80 bg-raised/55 p-2',
+        // The sidebar's own ground: ruled off from the list under it, nothing more.
+        'flex shrink-0 flex-col gap-2 border-b border-separator/70 px-3 pt-1 pb-2.5',
         className,
       )}
     >
@@ -295,12 +297,7 @@ export function ContextHeader({
       )}
 
       {actions.length > 0 && (
-        <footer
-          className="grid gap-1.5"
-          style={{
-            gridTemplateColumns: `repeat(${actions.length}, minmax(0, 1fr))`,
-          }}
-        >
+        <footer className="flex min-w-0 flex-wrap items-center gap-1.5">
           {actions.map((action) => (
             <Button
               key={action.label}
@@ -309,7 +306,9 @@ export function ContextHeader({
               disabled={action.disabled}
               title={action.title}
               onClick={action.onAct}
-              className="h-8 min-w-0 rounded-md px-2 text-xs font-medium pointer-coarse:h-11"
+              // Small, as wide as their words: they are the header's, not the page's.
+              size="xs"
+              className="h-6 min-w-0 rounded-[5px] px-2 text-[11px] font-medium pointer-coarse:h-11 pointer-coarse:px-3"
             >
               <span className="truncate">{action.label}</span>
             </Button>

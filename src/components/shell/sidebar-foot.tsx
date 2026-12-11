@@ -27,11 +27,18 @@ import { cn } from '@/lib/utils'
 import { useShell } from './shell-state'
 
 /**
+ * The line a stroked mark is drawn with here, in its 24-unit box. The painted marks
+ * beside it are Streamline's, whose line is 2px in a 48px box (measured), a
+ * twenty-fourth of the mark: this is the same line, so the row is one weight.
+ */
+export const MARK_LINE = 1
+
+/**
  * One tool: a square a pointer can hit, with a mark that rests grey and takes its colour
  * when the tool is on (styles.css, .rail-mark).
  */
 const tool =
-  'relative flex size-7 shrink-0 items-center justify-center rounded-md text-ink-muted outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-focus aria-pressed:bg-selected aria-pressed:text-ink aria-[current=page]:bg-selected aria-[current=page]:text-ink data-popup-open:bg-hover data-popup-open:text-ink pointer-coarse:size-11'
+  'relative flex size-6 shrink-0 items-center justify-center rounded-md text-ink-muted outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-focus aria-pressed:bg-selected aria-pressed:text-ink aria-[current=page]:bg-selected aria-[current=page]:text-ink data-popup-open:bg-hover data-popup-open:text-ink pointer-coarse:size-11'
 
 /** The Librarian behind its button: marked while it has news, opened to read it. */
 function LibrarianTool() {
@@ -57,7 +64,7 @@ function LibrarianTool() {
       >
         <Icon.Library
           className={cn(
-            'size-[18px]',
+            'size-4',
             librarian?.state === 'working' &&
               'animate-pulse motion-reduce:animate-none',
           )}
@@ -65,7 +72,7 @@ function LibrarianTool() {
         {news && (
           <span
             aria-hidden="true"
-            className="absolute end-1 top-1 size-1.5 rounded-full bg-primary ring-2 ring-(--surface-sheet,transparent)"
+            className="absolute end-0.5 top-0.5 size-1.5 rounded-full bg-primary ring-2 ring-(--surface-sheet,transparent)"
           />
         )}
       </PopoverTrigger>
@@ -99,7 +106,7 @@ export function SidebarFoot({ end }: { end?: ReactNode }) {
   return (
     <div
       data-slot="sidebar-foot"
-      className="flex shrink-0 items-center gap-1 border-t border-separator/70 px-1.5 py-1.5"
+      className="flex shrink-0 items-center gap-1 border-t border-separator/70 px-1.5 py-1"
     >
       <Toolbar.Root
         aria-label="Sidebar tools"
@@ -112,7 +119,7 @@ export function SidebarFoot({ end }: { end?: ReactNode }) {
           aria-current={inSettings ? 'page' : undefined}
           className={tool}
         >
-          <Icon.SettingsWheel className="size-[18px]" />
+          <Icon.SettingsWheel className="size-4" />
         </Toolbar.Link>
         <LibrarianTool />
         <Toolbar.Button
@@ -122,7 +129,7 @@ export function SidebarFoot({ end }: { end?: ReactNode }) {
           onClick={() => useShell.getState().setFilesShown(!filesShown)}
           className={tool}
         >
-          <Icon.FolderSearch className="size-[18px]" />
+          <Icon.FolderSearch className="size-4" />
         </Toolbar.Button>
         <Toolbar.Button
           aria-label={WORKBENCH_LABEL}
@@ -135,7 +142,7 @@ export function SidebarFoot({ end }: { end?: ReactNode }) {
           onClick={() => toggle()}
           className={tool}
         >
-          <Icon.Terminal className="size-[18px]" strokeWidth={1.75} />
+          <Icon.Terminal className="size-4" strokeWidth={MARK_LINE} />
         </Toolbar.Button>
       </Toolbar.Root>
       {end && (

@@ -851,7 +851,7 @@ export function SpacesSidebar() {
 
       {/* What is open: the canvas while one is, otherwise the Space. It reads the
           canvas, not what is selected on it. */}
-      <div hidden={searching} className="shrink-0 px-1.5 pt-0.5 pb-1.5">
+      <div hidden={searching} className="shrink-0 pt-0.5">
         {openCanvas ? (
           <CanvasContextHeader
             store={openCanvas}

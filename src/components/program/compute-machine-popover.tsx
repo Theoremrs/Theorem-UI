@@ -76,7 +76,7 @@ export function ComputeMachinePopover({
                   ? `GPU machines: ${readyCount} of ${list.length} ready`
                   : 'Connect a GPU machine'
               }
-              className="flex h-7 max-w-36 min-w-0 items-center gap-1.5 rounded-md border border-separator/70 px-2 text-left text-xs text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink pointer-coarse:h-11"
+              className="flex h-6 max-w-36 min-w-0 items-center gap-1.5 rounded-md border border-separator/70 px-1.5 text-left text-[11px] text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink pointer-coarse:h-11"
             />
           ) : (
             <button
@@ -105,7 +105,12 @@ export function ComputeMachinePopover({
                 : 'bg-ink-faint/60',
           )}
         />
-        <Cpu aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
+        <Cpu
+          aria-hidden="true"
+          className="size-3.5 shrink-0 text-ink-muted"
+          // In the sidebar's foot it is drawn with the line of the marks beside it.
+          strokeWidth={variant === 'sidebar' ? 1.15 : undefined}
+        />
         <span className="min-w-0 flex-1 truncate">
           {variant === 'sidebar'
             ? 'GPU'

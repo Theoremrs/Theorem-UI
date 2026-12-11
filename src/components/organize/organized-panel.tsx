@@ -1325,7 +1325,7 @@ export function OrganizedPanel() {
         />
       </div>
       {/* What is open, directly under the search. */}
-      <div hidden={searching} className="shrink-0 px-1.5 pt-0.5 pb-1.5">
+      <div hidden={searching} className="shrink-0 pt-0.5">
         <ChatContextHeader
           views={views}
           projects={data?.projects ?? []}
