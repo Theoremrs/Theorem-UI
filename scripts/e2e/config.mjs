@@ -11,6 +11,7 @@ export const STANDIN_PORT = port('E2E_STANDIN_PORT', 8399)
 export const NEON_PORT = port('E2E_NEON_PORT', 8397)
 export const IDE_HOST_PORT = port('E2E_IDE_HOST_PORT', 8790)
 export const SCRIPTED_PORT = port('E2E_SCRIPTED_PORT', 8396)
+export const CONTROL_PORT = port('E2E_CONTROL_PORT', 8415)
 
 export const UI = `http://localhost:${UI_PORT}`
 export const API = `http://127.0.0.1:${API_PORT}`
@@ -19,6 +20,7 @@ export const STANDIN = `http://127.0.0.1:${STANDIN_PORT}`
 export const NEON = `http://127.0.0.1:${NEON_PORT}`
 export const IDE_HOST = `http://127.0.0.1:${IDE_HOST_PORT}`
 export const SCRIPTED = `http://127.0.0.1:${SCRIPTED_PORT}`
+export const CONTROL = `http://127.0.0.1:${CONTROL_PORT}`
 
 /** The model scripted-model.mjs serves, as Theorem's catalog names it. */
 export const SCRIPTED_MODEL = { provider: 'fixture', model: 'scripted' }

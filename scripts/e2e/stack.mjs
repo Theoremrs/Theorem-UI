@@ -45,8 +45,8 @@
 // a model that follows a rule, so a scenario can say what a turn will do. It is
 // the deployment's default model too, so /models reports it as the default and
 // a turn that names no model runs on it.
-import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   createWriteStream,
   existsSync,
@@ -62,6 +62,8 @@ import {
   ACCOUNT,
   API,
   API_PORT,
+  CONTROL,
+  CONTROL_PORT,
   DATA_DIR,
   IDENTITY,
   IDENTITY_MODE,
@@ -125,6 +127,8 @@ function secrets() {
     identityClientSecret: hex(24),
     identityCookieKey: hex(24),
     uiSessionSecret: hex(32),
+    guestApiToken: `thg_api_${hex(24)}`,
+    djangoSecretKey: hex(32),
     testProviderKey: `sk-or-e2e-${hex(24)}`,
     neonSecret: hex(32),
     neonCookieSecret: hex(32),
@@ -143,12 +147,12 @@ function providerKeys() {
 }
 
 const children = []
-function start(name, command, args, env) {
+function start(name, command, args, env, cwd = root) {
   const log = createWriteStream(join(DATA_DIR, 'logs', `${name}.log`), {
     flags: 'a',
   })
   const child = spawn(command, args, {
-    cwd: root,
+    cwd,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -208,6 +212,15 @@ async function identity() {
         RUSTY_RED_OIDC_CLIENT_SECRET: secret.identityClientSecret,
       },
       ui: {},
+      identityUsers: Object.fromEntries(
+        [ACCOUNT, OTHER_ACCOUNT].map((name) => [
+          name,
+          `identity:${createHash('sha256')
+            .update(`${IDENTITY}:${name}`)
+            .digest('hex')
+            .slice(0, 12)}`,
+        ]),
+      ),
     }
   }
   const statePath = join(DATA_DIR, 'neon-state.json')
@@ -258,9 +271,140 @@ async function identity() {
       NEON_AUTH_BASE_URL: neon.issuer,
       NEON_AUTH_COOKIE_SECRET: secret.neonCookieSecret,
     },
+    identityUsers: Object.fromEntries(
+      Object.entries(neon.users ?? {}).map(([name, sub]) => [
+        name,
+        `identity:${createHash('sha256')
+          .update(`${neon.issuer}:${sub}`)
+          .digest('hex')
+          .slice(0, 12)}`,
+      ]),
+    ),
   }
 }
 const signIn = await identity()
+
+let guestServerEnv = {}
+let guestUiEnv = {}
+if (process.env.E2E_GUESTS) {
+  const djangoDir =
+    process.env.E2E_DJANGO_DIR ?? resolve(root, '../Django-Theorem')
+  if (!existsSync(join(djangoDir, 'manage.py'))) {
+    console.error(
+      `E2E_GUESTS requires Django-Theorem (set E2E_DJANGO_DIR; checked ${djangoDir}).`,
+    )
+    stop(1)
+  }
+  const pythonCandidates = [
+    process.env.E2E_DJANGO_PYTHON,
+    join(djangoDir, '.venv/bin/python'),
+    '/Users/travisgilbert/.t3/worktrees/Code/t3-e1815b84-9beec11c690c8b2d/Django-Theorem/.venv/bin/python',
+  ].filter(Boolean)
+  const djangoPython =
+    pythonCandidates.find((candidate) => existsSync(candidate)) ?? 'python3'
+
+  const controlDbUrl =
+    process.env.E2E_CONTROL_DATABASE_URL ??
+    `sqlite:///${join(DATA_DIR, 'control.sqlite3')}`
+  const controlEnv = {
+    ...process.env,
+    DATABASE_URL: controlDbUrl,
+    SECRET_KEY: secret.djangoSecretKey,
+    THEOREM_API_BASE: API,
+    WORKOS_OWNER_TENANT_SLUG: '',
+    GUEST_ENABLED: '1',
+    GUEST_TENANT_SLUG: 'guests',
+    GUEST_BUDGET_USD: process.env.GUEST_BUDGET_USD ?? '10',
+    GUEST_RUN_HOLD_USD: process.env.GUEST_RUN_HOLD_USD ?? '0.50',
+    GUEST_GLOBAL_DAILY_USD: process.env.GUEST_GLOBAL_DAILY_USD ?? '10',
+    GUEST_MAX_CONCURRENT_RUNS: process.env.GUEST_MAX_CONCURRENT_RUNS ?? '1',
+    GUEST_TTL_HOURS: process.env.GUEST_TTL_HOURS ?? '72',
+    GUEST_MAX_NEW_WORKSPACES_PER_DAY:
+      process.env.GUEST_MAX_NEW_WORKSPACES_PER_DAY ?? '64',
+    GUEST_CLAIM_CONTINUATION_SECONDS:
+      process.env.GUEST_CLAIM_CONTINUATION_SECONDS ?? '900',
+  }
+
+  execFileSync(djangoPython, ['manage.py', 'migrate', '--noinput'], {
+    cwd: djangoDir,
+    env: controlEnv,
+    stdio: 'pipe',
+  })
+
+  const bootstrapPayload = JSON.stringify({
+    accounts: Object.entries(signIn.identityUsers ?? {}).map(
+      ([slug, userId]) => ({
+        slug,
+        userId,
+        email: `${slug}@e2e.test`,
+      }),
+    ),
+  })
+  const bootstrapOut = execFileSync(
+    djangoPython,
+    [
+      '-c',
+      `
+import json, os, sys, django
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "theorem_control.settings")
+django.setup()
+from apps.identity.models import Membership, User
+from apps.keys.auth import GUEST_ADMIT_SCOPE
+from apps.keys.mint import mint_api_key
+from apps.tenancy.models import Tenant
+
+payload = json.loads(sys.argv[1])
+guest_tenant, _ = Tenant.objects.get_or_create(slug="guests", defaults={"display_name": "Guests"})
+minted = mint_api_key(guest_tenant, scopes=[GUEST_ADMIT_SCOPE], label="e2e-guest-admit")
+for entry in payload["accounts"]:
+    tenant, _ = Tenant.objects.get_or_create(
+        slug=entry["slug"],
+        defaults={"display_name": entry["slug"], "is_active": True},
+    )
+    user, _ = User.objects.update_or_create(
+        workos_user_id=entry["userId"],
+        defaults={"email": entry["email"], "display_name": entry["slug"], "is_active": True},
+    )
+    Membership.objects.get_or_create(
+        tenant=tenant,
+        user=user,
+        defaults={"role": Membership.Role.OWNER},
+    )
+print(json.dumps({"admitKey": minted.plaintext}))
+      `.trim(),
+      bootstrapPayload,
+    ],
+    { cwd: djangoDir, env: controlEnv, encoding: 'utf8' },
+  )
+  const { admitKey } = JSON.parse(bootstrapOut.trim().split('\n').at(-1))
+
+  start(
+    'control',
+    djangoPython,
+    ['manage.py', 'runserver', `127.0.0.1:${CONTROL_PORT}`, '--noreload'],
+    controlEnv,
+    djangoDir,
+  )
+  await ready('control', `${CONTROL}/healthz`)
+
+  const guestTokenEntry = `${secret.guestApiToken}=tenant:guests|tenant:read|tenant:write|models:invoke|audience:guest`
+  const existingTokens = process.env.RUSTY_RED_API_TOKENS?.trim()
+  guestServerEnv = {
+    THEOREM_IMMERSIVE_PUBLISH: process.env.THEOREM_IMMERSIVE_PUBLISH ?? '1',
+    THEOREM_GUESTS_ENABLED: '1',
+    THEOREM_CONTROL_API_URL: CONTROL,
+    THEOREM_GUEST_ADMIT_KEY: admitKey,
+    RUSTY_RED_API_TOKENS: existingTokens
+      ? `${existingTokens},${guestTokenEntry}`
+      : guestTokenEntry,
+  }
+  guestUiEnv = {
+    THEOREM_GUESTS_ENABLED: '1',
+    THEOREM_CONTROL_API_URL: CONTROL,
+    THEOREM_GUEST_ADMIT_KEY: admitKey,
+    THEOREM_GUEST_API_TOKEN: secret.guestApiToken,
+  }
+}
 
 const serverEnv = { ...process.env, ...providerKeys() }
 const catalogWriters = [
@@ -412,15 +556,19 @@ start('server', server, [], {
   RUSTY_RED_MCP_DEFAULT_TENANT: ACCOUNT,
   RUSTY_RED_PREWARM_TENANTS: ACCOUNT,
   RUSTY_RED_TENANT_ADMISSION: 'allowlist',
-  RUSTY_RED_TENANT_ALLOWLIST:
-    process.env.E2E_CONTEXT_STANDIN || process.env.E2E_TWO_WORKSPACES
-      ? `${ACCOUNT},${OTHER_ACCOUNT}`
-      : ACCOUNT,
+  RUSTY_RED_TENANT_ALLOWLIST: [
+    ACCOUNT,
+    ...(process.env.E2E_CONTEXT_STANDIN || process.env.E2E_TWO_WORKSPACES
+      ? [OTHER_ACCOUNT]
+      : []),
+    ...(process.env.E2E_GUESTS ? ['guests'] : []),
+  ].join(','),
   RUSTY_RED_SESSION_SIGNING_KEY_HEX: secret.sessionSigningKey,
   THEOREM_PUBLICATION_SIGNING_KEY_HEX: secret.publicationSigningKey,
   RUSTY_RED_OAUTH_ENABLED: 'true',
   RUSTY_RED_OAUTH_PUBLIC_URL: API,
   ...signIn.server,
+  ...guestServerEnv,
   RUSTY_RED_OAUTH_CLIENTS_JSON: JSON.stringify([
     {
       client_id: CLIENT_ID,
@@ -454,6 +602,7 @@ start(
   {
     ...uiEnv,
     ...signIn.ui,
+    ...guestUiEnv,
     ...(built && {
       NODE_ENV: 'production',
       HOST: '127.0.0.1',

@@ -8,6 +8,12 @@ import { getCookie, setCookie } from '@tanstack/react-start/server'
 import { getIronSession } from 'iron-session'
 import * as oauth from 'oauth4webapi'
 import { loginFailureHref, safeReturnTo } from '../lib/theorem/auth-navigation'
+import {
+  clearGuestCookieHeader,
+  issueGuestClaimContinuation,
+  redeemGuestClaimOnSignIn,
+  type ClaimedGuestWorkspace,
+} from './guest-session'
 
 type Session = {
   accessToken?: string
@@ -22,7 +28,11 @@ type Session = {
     verifier: string
     returnTo: string
     startedAt?: number
+    /** Single-use guest claim ticket (`thc_...`), kept only in sealed session state. */
+    guestContinuation?: string
   }
+  /** Retained mapping from a guest workspace claimed on the most recent sign-in. */
+  claimedGuest?: ClaimedGuestWorkspace
   /**
    * A sign-in with a code in progress: this browser polls while the person
    * approves the code in another browser. The device code never leaves here.
@@ -349,12 +359,18 @@ export async function signIn(request: Request) {
     const provider = identityProvidersOf(as).find(({ id }) => id === chosen)
     const verifier = oauth.generateRandomCodeVerifier()
     const state = oauth.generateRandomState()
+    const guestContinuation = await issueGuestClaimContinuation(request, {
+      env: process.env,
+      fetch,
+      production: process.env.NODE_ENV === 'production',
+    })
     const current = await session(settings)
     current.pending = {
       state,
       verifier,
       returnTo,
       startedAt: Date.now(),
+      ...(guestContinuation && { guestContinuation }),
     }
     await current.save()
 
@@ -451,8 +467,40 @@ export async function signInCallback(request: Request) {
       : 'failed'
     return redirect(loginFailureHref(publicCode, pending.returnTo))
   }
+  let clearedGuestCookie: string | undefined
+  if (
+    pending.guestContinuation &&
+    current.accessToken &&
+    process.env.THEOREM_API_URL
+  ) {
+    const production = process.env.NODE_ENV === 'production'
+    const redeemed = await redeemGuestClaimOnSignIn({
+      request,
+      continuation: pending.guestContinuation,
+      accessToken: current.accessToken,
+      theoremApiUrl: process.env.THEOREM_API_URL,
+      env: process.env,
+      fetch,
+      production,
+    })
+    if (redeemed.ok) {
+      current.claimedGuest = redeemed.claimed
+      clearedGuestCookie = clearGuestCookieHeader(production)
+    } else {
+      console.warn(
+        JSON.stringify({
+          event: 'theorem_guest_claim_not_completed',
+          code: redeemed.code,
+        }),
+      )
+    }
+  }
   await current.save()
-  return redirect(safeReturnTo(pending.returnTo))
+  const response = redirect(safeReturnTo(pending.returnTo))
+  if (clearedGuestCookie) {
+    response.headers.append('set-cookie', clearedGuestCookie)
+  }
+  return response
 }
 
 export async function signOut() {
@@ -662,4 +710,17 @@ export async function hasActivePersonSession(
     (current.expiresAt === undefined ||
       current.expiresAt > Math.floor(Date.now() / 1000)),
   )
+}
+
+/** Read any claimed guest workspace mapping recorded on the signed-in session. */
+export async function readClaimedGuestWorkspace(
+  read: SessionCookies['read'],
+): Promise<ClaimedGuestWorkspace | undefined> {
+  const settings = config()
+  if (typeof settings === 'string') return undefined
+  const current = await session(settings, { read, write: () => {} })
+  if (!current.accessToken || !hasRequiredScopes(current, settings)) {
+    return undefined
+  }
+  return current.claimedGuest
 }

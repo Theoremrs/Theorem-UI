@@ -580,8 +580,8 @@
           <div class="kicker">Look closer</div>
           <h2 id="t-inspect" tabindex="-1">See how it is made, then change it.</h2>
           <p>
-            Move the pointer over the world for an X-ray of the program's own
-            values. Or open the inspector for the same information as text.
+            Choose a light for the scene, or open the inspector to read the
+            program's live stage, objective, compute kernel and surface state.
           </p>
           <div class="presets" role="group" aria-label="Atmosphere">
             <button class="chip" type="button" data-atmosphere="dawn">Dawn</button>
@@ -1051,9 +1051,6 @@
         grid = new Float32Array(columns * rows)
         requestDraw()
       }
-      let pointer: { x: number; y: number } | null = null
-      addEventListener('pointermove', (event) => { if (event.pointerType !== 'touch') { pointer = { x: event.clientX, y: event.clientY }; requestDraw() } }, { passive: true })
-      addEventListener('pointerleave', () => { pointer = null; requestDraw() })
 
       /** Where the hero stands in this beat: a large title, then a sign above the horizon, then setting. */
       function camera(beat: string, t: number) {
@@ -1097,7 +1094,6 @@
         const accents = blankLayer(a.clay)
         const gold = blankLayer(a.gold)
         const hero = blankLayer(a.ink)
-        const xray = blankLayer(a.clay)
         const ramp = a.ramp
 
         // The sun behind the sign: a dithered disc that grows as the camera pulls back.
@@ -1152,41 +1148,16 @@
           }
         }
         deposit(shown, grid, columns, rows, toCell)
-        const xrayOn = pointer !== null && (now === 'inspect' || now === 'make')
-        const R = 150
         for (let gy = 0; gy < rows; gy++)
           for (let gx = 0; gx < columns; gx++) {
             const ink = grid[gy * columns + gx]!
-            const near = xrayOn && Math.hypot(gx * CW - pointer!.x, gy * CH - pointer!.y) < R
-            if (near) {
-              if (ink > 0) put(xray, gx, gy, String(Math.min(9, Math.round(ink * 2))))
-              else if (terrain.cells[gy]![gx] !== ' ') put(xray, gx, gy, (gy % 10).toString())
-              continue
-            }
             if (ink <= 0) continue
             put(hero, gx, gy, ramp[Math.min(ramp.length - 1, 1 + Math.floor(ink * 1.6))]!)
           }
-        if (xrayOn) for (let gy = 0; gy < rows; gy++) {
-          const row = terrain.cells[gy]!
-          let masked = ''
-          for (let gx = 0; gx < columns; gx++) masked += Math.hypot(gx * CW - pointer!.x, gy * CH - pointer!.y) < R ? ' ' : row[gx]!
-          terrain.cells[gy] = masked
-        }
 
-        for (const layer of [terrain, gold, accents, hero, xray]) {
+        for (const layer of [terrain, gold, accents, hero]) {
           context.fillStyle = layer.color
           for (let gy = 0; gy < rows; gy++) if (layer.cells[gy]!.trim()) context.fillText(layer.cells[gy]!, 0, gy * CH)
-        }
-        if (xrayOn) {
-          context.strokeStyle = a.clay
-          context.lineWidth = 1
-          context.beginPath()
-          context.arc(pointer!.x, pointer!.y, R, 0, Math.PI * 2)
-          context.stroke()
-          context.fillStyle = a.clay
-          context.font = `12px ${monoFont()}`
-          const label = `ink per cell · step ${stepCount} · objective ${objective?.toExponential(1) ?? '…'} · ${backend.split(' ')[0]}`
-          context.fillText(label, Math.min(W - 360, pointer!.x + R * 0.72), Math.max(8, pointer!.y - R - 6))
         }
 
         if (stage !== 'settle') void relaxFrame()
@@ -1303,7 +1274,7 @@
         const light = atmosphereChosen ? ` Your ${atmosphere().label} light stays with it.` : ''
         $('ending-text').textContent = hasWork
           ? `${m.branches ? `Your idea and ${m.branches === 1 ? 'its branch' : `its ${m.branches} branches`} are` : m.settled ? 'Your question and its answer are' : 'Your question is'} in your Theorem workspace now, linked as you left them.${light}`
-          : `Nothing was sent from this page, so nothing was kept. Sign in at the top right to start a workspace of your own.${light}`
+          : `Nothing was sent from this page yet. Ask a question in the workspace above to try Theorem right now, or create an account to keep a permanent workspace.${light}`
         if ($('inspect-panel').hidden) return
         const rows: Array<[string, string]> = [
           ['Program', `${HERO_TEXT.replace('\n', ' ')} · ${POINTS_PER_ENGINE * ENGINES} points · seed ${SEED} · alpha ${ALPHA}`],

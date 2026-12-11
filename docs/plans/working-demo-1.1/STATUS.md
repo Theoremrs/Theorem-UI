@@ -1,109 +1,116 @@
-# Working demonstration 1.1: status of the first runnable candidate
+# Working demonstration 1.1: status of the runnable M1 + M2 candidate
 
 Governing spec: `SPEC-THEOREM-LANDING-EXPERIENCE-1.1` (packet `theorem-working-demo-1.1`, 2026-12-10),
 which keeps all 23 foundation requirements, all 31 LAND requirements and DEMO-R01..R03. This file
-records the first runnable slice (**M1, private authenticated session**) built on the foundation
-(`docs/plans/immersive-publication-foundation/`). It closes no requirement. Guest execution,
-signup continuity, the full visual review and deployment are not done.
+records the runnable **M1 + M2** candidate built on the foundation
+(`docs/plans/immersive-publication-foundation/`): live budgeted anonymous guest workspaces, guest
+Xanadu branch expansion, cross-guest isolation, and "Keep what you started" sign-up continuation
+with 1-to-1 graph transfer into the authenticated account. Live-provider acceptance, M3 visual
+polish, and production deployment remain gated.
 
 ## Candidate (local, not pushed, not merged, not deployed)
 
-| Repo           | Branch / worktree     | Base                                                 | Delta                                                                                         |
-| -------------- | --------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Theorem-UI     | `t3/working-demo-1.1` | foundation `5a1cd167` (PR #211) on `main` `90b21a3b` | this slice's commits                                                                          |
-| Theorem        | `t3/working-demo-1.1` | `main` `aea64331`                                    | merge of `origin/t3/immersive-publication-foundation` (`d371cd3a`, PR #1301); no other change |
-| Django-Theorem | not used              | —                                                    | guest owner (#41) is not wired into this run                                                  |
+| Repo           | Branch / worktree     | Base                                                  | Delta                                                                                                            |
+| -------------- | --------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Theorem-UI     | `t3/working-demo-1.1` | foundation `5a1cd167` (PR #211) on `main` `90b21a3b`  | landing App (X-ray mouse-follower removed), passive guest composer, guest proxy assertions, OAuth claim callback |
+| Theorem        | `t3/working-demo-1.1` | `0919de1f6` (`origin/t3/immersive-publication-foundation`, PR #1301) | `guest_audience.rs`, `guest_control.rs`, `guest_transfer.rs`, publication grant checks, guest Xanadu & run visibility |
+| Django-Theorem | `t3/working-demo-1.1` | `a2b3eef` (`t3/immersive-guest-owner`, PR #41)        | `apps.guests` verified against real PostgreSQL 17 and wired into `scripts/e2e/stack.mjs` (`E2E_GUESTS=1`)        |
 
 Server binary: `rustyred-thg-server`, `dev` profile with `CARGO_PROFILE_DEV_DEBUG=0`, built from the
-Theorem candidate in pooled slot 2 (`sha256 658afe28818d9493…`, 32m54s cold, 8 CPUs).
+Theorem candidate in pooled slot 2 (`/Users/travisgilbert/.theorem/cargo-slots/slot-2`).
 
 ## What works now
 
 1. **The landing App** (`publications/theorem-landing/index.html`) is an ordinary Theorem App,
-   published by `scripts/immersive/publish-landing.ts` as one revision at two slugs (`join`,
-   `theorem`), identical revision id at both.
+   published by `scripts/immersive/publish-landing.ts` as one revision at three slugs (`join`,
+   `theorem`, `theorem-landing`), identical revision id at each.
    - Beat 0: "Hello, / world." drawn by 2,048 points relaxed with `@theorem/luma`'s
-     `LumaGradientDescentEngine` (WebGPU, luma.gl v10; four 1,024-dimension engines). The code band
-     shows the program's own source, read back from the App with `theorem.files.text`, the active stage
-     highlighted with the live step and objective. Without WebGPU the same update runs on the CPU and
-     is labelled so. Passive arrival makes no model call.
-   - Beats 1–6: pull-back into a glyph desert, the live workspace, Expand here, four flyover chapters
-     (landmarks rise per chapter), Look closer (pointer X-ray of the program's values, a text inspector,
-     four atmosphere presets kept in the presentation checkpoint), the ending ("Keep what you started."
-     or "Make it yours." from projected work) and a text creator credit.
-2. **Live surfaces** (`src/components/immersive/publication-workspace.tsx`): for the person signed in
-   to the host, the real `TheoremRuntimeProvider`, `Thread` + composer and `XanaduThreadWorkspaceView`
-   mount in the App's `thread` slot; Xanadu's side rail and Expand here target render into the App's
-   `xanadu-branch` slot (portal, same state and operations). The publication's conversation id is kept
-   per slug in this browser, so a reload reopens it. Signed out: an honest invitation to the host's
-   sign-in, and no composer.
-3. **Scene events**: the host adapter (`host-events.ts`) is fed from the thread (stored user turn, run
-   running/completed, settled reply) and from each expansion outcome; the page keeps one log
-   (`event-log.ts`) and lends it through `immersiveEvents`. The App projects them: an idea anchor and a
-   branch platform appear in the world, captions and the ending change. No prose is parsed.
-4. **Presentation checkpoint** (`presentation-checkpoint.ts`): the App's `theorem.state` is kept per
-   slug and revision in this browser (beat, atmosphere), 32 KiB cap; restoring never replays work.
-5. **Platform fixes found on the way**
-   - `@theorem/luma` in Apps resolved luma.gl from esm.sh, which now answers 404 for
-     `@luma.gl/core@~10.0.0/dynamic`; every App importing it failed to build (the foundation's reference
-     fixture included). The pinned closure (`packages/luma-v10/dist/luma-v10.mjs`) is now served with the
-     library, as `@theorem/cables` does.
-   - A message sent in the current session keeps the runtime's local id, so Xanadu could not expand it
-     until a reload. `UserMessageExpand` now names the stored message by its position on the branch (the
-     runtime's own edit alignment), and the stored-message list is re-read when a reply settles.
+     `LumaGradientDescentEngine` (WebGPU, luma.gl v10; four 1,024-dimension engines). Passive
+     arrival makes no model call and allocates zero guest workspaces.
+   - Beats 1–6: pull-back into a glyph desert, the live workspace (open to anonymous visitors before
+     sign-in), Expand here, four flyover chapters, Look closer (explicit `Inspect` button panel and
+     four atmosphere presets kept in the presentation checkpoint; the mouse-following circular X-ray
+     overlay has been removed), the ending ("Keep what you started." or "Make it yours." from
+     projected work), and a text creator credit.
+2. **Anonymous guest composer and budgeted guest workspaces (M2)**:
+   - Passive arrival (`GET /api/guest/v1/session` -> `{ guest: null }`) renders
+     `PassiveGuestComposer` in `src/components/immersive/publication-workspace.tsx` with editable
+     prompt suggestions, IME-safe Enter-to-submit, and truthful disclosure (`$10` demo allowance,
+     72-hour unclaimed expiry) while allocating nothing on the server.
+   - Deliberate first submit calls `POST /api/guest/v1/session`, minting an `HttpOnly`
+     `SameSite=Lax` (`__Host-` in production) guest cookie via `Django-Theorem` and dispatching the
+     visitor's prompt into the real `TheoremRuntimeProvider`, `<Thread>`, and
+     `<XanaduThreadWorkspaceView>`.
+   - `src/server/theorem-proxy.ts` strips browser-supplied `X-Theorem-Visitor` and
+     `X-Theorem-Guest-*` headers, resolves the guest cookie against `Django-Theorem`, and asserts
+     `X-Theorem-Guest-Workspace`, `X-Theorem-Guest-Project`, and `X-Theorem-Guest-Epoch` alongside
+     `THEOREM_GUEST_API_TOKEN` (`audience:guest`).
+   - `guest_audience.rs` fences `audience:guest` to `GUEST_ROUTES` (refusing `/mcp`, `/graph/*`,
+     `/internal/*`, preferences, credentials, ACP, and publication writes), enforces active
+     manifest surface/operation grants on `X-Theorem-Publication`, and isolates each guest under
+     `guest:<workspace_id>` with a closed tool catalog (no Code Mode, host FS, terminals, or
+     tenant-wide memory recall).
+   - `guest_control.rs` reserves budget before model dispatch (`POST /internal/guest/reservations`),
+     enforces hard `(max_output_tokens, max_steps)` ceilings from `CatalogPricing`, and settles
+     metered tokens or releases unspent holds on completion/drop.
+   - Guests can drag their message or settled block onto "Expand here" to open a linked Xanadu
+     discussion branch; single-concurrency `429` holds queue as `202 xanadu_expansion_pending` and
+     auto-resume when the parent turn settles.
+3. **"Keep what you started" account continuation & expired-storage purge (M2)**:
+   - Clicking "Keep what you started — Create account" routes through `/login?returnTo=...` ->
+     `signIn` (`src/server/theorem-auth.ts`), which seals a single-use `thc_...` claim continuation
+     ticket inside the `iron-session` OAuth state.
+   - On `/auth/callback`, `redeemGuestClaimOnSignIn` verifies the newly authenticated account via
+     `GET /api/chat/v1/bootstrap`, freezes the guest workspace in `Django-Theorem`, runs
+     `POST /internal/guest/v1/transfer` (`guest_transfer.rs`) to stage and atomically commit copied
+     projects, threads, branches, messages, settled blocks, placements, and private Xanadu lineage
+     assertions into the account's tenant with a verified 1-to-1 ID bijection, completes the claim
+     (revoking and clearing the guest cookie), and reopens the publication synchronously bound to
+     the claimed thread. Any failure prior to completion calls `/abandon` so the guest workspace
+     stays active.
+   - `POST /internal/guest/v1/purge` tombstones expired/revoked guest edges and nodes in two stamped
+     batches without touching sibling guests or claimed work in account tenants.
 
-## Evidence (diagnostic, scripted model)
+## Evidence (locally tested integration, scripted model + real Postgres/RedCore)
 
-Run on 2026-12-11 against the isolated stack below, with `E2E_SCRIPTED_MODEL=1` (replies are the
-scripted model's "ok"). **This proves wiring, not live-provider acceptance.**
-
-`node scripts/e2e/immersive-publication.mjs` (both `E2E_SLUG=join` and `E2E_SLUG=theorem`): all checks
-passed — anonymous fresh context (fallback in server HTML, no session, hero runs on WebGPU, sign-in
-invitation, no composer, honest no-work ending, no unexpected errors); signed-in (prompt sent from the
-publication, scene counts it from events, drag of the stored message onto the page's Expand here opens
-the branch in the page region, scene draws the branch from its event, reload reopens the same
-conversation with the prompt, ending reads the visitor's work, no unexpected errors). The composer's
-`/api/chat/v1/dictation/status` read (404 on this server) is the only allowed refusal, by exact path.
-Screenshots: `$E2E_DATA_DIR/shots/immersive-publication/`.
-
-Unit and contract: `bun test src/lib/blocks/landing-publication.test.ts` type-checks the App against
-the real bridge and library declarations (a deliberate type error was caught). Focused suites listed
-in the handoff (immersive, Xanadu, surfaces bridge, luma, app dependencies, guest session) pass; `tsc`
-shows the same 56 pre-existing errors as the base and none in changed files.
+1. **Django control plane (`Django-Theorem`)**:
+   - `DATABASE_URL="postgresql://postgres@127.0.0.1:63557/theorem_guest_pytest" pytest -q tests/test_guests.py` -> **33 passed, 0 skipped** (including row-locking concurrency tests).
+2. **Rust guest runtime & transfer (`Theorem`)**:
+   - `cargo test --locked -p rustyred-thg-server --lib guest_` -> **8 passed, 0 failed** (`guest_audience`, `guest_control`, and `guest_transfer` unit and embedded-RedCore router tests).
+3. **UI unit & contract tests (`Theorem-UI`)**:
+   - `bun test src/server/guest-session.test.ts src/lib/blocks/landing-publication.test.ts` -> **20 passed, 0 failed**.
+   - `./node_modules/.bin/tsc --noEmit` -> **0 errors in changed files**.
+4. **Mounted Chromium E2E (`Theorem-UI` + `Theorem` + `Django-Theorem`)**:
+   - `E2E_SLUG=theorem-landing E2E_SCRIPTED_MODEL=1 node scripts/e2e/immersive-publication.mjs` -> **24/24 checks passed, 0 page or API errors** (`$E2E_DATA_DIR/shots/immersive-publication/`):
+     passive zero-allocation arrival, WebGPU hero (`luma.gl v10`), mouse-following X-ray circle
+     confirmed removed + explicit `Inspect` panel verified, anonymous live guest composer, draft-only
+     suggestions, guest admission (`$10.00` allowance), reply streaming & `$0.50` hold banner,
+     anonymous Xanadu branch expansion, guest reload persistence, cross-guest `401`/`404` isolation
+     in a second browser context, and "Keep what you started" OAuth sign-in transferring both the
+     root thread and expanded Xanadu discussion thread (+ lineage assertions) into `claude-e2e` and
+     reopening them cleanly.
+   - *Note:* Runs with `E2E_SCRIPTED_MODEL=1` prove full local multi-service integration, not
+     live-provider (`OPENROUTER_API_KEY`) acceptance.
 
 ## Running it
 
 ```sh
 # Theorem: build the server in the pooled slot (see CONVENTIONS.md)
-CARGO_TARGET_DIR=<slot> CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
+CARGO_TARGET_DIR=/Users/travisgilbert/.theorem/cargo-slots/slot-2 \
+  CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
   cargo build --manifest-path rustyredcore_THG/Cargo.toml --locked -p rustyred-thg-server --bin rustyred-thg-server
 
-# Theorem-UI: an isolated stack (ports and data dir chosen to avoid any running Theorem)
-export E2E_DATA_DIR=$HOME/.theorem/e2e-working-demo E2E_UI_PORT=3122 E2E_API_PORT=8412 \
-  E2E_IDENTITY_PORT=8418 E2E_SCRIPTED_PORT=8416 E2E_STANDIN_PORT=8419 E2E_NEON_PORT=8417 \
-  E2E_SERVER_BIN=<slot>/debug/rustyred-thg-server THEOREM_IMMERSIVE_PUBLICATIONS_ENABLED=1
-E2E_SCRIPTED_MODEL=1 node scripts/e2e/stack.mjs      # or OPENROUTER_API_KEY=… for live replies
-bun scripts/immersive/publish-landing.ts            # after one signed-in e2e run
-open http://localhost:3122/p/join                   # sign in as claude-e2e (any password)
-E2E_SCRIPTED_MODEL=1 node scripts/e2e/immersive-publication.mjs
+# Theorem-UI: isolated stack with Django guest control plane on port 8415
+cd /Users/travisgilbert/.t3/worktrees/Code/theorem-working-demo-1.1/Theorem-UI
+source .demo-stack.env
+E2E_SCRIPTED_MODEL=1 node scripts/e2e/stack.mjs
+bun scripts/immersive/publish-landing.ts
+open http://localhost:3122/p/theorem-landing   # or /p/join, /p/theorem
+E2E_SLUG=theorem-landing E2E_SCRIPTED_MODEL=1 node scripts/e2e/immersive-publication.mjs
 ```
 
-Review without a backend: `/story/landing-publication` renders the App on the publication stage;
-`node scripts/e2e/landing-preview-shots.mjs <ui> <dir>` captures each beat.
+## Remaining gates (not closed by this local M2 candidate)
 
-## Remaining wiring, in order (none is closed by this slice)
-
-1. **Live provider run** — needs an authorized key and budget (proposed: ≤10 calls, under $0.50).
-2. **Server-side publication grants and slot binding** (§3 item 4). The live slots are safe today only
-   because they run as the signed-in owner's own session; before guests, the server must check grants.
-3. **Guest execution** (§3 item 5): Rust guest principal scoped to the workspace, Django reservations
-   before dispatch and settlement after; the guest expansion refusal path.
-4. **Claim at sign-in and graph transfer** (§3 item 6), then **storage purge** (item 7).
-5. **Presentation checkpoint on the server**, so an atmosphere edit survives account adoption; the
-   publication thread binding likewise (today both live in this browser's storage).
-6. **Queued expansion while a run is active** (§4.2) and the stale-source refusal UI in the page.
-7. **Visual work toward M3**: hero legibility at the landmark scale, mobile composition review, touch
-   and keyboard pass, flyover art beyond glyph primitives, the final collage materials (text credit is
-   the honest fallback), a host-owned central sign-up action in the ending, performance capture.
-8. Spec runner integration: wire the packet's 14 contract scenarios into this runner as the product
-   adapter; today the runner covers the M1 journey only.
+1. **Live-provider budget smoke** — run a bounded live OpenRouter turn + claim check with real metered token settlement (`OPENROUTER_API_KEY`).
+2. **Server-persisted presentation checkpoint across devices** — presentation checkpoints (`atmosphere`, `beat`) currently persist in browser storage and in the transfer receipt metadata; binding a server-side per-account publication preference remains optional follow-up.
+3. **M3 visual polish & production deployment** — final collage materials (replacing the honest text creator credit fallback), mobile/touch/reduced-motion pass, performance capture, and deployed WorkOS/Fly callback verification (`join.theorem.rs`, `theorem.rs`).

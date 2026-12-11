@@ -58,7 +58,12 @@ export async function readTheoremJson<T>(response: Response): Promise<T> {
   return (text ? JSON.parse(text) : undefined) as T
 }
 
-/** The route is not there: this Theorem predates the contract. */
+/** The route is not there (or is closed to guest sessions): do not retry. */
 export const isNotServed = (error: unknown) =>
   error instanceof TheoremError &&
-  (error.statusCode === 404 || error.statusCode === 405)
+  (error.statusCode === 404 ||
+    error.statusCode === 405 ||
+    (error.statusCode === 403 &&
+      typeof error.body === 'object' &&
+      error.body !== null &&
+      (error.body as { code?: unknown }).code === 'guest_route_refused'))

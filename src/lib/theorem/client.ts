@@ -8,13 +8,67 @@ import {
 
 let client: TheoremClient | undefined
 let sendRecovery: ReturnType<typeof createSendRecovery> | undefined
+let guestSessionActive = false
+
+/**
+ * Account-wide composer toolbar reads that do not exist for isolated guest
+ * workspaces. Answering 404 in-process when a guest session is active feeds
+ * each hook's existing `isNotServed` fallback without firing doomed 403 network
+ * probes; the Rust router still enforces `403 guest_route_refused` server-side.
+ */
+const GUEST_UNSERVED_COMPOSER_READS = [
+  /^\/api\/chat\/v1\/organization$/,
+  /^\/v1\/theorem\/organization$/,
+  /^\/api\/chat\/v1\/skills$/,
+  /^\/api\/environment\/v1\/tools$/,
+  /^\/api\/connections\/v1\/tools$/,
+  /^\/api\/chat\/v1\/projects\/[^/]+\/context(?:\/availability)?$/,
+  /^\/api\/chat\/v1\/threads\/[^/]+\/reviews$/,
+]
+
+export function setGuestSessionActive(active: boolean) {
+  guestSessionActive = active
+}
+
 /** Browser client. Requests go to this origin; the server route injects the bearer. */
 export function theorem(): TheoremClient {
   sendRecovery ??= createSendRecovery(
     window.sessionStorage,
     Object.assign(
-      (input: RequestInfo | URL, init?: RequestInit) =>
-        window.fetch(input, init),
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init)
+        if (guestSessionActive) {
+          const { pathname } = new URL(request.url, window.location.origin)
+          const unservedForGuest =
+            (request.method === 'POST' && pathname === '/graphql') ||
+            (request.method === 'GET' &&
+              GUEST_UNSERVED_COMPOSER_READS.some((pattern) =>
+                pattern.test(pathname),
+              ))
+          if (unservedForGuest) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  status: 404,
+                  code: 'guest_route_not_served',
+                }),
+                {
+                  status: 404,
+                  headers: { 'content-type': 'application/problem+json' },
+                },
+              ),
+            )
+          }
+        }
+        const match = /^\/p\/([a-z0-9][a-z0-9-]{1,62})(?:\/|$)/.exec(
+          window.location.pathname,
+        )
+        if (!match) return window.fetch(request)
+        if (!request.headers.has('x-theorem-publication')) {
+          request.headers.set('x-theorem-publication', match[1]!)
+        }
+        return window.fetch(request)
+      },
       { preconnect: window.fetch.preconnect },
     ),
   )
@@ -116,6 +170,10 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   if (force || !bootstrapPromise) {
     bootstrapPromise = theorem()
       .session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
+      .then((session) => {
+        guestSessionActive = session.principalId.startsWith('guest:')
+        return session
+      })
       .catch((error: unknown) => {
         bootstrapPromise = undefined
         throw error

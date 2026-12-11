@@ -7,6 +7,7 @@
 // deployment token. Bodies stream in both directions so run-event SSE is not
 // buffered.
 import type { ServerRequest } from 'srvx'
+import { resolveGuestForProxy } from './guest-session'
 import { oauthConfigured, personBearer } from './theorem-auth'
 import type { SessionCookies } from './theorem-auth'
 
@@ -22,6 +23,11 @@ const REQUEST_HEADERS_DROPPED = [
   'origin',
   'referer',
   'authorization',
+  // Server-asserted audience scope headers; browser values are always dropped.
+  'x-theorem-visitor',
+  'x-theorem-guest-workspace',
+  'x-theorem-guest-project',
+  'x-theorem-guest-epoch',
 ]
 
 const RESPONSE_HEADERS_DROPPED = [
@@ -131,7 +137,30 @@ export async function proxyToTheorem(
       'Set THEOREM_API_URL in .env (see .env.example).',
     )
   }
-  const token = await resolveTheoremBearer(cookies)
+  let token = await resolveTheoremBearer(cookies)
+  let guestHeaders: Record<string, string> | undefined
+  if (token instanceof Response && token.status === 401) {
+    const guest = await resolveGuestForProxy(request, {
+      env: process.env,
+      fetch,
+      production: process.env.NODE_ENV === 'production',
+    })
+    if (guest?.ok) {
+      token = guest.bearer
+      guestHeaders = {
+        'x-theorem-guest-workspace': guest.assertion.workspaceId,
+        'x-theorem-guest-project': guest.assertion.projectSlug,
+        'x-theorem-guest-epoch': String(guest.assertion.epoch),
+      }
+    } else if (guest && !guest.ok && guest.status !== 401) {
+      return problem(
+        guest.status,
+        guest.code,
+        'Guest workspace unavailable',
+        'Your guest session could not be verified.',
+      )
+    }
+  }
   if (token instanceof Response) return token
 
   // Set on the base rather than resolved against it: a path starting `//`
@@ -144,6 +173,11 @@ export async function proxyToTheorem(
   const headers = new Headers(request.headers)
   for (const name of REQUEST_HEADERS_DROPPED) headers.delete(name)
   headers.set('authorization', `Bearer ${token}`)
+  if (guestHeaders) {
+    for (const [key, value] of Object.entries(guestHeaders)) {
+      headers.set(key, value)
+    }
+  }
 
   // Bun.serve closes a connection that is silent for 10 seconds: a run's event
   // stream waiting on the model (Theorem's keep-alive is also 10 seconds), or

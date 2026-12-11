@@ -3,7 +3,10 @@ import {
   guestConfig,
   guestCookieName,
   guestCredentialOf,
+  issueGuestClaimContinuation,
   readGuestSession,
+  redeemGuestClaimOnSignIn,
+  resolveGuestForProxy,
   startGuestSession,
   type GuestSessionDeps,
 } from './guest-session'
@@ -335,5 +338,170 @@ describe('the cookie', () => {
     expect(read(`__Host-theorem_guest=${credential}`)).toBe(credential)
     expect(read(`x__Host-theorem_guest=${credential}`)).toBeUndefined()
     expect(read(`theorem_guest=${credential}`)).toBeUndefined()
+  })
+})
+
+describe('proxy resolution and claim continuation', () => {
+  const continuationOf = (n: number) => `thc_${String(n).padStart(43, 'B')}`
+  const API = 'https://api.internal'
+  const ENV_WITH_TOKEN = {
+    ...ENV,
+    THEOREM_GUEST_API_TOKEN: 'thg_api_token_123',
+  }
+
+  test('resolveGuestForProxy returns none without cookie and resolves active cookie', async () => {
+    const control = fakeControl()
+    await startGuestSession(request('POST'), deps(control))
+
+    const none = await resolveGuestForProxy(request('GET'), {
+      env: ENV_WITH_TOKEN,
+      fetch: control.fetch,
+      production: true,
+    })
+    expect(none).toBeUndefined()
+
+    const resolved = await resolveGuestForProxy(
+      request('GET', cookieHeader(credentialOf(1))),
+      {
+        env: ENV_WITH_TOKEN,
+        fetch: control.fetch,
+        production: true,
+      },
+    )
+    expect(resolved?.ok).toBe(true)
+    if (resolved?.ok) {
+      expect(resolved.bearer).toBe('thg_api_token_123')
+      expect(resolved.assertion.workspaceId).toBe(
+        '00000000-0000-0000-0000-000000000001',
+      )
+      expect(resolved.assertion.projectSlug).toBe('guest-1')
+      expect(resolved.assertion.epoch).toBe(1)
+    }
+
+    const revoked = await resolveGuestForProxy(
+      request('GET', cookieHeader(credentialOf(9))),
+      {
+        env: ENV_WITH_TOKEN,
+        fetch: control.fetch,
+        production: true,
+      },
+    )
+    expect(revoked?.ok).toBe(false)
+    if (revoked && !revoked.ok) {
+      expect(revoked.status).toBe(401)
+      expect(revoked.clearCookie).toContain('Max-Age=0')
+    }
+  })
+
+  test('issueGuestClaimContinuation and redeemGuestClaimOnSignIn complete transfer or abandon on error', async () => {
+    const credential = credentialOf(1)
+    const ticket = continuationOf(1)
+    const calls: string[] = []
+    let failTransfer = false
+
+    const claimFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      calls.push(`${init?.method ?? 'GET'} ${url}`)
+      if (url === `${CONTROL}/internal/guest/claims/continuations`) {
+        return Response.json(
+          { continuation: ticket, expiresAt: new Date().toISOString() },
+          { status: 201 },
+        )
+      }
+      if (url === `${API}/api/chat/v1/bootstrap`) {
+        return Response.json({
+          tenantId: 'claude-e2e',
+          principalId: 'connector:claude-e2e',
+          userId: 'identity:0123456789ab',
+        })
+      }
+      if (url === `${CONTROL}/internal/guest/claims`) {
+        return Response.json(
+          {
+            claimId: 'claim-uuid-1',
+            workspaceId: '550e8400-e29b-41d4-a716-446655440000',
+            source: {
+              tenantSlug: 'guests',
+              projectSlug: 'guest-550e8400e29b41d4a716446655440000',
+            },
+          },
+          { status: 201 },
+        )
+      }
+      if (url === `${API}/internal/guest/v1/transfer`) {
+        if (failTransfer) {
+          return Response.json(
+            { code: 'guest_claim_runs_in_flight' },
+            { status: 409 },
+          )
+        }
+        return Response.json({
+          claimId: 'claim-uuid-1',
+          workspaceId: '550e8400-e29b-41d4-a716-446655440000',
+          targetProjectId: 'chatproj_claimed',
+          primaryThreadId: 'chatthread_claimed',
+          mapping: {
+            chatthread_guest: 'chatthread_claimed',
+          },
+          receipt: { threadCount: 1 },
+        })
+      }
+      if (url === `${CONTROL}/internal/guest/claims/claim-uuid-1/complete`) {
+        return Response.json({ state: 'completed' })
+      }
+      if (url === `${CONTROL}/internal/guest/claims/claim-uuid-1/abandon`) {
+        return Response.json({ state: 'abandoned' })
+      }
+      return Response.json({ code: 'not_found' }, { status: 404 })
+    }) as typeof globalThis.fetch
+
+    const issued = await issueGuestClaimContinuation(
+      request('GET', cookieHeader(credential)),
+      { env: ENV_WITH_TOKEN, fetch: claimFetch, production: true },
+    )
+    expect(issued).toBe(ticket)
+
+    // Failure during transfer calls /abandon so the guest workspace unfreezes.
+    failTransfer = true
+    const failed = await redeemGuestClaimOnSignIn({
+      request: request('GET', cookieHeader(credential)),
+      continuation: ticket,
+      accessToken: 'user-access-token',
+      theoremApiUrl: API,
+      env: ENV_WITH_TOKEN,
+      fetch: claimFetch,
+      production: true,
+    })
+    expect(failed).toEqual({ ok: false, code: 'guest_claim_runs_in_flight' })
+    expect(calls).toContain(
+      `POST ${CONTROL}/internal/guest/claims/claim-uuid-1/abandon`,
+    )
+
+    // Successful transfer completes the claim and returns the bijection.
+    calls.length = 0
+    failTransfer = false
+    const succeeded = await redeemGuestClaimOnSignIn({
+      request: request('GET', cookieHeader(credential)),
+      continuation: ticket,
+      accessToken: 'user-access-token',
+      theoremApiUrl: API,
+      env: ENV_WITH_TOKEN,
+      fetch: claimFetch,
+      production: true,
+    })
+    expect(succeeded.ok).toBe(true)
+    if (succeeded.ok) {
+      expect(succeeded.claimed.targetProjectId).toBe('chatproj_claimed')
+      expect(succeeded.claimed.primaryThreadId).toBe('chatthread_claimed')
+      expect(succeeded.claimed.mapping).toEqual({
+        chatthread_guest: 'chatthread_claimed',
+      })
+    }
+    expect(calls).toEqual([
+      `GET ${API}/api/chat/v1/bootstrap`,
+      `POST ${CONTROL}/internal/guest/claims`,
+      `POST ${API}/internal/guest/v1/transfer`,
+      `POST ${CONTROL}/internal/guest/claims/claim-uuid-1/complete`,
+    ])
   })
 })

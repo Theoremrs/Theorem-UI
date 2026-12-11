@@ -30,7 +30,11 @@ import { DATA_DIR, UI } from '../e2e/config.mjs'
 const root = resolve(import.meta.dirname, '../..')
 const { values } = parseArgs({
   options: {
-    slug: { type: 'string', multiple: true, default: ['join', 'theorem'] },
+    slug: {
+      type: 'string',
+      multiple: true,
+      default: ['join', 'theorem', 'theorem-landing'],
+    },
     source: {
       type: 'string',
       default: join(root, 'publications/theorem-landing/index.html'),
@@ -53,7 +57,7 @@ Explore an idea. Build something. Keep going.
 
 This page is a Theorem publication: an ordinary Theorem App, published at its own address. Its interactive version draws "Hello, world." with a small GPU program, pulls back into a desert of glyphs, and opens a live Theorem workspace where you can send your own idea, drag it onto "Expand here" to grow a linked branch, inspect how the page is made, and change its light.
 
-Signed-in visitors work in their own Theorem workspace. Guest workspaces are not enabled on this deployment yet.
+Visitors can try a live guest workspace right on the page before signing in; creating an account carries the conversation and its branches into their Theorem workspace.
 
 Created by Travis Gilbert.`
 

@@ -6,7 +6,10 @@ import {
   startGuestSession,
   type GuestSessionDeps,
 } from '@/server/guest-session'
-import { hasActivePersonSession } from '@/server/theorem-auth'
+import {
+  hasActivePersonSession,
+  readClaimedGuestWorkspace,
+} from '@/server/theorem-auth'
 
 const deps = (): GuestSessionDeps => ({
   env: process.env,
@@ -18,7 +21,16 @@ const deps = (): GuestSessionDeps => ({
 export const Route = createFileRoute('/api/guest/v1/session')({
   server: {
     handlers: {
-      GET: ({ request }) => readGuestSession(request, deps()),
+      GET: async ({ request }) => {
+        if (await hasActivePersonSession(getCookie)) {
+          const claimed = await readClaimedGuestWorkspace(getCookie)
+          return Response.json(
+            { guest: null, signedIn: true, ...(claimed && { claimed }) },
+            { status: 200, headers: { 'cache-control': 'no-store' } },
+          )
+        }
+        return readGuestSession(request, deps())
+      },
       POST: ({ request }) => startGuestSession(request, deps()),
     },
   },
