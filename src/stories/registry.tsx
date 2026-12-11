@@ -67,6 +67,10 @@ import { ChatShell } from '@/components/shell/chat-shell'
 import { LifeBackdrop } from '@/components/life/life-backdrop'
 import { GlassCompareStory } from './glass-compare'
 import {
+  Cdf12Ssx10ProbeHarnessStory,
+  SpatialXanaduStudioStory,
+} from './spatial-xanadu-story'
+import {
   WorkbenchBranchesStory,
   WorkbenchChangesStory,
   WorkbenchSearchStory,
@@ -1916,4 +1920,6 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'cpu-gpu-measured': () => <NotebookStory id="cpu-gpu-measured" />,
   'cpu-gpu-awaiting-gpu': () => <NotebookStory id="cpu-gpu-awaiting-gpu" />,
   'cpu-gpu-model': () => <NotebookStory id="cpu-gpu-model" />,
+  'spatial-xanadu-studio': SpatialXanaduStudioStory,
+  'cdf12-ssx10-harness': Cdf12Ssx10ProbeHarnessStory,
 }

@@ -1,0 +1,97 @@
+{
+  "schema": "theorem.acceptance.report/1",
+  "created_at": "2026-12-11T05:54:20.073965+00:00",
+  "authority_grade": "reported/diagnostic",
+  "feature_acceptance": "human-not-assessed",
+  "release_authorization": "not-assessed",
+  "scope": "selected-executable-probes",
+  "probe_status": "not-run",
+  "full_criteria_status": "not-run",
+  "seed": 215,
+  "scenarios": [],
+  "specifications": [
+    {
+      "id": "CDF12",
+      "version": "1.2",
+      "path": "../SPEC-THEOREM-COMPOSABLE-DESIGN-FRAMEWORK-1.2.md",
+      "sha256": "eabe0ae7150e6a9d823006700763890e40274a0b8c773cd162737b459433a848"
+    },
+    {
+      "id": "SSX10",
+      "version": "1.0",
+      "path": "../SPEC-THEOREM-SPATIAL-SURFACE-AND-XANADU-1.0.md",
+      "sha256": "42d79e09a5523a3697a27f264de1e67955e444fca28184ebb99fd35656afe3e4"
+    }
+  ],
+  "criteria_sha256": "60628e16783e6fab43daa2b128dc6065c2e50c9224f17fbddc74255f9c853868",
+  "manifest_sha256": "0673d4b0a005d323827e5426588812266e84764bd98702a19f81b76efbb32b63",
+  "runner_sha256": "b92b5d4d2a01e0a1533736e5b0e16fca5846032346905ff7c6f73245259afec1",
+  "human_gates": [
+    {
+      "id": "CDF12-HUMAN",
+      "status": "human-not-assessed",
+      "procedure": "Review proportion, typographic hierarchy, optical alignment, material readability, multi-script and fallback specimens in the real interface."
+    },
+    {
+      "id": "SSX10-HUMAN",
+      "status": "human-not-assessed",
+      "procedure": "Perform the CAD-to-graph and conversation-to-canvas tasks; judge object presence, navigation, focus, learnability and useful continuity."
+    }
+  ],
+  "residual_procedures": {
+    "CDF12": {
+      "ids": [
+        "CDF12-A07",
+        "CDF12-A08",
+        "CDF12-A09",
+        "CDF12-A10",
+        "CDF12-A11",
+        "CDF12-A12",
+        "CDF12-A13",
+        "CDF12-A14",
+        "CDF12-A15",
+        "CDF12-A16",
+        "CDF12-A17",
+        "CDF12-A18",
+        "CDF12-A19",
+        "CDF12-A20",
+        "CDF12-A21",
+        "CDF12-A22",
+        "CDF12-A23",
+        "CDF12-A24",
+        "CDF12-A25",
+        "CDF12-A26",
+        "CDF12-A27",
+        "CDF12-A28",
+        "CDF12-A29",
+        "CDF12-A30"
+      ],
+      "status": "not-run",
+      "procedure_owner": "CDF 1.2 specification acceptance matrix"
+    },
+    "SSX10": {
+      "ids": [
+        "SSX10-A07",
+        "SSX10-A08",
+        "SSX10-A09",
+        "SSX10-A10",
+        "SSX10-A11",
+        "SSX10-A12",
+        "SSX10-A13",
+        "SSX10-A14"
+      ],
+      "status": "not-run",
+      "procedure_owner": "SSX 1.0 specification acceptance matrix"
+    }
+  },
+  "coverage": {
+    "authored_executable_scenarios": 12,
+    "selected_scenarios": 12,
+    "unselected_scenarios": [],
+    "residual_procedure_count": 32,
+    "percentage": null,
+    "note": "Scenario counts are not requirement-conformance or feature-acceptance percentages."
+  },
+  "authoring_status": "authored",
+  "checker_validation": "passed"
+}

@@ -44,6 +44,11 @@ import {
   customFontInputSchema,
   useAppearance,
 } from '@/lib/appearance'
+import {
+  BUILTIN_CDF_PROFILES,
+  CDF_PROFILE_SCHEMA,
+  summarizeSurfaceLedger,
+} from '@/lib/cdf'
 import type {
   AppearanceMode,
   AppearanceSelection,
@@ -364,6 +369,12 @@ export function AppearanceSettings() {
         </SettingsBox>
       </SettingsSection>
       <SettingsSection
+        title="Design profile"
+        description="Versioned CDF 1.2 relationship profiles, independent UI and code scales, and reversible preview."
+      >
+        <CdfDesignProfileControls />
+      </SettingsSection>
+      <SettingsSection
         title="Customize"
         description="The preset chooses materials, layout and motion. Adjust anything else with a CSS snippet, or edit the full settings as JSON."
       >
@@ -436,6 +447,130 @@ function TextSizeControl({
         px
       </span>
     </div>
+  )
+}
+
+function CdfDesignProfileControls() {
+  const {
+    appearance,
+    preset,
+    overrides,
+    customProfiles,
+    previewBackup,
+    selectCdfProfile,
+    setOverrides,
+    beginPreview,
+    commitPreview,
+    cancelPreview,
+  } = useAppearance()
+  const profileOptions = [
+    {
+      value: 'compat-current',
+      label: BUILTIN_CDF_PROFILES['compat-current'].label,
+    },
+    {
+      value: 'theorem-calm-v12',
+      label: BUILTIN_CDF_PROFILES['theorem-calm-v12'].label,
+    },
+    {
+      value: 'theorem-expressive-v12',
+      label: BUILTIN_CDF_PROFILES['theorem-expressive-v12'].label,
+    },
+    ...Object.values(customProfiles).map((p) => ({
+      value: p.id,
+      label: `${p.label} (custom)`,
+    })),
+  ]
+  const ledgerSummary = summarizeSurfaceLedger()
+  const cdf = appearance.cdfProfile
+
+  return (
+    <SettingsBox>
+      <SettingsRow
+        title="Profile family"
+        description={`Active profile: ${cdf.profileId} @ ${cdf.profileRevision}.`}
+      >
+        <Select
+          items={profileOptions}
+          value={appearance.cdfProfileId}
+          onValueChange={(value) => {
+            if (typeof value === 'string') selectCdfProfile(value)
+          }}
+        >
+          <SelectTrigger
+            aria-label="Design profile"
+            data-appearance-recipe="ui.label"
+            className="w-56 max-w-full min-h-[max(2.25rem,var(--appearance-control-min))]"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            {profileOptions.map(({ value, label }) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </SettingsRow>
+      <SettingsRow
+        title="Interface scale"
+        description="Controls, sidebar titles and chrome labels, independent of prose."
+      >
+        <TextSizeControl
+          label="Interface text size"
+          value={appearance.scales.ui}
+          onChange={(ui) => setOverrides({ scales: { ui } })}
+        />
+      </SettingsRow>
+      <SettingsRow
+        title="Code scale"
+        description="Code blocks, diffs and structured inspectors, independent of prose."
+      >
+        <TextSizeControl
+          label="Code text size"
+          value={appearance.scales.code}
+          onChange={(code) => setOverrides({ scales: { code } })}
+        />
+      </SettingsRow>
+      <SettingsRow
+        title="Reversible preview"
+        description={
+          previewBackup
+            ? 'Previewing uncommitted changes. Commit to keep them or cancel to restore the prior state.'
+            : 'Snapshot your current appearance before experimenting with profile or density changes.'
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {previewBackup ? (
+            <>
+              <Button size="sm" onClick={commitPreview}>
+                Commit preview
+              </Button>
+              <Button size="sm" variant="outline" onClick={cancelPreview}>
+                Cancel preview
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => beginPreview({ preset, overrides })}
+            >
+              Start preview
+            </Button>
+          )}
+        </div>
+      </SettingsRow>
+      <SettingsRow
+        title="Resolved rhythm & census"
+        description={`Track gap ${cdf.trackGapPx}px · Group gap ${cdf.groupGapPx}px · Section gap ${cdf.sectionGapPx}px · Inspector ${Math.round(cdf.inspectorFraction * 100)}% (clamped ${cdf.minInspectorCssPx}–${cdf.maxInspectorCssPx}px).`}
+      >
+        <span data-appearance-recipe="metadata" className="text-ink-muted">
+          {`${ledgerSummary.migrated} migrated · ${ledgerSummary.compatRetained} compat-retained (${ledgerSummary.total} surfaces)`}
+        </span>
+      </SettingsRow>
+    </SettingsBox>
   )
 }
 
@@ -564,6 +699,26 @@ function AppearanceImport({
     } catch {
       setInvalid(true)
       setMessage('Enter valid JSON.')
+      return
+    }
+    if (
+      candidate &&
+      typeof candidate === 'object' &&
+      !Array.isArray(candidate) &&
+      (candidate as { schema?: unknown }).schema === CDF_PROFILE_SCHEMA
+    ) {
+      const receipt = useAppearance
+        .getState()
+        .importCdfProfile(text ?? documentText)
+      if (!receipt.accepted) {
+        setInvalid(true)
+        setMessage(receipt.rejectedReason ?? 'Invalid CDF 1.2 profile.')
+        return
+      }
+      setInvalid(false)
+      setMessage(
+        `Design profile "${receipt.profileId}" (rev ${receipt.profileRevision}) imported.`,
+      )
       return
     }
     const parsed = appearanceDocumentSchema.safeParse(candidate)

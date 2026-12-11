@@ -349,7 +349,9 @@ export const ReplyText: FC<{
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault()
-                    if (event.shiftKey) {
+                    if (event.altKey && xanadu.onPlaceInSpatialStudio) {
+                      xanadu.onPlaceInSpatialStudio(block)
+                    } else if (event.shiftKey) {
                       xanadu.onToggleSelectSeed?.(block)
                     } else {
                       xanadu.onMoveToMargin?.(block)

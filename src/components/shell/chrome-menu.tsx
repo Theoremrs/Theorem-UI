@@ -2,6 +2,7 @@
 import { Menu } from '@base-ui/react/menu'
 import type { ComponentProps } from 'react'
 import { useMenuGlass } from '@/components/glass/menu-glass'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
 import { cn } from '@/lib/utils'
 
 export const menuItem =
@@ -30,9 +31,12 @@ export function ChromeMenuPopup({
   className?: string
 }) {
   const { attach: attachGlass, className: glassClass } = useChromeMenuGlass()
+  const profile = useScopedCdfProfile()
   return (
     <Menu.Popup
       data-appearance-part="popover"
+      data-cdf-profile={profile.profileId}
+      data-cdf-profile-revision={profile.profileRevision}
       {...props}
       ref={attachGlass}
       className={cn(glassClass, className)}

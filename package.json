@@ -67,7 +67,8 @@
     "oracle:code": "node scripts/design-oracles/review-code-contrast.mjs",
     "oracle:states": "node scripts/design-oracles/review-color-states.mjs",
     "oracle:touch": "node scripts/design-oracles/review-touch-rhythm.mjs",
-    "oracle:matrix": "node scripts/design-oracles/matrix.mjs"
+    "oracle:matrix": "node scripts/design-oracles/matrix.mjs",
+    "acceptance:cdf12-ssx10": "node scripts/acceptance/run-cdf12-ssx10.mjs"
   },
   "dependencies": {
     "@assistant-ui/core": "0.3.36",

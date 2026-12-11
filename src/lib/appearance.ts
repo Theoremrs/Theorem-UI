@@ -18,6 +18,17 @@ import {
   resolveLook,
   terminalOverrideSchema,
 } from './workbench/terminal-appearance'
+import {
+  BUILTIN_CDF_PROFILES,
+  importCdfProfilePayload,
+  resetProfileOverride,
+  resolveCdfProfile,
+} from './cdf/profiles'
+import type {
+  CdfProfileRecord,
+  ProfileImportReceipt,
+  ResolvedCdfProfile,
+} from './cdf/profiles'
 
 export const APPEARANCE_STORAGE_KEY = 'theorem-ui:appearance'
 export const APPEARANCE_VERSION = 1
@@ -332,6 +343,7 @@ const appearanceOptionsSchema = z
         delete materials['assistant-reading']
         return materials
       }),
+    cdfProfileId: z.string().min(1).max(80),
   })
   .partial()
 
@@ -397,7 +409,10 @@ export const DEFAULT_APPEARANCE: AppearanceSelection = {
   overrides: {},
 }
 
-export function resolveAppearance({ preset, overrides }: AppearanceSelection) {
+export function resolveAppearance(
+  { preset, overrides }: AppearanceSelection,
+  customProfiles?: Readonly<Record<string, CdfProfileRecord>>,
+) {
   const defaults = presetDefaults[preset]
   // An older saved custom palette predates the action/insight/series tokens.
   // Fill those from the default palette so the custom surface keeps a complete,
@@ -405,27 +420,53 @@ export function resolveAppearance({ preset, overrides }: AppearanceSelection) {
   const customPalette = overrides.customPalette
     ? completeCustomPalette(overrides.customPalette)
     : undefined
+  const defaultProfileId =
+    preset === 'expressive' ? 'theorem-expressive-v12' : 'theorem-calm-v12'
+  const requestedProfileId = overrides.cdfProfileId ?? defaultProfileId
+  const registry = { ...BUILTIN_CDF_PROFILES, ...customProfiles }
+  const activeProfileId =
+    requestedProfileId in registry ? requestedProfileId : defaultProfileId
+  const resolvedMaterials: Record<SurfaceRole, Material> = {
+    ...defaults.materials,
+    ...overrides.materials,
+    'assistant-reading': 'flat' as const,
+    // The chart frame is glass by default (owner, 2026-11-19); its plotted
+    // data stays on a stable reading surface. An explicit override wins.
+    chart: overrides.materials?.chart ?? ('glass' as const),
+  }
+  const resolvedScales = { content: 1, ui: 1, code: 1, ...overrides.scales }
+  const resolvedDensity = overrides.density ?? 'comfortable'
+  const resolvedMotion = overrides.motion ?? 'system'
+  const resolvedPalette = overrides.palette ?? 'github-sharp'
+  const cdfProfile: ResolvedCdfProfile = resolveCdfProfile({
+    profileId: activeProfileId,
+    registry,
+    personalPreferences: {
+      palette: resolvedPalette,
+      density: resolvedDensity,
+      scales: overrides.scales,
+      materials: overrides.materials,
+      motion: overrides.motion,
+    },
+  })
+
   return {
     preset,
-    palette: overrides.palette ?? 'github-sharp',
+    palette: resolvedPalette,
     customPalette,
     font: overrides.font,
-    density: overrides.density ?? 'comfortable',
+    density: resolvedDensity,
     reading: overrides.reading ?? 'comfortable',
     layout: overrides.layout ?? 'conversation',
-    motion: overrides.motion ?? 'system',
+    motion: resolvedMotion,
     css: overrides.css ?? '',
     terminal: overrides.terminal,
-    scales: { content: 1, ui: 1, code: 1, ...overrides.scales },
-    materials: {
-      ...defaults.materials,
-      ...overrides.materials,
-      'assistant-reading': 'flat' as const,
-      // The chart frame is glass by default (owner, 2026-11-19); its plotted
-      // data stays on a stable reading surface. An explicit override wins.
-      chart: overrides.materials?.chart ?? ('glass' as const),
-    },
+    scales: resolvedScales,
+    materials: resolvedMaterials,
     life: defaults.life,
+    cdfProfileId: cdfProfile.profileId,
+    cdfProfileRevision: cdfProfile.profileRevision,
+    cdfProfile,
   }
 }
 
@@ -546,10 +587,19 @@ export function migrateLegacyAppearance(
 
 interface AppearanceState extends AppearanceSelection {
   appearance: ResolvedAppearance
+  customProfiles: Record<string, CdfProfileRecord>
+  previewBackup: AppearanceSelection | null
+  lastImportReceipt: ProfileImportReceipt | null
   selectPreset: (preset: AppearancePreset) => void
+  selectCdfProfile: (profileId: string) => void
   setOverrides: (overrides: AppearanceOverrides) => void
+  resetOverrideKey: (fieldPath: string) => void
   resetOverrides: () => void
   loadSelection: (selection: AppearanceSelection) => void
+  beginPreview: (selection: AppearanceSelection) => void
+  commitPreview: () => void
+  cancelPreview: () => void
+  importCdfProfile: (rawJson: string) => ProfileImportReceipt
 }
 
 function initialAppearance() {
@@ -563,24 +613,54 @@ function initialAppearance() {
 }
 
 const initial = initialAppearance()
-const withResolved = (selection: AppearanceSelection) => ({
+const withResolved = (
+  selection: AppearanceSelection,
+  customProfiles?: Readonly<Record<string, CdfProfileRecord>>,
+) => ({
   ...selection,
-  appearance: resolveAppearance(selection),
+  appearance: resolveAppearance(selection, customProfiles),
 })
 
 export const useAppearance = create<AppearanceState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       ...withResolved(initial),
+      customProfiles: {},
+      previewBackup: null,
+      lastImportReceipt: null,
       selectPreset: (preset) =>
-        set((state) =>
-          withResolved(
+        set((state) => {
+          const nextOverrides = { ...state.overrides }
+          // Clear automatic preset-tied profile ID when user switches preset directly, unless custom imported.
+          if (
+            nextOverrides.cdfProfileId === 'theorem-calm-v12' ||
+            nextOverrides.cdfProfileId === 'theorem-expressive-v12'
+          ) {
+            delete nextOverrides.cdfProfileId
+          }
+          return withResolved(
             appearanceSelectionSchema.parse({
               preset,
-              overrides: state.overrides,
+              overrides: nextOverrides,
             }),
-          ),
-        ),
+            state.customProfiles,
+          )
+        }),
+      selectCdfProfile: (profileId) =>
+        set((state) => {
+          const preset: AppearancePreset =
+            profileId === 'theorem-expressive-v12'
+              ? 'expressive'
+              : profileId === 'theorem-calm-v12' ||
+                  profileId === 'compat-current'
+                ? 'calm'
+                : state.preset
+          const overrides = appearanceOverridesSchema.parse({
+            ...state.overrides,
+            cdfProfileId: profileId,
+          })
+          return withResolved({ preset, overrides }, state.customProfiles)
+        }),
       setOverrides: (patch) =>
         set((state) => {
           const overrides = appearanceOverridesSchema.parse({
@@ -593,12 +673,87 @@ export const useAppearance = create<AppearanceState>()(
               ? { ...state.overrides.materials, ...patch.materials }
               : state.overrides.materials,
           })
-          return withResolved({ preset: state.preset, overrides })
+          return withResolved(
+            { preset: state.preset, overrides },
+            state.customProfiles,
+          )
+        }),
+      resetOverrideKey: (fieldPath) =>
+        set((state) => {
+          const cleaned = resetProfileOverride(
+            state.overrides as Record<string, unknown>,
+            fieldPath,
+          )
+          const overrides = appearanceOverridesSchema.parse(cleaned)
+          return withResolved(
+            { preset: state.preset, overrides },
+            state.customProfiles,
+          )
         }),
       resetOverrides: () =>
-        set(({ preset }) => withResolved({ preset, overrides: {} })),
+        set(({ preset, customProfiles }) => ({
+          ...withResolved({ preset, overrides: {} }, customProfiles),
+          previewBackup: null,
+        })),
       loadSelection: (selection) =>
-        set(withResolved(appearanceSelectionSchema.parse(selection))),
+        set((state) =>
+          withResolved(
+            appearanceSelectionSchema.parse(selection),
+            state.customProfiles,
+          ),
+        ),
+      beginPreview: (selection) =>
+        set((state) => ({
+          ...withResolved(
+            appearanceSelectionSchema.parse(selection),
+            state.customProfiles,
+          ),
+          previewBackup: state.previewBackup ?? {
+            preset: state.preset,
+            overrides: structuredClone(state.overrides),
+          },
+        })),
+      commitPreview: () => set({ previewBackup: null }),
+      cancelPreview: () =>
+        set((state) => {
+          if (!state.previewBackup) return {}
+          return {
+            ...withResolved(state.previewBackup, state.customProfiles),
+            previewBackup: null,
+          }
+        }),
+      importCdfProfile: (rawJson) => {
+        const state = get()
+        const { receipt, profile } = importCdfProfilePayload(rawJson, {
+          ...BUILTIN_CDF_PROFILES,
+          ...state.customProfiles,
+        })
+        if (!receipt.accepted || !profile) {
+          set({ lastImportReceipt: receipt })
+          return receipt
+        }
+        const customProfiles = {
+          ...state.customProfiles,
+          [profile.id]: profile,
+        }
+        const nextOverrides = appearanceOverridesSchema.parse({
+          ...state.overrides,
+          ...(profile.values.density ? { density: profile.values.density } : {}),
+          ...(profile.values.scales
+            ? { scales: { ...state.overrides.scales, ...profile.values.scales } }
+            : {}),
+          cdfProfileId: profile.id,
+        })
+        set({
+          customProfiles,
+          lastImportReceipt: receipt,
+          ...withResolved(
+            { preset: state.preset, overrides: nextOverrides },
+            customProfiles,
+          ),
+        })
+        return receipt
+      },
     }),
     {
       name: APPEARANCE_STORAGE_KEY,
@@ -626,11 +781,42 @@ export const useSurfaceMaterial = (role: SurfaceRole) =>
 function applyAppearance(appearance: ResolvedAppearance) {
   const root = document.documentElement
   root.dataset.appearancePreset = appearance.preset
+  root.dataset.cdfProfile = appearance.cdfProfileId
+  root.dataset.cdfProfileRevision = appearance.cdfProfileRevision
   root.dataset.palette = appearance.palette
   root.dataset.density = appearance.density
   root.dataset.readingWidth = appearance.reading
   root.dataset.appearanceMotion = appearance.motion
   root.dataset.appearanceState = JSON.stringify(appearance)
+  root.style.setProperty('--cdf-unit', `${appearance.cdfProfile.unitCssPx}px`)
+  root.style.setProperty(
+    '--cdf-track-gap',
+    `${appearance.cdfProfile.trackGapPx}px`,
+  )
+  root.style.setProperty(
+    '--cdf-group-gap',
+    `${appearance.cdfProfile.groupGapPx}px`,
+  )
+  root.style.setProperty(
+    '--cdf-section-gap',
+    `${appearance.cdfProfile.sectionGapPx}px`,
+  )
+  root.style.setProperty(
+    '--cdf-min-main',
+    `${appearance.cdfProfile.minMainCssPx}px`,
+  )
+  root.style.setProperty(
+    '--cdf-min-inspector',
+    `${appearance.cdfProfile.minInspectorCssPx}px`,
+  )
+  root.style.setProperty(
+    '--cdf-max-inspector',
+    `${appearance.cdfProfile.maxInspectorCssPx}px`,
+  )
+  root.style.setProperty(
+    '--cdf-inspector-fraction',
+    `${appearance.cdfProfile.inspectorFraction}`,
+  )
   for (const role of SURFACE_ROLES)
     root.setAttribute(`data-material-${role}`, appearance.materials[role])
   // Only a chosen size goes on the root, so custom CSS can set the rest

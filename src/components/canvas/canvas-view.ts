@@ -34,6 +34,9 @@ type CanvasView = {
   editing: string | undefined
   /** The card just added, which springs in and takes the selection. */
   arriving: string | undefined
+  /** Whether Spaces renders the flat 2D board or the orbitable 3D Spatial Studio (SSX 1.0). */
+  surfaceMode: 'board-2d' | 'spatial-3d'
+  setSurfaceMode: (mode: 'board-2d' | 'spatial-3d') => void
 }
 
 export const useCanvasView = create<CanvasView>()((set, get) => ({
@@ -83,4 +86,6 @@ export const useCanvasView = create<CanvasView>()((set, get) => ({
   spaceId: undefined,
   title: undefined,
   notice: undefined,
+  surfaceMode: 'board-2d',
+  setSurfaceMode: (surfaceMode) => set({ surfaceMode }),
 }))

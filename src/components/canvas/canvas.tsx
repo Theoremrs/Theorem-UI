@@ -101,6 +101,7 @@ import { NoteNodeView } from './note-node'
 import type { NoteNode } from './note-node'
 import { FALLBACK_CANVAS_TITLE, SpaceNodeView } from './space-node'
 import type { SpaceNode } from './space-node'
+import { SpatialViewport } from './spatial-viewport'
 import { EDIT_ZOOM } from './zoom'
 
 // Board actions in the right-click menu, as Notes installs Export as Markdown.
@@ -973,6 +974,14 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
             title={space.title}
             onError={(message) => useCanvasView.setState({ notice: message })}
           />
+          <Button
+            variant="outline"
+            size="xs"
+            aria-label="Open 3D Spatial Studio"
+            onClick={() => useCanvasView.getState().setSurfaceMode('spatial-3d')}
+          >
+            Spatial 3D
+          </Button>
         </Panel>
         {selectedConnection && (
           <Panel position="top-left">
@@ -1042,6 +1051,8 @@ export function Canvas() {
   const { project, isPending } = useActiveProject()
   const crumb = useCanvasView((s) => s.trail.at(-1))
   const setProject = useCanvasView((s) => s.setProject)
+  const surfaceMode = useCanvasView((s) => s.surfaceMode)
+  const setSurfaceMode = useCanvasView((s) => s.setSurfaceMode)
   const projectId = project?.projectId
   useLayoutEffect(() => {
     if (projectId) setProject(projectId)
@@ -1052,6 +1063,15 @@ export function Canvas() {
         {isPending ? 'Loading the project…' : 'No project to show.'}
       </p>
     )
+  if (surfaceMode === 'spatial-3d') {
+    return (
+      <SpatialViewport
+        viewId={`view:project:${project.projectId}`}
+        canvasId="canvas:studio-main"
+        onSwitchTo2DBoard={() => setSurfaceMode('board-2d')}
+      />
+    )
+  }
   const seed: SpaceSeed = crumb
     ? { kind: 'custom', ...crumb }
     : projectSeed(project.projectId, project.title)
