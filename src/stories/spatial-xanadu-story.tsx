@@ -179,7 +179,11 @@ export function Cdf12Ssx10ProbeHarnessStory() {
       data-probe-mode={mode}
       className="min-h-dvh w-full bg-background text-ink"
     >
-      {mode === 'layout' && <LayoutProbeMount config={config} />}
+      {/* Each layout case is a fresh mount, so resize hysteresis from the previous case
+          does not carry over. */}
+      {mode === 'layout' && (
+        <LayoutProbeMount key={JSON.stringify(config)} config={config} />
+      )}
       {mode === 'typography' && <TypographyProbeMount config={config} />}
       {mode === 'usable_region' && <UsableRegionProbeMount config={config} />}
       {mode === 'material' && <MaterialProbeMount config={config} />}

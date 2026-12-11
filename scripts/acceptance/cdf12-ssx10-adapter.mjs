@@ -739,8 +739,8 @@ async function runScenario(request) {
           .fromArray(rendered.projectionMatrix)
           .multiply(new THREE.Matrix4().fromArray(rendered.viewMatrix))
         const ndc = new THREE.Vector3(...rendered.sceneZUp).applyMatrix4(viewProjection)
-        const [vw, vh] = c.viewport_css
-        const screenCss = [((ndc.x + 1) / 2) * vw, ((1 - ndc.y) / 2) * vh]
+        const [vx, vy, vw, vh] = c.viewport_css
+        const screenCss = [vx + ((ndc.x + 1) / 2) * vw, vy + ((1 - ndc.y) / 2) * vh]
         const roundtripZUp = new THREE.Vector3(ndc.x, ndc.y, ndc.z).applyMatrix4(
           viewProjection.clone().invert(),
         )
