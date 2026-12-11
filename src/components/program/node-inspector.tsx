@@ -21,6 +21,7 @@ import { Alert, AlertDescription } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Empty, EmptyDescription, EmptyHeader } from '@/components/coss/empty'
+import { Input } from '@/components/coss/input'
 import { Label } from '@/components/coss/label'
 import { Textarea } from '@/components/coss/textarea'
 import type {
@@ -41,7 +42,11 @@ import {
   programKeys,
 } from '@/lib/program/api'
 import type { CompoundChange } from '@/lib/program/api'
-import { declaredParameters, isLongParameter } from '@/lib/program/parameters'
+import {
+  declaredParameters,
+  formatDisplayLabel,
+  isLongParameter,
+} from '@/lib/program/parameters'
 import type { Parameter } from '@/lib/program/parameters'
 import { useProgramDoc } from '@/lib/program/store'
 import { affectedNeighborhood } from '@/lib/program/compute'
@@ -49,7 +54,13 @@ import { describeError } from '@/lib/theorem/client'
 import { callTool, fetchSpill } from '@/lib/theorem/native'
 import { useCodeMirrorTheme } from '@/lib/codemirror-theme'
 import { Affordances, Attachments, NodeDiagnostics } from './node-compute'
+import { ComponentStackEditor } from './component-stack-editor'
+import type {
+  NodeComponentEntry,
+  PromotedParameterPort,
+} from '@/lib/canvas/component-stack'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
+import { ParameterWidgets } from './parameter-widgets'
 import { AuthorityChoice } from './standing-sections'
 
 const SEMIRINGS = [
@@ -125,9 +136,9 @@ function CheckField({
   onChange: (next: boolean) => void
 }) {
   return (
-    <Label className="gap-1.5 text-xs font-normal text-ink sm:text-xs">
+    <Label className="gap-1.5 font-sans text-xs font-medium text-ink sm:text-xs">
       <Checkbox checked={checked} onCheckedChange={(next) => onChange(next)} />
-      {label}
+      {formatDisplayLabel(label)}
     </Label>
   )
 }
@@ -212,7 +223,13 @@ function LongParameter({
 
 function KindFields({ node }: { node: ProgramNode }) {
   const patchNode = useProgramDoc((doc) => doc.patchNode)
-  const long = declaredParameters(node).filter(isLongParameter)
+  const declared = declaredParameters(node)
+  const long = declared.filter(isLongParameter)
+  const inlineCount = declared.filter(
+    (parameter) =>
+      !isLongParameter(parameter) &&
+      !node.inputs.some((port) => port.id === parameter.name),
+  ).length
   const {
     id: _id,
     block_id: _block,
@@ -228,13 +245,20 @@ function KindFields({ node }: { node: ProgramNode }) {
     pinned_content_id: _pinned,
     ...rest
   } = node as unknown as Record<string, unknown>
-  // These blocks are set through their own editors; what they run is theirs, not a raw field.
+  // Declared parameters are edited through their typed widgets; keep raw fields for everything else.
   const fields = Object.entries(rest).filter(
     ([name]) =>
-      long.length === 0 || (name !== 'affordance_id' && name !== 'parameters'),
+      (declared.length === 0 || name !== 'parameters') &&
+      (long.length === 0 || name !== 'affordance_id') &&
+      !(
+        (node.block_id.startsWith('theorem.spatial.') ||
+          node.block_id.startsWith('theorem.media.')) &&
+        (name === 'expression_root' || name === 'selector' || name === 'sink_id')
+      ),
   )
   return (
     <>
+      {inlineCount > 0 && <ParameterWidgets node={node} compact={false} />}
       {fields.map(([name, value]) => (
         <FieldEditor
           key={`${node.id}:${name}`}
@@ -274,9 +298,24 @@ function FieldEditor({
     setText(shown)
   }
   const [invalid, setInvalid] = useState(false)
-  const label = name.replaceAll('_', ' ')
+  const label = formatDisplayLabel(name)
   if (typeof value === 'boolean') {
     return <CheckField label={label} checked={value} onChange={onCommit} />
+  }
+  if (name === 'effect' && (value === 'advisory' || value === 'external')) {
+    return (
+      <Labeled label={label}>
+        <Choice
+          label={label}
+          value={value}
+          options={[
+            { value: 'advisory', label: 'Advisory' },
+            { value: 'external', label: 'External' },
+          ]}
+          onChange={onCommit}
+        />
+      </Labeled>
+    )
   }
   const commit = () => {
     if (isText) return onCommit(text)
@@ -287,14 +326,28 @@ function FieldEditor({
       setInvalid(true)
     }
   }
+  const isSingleLineText = isText && !text.includes('\n') && text.length < 80
   return (
     <Labeled label={label}>
-      {isText ? (
+      {isSingleLineText ? (
+        <Input
+          aria-label={label}
+          size="sm"
+          className="font-sans text-xs sm:text-xs"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.currentTarget.blur()
+            }
+          }}
+        />
+      ) : isText ? (
         <Textarea
           size="sm"
-          // A short value keeps one row; the kit's minimum height would hold three.
-          className={text.length < 60 ? '[&_textarea]:min-h-0' : undefined}
-          rows={text.length < 60 ? 1 : 3}
+          className="font-sans text-xs sm:text-xs"
+          rows={3}
           value={text}
           onChange={(event) => setText(event.target.value)}
           onBlur={commit}
@@ -349,6 +402,58 @@ function ValueView({ value }: { value: ProgramValueRef }) {
   )
 }
 
+function OutputMediaSummary({ value }: { value: ProgramValueRef }) {
+  if (value.storage !== 'inline' || !value.value || typeof value.value !== 'object') {
+    return null
+  }
+  const raw = value.value as Record<string, unknown>
+  const contentUrl =
+    typeof raw.contentUrl === 'string'
+      ? raw.contentUrl
+      : typeof raw.previewContentUrl === 'string'
+        ? raw.previewContentUrl
+        : undefined
+  const receipt =
+    raw.receipt && typeof raw.receipt === 'object'
+      ? (raw.receipt as Record<string, unknown>)
+      : undefined
+  const controlConsumed =
+    typeof raw.controlConsumed === 'boolean'
+      ? raw.controlConsumed
+      : typeof receipt?.controlConsumed === 'boolean'
+        ? receipt.controlConsumed
+        : undefined
+  const effectiveMode =
+    receipt?.effectiveMode && typeof receipt.effectiveMode === 'object'
+      ? String((receipt.effectiveMode as Record<string, unknown>).mode ?? '')
+      : undefined
+  if (!contentUrl && controlConsumed === undefined) return null
+  return (
+    <div className="flex flex-col gap-1.5 rounded-md border border-separator bg-sheet p-2">
+      {contentUrl ? (
+        <img
+          src={contentUrl}
+          alt={typeof raw.assetId === 'string' ? raw.assetId : 'Node output preview'}
+          loading="lazy"
+          className="max-h-56 w-full rounded object-contain"
+        />
+      ) : null}
+      {controlConsumed !== undefined ? (
+        <div className="flex items-center justify-between gap-2 font-sans text-xs">
+          <Badge variant={controlConsumed ? 'secondary' : 'outline'} size="sm">
+            {controlConsumed ? '3D control active' : 'Control off'}
+          </Badge>
+          {effectiveMode ? (
+            <span className="text-ink-muted">
+              {formatDisplayLabel(effectiveMode)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function Output({ inspection }: { inspection: ProgramNodeInspection }) {
   const pins = useProgramDoc((doc) => doc.layout.pins)
   const setPins = useProgramDoc((doc) => doc.setPins)
@@ -357,6 +462,7 @@ function Output({ inspection }: { inspection: ProgramNodeInspection }) {
   const output = inspection.outputs
   return (
     <>
+      {output && <OutputMediaSummary value={output} />}
       {output && <ValueView value={output} />}
       {inspection.stale && (
         <Notice variant="warning">
@@ -492,7 +598,7 @@ function WhyTree({ node, target }: { node: WhyNode; target: string }) {
         <span className="min-w-0 truncate">{node.node_id}</span>
         {node.is_assumption && (
           <Badge variant="outline" size="sm" className="text-ink-muted">
-            assumption
+            Assumption
           </Badge>
         )}
       </p>
@@ -560,7 +666,7 @@ function Derivation({ derivationId }: { derivationId: string }) {
             const fold = folds[index]!
             return (
               <Fragment key={semiring}>
-                <dt className="text-ink-muted">{semiring}</dt>
+                <dt className="text-ink-muted">{formatDisplayLabel(semiring)}</dt>
                 <dd className="min-w-0">
                   <ToolError error={fold.error} />
                   {fold.data && <Json value={fold.data.value} />}
@@ -595,7 +701,7 @@ function useCompoundChange() {
       })
     } else {
       void client.invalidateQueries({ queryKey: programKeys.list() })
-      void navigate({ to: '/canvas', search: { program: saved.node_id } })
+      void navigate({ to: '/spaces', search: { program: saved.node_id } })
     }
   }
 }
@@ -645,7 +751,7 @@ function Compound({
     },
     onSuccess: (saved) => {
       void client.invalidateQueries({ queryKey: programKeys.list() })
-      void navigate({ to: '/canvas', search: { program: saved.node_id } })
+      void navigate({ to: '/spaces', search: { program: saved.node_id } })
     },
   })
   const expandedHere =
@@ -737,6 +843,9 @@ export function NodeInspector() {
   const inspection = useProgramDoc((doc) =>
     doc.selected ? doc.receipt?.inspections[doc.selected] : undefined,
   )
+  const runtimeReceipt = useProgramDoc((doc) =>
+    doc.selected ? doc.receipt?.runtime_receipts?.[doc.selected] : undefined,
+  )
   const refusal = useProgramDoc((doc) =>
     doc.run?.failureNode === doc.selected ? doc.run?.failure : undefined,
   )
@@ -759,7 +868,7 @@ export function NodeInspector() {
   return (
     <div key={node.id}>
       <Section
-        title={node.id}
+        title={node.contract?.name || formatDisplayLabel(node.id)}
         action={
           <Button size="xs" variant="ghost" onClick={() => removeNode(node.id)}>
             Delete
@@ -768,7 +877,7 @@ export function NodeInspector() {
       >
         <p className="flex items-center gap-1.5">
           <Badge variant="outline" size="sm" className="text-ink-muted">
-            {node.kind.replace('_', ' ')}
+            {formatDisplayLabel(node.kind)}
           </Badge>
           <span className="min-w-0 truncate">{node.block_id}</span>
         </p>
@@ -790,9 +899,19 @@ export function NodeInspector() {
         {refusal && advisory && <AuthorityChoice />}
         <KindFields node={node} />
       </Section>
+      {inspection?.inputs && (
+        <Section title="Inputs">
+          <ValueView value={inspection.inputs} />
+        </Section>
+      )}
       {inspection && (
         <Section title="Output">
           <Output inspection={inspection} />
+        </Section>
+      )}
+      {runtimeReceipt !== undefined && (
+        <Section title="Runtime receipt">
+          <Json value={runtimeReceipt} />
         </Section>
       )}
       <NodeDiagnostics nodeId={node.id} />
@@ -816,10 +935,75 @@ export function NodeInspector() {
           <Derivation derivationId={derivationId} />
         </Section>
       )}
+      <Section title="Component stack & port promotion">
+        <NodeComponentStackPanel key={node.id} node={node} />
+      </Section>
       <Section title="Contract">
         <p className="text-ink">{node.contract.description}</p>
         <Json value={node.contract.capabilities} />
       </Section>
     </div>
+  )
+}
+
+function NodeComponentStackPanel({ node }: { node: ProgramNode }) {
+  const promoteParameter = useProgramDoc((doc) => doc.promoteParameter)
+  const demoteParameter = useProgramDoc((doc) => doc.demoteParameter)
+  const program = useProgramDoc((doc) => doc.program)
+  const contentId = useProgramDoc((doc) => doc.contentId)
+  const declared = useMemo(() => declaredParameters(node), [node])
+
+  const [components, setComponents] = useState<NodeComponentEntry[]>(() =>
+    declared.map((param, index) => ({
+      id: `param:${param.name}`,
+      slot: 'parameter',
+      label: param.title,
+      enabled: true,
+      displayOrder: index,
+      config: {
+        value: node.parameters?.[param.name] ?? param.defaultValue ?? '',
+        shape: param.portShape ?? 'theorem.value.v1',
+      },
+    })),
+  )
+
+  const promotedPorts: PromotedParameterPort[] = useMemo(
+    () =>
+      declared
+        .filter((param) => node.inputs.some((input) => input.id === param.name))
+        .map((param) => ({
+          portId: `port:param:${param.name}`,
+          direction: 'input' as const,
+          parameterPath: `components.param:${param.name}.value`,
+          componentId: `param:${param.name}`,
+          shapeId: param.portShape ?? 'theorem.value.v1',
+          suppliedBy: 'connection' as const,
+        })),
+    [declared, node.inputs],
+  )
+
+  return (
+    <ComponentStackEditor
+      nodeId={node.id}
+      nodeLabel={node.contract.name || node.id}
+      nestingKind={node.kind === 'compound' ? 'executable_composition' : 'visual_group'}
+      programContentId={contentId ?? `program:${program?.name ?? 'draft'}`}
+      definitionDefaults={{}}
+      instanceOverrides={
+        (node.parameters as Record<string, unknown> | undefined) ?? {}
+      }
+      components={components}
+      promotedPorts={promotedPorts}
+      sealedPolicy={{ sealedFields: [], compiledReplicationFloor: 1 }}
+      onChangeComponents={setComponents}
+      onPromoteParameter={(port) => {
+        const paramName = port.componentId.replace(/^param:/, '')
+        promoteParameter(node.id, paramName, port.shapeId)
+      }}
+      onDemotePort={(portId) => {
+        const paramName = portId.replace(/^port:param:/, '')
+        demoteParameter(node.id, paramName)
+      }}
+    />
   )
 }

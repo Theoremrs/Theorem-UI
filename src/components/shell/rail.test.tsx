@@ -189,24 +189,26 @@ test('the rail keeps the order destinations were dragged into', () => {
     'pages',
     'vault',
     'spaces',
-    'canvas',
     'ide',
   ])
   // A mode the saved order does not name follows in its default place.
-  expect(modes(['ide', 'chat', 'canvas'])).toEqual([
+  expect(modes(['ide', 'chat', 'spaces'])).toEqual([
     'ide',
     'chat',
-    'canvas',
+    'spaces',
     'index',
     'notes',
     'pages',
     'vault',
-    'spaces',
   ])
-  // Records moved into the Index; an order saved while the CRM had its own
-  // place on the rail still lists only the destinations there are.
+  // Records moved into the Index and Canvas moved into Spaces; an order saved
+  // while those retired modes had their own rail slots still lists only active destinations.
   expect(
-    modes(['crm' as Parameters<typeof orderModes>[0][number], 'ide']),
+    modes([
+      'crm' as Parameters<typeof orderModes>[0][number],
+      'canvas' as Parameters<typeof orderModes>[0][number],
+      'ide',
+    ]),
   ).toEqual([
     'ide',
     'chat',
@@ -215,7 +217,6 @@ test('the rail keeps the order destinations were dragged into', () => {
     'pages',
     'vault',
     'spaces',
-    'canvas',
   ])
 })
 
@@ -235,7 +236,7 @@ test('Alt and an arrow move a destination without opening it', async () => {
   await press('ArrowUp')
   await press('ArrowUp')
   const order = useShell.getState().railOrder
-  expect(order.slice(-3)).toEqual(['ide', 'spaces', 'canvas'])
+  expect(order.slice(-3)).toEqual(['ide', 'vault', 'spaces'])
   expect(router.state.location.pathname).toBe('/vault')
 
   const labels = () =>

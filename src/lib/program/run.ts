@@ -7,6 +7,8 @@ import { describeError, mutate, theorem } from '@/lib/theorem/client'
 import { NativeToolError } from '@/lib/theorem/native'
 import { loadRunReceipt } from './api'
 import type { ProgramAuthorization } from './api'
+import { computeNodeInputSignatures } from './freshness'
+import type { RunBasis } from './freshness'
 import { useProgramDoc } from './store'
 
 type Settlement = {
@@ -72,6 +74,7 @@ async function settle(
   runId: string,
   settlement: Settlement | undefined,
   signal: AbortSignal,
+  basis?: RunBasis,
 ) {
   const unsettled =
     settlement?.status && UNSETTLED_STATUSES.has(settlement.status)
@@ -83,7 +86,20 @@ async function settle(
   try {
     const receipt = await loadRunReceipt(runId)
     if (signal.aborted) return
-    useProgramDoc.getState().report(receipt)
+    const doc = useProgramDoc.getState()
+    const resolvedBasis: RunBasis | undefined = basis
+      ? {
+          ...basis,
+          runId: receipt.run_id,
+          reattachedMismatch:
+            basis.reattached &&
+            Boolean(doc.contentId) &&
+            Boolean(receipt.program_id) &&
+            doc.contentId !== receipt.program_id &&
+            !receipt.program_id.startsWith('program-'),
+        }
+      : undefined
+    useProgramDoc.getState().report(receipt, resolvedBasis)
     useProgramDoc.getState().runSettled(failure, stopped?.node_id)
   } catch (error) {
     if (signal.aborted) return
@@ -118,7 +134,15 @@ export async function startProgramRun(
   const doc = useProgramDoc.getState()
   if (!doc.program) return
   const program = doc.program
-  doc.beginRun()
+  const basis: RunBasis = {
+    definitionRevision: doc.definitionRevision,
+    nodeSignatures: computeNodeInputSignatures(
+      program,
+      doc.tweaks,
+      doc.layout.pins,
+    ),
+  }
+  doc.beginRun(undefined, basis)
   try {
     const started = await mutate((headers) =>
       theorem().programs.startRun(
@@ -137,6 +161,7 @@ export async function startProgramRun(
       started.run_id,
       await followToEnd(started.run_id, controller.signal),
       controller.signal,
+      { ...basis, runId: started.run_id },
     )
   } catch (error) {
     if (!controller.signal.aborted) {
@@ -159,8 +184,17 @@ export async function answerParkedRun(
   stopFollowing()
   const controller = new AbortController()
   following = controller
-  const { program } = useProgramDoc.getState()
+  const doc = useProgramDoc.getState()
+  const { program } = doc
   if (!program) return
+  const basis: RunBasis = {
+    definitionRevision: doc.definitionRevision,
+    nodeSignatures: computeNodeInputSignatures(
+      program,
+      doc.tweaks,
+      doc.layout.pins,
+    ),
+  }
   const started = await mutate((headers) =>
     theorem().programs.startRun(
       {
@@ -173,12 +207,13 @@ export async function answerParkedRun(
     ),
   )
   if (controller.signal.aborted) return
-  useProgramDoc.getState().beginRun(started.run_id)
+  useProgramDoc.getState().beginRun(started.run_id, { ...basis, runId: started.run_id })
   try {
     await settle(
       started.run_id,
       await followToEnd(started.run_id, controller.signal),
       controller.signal,
+      { ...basis, runId: started.run_id },
     )
   } catch (error) {
     // settle leaves the document alone once this follow was stopped.
@@ -186,6 +221,7 @@ export async function answerParkedRun(
       started.run_id,
       { status: 'failed', message: describeError(error) },
       controller.signal,
+      { ...basis, runId: started.run_id },
     )
   }
 }
@@ -195,12 +231,26 @@ export async function reattachProgramRun(runId: string) {
   stopFollowing()
   const controller = new AbortController()
   following = controller
-  useProgramDoc.getState().beginRun(runId)
+  const doc = useProgramDoc.getState()
+  const basis: RunBasis | undefined = doc.program
+    ? {
+        runId,
+        definitionRevision: doc.definitionRevision,
+        nodeSignatures: computeNodeInputSignatures(
+          doc.program,
+          doc.tweaks,
+          doc.layout.pins,
+        ),
+        reattached: true,
+      }
+    : undefined
+  useProgramDoc.getState().beginRun(runId, basis)
   try {
     await settle(
       runId,
       await followToEnd(runId, controller.signal),
       controller.signal,
+      basis,
     )
   } catch {
     // The run this pointer names is gone (a reset graph); there is nothing to show.

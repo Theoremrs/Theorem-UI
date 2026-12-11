@@ -825,6 +825,36 @@ export const STORIES: readonly StoryMeta[] = [
       '/api/chat/v1/bootstrap',
     ],
   },
+  {
+    id: 'programmable-canvas-stack',
+    title: 'Programmable Canvas 1.0: Node component stack, sealed fields, Graph Lisp source map, and shared canvas host',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'programmable-canvas-tracker',
+    title: 'Programmable Canvas 1.0: Zero-program tracker, dual assessment bars, shared metric views, and handoff panel',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'programmable-canvas-artifacts',
+    title: 'Programmable Canvas 1.0: Mixed editable artifact with live generated/edited images and isolated app installations',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'programmable-canvas-studio',
+    title: 'Programmable Canvas Studio: Real ProgramCanvas + NodeInspector + Registry Palette on SharedCanvasHost (4-pathway heterogeneous graph)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'programmable-canvas-chat-mixed',
+    title: 'Programmable Canvas Mixed Artifact: Live Chat part and Canvas EmbedBlock sharing one canonical server record',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,
     title: `Artifact: ${title}`,

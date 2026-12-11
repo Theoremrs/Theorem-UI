@@ -22,14 +22,9 @@ import type { ShellMode } from './shell-mode'
 export { useShellMode } from './shell-mode'
 export type { ShellMode } from './shell-mode'
 
-const Canvas = lazy(() =>
-  import('@/components/canvas/canvas').then((module) => ({
-    default: module.Canvas,
-  })),
-)
-const ProgramSurface = lazy(() =>
-  import('@/components/program/program-surface').then((module) => ({
-    default: module.ProgramSurface,
+const SpacesWorkbench = lazy(() =>
+  import('@/components/canvas/spaces-workbench').then((module) => ({
+    default: module.SpacesWorkbench,
   })),
 )
 const IdeFrame = lazy(() =>
@@ -63,7 +58,6 @@ export const MODES = [
   // there are any.
   { mode: 'vault', label: 'Vault', Mark: RailMark.Vault, folders: true },
   { mode: 'spaces', label: 'Spaces', Mark: RailMark.Spaces },
-  { mode: 'canvas', label: 'Canvas', Mark: RailMark.Canvas },
   { mode: 'ide', label: 'IDE', Mark: RailMark.Ide },
 ] as const
 
@@ -72,8 +66,7 @@ export const hasOwnView = (mode: ShellMode) =>
   mode === 'index' ||
   mode === 'notes' ||
   mode === 'pages' ||
-  mode === 'spaces' ||
-  mode === 'canvas'
+  mode === 'spaces'
 
 /**
  * Whether the file tree sits under the mode's own list. Notes keeps its own
@@ -103,7 +96,6 @@ export function useOpenMode() {
       if (next === 'pages') return navigate({ to: '/pages' })
       if (next === 'vault') return navigate({ to: '/vault' })
       if (next === 'spaces') return navigate({ to: '/spaces' })
-      if (next === 'canvas') return navigate({ to: '/canvas' })
       if (next === 'ide') return navigate({ to: '/ide' })
       const threadId = useShell.getState().chatThreadId
       return threadId
@@ -143,7 +135,12 @@ export function ModeView({
       <div hidden={!showThread} className="h-full">
         <LifeBackdrop>
           <XanaduThreadWorkspace>
-            <Thread covered={mode !== 'chat'} concealed={concealed} />
+            <Thread
+              covered={mode !== 'chat'}
+              concealed={concealed}
+              composerFloating={concealed || mode === 'spaces'}
+              composerPerch={mode !== 'spaces'}
+            />
           </XanaduThreadWorkspace>
         </LifeBackdrop>
       </div>
@@ -159,8 +156,7 @@ export function ModeView({
         {mode === 'index' && <IndexMode />}
         {mode === 'notes' && <NotesView docked={docked} actions={actions} />}
         {mode === 'pages' && <PagesView />}
-        {mode === 'spaces' && <Canvas />}
-        {mode === 'canvas' && <ProgramSurface />}
+        {mode === 'spaces' && <SpacesWorkbench />}
       </Suspense>
     </>
   )

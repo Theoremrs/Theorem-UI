@@ -4,6 +4,12 @@ import { applyPlacement } from '@/lib/theorem/organization'
 import type { PlacementChange } from '@/lib/theorem/organization'
 import type { LibraryItem } from '@/lib/theorem/project-context'
 import type { Review, ReviewResponse } from '@/lib/theorem/reviews'
+import {
+  STUDIO_CAPABILITY_GRAPH,
+  STUDIO_MEDIA_ASSETS,
+  STUDIO_MIXED_ARTIFACT,
+} from './fixtures/programmable-studio'
+import type { MixedArtifactWire } from '@/lib/tracker/api'
 import type { FakeRoutes } from './fake-theorem'
 import {
   canvasSpaceFixture,
@@ -59,6 +65,7 @@ export type StoryRouteOptions = {
 export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeRoutes {
   const organization = organizationFixture(now)
   let review: Review = reviewFixture(now)
+  let mixedArtifact: MixedArtifactWire = structuredClone(STUDIO_MIXED_ARTIFACT)
   const projects = organization.projects.map((project) => ({
     schema: 'theorem.chat.project.v1',
     projectId: project.projectId,
@@ -336,6 +343,27 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       notes.set(id, await writtenMarkdown(request))
       return { document: (await snapshot(id))?.summary }
     },
+    [`GET /api/spaces/v1`]: () => ({
+      spaces: [
+        ...[...spaces.values()].map((entry) => ({
+          revision: entry.revision,
+          space: {
+            id: entry.space.id,
+            title: entry.space.title,
+            archived: false,
+          },
+        })),
+        {
+          revision: 2,
+          space: { id: 'canvas:architecture', title: 'Architecture Exploration', archived: false },
+        },
+        {
+          revision: 1,
+          space: { id: 'canvas:sprint-review', title: 'Sprint Review Board', archived: false },
+        },
+      ],
+    }),
+    'GET /api/spaces/v1/capability-graph': () => STUDIO_CAPABILITY_GRAPH,
     [`GET /api/spaces/v1/:spaceId`]: ({ spaceId = '' }) =>
       spaces.get(decodeURIComponent(spaceId)) ?? missing(),
     [`PUT /api/spaces/v1/:spaceId`]: async ({ spaceId = '' }, request) => {
@@ -450,6 +478,93 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       return document?.sourceRevision
         ? outputsAnswer(document.sourceRevision, document.runs, request)
         : missing()
+    },
+    'POST /api/environment/v1/tools/:name/call': async ({ name = '' }, request) => {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+      if (name === 'programmable_graph') {
+        if (body.action === 'validate_edge') {
+          return { ok: true, result: { status: 'compatible' } }
+        }
+        if (body.action === 'validate') {
+          return { ok: true, result: { ok: true, checks: [] } }
+        }
+        return {
+          ok: true,
+          result: {
+            catalog: { entries: [] },
+            entries: [],
+            programs: [],
+            proposals: [],
+            tables: [],
+            versions: [],
+          },
+        }
+      }
+      if (name === 'graph_compute' || name === 'graph_lint') {
+        return {
+          ok: true,
+          result: {
+            available: true,
+            engines: [],
+            report: { verdict: 'ok', diagnostics: [] },
+          },
+        }
+      }
+      return {
+        ok: true,
+        result: {
+          tool: name,
+          results: [],
+          items: [],
+          entries: [],
+          programs: [],
+          proposals: [],
+          grants: [],
+          events: [],
+          affordances: [],
+          matches: [],
+          attachments: [],
+          ...(body.action ? { action: body.action } : {}),
+        },
+      }
+    },
+    'GET /api/media/v1/assets/:assetId': ({ assetId = '' }) => {
+      const decoded = decodeURIComponent(assetId)
+      const svg = STUDIO_MEDIA_ASSETS[decoded] ?? STUDIO_MEDIA_ASSETS[assetId]
+      return svg
+        ? new Response(svg, { headers: { 'content-type': 'image/svg+xml' } })
+        : missing()
+    },
+    'GET /api/artifacts/v1/mixed/:artifactId': ({ artifactId = '' }) =>
+      artifactId === mixedArtifact.artifactId
+        ? { artifact: mixedArtifact }
+        : missing(),
+    'POST /api/artifacts/v1/mixed/:artifactId/feedback': async (
+      { artifactId = '' },
+      request,
+    ) => {
+      if (artifactId !== mixedArtifact.artifactId) return missing()
+      const body = (await request.json()) as {
+        summary: string
+        slotId?: string
+        source?: NonNullable<MixedArtifactWire['feedback']>[number]['source']
+      }
+      const entry = {
+        feedbackId: `fb:story-${(mixedArtifact.feedback?.length ?? 0) + 1}`,
+        artifactRevision: mixedArtifact.revision,
+        slotId: body.slotId ?? null,
+        source: body.source ?? ('human_review' as const),
+        status: 'open' as const,
+        summary: body.summary,
+        issues: [],
+        authorPrincipal: 'user:Travis-Gilbert',
+        createdAtMs: Date.now(),
+      }
+      mixedArtifact = {
+        ...mixedArtifact,
+        feedback: [...(mixedArtifact.feedback ?? []), entry],
+      }
+      return { artifact: mixedArtifact, feedback: entry }
     },
   }
 }

@@ -1,6 +1,10 @@
 // SOURCING: zustand (the installed blocks, so a block installed later shows everywhere at once), the note's tools (note-tools.ts: the editor's own commands, pickers and Markdown insertion) and the theorem-embed fence (lib/theorem/embeds) as a typed block's stored form. Design amendment 1.2 §3: one effective registry supplies the shelf, the slash menu, the context menu, drops and programmatic insertion; after Craft web's Insert shelf (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d). No library models Theorem's block contract, so the registry is the app's own; the editor stays Milkdown's.
 import type { ComponentType } from 'react'
 import { create } from 'zustand'
+import type {
+  ContributionHost,
+  OptionalExecutionBinding,
+} from '@/lib/canvas/effective-catalog'
 import type { EmbedRef } from '@/lib/theorem/embeds'
 import { useNoteTools } from '../note-tools'
 import type { NoteTools } from '../note-tools'
@@ -63,6 +67,10 @@ export type BlockContribution = {
   version: number
   keywords?: readonly string[]
   effects?: readonly BlockEffect[]
+  /** Surfaces where this contribution can be discovered/rendered (B-04). */
+  hosts?: readonly ContributionHost[]
+  /** Present ONLY when this block binds an explicitly executable capability/operation (B-05). */
+  executionBinding?: OptionalExecutionBinding
   /**
    * For a block stored as a theorem-embed fence: the fence's kind, and what
    * draws it. A fence whose kind no installed block draws keeps its source

@@ -345,3 +345,36 @@ test('the float is an overlay of the frame, so what floats beside it keeps clear
   }
   expect(keepClearRegions()).not.toContain(float.track)
 })
+
+test('when the conversation track is hidden (Spaces mode), the composer floats across the workspace area without remounting', async () => {
+  const boxes = new Map<string, DOMRect>([
+    ['area', new DOMRect(240, 0, 1040, 760)],
+    ['track', new DOMRect(0, 0, 0, 0)],
+    ['footer', new DOMRect(0, 0, 0, 0)],
+    ['composer', new DOMRect(280, 660, 720, 88)],
+  ])
+  const { float, layer, slot, space, restore } = await shellWithComposer(boxes)
+  try {
+    const editor = document.createElement('textarea')
+    editor.value = 'build an image workflow'
+    layer.append(editor)
+    editor.focus()
+
+    expect(
+      placeComposer({ floating: true, layer, slot, space, float }),
+    ).toBe(true)
+    expect(layer.parentElement).toBe(float.track)
+    expect(document.activeElement).toBe(editor)
+    expect(editor.value).toBe('build an image workflow')
+    // Centered strictly inside [data-workspace-area] at Chat measure (never crossing sidebar or right edge).
+    const hostLeft = Number.parseFloat(float.host.style.left)
+    const hostWidth = Number.parseFloat(float.host.style.width)
+    expect(hostLeft).toBeGreaterThanOrEqual(240)
+    expect(hostLeft + hostWidth).toBeLessThanOrEqual(240 + 1040)
+    expect(hostWidth).toBeLessThanOrEqual(680)
+    expect(float.host.style.getPropertyValue('--appearance-composer-limit')).toBe('680px')
+    expect(float.host.style.bottom).toBe(`${window.innerHeight - (760 - 12)}px`)
+  } finally {
+    restore()
+  }
+})

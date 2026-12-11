@@ -118,7 +118,7 @@ export function ThreadMenuItems({
         <MenuLinkItem
           render={
             <Link
-              to="/canvas"
+              to="/spaces"
               search={{
                 sessions: scopeParam({ kind: 'tree', treeId: thread.threadId }),
               }}

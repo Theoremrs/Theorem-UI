@@ -1,4 +1,4 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 type CanvasSearch = {
   /** The node id of the standing program open on the canvas. */
@@ -9,6 +9,9 @@ type CanvasSearch = {
   sessions?: string
 }
 
+// Legacy `/canvas` route absorbed into `/spaces` (CW-31): keep deep links
+// (`/canvas?program=…`, `/canvas?view=…`, `/canvas?sessions=…`) resolvable
+// by redirecting cleanly into Spaces with all search parameters preserved.
 export const Route = createFileRoute('/_chat/canvas')({
   validateSearch: (search: Record<string, unknown>): CanvasSearch => {
     const out: CanvasSearch = {}
@@ -17,6 +20,13 @@ export const Route = createFileRoute('/_chat/canvas')({
       if (typeof value === 'string' && value) out[key] = value
     }
     return out
+  },
+  beforeLoad: ({ search }) => {
+    throw redirect({
+      to: '/spaces',
+      search,
+      replace: true,
+    })
   },
   component: () => null,
 })

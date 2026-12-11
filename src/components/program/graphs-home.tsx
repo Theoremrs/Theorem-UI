@@ -1,6 +1,6 @@
-// SOURCING: @xyflow/react (the empty canvas) over Theorem's list. What /canvas opens on with
-// no graph open. The sidebar lists the graphs, so this offers only what it cannot: a start.
-// Someone with no graphs yet goes straight to a blank one.
+// SOURCING: @xyflow/react (the empty canvas) over Theorem's list. What /spaces opens on with
+// no canvas selected. The sidebar lists free canvases and Spaces, so this offers a quick start.
+// Someone with no canvases yet goes straight to a blank unified canvas.
 import { useQuery } from '@tanstack/react-query'
 import { Background, BackgroundVariant, ReactFlow } from '@xyflow/react'
 import { useEffect, useRef } from 'react'
@@ -32,11 +32,16 @@ export function GraphsHome() {
       zoomOnDoubleClick={false}
       proOptions={{ hideAttribution: true }}
     >
-      <Background variant={BackgroundVariant.Dots} gap={16} size={1.5} />
+      <Background
+        variant={BackgroundVariant.Lines}
+        gap={28}
+        lineWidth={0.75}
+        color="color-mix(in oklab, var(--line-separator) 42%, transparent)"
+      />
       {graphs.data && !isNew && (
         <StartPanel
-          message="Pick a graph from the list, or start a new one."
-          action="New graph"
+          message="Pick a canvas from the sidebar, or start a new one."
+          action="New canvas"
           onAction={() => newGraph.mutate({})}
         />
       )}

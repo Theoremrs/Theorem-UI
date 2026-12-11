@@ -224,13 +224,13 @@ function Neighborhood() {
             {compute.data.seeds.length} seeds, {compute.data.engine}
             {compute.data.truncated && ', truncated'}
           </p>
-          <p className="truncate font-mono text-ink-faint">
+          <p className="truncate font-sans text-ink-faint">
             {compute.data.result_ref}
           </p>
           <ol className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
             {compute.data.affected.map((node) => (
               <li key={node.node_id} className="flex gap-2">
-                <span className="shrink-0 font-mono text-ink-faint">
+                <span className="shrink-0 font-sans text-ink-faint tabular-nums">
                   {node.hop}
                 </span>
                 <span className="min-w-0 truncate">
@@ -491,7 +491,7 @@ function LispNotebook() {
             {latest.root ?? latest.source}
           </dd>
           <dt className="text-ink-muted">Evidence</dt>
-          <dd className="truncate font-mono text-ink">{latest.receipt_id}</dd>
+          <dd className="truncate font-sans text-ink">{latest.receipt_id}</dd>
           <dt className="text-ink-muted">Result, {latest.status}</dt>
           <dd>
             <Json value={latest.output} />
@@ -946,7 +946,7 @@ function SpecDerive() {
         <Textarea
           size="sm"
           aria-label="Spec text"
-          className="font-mono"
+          className="font-sans text-xs sm:text-xs"
           rows={6}
           placeholder={
             '# SPEC-NAME-1.0\nRegister: execution\n\n## Deliverables\n\n- ...'
@@ -971,7 +971,7 @@ function SpecDerive() {
           </p>
           <ul className="flex flex-col gap-1">
             {receipt.record_ids.map((id) => (
-              <li key={id} className="truncate font-mono text-ink" title={id}>
+              <li key={id} className="truncate font-sans text-ink" title={id}>
                 {id}
               </li>
             ))}

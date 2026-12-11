@@ -59,11 +59,13 @@ function Diff({ pending }: { pending: PendingProposal }) {
 export function ProposalReview() {
   const nodeId = useProgramDoc((doc) => doc.nodeId)!
   const contentId = useProgramDoc((doc) => doc.contentId)
+  const hasNodes = useProgramDoc((doc) => (doc.program?.nodes.length ?? 0) > 0)
   const client = useQueryClient()
   const [index, setIndex] = useState(0)
   const [reason, setReason] = useState('')
   const [receipt, setReceipt] = useState<ProposalReceipt>()
   const proposals = useQuery({
+    enabled: Boolean(nodeId) && hasNodes,
     queryKey: programKeys.proposals(nodeId, contentId),
     queryFn: () => listProposals(nodeId, useProgramDoc.getState().program!),
     refetchInterval: 15_000,
@@ -121,6 +123,11 @@ export function ProposalReview() {
   })
   if (!pending) {
     if (proposals.isError) {
+      const msg =
+        proposals.error instanceof Error
+          ? proposals.error.message
+          : String(proposals.error)
+      if (!hasNodes || msg.includes('is not supported')) return null
       return (
         <Panel
           position="top-right"

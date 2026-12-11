@@ -22,11 +22,11 @@ import {
 } from '@/lib/program/api'
 import { answerParkedRun, startProgramRun } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
+import { formatDisplayLabel } from '@/lib/program/parameters'
 import { describeError } from '@/lib/theorem/client'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
 import {
   ApprovalSection,
-  PermissionSection,
   NoticesSection,
   ScheduleStatus,
 } from './standing-sections'
@@ -139,7 +139,6 @@ export function RunRail() {
         </Button>
         <ToolError error={run?.failure} />
       </Section>
-      <PermissionSection />
       <ApprovalSection />
       <Section title="Trigger">
         <TriggerEditor />
@@ -162,15 +161,15 @@ export function RunRail() {
                   className="w-full justify-start gap-2 px-1 text-left font-normal"
                   onClick={() => select(event.node_id)}
                 >
-                  <span className="shrink-0 font-mono text-[10px] text-ink-faint">
+                  <span className="shrink-0 font-sans text-[11px] text-ink-faint tabular-nums">
                     {event.sequence}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-ink">
-                    {event.node_id} {event.kind}
+                    {event.node_id} · {formatDisplayLabel(event.kind)}
                   </span>
                   {event.cached && (
                     <Badge size="sm" variant="secondary">
-                      cached
+                      Cached
                     </Badge>
                   )}
                   {event.refusal_code && (
@@ -272,15 +271,15 @@ function TriggerEditor() {
           <TriggerField
             key={`labels:${trigger.labels.join()}`}
             label="Labels"
-            hint="A change has to carry all of these. Leave empty for any."
-            placeholder="Spec, Deliverable"
+            hint="Specify at least one label or property so reactive triggers stay bounded."
+            placeholder="CanvasDraft, Spec"
             value={trigger.labels.join(', ')}
             onCommit={(next) => setTrigger({ ...trigger, labels: words(next) })}
           />
           <TriggerField
             key={`properties:${trigger.properties.join()}`}
             label="Properties"
-            hint="A change has to touch one of these. Leave empty for any."
+            hint="Optional when labels are set. Trigger fires when any listed property changes."
             placeholder="status, title"
             value={trigger.properties.join(', ')}
             onCommit={(next) =>

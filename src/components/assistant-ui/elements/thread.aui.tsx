@@ -210,6 +210,10 @@ export type ThreadProps = {
    * composer below it is not part of this: it keeps working.
    */
   concealed?: boolean | undefined
+  /** Float the shared composer over the workspace (e.g. focused artifact or Spaces workbench). */
+  composerFloating?: boolean | undefined
+  /** Whether Theo and Kit may perch on the composer's top edge. */
+  composerPerch?: boolean | undefined
   /** Context tools move above the shared editor when space is dedicated to another view. */
   composerLayout?: ComposerLayout
 }
@@ -235,7 +239,8 @@ const ComposerSlot: FC<{
   layout?: ComposerLayout | undefined
   slots?: ComposerSlots | undefined
   floating: boolean
-}> = ({ autoFocus, layout, slots, floating }) => {
+  perch?: boolean | undefined
+}> = ({ autoFocus, layout, slots, floating, perch = true }) => {
   const [layer] = useState(() => {
     const element = document.createElement('div')
     element.style.display = 'contents'
@@ -266,7 +271,12 @@ const ComposerSlot: FC<{
       <div ref={placeholder} aria-hidden className="shrink-0" />
       <div ref={slot} className="contents" />
       {createPortal(
-        <Composer autoFocus={autoFocus} layout={layout} slots={slots} />,
+        <Composer
+          autoFocus={autoFocus}
+          layout={layout}
+          slots={slots}
+          perch={perch}
+        />,
         layer,
       )}
     </>
@@ -313,6 +323,8 @@ export const Thread: FC<ThreadProps> = ({
   composerSlots,
   covered = false,
   concealed = false,
+  composerFloating,
+  composerPerch = true,
   composerLayout = composerDocked ? 'sidecar' : undefined,
 }) => {
   const isEmpty = useAuiState(isNewChatView)
@@ -324,6 +336,8 @@ export const Thread: FC<ThreadProps> = ({
         autoFocus={autoFocus}
         covered={covered}
         concealed={concealed}
+        composerFloating={composerFloating ?? concealed}
+        composerPerch={composerPerch}
         composerLayout={composerLayout}
         composerSlots={composerSlots}
       />
@@ -337,6 +351,8 @@ const ThreadRoot: FC<{
   autoFocus: boolean
   covered: boolean
   concealed: boolean
+  composerFloating: boolean
+  composerPerch: boolean
   composerLayout?: ComposerLayout | undefined
   composerSlots?: ComposerSlots | undefined
 }> = ({
@@ -344,6 +360,8 @@ const ThreadRoot: FC<{
   autoFocus,
   covered,
   concealed,
+  composerFloating,
+  composerPerch,
   composerLayout,
   composerSlots,
 }) => {
@@ -434,7 +452,8 @@ const ThreadRoot: FC<{
               autoFocus={autoFocus}
               layout={composerLayout}
               slots={composerSlots}
-              floating={concealed}
+              floating={composerFloating}
+              perch={composerPerch}
             />
           </ThreadPrimitive.ViewportFooter>
           {isEmpty && <RecentArtifacts />}

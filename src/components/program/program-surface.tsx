@@ -1,16 +1,19 @@
-// SOURCING: @tanstack/react-query (load; saves as one scoped mutation queue), coss ui Sidebar and Tabs (the side panel), the
-// program canvas (React Flow). A standing program lives in Theorem; this surface
-// opens one, saves edits back as drafts, and shows what its runs report. A saved
-// or new session graph (components/sessions) opens on the same canvas.
+// SOURCING: @tanstack/react-query (load; saves as one scoped mutation queue),
+// @tanstack/react-router (URL-synced representation state), SharedCanvasProvider,
+// and the Computational Workbench 1.0 surfaces (ProgramCanvas, WorkbenchDock,
+// WorkbenchOutputStage, ContextualInspector, ComputeMachinePopover).
+//
+// No permanent 384px right inspector, no default global top action strip, and no
+// blocking bottom validation alert banner. The spatial workbench and live output
+// take the full frame while the shared Theorem composer + quiet dock float cleanly.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSearch } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useDebouncedValue } from '@tanstack/react-pacer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ProgramDefinition } from '@/lib/program/contracts'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { SharedCanvasProvider } from '@/components/canvas-host/shared-canvas-host'
+import { SessionGraphSurface } from '@/components/sessions/session-graph-canvas'
+import { useFloatingComposerInset } from '@/components/shell/composer-float'
 import type { LoadedProgram, ProgramLayout } from '@/lib/program/api'
-import { lintProgram } from '@/lib/program/compute'
-import type { LintDiagnostic, LintSeverity } from '@/lib/program/compute'
-import type { ProgramNodeData } from '@/lib/program/flow'
 import {
   loadProgram,
   programKeys,
@@ -18,28 +21,27 @@ import {
   validateEdge,
   validateProgram,
 } from '@/lib/program/api'
-import { NativeToolError } from '@/lib/theorem/native'
+import type { LintSeverity } from '@/lib/program/compute'
+import type { ProgramDefinition } from '@/lib/program/contracts'
 import { layoutProgram } from '@/lib/program/flow'
+import type { ProgramNodeData } from '@/lib/program/flow'
+import {
+  computeNodeInputSignatures,
+  evaluateNodeFreshness,
+} from '@/lib/program/freshness'
 import { reattachProgramRun, stopFollowing } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
-import { Alert, AlertDescription } from '@/components/coss/alert'
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarHeader,
-  SidebarProvider,
-} from '@/components/coss/sidebar'
-import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
-import { ComputePanel } from './compute-panel'
-import { GraphsHome } from './graphs-home'
-import { LifePanel } from './life-panel'
-import { NodeInspector } from './node-inspector'
-import { ProgramCanvas } from './program-canvas'
-import { RunRail } from './run-rail'
-import { ToolError } from './section'
-import { SessionGraphSurface } from '@/components/sessions/session-graph-canvas'
+import { NativeToolError } from '@/lib/theorem/native'
 import { parseScope, scopeParam } from '@/lib/theorem/sessions'
+import type { SpacesSearch, WorkbenchRepresentation } from '@/routes/_chat/spaces'
+import { ContextualInspector } from './contextual-inspector'
+import { GraphsHome } from './graphs-home'
+import { ProgramCanvas } from './program-canvas'
+import { ToolError } from './section'
+import { useRunProgramAction, WorkbenchDock } from './workbench-dock'
+import { WorkbenchOutputStage } from './workbench-output-stage'
+import { useWorkbenchUi } from './workbench-ui'
 
 /** What one save writes, taken when it is asked for. */
 type SaveSnapshot = {
@@ -61,6 +63,7 @@ function useAutosave() {
   const revision = useProgramDoc((doc) => doc.revision)
   const waiting = useRef<ReturnType<typeof setTimeout>>(undefined)
   const { mutate, error, reset } = useMutation({
+    mutationKey: [...programKeys.all, 'save'],
     scope: { id: 'program-save' },
     mutationFn: (snapshot: SaveSnapshot) =>
       saveProgram(
@@ -109,27 +112,6 @@ function useAutosave() {
 
 const SEVERITY_ORDER: Array<LintSeverity> = ['error', 'warning', 'info']
 
-/** Theorem lints the definition, so each finding lands on the node it names. */
-function useProgramLint(nodeId: string) {
-  const revision = useProgramDoc((doc) => doc.definitionRevision)
-  const open = useProgramDoc((doc) => doc.program !== undefined)
-  const [settled] = useDebouncedValue(revision, { wait: 500 })
-  const lint = useQuery({
-    queryKey: [...programKeys.all, 'lint', nodeId, settled],
-    queryFn: () => lintProgram(useProgramDoc.getState().program!),
-    enabled: open,
-    retry: false,
-  })
-  useEffect(() => {
-    if (!lint.data) return
-    const byNode: Record<string, Array<LintDiagnostic>> = {}
-    for (const diagnostic of lint.data.report.diagnostics) {
-      ;(byNode[diagnostic.subject] ??= []).push(diagnostic)
-    }
-    useProgramDoc.getState().setDiagnostics(byNode)
-  }, [lint.data])
-}
-
 /**
  * Whole-program validation follows the definition, not the layout: positions never
  * reach it. Anything short of Theorem's answer leaves the verdict undetermined.
@@ -168,6 +150,168 @@ function useProgramValidation() {
   }, [settled, open])
 }
 
+function OpenProgramInner({
+  extras,
+  saveError,
+}: {
+  extras: Record<string, Partial<ProgramNodeData>>
+  saveError?: string
+}) {
+  const search = useSearch({ strict: false }) as SpacesSearch
+  const navigate = useNavigate()
+  const program = useProgramDoc((doc) => doc.program)!
+  const openId = useProgramDoc((doc) => doc.nodeId)
+  const inspectorOpen = useWorkbenchUi((s) => s.inspectorOpen)
+  const inspectorPinned = useWorkbenchUi((s) => s.inspectorPinned)
+  const toggleInspector = useWorkbenchUi((s) => s.toggleInspector)
+  const closeInspector = useWorkbenchUi((s) => s.closeInspector)
+  const togglePin = useWorkbenchUi((s) => s.togglePin)
+  const outputFocusNonce = useWorkbenchUi((s) => s.outputFocusNonce)
+  const runNonce = useWorkbenchUi((s) => s.runNonce)
+  const { triggerRun, running } = useRunProgramAction()
+  const composerInset = useFloatingComposerInset(14)
+
+  const representation: WorkbenchRepresentation =
+    search.mode === 'split' || search.mode === 'output' ? search.mode : 'graph'
+
+  const setRepresentation = useCallback(
+    (next: WorkbenchRepresentation) => {
+      void navigate({
+        to: '/spaces',
+        search: (prev) => ({
+          ...(prev as SpacesSearch),
+          mode: next === 'graph' ? undefined : next,
+        }),
+        replace: true,
+      })
+    },
+    [navigate],
+  )
+
+  // Jumping from a node's inline preview ("View output") smoothly opens Split view.
+  const seenFocusNonce = useRef(outputFocusNonce)
+  useEffect(() => {
+    if (outputFocusNonce === seenFocusNonce.current) return
+    seenFocusNonce.current = outputFocusNonce
+    if (representation === 'graph') {
+      setRepresentation('split')
+    }
+  }, [outputFocusNonce, representation, setRepresentation])
+
+  // Keyboard run shortcut (Cmd/Ctrl+Enter) routes through the canonical Run action.
+  const seenRunNonce = useRef(runNonce)
+  useEffect(() => {
+    if (runNonce === seenRunNonce.current) return
+    seenRunNonce.current = runNonce
+    if (!running) triggerRun()
+  }, [runNonce, running, triggerRun])
+
+  // Cmd/Ctrl+Z (Undo) & Cmd/Ctrl+Shift+Z (Redo) for canvas mutations.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return
+      if (event.key.toLowerCase() !== 'z') return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      event.preventDefault()
+      if (event.shiftKey) useProgramDoc.getState().redo()
+      else useProgramDoc.getState().undo()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const canvasId = openId ?? `program:${program.name}`
+  const canvasViewId = `program-view:${canvasId}`
+  const stageBottomPadding = composerInset.visible
+    ? Math.round(composerInset.bottomPx + 74)
+    : 76
+  const dockInspectorBesideStage = inspectorOpen && representation !== 'graph'
+
+  return (
+    <div
+      data-slot="computational-workbench"
+      data-representation={representation}
+      className="@container relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-sheet"
+    >
+      {/* Interchangeable primary representations: Graph | Split | Output */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div
+          className={
+            representation === 'split'
+              ? 'grid min-h-0 min-w-0 flex-1 grid-cols-1 @[880px]:grid-cols-[minmax(0,1.2fr)_minmax(340px,1fr)]'
+              : 'relative flex min-h-0 min-w-0 flex-1 flex-col'
+          }
+        >
+          {representation !== 'output' && (
+            <div className="relative min-h-0 min-w-0 flex-1">
+              <ProgramCanvas extras={extras} />
+            </div>
+          )}
+
+          {representation !== 'graph' && (
+            <div
+              data-slot="workbench-output-pane"
+              style={{ paddingBottom: `${stageBottomPadding}px` }}
+              className={
+                representation === 'split'
+                  ? 'flex min-h-0 min-w-0 flex-col border-t border-separator bg-sheet @[880px]:border-t-0 @[880px]:border-l'
+                  : 'mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col'
+              }
+            >
+              <WorkbenchOutputStage onRun={triggerRun} running={running} />
+            </div>
+          )}
+        </div>
+
+        {/* Docked side-by-side in Split/Output so Inspector never covers outputs */}
+        {dockInspectorBesideStage && (
+          <ContextualInspector
+            open={inspectorOpen}
+            pinned={inspectorPinned}
+            docked
+            onClose={closeInspector}
+            onTogglePin={togglePin}
+            onOpenSplit={() => setRepresentation('split')}
+            onRun={triggerRun}
+            running={running}
+          />
+        )}
+      </div>
+
+      {/* Single quiet shared workbench dock floating dynamically above the Theorem composer */}
+      <WorkbenchDock
+        representation={representation}
+        onChangeRepresentation={setRepresentation}
+        inspectorOpen={inspectorOpen}
+        onToggleInspector={toggleInspector}
+        canvasViewId={canvasViewId}
+        saveError={saveError}
+      />
+
+      {/* Floating inspector overlay in Graph-only view */}
+      {!dockInspectorBesideStage && (
+        <ContextualInspector
+          open={inspectorOpen}
+          pinned={inspectorPinned}
+          onClose={closeInspector}
+          onTogglePin={togglePin}
+          onOpenSplit={() => setRepresentation('split')}
+          onRun={triggerRun}
+          running={running}
+        />
+      )}
+    </div>
+  )
+}
+
 function OpenProgram({ nodeId }: { nodeId: string }) {
   const loaded = useQuery({
     queryKey: programKeys.load(nodeId),
@@ -178,13 +322,20 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
   const program = useProgramDoc((doc) => doc.program)
   const openId = useProgramDoc((doc) => doc.nodeId)
   const receipt = useProgramDoc((doc) => doc.receipt)
+  const receiptBasis = useProgramDoc((doc) => doc.receiptBasis)
+  const tweaks = useProgramDoc((doc) => doc.tweaks)
   const pins = useProgramDoc((doc) => doc.layout.pins)
   const diagnostics = useProgramDoc((doc) => doc.diagnostics)
   const proposal = useProgramDoc((doc) => doc.proposal)
   const { error: saveError, flush } = useAutosave()
   const verdict = useProgramDoc((doc) => doc.verdict)
-  useProgramLint(nodeId)
   useProgramValidation()
+
+  // Reset inspector to closed-at-rest whenever opening a different canvas.
+  useEffect(() => {
+    useWorkbenchUi.getState().reset()
+    return () => useWorkbenchUi.getState().reset()
+  }, [nodeId])
 
   const applied = useRef<LoadedProgram>(undefined)
   useEffect(() => {
@@ -200,8 +351,6 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
         doc.definitionRevision > doc.savedDefinition
       )
     }
-    // An answer counts as applied once it is open or deliberately passed over; a
-    // layout cut short by a refetch leaves it unapplied, so the next run tries again.
     if (pending()) {
       applied.current = answer
       return
@@ -235,12 +384,15 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
               Object.fromEntries(pairs.filter((pair) => pair !== undefined)),
             )
         }
+      }).catch(() => {
+        // Ignore transient edge validation failure on initial open.
       })
     })
     return () => {
       live = false
     }
   }, [loaded.data, loaded.isFetching])
+
   useEffect(
     () => () => {
       flush()
@@ -252,12 +404,21 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
 
   const extras = useMemo(() => {
     const out: Record<string, Partial<ProgramNodeData>> = {}
+    const currentSignatures = program
+      ? computeNodeInputSignatures(program, tweaks, pins)
+      : {}
     for (const id of Object.keys(pins ?? {})) out[id] = { pinned: true }
     for (const inspection of Object.values(receipt?.inspections ?? {})) {
+      const freshness = evaluateNodeFreshness(
+        inspection.node_id,
+        currentSignatures,
+        receipt,
+        receiptBasis,
+      )
       out[inspection.node_id] = {
         ...out[inspection.node_id],
         pinned: inspection.pinned || out[inspection.node_id]?.pinned,
-        stale: inspection.stale,
+        stale: freshness.isStale,
       }
     }
     for (const [id, found] of Object.entries(diagnostics)) {
@@ -283,7 +444,7 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
       }
     }
     return out
-  }, [pins, receipt, diagnostics, verdict, proposal])
+  }, [program, tweaks, pins, receipt, receiptBasis, diagnostics, verdict, proposal])
 
   if (loaded.isError) {
     return (
@@ -298,92 +459,20 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
         aria-busy="true"
         className="flex h-full items-center justify-center text-sm text-ink-muted"
       >
-        Opening graph…
+        Opening canvas…
       </div>
     )
   }
-  return (
-    <div className="flex h-full min-h-0 max-md:flex-col">
-      <div className="relative min-h-0 min-w-0 flex-1">
-        <ProgramCanvas extras={extras} />
-        <div className="pointer-events-none absolute bottom-3 left-1/2 flex w-full max-w-lg -translate-x-1/2 flex-col gap-1 px-3">
-          {saveError && (
-            <Alert variant="error" className="bg-raised">
-              <AlertDescription className="text-xs">
-                {saveError}
-              </AlertDescription>
-            </Alert>
-          )}
-          {verdict?.status === 'refused' && (
-            <Alert variant="error" className="bg-raised">
-              <AlertDescription className="text-xs break-words">
-                {verdict.message}
-              </AlertDescription>
-            </Alert>
-          )}
-        </div>
-      </div>
-      {program.nodes.length > 0 && <SidePanel />}
-    </div>
-  )
-}
 
-function SidePanel() {
-  const selected = useProgramDoc((doc) => doc.selected)
-  const [tab, setTab] = useState<string>('run')
-  const [shownSelection, setShownSelection] = useState(selected)
-  if (selected !== shownSelection) {
-    setShownSelection(selected)
-    if (selected) setTab('node')
-  }
   return (
-    <SidebarProvider className="min-h-0 w-96 shrink-0 max-md:h-1/2 max-md:w-full">
-      <Sidebar
-        side="right"
-        collapsible="none"
-        className="w-full border-l border-separator bg-artifact max-md:border-t max-md:border-l-0"
-      >
-        <Tabs
-          value={tab}
-          onValueChange={(next) => setTab(String(next))}
-          className="min-h-0 flex-1 gap-0"
-        >
-          <SidebarHeader className="border-b border-separator p-0 px-1.5">
-            <TabsList variant="underline" className="w-full">
-              <TabsTab value="node">Node</TabsTab>
-              <TabsTab value="run">Run</TabsTab>
-              <TabsTab value="compute">Compute</TabsTab>
-              <TabsTab value="life">Life</TabsTab>
-            </TabsList>
-          </SidebarHeader>
-          <TabsPanel value="node" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <NodeInspector />
-            </SidebarContent>
-          </TabsPanel>
-          <TabsPanel value="run" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <RunRail />
-            </SidebarContent>
-          </TabsPanel>
-          <TabsPanel value="compute" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <ComputePanel />
-            </SidebarContent>
-          </TabsPanel>
-          <TabsPanel value="life" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <LifePanel />
-            </SidebarContent>
-          </TabsPanel>
-        </Tabs>
-      </Sidebar>
-    </SidebarProvider>
+    <SharedCanvasProvider>
+      <OpenProgramInner extras={extras} saveError={saveError} />
+    </SharedCanvasProvider>
   )
 }
 
 export function ProgramSurface() {
-  const search = useSearch({ strict: false })
+  const search = useSearch({ strict: false }) as SpacesSearch
   // A session graph opens on the same canvas as the programs (lib/theorem/sessions).
   if (search.view)
     return (

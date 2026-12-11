@@ -1706,11 +1706,53 @@ const proceduralLib: CapabilityRecord = {
   ],
 }
 
+export const MIXED_ARTIFACT = 'format:mixed-artifact'
+
+const mixedArtifact: CapabilityRecord = {
+  id: MIXED_ARTIFACT,
+  kind: 'format',
+  title: 'Mixed editable artifact',
+  version: '1',
+  summary:
+    'Procedural source and editable parameters paired with durable content-addressed image slots, revision lineage, and revision-bound feedback across chat, canvas, and documents.',
+  affordances: [
+    'procedural source',
+    'durable image slots',
+    'in-place image editing',
+    'visual inspection',
+    'revision feedback',
+  ],
+  accepts:
+    'create_or_update_mixed_artifact, image_generate, image_edit, inspect_media_asset, and record_artifact_feedback over /api/artifacts/v1/mixed and CHAT.MESSAGE.PART mixed_artifact.',
+  language:
+    'Structured or procedural source (HTML/SVG/scene/Graph Lisp) paired with typed JSON parameters and named durable media slots.',
+  runsIn:
+    'The reader page renders MixedArtifactSurface directly in chat, ArtifactPanel, and Canvas EmbedBlocks backed by /api/artifacts/v1/mixed/:artifactId.',
+  imports: 'None; media assets resolve through durable /api/media/v1/assets/:assetId refs.',
+  dataIn: 'Editable procedural source, parameters, and durable media slot assetIds.',
+  resultsOut:
+    'Revision-tracked MixedEditableArtifact with content-addressed media asset lineage and structured feedback entries.',
+  lifecycle: [
+    { action: 'present', operation: 'create_or_update_mixed_artifact' },
+    { action: 'revise', operation: 'image_edit' },
+    { action: 'inspect', operation: 'inspect_media_asset' },
+    { action: 'retain', operation: 'record_artifact_feedback' },
+  ],
+  sections: [
+    {
+      id: 'slots',
+      title: 'Separating procedural source from durable media slots',
+      body: 'Keep structured or procedural source and editable parameters separate from generated media assets. Bind generated or edited PNG assets into named media slots by content-addressed assetId so procedural edits never discard images and image edits never flatten procedural source.',
+    },
+  ],
+}
+
 /** Every record this interface publishes. */
 export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
   observable,
   generativeUi,
   a2ui,
+  mixedArtifact,
   plot,
   d3,
   inputs,
