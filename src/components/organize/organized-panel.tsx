@@ -64,8 +64,6 @@ import {
 import {
   SidebarContent,
   SidebarGroup,
-  SidebarGroupAction,
-  SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -164,7 +162,6 @@ function takes(active: Active | null, projectId: string | null) {
 const dropRing =
   'rounded-lg bg-selected/45 outline-1 outline-dashed outline-focus'
 
-const HEADING = 'px-2 text-xs text-ink-faint'
 const GROUP = 'p-0'
 
 /** A thread lands on what the pointer is over; a project takes the place of the nearest project. */
@@ -213,7 +210,7 @@ function StartingRow() {
         data-organize-row="primary"
         data-appearance-recipe="ui.label"
         aria-current
-        className="bg-selected/80 ring-separator/60 relative z-[1] w-full translate-x-0 gap-2 px-2 py-1.5 font-normal ring-1 ring-inset"
+        className="bg-selected/80 ring-separator/60 relative z-[1] w-full translate-x-0 gap-2 ps-8 pe-2.5 py-1.5 font-normal ring-1 ring-inset"
         render={<button type="button" onClick={() => void focusComposer()} />}
       >
         <SquarePen aria-hidden="true" className="text-ochre-ink size-3.5 shrink-0" />
@@ -264,7 +261,7 @@ function ThreadRows({
         <SidebarMenuSubItem className={TREE_TICK}>
           <SidebarMenuSubButton
             data-appearance-recipe="ui.label"
-            className="text-ink-muted hover:text-ink w-full translate-x-0 px-2"
+            className="text-ink-muted hover:text-ink w-full translate-x-0 ps-8 pe-2.5"
             render={<button type="button" onClick={() => setShowAll(true)} />}
           >
             Show {hidden} more
@@ -388,14 +385,20 @@ function ProjectNode({
       <FilesystemItem
         open={open}
         row={
-          <div className="flex w-full min-w-0 items-center gap-0.5 rounded-md hover:bg-hover/65">
+          <div
+            data-slot="project-row"
+            data-organize-row={current ? 'primary' : undefined}
+            className={cn(
+              'flex w-full min-w-0 items-center gap-0.5 rounded-md pe-1 hover:bg-hover/65',
+              current && 'bg-selected/85 ring-separator/60 ring-1 ring-inset',
+            )}
+          >
             <ContextMenu.Root>
               <ContextMenu.Trigger
                 render={
                   <SidebarMenuButton
                     {...listeners}
                     data-appearance-recipe="ui.section"
-                    data-organize-row={current ? 'primary' : undefined}
                     aria-current={current ? 'page' : undefined}
                     onKeyDown={(event) => {
                       if (event.altKey && event.key === 'ArrowUp' && onMove.up) {
@@ -497,7 +500,7 @@ function ProjectNode({
       >
         <SidebarMenuSub
           id={subtree}
-          className="border-separator/45 ms-4 me-0 gap-0.5 border-s ps-1.5 pe-0"
+          className="mx-0 translate-x-0 gap-0.5 border-0 px-0 py-0.5 *:before:hidden"
         >
           <ThreadRows
             threads={threads}
@@ -506,7 +509,7 @@ function ProjectNode({
           />
           {project.outputCount > 0 && <ProjectOutputs project={project} />}
           {threads.length === 0 && project.outputCount === 0 && (
-            <li className="px-2 py-1 text-xs text-ink-muted">
+            <li className="ps-8 pe-2.5 py-1 text-xs text-ink-muted">
               No sessions yet. Drag one here, or start a new thread.
             </li>
           )}
@@ -536,7 +539,7 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
             data-appearance-recipe="ui.label"
             aria-expanded={open}
             aria-controls={list}
-            className="w-full translate-x-0 gap-1.5 px-2 hover:bg-hover"
+            className="w-full translate-x-0 gap-1.5 ps-8 pe-2.5 hover:bg-hover"
             render={<button type="button" onClick={() => setOpen(!open)} />}
           >
             <FilesystemMarks
@@ -567,12 +570,17 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
           </SidebarMenuSubButton>
         }
       >
-        <SidebarMenuSub id={list} className="me-0 gap-px border-l-0 pe-0">
+        <SidebarMenuSub
+          id={list}
+          className="mx-0 translate-x-0 gap-px border-0 px-0 *:before:hidden"
+        >
           {outputs.isPending && (
-            <li className="px-2 py-1 text-xs text-ink-muted">Reading…</li>
+            <li className="ps-11 pe-2.5 py-1 text-xs text-ink-muted">
+              Reading…
+            </li>
           )}
           {outputs.error && (
-            <li role="alert" className="px-2 py-1 text-xs text-error-ink">
+            <li role="alert" className="ps-11 pe-2.5 py-1 text-xs text-error-ink">
               {describeError(outputs.error)}
             </li>
           )}
@@ -583,7 +591,7 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
                 <SidebarMenuSubButton
                   data-appearance-recipe="ui.label"
                   title={`${output.title}, from its session`}
-                  className="w-full translate-x-0 hover:bg-hover"
+                  className="w-full translate-x-0 ps-11 pe-2.5 hover:bg-hover"
                   render={
                     <Link
                       to="/c/$threadId"
@@ -752,7 +760,7 @@ function ChatsGroup({
       className={cn(GROUP, 'flex-1', accepting && dropRing)}
     >
       <Collapsible open={expanded} onOpenChange={setOpen}>
-        <div className="group/noproject flex w-full min-w-0 items-center gap-0.5 rounded-md hover:bg-hover/65">
+        <div className="group/noproject flex w-full min-w-0 items-center gap-0.5 rounded-md pe-1 hover:bg-hover/65">
           <CollapsibleTrigger
             aria-label={expanded ? 'Hide unfiled sessions' : 'Show unfiled sessions'}
             className="focus-visible:outline-focus flex min-h-(--appearance-navigation-min,2.25rem) min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-start outline-none focus-visible:outline-2"
@@ -798,7 +806,7 @@ function ChatsGroup({
           </button>
         </div>
         <CollapsiblePanel className={panelMotion}>
-          <SidebarMenuSub className="border-separator/45 ms-4 me-0 gap-0.5 border-s ps-1.5 pe-0 *:before:hidden">
+          <SidebarMenuSub className="mx-0 translate-x-0 gap-0.5 border-0 px-0 py-0.5 *:before:hidden">
             {starting && <StartingRow />}
             <ThreadRows
               threads={threads}
@@ -1174,7 +1182,7 @@ export function OrganizedPanel() {
       </p>
       <div
         className={cn(
-          'flex shrink-0 flex-col px-2 pt-2 pb-1',
+          'flex shrink-0 flex-col px-1.5 pt-2 pb-1',
           searching && 'min-h-0 flex-1',
         )}
       >
@@ -1192,7 +1200,7 @@ export function OrganizedPanel() {
         hidden={searching}
         role="navigation"
         aria-label="Threads"
-        className="relative gap-0 px-2 pb-3"
+        className="relative gap-0 px-1.5 pb-3"
       >
         <div
           ref={pillRef}
@@ -1220,21 +1228,6 @@ export function OrganizedPanel() {
             >
               <PinnedGroup projects={data?.projects ?? []} byId={views.byId} />
               <SidebarGroup className={GROUP}>
-                <SidebarGroupLabel
-                  data-appearance-recipe="ui.section"
-                  className={HEADING}
-                >
-                  Projects
-                </SidebarGroupLabel>
-                <SidebarGroupAction
-                  aria-label="New project"
-                  title="New project"
-                  className="top-1 right-1"
-                  disabled={create.isPending}
-                  onClick={createProject}
-                >
-                  <Icon.Add />
-                </SidebarGroupAction>
                 <SidebarMenu className="gap-0.5">
                   {isPending &&
                     Array.from({ length: 4 }, (_, index) => (

@@ -278,6 +278,7 @@ function Row({
   const hasChildren = childThreads.length > 0
   const [expanded, setExpanded] = useState(true)
   const [renaming, setRenaming] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const dragFrom =
     place === 'pinned' || place === 'settled'
       ? (thread.memberships[0]?.projectId ?? 'unsorted')
@@ -453,7 +454,11 @@ function Row({
 
   const title = thread.title || 'New chat'
   return (
-    <SidebarMenuSubItem ref={ref} className={cn('group/thread', TREE_TICK)}>
+    <SidebarMenuSubItem
+      ref={ref}
+      data-actions-open={menuOpen || undefined}
+      className={cn('group/thread', TREE_TICK)}
+    >
       <Collapsible open={expanded} onOpenChange={setExpanded}>
         <ContextMenu.Root>
           <ContextMenu.Trigger
@@ -461,10 +466,10 @@ function Row({
               scoped ? (
                 <ThreadListItemPrimitive.Root
                   data-slot="aui_thread-list-item"
-                  className="relative flex items-center"
+                  className="relative flex w-full min-w-0 items-center"
                 />
               ) : (
-                <div className="relative flex items-center" />
+                <div className="relative flex w-full min-w-0 items-center" />
               )
             }
           >
@@ -480,7 +485,7 @@ function Row({
                 }
               />
             ) : (
-              <div className="flex w-full min-w-0 items-center gap-0.5">
+              <div className="relative flex w-full min-w-0 items-center">
                 <SidebarMenuSubButton
                   ref={dragRef}
                   {...dragListeners}
@@ -498,11 +503,15 @@ function Row({
                     current ? 'selected' : 'navigation',
                   )}
                   className={cn(
-                    'min-h-(--appearance-navigation-min,2.25rem) h-auto min-w-0 flex-1 translate-x-0 font-normal data-[organize-row=also]:bg-hover',
-                    variant === 'card' ? 'px-2.5 py-2' : 'px-2 py-1',
-                    'relative z-[1] hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                    'min-h-(--appearance-navigation-min,2.25rem) h-auto w-full min-w-0 translate-x-0 font-normal data-[organize-row=also]:bg-hover',
+                    variant === 'card'
+                      ? 'px-2.5 py-2'
+                      : nested
+                        ? 'ps-11 pe-2.5 py-1.5'
+                        : 'ps-8 pe-2.5 py-1.5',
+                    'relative z-[1] hover:bg-hover group-hover/thread:bg-hover group-data-[actions-open]/thread:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                     current &&
-                      'bg-selected/85 ring-separator/60 ring-1 ring-inset',
+                      'bg-selected/85 group-hover/thread:bg-selected ring-separator/60 ring-1 ring-inset',
                     isDragging && 'opacity-40',
                   )}
                   render={
@@ -536,19 +545,29 @@ function Row({
                     }}
                   />
                 </SidebarMenuSubButton>
-                <span className="relative z-[2] flex shrink-0 items-center gap-0.5">
+                <span
+                  data-slot="thread-row-actions"
+                  className={cn(
+                    'pointer-events-none absolute top-1.5 end-1.5 z-[2] flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity',
+                    'group-hover/thread:pointer-events-auto group-hover/thread:opacity-100',
+                    'has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100',
+                    hasChildren && 'pointer-events-auto',
+                    menuOpen && 'pointer-events-auto opacity-100',
+                    'pointer-coarse:pointer-events-auto pointer-coarse:opacity-100',
+                  )}
+                >
                   {hasChildren && (
                     <CollapsibleTrigger
                       aria-label={expanded ? 'Collapse' : 'Expand'}
-                      className="group/branches text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus flex size-6 items-center justify-center rounded-sm outline-none focus-visible:outline-2 pointer-coarse:size-11"
+                      className="group/branches text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus bg-hover/85 flex size-6 items-center justify-center rounded-sm backdrop-blur-xs outline-none focus-visible:outline-2 pointer-coarse:size-11"
                     >
                       <Icon.ChevronRight className="size-3.5 transition-transform duration-(--duration-snap) ease-snap group-data-panel-open/branches:rotate-90" />
                     </CollapsibleTrigger>
                   )}
-                  <Menu>
+                  <Menu open={menuOpen} onOpenChange={setMenuOpen}>
                     <MenuTrigger
                       aria-label={`More options for ${title}`}
-                      className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus data-popup-open:bg-selected flex size-6 items-center justify-center rounded-sm opacity-0 outline-none group-focus-within/thread:opacity-100 group-hover/thread:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 data-popup-open:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
+                      className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus data-popup-open:bg-selected bg-hover/85 flex size-6 items-center justify-center rounded-sm backdrop-blur-xs outline-none focus-visible:outline-2 pointer-coarse:size-11"
                     >
                       <Icon.More className="size-3.5" />
                     </MenuTrigger>
@@ -577,8 +596,10 @@ function Row({
         {hasChildren && (
           <CollapsiblePanel className="duration-(--duration-glide) ease-glide data-ending-style:duration-(--duration-exit) data-ending-style:ease-exit">
             {childThreads.map((child, position) => (
-              <div key={child.threadId} className="relative ps-5">
-                <TreeGuide isLast={position === childThreads.length - 1} />
+              <div key={child.threadId} className="relative">
+                <span className="pointer-events-none absolute inset-y-0 start-6 z-[2]">
+                  <TreeGuide isLast={position === childThreads.length - 1} />
+                </span>
                 <ul>
                   <ThreadRow
                     thread={child}

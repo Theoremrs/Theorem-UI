@@ -311,4 +311,142 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
       kept.container.querySelector('[data-row-band="bottom"]'),
     ).not.toBeNull()
   })
+
+  test('OrganizedPanel omits redundant Projects group heading, removes expanded project left guide line/margin, and spans row & project highlights full-width', async () => {
+    const { AssistantRuntimeProvider, useExternalStoreRuntime } = await import(
+      '@assistant-ui/react'
+    )
+    const { QueryClient, QueryClientProvider } = await import(
+      '@tanstack/react-query'
+    )
+    const {
+      Outlet,
+      RouterProvider,
+      createMemoryHistory,
+      createRootRoute,
+      createRoute,
+      createRouter,
+    } = await import('@tanstack/react-router')
+    const { DndContext } = await import('@dnd-kit/core')
+    void DndContext
+    const { SidebarProvider } = await import('@/components/coss/sidebar')
+    const { useShell } = await import('@/components/shell/shell-state')
+    const { organizationKey } = await import('@/lib/theorem/organization')
+    const { organizationFixture } = await import(
+      '@/stories/fixtures/organization'
+    )
+    const { OrganizedPanel } = await import('./organized-panel')
+
+    const now = 1_765_400_000_000
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    client.setQueryData(organizationKey, {
+      ...organizationFixture(now),
+      served: true,
+      complete: true,
+    })
+
+    useShell.setState({
+      organizeOpen: { 'project:project-theorem': true },
+    })
+
+    function RuntimeShell() {
+      const runtime = useExternalStoreRuntime({
+        messages: [],
+        onNew: async () => {},
+      })
+      return (
+        <QueryClientProvider client={client}>
+          <AssistantRuntimeProvider runtime={runtime}>
+            <SidebarProvider>
+              <div className="h-[720px] w-[320px]">
+                <OrganizedPanel />
+                <Outlet />
+              </div>
+            </SidebarProvider>
+          </AssistantRuntimeProvider>
+        </QueryClientProvider>
+      )
+    }
+
+    const root = createRootRoute({ component: RuntimeShell })
+    const indexRoute = createRoute({ getParentRoute: () => root, path: '/' })
+    const threadRoute = createRoute({
+      getParentRoute: () => root,
+      path: '/c/$threadId',
+    })
+    const projectRoute = createRoute({
+      getParentRoute: () => root,
+      path: '/projects/$projectId',
+    })
+    const router = createRouter({
+      routeTree: root.addChildren([indexRoute, threadRoute, projectRoute]),
+      history: createMemoryHistory({
+        initialEntries: ['/c/thread-app-gallery'],
+      }),
+    })
+
+    const { container } = await render(<RouterProvider router={router} />)
+
+    // 1. No redundant "Projects" group heading above individual project headers.
+    const groupLabels = [
+      ...container.querySelectorAll('[data-slot="sidebar-group-label"]'),
+    ].map((el) => el.textContent.trim())
+    expect(groupLabels).not.toContain('Projects')
+
+    // Individual project rows still render with their monogram and per-project actions.
+    expect(
+      container.querySelector('a[href="/projects/project-theorem"]')
+        ?.textContent,
+    ).toContain('Theorem')
+    expect(
+      container.querySelector('button[aria-label="New thread in Theorem"]'),
+    ).not.toBeNull()
+
+    // 2. Expanded project dropdown has no left border or outer left margin indent.
+    const theoremSub = container.querySelector<HTMLElement>(
+      '#project-tree-project-theorem',
+    )
+    expect(theoremSub).not.toBeNull()
+    const subClasses = theoremSub!.className.split(/\s+/)
+    expect(subClasses).toContain('border-0')
+    expect(subClasses).toContain('mx-0')
+    expect(subClasses).not.toContain('border-s')
+    expect(subClasses).not.toContain('border-l')
+    expect(subClasses).not.toContain('ms-4')
+
+    // 3. Expanded folder thread row button spans w-full with internal ps-8 alignment
+    // and overlaid hover actions (no external flex-sibling gutter shrinking the highlight).
+    const activeThreadLink = container.querySelector<HTMLAnchorElement>(
+      '#project-tree-project-theorem a[href="/c/thread-app-gallery"]',
+    )
+    expect(activeThreadLink).not.toBeNull()
+    expect(activeThreadLink!.className).toContain('w-full')
+    expect(activeThreadLink!.className).toContain('ps-8')
+    const actionsSlot = activeThreadLink!.parentElement?.querySelector(
+      '[data-slot="thread-row-actions"]',
+    )
+    expect(actionsSlot).not.toBeNull()
+    expect(actionsSlot!.className).toContain('absolute')
+
+    // Outer sidebar content uses tighter px-1.5 inset so highlights sit close to both edges.
+    const navContent = container.querySelector<HTMLElement>(
+      '[data-slot="sidebar-content"]',
+    )
+    expect(navContent?.className).toContain('px-1.5')
+
+    // Navigating to a project marks the full-width project row container as primary highlight target.
+    await act(async () => {
+      await router.navigate({
+        to: '/projects/$projectId',
+        params: { projectId: 'project-theorem' },
+      })
+    })
+    const highlightedProjectRow = container.querySelector<HTMLElement>(
+      '[data-slot="project-row"][data-organize-row="primary"]',
+    )
+    expect(highlightedProjectRow).not.toBeNull()
+    expect(highlightedProjectRow!.className).toContain('w-full')
+  })
 })

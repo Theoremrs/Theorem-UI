@@ -49,10 +49,14 @@ const mark = () => page.evaluate(() => void (window.__stayed = true))
 const stayed = () =>
   page.evaluate(() => window.__stayed === true).catch(() => false)
 
-await list.getByText('Projects', { exact: true }).waitFor({ timeout: 120_000 })
+const organizePanel = page.locator('[data-organize-panel]')
+await list.getByText('No project', { exact: true }).waitFor({ timeout: 120_000 })
 for (const title of PROJECTS) {
   if (await header(title).count()) continue
-  await list.getByRole('button', { name: 'New project' }).click()
+  await organizePanel
+    .getByRole('button', { name: 'Workspace and sidebar options' })
+    .click()
+  await page.getByRole('menuitem', { name: 'New project' }).click()
   // Typed key by key: this Firefox does not tell React about a filled value.
   await page.getByLabel('Project name').pressSequentially(title)
   await page.keyboard.press('Enter')

@@ -359,7 +359,14 @@ export function ComposableThreadRowContent({
           className="flex min-h-5 min-w-0 items-center gap-2"
         >
           {renderTitle()}
-          {trailingTimeOrStatus}
+          {trailingTimeOrStatus ? (
+            <span
+              data-slot="thread-trailing-slot"
+              className="ml-auto flex shrink-0 items-center transition-opacity group-hover/thread:opacity-0 group-has-[[data-slot=thread-row-actions]:focus-visible]/thread:opacity-0 group-data-[actions-open]/thread:opacity-0"
+            >
+              {trailingTimeOrStatus}
+            </span>
+          ) : null}
         </span>
         {showSecondaryLine ? (
           <span

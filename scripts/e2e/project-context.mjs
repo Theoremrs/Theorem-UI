@@ -47,10 +47,14 @@ await setPreferences([], MODEL_REF)
 
 // A new project, made the way a person makes one.
 const sidebar = page.getByRole('navigation', { name: 'Threads' })
+const organizePanel = page.locator('[data-organize-panel]')
 await sidebar
-  .getByText('Projects', { exact: true })
+  .getByText('No project', { exact: true })
   .waitFor({ timeout: 120_000 })
-await sidebar.getByRole('button', { name: 'New project' }).click()
+await organizePanel
+  .getByRole('button', { name: 'Workspace and sidebar options' })
+  .click()
+await page.getByRole('menuitem', { name: 'New project' }).click()
 await page.getByLabel('Project name').fill(PROJECT)
 await page.keyboard.press('Enter')
 await sidebar.getByRole('link', { name: PROJECT, exact: true }).click()
