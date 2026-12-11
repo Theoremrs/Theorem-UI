@@ -340,33 +340,60 @@ try {
       })
       .click(READ)
     const panel = page.getByTestId('experiment-authoring-panel')
-    await panel
-      .getByLabel('Objective')
-      .fill(
+    // Real key events are needed for controlled inputs on stock Firefox BiDi.
+    for (const [label, value] of [
+      [
+        'Objective',
         witnessExperience
           ? 'Mounted browser witness: remove duplicate instruction lines'
           : 'Mounted acceptance: assess the configured sandbox harness',
+      ],
+      ['Task family', required('E2E_GENERATIONS_TASK_FAMILY')],
+      ['Evaluator pin', evaluator],
+      ['Optimizer pin', optimizer],
+      ['Budget Cap (units)', required('E2E_GENERATIONS_BUDGET')],
+    ]) {
+      const input = panel.getByLabel(label)
+      await input.press('ControlOrMeta+A')
+      await input.pressSequentially(value)
+      assert.equal(
+        await input.inputValue(),
+        value,
+        `Draft field ${label} was not updated`,
       )
-    await panel
-      .getByLabel('Task family')
-      .fill(required('E2E_GENERATIONS_TASK_FAMILY'))
-    await panel.getByLabel('Evaluator pin').fill(evaluator)
-    await panel.getByLabel('Optimizer pin').fill(optimizer)
-    await panel
-      .getByLabel('Budget Cap (units)')
-      .fill(required('E2E_GENERATIONS_BUDGET'))
+    }
     if (process.env.E2E_GENERATIONS_PURPOSE)
       await panel
-        .getByLabel('Purpose', { exact: true })
+        .getByTestId('purpose-select')
         .selectOption(process.env.E2E_GENERATIONS_PURPOSE)
     if (process.env.E2E_GENERATIONS_LOCALITY)
       await panel
-        .getByLabel('Data Locality', { exact: true })
+        .getByTestId('locality-select')
         .selectOption(process.env.E2E_GENERATIONS_LOCALITY)
+    if (witnessExperience) {
+      await panel.getByLabel('Model binding').selectOption('fixture/hg-model')
+      await panel
+        .getByLabel('Permitted component role')
+        .selectOption('foreground')
+    }
+    const consent = witnessExperience
+      ? response(member + '/consents', 'POST')
+      : undefined
     const authorization = response(member + '/experiments', 'POST')
-    await panel
-      .getByRole('button', { name: 'Authorize Experiment', exact: true })
-      .click()
+    const authorize = panel.getByRole('button', {
+      name: 'Authorize Experiment',
+      exact: true,
+    })
+    assert.ok(
+      await authorize.isEnabled(),
+      'The actual authoring form refused to enable authorization.',
+    )
+    await authorize.click()
+    if (consent) {
+      const granted = await json(consent)
+      assert.deepEqual(granted.experience_ids, [witnessExperience])
+      assert.deepEqual(granted.allowed_localities, ['local_only'])
+    }
     const { experiment, job } = await json(authorization)
     assert.ok(
       job?.job_id,
