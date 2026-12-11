@@ -10,6 +10,7 @@
     "oracle:feedback": "node packages/design-feedback/cli.mjs",
     "test:design-feedback": "node --test packages/design-feedback/test/*.test.mjs tests/design-feedback/*.test.mjs",
     "e2e:design-feedback": "node --test scripts/e2e/app-design-feedback.mjs",
+    "e2e:harness-generations-witness": "node scripts/e2e/harness-generations-witness.mjs",
     "e2e:harness-generations": "node scripts/e2e/harness-generations.mjs",
     "e2e:stack": "node scripts/e2e/stack.mjs",
     "e2e:review": "node scripts/e2e/review.mjs",

@@ -35,13 +35,19 @@ assert.ok(
   `Native Generations discovery returned ${native.status}`,
 )
 const id = required('E2E_GENERATIONS_HARNESS')
-const qualified = required('E2E_GENERATIONS_QUALIFIED')
-const inconclusive = required('E2E_GENERATIONS_INCONCLUSIVE')
-assert.notEqual(qualified, inconclusive)
+const witnessExperience = process.env.E2E_GENERATIONS_WITNESS_EXPERIENCE
+const qualified = witnessExperience
+  ? undefined
+  : required('E2E_GENERATIONS_QUALIFIED')
+const inconclusive = witnessExperience
+  ? undefined
+  : required('E2E_GENERATIONS_INCONCLUSIVE')
+if (!witnessExperience) assert.notEqual(qualified, inconclusive)
 const evidenceOnly = process.env.E2E_GENERATIONS_READ_ONLY === '1'
 const exerciseOffline = process.env.E2E_GENERATIONS_OFFLINE === '1'
 const member = `${api}/harnesses/${encodeURIComponent(id)}`
 const session = await open('/', {
+  signInIfNeeded: !witnessExperience,
   ...(process.env.E2E_GENERATIONS_ACCOUNT
     ? { account: process.env.E2E_GENERATIONS_ACCOUNT }
     : {}),
@@ -90,8 +96,7 @@ async function waitForWorker(experimentId) {
       job,
       'authorized job must remain in the persistent native experiment list',
     )
-    if (['completed', 'inconclusive'].includes(job.state.status))
-      return job.state.status
+    if (['completed', 'inconclusive'].includes(job.state.status)) return job
     assert.ok(
       ['authorized_queued', 'running'].includes(job.state.status),
       `Worker stopped as ${job.state.status}`,
@@ -115,6 +120,10 @@ const publicCardReply = response(
   (url) => url.searchParams.get('audience') === 'public_redacted',
 )
 const candidatesReply = response(member + '/candidates')
+const listReply = witnessExperience ? response(api + '/harnesses') : undefined
+const lineageReply = witnessExperience
+  ? response(member + '/lineage')
+  : undefined
 const evidenceReplies = []
 page.on('response', (reply) => {
   const path = new URL(reply.url()).pathname
@@ -123,6 +132,27 @@ page.on('response', (reply) => {
 })
 
 try {
+  if (witnessExperience) {
+    const bootstrapUrl = new URL('/api/chat/v1/bootstrap', page.url()).href
+    const anonymous = await browser.newContext()
+    try {
+      assert.equal(
+        (await anonymous.request.get(bootstrapUrl, READ)).status(),
+        401,
+      )
+    } finally {
+      await anonymous.close()
+    }
+    const authenticated = await context.request.get(bootstrapUrl, READ)
+    assert.equal(authenticated.status(), 200)
+    const owner = await authenticated.json()
+    assert.equal(owner.tenantId, required('E2E_GENERATIONS_WITNESS_TENANT'))
+    assert.ok(owner.principalId)
+    check(
+      'real unsigned browser refusal and owner-bound sealed browser session',
+      true,
+    )
+  }
   await page.getByRole('button', { name: /^Account(?:,|$)/ }).click(READ)
   await page
     .getByRole('menuitem', { name: 'Settings', exact: true })
@@ -180,35 +210,85 @@ try {
   )
 
   await page.getByRole('button', { name: 'Evolution', exact: true }).click()
-  const qualifiedBranch = candidates.find(
-    (candidate) => candidate.candidate_digest === qualified,
-  )
-  const inconclusiveBranch = candidates.find(
-    (candidate) => candidate.candidate_digest === inconclusive,
-  )
-  assert.equal(qualifiedBranch?.qualification.status, 'qualified')
-  assert.equal(inconclusiveBranch?.qualification.status, 'inconclusive')
-  const qualifiedAdopt = page.getByTestId(`adopt-${qualified}`)
-  const inconclusiveAdopt = page.getByTestId(`adopt-${inconclusive}`)
-  await qualifiedAdopt.waitFor(READ)
-  await inconclusiveAdopt.waitFor(READ)
-  assert.equal(await qualifiedAdopt.isEnabled(), true)
-  assert.equal(await inconclusiveAdopt.isEnabled(), false)
-  const evaluation = evidenceReplies.find((reply) =>
-    new URL(reply.url()).pathname.endsWith(
-      '/' +
-        encodeURIComponent(qualifiedBranch.qualification.evaluation_receipt_id),
-    ),
-  )
-  assert.ok(
-    evaluation,
-    'the mounted workspace must fetch the persisted qualification receipt',
-  )
-  const evidence = await evaluation.json()
-  assert.equal(evidence.incumbent_ordinal, privateCard.front.generation_ordinal)
-  assert.equal(evidence.receipt.candidate_digest, qualified)
-  assert.equal(evidence.receipt.verdict.status, 'qualified')
-  check('real independent receipt enables only the qualified candidate', true)
+  const qualifiedAdopt = qualified
+    ? page.getByTestId(`adopt-${qualified}`)
+    : undefined
+  if (witnessExperience) {
+    const [{ harnesses }, lineage] = await Promise.all([
+      json(listReply),
+      json(lineageReply),
+    ])
+    assert.ok(
+      harnesses.some(
+        (entry) =>
+          entry.harness_id === id &&
+          entry.tenant_id === required('E2E_GENERATIONS_WITNESS_TENANT'),
+      ),
+    )
+    const restore = Object.values(lineage.adoption_receipts_by_id).find(
+      (receipt) =>
+        receipt.kind.kind === 'restoration' &&
+        receipt.new_ordinal === privateCard.front.generation_ordinal,
+    )
+    assert.ok(
+      restore,
+      'the browser fixture must be the restored native witness',
+    )
+    const receipts = page.getByText('Adoption receipts', { exact: true })
+    await receipts.click(READ)
+    await page.getByText(new RegExp(restore.receipt_id)).waitFor(READ)
+    const closed = candidates.find(
+      (candidate) =>
+        candidate.qualification.status === 'qualified' &&
+        candidate.selection_state.status === 'adopted',
+    )
+    assert.ok(
+      closed,
+      'the prior native witness adoption should still be inspectable',
+    )
+    assert.equal(
+      await page.getByTestId(`adopt-${closed.candidate_digest}`).isEnabled(),
+      false,
+    )
+    check(
+      'restored lineage is rendered and the previously adopted candidate cannot be adopted again',
+      true,
+    )
+  } else {
+    const qualifiedBranch = candidates.find(
+      (candidate) => candidate.candidate_digest === qualified,
+    )
+    const inconclusiveBranch = candidates.find(
+      (candidate) => candidate.candidate_digest === inconclusive,
+    )
+    assert.equal(qualifiedBranch?.qualification.status, 'qualified')
+    assert.equal(inconclusiveBranch?.qualification.status, 'inconclusive')
+    const inconclusiveAdopt = page.getByTestId(`adopt-${inconclusive}`)
+    await qualifiedAdopt.waitFor(READ)
+    await inconclusiveAdopt.waitFor(READ)
+    assert.equal(await qualifiedAdopt.isEnabled(), true)
+    assert.equal(await inconclusiveAdopt.isEnabled(), false)
+    const evaluation = evidenceReplies.find((reply) =>
+      new URL(reply.url()).pathname.endsWith(
+        '/' +
+          encodeURIComponent(
+            qualifiedBranch.qualification.evaluation_receipt_id,
+          ),
+      ),
+    )
+    assert.ok(
+      evaluation,
+      'the mounted workspace must fetch the persisted qualification receipt',
+    )
+    const evidence = await evaluation.json()
+    assert.equal(
+      evidence.incumbent_ordinal,
+      privateCard.front.generation_ordinal,
+    )
+    assert.equal(evidence.receipt.candidate_digest, qualified)
+    assert.equal(evidence.receipt.verdict.status, 'qualified')
+    check('real independent receipt enables only the qualified candidate', true)
+  }
 
   if (exerciseOffline) {
     await context.setOffline(true)
@@ -222,8 +302,12 @@ try {
       .getByRole('button', { name: 'Retry', exact: true })
       .first()
       .click(READ)
-    await qualifiedAdopt.waitFor(READ)
-    assert.equal(await qualifiedAdopt.isEnabled(), true)
+    if (qualifiedAdopt) {
+      await qualifiedAdopt.waitFor(READ)
+      assert.equal(await qualifiedAdopt.isEnabled(), true)
+    } else {
+      await page.getByTestId('evolution-workspace').waitFor(READ)
+    }
     check(
       'offline refusal is visible and online retry re-reads native authority',
       true,
@@ -245,6 +329,10 @@ try {
       await toggle.click()
       assert.equal((await json(enabled)).evolution_enabled, true)
     }
+    if (witnessExperience) {
+      const example = page.getByTestId(`experience-${witnessExperience}`)
+      await example.getByRole('checkbox').check(READ)
+    }
     await page
       .getByRole('button', {
         name: 'Choose Evolutionary Direction',
@@ -254,7 +342,11 @@ try {
     const panel = page.getByTestId('experiment-authoring-panel')
     await panel
       .getByLabel('Objective')
-      .fill('Mounted acceptance: assess the configured sandbox harness')
+      .fill(
+        witnessExperience
+          ? 'Mounted browser witness: remove duplicate instruction lines'
+          : 'Mounted acceptance: assess the configured sandbox harness',
+      )
     await panel
       .getByLabel('Task family')
       .fill(required('E2E_GENERATIONS_TASK_FAMILY'))
@@ -282,32 +374,62 @@ try {
     )
     assert.equal(experiment?.state?.status, 'running')
     assert.equal(experiment.state.external_job_id, job.job_id)
+    if (witnessExperience)
+      assert.deepEqual(Object.keys(experiment.pinned_source_digests), [
+        witnessExperience,
+      ])
     await page
       .getByRole('region', { name: 'Experiments', exact: true })
       .getByText(new RegExp(experiment.experiment_id))
       .waitFor(READ)
+    const settled = await waitForWorker(experiment.experiment_id)
+    if (witnessExperience) {
+      assert.equal(settled.state.status, 'completed')
+      assert.equal(settled.result.worker_job_id, job.job_id)
+      assert.equal(settled.result.measured_cost_units, 0)
+      assert.match(settled.result.artifact_sha256, /^(?:sha256:)?[a-f0-9]{64}$/)
+      check(
+        'native callback binds the same zero-spend worker job and a verified artifact',
+        true,
+      )
+    }
+    await page
+      .getByRole('region', { name: 'Experiments', exact: true })
+      .getByText(
+        new RegExp(`${experiment.experiment_id}.*${settled.state.status}`),
+      )
+      .waitFor(READ)
     check(
-      'the mounted authorization returns and displays a real worker job',
+      'mounted authorization returns a real worker job and displays its persisted callback settlement',
       true,
     )
 
-    const adoption = response(member + '/adopt', 'POST')
-    await qualifiedAdopt.click(READ)
-    const adopted = await json(adoption)
-    assert.equal(adopted.identity.current_adopted_composition_digest, qualified)
-    assert.equal(
-      adopted.identity.current_generation_ordinal,
-      privateCard.front.generation_ordinal + 1,
-    )
-    assert.equal(adopted.receipt.adopted_composition_digest, qualified)
-    await page
-      .getByText(
-        new RegExp(
-          `Runtime ready at Generation ${adopted.identity.current_generation_ordinal}`,
-        ),
+    if (witnessExperience) {
+      console.log(
+        'NOT RUN browser adoption (shared witness already completed and restored the native adoption)',
       )
-      .waitFor(READ)
-    check('mounted adoption activates only the qualified candidate', true)
+    } else {
+      const adoption = response(member + '/adopt', 'POST')
+      await qualifiedAdopt.click(READ)
+      const adopted = await json(adoption)
+      assert.equal(
+        adopted.identity.current_adopted_composition_digest,
+        qualified,
+      )
+      assert.equal(
+        adopted.identity.current_generation_ordinal,
+        privateCard.front.generation_ordinal + 1,
+      )
+      assert.equal(adopted.receipt.adopted_composition_digest, qualified)
+      await page
+        .getByText(
+          new RegExp(
+            `Runtime ready at Generation ${adopted.identity.current_generation_ordinal}`,
+          ),
+        )
+        .waitFor(READ)
+      check('mounted adoption activates only the qualified candidate', true)
+    }
   } else {
     console.log(
       'NOT RUN worker dispatch and adoption mutations (read-only mode)',

@@ -78,3 +78,27 @@ needed, set `E2E_GENERATIONS_ACCOUNT`, `E2E_GENERATIONS_PURPOSE`, or
 gating without mutation and explicitly reports the worker and adoption gates
 as not run. `E2E_GENERATIONS_OFFLINE=1` adds a browser-offline refresh and online
 recovery check. Offline mode does not claim offline evolution or writes.
+
+### Browser leg of the Rust/Django witness
+
+The native A49 witness can hold its reopened loopback listener after its own
+adoption and restoration assertions by publishing a private
+`HG_WITNESS_UI_READY_FILE`. In a separate shell, point that variable at the same
+path and run `bun run e2e:harness-generations-witness`. Start this runner before
+the Rust handoff so Vite can warm the real Settings route. The runner uses a
+separate local port and deletes its disposable browser state when it finishes.
+
+The test-only handoff gives the browser an HttpOnly cookie sealed using the
+application's session format and carrying the disposable native credential.
+The browser checks refusal without the cookie and tenant admission with the
+cookie, then enters through the real Account and Settings navigation. The
+handoff does not exercise OAuth code exchange, and does not configure a
+deployment-token fallback or intercept requests.
+
+In this mode the browser reads actual post-restoration lineage and verifies
+the previously adopted candidate cannot be adopted a second time. It selects
+the handed-off retained ordinary journal and authorizes a new local-only
+experiment with the deterministic worker pins and a one-unit local envelope.
+The write path requires a real Django submission and its persisted callback
+settlement. Browser adoption is deliberately not run on the shared harness.
+The runner acknowledges the result to release the retained native listener.
