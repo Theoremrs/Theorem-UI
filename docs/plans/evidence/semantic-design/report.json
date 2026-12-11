@@ -1,7 +1,7 @@
 {
   "spec": "SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1",
   "policy": "theorem-semantic-composition-v1",
-  "timestamp": "2026-12-10T20:10:02.133Z",
+  "timestamp": "2026-12-11T00:25:57.841Z",
   "browserVersion": "Chromium 158.0.8127.89",
   "scenarios": {
     "fGlassAc25": {
@@ -70,13 +70,36 @@
       "hasSettledShelf": true,
       "firstMdChildTag": "p",
       "sourceCardCount": 3,
+      "hasProjectsGroupHeading": false,
+      "theoremSubBorderLeft": "0px",
+      "theoremSubMarginLeft": "0px",
+      "sidebarContentWidth": 232,
+      "pinnedCardWidth": 220,
+      "folderRowWidth": 220,
+      "projectRowWidth": 220,
       "collapsedCountBadge": "13",
       "searchActiveCheck": {
         "activeId": "_r_i_-thread-app-gallery",
         "targetExists": true,
         "hasClearButton": true
       },
-      "focusReturned": true
+      "focusReturned": true,
+      "hoverCardCheck": {
+        "open": true,
+        "side": "right",
+        "placedRightOfSidebar": true,
+        "popupRect": {
+          "left": 278,
+          "top": 380,
+          "width": 289,
+          "height": 229
+        },
+        "hasTitle": true,
+        "hasProject": true,
+        "hasModel": true,
+        "hasStatus": true,
+        "outputCount": 3
+      }
     },
     "fShellAc14Ac26": {
       "hasSurface": true,

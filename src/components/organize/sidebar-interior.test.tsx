@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { act, useState } from 'react'
+import type { ThreadMessageLike } from '@assistant-ui/react'
 import {
   ThreadSearch,
   matchSearchQuery,
@@ -353,7 +354,8 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
 
     function RuntimeShell() {
       const runtime = useExternalStoreRuntime({
-        messages: [],
+        messages: [] as readonly ThreadMessageLike[],
+        convertMessage: (msg) => msg,
         onNew: async () => {},
       })
       return (
@@ -448,5 +450,18 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
     )
     expect(highlightedProjectRow).not.toBeNull()
     expect(highlightedProjectRow!.className).toContain('w-full')
+
+    // 4. Focusing a real ThreadRow inside OrganizedPanel opens the shared right-side ThreadHoverCard.
+    await act(async () => {
+      activeThreadLink!.focus()
+    })
+    const hoverCard = document.querySelector<HTMLElement>(
+      '[data-slot="thread-hover-card"]',
+    )
+    expect(hoverCard).not.toBeNull()
+    expect(hoverCard!.getAttribute('data-side')).toBe('right')
+    expect(hoverCard!.textContent).toContain('App gallery layout')
+    expect(hoverCard!.textContent).toContain('Theorem')
+    expect(hoverCard!.textContent).toContain('Gemini 2.5 Pro')
   })
 })

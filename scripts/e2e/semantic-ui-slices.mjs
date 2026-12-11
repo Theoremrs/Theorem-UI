@@ -23,7 +23,7 @@ const PORT = Number(process.env.SEMANTIC_UI_PORT ?? 3126)
 const ORIGIN = `http://127.0.0.1:${PORT}`
 
 const DEV_OVERLAYS =
-  'body > div:not(:has([data-story])):not([data-story]):not(:has([data-slot="popover-positioner"], [data-slot="dialog-popup"], [role="dialog"], [role="menu"])) { display: none !important; }'
+  'body > div:not(:has([data-story])):not([data-story]):not(:has([data-slot="popover-positioner"], [data-slot="thread-hover-positioner"], [data-slot="thread-hover-card"], [data-slot="tooltip-positioner"], [data-slot="dialog-popup"], [role="dialog"], [role="menu"])) { display: none !important; }'
 
 async function waitForServer(url, timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs
@@ -310,6 +310,23 @@ async function main() {
         const sourceCardCount = document.querySelectorAll(
           '[data-slot="link-preview"]',
         ).length
+        const hasProjectsGroupHeading = Array.from(
+          document.querySelectorAll('[data-slot="sidebar-group-label"]'),
+        ).some((el) => el.textContent?.trim() === 'Projects')
+        const theoremSub = document.querySelector(
+          '#project-tree-project-theorem',
+        )
+        const theoremSubStyle = theoremSub ? getComputedStyle(theoremSub) : null
+        const sidebarContentRect = document
+          .querySelector('[data-slot="sidebar-content"]')
+          ?.getBoundingClientRect()
+        const pinnedCardRect = cardRows[0]?.getBoundingClientRect()
+        const folderRowRect = document
+          .querySelector('#project-tree-project-theorem a[href^="/c/"]')
+          ?.getBoundingClientRect()
+        const projectRowRect = document
+          .querySelector('[data-slot="project-row"]')
+          ?.getBoundingClientRect()
         return {
           searchRole: bar?.getAttribute('role'),
           hasAdjacentNewThread: Boolean(newBtn),
@@ -326,6 +343,21 @@ async function main() {
           hasSettledShelf,
           firstMdChildTag,
           sourceCardCount,
+          hasProjectsGroupHeading,
+          theoremSubBorderLeft: theoremSubStyle?.borderLeftWidth ?? null,
+          theoremSubMarginLeft: theoremSubStyle?.marginLeft ?? null,
+          sidebarContentWidth: sidebarContentRect
+            ? Math.round(sidebarContentRect.width)
+            : null,
+          pinnedCardWidth: pinnedCardRect
+            ? Math.round(pinnedCardRect.width)
+            : null,
+          folderRowWidth: folderRowRect
+            ? Math.round(folderRowRect.width)
+            : null,
+          projectRowWidth: projectRowRect
+            ? Math.round(projectRowRect.width)
+            : null,
         }
       })
 
@@ -365,6 +397,31 @@ async function main() {
         `C-04 / C-06 design-frequency reply did not lead with prose or render 1-row 3-across sources (${JSON.stringify({
           firstMdChildTag: navMetrics.firstMdChildTag,
           sourceCardCount: navMetrics.sourceCardCount,
+        })})`,
+      )
+      assert(
+        !navMetrics.hasProjectsGroupHeading &&
+          navMetrics.theoremSubBorderLeft === '0px' &&
+          navMetrics.theoremSubMarginLeft === '0px',
+        `N-03 redundant Projects header or expanded dropdown left border/margin still present (${JSON.stringify({
+          hasProjectsGroupHeading: navMetrics.hasProjectsGroupHeading,
+          theoremSubBorderLeft: navMetrics.theoremSubBorderLeft,
+          theoremSubMarginLeft: navMetrics.theoremSubMarginLeft,
+        })})`,
+      )
+      assert(
+        navMetrics.pinnedCardWidth !== null &&
+          navMetrics.folderRowWidth !== null &&
+          navMetrics.projectRowWidth !== null &&
+          navMetrics.sidebarContentWidth !== null &&
+          Math.abs(navMetrics.folderRowWidth - navMetrics.pinnedCardWidth) <= 2 &&
+          Math.abs(navMetrics.projectRowWidth - navMetrics.pinnedCardWidth) <= 2 &&
+          navMetrics.sidebarContentWidth - navMetrics.folderRowWidth <= 16,
+        `N-03 folder/project row highlight did not span full sidebar width (${JSON.stringify({
+          sidebarContentWidth: navMetrics.sidebarContentWidth,
+          pinnedCardWidth: navMetrics.pinnedCardWidth,
+          folderRowWidth: navMetrics.folderRowWidth,
+          projectRowWidth: navMetrics.projectRowWidth,
         })})`,
       )
 
@@ -466,6 +523,68 @@ async function main() {
         join(OUT_DIR, 'f-nav-populated-shell-dark.png'),
         await page.screenshot({ type: 'png' }),
       )
+
+      // Hover an expanded project thread row in Dark Mode and verify + capture T3 ThreadHoverCard popup
+      const hoveredThreadRow = page
+        .locator('#project-tree-project-theorem a[href="/c/thread-app-gallery"]')
+        .first()
+      await hoveredThreadRow.hover()
+      await page.waitForSelector('[data-slot="thread-hover-card"]', {
+        timeout: 5_000,
+      })
+      await page
+        .waitForSelector('[data-slot="thread-hover-output"]', {
+          timeout: 5_000,
+        })
+        .catch(() => undefined)
+      await page.waitForTimeout(180)
+      const hoverCardCheck = await page.evaluate(() => {
+        const nav = document.querySelector('[data-surface-role="navigation"]')
+        const popup = document.querySelector('[data-slot="thread-hover-card"]')
+        const navRect = nav?.getBoundingClientRect()
+        const popupRect = popup?.getBoundingClientRect()
+        const text = popup?.textContent ?? ''
+        const outputCount =
+          popup?.querySelectorAll('[data-slot="thread-hover-output"]').length ??
+          0
+        return {
+          open: Boolean(popup && popupRect && popupRect.width > 0),
+          side: popup?.getAttribute('data-side') ?? null,
+          placedRightOfSidebar: Boolean(
+            navRect && popupRect && popupRect.left >= navRect.right - 2,
+          ),
+          popupRect: popupRect
+            ? {
+                left: Math.round(popupRect.left),
+                top: Math.round(popupRect.top),
+                width: Math.round(popupRect.width),
+                height: Math.round(popupRect.height),
+              }
+            : null,
+          hasTitle: text.includes('App gallery layout'),
+          hasProject: text.includes('Theorem'),
+          hasModel: text.includes('Gemini 2.5 Pro'),
+          hasStatus: text.includes('Waiting for input'),
+          outputCount,
+        }
+      })
+      assert(
+        hoverCardCheck.open &&
+          hoverCardCheck.side === 'right' &&
+          hoverCardCheck.placedRightOfSidebar &&
+          hoverCardCheck.hasTitle &&
+          hoverCardCheck.hasProject &&
+          hoverCardCheck.hasModel &&
+          hoverCardCheck.outputCount >= 2,
+        `N-03 T3 ThreadHoverCard popup failed geometry or content check (${JSON.stringify(hoverCardCheck)})`,
+      )
+      writeFileSync(
+        join(OUT_DIR, 'f-nav-hover-card-dark.png'),
+        await page.screenshot({ type: 'png' }),
+      )
+      await page.mouse.move(960, 24)
+      await page.waitForTimeout(180)
+
       await page.evaluate(() => {
         document.documentElement.classList.remove('dark')
         document.documentElement.style.colorScheme = 'light'
@@ -494,6 +613,7 @@ async function main() {
         collapsedCountBadge,
         searchActiveCheck,
         focusReturned,
+        hoverCardCheck,
       }
     }
 

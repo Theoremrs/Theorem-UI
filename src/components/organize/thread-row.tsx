@@ -57,6 +57,8 @@ import { cn } from '@/lib/utils'
 import { appearancePair } from '@/lib/appearance-policy'
 import { ComposableThreadRowContent } from './thread-row-bands'
 import type { ThreadRowStatusInfo } from './thread-row-bands'
+import { ThreadHoverCardTrigger } from './thread-hover-card'
+import type { ThreadHoverCardData } from './thread-hover-card'
 import { ThreadMenuItems } from './thread-menu'
 
 /** A nested row: indented, with no guide line or tick (owner, 2026-11-24). */
@@ -73,6 +75,8 @@ export type TreeContext = {
   readAtMs: number
   /** Recent librarian events, used for optional real model-vendor attribution when present. */
   recentEvents?: readonly OrganizeEvent[]
+  /** True while any thread or project drag is active in the sidebar, suppressing hover popups. */
+  draggingAny?: boolean
   /** Opens the "Sidebar thread rows" customization dialog from a row or header menu. */
   onCustomizeRows?: () => void
 }
@@ -112,15 +116,14 @@ const wakeLabel = (later: Later, views: OrganizedViews) => {
   return format(at, 'MMM d')
 }
 
-function resolveModelVendor(
+function resolveModelRef(
   threadId: string,
   events?: readonly OrganizeEvent[],
 ): string | undefined {
   if (!events) return undefined
   for (const ev of events) {
     if (ev.threadId === threadId && ev.evidence?.model) {
-      const [vendor] = ev.evidence.model.split('/')
-      if (vendor) return vendor
+      return ev.evidence.model
     }
   }
   return undefined
@@ -224,6 +227,7 @@ function Row({
     served,
     readAtMs,
     recentEvents,
+    draggingAny,
     onCustomizeRows,
   } = useTree()
   const tenant = useTenant()
@@ -279,6 +283,7 @@ function Row({
   const [expanded, setExpanded] = useState(true)
   const [renaming, setRenaming] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const dragFrom =
     place === 'pinned' || place === 'settled'
       ? (thread.memberships[0]?.projectId ?? 'unsorted')
@@ -394,7 +399,37 @@ function Row({
   const environmentLabel =
     variant === 'card' && tenant ? tenant : undefined
 
-  const providerVendor = resolveModelVendor(thread.threadId, recentEvents)
+  const modelRef = resolveModelRef(thread.threadId, recentEvents)
+  const providerVendor = modelRef?.split('/')[0] || undefined
+
+  const originSourceTitle = thread.origin?.threadId
+    ? views.byId.get(thread.origin.threadId)?.title
+    : undefined
+  const originText = thread.origin
+    ? thread.origin.kind === 'forked'
+      ? originSourceTitle
+        ? `Forked from ${originSourceTitle}`
+        : 'Forked session'
+      : originSourceTitle
+        ? `Continued from ${originSourceTitle}`
+        : 'Continued session'
+    : undefined
+
+  let statusDetail: string | undefined
+  if (primaryReason?.kind === 'review') {
+    statusDetail =
+      primaryReason.optionCount > 1
+        ? `Waiting for input · ${primaryReason.title} (${primaryReason.optionCount} options)`
+        : `Waiting for input · ${primaryReason.title}`
+  } else if (primaryReason?.kind === 'approval') {
+    statusDetail = `Approval needed · ${primaryReason.toolName}`
+  } else if (primaryReason?.kind === 'failed') {
+    statusDetail = 'Run failed'
+  } else if (thread.later) {
+    statusDetail = `Scheduled · ${wakeLabel(thread.later, views)}`
+  } else {
+    statusDetail = status?.label
+  }
 
   const items = (
     <>
@@ -453,6 +488,20 @@ function Row({
   )
 
   const title = thread.title || 'New chat'
+  const hoverPayload: ThreadHoverCardData = {
+    threadId: thread.threadId,
+    title,
+    projectId: primaryProject?.projectId,
+    projectTitle: primaryProject?.title,
+    projectOutputCount: primaryProject?.outputCount,
+    workspaceLabel: tenant ?? undefined,
+    topicLabel: branchLabel,
+    originText,
+    modelRef,
+    status,
+    statusDetail,
+    summaryText: thread.summary?.text,
+  }
   return (
     <SidebarMenuSubItem
       ref={ref}
@@ -460,7 +509,10 @@ function Row({
       className={cn('group/thread', TREE_TICK)}
     >
       <Collapsible open={expanded} onOpenChange={setExpanded}>
-        <ContextMenu.Root>
+        <ContextMenu.Root
+          open={contextMenuOpen}
+          onOpenChange={setContextMenuOpen}
+        >
           <ContextMenu.Trigger
             render={
               scoped ? (
@@ -486,40 +538,51 @@ function Row({
               />
             ) : (
               <div className="relative flex w-full min-w-0 items-center">
-                <SidebarMenuSubButton
-                  ref={dragRef}
-                  {...dragListeners}
-                  data-organize-row={
-                    current ? (primary ? 'primary' : 'also') : undefined
+                <ThreadHoverCardTrigger
+                  payload={hoverPayload}
+                  disabled={
+                    isDragging ||
+                    Boolean(draggingAny) ||
+                    menuOpen ||
+                    contextMenuOpen
                   }
-                  aria-current={current || undefined}
-                  data-appearance-part="navigation-row"
-                  data-appearance-recipe="ui.label"
-                  data-appearance-radius-role="control"
-                  data-unread={unread || undefined}
-                  data-row-card={variant === 'card' ? 'true' : undefined}
-                  {...appearancePair(
-                    'primary',
-                    current ? 'selected' : 'navigation',
-                  )}
-                  className={cn(
-                    'min-h-(--appearance-navigation-min,2.25rem) h-auto w-full min-w-0 translate-x-0 font-normal data-[organize-row=also]:bg-hover',
-                    variant === 'card'
-                      ? 'px-2.5 py-2'
-                      : nested
-                        ? 'ps-11 pe-2.5 py-1.5'
-                        : 'ps-8 pe-2.5 py-1.5',
-                    'relative z-[1] hover:bg-hover group-hover/thread:bg-hover group-data-[actions-open]/thread:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-                    current &&
-                      'bg-selected/85 group-hover/thread:bg-selected ring-separator/60 ring-1 ring-inset',
-                    isDragging && 'opacity-40',
-                  )}
                   render={
-                    <Link
-                      draggable={false}
-                      to="/c/$threadId"
-                      params={{ threadId: thread.threadId }}
-                      onClick={toProject}
+                    <SidebarMenuSubButton
+                      ref={dragRef}
+                      {...dragListeners}
+                      data-organize-row={
+                        current ? (primary ? 'primary' : 'also') : undefined
+                      }
+                      aria-current={current || undefined}
+                      data-appearance-part="navigation-row"
+                      data-appearance-recipe="ui.label"
+                      data-appearance-radius-role="control"
+                      data-unread={unread || undefined}
+                      data-row-card={variant === 'card' ? 'true' : undefined}
+                      {...appearancePair(
+                        'primary',
+                        current ? 'selected' : 'navigation',
+                      )}
+                      className={cn(
+                        'min-h-(--appearance-navigation-min,2.25rem) h-auto w-full min-w-0 translate-x-0 font-normal data-[organize-row=also]:bg-hover',
+                        variant === 'card'
+                          ? 'px-2.5 py-2'
+                          : nested
+                            ? 'ps-11 pe-2.5 py-1.5'
+                            : 'ps-8 pe-2.5 py-1.5',
+                        'relative z-[1] hover:bg-hover group-hover/thread:bg-hover group-data-[actions-open]/thread:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                        current &&
+                          'bg-selected/85 group-hover/thread:bg-selected ring-separator/60 ring-1 ring-inset',
+                        isDragging && 'opacity-40',
+                      )}
+                      render={
+                        <Link
+                          draggable={false}
+                          to="/c/$threadId"
+                          params={{ threadId: thread.threadId }}
+                          onClick={toProject}
+                        />
+                      }
                     />
                   }
                 >
@@ -544,7 +607,7 @@ function Row({
                       isReceded: settled,
                     }}
                   />
-                </SidebarMenuSubButton>
+                </ThreadHoverCardTrigger>
                 <span
                   data-slot="thread-row-actions"
                   className={cn(

@@ -84,6 +84,7 @@ import {
 } from './project-monogram'
 import { ProjectStateDialog } from './project-state-dialog'
 import { SessionTypeDialog } from './session-type-dialog'
+import { SharedThreadHoverProvider } from './thread-hover-card'
 import {
   TREE_TICK,
   OrganizeTree,
@@ -1170,9 +1171,10 @@ export function OrganizedPanel() {
       served: data?.served ?? false,
       readAtMs: dataUpdatedAt,
       recentEvents: data?.librarian.recent,
+      draggingAny: sorting || Boolean(dragging),
       onCustomizeRows: () => setCustomizingRows(true),
     }),
-    [data, views, dataUpdatedAt],
+    [data, views, dataUpdatedAt, sorting, dragging],
   )
 
   return (
@@ -1196,12 +1198,15 @@ export function OrganizedPanel() {
           onCustomizeRows={() => setCustomizingRows(true)}
         />
       </div>
-      <SidebarContent
-        hidden={searching}
-        role="navigation"
-        aria-label="Threads"
-        className="relative gap-0 px-1.5 pb-3"
-      >
+      <SharedThreadHoverProvider>
+        {(dismissOnScroll) => (
+          <SidebarContent
+            hidden={searching}
+            role="navigation"
+            aria-label="Threads"
+            onScrollCapture={dismissOnScroll}
+            className="relative gap-0 px-1.5 pb-3"
+          >
         <div
           ref={pillRef}
           aria-hidden
@@ -1286,7 +1291,9 @@ export function OrganizedPanel() {
             </DragOverlay>
           </DndContext>
         </OrganizeTree.Provider>
-      </SidebarContent>
+          </SidebarContent>
+        )}
+      </SharedThreadHoverProvider>
       <ThreadFromFailure />
       <SessionTypeDialog />
       <SidebarRowLayoutDialog

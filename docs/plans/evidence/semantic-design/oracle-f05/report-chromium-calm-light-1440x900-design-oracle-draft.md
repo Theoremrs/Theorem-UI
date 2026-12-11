@@ -1,6 +1,6 @@
 # Design oracle report — theorem-appearance-v1 v1.0.0
 
-Revision: 9cefb1d6bfff8ba5777eed19b3e74516ba87dce9  
+Revision: be172e0ccd7f7711552fe72c95e391fa0e362968  
 URL: http://127.0.0.1:3126/story/design-oracle-draft  
 Browser: chromium 158.0.8127.89  
 Viewport: 1440 × 900 CSS px  
