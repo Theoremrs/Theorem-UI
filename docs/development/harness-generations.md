@@ -49,3 +49,32 @@ These tests do not run the current Theorem or Django services. They do not prove
 live worker dispatch, optimizer behavior, actual adoption in an ordinary turn,
 package trust across two deployments, or a production browser deployment.
 Those are separate, required acceptance oracles in the Theorem spec.
+
+## Opt-in live mounted acceptance
+
+Start the current UI build and a separate, disposable native deployment on
+loopback with a configured real experiment worker. Use the same admitted
+account for native provisioning and the UI. Provision a harness and two
+selectable candidates under its current incumbent. One must have a durable
+independent qualifying receipt and the other an inconclusive receipt. The
+test consumes these actual server records and does not intercept routes.
+
+Set `E2E_HARNESS_GENERATIONS=1`, `E2E_DATA_DIR` (a disposable directory),
+`E2E_UI_PORT`, `E2E_API_PORT`, `E2E_GENERATIONS_HARNESS`,
+`E2E_GENERATIONS_QUALIFIED` and `E2E_GENERATIONS_INCONCLUSIVE` (composition
+digests). For the write path, also set `E2E_GENERATIONS_TASK_FAMILY`,
+`E2E_GENERATIONS_EVALUATOR`, `E2E_GENERATIONS_OPTIMIZER`, and
+`E2E_GENERATIONS_BUDGET` to values admitted by the disposable lab. Set
+`E2E_CHROMIUM` if using an installed Chromium binary. Then run
+`bun run e2e:harness-generations`.
+
+The default opt-in run authorizes a real job and adopts the selected qualified
+candidate. It is intentionally not suitable for a shared or production harness. It waits for a persisted worker callback to settle
+the experiment and observes the resulting state in the rendered workspace.
+`E2E_GENERATIONS_WORKER_TIMEOUT_MS` overrides its 120-second default. If
+needed, set `E2E_GENERATIONS_ACCOUNT`, `E2E_GENERATIONS_PURPOSE`, or
+`E2E_GENERATIONS_LOCALITY` for the disposable account and admitted worker lane.
+`E2E_GENERATIONS_READ_ONLY=1` checks navigation, public redaction and receipt
+gating without mutation and explicitly reports the worker and adoption gates
+as not run. `E2E_GENERATIONS_OFFLINE=1` adds a browser-offline refresh and online
+recovery check. Offline mode does not claim offline evolution or writes.
