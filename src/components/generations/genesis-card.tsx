@@ -50,6 +50,26 @@ export function GenesisCardView({
     return true
   })
 
+  const selected = visibleNodes.find((node) => node.node_id === selectedNodeId)
+  const follow = (node: LineageGraphNode) => {
+    setSelectedNodeId(node.node_id)
+    onSelectNode?.(node)
+  }
+  const connections = selected
+    ? lineage.edges.flatMap((edge) => {
+        const neighbourId =
+          edge.from_node_id === selected.node_id
+            ? edge.to_node_id
+            : edge.to_node_id === selected.node_id
+              ? edge.from_node_id
+              : undefined
+        const neighbour = visibleNodes.find(
+          (node) => node.node_id === neighbourId,
+        )
+        return neighbour ? [{ edge, neighbour }] : []
+      })
+    : []
+
   const collapsedCount = lineage.nodes.filter(
     (node) =>
       node.node_kind.kind === 'candidate_branch' && node.node_kind.collapsed,
@@ -65,10 +85,11 @@ export function GenesisCardView({
     >
       <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold tracking-tight">
-            Genesis Card
-          </h2>
-          <p className="text-xs text-muted-foreground" data-testid="accessible-summary">
+          <h2 className="text-sm font-semibold tracking-tight">Genesis Card</h2>
+          <p
+            className="text-xs text-muted-foreground"
+            data-testid="accessible-summary"
+          >
             {front.accessible_summary}
           </p>
         </div>
@@ -114,12 +135,20 @@ export function GenesisCardView({
             data-testid="genesis-svg"
             data-seed-hex={front.visual.seed_hex}
             className="overflow-hidden rounded-xl border"
-            dangerouslySetInnerHTML={{ __html: front.visual.svg_markup }}
-          />
+          >
+            <img
+              className="w-full"
+              alt=""
+              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(front.visual.svg_markup)}`}
+            />
+          </div>
           <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
             <div className="rounded-lg border p-2.5">
               <dt className="text-muted-foreground">Genesis Cohort</dt>
-              <dd className="mt-1 font-mono font-semibold" data-testid="cohort-label">
+              <dd
+                className="mt-1 font-mono font-semibold"
+                data-testid="cohort-label"
+              >
                 {front.genesis_cohort_id}
               </dd>
               <span className="text-[11px] text-muted-foreground">
@@ -128,19 +157,28 @@ export function GenesisCardView({
             </div>
             <div className="rounded-lg border p-2.5">
               <dt className="text-muted-foreground">Personal Generation</dt>
-              <dd className="mt-1 font-mono font-semibold" data-testid="generation-ordinal">
+              <dd
+                className="mt-1 font-mono font-semibold"
+                data-testid="generation-ordinal"
+              >
                 Gen {front.generation_ordinal}
               </dd>
             </div>
             <div className="rounded-lg border p-2.5">
               <dt className="text-muted-foreground">Theorem Release</dt>
-              <dd className="mt-1 font-mono font-semibold" data-testid="platform-release">
+              <dd
+                className="mt-1 font-mono font-semibold"
+                data-testid="platform-release"
+              >
                 {front.platform_release}
               </dd>
             </div>
             <div className="rounded-lg border p-2.5">
               <dt className="text-muted-foreground">Presentation ID</dt>
-              <dd className="mt-1 truncate font-mono" data-testid="presentation-id">
+              <dd
+                className="mt-1 truncate font-mono"
+                data-testid="presentation-id"
+              >
                 {front.presentation_id}
               </dd>
               {audience === 'private' && front.private_harness_id ? (
@@ -158,8 +196,10 @@ export function GenesisCardView({
         <div data-testid="genesis-lineage" className="space-y-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>
-              Active Pointer:{' '}
-              <code data-testid="current-pointer">{lineage.current_node_id}</code>
+              Adopted Pointer:{' '}
+              <code data-testid="current-pointer">
+                {lineage.current_node_id}
+              </code>
             </span>
             {collapsedCount > 0 ? (
               <button
@@ -175,7 +215,11 @@ export function GenesisCardView({
             ) : null}
           </div>
 
-          <ul className="space-y-2" role="list" aria-label="Generation lineage nodes">
+          <ul
+            className="space-y-2"
+            role="list"
+            aria-label="Generation lineage nodes"
+          >
             {visibleNodes.map((node) => {
               const isSelected = selectedNodeId === node.node_id
               return (
@@ -184,10 +228,8 @@ export function GenesisCardView({
                     type="button"
                     data-testid={`lineage-node-${node.node_id}`}
                     data-current={node.is_current ? 'true' : 'false'}
-                    onClick={() => {
-                      setSelectedNodeId(node.node_id)
-                      onSelectNode?.(node)
-                    }}
+                    aria-pressed={isSelected}
+                    onClick={() => follow(node)}
                     className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs ${
                       isSelected ? 'border-primary bg-accent/30' : ''
                     }`}
@@ -218,8 +260,40 @@ export function GenesisCardView({
             })}
           </ul>
 
+          {selected ? (
+            <section
+              aria-label="Selected lineage node"
+              className="rounded-lg border p-2.5 text-xs"
+            >
+              <p className="font-medium">
+                Connected to {selected.composition_fingerprint}
+              </p>
+              {connections.length ? (
+                <ul>
+                  {connections.map(({ edge, neighbour }) => (
+                    <li
+                      key={`${edge.from_node_id}:${edge.to_node_id}:${edge.edge_kind}`}
+                    >
+                      <button
+                        className="underline"
+                        type="button"
+                        onClick={() => follow(neighbour)}
+                      >
+                        {edge.edge_kind.replaceAll('_', ' ')} ·{' '}
+                        {neighbour.composition_fingerprint}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>No visible connections.</p>
+              )}
+            </section>
+          ) : null}
           <div className="rounded-lg border p-2.5 text-xs">
-            <p className="mb-1 font-medium">Lineage Edges ({lineage.edges.length})</p>
+            <p className="mb-1 font-medium">
+              Lineage Edges ({lineage.edges.length})
+            </p>
             <ul className="space-y-1 font-mono text-[11px] text-muted-foreground">
               {lineage.edges.map((edge) => (
                 <li

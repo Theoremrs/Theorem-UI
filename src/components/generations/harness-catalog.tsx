@@ -3,9 +3,9 @@ import type { HarnessPackageSummary } from '@/lib/theorem/harness-generations'
 
 export type HarnessCatalogProps = {
   packages: readonly HarnessPackageSummary[]
-  activeGenerationOrdinal: number
-  onInstallCandidate: (pkg: HarnessPackageSummary) => void
-  onForkDerivative?: (pkg: HarnessPackageSummary) => void
+  activeGenerationOrdinal?: number
+  supersededBy?: Record<string, string | undefined>
+  onInstallCandidate?: (pkg: HarnessPackageSummary) => void
 }
 
 /**
@@ -19,8 +19,8 @@ export type HarnessCatalogProps = {
 export function HarnessCatalogView({
   packages,
   activeGenerationOrdinal,
+  supersededBy,
   onInstallCandidate,
-  onForkDerivative,
 }: HarnessCatalogProps) {
   return (
     <section
@@ -32,13 +32,14 @@ export function HarnessCatalogView({
         <div>
           <h2 className="text-sm font-semibold">Harness Package Catalog</h2>
           <p className="text-xs text-muted-foreground">
-            Installing a package creates a local candidate for evaluation — your
-            active Generation {activeGenerationOrdinal} stays unchanged until
-            you explicitly adopt.
+            {activeGenerationOrdinal === undefined
+              ? 'An enrolled harness is required to install a package.'
+              : `Installing creates a candidate for evaluation. Your active Generation ${activeGenerationOrdinal} stays unchanged until you explicitly adopt.`}
           </p>
         </div>
       </header>
 
+      {!packages.length ? <p>No packages are listed.</p> : null}
       <ul className="space-y-3 text-xs">
         {packages.map((pkg) => (
           <li
@@ -56,28 +57,23 @@ export function HarnessCatalogView({
                   {pkg.supersedes_version
                     ? ` · Supersedes ${pkg.supersedes_version}`
                     : ''}
+                  {supersededBy?.[pkg.content_sha256]
+                    ? ` · Superseded by ${supersededBy[pkg.content_sha256]}`
+                    : ''}
                   {pkg.parent_package_digest
                     ? ` · Derivative of ${pkg.parent_package_digest.slice(0, 18)}`
                     : ''}
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  data-testid={`install-${pkg.package_id}-${pkg.version}`}
-                  onClick={() => onInstallCandidate(pkg)}
-                  className="rounded bg-primary px-2.5 py-1 text-primary-foreground"
-                >
-                  Install as Candidate
-                </button>
-                {onForkDerivative ? (
+                {onInstallCandidate ? (
                   <button
                     type="button"
-                    data-testid={`fork-${pkg.package_id}-${pkg.version}`}
-                    onClick={() => onForkDerivative(pkg)}
-                    className="rounded border px-2.5 py-1"
+                    data-testid={`install-${pkg.package_id}-${pkg.version}`}
+                    onClick={() => onInstallCandidate(pkg)}
+                    className="rounded bg-primary px-2.5 py-1 text-primary-foreground"
                   >
-                    Fork Derivative
+                    Install as Candidate
                   </button>
                 ) : null}
               </div>
@@ -85,7 +81,9 @@ export function HarnessCatalogView({
 
             <div className="mt-2 space-y-1 text-[11px]">
               <p>
-                <strong>Evaluation ({pkg.evaluation_summary.task_family}):</strong>{' '}
+                <strong>
+                  Evaluation ({pkg.evaluation_summary.task_family}):
+                </strong>{' '}
                 {pkg.evaluation_summary.verdict_summary} on{' '}
                 <code>{pkg.evaluation_summary.evaluated_model_binding}</code> (
                 {pkg.evaluation_summary.independent_pairs_evaluated} paired
@@ -97,6 +95,10 @@ export function HarnessCatalogView({
                   {pkg.evaluation_summary.known_limitations.join('; ')}
                 </p>
               ) : null}
+              <p>
+                Documented effects:{' '}
+                {pkg.documented_effects.join('; ') || 'none'}
+              </p>
               <p className="font-mono text-muted-foreground">
                 Capabilities: {pkg.declared_capabilities.join(', ') || 'none'}
               </p>

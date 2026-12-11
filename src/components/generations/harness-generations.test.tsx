@@ -1,4 +1,5 @@
 // SOURCING: bun:test + test/blocks/render (happy-dom React mount) covering HG-A33, HG-A34, HG-A44, HG-A45, HG-A47, HG-P08
+import { act } from 'react'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { cleanup, click, render } from '../../../test/blocks/render'
 import type {
@@ -243,6 +244,29 @@ describe('Harness Generations 1.0 UI projections', () => {
       {
         candidate_digest: 'sha256:cand-qual',
         parent_composition_digests: ['sha256:gen222'],
+        current_evidence: true,
+        evidence: {
+          incumbent_ordinal: 2,
+          receipt: {
+            receipt_id: 'eval-1',
+            candidate_digest: 'sha256:cand-qual',
+            incumbent_digest: 'sha256:gen222',
+            plan_id: 'plan',
+            plan_digest: 'digest',
+            distinct_lineages_evaluated: 3,
+            resolved_pairs: 3,
+            task_family: 'coding',
+            model_binding_key: 'anthropic/claude-sonnet-4-6',
+            incumbent_ci95: [0.2, 0.4],
+            candidate_ci95: [0.6, 0.8],
+            paired_delta_mean: 0.4,
+            posterior_superiority_prob: 0.98,
+            missing_cost_observations: 0,
+            hard_gate_failures: [],
+            inconclusive_pairs: 0,
+            verdict: { status: 'qualified' },
+          },
+        },
         qualification: { status: 'qualified', evaluation_receipt_id: 'rcpt-q' },
         selection_state: { status: 'selectable' },
         paired_delta_mean: 0.35,
@@ -280,10 +304,13 @@ describe('Harness Generations 1.0 UI projections', () => {
         experiences={experiences}
         summary={summary}
         candidates={candidates}
-        defaultConsentGrantId="grant-1"
-        defaultModelBindingKey="anthropic/claude-sonnet-4-6"
+        modelBindingKeys={['anthropic/claude-sonnet-4-6']}
+        componentRoles={['context']}
         onToggleEvolution={() => {}}
-        onAuthorizeExperiment={(job) => authorizedJobs.push(job)}
+        onAuthorizeExperiment={async (job) => {
+          authorizedJobs.push(job)
+          return true
+        }}
         onRejectCandidate={(d) => rejected.push(d)}
         onAdoptCandidate={(d) => adopted.push(d)}
         onDeclineAll={() => {}}
@@ -295,12 +322,39 @@ describe('Harness Generations 1.0 UI projections', () => {
     expect(container.textContent).not.toContain('XP')
 
     // Opening and cancelling draft creates ZERO jobs!
-    await click(container.querySelector('[data-testid="open-experiment-draft"]')!)
-    await click(container.querySelector('[data-testid="cancel-experiment-draft"]')!)
+    await click(
+      container.querySelector('[data-testid="open-experiment-draft"]')!,
+    )
+    await click(
+      container.querySelector('[data-testid="cancel-experiment-draft"]')!,
+    )
     expect(authorizedJobs.length).toBe(0)
 
     // Explicitly authorizing submits exact scoped experiment.
-    await click(container.querySelector('[data-testid="open-experiment-draft"]')!)
+    await click(
+      container.querySelector('[data-testid="open-experiment-draft"]')!,
+    )
+    const setField = async (label: string, value: string) => {
+      const input = [...container.querySelectorAll('label')]
+        .find((element) => element.textContent.trim() === label)
+        ?.querySelector('input')
+      if (!input) throw new Error(`Cannot find ${label}`)
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          'value',
+        )!.set!.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    await setField(
+      'Objective',
+      'Reduce context without losing relevant evidence',
+    )
+    await setField('Budget Cap (units)', '2.5')
+    await setField('Task family', 'coding')
+    await setField('Evaluator pin', 'eval-v1')
+    await setField('Optimizer pin', 'local-discovery/v1')
     await click(
       container.querySelector('[data-testid="authorize-experiment-submit"]')!,
     )
@@ -322,19 +376,21 @@ describe('Harness Generations 1.0 UI projections', () => {
     expect(adoptQual.disabled).toBe(false)
 
     // Reject inconclusive and adopt qualified!
-    await click(container.querySelector('[data-testid="reject-sha256:cand-inc"]')!)
+    await click(
+      container.querySelector('[data-testid="reject-sha256:cand-inc"]')!,
+    )
     await click(adoptQual)
     expect(rejected).toEqual(['sha256:cand-inc'])
     expect(adopted).toEqual(['sha256:cand-qual'])
   })
 
-  test('HG-A47: Harness catalog installs as local non-active candidate and supports derivative fork', async () => {
+  test('HG-A47: Harness catalog installs as local non-active candidate and labels derivative ancestry', async () => {
     const installed: HarnessPackageSummary[] = []
-    const forked: HarnessPackageSummary[] = []
     const pkg: HarnessPackageSummary = {
       package_id: 'theorem.context.pruner',
       version: '1.0.0',
       publisher_id: 'publisher-alice',
+      parent_package_digest: 'sha256:parent',
       license: 'Apache-2.0',
       declared_capabilities: ['context.assemble'],
       documented_effects: ['context_projection_only'],
@@ -353,24 +409,22 @@ describe('Harness Generations 1.0 UI projections', () => {
         packages={[pkg]}
         activeGenerationOrdinal={2}
         onInstallCandidate={(p) => installed.push(p)}
-        onForkDerivative={(p) => forked.push(p)}
       />,
     )
 
-    expect(container.textContent).toContain('Evaluated on Claude Sonnet 4.6 only')
-    expect(container.textContent).toContain('active Generation 2 stays unchanged')
+    expect(container.textContent).toContain(
+      'Evaluated on Claude Sonnet 4.6 only',
+    )
+    expect(container.textContent).toContain(
+      'active Generation 2 stays unchanged',
+    )
 
     await click(
       container.querySelector(
         '[data-testid="install-theorem.context.pruner-1.0.0"]',
       )!,
     )
-    await click(
-      container.querySelector(
-        '[data-testid="fork-theorem.context.pruner-1.0.0"]',
-      )!,
-    )
+    expect(container.textContent).toContain('Derivative of sha256:parent')
     expect(installed.length).toBe(1)
-    expect(forked.length).toBe(1)
   })
 })

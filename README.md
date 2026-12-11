@@ -109,6 +109,12 @@ src/
 
 The pages show what the node reports and label what it does not record. A value that was never measured is a dash, a state that was not observed is a hollow mark, and each page ends with the limits of what it can tell you. The node does not learn whether a page drew what a stream delivered, so "sent" is never shown as "seen".
 
+## Harness Generations
+
+**Settings → Your Theorem → Harness Generations** opens the Genesis Card,
+Evolution workspace, and Harness Catalog. See the [implementation record](docs/development/harness-generations.md)
+for native contracts and verification boundaries.
+
 ## Artifacts
 
 The agent creates artifacts with `create_artifact` and revises them with `update_artifact`. Each revision arrives as a `theorem-artifact-v1` part with the same `artifactId`, a new `artifactRevision` and a higher `patchSequence`.

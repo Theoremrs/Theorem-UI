@@ -1,5 +1,6 @@
 // SOURCING: React + native /api/generations/v1/* contracts (HG-TR14, HG-A33, HG-A34)
 import * as React from 'react'
+import { Link } from '@tanstack/react-router'
 import type {
   CandidateComparisonSummary,
   DataLocality,
@@ -7,6 +8,8 @@ import type {
   ExperienceEligibilitySummary,
   ExperienceRecord,
   ExperimentAuthorizationInput,
+  ExperienceConsentGrant,
+  ExperimentRecord,
   HarnessIdentity,
 } from '@/lib/theorem/harness-generations'
 
@@ -15,10 +18,17 @@ export type EvolutionWorkspaceProps = {
   experiences: readonly ExperienceRecord[]
   summary: ExperienceEligibilitySummary
   candidates: readonly CandidateComparisonSummary[]
-  defaultConsentGrantId: string
-  defaultModelBindingKey: string
+  modelBindingKeys: readonly string[]
+  componentRoles: readonly string[]
+  experiments?: readonly ExperimentRecord[]
+  grants?: readonly ExperienceConsentGrant[]
+  onRevoke?: (grantId: string) => void
+  restoreOrdinals?: readonly number[]
+  sourceLinks?: boolean
   onToggleEvolution: (enabled: boolean) => void
-  onAuthorizeExperiment: (input: ExperimentAuthorizationInput) => void
+  onAuthorizeExperiment: (
+    input: ExperimentAuthorizationInput,
+  ) => Promise<boolean>
   onRejectCandidate: (candidateDigest: string, reason: string) => void
   onAdoptCandidate: (candidateDigest: string) => void
   onDeclineAll: () => void
@@ -53,8 +63,13 @@ export function EvolutionWorkspace({
   experiences,
   summary,
   candidates,
-  defaultConsentGrantId,
-  defaultModelBindingKey,
+  modelBindingKeys,
+  componentRoles,
+  experiments = [],
+  grants = [],
+  onRevoke,
+  restoreOrdinals = [],
+  sourceLinks = false,
   onToggleEvolution,
   onAuthorizeExperiment,
   onRejectCandidate,
@@ -62,21 +77,36 @@ export function EvolutionWorkspace({
   onDeclineAll,
   onRestoreGeneration,
 }: EvolutionWorkspaceProps) {
-  const [selectedIds, setSelectedIds] = React.useState<string[]>(() =>
-    summary.eligible_experience_ids.slice(),
-  )
-  const [goalDescription, setGoalDescription] = React.useState(
-    'Reduce context bloat while preserving tool-call integrity',
-  )
-  const [constraintsText, setConstraintsText] = React.useState(
-    'Preserve safety policy; no broadened capabilities',
-  )
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([])
+  const [goalDescription, setGoalDescription] = React.useState('')
+  const [constraintsText, setConstraintsText] = React.useState('')
   const [purpose, setPurpose] = React.useState<EvolutionPurpose>(
     'local_candidate_discovery',
   )
   const [locality, setLocality] = React.useState<DataLocality>('local_only')
-  const [budget, setBudget] = React.useState('2.5')
+  const [budget, setBudget] = React.useState('')
+  const [model, setModel] = React.useState(modelBindingKeys[0] ?? '')
+  const [role, setRole] = React.useState(componentRoles[0] ?? '')
+  const [taskFamily, setTaskFamily] = React.useState('')
+  const [evaluator, setEvaluator] = React.useState('')
+  const [optimizer, setOptimizer] = React.useState('')
+  const [restoration, setRestoration] = React.useState('')
   const [draftOpen, setDraftOpen] = React.useState(false)
+  const intent = React.useRef<{ body: string; id: string } | null>(null)
+  const eligibleSelection = selectedIds.filter((id) =>
+    summary.eligible_experience_ids.includes(id),
+  )
+  const parsedBudget = Number(budget)
+  const validDraft =
+    identity.evolution_enabled &&
+    goalDescription.trim() &&
+    taskFamily.trim() &&
+    evaluator.trim() &&
+    optimizer.trim() &&
+    modelBindingKeys.includes(model) &&
+    componentRoles.includes(role) &&
+    Number.isFinite(parsedBudget) &&
+    parsedBudget > 0
 
   const toggleExperience = (id: string) => {
     setSelectedIds((prev) =>
@@ -84,32 +114,39 @@ export function EvolutionWorkspace({
     )
   }
 
-  const handleAuthorize = () => {
-    const parsedBudget = Number(budget)
-    if (!Number.isFinite(parsedBudget) || parsedBudget <= 0) return
-    onAuthorizeExperiment({
-      experiment_id: `exp-${identity.harness_id}-${Date.now()}`,
-      objective_id: `obj-${identity.harness_id}-${Date.now()}`,
+  const handleAuthorize = async () => {
+    if (!validDraft) return
+    const spec = {
       goal_description: goalDescription.trim(),
       constraints: constraintsText
         .split(';')
         .map((c) => c.trim())
         .filter(Boolean),
-      permitted_component_roles: ['context'],
-      selected_experience_ids: selectedIds,
-      consent_grant_id: defaultConsentGrantId,
+      permitted_component_roles: [role],
+      selected_experience_ids: eligibleSelection,
       requested_purpose: purpose,
       requested_locality: locality,
       max_budget_units: parsedBudget,
-      target_model_binding_key: defaultModelBindingKey,
-      task_family: 'coding',
-      evaluator_pin: 'theorem-eval/v1',
-      optimizer_pin:
-        purpose === 'hosted_structural_optimization'
-          ? 'openevolve==0.4.1'
-          : 'local-discovery/v1',
-    })
-    setDraftOpen(false)
+      target_model_binding_key: model,
+      task_family: taskFamily.trim(),
+      evaluator_pin: evaluator.trim(),
+      optimizer_pin: optimizer.trim(),
+    }
+    const body = JSON.stringify(spec)
+    if (intent.current?.body !== body)
+      intent.current = { body, id: crypto.randomUUID() }
+    const { id } = intent.current
+    if (
+      await onAuthorizeExperiment({
+        ...spec,
+        experiment_id: `exp-${id}`,
+        objective_id: `obj-${id}`,
+        consent_grant_id: `grant-${id}`,
+      })
+    ) {
+      setDraftOpen(false)
+      intent.current = null
+    }
   }
 
   return (
@@ -134,26 +171,45 @@ export function EvolutionWorkspace({
               ? 'Pause Personal Evolution (Keep Work)'
               : 'Enable Personal Evolution'}
           </button>
-          {onRestoreGeneration && identity.current_generation_ordinal > 1 ? (
-            <button
-              type="button"
-              data-testid="restore-previous"
-              onClick={() =>
-                onRestoreGeneration(identity.current_generation_ordinal - 1)
-              }
-              className="rounded-md border px-3 py-1.5 text-xs font-medium"
-            >
-              Restore Gen {identity.current_generation_ordinal - 1}
-            </button>
+          {onRestoreGeneration && restoreOrdinals.length > 0 ? (
+            <>
+              <select
+                className="rounded-md border px-2 py-1 text-xs"
+                aria-label="Earlier generation"
+                value={restoration}
+                onChange={(event) => setRestoration(event.target.value)}
+              >
+                <option value="">Select generation</option>
+                {restoreOrdinals.map((ordinal) => (
+                  <option key={ordinal} value={ordinal}>
+                    Generation {ordinal}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!restoreOrdinals.includes(Number(restoration))}
+                onClick={() => onRestoreGeneration(Number(restoration))}
+                className="rounded-md border px-3 py-1.5 text-xs"
+              >
+                Restore selected generation
+              </button>
+            </>
           ) : null}
         </div>
       </header>
 
-      <section aria-label="Eligible Experiences" className="rounded-xl border p-4">
+      <section
+        aria-label="Eligible Experiences"
+        className="rounded-xl border p-4"
+      >
         <div className="mb-3 flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold">Retained Experiences</h2>
-            <p className="text-xs text-muted-foreground" data-testid="experience-summary">
+            <p
+              className="text-xs text-muted-foreground"
+              data-testid="experience-summary"
+            >
               {summary.total_retained_records} record(s) across{' '}
               {summary.distinct_causal_lineages} distinct causal lineage(s) ·{' '}
               {summary.unknown_outcome_lineages} unknown ·{' '}
@@ -186,7 +242,7 @@ export function EvolutionWorkspace({
                   <input
                     type="checkbox"
                     disabled={!eligible || !identity.evolution_enabled}
-                    checked={selectedIds.includes(exp.experience_id)}
+                    checked={eligibleSelection.includes(exp.experience_id)}
                     onChange={() => toggleExperience(exp.experience_id)}
                   />
                   <span className="font-mono">{exp.experience_id}</span>
@@ -197,15 +253,25 @@ export function EvolutionWorkspace({
                     </span>
                   ) : null}
                 </label>
+                {sourceLinks ? (
+                  <Link
+                    to="/settings/observe/runs/$runId"
+                    params={{ runId: exp.run_id }}
+                    className="underline"
+                  >
+                    Open source run
+                  </Link>
+                ) : null}
                 <span className="font-mono text-muted-foreground">
-                  Gen {exp.effective_generation_ordinal} · {exp.model_binding_key}
+                  Gen {exp.effective_generation_ordinal} ·{' '}
+                  {exp.model_binding_key}
                 </span>
               </li>
             )
           })}
         </ul>
 
-        {draftOpen ? (
+        {draftOpen && identity.evolution_enabled ? (
           <div
             data-testid="experiment-authoring-panel"
             className="mt-4 space-y-3 rounded-lg border bg-muted/20 p-4 text-xs"
@@ -231,6 +297,62 @@ export function EvolutionWorkspace({
                 className="w-full rounded border px-2 py-1"
               />
             </label>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="grid gap-1">
+                Model binding
+                <select
+                  className="rounded border px-2 py-1"
+                  value={model}
+                  onChange={(event) => setModel(event.target.value)}
+                >
+                  {!modelBindingKeys.length ? (
+                    <option value="">No pinned models</option>
+                  ) : null}
+                  {modelBindingKeys.map((key) => (
+                    <option key={key}>{key}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="grid gap-1">
+                Permitted component role
+                <select
+                  className="rounded border px-2 py-1"
+                  value={role}
+                  onChange={(event) => setRole(event.target.value)}
+                >
+                  {!componentRoles.length ? (
+                    <option value="">No declared roles</option>
+                  ) : null}
+                  {componentRoles.map((key) => (
+                    <option key={key}>{key}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="grid gap-1">
+                Task family
+                <input
+                  className="rounded border px-2 py-1"
+                  value={taskFamily}
+                  onChange={(event) => setTaskFamily(event.target.value)}
+                />
+              </label>
+              <label className="grid gap-1">
+                Evaluator pin
+                <input
+                  className="rounded border px-2 py-1"
+                  value={evaluator}
+                  onChange={(event) => setEvaluator(event.target.value)}
+                />
+              </label>
+              <label className="grid gap-1">
+                Optimizer pin
+                <input
+                  className="rounded border px-2 py-1"
+                  value={optimizer}
+                  onChange={(event) => setOptimizer(event.target.value)}
+                />
+              </label>
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="block space-y-1">
                 <span>Purpose</span>
@@ -283,11 +405,18 @@ export function EvolutionWorkspace({
                 />
               </label>
             </div>
+            <p>
+              {eligibleSelection.length} selected experiences. Authorizing
+              grants consent only for this purpose and compute location.
+            </p>
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 data-testid="cancel-experiment-draft"
-                onClick={() => setDraftOpen(false)}
+                onClick={() => {
+                  setDraftOpen(false)
+                  intent.current = null
+                }}
                 className="rounded border px-3 py-1"
               >
                 Cancel
@@ -295,7 +424,10 @@ export function EvolutionWorkspace({
               <button
                 type="button"
                 data-testid="authorize-experiment-submit"
-                onClick={handleAuthorize}
+                disabled={!validDraft}
+                onClick={() => {
+                  void handleAuthorize()
+                }}
                 className="rounded bg-primary px-3 py-1 text-primary-foreground"
               >
                 Authorize Experiment
@@ -305,16 +437,82 @@ export function EvolutionWorkspace({
         ) : null}
       </section>
 
-      <section aria-label="Candidate Comparisons" className="rounded-xl border p-4">
+      {onRevoke && (
+        <section
+          aria-label="Learning consent"
+          className="space-y-2 rounded-xl border p-4 text-xs"
+        >
+          <h2 className="text-sm font-semibold">Learning consent</h2>
+          {grants.length ? (
+            <ul className="space-y-2">
+              {grants.map((grant) => (
+                <li
+                  key={grant.grant_id}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>
+                    {grant.experience_ids.length} scoped experiences ·{' '}
+                    {grant.allowed_purposes.join(', ')} ·{' '}
+                    {grant.allowed_localities.join(', ')}
+                  </span>
+                  {grant.revoked_at_unix_ms == null ? (
+                    <button
+                      type="button"
+                      className="rounded border px-2 py-1"
+                      onClick={() => onRevoke(grant.grant_id)}
+                    >
+                      Revoke consent
+                    </button>
+                  ) : (
+                    <span>Revoked</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No learning consent recorded.</p>
+          )}
+        </section>
+      )}
+      <section
+        aria-label="Experiments"
+        className="rounded-xl border p-4 text-xs"
+      >
+        <h2 className="text-sm font-semibold">Experiments</h2>
+        {experiments.length ? (
+          <ul>
+            {experiments.map((experiment) => (
+              <li key={experiment.experiment_id}>
+                {experiment.experiment_id} ·{' '}
+                {experiment.state.status.replaceAll('_', ' ')} · Incumbent Gen{' '}
+                {experiment.incumbent_ordinal}
+                {experiment.state.reason ? ` · ${experiment.state.reason}` : ''}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>No experiments yet.</p>
+        )}
+      </section>
+      <section
+        aria-label="Candidate Comparisons"
+        className="rounded-xl border p-4"
+      >
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold">Candidate Comparisons</h2>
           <button
             type="button"
             data-testid="decline-all-candidates"
+            disabled={
+              !candidates.some(
+                (candidate) =>
+                  candidate.selection_state.status === 'selectable',
+              )
+            }
             onClick={onDeclineAll}
             className="rounded border px-2.5 py-1 text-xs"
           >
-            Decline All &amp; Keep Current Gen
+            Decline All &amp; Keep Current Generation
           </button>
         </div>
 
@@ -322,7 +520,9 @@ export function EvolutionWorkspace({
           {candidates.map((cand) => {
             const isQualified =
               cand.qualification.status === 'qualified' &&
-              cand.selection_state.status === 'selectable'
+              cand.selection_state.status === 'selectable' &&
+              cand.current_evidence === true &&
+              cand.evidence?.receipt.verdict.status === 'qualified'
             return (
               <li
                 key={cand.candidate_digest}
@@ -340,6 +540,15 @@ export function EvolutionWorkspace({
                     >
                       {cand.qualification.status}
                     </span>
+                    {'reason' in cand.qualification ? (
+                      <p>{cand.qualification.reason}</p>
+                    ) : null}
+                    {'evaluation_receipt_id' in cand.qualification ? (
+                      <p>
+                        Evaluation receipt:{' '}
+                        {cand.qualification.evaluation_receipt_id}
+                      </p>
+                    ) : null}
                     {cand.model_binding_key ? (
                       <span className="ml-2 text-muted-foreground">
                         Scope: {cand.model_binding_key}
@@ -374,6 +583,32 @@ export function EvolutionWorkspace({
                     </button>
                   </div>
                 </div>
+                {cand.evidence_unavailable ? (
+                  <p>Evaluation evidence could not be verified.</p>
+                ) : null}
+                {cand.evidence && !cand.current_evidence ? (
+                  <p>This receipt compares against an earlier incumbent.</p>
+                ) : null}
+                {cand.evidence ? (
+                  <p>
+                    {cand.evidence.receipt.task_family} ·{' '}
+                    {cand.evidence.receipt.resolved_pairs} resolved pairs ·
+                    Incumbent Gen {cand.evidence.incumbent_ordinal} · Plan{' '}
+                    {cand.evidence.receipt.plan_id} ·
+                    {cand.evidence.receipt.missing_cost_observations} missing
+                    cost observations
+                    {cand.evidence.receipt.cost_change_ratio != null
+                      ? ` · Cost change ${(cand.evidence.receipt.cost_change_ratio * 100).toFixed(1)}%`
+                      : ''}
+                  </p>
+                ) : null}
+                {cand.diff_summary?.length ? (
+                  <ul>
+                    {cand.diff_summary.map((change) => (
+                      <li key={change}>{change}</li>
+                    ))}
+                  </ul>
+                ) : null}
                 <div className="mt-2 flex flex-wrap gap-4 font-mono text-[11px] text-muted-foreground">
                   {typeof cand.paired_delta_mean === 'number' ? (
                     <span>
