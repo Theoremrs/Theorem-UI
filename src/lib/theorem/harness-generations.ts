@@ -230,6 +230,7 @@ export type CandidateEvidence = {
     incumbent_digest: string
     plan_id: string
     plan_digest: string
+    observations_digest?: string
     distinct_lineages_evaluated: number
     resolved_pairs: number
     task_family: string

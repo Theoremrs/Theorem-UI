@@ -133,6 +133,8 @@ test('Settings mounts card, Evolution and Catalog, and sends account-bound nativ
     verdict: { status: 'qualified' },
     task_family: 'coding',
     plan_id: 'plan-1',
+    plan_digest: 'sha256:plan',
+    observations_digest: 'sha256:stored-observations',
     resolved_pairs: 3,
     missing_cost_observations: 0,
     model_binding_key: 'local/model',
@@ -346,6 +348,19 @@ test('Settings mounts card, Evolution and Catalog, and sends account-bound nativ
     container.querySelector('[data-testid="genesis-card"]')?.textContent,
   ).not.toContain('test-harness')
   expect(container.textContent).toContain('share-safe card')
+  const anchorClick = HTMLAnchorElement.prototype.click
+  let download: URL | undefined
+  try {
+    HTMLAnchorElement.prototype.click = function () {
+      download = new URL(this.href)
+    }
+    await click(buttonNamed(container, 'Share Redacted Card')!)
+  } finally {
+    HTMLAnchorElement.prototype.click = anchorClick
+  }
+  const payload = decodeURIComponent(download?.pathname.split(',')[1] ?? '')
+  expect(JSON.parse(payload).front.audience).toBe('public_redacted')
+  expect(payload).not.toContain('test-harness')
   await click(buttonNamed(container, 'Evolution')!)
   expect(container.textContent).toContain('1 record(s)')
   await click(buttonNamed(container, 'Enable Personal Evolution')!)
@@ -355,6 +370,7 @@ test('Settings mounts card, Evolution and Catalog, and sends account-bound nativ
 
   expect(container.textContent).toContain('sha256:before → sha256:after')
   expect(container.textContent).toContain('3 resolved pairs')
+  expect(container.textContent).toContain('sha256:stored-observations')
   const uncertain = container.querySelector<HTMLButtonElement>(
     '[data-testid="adopt-sha256:uncertain"]',
   )!

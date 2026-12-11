@@ -590,17 +590,31 @@ export function EvolutionWorkspace({
                   <p>This receipt compares against an earlier incumbent.</p>
                 ) : null}
                 {cand.evidence ? (
-                  <p>
-                    {cand.evidence.receipt.task_family} ·{' '}
-                    {cand.evidence.receipt.resolved_pairs} resolved pairs ·
-                    Incumbent Gen {cand.evidence.incumbent_ordinal} · Plan{' '}
-                    {cand.evidence.receipt.plan_id} ·
-                    {cand.evidence.receipt.missing_cost_observations} missing
-                    cost observations
-                    {cand.evidence.receipt.cost_change_ratio != null
-                      ? ` · Cost change ${(cand.evidence.receipt.cost_change_ratio * 100).toFixed(1)}%`
-                      : ''}
-                  </p>
+                  <>
+                    <p>
+                      {cand.evidence.receipt.task_family} ·{' '}
+                      {cand.evidence.receipt.resolved_pairs} resolved pairs ·
+                      Incumbent Gen {cand.evidence.incumbent_ordinal} · Plan{' '}
+                      {cand.evidence.receipt.plan_id} ·
+                      {cand.evidence.receipt.missing_cost_observations} missing
+                      cost observations
+                      {cand.evidence.receipt.cost_change_ratio != null
+                        ? ` · Cost change ${(cand.evidence.receipt.cost_change_ratio * 100).toFixed(1)}%`
+                        : ''}
+                    </p>
+                    <details>
+                      <summary>Evaluation provenance</summary>
+                      <dl className="break-all">
+                        <dt>Plan digest</dt>
+                        <dd>{cand.evidence.receipt.plan_digest}</dd>
+                        <dt>Observation commitment</dt>
+                        <dd>
+                          {cand.evidence.receipt.observations_digest ||
+                            'Not recorded'}
+                        </dd>
+                      </dl>
+                    </details>
+                  </>
                 ) : null}
                 {cand.diff_summary?.length ? (
                   <ul>
