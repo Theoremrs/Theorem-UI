@@ -34,6 +34,7 @@ export type CdfTwoPaneProps = {
   >
   /** Optional explicit content-box width override when known ahead of ResizeObserver. */
   explicitWidthCssPx?: number
+  /** Extra width the main pane must gain before overlay returns to columns (CDF12-R11). */
   hysteresisPx?: number
   inspectorOpenInOverlay?: boolean
   inspectorAriaLabel?: string
@@ -57,7 +58,7 @@ export function CdfTwoPaneLayout({
   inspector,
   profile: profileOverride,
   explicitWidthCssPx,
-  hysteresisPx = 0,
+  hysteresisPx = 16,
   inspectorOpenInOverlay = true,
   inspectorAriaLabel = 'Inspector',
   className,

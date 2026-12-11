@@ -1,18 +1,15 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import {
-  SHARED_GRID_TOGGLE_COMMAND_ID,
   buildCadSolidMesh,
   connectTypedGraphPorts,
   convertCoordinateBasis,
   createCadCanonicalObject,
   createDefaultSpatialCamera,
   createReferenceCadStudioScene,
-  dispatchSpatialSurfaceCommand,
   executeComputationalGraph,
   fitBoundsInSafeViewport,
   isValidOneTwoFiveStep,
   mutateCadObjectCanonical,
-  observeSpatialSurface,
   pickCadMeshSubentity,
   projectScenePoint,
   resolveCadSubentity,
@@ -20,8 +17,13 @@ import {
   selectAdaptiveGridStep,
   switchCameraProjection,
   unprojectCssWithDepth,
-  useSpatialWorkspaceStore,
 } from './index'
+import {
+  SHARED_GRID_TOGGLE_COMMAND_ID,
+  dispatchSpatialSurfaceCommand,
+  observeSpatialSurface,
+  useSpatialWorkspaceStore,
+} from './reference-studio-store'
 
 describe('SSX 1.0 coordinate contract, projection roundtrip, and adaptive 1-2-5 grid (SSX10-R03..05, A01, A07)', () => {
   test('projects and unprojects perspective and orthographic landmarks across DPRs and viewport offsets within < 1e-6 tolerance', () => {

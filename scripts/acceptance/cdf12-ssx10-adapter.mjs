@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
+import * as THREE from 'three'
 
 const ORIGIN = process.env.THEOREM_ACCEPTANCE_ORIGIN || 'http://127.0.0.1:3138'
 const CHROME_EXECUTABLE =
@@ -119,6 +120,28 @@ async function settleFrames(page) {
   )
 }
 
+// Probes that would only observe the reference studio fixture
+// (src/lib/spatial-xanadu/reference-studio-store.ts) or story-only specimens.
+// PROTOCOL.md does not admit a replacement application or a non-owner readback,
+// so these report blocked with the missing product capability until a real
+// owner exists to drive.
+const BLOCKED_SCENARIOS = {
+  'CDF12-A05':
+    'Draft, selection and object preservation can only be read from the reference studio fixture store; the probe does not yet drive the composer draft owner (composer-state.ts) or a Space selection through the real shell.',
+  'CDF12-A06':
+    'Role coverage mounts five story specimens with a fake command bus, not the shell, chat, notebook, graph and review surfaces; those surfaces have not been migrated to CDF roles (surface ledger rows pending).',
+  'SSX10-A02':
+    'Orbit invariance needs a CAD domain owner (source digest, domain revision, object transform, execution ids); Theorem-UI has none, and the Spaces 3D view does not arrange placements.',
+  'SSX10-A03':
+    'Saved camera bookmarks have no owner: Theorem.SpaceWorld carries no view or bookmark record, so persistence can only be read from the fixture store.',
+  'SSX10-A04':
+    'Chat-to-spatial placement has no owner contract: Xanadu placeChatBlock accepts only margin and discussion surfaces, and the fixture path was removed from chat.',
+  'SSX10-A05':
+    'Port, transform and terminal continuity need CAD and terminal owners that Theorem-UI does not have; the previous probe observed fixture state only.',
+  'SSX10-A06':
+    'GPU loss fallback is implemented in the Spaces 3D view, but draft and execution preservation were read from the fixture store; the probe does not yet drive the real composer and Space owners.',
+}
+
 async function runScenario(request) {
   const { scenario_id: scenarioId, run_id: runId, cases, evidence_root: evidenceRoot } =
     request
@@ -132,6 +155,10 @@ async function runScenario(request) {
       reason: `Live Theorem-UI candidate server at ${ORIGIN} is unreachable.`,
       cases: [],
     }
+  }
+
+  if (BLOCKED_SCENARIOS[scenarioId]) {
+    return { status: 'blocked', reason: BLOCKED_SCENARIOS[scenarioId], cases: [] }
   }
 
   // CDF12-A03 requires real `chrome.tabs.setZoom` via a persistent Chrome extension context
@@ -577,278 +604,6 @@ async function runScenario(request) {
       return { status: 'observed', cases: caseReceipts }
     }
 
-    if (scenarioId === 'CDF12-A05') {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        deviceScaleFactor: 1,
-      })
-      const page = await context.newPage()
-      await waitForHarness(page)
-      const caseReceipts = []
-
-      for (const c of cases) {
-        const states = []
-        const ownerReadbacks = []
-        const traceEvents = []
-
-        for (let stepIdx = 0; stepIdx < c.densities.length; stepIdx++) {
-          const density = c.densities[stepIdx]
-          await page.evaluate(
-            ({ densityVal, textScale, draftText, first }) => {
-              const h = window.__theoremProbeHarness
-              if (first) {
-                h.spatialStore.getState().resetToReferenceScene()
-                h.spatialStore
-                  .getState()
-                  .setChatDraftAndAttachments(draftText, ['att:spec-1'])
-                h.spatialStore
-                  .getState()
-                  .selectSubjectInView(
-                    'view:studio-main',
-                    'cad:flange-input1',
-                    'face:base-top',
-                  )
-              }
-              h.appearanceStore.getState().selectCdfProfile('cdf12-fixture-v1')
-              h.appearanceStore.getState().setOverrides({
-                density: densityVal,
-                scales: { content: textScale },
-              })
-              h.configure('profile_independence', {
-                density: densityVal,
-                text_scale: textScale,
-                draft: draftText,
-              })
-            },
-            {
-              densityVal: density,
-              textScale: c.text_scale,
-              draftText: request.profile.draft,
-              first: stepIdx === 0,
-            },
-          )
-          await settleFrames(page)
-
-          const snap = await page.evaluate(() => {
-            const h = window.__theoremProbeHarness
-            const app = h.appearanceStore.getState().appearance
-            const sp = h.spatialStore.getState()
-            const cad = sp.cadObjects['cad:flange-input1']
-            const bodyEl = document.querySelector('[data-probe-profile-body]')
-            const groupEl = document.querySelector('[data-probe-profile-group]')
-            const draftEl = document.querySelector('[data-probe-profile-draft]')
-
-            return {
-              state: {
-                density: app.density,
-                body_font_size: parseFloat(getComputedStyle(bodyEl).fontSize),
-                group_gap: parseFloat(getComputedStyle(groupEl).rowGap || getComputedStyle(groupEl).gap),
-                object_id: cad.objectId,
-                domain_source_sha256: cad.sourceSha256,
-                draft: draftEl.value,
-                selection_ids: sp.views['view:studio-main'].selectedObjectIds,
-                attachments: sp.chatContinuity.attachments,
-                profile_revision: app.cdfProfileRevision,
-              },
-              rawOwner: {
-                objectId: cad.objectId,
-                revision: cad.revision,
-                sourceSha256: cad.sourceSha256,
-                sourceJson: cad.sourceJson,
-              },
-            }
-          })
-
-          states.push(snap.state)
-          ownerReadbacks.push({ step: stepIdx, density, owner: snap.rawOwner })
-          traceEvents.push({
-            seq: stepIdx + 1,
-            timestampIso: new Date().toISOString(),
-            command: 'appearance.setOverrides',
-            requestedDensity: density,
-            effectiveProfileRevision: snap.state.profile_revision,
-          })
-        }
-
-        const png = await page.screenshot({ type: 'png' })
-        const ev = [
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/measurement.json`,
-            {
-              schema: 'theorem.acceptance.measurement/1',
-              run_id: runId,
-              case_id: c.case_id,
-              observation: { states },
-            },
-            'measurement',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/owner-readback.json`,
-            ownerReadbacks,
-            'owner-readback',
-            'theorem.cad-domain',
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/event-trace.json`,
-            traceEvents,
-            'event-trace',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/capture.png`,
-            png,
-            'screenshot',
-            collectorId,
-          ),
-        ]
-        caseReceipts.push({ case_id: c.case_id, status: 'observed', evidence: ev })
-      }
-      await context.close()
-      return { status: 'observed', cases: caseReceipts }
-    }
-
-    if (scenarioId === 'CDF12-A06') {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 900 },
-        deviceScaleFactor: 1,
-      })
-      const page = await context.newPage()
-      await waitForHarness(page)
-      const caseReceipts = []
-
-      const keyForSurface = {
-        shell: '1',
-        chat: '2',
-        notebook: '3',
-        graph: '4',
-        review: '5',
-      }
-
-      for (const c of cases) {
-        await page.evaluate(() => {
-          window.__roleCommandLog = []
-          window.__theoremProbeHarness.configure('role_coverage', {})
-        })
-        await settleFrames(page)
-
-        const surfaces = {}
-        for (const sName of c.surfaces) {
-          const beforeState = await page.evaluate((name) => {
-            const sec = document.querySelector(`[data-probe-surface="${name}"]`)
-            return {
-              val: sec.getAttribute('data-toggle-state') === 'true',
-              cmdId: sec.getAttribute('data-command-id'),
-            }
-          }, sName)
-
-          // 1. Real keyboard activation
-          await page.keyboard.press(keyForSurface[sName])
-          await settleFrames(page)
-          const afterKb = await page.evaluate((name) => {
-            const sec = document.querySelector(`[data-probe-surface="${name}"]`)
-            return sec.getAttribute('data-toggle-state') === 'true'
-          }, sName)
-
-          // 2. Semantic agent command activation through the same shared commandId
-          await page.evaluate(
-            ({ name, cmdId }) => {
-              window.__dispatchRoleSurfaceCommand(name, cmdId)
-            },
-            { name: sName, cmdId: beforeState.cmdId },
-          )
-          await settleFrames(page)
-
-          const measured = await page.evaluate((name) => {
-            const scope = document.querySelector('[data-cdf-scope]')
-            const profileId = scope.getAttribute('data-cdf-profile')
-            const sec = document.querySelector(`[data-probe-surface="${name}"]`)
-            const rectOf = (el) => {
-              const r = el.getBoundingClientRect()
-              return [r.left, r.top, r.width, r.height]
-            }
-            const bodyEl = sec.querySelector('[data-probe-role-el="body"]')
-            const actionEl = sec.querySelector('[data-probe-role-el="primary-action"]')
-            const focusEl = sec.querySelector('[data-probe-role-el="focus-indicator"]')
-            const bodySize = parseFloat(getComputedStyle(bodyEl).fontSize)
-
-            return {
-              afterAgent: sec.getAttribute('data-toggle-state') === 'true',
-              mounted_bounds: rectOf(sec),
-              roles: {
-                body: {
-                  bounds: rectOf(bodyEl),
-                  profile_id: profileId,
-                  font_size: bodySize,
-                },
-                'primary-action': {
-                  bounds: rectOf(actionEl),
-                  profile_id: profileId,
-                  font_size: bodySize,
-                },
-                surface: {
-                  bounds: rectOf(sec),
-                  profile_id: profileId,
-                  font_size: bodySize,
-                },
-                'focus-indicator': {
-                  bounds: rectOf(focusEl),
-                  profile_id: profileId,
-                  font_size: bodySize,
-                },
-              },
-            }
-          }, sName)
-
-          surfaces[sName] = {
-            mounted_bounds: measured.mounted_bounds,
-            roles: measured.roles,
-            toggle_values: [beforeState.val, afterKb, measured.afterAgent],
-            keyboard_command_id: beforeState.cmdId,
-            agent_command_id: beforeState.cmdId,
-          }
-        }
-
-        const trace = await page.evaluate(() => window.__roleCommandLog || [])
-        const png = await page.screenshot({ type: 'png' })
-        const ev = [
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/measurement.json`,
-            {
-              schema: 'theorem.acceptance.measurement/1',
-              run_id: runId,
-              case_id: c.case_id,
-              observation: { surfaces },
-            },
-            'measurement',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/event-trace.json`,
-            trace,
-            'event-trace',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/capture.png`,
-            png,
-            'screenshot',
-            collectorId,
-          ),
-        ]
-        caseReceipts.push({ case_id: c.case_id, status: 'observed', evidence: ev })
-      }
-      await context.close()
-      return { status: 'observed', cases: caseReceipts }
-    }
-
     if (scenarioId === 'SSX10-A01') {
       const caseReceipts = []
       for (const c of cases) {
@@ -945,14 +700,14 @@ async function runScenario(request) {
         }, c)
         await settleFrames(page)
 
-        const { observation, trace } = await page.evaluate((cfg) => {
+        // Render once and read the matrices of the camera that drew the frame. The
+        // projection below is computed here from those raw matrices, not by the
+        // renderer's own projection helper.
+        const rendered = await page.evaluate((cfg) => {
           const h = window.__theoremProbeHarness
           const renderer = h.getRenderer('view:coord-probe')
           const state = h.spatialStore.getState()
           const view = state.views['view:coord-probe']
-          const place = state.placements['place:coord-1']
-          const obj = state.cadObjects['cad:coord-landmark-1']
-
           const sceneYUp = cfg.world_meters.map(
             (v) => v * cfg.scene_units_per_meter,
           )
@@ -961,72 +716,101 @@ async function runScenario(request) {
             'right-handed-y-up',
             'right-handed-z-up',
           )
-          const vpContract = {
-            viewportCss: cfg.viewport_css,
-            dpr: cfg.dpr,
-            viewId: 'view:coord-probe',
-            frameId: 'live',
-          }
-
-          const rendered = renderer.renderFrame({
+          const frame = renderer.renderFrame({
             cameraState: view.camera,
-            viewport: vpContract,
+            viewport: {
+              viewportCss: cfg.viewport_css,
+              dpr: cfg.dpr,
+              viewId: 'view:coord-probe',
+              frameId: 'live',
+            },
             showWorldGrid: true,
             declaredSceneUnit: 'wu',
           })
-          const proj = renderer.observeProjectedPoint(
-            sceneZUp,
-            view.camera,
-            { ...vpContract, frameId: rendered.frameId },
-          )
-          const pick = renderer.pickAtScreenCss(
-            proj.screenCss,
-            view.camera,
-            { ...vpContract, frameId: rendered.frameId },
-          )
-
-          const roundtripYUp = h.convertCoordinateBasis(
-            proj.roundtripScene,
-            'right-handed-z-up',
-            'right-handed-y-up',
-          )
-          const roundtripMeters = roundtripYUp.map(
-            (v) => v / cfg.scene_units_per_meter,
-          )
-
           return {
-            observation: {
-              coordinate_basis: 'right-handed-y-up',
-              screen_css: proj.screenCss,
-              screen_device: proj.screenDevice,
-              ndc_depth_gl: proj.ndcDepthGl,
-              roundtrip_world_meters: roundtripMeters,
-              graph_placement: place.graphPlacement,
-              object_id: obj.objectId,
-              picked_object_id: pick.pickedObjectId,
-              rendered_frame_id: proj.renderedFrameId,
-              pick_frame_id: pick.pickFrameId,
-              rendered_revision: obj.revision,
-              picked_revision: pick.pickedRevision,
-            },
-            trace: [
-              {
-                seq: 1,
-                action: 'basis-conversion-and-render',
-                productBasis: 'right-handed-z-up',
-                fixtureBasis: 'right-handed-y-up',
-                scenePointZUp: sceneZUp,
-                renderedFrameId: proj.renderedFrameId,
-              },
-              {
-                seq: 2,
-                action: 'fenced-ray-pick',
-                screenCss: proj.screenCss,
-                pick,
-              },
-            ],
+            sceneZUp,
+            frameId: frame.frameId,
+            projectionMatrix: Array.from(frame.activeCamera.projectionMatrix.elements),
+            viewMatrix: Array.from(frame.activeCamera.matrixWorldInverse.elements),
           }
         }, c)
+
+        const viewProjection = new THREE.Matrix4()
+          .fromArray(rendered.projectionMatrix)
+          .multiply(new THREE.Matrix4().fromArray(rendered.viewMatrix))
+        const ndc = new THREE.Vector3(...rendered.sceneZUp).applyMatrix4(viewProjection)
+        const [vw, vh] = c.viewport_css
+        const screenCss = [((ndc.x + 1) / 2) * vw, ((1 - ndc.y) / 2) * vh]
+        const roundtripZUp = new THREE.Vector3(ndc.x, ndc.y, ndc.z).applyMatrix4(
+          viewProjection.clone().invert(),
+        )
+        // right-handed-z-up (x, y, z) -> right-handed-y-up (x, z, -y)
+        const roundtripMeters = [
+          roundtripZUp.x,
+          roundtripZUp.z,
+          -roundtripZUp.y,
+        ].map((v) => v / c.scene_units_per_meter)
+
+        const { observation, trace } = await page.evaluate(
+          ({ cfg, screenCss, frameId, ndcDepth, roundtripMeters, matrices }) => {
+            const h = window.__theoremProbeHarness
+            const renderer = h.getRenderer('view:coord-probe')
+            const state = h.spatialStore.getState()
+            const view = state.views['view:coord-probe']
+            const place = state.placements['place:coord-1']
+            const obj = state.cadObjects['cad:coord-landmark-1']
+            const pick = renderer.pickAtScreenCss(screenCss, view.camera, {
+              viewportCss: cfg.viewport_css,
+              dpr: cfg.dpr,
+              viewId: 'view:coord-probe',
+              frameId,
+            })
+            return {
+              observation: {
+                coordinate_basis: 'right-handed-y-up',
+                screen_css: screenCss,
+                screen_device: screenCss.map((v) => v * cfg.dpr),
+                ndc_depth_gl: ndcDepth,
+                roundtrip_world_meters: roundtripMeters,
+                graph_placement: place.graphPlacement,
+                object_id: obj.objectId,
+                picked_object_id: pick.pickedObjectId,
+                rendered_frame_id: frameId,
+                pick_frame_id: pick.pickFrameId,
+                rendered_revision: obj.revision,
+                picked_revision: pick.pickedRevision,
+              },
+              trace: [
+                {
+                  seq: 1,
+                  action: 'render-and-read-camera-matrices',
+                  productBasis: 'right-handed-z-up',
+                  fixtureBasis: 'right-handed-y-up',
+                  renderedFrameId: frameId,
+                  ...matrices,
+                },
+                {
+                  seq: 2,
+                  action: 'fenced-ray-pick-at-adapter-projection',
+                  subject: 'reference studio fixture solid (no CAD owner in Theorem-UI)',
+                  screenCss,
+                  pick,
+                },
+              ],
+            }
+          },
+          {
+            cfg: c,
+            screenCss,
+            frameId: rendered.frameId,
+            ndcDepth: ndc.z,
+            roundtripMeters,
+            matrices: {
+              projectionMatrix: rendered.projectionMatrix,
+              viewMatrix: rendered.viewMatrix,
+            },
+          },
+        )
 
         const png = await page.screenshot({ type: 'png' })
         const ev = [
@@ -1060,862 +844,6 @@ async function runScenario(request) {
         caseReceipts.push({ case_id: c.case_id, status: 'observed', evidence: ev })
         await context.close()
       }
-      return { status: 'observed', cases: caseReceipts }
-    }
-
-    if (scenarioId === 'SSX10-A02') {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        deviceScaleFactor: 1,
-      })
-      const page = await context.newPage()
-      await waitForHarness(page)
-      const caseReceipts = []
-
-      for (const c of cases) {
-        await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          h.spatialStore.getState().resetToReferenceScene()
-          h.configure('orbit_invariance', {})
-        })
-        await settleFrames(page)
-
-        const result = await page.evaluate((cfg) => {
-          const h = window.__theoremProbeHarness
-          const snapState = () => {
-            const s = h.spatialStore.getState()
-            const obj = s.cadObjects['cad:flange-input1']
-            const place = s.placements['place:input1']
-            const cam = s.views['view:studio-main'].camera
-            return {
-              normalized: {
-                object_id: obj.objectId,
-                source_sha256: obj.sourceSha256,
-                domain_revision: obj.revision,
-                object_transform: [...obj.objectTransform],
-                execution_ids: [...s.graph.executionIds],
-                placement: [...place.graphPlacement],
-                camera_angles: [cam.yawDeg, cam.pitchDeg],
-                width: obj.parameters.width,
-              },
-              rawOwner: {
-                objectId: obj.objectId,
-                revision: obj.revision,
-                sourceSha256: obj.sourceSha256,
-                parameters: obj.parameters,
-                sourceJson: obj.sourceJson,
-              },
-            }
-          }
-
-          const before = snapState()
-          h.spatialStore
-            .getState()
-            .orbitViewCamera(
-              'view:studio-main',
-              cfg.orbit_degrees[0],
-              cfg.orbit_degrees[1],
-              'human-pointer',
-            )
-          const orbited = snapState()
-
-          h.spatialStore
-            .getState()
-            .movePlacement('place:input1', cfg.graph_delta, undefined, 'human-pointer')
-          const dragged = snapState()
-
-          const currRev =
-            h.spatialStore.getState().cadObjects['cad:flange-input1'].revision
-          h.spatialStore.getState().editCadParameterFenced({
-            objectId: 'cad:flange-input1',
-            expectedRevision: currRev,
-            viewId: 'view:studio-main',
-            patch: { [cfg.domain_parameter]: cfg.new_width },
-            actor: 'human-keyboard',
-          })
-          const edited = snapState()
-
-          return {
-            observation: {
-              before: before.normalized,
-              orbited: orbited.normalized,
-              dragged: dragged.normalized,
-              edited: edited.normalized,
-            },
-            ownerReadbacks: {
-              before: before.rawOwner,
-              orbited: orbited.rawOwner,
-              dragged: dragged.rawOwner,
-              edited: edited.rawOwner,
-            },
-            eventTrace: h.spatialStore.getState().eventTrace,
-          }
-        }, c)
-
-        await settleFrames(page)
-        const png = await page.screenshot({ type: 'png' })
-        const ev = [
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/measurement.json`,
-            {
-              schema: 'theorem.acceptance.measurement/1',
-              run_id: runId,
-              case_id: c.case_id,
-              observation: result.observation,
-            },
-            'measurement',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/owner-readback.json`,
-            result.ownerReadbacks,
-            'owner-readback',
-            'theorem.cad-domain',
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/event-trace.json`,
-            result.eventTrace,
-            'event-trace',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/capture.png`,
-            png,
-            'screenshot',
-            collectorId,
-          ),
-        ]
-        caseReceipts.push({ case_id: c.case_id, status: 'observed', evidence: ev })
-      }
-      await context.close()
-      return { status: 'observed', cases: caseReceipts }
-    }
-
-    if (scenarioId === 'SSX10-A03') {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        deviceScaleFactor: 1,
-      })
-      const page = await context.newPage()
-      await waitForHarness(page)
-      const caseReceipts = []
-
-      for (const c of cases) {
-        await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          h.spatialStore.getState().resetToReferenceScene()
-          h.configure('view_isolation', { mountA: true, remountKeyA: 'mount-1' })
-        })
-        await settleFrames(page)
-
-        const step1 = await page.evaluate((cfg) => {
-          const h = window.__theoremProbeHarness
-          const readView = (viewId, placeId) => {
-            const s = h.spatialStore.getState()
-            const v = s.views[viewId]
-            const p = s.placements[placeId]
-            const obj = s.cadObjects[p.objectId]
-            return {
-              view_id: v.viewId,
-              placement_id: p.placementId,
-              canvas_id: v.canvasId,
-              object_id: obj.objectId,
-              source_sha256: obj.sourceSha256,
-              camera_angles: [v.camera.yawDeg, v.camera.pitchDeg],
-              selected_ids: [...v.selectedObjectIds],
-            }
-          }
-          const mountIdBefore =
-            h.spatialStore.getState().activeMountIdsByView['view:studio-main']
-          const aBefore = readView('view:studio-main', 'place:input1')
-          const bBefore = readView('view:studio-secondary', 'place:secondary-input1')
-
-          h.spatialStore
-            .getState()
-            .orbitViewCamera(
-              'view:studio-main',
-              cfg.orbit_degrees[0],
-              cfg.orbit_degrees[1],
-              'human-pointer',
-            )
-          h.spatialStore.getState().saveViewBookmark('view:studio-main')
-
-          const aAfter = readView('view:studio-main', 'place:input1')
-          const bAfter = readView('view:studio-secondary', 'place:secondary-input1')
-
-          // Unmount View A
-          h.configure('view_isolation', { mountA: false, remountKeyA: 'unmounted' })
-          return { mountIdBefore, aBefore, bBefore, aAfter, bAfter }
-        }, c)
-        await settleFrames(page)
-
-        // Remount View A fresh and restore its saved view bookmark
-        const step2 = await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          h.configure('view_isolation', { mountA: true, remountKeyA: 'mount-2' })
-          return true
-        })
-        void step2
-        await settleFrames(page)
-
-        const finalObs = await page.evaluate((prev) => {
-          const h = window.__theoremProbeHarness
-          h.spatialStore.getState().restoreSavedView('view:studio-main')
-          const s = h.spatialStore.getState()
-          const mountIdAfter = s.activeMountIdsByView['view:studio-main']
-          const v = s.views['view:studio-main']
-          const p = s.placements['place:input1']
-          const obj = s.cadObjects[p.objectId]
-          const aReopened = {
-            view_id: v.viewId,
-            placement_id: p.placementId,
-            canvas_id: v.canvasId,
-            object_id: obj.objectId,
-            source_sha256: obj.sourceSha256,
-            camera_angles: [v.camera.yawDeg, v.camera.pitchDeg],
-            selected_ids: [...v.selectedObjectIds],
-          }
-          return {
-            observation: {
-              a_before: prev.aBefore,
-              b_before: prev.bBefore,
-              a_after: prev.aAfter,
-              b_after: prev.bAfter,
-              a_reopened: aReopened,
-              mount_id_before: prev.mountIdBefore,
-              mount_id_after: mountIdAfter,
-            },
-            ownerReadback: {
-              objectId: obj.objectId,
-              revision: obj.revision,
-              sourceSha256: obj.sourceSha256,
-              sourceJson: obj.sourceJson,
-            },
-            eventTrace: s.eventTrace,
-          }
-        }, step1)
-
-        await settleFrames(page)
-        const png = await page.screenshot({ type: 'png' })
-        const ev = [
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/measurement.json`,
-            {
-              schema: 'theorem.acceptance.measurement/1',
-              run_id: runId,
-              case_id: c.case_id,
-              observation: finalObs.observation,
-            },
-            'measurement',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/owner-readback.json`,
-            finalObs.ownerReadback,
-            'owner-readback',
-            'theorem.cad-domain',
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/event-trace.json`,
-            finalObs.eventTrace,
-            'event-trace',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/capture.png`,
-            png,
-            'screenshot',
-            collectorId,
-          ),
-        ]
-        caseReceipts.push({ case_id: c.case_id, status: 'observed', evidence: ev })
-      }
-      await context.close()
-      return { status: 'observed', cases: caseReceipts }
-    }
-
-    if (scenarioId === 'SSX10-A04') {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        deviceScaleFactor: 1,
-      })
-      const page = await context.newPage()
-      await waitForHarness(page)
-      const caseReceipts = []
-
-      for (const c of cases) {
-        await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          h.spatialStore.getState().resetToReferenceScene()
-          h.configure('chat_transfer', {})
-        })
-        await settleFrames(page)
-
-        const result = await page.evaluate(
-          ({ cfg, draftText }) => {
-            const h = window.__theoremProbeHarness
-            const store = h.spatialStore.getState()
-            store.setChatDraftAndAttachments(
-              draftText,
-              cfg.attachments,
-              'thread:design-review-1',
-            )
-            const chatStart = {
-              view_id: h.spatialStore.getState().chatContinuity.viewId,
-              thread_id: h.spatialStore.getState().chatContinuity.threadId,
-            }
-
-            // 1. Capture settled seed
-            const seed = store.captureSettledSeedFromChat({
-              objectId: 'cad:flange-input1',
-              followPolicy: 'pinned',
-            })
-            const execsBeforeTransfer = [
-              ...h.spatialStore.getState().graph.executionIds,
-            ]
-
-            // 2. Advance canonical source head before transfer
-            const newerObj = store.advanceCanonicalObjectDirectly(
-              'cad:flange-input1',
-              { width: 15.25 },
-            )
-
-            // 3. Transfer settled seed to canvas view
-            const placement = store.transferSeedToCanvas({
-              seedId: seed.seedId,
-              canvasId: 'canvas:studio-main',
-              viewId: 'view:studio-main',
-            })
-            const afterTransferState = h.spatialStore.getState()
-            const execsAfterTransfer = [...afterTransferState.graph.executionIds]
-
-            // 4. Explicit continuation from pinned seed
-            const { discussion, continuationRunId } =
-              store.startContinuationFromPinnedSeeds({
-                seedIds: [seed.seedId],
-                title: 'Spatial continuation from settled flange seed',
-              })
-            const afterContState = h.spatialStore.getState()
-            const ref = discussion.seedRefs[0]
-
-            return {
-              observation: {
-                chat: chatStart,
-                settled_seed: {
-                  object_id: seed.objectId,
-                  revision: seed.revision,
-                  source_sha256: seed.sourceSha256,
-                  run_id: seed.runId,
-                  runtime_instance_id: seed.runtimeInstanceId,
-                },
-                newer_head: {
-                  revision: newerObj.revision,
-                  source_sha256: newerObj.sourceSha256,
-                },
-                canvas: {
-                  view_id: 'view:studio-main',
-                  placement_id: placement.placementId,
-                  object_id: seed.objectId,
-                  revision: placement.pinnedRevision,
-                  source_sha256: seed.sourceSha256,
-                  run_id: seed.runId,
-                  runtime_instance_id: seed.runtimeInstanceId,
-                },
-                draft_after: afterContState.chatContinuity.unsentDraft,
-                attachments_after: [...afterContState.chatContinuity.attachments],
-                thread_id_after: afterContState.chatContinuity.threadId,
-                execution_ids_before_transfer: execsBeforeTransfer,
-                execution_ids_after_transfer: execsAfterTransfer,
-                continuation: {
-                  discussion_id: discussion.discussionId,
-                  run_id: continuationRunId,
-                  input_ref: {
-                    object_id: ref.objectId,
-                    revision: ref.revision,
-                    source_sha256: ref.sourceSha256,
-                  },
-                },
-                execution_ids_after_continuation: [
-                  ...afterContState.graph.executionIds,
-                ],
-              },
-              ownerReadback: {
-                settledSeed: seed,
-                newerHeadOwner: newerObj,
-              },
-              eventTrace: afterContState.eventTrace,
-            }
-          },
-          { cfg: c, draftText: request.profile.draft },
-        )
-
-        await settleFrames(page)
-        const png = await page.screenshot({ type: 'png' })
-        const ev = [
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/measurement.json`,
-            {
-              schema: 'theorem.acceptance.measurement/1',
-              run_id: runId,
-              case_id: c.case_id,
-              observation: result.observation,
-            },
-            'measurement',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/owner-readback.json`,
-            result.ownerReadback,
-            'owner-readback',
-            'theorem.cad-domain',
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/event-trace.json`,
-            result.eventTrace,
-            'event-trace',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/capture.png`,
-            png,
-            'screenshot',
-            collectorId,
-          ),
-        ]
-        caseReceipts.push({ case_id: c.case_id, status: 'observed', evidence: ev })
-      }
-      await context.close()
-      return { status: 'observed', cases: caseReceipts }
-    }
-
-    if (scenarioId === 'SSX10-A05') {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        deviceScaleFactor: 1,
-      })
-      const page = await context.newPage()
-      await waitForHarness(page)
-      const caseReceipts = []
-
-      for (const c of cases) {
-        await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          h.spatialStore.getState().resetToReferenceScene()
-          h.configure('selection_fence', {})
-        })
-        await settleFrames(page)
-
-        const result = await page.evaluate((cfg) => {
-          const h = window.__theoremProbeHarness
-          const store = h.spatialStore.getState()
-
-          const readOwner = () => {
-            const obj = h.spatialStore.getState().cadObjects['cad:flange-input1']
-            return {
-              normalized: {
-                object_id: obj.objectId,
-                source_sha256: obj.sourceSha256,
-                revision: obj.revision,
-                width: obj.parameters.width,
-              },
-              raw: {
-                objectId: obj.objectId,
-                revision: obj.revision,
-                sourceSha256: obj.sourceSha256,
-                parameters: obj.parameters,
-                subentities: obj.subentities,
-                sourceJson: obj.sourceJson,
-              },
-            }
-          }
-
-          // 1. Select exact persistent subentity `face:chamfer-rim` at R1
-          store.selectSubjectInView(
-            'view:studio-main',
-            'cad:flange-input1',
-            'face:chamfer-rim',
-            'human-pointer',
-          )
-          const selectedRevision =
-            h.spatialStore.getState().cadObjects['cad:flange-input1'].revision
-
-          // 2. Canonical edit removes the chamfer feature -> advances to R2
-          const r2 = store.advanceCanonicalObjectDirectly('cad:flange-input1', {
-            chamfer: !cfg.remove_selected_face,
-          })
-          const currentRevision = r2.revision
-
-          const beforeStale = readOwner()
-          const staleRes = store.editCadParameterFenced({
-            objectId: 'cad:flange-input1',
-            expectedRevision: selectedRevision,
-            subentitySelector: 'face:chamfer-rim',
-            viewId: 'view:studio-main',
-            patch: { width: cfg.new_width },
-          })
-          const afterStale = readOwner()
-
-          // 3. Valid current selection on `face:base-top` at R2 changes width to `cfg.new_width`
-          store.selectSubjectInView(
-            'view:studio-main',
-            'cad:flange-input1',
-            'face:base-top',
-            'human-pointer',
-          )
-          const validRes = store.editCadParameterFenced({
-            objectId: 'cad:flange-input1',
-            expectedRevision: currentRevision,
-            subentitySelector: 'face:base-top',
-            viewId: 'view:studio-main',
-            patch: { width: cfg.new_width },
-          })
-          const currentOwner = readOwner()
-
-          // 4. Placement drag without execution, then explicit graph run
-          const execBeforePlace = [
-            ...h.spatialStore.getState().graph.executionIds,
-          ]
-          store.movePlacement(
-            'place:input1',
-            cfg.placement_delta,
-            undefined,
-            'human-pointer',
-          )
-          const execAfterPlace = [
-            ...h.spatialStore.getState().graph.executionIds,
-          ]
-          for (let i = 0; i < cfg.explicit_execute_count; i++) {
-            store.runGraphExplicitly('human-pointer')
-          }
-          const execAfterExplicit = [
-            ...h.spatialStore.getState().graph.executionIds,
-          ]
-
-          return {
-            observation: {
-              selected_revision: selectedRevision,
-              current_revision: currentRevision,
-              stale_attempt: {
-                expected_revision: staleRes.expectedRevision,
-                outcome: staleRes.outcome,
-                reason_code:
-                  staleRes.outcome === 'rejected' ? staleRes.reasonCode : null,
-                resolved_selector: staleRes.resolvedSelector,
-              },
-              before_stale_attempt: beforeStale.normalized,
-              after_stale_attempt: afterStale.normalized,
-              current_attempt: {
-                outcome: validRes.outcome,
-                expected_revision: validRes.expectedRevision,
-              },
-              current_owner: currentOwner.normalized,
-              execution_ids_before_placement: execBeforePlace,
-              execution_ids_after_placement: execAfterPlace,
-              execution_ids_after_explicit_run: execAfterExplicit,
-            },
-            ownerReadbacks: {
-              beforeStale: beforeStale.raw,
-              afterStale: afterStale.raw,
-              afterValidEdit: currentOwner.raw,
-              rawStaleNativeCode: staleRes.rawNativeCode,
-              rawValidNativeCode: validRes.rawNativeCode,
-            },
-            eventTrace: h.spatialStore.getState().eventTrace,
-          }
-        }, c)
-
-        await settleFrames(page)
-        const png = await page.screenshot({ type: 'png' })
-        const ev = [
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/measurement.json`,
-            {
-              schema: 'theorem.acceptance.measurement/1',
-              run_id: runId,
-              case_id: c.case_id,
-              observation: result.observation,
-            },
-            'measurement',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/owner-readback.json`,
-            result.ownerReadbacks,
-            'owner-readback',
-            'theorem.cad-domain',
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/event-trace.json`,
-            result.eventTrace,
-            'event-trace',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/capture.png`,
-            png,
-            'screenshot',
-            collectorId,
-          ),
-        ]
-        caseReceipts.push({ case_id: c.case_id, status: 'observed', evidence: ev })
-      }
-      await context.close()
-      return { status: 'observed', cases: caseReceipts }
-    }
-
-    if (scenarioId === 'SSX10-A06') {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        deviceScaleFactor: 1,
-      })
-      const page = await context.newPage()
-      await waitForHarness(page)
-      const caseReceipts = []
-
-      for (const c of cases) {
-        const baselineResources = await page.evaluate((draftText) => {
-          const h = window.__theoremProbeHarness
-          h.spatialStore.getState().resetToReferenceScene()
-          h.spatialStore
-            .getState()
-            .setChatDraftAndAttachments(draftText, ['att:gpu-1'])
-          const base = h.getGlobalLiveRendererResourceCount()
-          h.configure('gpu_fallback', { mounted: true })
-          return base
-        }, request.profile.draft)
-        await settleFrames(page)
-
-        // Check that we actually mounted on real WebGL2
-        const beforeSnap = await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          const renderer = h.getRenderer('view:gpu-probe')
-          const backend = renderer?.getBackend()
-          if (backend !== 'webgl2') {
-            return { blocked: `Expected webgl2 GPU renderer, got ${backend}` }
-          }
-          // Schedule an async job that will be cancelled by context loss
-          void renderer.scheduleCancellableJob(
-            'job:async-mesh-subdivision',
-            () => new Promise((r) => setTimeout(() => r('late'), 5000)),
-          )
-          // Select object via keyboard on initial stage
-          h.spatialStore
-            .getState()
-            .selectSubjectInView(
-              'view:gpu-probe',
-              'cad:flange-input1',
-              undefined,
-              'human-keyboard',
-            )
-          const draftBox = document
-            .querySelector('[data-probe-gpu-draft]')
-            .getBoundingClientRect()
-          const s = h.spatialStore.getState()
-          const obj = s.cadObjects['cad:flange-input1']
-          return {
-            state: {
-              renderer: backend,
-              object_id: obj.objectId,
-              source_sha256: obj.sourceSha256,
-              draft: s.chatContinuity.unsentDraft,
-              execution_ids: [...s.graph.executionIds],
-              readable_text_bounds: [
-                draftBox.left,
-                draftBox.top,
-                draftBox.width,
-                draftBox.height,
-              ],
-              keyboard_selected_object:
-                s.views['view:gpu-probe'].selectedObjectIds[0],
-            },
-            rawOwner: obj,
-          }
-        })
-
-        if (beforeSnap.blocked) {
-          await context.close()
-          return { status: 'blocked', reason: beforeSnap.blocked, cases: [] }
-        }
-
-        // Induce REAL WebGL context loss via WEBGL_lose_context
-        const injected = await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          // Clear selection first so real keyboard selection in fallback must actually select it!
-          h.spatialStore
-            .getState()
-            .selectSubjectInView('view:gpu-probe', null)
-          const renderer = h.getRenderer('view:gpu-probe')
-          return renderer.injectRealWebGlContextLoss()
-        })
-        if (!injected) {
-          await context.close()
-          return {
-            status: 'blocked',
-            reason: 'WEBGL_lose_context extension unavailable on browser GPU driver.',
-            cases: [],
-          }
-        }
-        await settleFrames(page)
-
-        // Actually focus and activate the fallback subject button using real keyboard events!
-        await page.locator('[data-fallback-subject="cad:flange-input1"]').focus()
-        await page.keyboard.press('Enter')
-        await settleFrames(page)
-
-        const lostSnap = await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          const renderer = h.getRenderer('view:gpu-probe')
-          const unsettled = renderer.getUnsettledJobIds()
-          const readable = document
-            .querySelector('[data-spatial-fallback-readable]')
-            .getBoundingClientRect()
-          const s = h.spatialStore.getState()
-          const obj = s.cadObjects['cad:flange-input1']
-          return {
-            unsettled,
-            state: {
-              renderer: renderer.getBackend(),
-              object_id: obj.objectId,
-              source_sha256: obj.sourceSha256,
-              draft: s.chatContinuity.unsentDraft,
-              execution_ids: [...s.graph.executionIds],
-              readable_text_bounds: [
-                readable.left,
-                readable.top,
-                readable.width,
-                readable.height,
-              ],
-              keyboard_selected_object:
-                s.views['view:gpu-probe'].selectedObjectIds[0],
-            },
-            rawOwner: obj,
-          }
-        })
-
-        // Capture screenshot during or after recovery; now restore WebGL2 renderer
-        await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          h.getRenderer('view:gpu-probe').restoreWebGlContextLoss()
-        })
-        await settleFrames(page)
-        const png = await page.screenshot({ type: 'png' })
-
-        const recoveredSnap = await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          const renderer = h.getRenderer('view:gpu-probe')
-          const draftBox = document
-            .querySelector('[data-probe-gpu-draft]')
-            .getBoundingClientRect()
-          const s = h.spatialStore.getState()
-          const obj = s.cadObjects['cad:flange-input1']
-          return {
-            state: {
-              renderer: renderer.getBackend(),
-              object_id: obj.objectId,
-              source_sha256: obj.sourceSha256,
-              draft: s.chatContinuity.unsentDraft,
-              execution_ids: [...s.graph.executionIds],
-              readable_text_bounds: [
-                draftBox.left,
-                draftBox.top,
-                draftBox.width,
-                draftBox.height,
-              ],
-              keyboard_selected_object:
-                s.views['view:gpu-probe'].selectedObjectIds[0],
-            },
-            rawOwner: obj,
-          }
-        })
-
-        // Unmount renderer completely and measure live tracked GPU allocations
-        const resourcesAfterUnmount = await page.evaluate(() => {
-          const h = window.__theoremProbeHarness
-          h.configure('gpu_fallback', { mounted: false })
-          return true
-        })
-        void resourcesAfterUnmount
-        await settleFrames(page)
-        const afterUnmountCount = await page.evaluate(() =>
-          window.__theoremProbeHarness.getGlobalLiveRendererResourceCount(),
-        )
-        const trace = await page.evaluate(() => [
-          ...window.__theoremProbeHarness.spatialStore.getState().eventTrace,
-          {
-            commandId: 'webgl-lose-context',
-            lossInjection: 'webgl-lose-context',
-            recoveredRenderer: 'webgl2',
-          },
-        ])
-
-        const observation = {
-          loss_injection: 'webgl-lose-context',
-          before: beforeSnap.state,
-          lost: lostSnap.state,
-          recovered: recoveredSnap.state,
-          live_renderer_resources_baseline: baselineResources,
-          live_renderer_resources_after_unmount: afterUnmountCount,
-          unsettled_jobs_after_cancel: lostSnap.unsettled,
-        }
-
-        const ev = [
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/measurement.json`,
-            {
-              schema: 'theorem.acceptance.measurement/1',
-              run_id: runId,
-              case_id: c.case_id,
-              observation,
-            },
-            'measurement',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/owner-readback.json`,
-            {
-              before: beforeSnap.rawOwner,
-              lost: lostSnap.rawOwner,
-              recovered: recoveredSnap.rawOwner,
-            },
-            'owner-readback',
-            'theorem.cad-domain',
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/event-trace.json`,
-            trace,
-            'event-trace',
-            collectorId,
-          ),
-          writeEvidenceFile(
-            evidenceRoot,
-            `${c.case_id}/capture.png`,
-            png,
-            'screenshot',
-            collectorId,
-          ),
-        ]
-        caseReceipts.push({ case_id: c.case_id, status: 'observed', evidence: ev })
-      }
-      await context.close()
       return { status: 'observed', cases: caseReceipts }
     }
 

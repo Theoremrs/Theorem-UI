@@ -44,11 +44,7 @@ import {
   customFontInputSchema,
   useAppearance,
 } from '@/lib/appearance'
-import {
-  BUILTIN_CDF_PROFILES,
-  CDF_PROFILE_SCHEMA,
-  summarizeSurfaceLedger,
-} from '@/lib/cdf'
+import { BUILTIN_CDF_PROFILES, CDF_PROFILE_SCHEMA } from '@/lib/cdf'
 import type {
   AppearanceMode,
   AppearanceSelection,
@@ -368,10 +364,7 @@ export function AppearanceSettings() {
           </SettingsRow>
         </SettingsBox>
       </SettingsSection>
-      <SettingsSection
-        title="Design profile"
-        description="Versioned CDF 1.2 relationship profiles, independent UI and code scales, and reversible preview."
-      >
+      <SettingsSection title="Design profile">
         <CdfDesignProfileControls />
       </SettingsSection>
       <SettingsSection
@@ -481,15 +474,9 @@ function CdfDesignProfileControls() {
       label: `${p.label} (custom)`,
     })),
   ]
-  const ledgerSummary = summarizeSurfaceLedger()
-  const cdf = appearance.cdfProfile
-
   return (
     <SettingsBox>
-      <SettingsRow
-        title="Profile family"
-        description={`Active profile: ${cdf.profileId} @ ${cdf.profileRevision}.`}
-      >
+      <SettingsRow title="Profile">
         <Select
           items={profileOptions}
           value={appearance.cdfProfileId}
@@ -514,8 +501,8 @@ function CdfDesignProfileControls() {
         </Select>
       </SettingsRow>
       <SettingsRow
-        title="Interface scale"
-        description="Controls, sidebar titles and chrome labels, independent of prose."
+        title="Interface text size"
+        description="Controls, sidebar and labels."
       >
         <TextSizeControl
           label="Interface text size"
@@ -524,8 +511,8 @@ function CdfDesignProfileControls() {
         />
       </SettingsRow>
       <SettingsRow
-        title="Code scale"
-        description="Code blocks, diffs and structured inspectors, independent of prose."
+        title="Code text size"
+        description="Code, diffs and terminals."
       >
         <TextSizeControl
           label="Code text size"
@@ -534,18 +521,14 @@ function CdfDesignProfileControls() {
         />
       </SettingsRow>
       <SettingsRow
-        title="Reversible preview"
-        description={
-          previewBackup
-            ? 'Previewing uncommitted changes. Commit to keep them or cancel to restore the prior state.'
-            : 'Snapshot your current appearance before experimenting with profile or density changes.'
-        }
+        title="Preview"
+        description={previewBackup ? 'Previewing changes.' : undefined}
       >
         <div className="flex flex-wrap items-center gap-2">
           {previewBackup ? (
             <>
               <Button size="sm" onClick={commitPreview}>
-                Commit preview
+                Keep changes
               </Button>
               <Button size="sm" variant="outline" onClick={cancelPreview}>
                 Cancel preview
@@ -561,14 +544,6 @@ function CdfDesignProfileControls() {
             </Button>
           )}
         </div>
-      </SettingsRow>
-      <SettingsRow
-        title="Resolved rhythm & census"
-        description={`Track gap ${cdf.trackGapPx}px · Group gap ${cdf.groupGapPx}px · Section gap ${cdf.sectionGapPx}px · Inspector ${Math.round(cdf.inspectorFraction * 100)}% (clamped ${cdf.minInspectorCssPx}–${cdf.maxInspectorCssPx}px).`}
-      >
-        <span data-appearance-recipe="metadata" className="text-ink-muted">
-          {`${ledgerSummary.migrated} migrated · ${ledgerSummary.compatRetained} compat-retained (${ledgerSummary.total} surfaces)`}
-        </span>
       </SettingsRow>
     </SettingsBox>
   )

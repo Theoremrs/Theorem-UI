@@ -1,9 +1,8 @@
-// SOURCING: SSX 1.0 §§3–8 (SSX10-R03..26) & CDF 1.2 §§4, 8 (CDF12-R09..11, R27..30)
-// and Modern Web Guidance (`accessibility`, `form-factor-adaptation`, `large-scene-rendering`,
-// `efficient-background-processing`).
-// Mounted orbitable 3D Spatial Surface & Xanadu Studio component over WebGL2 + synchronized
-// screen-space frameless CAD labels, typed ports, causal transformation controls, Xanadu
-// multi-parent seeds, occlusion-safe camera framing, and GPU-loss accessible fallback.
+// SOURCING: SSX 1.0 reference studio for the probe harness and stories only.
+// Renders the in-memory reference model (`@/lib/spatial-xanadu/reference-studio-store`):
+// a demo CAD scene, graph, seeds and a simulated terminal record. None of it is backed by
+// a Theorem owner, so it must not be mounted in product routes. The product's 3D canvas
+// view is `src/components/canvas/space-spatial-view.tsx`, over the Spaces owner.
 
 import {
   useCallback,
@@ -21,22 +20,26 @@ import { keepClearRegions, onKeepClearChange } from '@/lib/blocks/ui/obstacles'
 import {
   DARK_SPATIAL_THEME,
   LIGHT_SPATIAL_THEME,
-  SHARED_GRID_TOGGLE_COMMAND_ID,
   SpatialWebGlSceneRenderer,
   pointInsideOcclusion,
   projectScenePoint,
-  useSpatialWorkspaceStore,
 } from '@/lib/spatial-xanadu'
+import {
+  SHARED_GRID_TOGGLE_COMMAND_ID,
+  useSpatialWorkspaceStore,
+} from '@/lib/spatial-xanadu/reference-studio-store'
 import type {
   AdaptiveGridStepResult,
   OcclusionRegion,
   PlacedCadRenderSubject,
   RendererBackendKind,
-  SpatialPlacementRecord,
   StandardCadOrientation,
   Vec3,
   ViewportContract,
 } from '@/lib/spatial-xanadu'
+import type {
+  SpatialPlacementRecord,
+} from '@/lib/spatial-xanadu/reference-studio-store'
 import { cn } from '@/lib/utils'
 
 const useIsomorphicLayoutEffect =

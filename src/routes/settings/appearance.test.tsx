@@ -34,14 +34,16 @@ test('Settings, Appearance opens the Workspace as a drawer until the person make
   expect(useShell.getState().workbenchAttachment).toBe('drawer')
 })
 
-test('Settings, Appearance supports reversible CDF 1.2 preview/cancel and shows resolved profile rhythm & surface census', async () => {
+test('Settings, Appearance previews a design change and cancel restores the prior appearance', async () => {
   const { useAppearance } = await import('@/lib/appearance')
   useAppearance.getState().resetOverrides()
   useAppearance.getState().selectPreset('calm')
 
   const { container } = await render(<AppearanceSettings />)
-  expect(container.textContent).toContain('theorem-calm-v12')
-  expect(container.textContent).toContain('surfaces)')
+  expect(useAppearance.getState().appearance.cdfProfile.profileId).toBe(
+    'theorem-calm-v12',
+  )
+  expect(container.querySelector('[aria-label="Design profile"]')).not.toBeNull()
 
   const startBtn = [...container.querySelectorAll('button')].find(
     (b) => b.textContent?.trim() === 'Start preview',

@@ -3,8 +3,9 @@
 // Spatial Surface and Xanadu 1.0 (`docs/specs/design-spatial-xanadu-2026-12-10/`).
 // Starts the real Theorem-UI Vite application, writes live candidate/font/adapter
 // bindings, executes `acceptance_runner.py` across all 12 executable probes
-// (`CDF12-A01`–`A06`, `SSX10-A01`–`A06`), and captures dark/light, narrow/wide,
-// and orbited 3D product renders into `docs/plans/evidence/design-spatial-xanadu-2026-12-10/`.
+// (`CDF12-A01`–`A06`, `SSX10-A01`–`A06`; the adapter reports fixture-only probes as
+// blocked), and captures reference studio fixture and Settings renders into
+// `docs/plans/evidence/design-spatial-xanadu-2026-12-10/`.
 
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -101,7 +102,9 @@ async function waitForServer(url, timeoutMs = 45_000) {
   return false
 }
 
-async function captureProductRenders() {
+// The spatial renders show the reference studio fixture story, not the product
+// Spaces view, which needs a signed-in Space owner; file names say so.
+async function captureReviewRenders() {
   mkdirSync(EVIDENCE_OUT_DIR, { recursive: true })
   const browser = await chromium.launch({
     headless: true,
@@ -137,7 +140,7 @@ async function captureProductRenders() {
     })
     await widePage.waitForTimeout(350)
     await widePage.screenshot({
-      path: join(EVIDENCE_OUT_DIR, 'spatial-studio-dark.png'),
+      path: join(EVIDENCE_OUT_DIR, 'reference-studio-fixture-dark.png'),
       type: 'png',
     })
 
@@ -153,7 +156,7 @@ async function captureProductRenders() {
     }
     await widePage.waitForTimeout(300)
     await widePage.screenshot({
-      path: join(EVIDENCE_OUT_DIR, 'spatial-studio-orbited-dark.png'),
+      path: join(EVIDENCE_OUT_DIR, 'reference-studio-fixture-orbited-dark.png'),
       type: 'png',
     })
 
@@ -164,7 +167,7 @@ async function captureProductRenders() {
     await widePage.getByRole('button', { name: 'Home' }).click()
     await widePage.waitForTimeout(350)
     await widePage.screenshot({
-      path: join(EVIDENCE_OUT_DIR, 'spatial-studio-light.png'),
+      path: join(EVIDENCE_OUT_DIR, 'reference-studio-fixture-light.png'),
       type: 'png',
     })
     await wideCtx.close()
@@ -191,7 +194,7 @@ async function captureProductRenders() {
     })
     await narrowPage.waitForTimeout(350)
     await narrowPage.screenshot({
-      path: join(EVIDENCE_OUT_DIR, 'spatial-studio-narrow-light.png'),
+      path: join(EVIDENCE_OUT_DIR, 'reference-studio-fixture-narrow-light.png'),
       type: 'png',
     })
     await narrowCtx.close()
@@ -413,10 +416,10 @@ async function main() {
       copyFileSync(scratchReportPath, join(EVIDENCE_OUT_DIR, 'candidate-probes.json'))
     }
 
-    if (!skipRenders && onlyArgs.length === 0 && exitCode === 0) {
-      process.stdout.write('Capturing dark/light/narrow/wide/orbited product renders...\n')
-      await captureProductRenders()
-      process.stdout.write(`Saved product renders and candidate-probes.json to ${EVIDENCE_OUT_DIR}\n`)
+    if (!skipRenders && onlyArgs.length === 0) {
+      process.stdout.write('Capturing reference studio fixture and Settings renders...\n')
+      await captureReviewRenders()
+      process.stdout.write(`Saved renders and candidate-probes.json to ${EVIDENCE_OUT_DIR}\n`)
     }
 
     if (exitCode !== 0) {

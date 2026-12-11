@@ -5,10 +5,9 @@
 
 import { createContext, useContext, useMemo } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import { useAppearance } from '@/lib/appearance'
+import { textRecipeProperties, useAppearance } from '@/lib/appearance'
 import { resolveCdfProfile } from '@/lib/cdf/profiles'
 import type { CdfProfileValues, ResolvedCdfProfile } from '@/lib/cdf/profiles'
-import { resolveTypeRecipe } from '@/lib/cdf/typography'
 
 const CdfProfileScopeContext = createContext<ResolvedCdfProfile | null>(null)
 
@@ -18,7 +17,24 @@ export function useScopedCdfProfile(): ResolvedCdfProfile {
   return scoped ?? rootProfile
 }
 
-export function cdfScopeVariables(profile: ResolvedCdfProfile): CSSProperties {
+/**
+ * The scope's variables for a portaled overlay, which renders outside the scope's DOM
+ * subtree and would otherwise read the document root's values. Undefined outside a scope,
+ * so overlays there keep inheriting the root (CDF12-R30).
+ */
+export function useCdfPortalScopeStyle(): CSSProperties | undefined {
+  const scoped = useContext(CdfProfileScopeContext)
+  const font = useAppearance((s) => s.appearance.font)
+  return useMemo(
+    () => (scoped ? cdfScopeVariables(scoped, font) : undefined),
+    [scoped, font],
+  )
+}
+
+export function cdfScopeVariables(
+  profile: ResolvedCdfProfile,
+  font: Parameters<typeof textRecipeProperties>[0],
+): CSSProperties {
   const vars: Record<string, string> = {
     '--cdf-unit': `${profile.unitCssPx}px`,
     '--cdf-track-gap': `${profile.trackGapPx}px`,
@@ -32,13 +48,8 @@ export function cdfScopeVariables(profile: ResolvedCdfProfile): CSSProperties {
     '--appearance-scale-ui': `${profile.scales.ui}`,
     '--appearance-scale-code': `${profile.scales.code}`,
   }
-  for (const [role, recipe] of Object.entries(profile.typeRecipes)) {
-    const metrics = resolveTypeRecipe(recipe, { scales: profile.scales })
-    const key = `--recipe-${role.replace('.', '-')}`
-    vars[key] =
-      `${metrics.weight} ${metrics.fontSizeRem}rem / ${metrics.lineHeightRatio} ${metrics.fontFamilyCss}`
-  }
-  return vars as CSSProperties
+  // The owner's recipes, declared again so they pick up this scope's scales.
+  return { ...vars, ...textRecipeProperties(font) } as CSSProperties
 }
 
 export function CdfProfileScope({
@@ -56,6 +67,7 @@ export function CdfProfileScope({
 }) {
   const customProfiles = useAppearance((s) => s.customProfiles)
   const rootProfile = useAppearance((s) => s.appearance.cdfProfile)
+  const font = useAppearance((s) => s.appearance.font)
 
   const resolved = useMemo(() => {
     if (explicitResolved) return explicitResolved
@@ -73,7 +85,7 @@ export function CdfProfileScope({
     rootProfile,
   ])
 
-  const style = useMemo(() => cdfScopeVariables(resolved), [resolved])
+  const style = useMemo(() => cdfScopeVariables(resolved, font), [resolved, font])
 
   return (
     <CdfProfileScopeContext.Provider value={resolved}>

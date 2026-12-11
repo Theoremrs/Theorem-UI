@@ -1,7 +1,9 @@
-// SOURCING: SSX 1.0 §2, §5, §9 (SSX10-R01..02, R06, R11..18, R27..28; SSX10-A02..05, A10, A13).
-// Multi-canvas composition, strictly isolated view state, chat-to-spatial Xanadu
-// settled-seed continuity, independent participant lanes, canvas migration snapshots,
-// and internal semantic observation + command seam.
+// SOURCING: zustand. In-memory reference model for the SSX 1.0 probe harness and the
+// reference CAD studio story. It is a fixture, not an owner: its canvases, CAD objects,
+// graph runs, chat seeds, drafts and terminal record are simulated in memory and are never
+// saved or sent to Theorem. Product surfaces use the Spaces, Xanadu, composer and terminal
+// owners instead (SSX10-R01). Comments citing requirement IDs below describe what the
+// fixture models, not product compliance.
 
 import { create } from 'zustand'
 import type {

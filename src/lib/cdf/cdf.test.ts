@@ -387,8 +387,12 @@ describe('CDF 1.2 color projection, compositing, geometry, and surface ledger (C
 
     const summary = summarizeSurfaceLedger(CDF12_SURFACE_LEDGER)
     expect(summary.total).toBeGreaterThanOrEqual(16)
-    expect(summary.migrated + summary.compatRetained + summary.pending).toBe(
-      summary.total,
-    )
+    expect(
+      summary.migrated + summary.partial + summary.compatRetained + summary.pending,
+    ).toBe(summary.total)
+    // A partial or migrated row names what it covers and what remains (CDF12-R40).
+    for (const entry of CDF12_SURFACE_LEDGER)
+      if (entry.disposition === 'partial' || entry.disposition === 'migrated')
+        expect(entry.notes).toBeTruthy()
   })
 })

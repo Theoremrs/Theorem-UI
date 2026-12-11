@@ -43,7 +43,6 @@ import type {
   ThreadTerminalItem,
 } from '@/lib/theorem/xanadu'
 import { connectorPath } from '@/lib/blocks/annotate/paths'
-import { sha256Hex, useSpatialWorkspaceStore } from '@/lib/spatial-xanadu'
 import { extractAllBlocks, parseSettledBlocksPayload } from './response-blocks'
 import type { ResponseBlock } from './response-blocks'
 import {
@@ -761,49 +760,6 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     [setOpenSideThreadId, threadId],
   )
 
-  const handlePlaceInSpatialStudio = useCallback(
-    (block: ResponseBlock) => {
-      const store = useSpatialWorkspaceStore.getState()
-      if (threadId) {
-        store.setChatDraftAndAttachments(
-          store.chatContinuity.unsentDraft,
-          store.chatContinuity.attachments,
-          threadId,
-        )
-      }
-      const digest =
-        block.contentDigest && /^[0-9a-f]{64}$/i.test(block.contentDigest)
-          ? block.contentDigest.toLowerCase()
-          : sha256Hex(block.markdown)
-      const seedId = `seed:block:${block.blockId}:${block.revisionId}`
-      useSpatialWorkspaceStore.setState((curr) => ({
-        settledSeeds: {
-          ...curr.settledSeeds,
-          [seedId]: {
-            seedId,
-            kind: 'chat-block',
-            objectId: block.blockId,
-            revision: block.revisionId,
-            sourceSha256: digest,
-            runId: `run:msg:${block.messageId}`,
-            runtimeInstanceId: `runtime:thread:${threadId ?? 'local'}`,
-            sourceThreadId: threadId ?? 'thread:local',
-            sourceMessageId: block.messageId,
-            followPolicy: 'pinned',
-            excerpt: dragGhostExcerpt(block.markdown),
-            createdAtMs: Date.now(),
-          },
-        },
-      }))
-      store.transferSeedToCanvas({
-        seedId,
-        canvasId: 'canvas:studio-main',
-        viewId: 'view:studio-main',
-      })
-    },
-    [threadId],
-  )
-
   const handleNavigateLineage = useCallback(
     (item: LineageNavItem) => {
       if (item.threadId && item.threadId !== threadId) {
@@ -1094,7 +1050,6 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       onMoveToMargin={threadId ? handleMoveToMargin : undefined}
       onToggleSelectSeed={threadId ? handleToggleSelectSeed : undefined}
       onNavigateDestination={handleOpenDestinationAlongside}
-      onPlaceInSpatialStudio={handlePlaceInSpatialStudio}
     >
       <div
         ref={workspaceRef}

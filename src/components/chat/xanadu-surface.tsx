@@ -127,7 +127,6 @@ export type XanaduSurfaceContextValue = {
   onMoveToMargin?: (block: ResponseBlock) => void
   onToggleSelectSeed?: (block: ResponseBlock) => void
   onNavigateDestination?: (trace: BlockTraceLink) => void
-  onPlaceInSpatialStudio?: (block: ResponseBlock) => void
 }
 
 const INERT_CONTEXT: XanaduSurfaceContextValue = {
@@ -160,7 +159,6 @@ export const XanaduSurfaceProvider: FC<
   onMoveToMargin,
   onToggleSelectSeed,
   onNavigateDestination,
-  onPlaceInSpatialStudio,
 }) => {
   const ctx = useMemo<XanaduSurfaceContextValue>(
     () => ({
@@ -176,7 +174,6 @@ export const XanaduSurfaceProvider: FC<
       onMoveToMargin,
       onToggleSelectSeed,
       onNavigateDestination,
-      onPlaceInSpatialStudio,
     }),
     [
       tracesByBlockId,
@@ -190,7 +187,6 @@ export const XanaduSurfaceProvider: FC<
       onMoveToMargin,
       onToggleSelectSeed,
       onNavigateDestination,
-      onPlaceInSpatialStudio,
     ],
   )
   return (

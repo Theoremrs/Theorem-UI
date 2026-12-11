@@ -778,6 +778,32 @@ export const useAppearance = create<AppearanceState>()(
 export const useSurfaceMaterial = (role: SurfaceRole) =>
   useAppearance((state) => state.appearance.materials[role])
 
+/**
+ * The `--recipe-*` font shorthands the interface's text roles read. Each scales through
+ * `--appearance-scale-*` where it is declared, so a scope that sets its own scales must
+ * declare these again for its subtree (CDF12-R06, R30).
+ */
+export function textRecipeProperties(
+  font: ResolvedAppearance['font'],
+): Record<string, string> {
+  const properties: Record<string, string> = {}
+  for (const [name, recipe] of Object.entries(TEXT_RECIPES)) {
+    // A custom font replaces the interface's text and code faces; what the
+    // person writes keeps Manrope and its own line.
+    const family =
+      recipe.family === 'human'
+        ? 'var(--font-human)'
+        : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`
+    const ratio =
+      recipe.family === 'human'
+        ? recipe.lineHeight
+        : (font?.[`${recipe.scale}LineHeight`] ?? recipe.lineHeight)
+    properties[`--recipe-${name.replace('.', '-')}`] =
+      `${recipe.weight} calc(${recipe.size}rem * var(--appearance-scale-${recipe.scale})) / ${ratio} ${family}`
+  }
+  return properties
+}
+
 function applyAppearance(appearance: ResolvedAppearance) {
   const root = document.documentElement
   root.dataset.appearancePreset = appearance.preset
@@ -845,23 +871,8 @@ function applyAppearance(appearance: ResolvedAppearance) {
     if (value) root.style.setProperty(name, value)
     else root.style.removeProperty(name)
   }
-  for (const [name, recipe] of Object.entries(TEXT_RECIPES)) {
-    const key = `--recipe-${name.replace('.', '-')}`
-    // A custom font replaces the interface's text and code faces; what the
-    // person writes keeps Manrope and its own line.
-    const family =
-      recipe.family === 'human'
-        ? 'var(--font-human)'
-        : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`
-    const ratio =
-      recipe.family === 'human'
-        ? recipe.lineHeight
-        : (font?.[`${recipe.scale}LineHeight`] ?? recipe.lineHeight)
-    root.style.setProperty(
-      key,
-      `${recipe.weight} calc(${recipe.size}rem * var(--appearance-scale-${recipe.scale})) / ${ratio} ${family}`,
-    )
-  }
+  for (const [key, value] of Object.entries(textRecipeProperties(font)))
+    root.style.setProperty(key, value)
   for (const token of new Set(Object.values(COLOR_ROLES))) {
     for (const mode of ['light', 'dark'] as const) {
       const name = `--custom-${mode}-${token}`

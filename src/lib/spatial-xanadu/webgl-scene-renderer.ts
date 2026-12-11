@@ -152,6 +152,27 @@ export type PlacedCadRenderSubject = {
   tintRole?: 'primary' | 'secondary' | 'output'
 }
 
+/**
+ * A 2D canvas placement projected onto a declared plane of the shared scene (SSX10-R27).
+ * The owner is the Spaces placement; the slab is a disposable presentation of its rect.
+ */
+export type PlacementSlabSubject = {
+  placementId: string
+  /** Owner revision the slab was built from, used to fence picks (SSX10-R10). */
+  ownerRevision: string
+  centerScene: Vec3
+  sizeScene: Vec3
+  selected?: boolean
+  tintRole?: 'primary' | 'secondary'
+}
+
+export type PlacementSlabPick = {
+  placementId: string | null
+  ownerRevision: string | null
+  pickFrameId: string
+  hitScenePoint: Vec3 | null
+}
+
 export type PickObservationResult = {
   pickedObjectId: string | null
   pickedSubentitySelector: string | null
@@ -165,6 +186,34 @@ let globalLiveRendererResources = 0
 
 export function getGlobalLiveRendererResourceCount(): number {
   return globalLiveRendererResources
+}
+
+/** Slab entry distance along a ray (slab method), or null when the ray misses. */
+function rayAabbDistance(
+  origin: Vec3,
+  dir: Vec3,
+  slab: PlacementSlabSubject,
+): number | null {
+  let tMin = 0
+  let tMax = Number.POSITIVE_INFINITY
+  for (let axis = 0; axis < 3; axis++) {
+    const half = slab.sizeScene[axis]! / 2
+    const lo = slab.centerScene[axis]! - half
+    const hi = slab.centerScene[axis]! + half
+    const o = origin[axis]!
+    const d = dir[axis]!
+    if (Math.abs(d) < 1e-12) {
+      if (o < lo || o > hi) return null
+      continue
+    }
+    let t1 = (lo - o) / d
+    let t2 = (hi - o) / d
+    if (t1 > t2) [t1, t2] = [t2, t1]
+    tMin = Math.max(tMin, t1)
+    tMax = Math.min(tMax, t2)
+    if (tMin > tMax) return null
+  }
+  return tMin
 }
 
 export class SpatialWebGlSceneRenderer {
@@ -191,6 +240,15 @@ export class SpatialWebGlSceneRenderer {
       cadMesh: CadGeneratedMesh
       object: CadCanonicalObject
       scenePosition: Vec3
+    }
+  >()
+
+  private slabGroups = new Map<
+    string,
+    {
+      key: string
+      group: THREE.Group
+      subject: PlacementSlabSubject
     }
   >()
 
@@ -584,6 +642,117 @@ export class SpatialWebGlSceneRenderer {
     }
   }
 
+  /**
+   * Builds thin slabs for placements projected from a 2D canvas owner. Geometry is keyed
+   * by rect, selection and theme so unchanged placements keep their GPU resources.
+   */
+  syncPlacementSlabs(
+    slabs: readonly PlacementSlabSubject[],
+    theme: RendererPaletteTheme,
+  ) {
+    this.lastTheme = theme
+    if (this.disposed || this.backend !== 'webgl2' || !this.renderer) return
+    this.scene.background = new THREE.Color(theme.backgroundHex)
+
+    const active = new Set(slabs.map((s) => s.placementId))
+    for (const [pid, entry] of this.slabGroups) {
+      if (!active.has(pid)) {
+        this.disposeSubjectGroup(entry.group)
+        this.slabGroups.delete(pid)
+      }
+    }
+
+    for (const slab of slabs) {
+      const key = [
+        ...slab.centerScene,
+        ...slab.sizeScene,
+        slab.selected ? 1 : 0,
+        slab.tintRole ?? 'primary',
+        theme.cadPrimaryHex,
+        theme.selectionHex,
+      ].join('|')
+      const existing = this.slabGroups.get(slab.placementId)
+      if (existing && existing.key === key) {
+        existing.subject = slab
+        continue
+      }
+      if (existing) {
+        this.disposeSubjectGroup(existing.group)
+        this.slabGroups.delete(slab.placementId)
+      }
+
+      const [w, h, d] = slab.sizeScene
+      const geom = this.trackGeometry(new THREE.BoxGeometry(w, h, d))
+      const fill =
+        slab.tintRole === 'secondary' ? theme.cadSecondaryHex : theme.cadPrimaryHex
+      const bodyMat = this.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color(fill),
+          roughness: 0.7,
+          metalness: 0.05,
+          emissive: slab.selected
+            ? new THREE.Color(theme.selectionHex)
+            : new THREE.Color(0x000000),
+          emissiveIntensity: slab.selected ? 0.2 : 0,
+        }),
+      )
+      const edgeGeom = this.trackGeometry(new THREE.EdgesGeometry(geom))
+      const edgeMat = this.trackMaterial(
+        new THREE.LineBasicMaterial({
+          color: new THREE.Color(
+            slab.selected ? theme.selectionHex : theme.creaseHex,
+          ),
+          transparent: true,
+          opacity: slab.selected ? 0.95 : 0.6,
+        }),
+      )
+      const group = new THREE.Group()
+      group.add(new THREE.Mesh(geom, bodyMat))
+      group.add(new THREE.LineSegments(edgeGeom, edgeMat))
+      group.position.set(
+        slab.centerScene[0],
+        slab.centerScene[1],
+        slab.centerScene[2],
+      )
+      this.scene.add(group)
+      this.slabGroups.set(slab.placementId, { key, group, subject: slab })
+    }
+  }
+
+  /** Ray/AABB pick over placement slabs, fenced to the last presented frame (SSX10-R10). */
+  pickPlacementSlabAtScreenCss(
+    screenCss: Vec2,
+    cameraState: SpatialCameraState,
+    viewport: ViewportContract,
+  ): PlacementSlabPick {
+    if (this.disposed || !this.lastFrameId) {
+      return {
+        placementId: null,
+        ownerRevision: null,
+        pickFrameId: '',
+        hitScenePoint: null,
+      }
+    }
+    const ray = screenCssToRay(screenCss, cameraState, viewport)
+    let best: { slab: PlacementSlabSubject; t: number } | null = null
+    for (const { subject } of this.slabGroups.values()) {
+      const t = rayAabbDistance(ray.origin, ray.direction, subject)
+      if (t !== null && (!best || t < best.t)) best = { slab: subject, t }
+    }
+    return {
+      placementId: best?.slab.placementId ?? null,
+      ownerRevision: best?.slab.ownerRevision ?? null,
+      pickFrameId: this.lastFrameId,
+      hitScenePoint: best
+        ? [
+            ray.origin[0] + ray.direction[0] * best.t,
+            ray.origin[1] + ray.direction[1] * best.t,
+            ray.origin[2] + ray.direction[2] * best.t,
+          ]
+        : null,
+    }
+  }
+
   private disposeSubjectGroup(group: THREE.Group) {
     this.scene.remove(group)
     group.traverse((obj) => {
@@ -614,7 +783,7 @@ export class SpatialWebGlSceneRenderer {
       camera: cameraState,
       viewportCssHeight: cssH,
       previousMinorStep: this.lastGridStep,
-      declaredSceneUnit: params.declaredSceneUnit ?? 'mm',
+      declaredSceneUnit: params.declaredSceneUnit ?? 'wu',
     })
     this.lastGridStep = gridStep.minorStepScene
 
@@ -679,6 +848,17 @@ export class SpatialWebGlSceneRenderer {
 
       if (this.gridMesh && this.gridMaterial) {
         this.gridMesh.visible = showWorldGrid
+        // The plane follows the pivot so a large canvas stays covered; lines are computed
+        // from world position, so the grid itself stays anchored to scene coordinates.
+        if (cameraState.basis === 'right-handed-z-up') {
+          this.gridMesh.position.set(
+            Math.round(cameraState.pivot[0] / gridStep.majorStepScene) *
+              gridStep.majorStepScene,
+            Math.round(cameraState.pivot[1] / gridStep.majorStepScene) *
+              gridStep.majorStepScene,
+            this.gridMesh.position.z,
+          )
+        }
         const u = this.gridMaterial.uniforms
         if (u.uMinorStep) u.uMinorStep.value = gridStep.minorStepScene
         if (u.uMajorStep) u.uMajorStep.value = gridStep.majorStepScene
@@ -702,9 +882,10 @@ export class SpatialWebGlSceneRenderer {
   }
 
   /**
-   * Projects a scene point using the actual mounted renderer camera matrices, returning
-   * logical CSS coordinates, device coordinates, OpenGL NDC depth `[-1,1]`, and roundtrip
-   * unprojection (SSX10-A01).
+   * Projects a scene point with the spatial-core camera math (not the THREE camera that
+   * drew the frame), returning logical CSS coordinates, device coordinates, OpenGL NDC
+   * depth `[-1,1]` and the roundtrip unprojection. Acceptance reads the drawn camera's
+   * matrices from `renderFrame().activeCamera` instead.
    */
   observeProjectedPoint(
     scenePoint: Vec3,
@@ -785,6 +966,10 @@ export class SpatialWebGlSceneRenderer {
       this.disposeSubjectGroup(entry.group)
     }
     this.subjectGroups.clear()
+    for (const entry of this.slabGroups.values()) {
+      this.disposeSubjectGroup(entry.group)
+    }
+    this.slabGroups.clear()
     if (this.gridMesh) {
       this.scene.remove(this.gridMesh)
       this.gridMesh = null

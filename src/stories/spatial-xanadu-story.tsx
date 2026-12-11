@@ -1,34 +1,30 @@
-// SOURCING: Mounted product stories and live probe harness for CDF 1.2 & SSX 1.0.
-// Uses only real product components (`CdfTwoPaneLayout`, `CdfProfileScope`,
-// `SpatialViewport`, `getMountedSpatialRenderer`, `useAppearance`,
-// `useSpatialWorkspaceStore`, `dispatchSpatialSurfaceCommand`, `observeSpatialSurface`).
-// Never computes expected test values or pass/fail verdicts.
+// SOURCING: Probe harness for CDF 1.2 and SSX 1.0 executable probes.
+// The CDF layout, typography, usable-region and material cases mount product
+// components (`CdfTwoPaneLayout`, `CdfProfileScope`). The SSX coordinate case mounts the
+// reference CAD studio (`./reference-cad-studio` over
+// `@/lib/spatial-xanadu/reference-studio-store`), an in-memory fixture with no canvas,
+// chat, draft, terminal or CAD owner behind it. Results from those cases describe the
+// fixture model, not the product. Never computes expected values or verdicts.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { CdfTwoPaneLayout } from '@/components/ui/cdf-two-pane'
 import {
   SpatialViewport,
   getMountedSpatialRenderer,
-} from '@/components/canvas/spatial-viewport'
-import { useAppearance } from '@/lib/appearance'
+} from './reference-cad-studio'
 import {
   BUILTIN_CDF_PROFILES,
   resolveCdfProfile,
   resolveTypeRecipe,
 } from '@/lib/cdf'
 import {
-  SHARED_GRID_TOGGLE_COMMAND_ID,
   convertCoordinateBasis,
   createCadCanonicalObject,
   createDefaultSpatialCamera,
-  dispatchSpatialSurfaceCommand,
-  getGlobalLiveRendererResourceCount,
-  observeSpatialSurface,
-  useSpatialWorkspaceStore,
 } from '@/lib/spatial-xanadu'
-import type { Vec2, Vec3 } from '@/lib/spatial-xanadu'
+import { useSpatialWorkspaceStore } from '@/lib/spatial-xanadu/reference-studio-store'
 
 /**
  * Interactive product story (`/story/spatial-xanadu-studio`):
@@ -152,14 +148,7 @@ type HarnessMode =
   | 'typography'
   | 'usable_region'
   | 'material'
-  | 'profile_independence'
-  | 'role_coverage'
   | 'coordinates'
-  | 'orbit_invariance'
-  | 'view_isolation'
-  | 'chat_transfer'
-  | 'selection_fence'
-  | 'gpu_fallback'
 
 export function Cdf12Ssx10ProbeHarnessStory() {
   const [mode, setMode] = useState<HarnessMode>('idle')
@@ -172,17 +161,11 @@ export function Cdf12Ssx10ProbeHarnessStory() {
         setMode(nextMode)
         setConfig(nextConfig)
       },
-      appearanceStore: useAppearance,
       spatialStore: useSpatialWorkspaceStore,
       getRenderer: getMountedSpatialRenderer,
-      getGlobalLiveRendererResourceCount,
-      observeSpatialSurface,
-      dispatchSpatialSurfaceCommand,
       convertCoordinateBasis,
       createDefaultSpatialCamera,
       createCadCanonicalObject,
-      BUILTIN_CDF_PROFILES,
-      SHARED_GRID_TOGGLE_COMMAND_ID,
     }
     ;(window as unknown as Record<string, unknown>).__theoremProbeHarness = api
     return () => {
@@ -200,16 +183,7 @@ export function Cdf12Ssx10ProbeHarnessStory() {
       {mode === 'typography' && <TypographyProbeMount config={config} />}
       {mode === 'usable_region' && <UsableRegionProbeMount config={config} />}
       {mode === 'material' && <MaterialProbeMount config={config} />}
-      {mode === 'profile_independence' && (
-        <ProfileIndependenceProbeMount config={config} />
-      )}
-      {mode === 'role_coverage' && <RoleCoverageProbeMount />}
       {mode === 'coordinates' && <CoordinatesProbeMount config={config} />}
-      {mode === 'orbit_invariance' && <OrbitInvarianceProbeMount />}
-      {mode === 'view_isolation' && <ViewIsolationProbeMount config={config} />}
-      {mode === 'chat_transfer' && <ChatTransferProbeMount />}
-      {mode === 'selection_fence' && <SelectionFenceProbeMount />}
-      {mode === 'gpu_fallback' && <GpuFallbackProbeMount config={config} />}
       {mode === 'idle' && (
         <div className="p-6 text-sm text-ink-muted">
           CDF 1.2 & SSX 1.0 live probe harness ready.
@@ -559,209 +533,6 @@ function MaterialProbeMount({ config }: { config: Record<string, unknown> }) {
   )
 }
 
-function ProfileIndependenceProbeMount({
-  config,
-}: {
-  config: Record<string, unknown>
-}) {
-  const density =
-    config.density === 'compact' ? ('compact' as const) : ('comfortable' as const)
-  const textScale = Number(config.text_scale ?? 1.25)
-  const initialDraft = String(config.draft ?? '')
-  const [draft, setDraft] = useState(initialDraft)
-
-  // Keep draft synchronized only when test initializes a fresh draft
-  const initializedRef = useRef(false)
-  useEffect(() => {
-    if (!initializedRef.current && initialDraft) {
-      initializedRef.current = true
-      setDraft(initialDraft)
-      useSpatialWorkspaceStore
-        .getState()
-        .setChatDraftAndAttachments(initialDraft, ['att:spec-1'])
-    }
-  }, [initialDraft])
-
-  const resolved = useMemo(
-    () =>
-      resolveCdfProfile({
-        profileId: 'cdf12-fixture-v1',
-        personalPreferences: {
-          density,
-          scales: { content: textScale },
-        },
-      }),
-    [density, textScale],
-  )
-  const bodyRecipe =
-    resolved.typeRecipes.body ??
-    BUILTIN_CDF_PROFILES['cdf12-fixture-v1'].values.typeRecipes!.body!
-  const bodyMetrics = resolveTypeRecipe(bodyRecipe, {
-    scales: resolved.scales,
-  })
-  const cad = useSpatialWorkspaceStore(
-    (s) => s.cadObjects['cad:flange-input1'],
-  )
-
-  return (
-    <CdfProfileScope resolved={resolved} className="p-6">
-      <div
-        data-probe-profile-group=""
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--cdf-group-gap)',
-        }}
-      >
-        <p
-          data-probe-profile-body=""
-          style={{
-            fontSize: `${bodyMetrics.fontSizeRem}rem`,
-            lineHeight: bodyMetrics.lineHeightRatio,
-            margin: 0,
-          }}
-        >
-          Canonical object {cad?.objectId} @ {cad?.revision}
-        </p>
-        <textarea
-          aria-label="Independent draft editor"
-          data-probe-profile-draft=""
-          value={draft}
-          onChange={(e) => {
-            setDraft(e.currentTarget.value)
-            useSpatialWorkspaceStore
-              .getState()
-              .setChatDraftAndAttachments(e.currentTarget.value, ['att:spec-1'])
-          }}
-          rows={3}
-          className="rounded border border-control bg-composer p-2 text-sm text-ink"
-        />
-      </div>
-    </CdfProfileScope>
-  )
-}
-
-const FIVE_SURFACES = [
-  { name: 'shell', keyShortcut: '1', cmdId: 'theorem.shell.toggle-rail-compact' },
-  { name: 'chat', keyShortcut: '2', cmdId: 'theorem.chat.toggle-timestamps' },
-  { name: 'notebook', keyShortcut: '3', cmdId: 'theorem.notebook.toggle-line-numbers' },
-  { name: 'graph', keyShortcut: '4', cmdId: SHARED_GRID_TOGGLE_COMMAND_ID },
-  { name: 'review', keyShortcut: '5', cmdId: 'theorem.review.toggle-inline-diff' },
-] as const
-
-function RoleCoverageProbeMount() {
-  const resolved = useMemo(
-    () => resolveCdfProfile({ profileId: 'cdf12-fixture-v1' }),
-    [],
-  )
-  const bodyRecipe =
-    resolved.typeRecipes.body ??
-    BUILTIN_CDF_PROFILES['cdf12-fixture-v1'].values.typeRecipes!.body!
-  const bodyMetrics = resolveTypeRecipe(bodyRecipe, {
-    scales: resolved.scales,
-  })
-  const [toggles, setToggles] = useState<Record<string, boolean>>({
-    shell: false,
-    chat: false,
-    notebook: false,
-    graph: false,
-    review: false,
-  })
-
-  const executeSharedCommand = (
-    surfaceName: string,
-    commandId: string,
-    actor: 'keyboard' | 'agent',
-  ) => {
-    setToggles((prev) => {
-      const next = !prev[surfaceName]
-      const w = window as unknown as {
-        __roleCommandLog?: Array<Record<string, unknown>>
-      }
-      w.__roleCommandLog = w.__roleCommandLog ?? []
-      w.__roleCommandLog.push({
-        seq: w.__roleCommandLog.length + 1,
-        timestampIso: new Date().toISOString(),
-        surface: surfaceName,
-        commandId,
-        actor,
-        valueAfter: next,
-      })
-      return { ...prev, [surfaceName]: next }
-    })
-  }
-
-  useEffect(() => {
-    ;(window as unknown as Record<string, unknown>).__dispatchRoleSurfaceCommand =
-      (surfaceName: string, commandId: string) => {
-        const entry = FIVE_SURFACES.find((s) => s.name === surfaceName)
-        if (!entry || entry.cmdId !== commandId) return false
-        executeSharedCommand(surfaceName, commandId, 'agent')
-        return true
-      }
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      const entry = FIVE_SURFACES.find((s) => s.keyShortcut === e.key)
-      if (entry) {
-        e.preventDefault()
-        executeSharedCommand(entry.name, entry.cmdId, 'keyboard')
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      delete (window as unknown as Record<string, unknown>)
-        .__dispatchRoleSurfaceCommand
-    }
-  }, [])
-
-  return (
-    <CdfProfileScope resolved={resolved} className="grid grid-cols-2 gap-4 p-6">
-      {FIVE_SURFACES.map((s) => (
-        <section
-          key={s.name}
-          data-probe-surface={s.name}
-          data-toggle-state={toggles[s.name] ? 'true' : 'false'}
-          data-command-id={s.cmdId}
-          data-cdf-role="surface"
-          className="flex flex-col gap-2 rounded-xl border border-separator bg-raised p-4"
-        >
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold capitalize text-ink">
-              {s.name} specimen
-            </h3>
-            <span
-              data-probe-role-el="focus-indicator"
-              tabIndex={0}
-              className="inline-block rounded border-2 border-focus px-2 py-0.5 text-[11px] text-ink"
-            >
-              Focus ({s.keyShortcut})
-            </span>
-          </div>
-          <p
-            data-probe-role-el="body"
-            style={{
-              fontSize: `${bodyMetrics.fontSizeRem}rem`,
-              lineHeight: bodyMetrics.lineHeightRatio,
-              margin: 0,
-            }}
-          >
-            {s.name} semantic body role consumer ({toggles[s.name] ? 'on' : 'off'})
-          </p>
-          <div>
-            <Button
-              size="xs"
-              data-probe-role-el="primary-action"
-              onClick={() => executeSharedCommand(s.name, s.cmdId, 'keyboard')}
-            >
-              Toggle {s.name}
-            </Button>
-          </div>
-        </section>
-      ))}
-    </CdfProfileScope>
-  )
-}
-
 function CoordinatesProbeMount({ config }: { config: Record<string, unknown> }) {
   const viewportCss = (config.viewport_css as [
     number,
@@ -795,94 +566,3 @@ function CoordinatesProbeMount({ config }: { config: Record<string, unknown> }) 
     </div>
   )
 }
-
-function OrbitInvarianceProbeMount() {
-  return (
-    <div className="h-dvh w-full">
-      <SpatialViewport
-        viewId="view:studio-main"
-        canvasId="canvas:studio-main"
-        showInspector
-      />
-    </div>
-  )
-}
-
-function ViewIsolationProbeMount({
-  config,
-}: {
-  config: Record<string, unknown>
-}) {
-  const mountA = config.mountA !== false
-  return (
-    <div className="grid h-dvh w-full grid-cols-2 gap-2 p-2">
-      <div data-probe-view-slot="A" className="h-full min-h-0 border border-separator">
-        {mountA ? (
-          <SpatialViewport
-            key={String(config.remountKeyA ?? 'initial')}
-            viewId="view:studio-main"
-            canvasId="canvas:studio-main"
-            showInspector={false}
-          />
-        ) : (
-          <div className="p-4 text-xs text-ink-muted">View A unmounted</div>
-        )}
-      </div>
-      <div data-probe-view-slot="B" className="h-full min-h-0 border border-separator">
-        <SpatialViewport
-          viewId="view:studio-secondary"
-          canvasId="canvas:studio-secondary"
-          showInspector={false}
-        />
-      </div>
-    </div>
-  )
-}
-
-function ChatTransferProbeMount() {
-  return <SpatialXanaduStudioStory />
-}
-
-function SelectionFenceProbeMount() {
-  return (
-    <div className="h-dvh w-full">
-      <SpatialViewport
-        viewId="view:studio-main"
-        canvasId="canvas:studio-main"
-        showInspector
-      />
-    </div>
-  )
-}
-
-function GpuFallbackProbeMount({ config }: { config: Record<string, unknown> }) {
-  const mounted = config.mounted !== false
-  const draft = useSpatialWorkspaceStore((s) => s.chatContinuity.unsentDraft)
-  return (
-    <div className="flex h-dvh w-full flex-col gap-2 p-3">
-      <div className="min-h-0 flex-1 border border-separator">
-        {mounted ? (
-          <SpatialViewport
-            viewId="view:gpu-probe"
-            canvasId="canvas:studio-main"
-            showInspector={false}
-          />
-        ) : (
-          <div data-probe-unmounted="" className="p-4 text-sm text-ink-muted">
-            Renderer unmounted; verifying zero leaked GPU resources.
-          </div>
-        )}
-      </div>
-      <div
-        data-appearance-part="composer"
-        className="rounded-lg border border-separator bg-composer p-2 text-xs"
-      >
-        <pre data-probe-gpu-draft="" className="m-0 whitespace-pre-wrap font-sans">
-          {draft}
-        </pre>
-      </div>
-    </div>
-  )
-}
-
-export type { Vec2, Vec3 }
