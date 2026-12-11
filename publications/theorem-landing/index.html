@@ -1,0 +1,1339 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Theorem. The user agent.</title>
+    <style>
+      /*
+       * Theorem landing publication (SPEC-THEOREM-LANDING-EXPERIENCE-1.1).
+       * One authored App: seven beats over normal document scroll, a glyph world
+       * drawn by a real program (the hero is relaxed by luma.gl v10 WebGPU
+       * compute, or the same arithmetic on the CPU, labelled), and host-owned
+       * surfaces for the live Theorem workspace. Authority stays with the host.
+       */
+      :root {
+        color-scheme: light;
+        --bg: #efe6d6;
+        --ink: #2a2622;
+        --muted: #6c6256;
+        --clay: #9a4a3a;
+        --gold: #b8923f;
+        --paper: #f7f0e3;
+        --line: color-mix(in oklab, var(--ink) 18%, transparent);
+        --display: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+        --text: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+        --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+      }
+      :root[data-atmosphere='dusk'],
+      :root[data-atmosphere='night'] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        background: var(--bg);
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--bg);
+        font: 16px/1.55 var(--text);
+        -webkit-font-smoothing: antialiased;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        html,
+        body {
+          transition:
+            background-color 600ms ease,
+            color 600ms ease;
+        }
+      }
+      #world {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100dvh;
+        display: block;
+        z-index: 0;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        min-height: 40px;
+        touch-action: manipulation;
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 2px solid var(--clay);
+        outline-offset: 3px;
+      }
+      .chip {
+        border: 1px solid var(--line);
+        background: color-mix(in oklab, var(--paper) 78%, transparent);
+        border-radius: 999px;
+        padding: 6px 14px;
+        font-size: 14px;
+        backdrop-filter: blur(6px);
+      }
+      .chip[aria-pressed='true'] {
+        border-color: var(--clay);
+        background: color-mix(in oklab, var(--clay) 16%, var(--paper));
+      }
+      /* ------------------------------------------------------------------ */
+      /* Beat 0: brand, promise, the code band                               */
+      /* ------------------------------------------------------------------ */
+      #brand {
+        position: fixed;
+        z-index: 2;
+        top: 18px;
+        left: 22px;
+        max-width: min(440px, 70vw);
+        pointer-events: none;
+      }
+      #brand h1 {
+        margin: 0;
+        font: 600 22px/1.1 var(--display);
+        letter-spacing: 0.01em;
+      }
+      #brand p {
+        margin: 4px 0 0;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      #brand .actions {
+        pointer-events: auto;
+        display: flex;
+        gap: 8px;
+        margin-top: 12px;
+        flex-wrap: wrap;
+      }
+      #codeband {
+        position: fixed;
+        z-index: 2;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        padding: 10px 22px 14px;
+        font: 12px/1.6 var(--mono);
+        color: var(--muted);
+        background: linear-gradient(to top, var(--bg) 55%, transparent);
+        pointer-events: none;
+      }
+      #codeband .status {
+        display: flex;
+        gap: 18px;
+        flex-wrap: wrap;
+        color: var(--ink);
+        margin-bottom: 4px;
+      }
+      #codeband .status b {
+        font-weight: 600;
+        color: var(--clay);
+      }
+      #codeband ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        max-height: 6.4em;
+        overflow: hidden;
+      }
+      #codeband li {
+        white-space: pre;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #codeband li[data-active='true'] {
+        color: var(--ink);
+        background: color-mix(in oklab, var(--gold) 22%, transparent);
+      }
+      #codeband li span.n {
+        display: inline-block;
+        width: 3.2em;
+        opacity: 0.55;
+      }
+      /* ------------------------------------------------------------------ */
+      /* The beats: invisible spacers with sticky captions                   */
+      /* ------------------------------------------------------------------ */
+      main {
+        position: relative;
+        z-index: 1;
+      }
+      .beat {
+        position: relative;
+      }
+      .caption {
+        position: sticky;
+        top: 14vh;
+        margin-left: auto;
+        margin-right: 5vw;
+        width: min(420px, 38vw);
+        padding: 18px 20px;
+        border-radius: 14px;
+        background: color-mix(in oklab, var(--paper) 86%, transparent);
+        border: 1px solid var(--line);
+        box-shadow: 0 10px 30px -18px rgb(0 0 0 / 0.35);
+        backdrop-filter: blur(8px);
+      }
+      .caption h2 {
+        margin: 0 0 6px;
+        font: 600 26px/1.15 var(--display);
+        text-wrap: balance;
+      }
+      .caption p {
+        margin: 0 0 8px;
+        text-wrap: pretty;
+      }
+      .caption .kicker {
+        font: 600 11px/1 var(--mono);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--clay);
+        margin-bottom: 10px;
+      }
+      .caption .honest {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .caption.panel {
+        /* A comic panel: one framed moment, inked edge, offset shadow. */
+        border: 2px solid var(--ink);
+        box-shadow: 6px 6px 0 var(--ink);
+        border-radius: 4px;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        @supports ((animation-timeline: view()) and (animation-range: entry)) {
+          @keyframes caption-in {
+            from {
+              opacity: 0;
+              translate: 0 18px;
+            }
+          }
+          .caption {
+            animation: caption-in auto ease-out backwards;
+            animation-timeline: view();
+            animation-range: entry 0% entry 60%;
+          }
+        }
+      }
+      .beat[data-beat='arrival'] .caption,
+      .beat[data-beat='reveal'] .caption {
+        display: none;
+      }
+      #reveal-line {
+        position: sticky;
+        top: 40vh;
+        text-align: center;
+        font: 500 clamp(22px, 3.2vw, 38px) / 1.2 var(--display);
+        margin: 0 auto;
+        width: min(640px, 90vw);
+        text-wrap: balance;
+      }
+      /* ------------------------------------------------------------------ */
+      /* The workspace and Expand here: the host draws over these             */
+      /* ------------------------------------------------------------------ */
+      .slot {
+        position: fixed;
+        z-index: 1;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        padding: 18px;
+        border-radius: 16px;
+        border: 1.5px dashed color-mix(in oklab, var(--ink) 35%, transparent);
+        color: var(--muted);
+        font-size: 14px;
+        visibility: hidden;
+      }
+      .slot[data-shown='true'] {
+        visibility: visible;
+      }
+      #slot-expand {
+        border-color: color-mix(in oklab, var(--gold) 70%, transparent);
+        background: color-mix(in oklab, var(--gold) 7%, transparent);
+      }
+      #slot-expand strong {
+        display: block;
+        font: 600 22px/1.2 var(--display);
+        color: var(--ink);
+      }
+      /* ------------------------------------------------------------------ */
+      /* Inspect, atmosphere and the ending                                  */
+      /* ------------------------------------------------------------------ */
+      .presets {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 10px 0 6px;
+      }
+      #inspect-panel {
+        margin: 10px 0 0;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 4px 12px;
+        font-size: 12px;
+        max-height: 34vh;
+        overflow: auto;
+      }
+      #inspect-panel dt {
+        color: var(--muted);
+      }
+      #inspect-panel dd {
+        margin: 0;
+        font-family: var(--mono);
+        overflow-wrap: anywhere;
+      }
+      #ending {
+        position: sticky;
+        top: 50vh;
+        text-align: center;
+        width: min(680px, 92vw);
+        margin: 0 auto;
+      }
+      #ending h2 {
+        margin: 0;
+        font: 600 clamp(34px, 5vw, 60px) / 1.05 var(--display);
+        text-wrap: balance;
+      }
+      #ending p {
+        margin: 12px auto 0;
+        max-width: 520px;
+        color: var(--muted);
+        text-wrap: pretty;
+      }
+      #collage {
+        position: fixed;
+        z-index: 2;
+        right: 4vw;
+        bottom: 5vh;
+        width: 220px;
+        height: 170px;
+        opacity: 0;
+        pointer-events: none;
+      }
+      #collage[data-shown='true'] {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #collage {
+          transition:
+            opacity 700ms ease,
+            translate 700ms ease;
+          translate: 0 16px;
+        }
+        #collage[data-shown='true'] {
+          translate: 0 0;
+        }
+      }
+      .cut {
+        position: absolute;
+        background: var(--c);
+        box-shadow: 2px 3px 0 rgb(0 0 0 / 0.18);
+      }
+      .cut.a {
+        --c: color-mix(in oklab, var(--clay) 85%, var(--bg));
+        inset: 18px 36px 40px 10px;
+        rotate: -4deg;
+        clip-path: polygon(2% 6%, 97% 0, 100% 88%, 6% 100%, 0 52%);
+      }
+      .cut.b {
+        --c: color-mix(in oklab, var(--gold) 80%, var(--bg));
+        inset: 46px 6px 18px 70px;
+        rotate: 5deg;
+        clip-path: polygon(0 10%, 92% 0, 100% 94%, 8% 100%);
+      }
+      .cut.c {
+        --c: var(--paper);
+        inset: 58px 30px 26px 26px;
+        rotate: -1.5deg;
+        display: grid;
+        place-content: center;
+        text-align: center;
+        clip-path: polygon(1% 3%, 99% 0, 98% 97%, 0 100%);
+      }
+      .cut.c small {
+        display: block;
+        font: 600 10px/1 var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .cut.c span {
+        display: block;
+        margin-top: 6px;
+        font: 600 20px/1.1 var(--display);
+        color: #2a2622;
+      }
+      .cut.c em {
+        display: block;
+        margin-top: 6px;
+        font: 11px/1.3 var(--text);
+        color: #6c6256;
+        font-style: normal;
+      }
+      #chapters {
+        position: fixed;
+        z-index: 2;
+        left: 14px;
+        top: 50%;
+        translate: 0 -50%;
+        display: grid;
+        gap: 6px;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      #chapters button {
+        all: unset;
+        cursor: pointer;
+        display: block;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        border: 1.5px solid var(--ink);
+        opacity: 0.45;
+      }
+      #chapters button[aria-current='step'] {
+        background: var(--ink);
+        opacity: 1;
+      }
+      #chapters button:focus-visible {
+        outline: 2px solid var(--clay);
+        outline-offset: 3px;
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      @media (max-width: 899px) {
+        .caption {
+          width: auto;
+          margin: 0 4vw;
+          top: auto;
+          bottom: 3vh;
+          position: sticky;
+        }
+        #brand {
+          max-width: 64vw;
+        }
+        #chapters {
+          display: none;
+        }
+        #collage {
+          position: static;
+          margin: 28px auto 0;
+          opacity: 1;
+          translate: none;
+        }
+        #codeband ol {
+          max-height: 3.2em;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <noscript>
+      <p>
+        Theorem. The user agent. Explore an idea, build something, keep going.
+        This page is an interactive Theorem publication: a live workspace, a
+        drawn world and a short tour. It needs JavaScript; the text version of
+        the page is shown below it.
+      </p>
+    </noscript>
+    <canvas id="world" aria-hidden="true"></canvas>
+
+    <header id="brand">
+      <h1>Theorem. The user agent.</h1>
+      <p>Explore an idea. Build something. Keep going.</p>
+      <div class="actions">
+        <button id="skip" class="chip" type="button">Skip to the workspace</button>
+        <button id="motion" class="chip" type="button">Pause motion</button>
+      </div>
+    </header>
+
+    <ol id="chapters" aria-label="Chapters"></ol>
+
+    <aside id="codeband" aria-label="The program drawing this page">
+      <div class="status" aria-live="off">
+        <span>stage <b id="stage-name">sample</b></span>
+        <span id="stage-backend">backend …</span>
+        <span id="stage-step">step 0</span>
+        <span id="stage-objective">objective …</span>
+      </div>
+      <ol id="code-lines"></ol>
+    </aside>
+
+    <div id="slot-workspace" class="slot" aria-hidden="true">
+      The live Theorem workspace appears here when this page is shown by Theorem.
+    </div>
+    <div id="slot-expand" class="slot" aria-hidden="true">
+      <div>
+        <strong>Expand here</strong>
+        Drag your message, or a finished part of a reply, onto this ground. It
+        becomes a branch that keeps its source.
+      </div>
+    </div>
+
+    <main>
+      <section class="beat" data-beat="arrival" aria-labelledby="t-arrival">
+        <h2 id="t-arrival" class="sr-only" tabindex="-1">Hello, world.</h2>
+        <p class="sr-only">
+          A program is drawing the words "Hello, world." out of a thousand
+          points of ink. The program and its live values are shown at the
+          bottom of the page.
+        </p>
+      </section>
+      <section class="beat" data-beat="reveal" aria-labelledby="t-reveal">
+        <h2 id="t-reveal" class="sr-only" tabindex="-1">Where it lives</h2>
+        <p id="reveal-line">That was made here. This is a working place, not a film.</p>
+      </section>
+      <section class="beat" data-beat="work" aria-labelledby="t-work">
+        <div class="caption">
+          <div class="kicker">Try an idea</div>
+          <h2 id="t-work" tabindex="-1">A real first prompt</h2>
+          <p>
+            The workspace is Theorem itself: the same conversation, composer and
+            branches you would use every day. Type your own idea or start from a
+            suggestion. Nothing is sent until you send it.
+          </p>
+          <p class="honest" id="work-note"></p>
+        </div>
+      </section>
+      <section class="beat" data-beat="expand" aria-labelledby="t-expand">
+        <div class="caption panel">
+          <div class="kicker">Xanadu</div>
+          <h2 id="t-expand" tabindex="-1">Pull this idea out to explore it.</h2>
+          <p>
+            Drag your sent message, or a finished part of the reply, onto
+            <em>Expand here</em>. That one drop asks Theorem to elaborate in a new
+            branch, which keeps a link to exactly what it came from.
+          </p>
+          <p class="honest">
+            Keyboard and touch: use "Expand into new branch" on a message or
+            block. Moving things around never starts work.
+          </p>
+        </div>
+      </section>
+      <section class="beat" data-beat="follow" aria-labelledby="t-follow">
+        <div class="caption">
+          <div class="kicker">1 · Follow an idea</div>
+          <h2 id="t-follow" tabindex="-1">Every branch remembers its source.</h2>
+          <p>
+            A continuation keeps the exact revision it grew from, so you can
+            wander and still find your way back.
+          </p>
+          <p class="honest" id="follow-note"></p>
+        </div>
+      </section>
+      <section class="beat" data-beat="understand" aria-labelledby="t-understand">
+        <div class="caption">
+          <div class="kicker">2 · Understand the world</div>
+          <h2 id="t-understand" tabindex="-1">Sources stay attached to claims.</h2>
+          <p>
+            Theorem keeps passages, documents and links as things you can open,
+            quote and check, rather than text pasted into a chat.
+          </p>
+          <p class="honest">
+            Authored example: this chapter describes the product. Research on
+            this page runs only through the live workspace above.
+          </p>
+        </div>
+      </section>
+      <section class="beat" data-beat="make" aria-labelledby="t-make">
+        <div class="caption">
+          <div class="kicker">3 · Make something</div>
+          <h2 id="t-make" tabindex="-1">Programs you can see run.</h2>
+          <p>
+            The words you saw at the top are a small App, drawn live by a GPU
+            program. This whole page is an App too, published as a Theorem
+            artifact that anyone can inspect.
+          </p>
+        </div>
+      </section>
+      <section class="beat" data-beat="keep" aria-labelledby="t-keep">
+        <div class="caption">
+          <div class="kicker">4 · Keep going</div>
+          <h2 id="t-keep" tabindex="-1">Work stays together.</h2>
+          <p>
+            Conversations, branches and the things you make stay linked in one
+            workspace, so tomorrow starts where today stopped.
+          </p>
+          <p class="honest" id="keep-note"></p>
+        </div>
+      </section>
+      <section class="beat" data-beat="inspect" aria-labelledby="t-inspect">
+        <div class="caption">
+          <div class="kicker">Look closer</div>
+          <h2 id="t-inspect" tabindex="-1">See how it is made, then change it.</h2>
+          <p>
+            Move the pointer over the world for an X-ray of the program's own
+            values. Or open the inspector for the same information as text.
+          </p>
+          <div class="presets" role="group" aria-label="Atmosphere">
+            <button class="chip" type="button" data-atmosphere="dawn">Dawn</button>
+            <button class="chip" type="button" data-atmosphere="noon">Noon</button>
+            <button class="chip" type="button" data-atmosphere="dusk">Dusk</button>
+            <button class="chip" type="button" data-atmosphere="night">Night</button>
+          </div>
+          <p class="honest" id="atmosphere-note"></p>
+          <button id="inspect" class="chip" type="button" aria-expanded="false" aria-controls="inspect-panel">
+            Inspect
+          </button>
+          <dl id="inspect-panel" hidden></dl>
+        </div>
+      </section>
+      <section class="beat" data-beat="ending" aria-labelledby="t-ending">
+        <div id="ending">
+          <h2 id="t-ending" tabindex="-1">Make it yours.</h2>
+          <p id="ending-text"></p>
+        </div>
+      </section>
+      <div id="tail" aria-hidden="true"></div>
+    </main>
+
+    <figure id="collage" aria-label="Created by Travis Gilbert">
+      <div class="cut a"></div>
+      <div class="cut b"></div>
+      <div class="cut c">
+        <small>Created by</small>
+        <span>Travis Gilbert</span>
+        <em>Text credit while the collage materials are pending.</em>
+      </div>
+    </figure>
+
+    <script type="text/theorem-source" data-path="main.ts">
+      import {
+        EMPTY_VISITOR_WORK, IMMERSIVE_LIBRARY_PIN, beatAt, createVisitorWorkProjector, decodeSceneState,
+        encodeSceneState, initialSceneState, parseEndingTable, parseTimeline, selectEnding, stepFrom, workMetrics,
+      } from '@theorem/immersive'
+      import { LumaGradientDescentEngine, createLumaWebGpuDevice, probeLumaWebGpuReadiness } from '@theorem/luma'
+
+      const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+      const reducedQuery = matchMedia('(prefers-reduced-motion: reduce)')
+      const quietly = (saving: Promise<void>) => void saving.catch(() => {})
+      const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
+      const clamp01 = (value: number) => Math.min(1, Math.max(0, value))
+      const smooth = (value: number) => { const t = clamp01(value); return t * t * (3 - 2 * t) }
+      const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+      // ------------------------------------------------------------------
+      // Authored narrative: ten beats over normalized scroll (C5 timeline).
+      // ------------------------------------------------------------------
+      const BEATS: Array<[string, number, number]> = [
+        ['arrival', 0, 0.07], ['reveal', 0.07, 0.17], ['work', 0.17, 0.31], ['expand', 0.31, 0.43],
+        ['follow', 0.43, 0.51], ['understand', 0.51, 0.59], ['make', 0.59, 0.67], ['keep', 0.67, 0.75],
+        ['inspect', 0.75, 0.89], ['ending', 0.89, 1],
+      ]
+      const scene = parseTimeline({ v: 1, chapters: [{ id: 'landing', beats: BEATS.map(([id, a, b]) => ({ id, span: [a, b], layers: {} })) }] })
+      if (!scene.ok) throw new Error(scene.issues.join('; '))
+      const timeline = scene.timeline
+      const BEAT_LABEL: Record<string, string> = {
+        arrival: 'Hello, world', reveal: 'Where it lives', work: 'A first prompt', expand: 'Expand an idea',
+        follow: 'Follow an idea', understand: 'Understand the world', make: 'Make something', keep: 'Keep going',
+        inspect: 'Look closer', ending: 'Keep what you started',
+      }
+      const endings = parseEndingTable({ v: 1, default: 'quiet', rules: [
+        { ending: 'branched', when: { atLeast: { branches: 1 } } },
+        { ending: 'answered', when: { atLeast: { settled: 1 } } },
+        { ending: 'asked', when: { atLeast: { admitted: 1 } } },
+      ] })
+      if (!endings.ok) throw new Error(endings.issues.join('; '))
+      const endingTable = endings.table
+
+      // The spacers: a beat's scroll range is its span of the scrollable height.
+      const SCROLL_VH = 1000
+      for (const section of document.querySelectorAll<HTMLElement>('.beat')) {
+        const span = BEATS.find(([id]) => id === section.dataset.beat)
+        if (span) section.style.height = `${(span[2] - span[1]) * SCROLL_VH}vh`
+      }
+      $('tail').style.height = '100vh'
+      const maxScroll = () => Math.max(1, document.documentElement.scrollHeight - innerHeight)
+      const progress = () => clamp01(scrollY / maxScroll())
+
+      // ------------------------------------------------------------------
+      // Presentation kept by the page: beat and the visitor's atmosphere.
+      // ------------------------------------------------------------------
+      const kept = await theorem.state('landing')
+      type Atmosphere = { bg: string; ink: string; muted: string; clay: string; gold: string; paper: string; sun: string; ramp: string; label: string }
+      const ATMOSPHERES: Record<string, Atmosphere> = {
+        dawn: { bg: '#efe6d6', ink: '#2a2622', muted: '#6c6256', clay: '#9a4a3a', gold: '#b8923f', paper: '#f7f0e3', sun: '#e8b57c', ramp: ' .,:-=+*#%', label: 'dawn' },
+        noon: { bg: '#f5eedf', ink: '#1d1a17', muted: '#5f574c', clay: '#7e3b2e', gold: '#a8842f', paper: '#fbf6ec', sun: '#f0cf8a', ramp: ' .:-=+*#%@', label: 'noon' },
+        dusk: { bg: '#2c2331', ink: '#ece1cf', muted: '#b8a99a', clay: '#d98262', gold: '#d9b36c', paper: '#3a2f40', sun: '#e07a52', ramp: ' .:;=+x%#@', label: 'dusk' },
+        night: { bg: '#141319', ink: '#dcd3c3', muted: '#9a9184', clay: '#c46d55', gold: '#c9a35a', paper: '#201e27', sun: '#c9c2b0', ramp: ' .\'`:;=*#@', label: 'night' },
+      }
+      let atmosphereId = typeof kept.get('atmosphere') === 'string' && ATMOSPHERES[kept.get('atmosphere') as string] ? (kept.get('atmosphere') as string) : 'dawn'
+      let atmosphereChosen = kept.get('atmosphere') !== undefined
+      const atmosphere = () => ATMOSPHERES[atmosphereId]!
+      const applyAtmosphere = () => {
+        const a = atmosphere()
+        const root = document.documentElement
+        root.dataset.atmosphere = atmosphereId
+        for (const [name, value] of Object.entries({ bg: a.bg, ink: a.ink, muted: a.muted, clay: a.clay, gold: a.gold, paper: a.paper }))
+          root.style.setProperty(`--${name}`, value)
+        for (const button of document.querySelectorAll<HTMLButtonElement>('[data-atmosphere]'))
+          button.setAttribute('aria-pressed', String(button.dataset.atmosphere === atmosphereId))
+        $('atmosphere-note').textContent = atmosphereChosen
+          ? `You chose ${a.label}. It is kept for this page in this browser, and the ending is drawn in it.`
+          : 'Choose a light. The choice is kept for this page and changes the ending.'
+        requestDraw()
+      }
+      for (const button of document.querySelectorAll<HTMLButtonElement>('[data-atmosphere]'))
+        button.addEventListener('click', () => {
+          atmosphereId = button.dataset.atmosphere ?? 'dawn'
+          atmosphereChosen = true
+          quietly(kept.set('atmosphere', atmosphereId))
+          applyAtmosphere()
+          render()
+        })
+
+      // #hero-program-begin
+      /** Stage 1, sample: the letterforms of the message become target points. */
+      function sampleLetterforms(text: string, count: number, seed: number): Float32Array {
+        const raster = document.createElement('canvas')
+        const context = raster.getContext('2d', { willReadFrequently: true })!
+        const size = 200
+        context.font = `700 ${size}px Georgia, 'Times New Roman', serif`
+        const width = Math.ceil(context.measureText(text).width) + 20
+        raster.width = width
+        raster.height = Math.ceil(size * 1.3)
+        context.font = `700 ${size}px Georgia, 'Times New Roman', serif`
+        context.textBaseline = 'middle'
+        context.fillText(text, 10, raster.height / 2)
+        const pixels = context.getImageData(0, 0, raster.width, raster.height).data
+        const inked: Array<number> = []
+        for (let y = 0; y < raster.height; y += 3)
+          for (let x = 0; x < raster.width; x += 3)
+            if (pixels[(y * raster.width + x) * 4 + 3]! > 128) inked.push(x, y)
+        const random = mulberry32(seed)
+        const targets = new Float32Array(count * 2)
+        const scale = 2 / raster.width
+        for (let i = 0; i < count; i++) {
+          const pick = Math.floor(random() * (inked.length / 2)) * 2
+          targets[i * 2] = (inked[pick]! - raster.width / 2) * scale
+          targets[i * 2 + 1] = (inked[pick + 1]! - raster.height / 2) * scale
+        }
+        return targets
+      }
+      /** Stage 2, scatter: every point starts in a seeded field around the message. */
+      function scatter(targets: Float32Array, seed: number): Float32Array {
+        const random = mulberry32(seed)
+        return targets.map((value, i) => (i % 2 === 0 ? (random() * 2 - 1) * 1.6 : (random() * 2 - 1) * 0.9))
+      }
+      /** Stage 3, relax: each point descends toward its letter, x <- x - alpha * 2a(x - c). */
+      async function relax(engine: LumaGradientDescentEngine | CpuRelaxer, steps: number) {
+        return engine.step(steps)
+      }
+      /** Stage 4, deposit: points fall into the glyph grid; a cell's ink picks its glyph. */
+      function deposit(points: Float32Array, grid: Float32Array, columns: number, rows: number, toCell: (x: number, y: number) => [number, number]) {
+        for (let i = 0; i < points.length; i += 2) {
+          const [cx, cy] = toCell(points[i]!, points[i + 1]!)
+          const gx = Math.round(cx), gy = Math.round(cy)
+          if (gx < 0 || gy < 0 || gx >= columns || gy >= rows) continue
+          grid[gy * columns + gx] += 1
+          if (gx > 0) grid[gy * columns + gx - 1] += 0.35
+          if (gx < columns - 1) grid[gy * columns + gx + 1] += 0.35
+          if (gy > 0) grid[(gy - 1) * columns + gx] += 0.25
+          if (gy < rows - 1) grid[(gy + 1) * columns + gx] += 0.25
+        }
+      }
+      // #hero-program-end
+
+      function mulberry32(seed: number) {
+        let a = seed >>> 0
+        return () => {
+          a = (a + 0x6d2b79f5) >>> 0
+          let t = a
+          t = Math.imul(t ^ (t >>> 15), t | 1)
+          t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+        }
+      }
+
+      /** The same descent as the WebGPU kernel, in JavaScript: used only when WebGPU is unavailable, and labelled so. */
+      class CpuRelaxer {
+        stepCount = 0
+        private readonly position: Float32Array
+        constructor(private readonly problem: { coefficients: Array<number>; center: Array<number>; initial: Array<number>; alpha: number }) {
+          this.position = Float32Array.from(problem.initial)
+        }
+        async step(count: number) {
+          const { coefficients, center, alpha } = this.problem
+          for (let s = 0; s < count; s++)
+            for (let i = 0; i < this.position.length; i++)
+              this.position[i] = this.position[i]! - alpha * 2 * coefficients[i]! * (this.position[i]! - center[i]!)
+          this.stepCount += count
+          let objective = 0
+          for (let i = 0; i < this.position.length; i++) objective += coefficients[i]! * (this.position[i]! - center[i]!) ** 2
+          return { step: this.stepCount, position: Array.from(this.position), objective }
+        }
+        dispose() {}
+      }
+
+      // ------------------------------------------------------------------
+      // The hero program, run: two words, 512 points each (the kernel's 1024
+      // dimensions per engine), relaxed on the GPU when WebGPU is present.
+      // ------------------------------------------------------------------
+      const HERO_TEXT = 'Hello, world.'
+      const POINTS_PER_ENGINE = 512
+      const SEED = 20261211
+      let stage: 'sample' | 'scatter' | 'relax' | 'settle' = 'sample'
+      const targets = sampleLetterforms(HERO_TEXT, POINTS_PER_ENGINE * 2, SEED)
+      stage = 'scatter'
+      const starts = scatter(targets, SEED + 1)
+      const coefficientRandom = mulberry32(SEED + 2)
+      const coefficients = Array.from({ length: targets.length }, (_, i) => (i % 2 === 0 ? 0.12 + coefficientRandom() * 1.5 : 0))
+      for (let i = 1; i < coefficients.length; i += 2) coefficients[i] = coefficients[i - 1]!
+      const ALPHA = 0.045
+      const halves = [0, 1].map((h) => {
+        const from = h * POINTS_PER_ENGINE * 2, to = from + POINTS_PER_ENGINE * 2
+        return { coefficients: coefficients.slice(from, to), center: Array.from(targets.slice(from, to)), initial: Array.from(starts.slice(from, to)), alpha: ALPHA }
+      })
+      let positions = Float32Array.from(starts)
+      let objective: number | null = null
+      let stepCount = 0
+      let backend = 'starting'
+      let gpuReason = ''
+      let shaderSha = ''
+      let engines: Array<LumaGradientDescentEngine | CpuRelaxer> = []
+      const gpu = await probeLumaWebGpuReadiness()
+      if (gpu.available) {
+        try {
+          const device = await createLumaWebGpuDevice('theorem-landing-hero')
+          engines = await Promise.all(halves.map((problem, h) => LumaGradientDescentEngine.create({ device, problem, instanceTag: `hero-${h}` })))
+          shaderSha = (engines[0] as LumaGradientDescentEngine).shaderSha256
+          backend = `WebGPU · luma.gl v10${gpu.deviceInfo?.vendor ? ` · ${gpu.deviceInfo.vendor}` : ''}`
+          addEventListener('pagehide', () => { for (const engine of engines) engine.dispose(); device.destroy() }, { once: true })
+        } catch (error) {
+          gpuReason = reason(error)
+          engines = []
+        }
+      } else gpuReason = gpu.reason ?? 'no WebGPU adapter'
+      if (engines.length === 0) {
+        engines = halves.map((problem) => new CpuRelaxer(problem))
+        backend = `CPU (WebGPU unavailable: ${gpuReason})`
+      }
+
+      let relaxing = false
+      let motionPaused = reducedQuery.matches
+      const SETTLED = 2e-5
+      async function relaxFrame() {
+        if (relaxing || stage === 'settle') return
+        relaxing = true
+        stage = 'relax'
+        try {
+          const steps = motionPaused ? 400 : 1
+          const results = await Promise.all(engines.map((engine) => relax(engine, steps)))
+          let total = 0
+          results.forEach((result, h) => {
+            positions.set(result.position, h * POINTS_PER_ENGINE * 2)
+            total += result.objective
+          })
+          objective = total
+          stepCount = results[0]!.step
+          if (total < SETTLED || motionPaused) stage = 'settle'
+        } catch (error) {
+          // A lost device keeps the last positions and finishes on the CPU, labelled.
+          gpuReason = reason(error)
+          engines = halves.map((problem) => new CpuRelaxer({ ...problem, initial: Array.from(positions.slice(0, problem.initial.length)) }))
+          backend = `CPU (WebGPU stopped: ${gpuReason})`
+        } finally {
+          relaxing = false
+        }
+        showStage()
+        requestDraw()
+      }
+
+      // ------------------------------------------------------------------
+      // The code band: the program's own source, read back from this App.
+      // ------------------------------------------------------------------
+      let programLines: Array<string> = []
+      try {
+        const own = await theorem.files.text('index.html')
+        const begin = own.indexOf('// #hero-program-begin'), end = own.indexOf('// #hero-program-end')
+        if (begin >= 0 && end > begin)
+          programLines = own.slice(own.indexOf('\n', begin) + 1, end).split('\n').map((line) => line.replace(/^ {6}/, '')).filter((line) => line.trim())
+      } catch {
+        programLines = []
+      }
+      const STAGE_FUNCTION: Record<string, string> = { sample: 'function sampleLetterforms', scatter: 'function scatter', relax: 'function relax', settle: 'function deposit' }
+      const codeList = $('code-lines')
+      function showStage() {
+        $('stage-name').textContent = stage
+        $('stage-backend').textContent = backend
+        $('stage-step').textContent = `step ${stepCount}`
+        $('stage-objective').textContent = objective === null ? 'objective …' : `objective ${objective.toExponential(2)}`
+        if (!programLines.length) { codeList.replaceChildren(); return }
+        const at = Math.max(0, programLines.findIndex((line) => line.includes(STAGE_FUNCTION[stage]!)))
+        const from = Math.max(0, at - 1)
+        codeList.replaceChildren(...programLines.slice(from, from + 4).map((line, k) => {
+          const item = document.createElement('li')
+          item.dataset.active = String(from + k === at)
+          const number = Object.assign(document.createElement('span'), { className: 'n', textContent: String(from + k + 1) })
+          item.append(number, document.createTextNode(line))
+          return item
+        }))
+      }
+      showStage()
+
+      // ------------------------------------------------------------------
+      // Visitor work: projected from the host's scene events (C5), never from prose.
+      // ------------------------------------------------------------------
+      let projector: ReturnType<typeof createVisitorWorkProjector> | null = null
+      theorem.immersive.onEvent((event) => {
+        projector ??= createVisitorWorkProjector({ workspace: event.workspace })
+        projector.apply(event)
+        render()
+        requestDraw()
+      })
+      const work = () => projector?.read()?.state ?? EMPTY_VISITOR_WORK
+      const metrics = () => workMetrics(work())
+
+      // ------------------------------------------------------------------
+      // Host surfaces: the live workspace and Expand here, laid out per beat.
+      // ------------------------------------------------------------------
+      type Rect = { x: number; y: number; width: number; height: number }
+      const NONE: Rect = { x: 0, y: 0, width: 0, height: 0 }
+      const wide = () => innerWidth >= 900
+      function workspaceRect(beat: string, t: number): Rect {
+        const W = innerWidth, H = innerHeight
+        if (beat === 'arrival' || (beat === 'reveal' && t < 0.75)) return NONE
+        if (!wide()) {
+          if (beat === 'ending') return { x: W * 0.04, y: H * 0.05, width: W * 0.92, height: H * 0.4 }
+          return { x: W * 0.04, y: H * 0.11, width: W * 0.92, height: H * (beat === 'expand' || beat === 'follow' ? 0.5 : 0.62) }
+        }
+        const resting = { x: Math.max(64, W * 0.06), y: H * 0.13, width: Math.min(600, W * 0.44), height: H * 0.8 }
+        if (beat !== 'ending') return resting
+        const width = Math.min(760, W * 0.84)
+        const top = { x: (W - width) / 2, y: H * 0.05, width, height: H * 0.38 }
+        const k = smooth(t / 0.35)
+        return { x: lerp(resting.x, top.x, k), y: lerp(resting.y, top.y, k), width: lerp(resting.width, top.width, k), height: lerp(resting.height, top.height, k) }
+      }
+      function expandRect(beat: string): Rect {
+        const W = innerWidth, H = innerHeight
+        const shown = ['expand', 'follow', 'understand', 'make', 'keep'].includes(beat) || (beat === 'inspect' && metrics().branches > 0)
+        if (!shown) return NONE
+        if (!wide()) return { x: W * 0.04, y: H * 0.64, width: W * 0.92, height: H * 0.3 }
+        return { x: W * 0.56, y: H * 0.42, width: Math.min(540, W * 0.39), height: H * 0.52 }
+      }
+      const round = (r: Rect) => ({ x: Math.max(0, Math.round(r.x)), y: Math.max(0, Math.round(r.y)), width: Math.max(0, Math.round(r.width)), height: Math.max(0, Math.round(r.height)), unit: 'px' as const })
+      const SLOTS = [
+        { name: 'workspace', kind: 'thread' as const, element: $('slot-workspace') },
+        { name: 'expand-here', kind: 'xanadu-branch' as const, element: $('slot-expand'), requires: ['xanadu.expand'] },
+      ]
+      let surfaces: { epoch: number; slots: ReadonlyArray<{ name: string; status: string; reason?: string }> } | null = null
+      let surfacesRefusal: string | null = null
+      const lastBounds = new Map<string, string>()
+      const rects = () => {
+        const at = beatAt(timeline, progress())
+        const beat = at?.beat ?? 'arrival', t = at?.t ?? 0
+        return { workspace: workspaceRect(beat, t), 'expand-here': expandRect(beat) } as Record<string, Rect>
+      }
+      function placeSlots() {
+        const now = rects()
+        for (const slot of SLOTS) {
+          const r = now[slot.name]!
+          Object.assign(slot.element.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` })
+          const mounted = surfaces?.slots.some((one) => one.name === slot.name && one.status === 'mounted')
+          slot.element.dataset.shown = String(r.width > 0 && !mounted)
+          if (!surfaces || !mounted) continue
+          const bounds = round(r)
+          const key = JSON.stringify(bounds)
+          if (lastBounds.get(slot.name) === key) continue
+          lastBounds.set(slot.name, key)
+          void theorem.surfaces.update({ epoch: surfaces.epoch, name: slot.name, bounds })
+        }
+      }
+      async function declare() {
+        const now = rects()
+        lastBounds.clear()
+        const outcome = await theorem.surfaces.declare({ version: 1, slots: SLOTS.map(({ name, kind, requires }) => ({
+          name, kind, bounds: round(now[name]!), ...(requires && { requires }),
+        })) })
+        surfacesRefusal = outcome.ok ? null : outcome.code
+        placeSlots()
+        render()
+      }
+      theorem.surfaces.onChange((state) => {
+        surfaces = state
+        for (const slot of SLOTS) {
+          const answer = state.slots.find((one) => one.name === slot.name)
+          if (answer?.status === 'refused') slot.element.textContent = `Not available here (${answer.reason ?? 'refused'}).`
+        }
+        placeSlots()
+        render()
+      })
+
+      // ------------------------------------------------------------------
+      // Navigation: chapter cues, skip, keyboard next/previous, pause.
+      // ------------------------------------------------------------------
+      let beat: string | null = null
+      const chapters = $('chapters')
+      for (const [id, start] of BEATS) {
+        const item = document.createElement('li')
+        const button = Object.assign(document.createElement('button'), { type: 'button' })
+        button.dataset.beat = id
+        button.setAttribute('aria-label', BEAT_LABEL[id] ?? id)
+        button.addEventListener('click', () => goTo(id, start))
+        item.append(button)
+        chapters.append(item)
+      }
+      function goTo(id: string, start: number) {
+        scrollTo({ top: start * maxScroll() + 2, behavior: reducedQuery.matches ? 'auto' : 'smooth' })
+        $(`t-${id}`)?.focus({ preventScroll: true })
+      }
+      $('skip').addEventListener('click', () => goTo('work', BEATS[2]![1]))
+      addEventListener('keydown', (event) => {
+        if (event.target instanceof HTMLInputElement || event.altKey || event.ctrlKey || event.metaKey) return
+        const direction = event.key === 'n' || event.key === 'ArrowRight' ? 1 : event.key === 'p' || event.key === 'ArrowLeft' ? -1 : 0
+        if (!direction) return
+        const target = stepFrom(timeline, beat, direction)
+        if (target) goTo(target.beat, target.progress)
+      })
+      const motionButton = $<HTMLButtonElement>('motion')
+      const showMotion = () => (motionButton.textContent = motionPaused ? 'Resume motion' : 'Pause motion')
+      motionButton.addEventListener('click', () => { motionPaused = !motionPaused; showMotion(); requestDraw() })
+      showMotion()
+
+      function onBeat() {
+        const at = beatAt(timeline, progress())
+        const now = at?.beat ?? 'arrival'
+        for (const button of chapters.querySelectorAll<HTMLButtonElement>('button'))
+          if (button.dataset.beat === now) button.setAttribute('aria-current', 'step')
+          else button.removeAttribute('aria-current')
+        const t = at?.t ?? 0
+        const arrival = now === 'arrival' || (now === 'reveal' && t < 0.4)
+        $('codeband').style.opacity = String(now === 'arrival' ? 1 : now === 'reveal' ? clamp01(1 - t * 2.5) : 0)
+        $('collage').dataset.shown = String(now === 'ending' && t > 0.25)
+        $('brand').style.opacity = String(arrival || now === 'ending' ? 1 : 0.85)
+        placeSlots()
+        if (now === beat) return
+        beat = now
+        const encoded = encodeSceneState(initialSceneState(beat))
+        if (encoded.ok) quietly(kept.set('scene', encoded.text))
+        render()
+      }
+
+      // ------------------------------------------------------------------
+      // The world: one canvas of glyphs. Camera, terrain, landmarks, X-ray.
+      // ------------------------------------------------------------------
+      const canvas = $<HTMLCanvasElement>('world')
+      const context = canvas.getContext('2d')!
+      let CW = 9, CH = 16, columns = 0, rows = 0, ratio = 1
+      let grid = new Float32Array(0)
+      function resize() {
+        ratio = Math.min(2, devicePixelRatio || 1)
+        canvas.width = Math.round(innerWidth * ratio)
+        canvas.height = Math.round(innerHeight * ratio)
+        CW = innerWidth < 600 ? 7 : 9
+        CH = innerWidth < 600 ? 13 : 16
+        columns = Math.ceil(innerWidth / CW)
+        rows = Math.ceil(innerHeight / CH)
+        grid = new Float32Array(columns * rows)
+        requestDraw()
+      }
+      let pointer: { x: number; y: number } | null = null
+      addEventListener('pointermove', (event) => { if (event.pointerType !== 'touch') { pointer = { x: event.clientX, y: event.clientY }; requestDraw() } }, { passive: true })
+      addEventListener('pointerleave', () => { pointer = null; requestDraw() })
+
+      /** Where the hero stands in this beat: a large title, then a sign above the horizon, then setting. */
+      function camera(beat: string, t: number) {
+        const W = innerWidth, H = innerHeight
+        const full = { cx: W / 2, cy: H * 0.42, s: Math.min(W * 0.44, H * 1.1) }
+        const sign = { cx: wide() ? W * 0.72 : W * 0.5, cy: H * 0.2, s: Math.min(W * 0.12, 190) }
+        const set = { cx: W * 0.5, cy: H * 0.5, s: Math.min(W * 0.16, 240) }
+        if (beat === 'arrival') return { ...full, reveal: 0 }
+        if (beat === 'reveal') { const k = smooth(t); return { cx: lerp(full.cx, sign.cx, k), cy: lerp(full.cy, sign.cy, k), s: lerp(full.s, sign.s, k), reveal: k } }
+        if (beat === 'ending') { const k = smooth(t / 0.6); return { cx: lerp(sign.cx, set.cx, k), cy: lerp(sign.cy, set.cy, k), s: lerp(sign.s, set.s, k), reveal: 1 } }
+        return { ...sign, reveal: 1 }
+      }
+      const horizon = () => innerHeight * 0.46
+
+      type Layer = { color: string; cells: Array<string> }
+      function blankLayer(color: string): Layer { return { color, cells: Array.from({ length: rows }, () => ' '.repeat(columns)) } }
+      function put(layer: Layer, gx: number, gy: number, glyph: string) {
+        if (gx < 0 || gy < 0 || gx >= columns || gy >= rows) return
+        const row = layer.cells[gy]!
+        layer.cells[gy] = row.slice(0, gx) + glyph + row.slice(gx + 1)
+      }
+
+      let drawQueued = false
+      function requestDraw() { if (!drawQueued) { drawQueued = true; requestAnimationFrame(draw) } }
+      let frameTime = 0
+      function draw(time: number) {
+        drawQueued = false
+        frameTime = time
+        const a = atmosphere()
+        const at = beatAt(timeline, progress())
+        const now = at?.beat ?? 'arrival', t = at?.t ?? 0
+        const cam = camera(now, t)
+        const W = innerWidth, H = innerHeight
+        context.setTransform(ratio, 0, 0, ratio, 0, 0)
+        context.fillStyle = a.bg
+        context.fillRect(0, 0, W, H)
+        context.font = `${CH - 3}px ${getComputedStyle(document.body).getPropertyValue('--mono') || 'monospace'}`
+        context.textBaseline = 'top'
+
+        const terrain = blankLayer(a.muted)
+        const accents = blankLayer(a.clay)
+        const gold = blankLayer(a.gold)
+        const hero = blankLayer(a.ink)
+        const xray = blankLayer(a.clay)
+        const ramp = a.ramp
+
+        // The sun behind the sign: a dithered disc that grows as the camera pulls back.
+        if (cam.reveal > 0) {
+          const radius = cam.s * 0.62 * cam.reveal
+          const cgx = cam.cx / CW, cgy = cam.cy / CH
+          for (let gy = Math.max(0, Math.floor(cgy - radius / CH)); gy <= Math.min(rows - 1, Math.ceil(cgy + radius / CH)); gy++)
+            for (let gx = Math.max(0, Math.floor(cgx - radius / CW)); gx <= Math.min(columns - 1, Math.ceil(cgx + radius / CW)); gx++) {
+              const d = Math.hypot((gx - cgx) * CW, (gy - cgy) * CH) / radius
+              if (d < 1 && ((gx * 7 + gy * 13) % (d < 0.7 ? 2 : 4) === 0)) put(gold, gx, gy, d < 0.55 ? '·' : '.')
+            }
+        }
+
+        // Terrain: four dune lines, far to near, rising into view with the reveal.
+        const flyover = ['follow', 'understand', 'make', 'keep'].indexOf(now)
+        const pan = (flyover >= 0 ? flyover + t : now === 'inspect' || now === 'ending' ? 4 : 0) * 0.9 + scrollY * 0.0004
+        if (cam.reveal > 0) {
+          const rise = (1 - cam.reveal) * H * 0.7
+          const glyphs = ['.', '-', '~', '=']
+          for (let k = 0; k < 4; k++) {
+            const base = horizon() + k * H * 0.085 + rise
+            for (let gx = 0; gx < columns; gx++) {
+              const x = gx * CW
+              const ridge = base + Math.sin(x * (0.004 + k * 0.0021) + pan * (0.6 + k * 0.5) + k * 1.7) * (14 + k * 9) + Math.sin(x * 0.0113 + k * 4.1 + pan) * (5 + k * 3)
+              const top = Math.round(ridge / CH)
+              for (let gy = Math.max(0, top); gy < rows; gy++) {
+                const depth = gy - top
+                if (depth === 0) put(terrain, gx, gy, glyphs[k]!)
+                else if ((gx * (5 + k) + gy * 11) % (12 - k * 2) === 0) put(terrain, gx, gy, k > 2 ? ':' : '.')
+              }
+            }
+          }
+        }
+
+        // Flyover landmarks: features rise on the right as the camera passes.
+        if (cam.reveal >= 1 && now !== 'arrival') drawLandmarks(accents, terrain, gold, flyover, t, now)
+
+        // The visitor's own work, from scene events: an anchor per idea, a platform per branch.
+        drawWork(gold, accents)
+
+        // The hero: positions from the program, deposited into the grid.
+        grid.fill(0)
+        const jitter = motionPaused ? 0 : 1
+        const toCell = (x: number, y: number): [number, number] => [(cam.cx + x * cam.s) / CW, (cam.cy + y * cam.s) / CH]
+        let shown = positions
+        if (jitter && stage !== 'sample') {
+          shown = Float32Array.from(positions)
+          for (let i = 0; i < shown.length; i += 2) {
+            const edge = coefficients[i]! < 0.35 ? 1 : 0.25
+            shown[i] += Math.sin(time * 0.0011 + i * 12.9898) * 0.0035 * edge
+            shown[i + 1] += Math.cos(time * 0.0009 + i * 78.233) * 0.0035 * edge
+          }
+        }
+        deposit(shown, grid, columns, rows, toCell)
+        const xrayOn = pointer !== null && (now === 'inspect' || now === 'make')
+        const R = 150
+        for (let gy = 0; gy < rows; gy++)
+          for (let gx = 0; gx < columns; gx++) {
+            const ink = grid[gy * columns + gx]!
+            const near = xrayOn && Math.hypot(gx * CW - pointer!.x, gy * CH - pointer!.y) < R
+            if (near) {
+              if (ink > 0) put(xray, gx, gy, String(Math.min(9, Math.round(ink * 2))))
+              else if (terrain.cells[gy]![gx] !== ' ') put(xray, gx, gy, (gy % 10).toString())
+              continue
+            }
+            if (ink <= 0) continue
+            put(hero, gx, gy, ramp[Math.min(ramp.length - 1, 1 + Math.floor(ink * 1.6))]!)
+          }
+        if (xrayOn) for (let gy = 0; gy < rows; gy++) {
+          const row = terrain.cells[gy]!
+          let masked = ''
+          for (let gx = 0; gx < columns; gx++) masked += Math.hypot(gx * CW - pointer!.x, gy * CH - pointer!.y) < R ? ' ' : row[gx]!
+          terrain.cells[gy] = masked
+        }
+
+        for (const layer of [terrain, gold, accents, hero, xray]) {
+          context.fillStyle = layer.color
+          for (let gy = 0; gy < rows; gy++) if (layer.cells[gy]!.trim()) context.fillText(layer.cells[gy]!, 0, gy * CH)
+        }
+        if (xrayOn) {
+          context.strokeStyle = a.clay
+          context.lineWidth = 1
+          context.beginPath()
+          context.arc(pointer!.x, pointer!.y, R, 0, Math.PI * 2)
+          context.stroke()
+          context.fillStyle = a.clay
+          context.font = `12px ${getComputedStyle(document.body).getPropertyValue('--mono') || 'monospace'}`
+          const label = `ink per cell · step ${stepCount} · objective ${objective?.toExponential(1) ?? '…'} · ${backend.split(' ')[0]}`
+          context.fillText(label, Math.min(W - 360, pointer!.x + R * 0.72), Math.max(8, pointer!.y - R - 6))
+        }
+
+        if (stage !== 'settle') void relaxFrame()
+        // The hero keeps a living edge; nothing else animates on its own.
+        if (!motionPaused && !document.hidden && (now === 'arrival' || now === 'reveal' || stage !== 'settle'))
+          setTimeout(requestDraw, 33)
+      }
+
+      function drawLandmarks(accents: Layer, terrain: Layer, gold: Layer, flyover: number, t: number, now: string) {
+        const W = innerWidth, H = innerHeight
+        const ground = horizon() + H * 0.2
+        const travel = flyover >= 0 ? flyover + t : now === 'inspect' || now === 'ending' ? 4 : -1
+        const features = [
+          { id: 'follow', at: 0, draw: (x: number, h: number) => paths(accents, x, ground, h) },
+          { id: 'understand', at: 1, draw: (x: number, h: number) => slabs(terrain, x, ground, h) },
+          { id: 'make', at: 2, draw: (x: number, h: number) => pillar(accents, gold, x, ground, h) },
+          { id: 'keep', at: 3, draw: (x: number, h: number) => { paths(accents, x - 60, ground, h * 0.6); pillar(accents, gold, x + 40, ground, h * 0.6) } },
+        ]
+        for (const feature of features) {
+          const offset = feature.at - travel
+          if (offset < -1.6 || offset > 1.4) continue
+          const x = (wide() ? W * 0.8 : W * 0.7) + offset * W * 0.36
+          const rise = smooth(1 - Math.abs(offset) * 0.9)
+          feature.draw(x, rise)
+        }
+      }
+      function paths(layer: Layer, x: number, ground: number, h: number) {
+        if (h <= 0.02) return
+        const gx = Math.round(x / CW), gy = Math.round(ground / CH)
+        const length = Math.round(10 * h)
+        for (let i = 0; i < length; i++) {
+          put(layer, gx + i, gy - i, '/')
+          if (i > length / 3) put(layer, gx + i + Math.round((i - length / 3) * 1.4), gy - i, '\\')
+          if (i > length / 2) put(layer, gx + i - Math.round((i - length / 2) * 1.2), gy - i, '|')
+        }
+        put(layer, gx + length, gy - length, '*')
+      }
+      function slabs(layer: Layer, x: number, ground: number, h: number) {
+        if (h <= 0.02) return
+        const gx = Math.round(x / CW), gy = Math.round(ground / CH)
+        const count = Math.max(1, Math.round(5 * h))
+        for (let s = 0; s < count; s++) {
+          const y = gy - s * 2
+          for (let i = 0; i < 16; i++) put(layer, gx + i + s, y, i === 0 || i === 15 ? '|' : s % 2 ? '=' : '-')
+          for (let i = 1; i < 15; i += 3) put(layer, gx + i + s, y - 1, '_')
+        }
+      }
+      function pillar(layer: Layer, glow: Layer, x: number, ground: number, h: number) {
+        if (h <= 0.02) return
+        const gx = Math.round(x / CW), gy = Math.round(ground / CH)
+        const height = Math.round(14 * h)
+        for (let j = 0; j < height; j++) {
+          put(layer, gx, gy - j, '/')
+          for (let i = 1; i < 6; i++) put(layer, gx + i, gy - j, j % 3 === 0 ? '#' : ':')
+          put(layer, gx + 6, gy - j, '|')
+        }
+        for (let i = 0; i < 7; i++) put(glow, gx + i, gy - height, '=')
+      }
+      function drawWork(gold: Layer, accents: Layer) {
+        const m = metrics()
+        if (!m.admitted && !m.branches) return
+        const W = innerWidth, H = innerHeight
+        const at = beatAt(timeline, progress())
+        if ((at?.beat ?? 'arrival') === 'arrival') return
+        const ws = workspaceRect(at?.beat ?? 'work', at?.t ?? 0)
+        const ex = expandRect(at?.beat ?? 'work')
+        // One anchor per idea, standing at the workspace's foot.
+        const baseX = ws.width > 0 ? ws.x + ws.width + 18 : W * 0.5
+        const baseY = ws.width > 0 ? ws.y + ws.height * 0.18 : H * 0.6
+        for (let i = 0; i < Math.min(m.admitted, 12); i++) put(gold, Math.round(baseX / CW), Math.round((baseY + i * CH * 1.4) / CH), '◆')
+        // One platform per branch, joined to the ideas by a dotted path.
+        for (let b = 0; b < Math.min(m.branches, 6); b++) {
+          const tx = ex.width > 0 ? ex.x + 12 + b * 26 : W * 0.78 + b * 26
+          const ty = ex.width > 0 ? ex.y - 14 : H * 0.36
+          const steps = 18
+          for (let s = 1; s < steps; s++) {
+            const k = s / steps
+            const px = lerp(baseX, tx, k), py = lerp(baseY, ty, k) - Math.sin(k * Math.PI) * 40
+            if (s % 2 === 0) put(accents, Math.round(px / CW), Math.round(py / CH), '·')
+          }
+          for (let i = -2; i <= 2; i++) put(accents, Math.round(tx / CW) + i, Math.round(ty / CH), '=')
+        }
+      }
+
+      // ------------------------------------------------------------------
+      // Copy that tells the truth about this visitor's state.
+      // ------------------------------------------------------------------
+      const inspect = $<HTMLButtonElement>('inspect')
+      inspect.addEventListener('click', () => {
+        const open = inspect.getAttribute('aria-expanded') !== 'true'
+        inspect.setAttribute('aria-expanded', String(open))
+        $('inspect-panel').hidden = !open
+        render()
+      })
+      function render() {
+        const m = metrics()
+        const view = projector?.read()
+        const ending = selectEnding(work(), endingTable)
+        const live = surfaces?.slots.some((one) => one.name === 'workspace' && one.status === 'mounted') ?? false
+        $('work-note').textContent = !live
+          ? 'The live workspace is not available where this page is shown now, so this chapter is a description.'
+          : m.admitted
+            ? `You have asked ${m.admitted === 1 ? 'one question' : `${m.admitted} questions`} here. The page will remember them as you go.`
+            : 'The live workspace is open. Sending is up to you.'
+        $('follow-note').textContent = m.branches
+          ? `You have ${m.branches === 1 ? 'a branch' : `${m.branches} branches`} on the ground to the right, each joined to its source.`
+          : 'You have not expanded anything yet, so this ground is empty. That is fine.'
+        $('keep-note').textContent = m.admitted
+          ? 'What you made on this page is already part of this workspace.'
+          : 'Nothing of yours is on this page yet: the drawing above is the authored example.'
+        const name = ending?.ending ?? 'quiet'
+        const hasWork = name !== 'quiet'
+        $('t-ending').textContent = hasWork ? 'Keep what you started.' : 'Make it yours.'
+        const light = atmosphereChosen ? ` Your ${atmosphere().label} light stays with it.` : ''
+        $('ending-text').textContent = hasWork
+          ? `${m.branches ? `Your idea and ${m.branches === 1 ? 'its branch' : `its ${m.branches} branches`} are` : m.settled ? 'Your question and its answer are' : 'Your question is'} in your Theorem workspace now, linked as you left them.${light}`
+          : `Nothing was sent from this page, so nothing was kept. Sign in at the top right to start a workspace of your own.${light}`
+        if ($('inspect-panel').hidden) return
+        const rows: Array<[string, string]> = [
+          ['Program', `${HERO_TEXT} · ${POINTS_PER_ENGINE * 2} points · seed ${SEED} · alpha ${ALPHA}`],
+          ['Stage', `${stage}, step ${stepCount}`],
+          ['Objective', objective === null ? 'not computed yet' : objective.toExponential(3)],
+          ['Compute', backend],
+          ['Kernel', shaderSha ? `sha256 ${shaderSha.slice(0, 16)}…` : 'CPU arithmetic, same update'],
+          ['Atmosphere', `${atmosphere().label}${atmosphereChosen ? ' (your choice, kept)' : ' (default)'}`],
+          ['Beat', beat ?? 'before the first'],
+          ['Contracts', `${IMMERSIVE_LIBRARY_PIN.events}, ${IMMERSIVE_LIBRARY_PIN.scene}`],
+          ['Surfaces', surfacesRefusal ?? surfaces?.slots.map((one) => `${one.name}: ${one.reason ?? one.status}`).join('; ') ?? 'none'],
+          ['Events', view ? `epoch ${view.epoch}, cursor ${view.cursor}` : 'none yet'],
+          ['Your work', `${m.admitted} asked, ${m.settled} answered, ${m.branches} branches`],
+          ['Ending', ending ? `${ending.ending} (${ending.rule === null ? 'default' : `rule ${ending.rule + 1}`})` : 'none'],
+        ]
+        $('inspect-panel').replaceChildren(...rows.flatMap(([term, detail]) => [
+          Object.assign(document.createElement('dt'), { textContent: term }),
+          Object.assign(document.createElement('dd'), { textContent: detail }),
+        ]))
+      }
+
+      // ------------------------------------------------------------------
+      // Start: restore the kept place, declare surfaces, draw, and say ready.
+      // ------------------------------------------------------------------
+      addEventListener('scroll', () => requestAnimationFrame(() => { onBeat(); requestDraw() }), { passive: true })
+      addEventListener('resize', () => { resize(); void declare() })
+      reducedQuery.addEventListener('change', () => { motionPaused = reducedQuery.matches; showMotion() })
+      document.addEventListener('visibilitychange', requestDraw)
+      kept.subscribe(() => {
+        const chosen = kept.get('atmosphere')
+        if (typeof chosen === 'string' && chosen !== atmosphereId && ATMOSPHERES[chosen]) { atmosphereId = chosen; atmosphereChosen = true; applyAtmosphere() }
+      })
+      resize()
+      applyAtmosphere()
+      const saved = decodeSceneState(kept.get('scene') ?? null)
+      const resumeAt = saved.ok ? BEATS.find(([id]) => id === saved.state.beat) : undefined
+      if (resumeAt && resumeAt[0] !== 'arrival') scrollTo({ top: resumeAt[1] * maxScroll() + 2 })
+      onBeat()
+      render()
+      await declare()
+      requestDraw()
+      await theorem.readyForInteraction({ kind: 'app', stateRestored: Boolean(resumeAt) })
+    </script>
+  </body>
+</html>

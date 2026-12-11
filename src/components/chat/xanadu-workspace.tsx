@@ -8,7 +8,8 @@ import {
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useAuiState } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { DragEvent, FC, PropsWithChildren } from 'react'
+import type { DragEvent, FC, PropsWithChildren, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useShell } from '@/components/shell/shell-state'
 import {
   bootstrap,
@@ -171,7 +172,26 @@ export type XanaduThreadWorkspaceViewProps = PropsWithChildren<{
   settledBlocks: readonly ResponseBlock[]
   titleLookup?: (threadId: string) => string | undefined
   onNavigateThread?: (threadId: string) => void
+  /**
+   * An embedding page's own regions, such as an immersive publication's
+   * "Expand here" slot: the side rail and the Expand here target render there
+   * through a portal instead of beside the conversation. The state and the
+   * operations are this workspace's either way; only the place changes.
+   */
+  outside?: XanaduOutsideRegions
+  /** Each expansion that dispatched or stayed pending, as Theorem answered it: for a host's scene events. */
+  onExpansion?: (outcome: ExpansionOutcome) => void
 }>
+
+/** Where an embedding page wants the side rail and the Expand here target. */
+export type XanaduOutsideRegions = {
+  rail?: HTMLElement | null
+  expandTarget?: HTMLElement | null
+}
+
+/** `node` in `element` when the page lends one, else where it stands. */
+const placedIn = (node: ReactNode, element: HTMLElement | null | undefined) =>
+  element ? createPortal(node, element) : node
 
 /**
  * Connected Xanadu 1.0 thread surface backed by `/api/xanadu/v1/*`.
@@ -188,9 +208,15 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   settledBlocks,
   titleLookup,
   onNavigateThread,
+  outside,
+  onExpansion,
   children,
 }) => {
   const queryClient = useQueryClient()
+  const onExpansionRef = useRef(onExpansion)
+  useEffect(() => {
+    onExpansionRef.current = onExpansion
+  }, [onExpansion])
   const reducedMotion = usePrefersReducedMotion()
   const [seedState, setSeedState] = useState<{
     threadId?: string
@@ -703,6 +729,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         status: { phase: 'requesting' },
       }),
     onSuccess: (outcome, action) => {
+      onExpansionRef.current?.(outcome)
       if (outcome.status === 'pending') {
         // Listed with Resume, which replays the same operation.
         setExpansionState({ threadId: action.sourceThreadId, status: null })
@@ -1468,105 +1495,117 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         )}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <div className="h-full min-w-0 flex-1">{children}</div>
-          {showSideRail && (
-            <div
-              ref={sideRailRef}
-              data-slot="xanadu-side-rail"
-              className="xanadu-scroll-hidden flex w-80 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8"
-            >
-              <XanaduExpansionStatus
-                status={shownExpansionStatus}
-                pending={pendingExpansions}
-                onResume={handleResumeExpansion}
-                onDiscard={handleDiscardExpansion}
-                onCancelRun={
-                  liveExpansionRunId
-                    ? () => cancelExpansionMutation.mutate(liveExpansionRunId)
-                    : undefined
+          {showSideRail &&
+            placedIn(
+              <div
+                ref={sideRailRef}
+                data-slot="xanadu-side-rail"
+                data-outside={outside?.rail ? 'true' : undefined}
+                className={
+                  outside?.rail
+                    ? 'xanadu-scroll-hidden flex h-full w-full flex-col gap-5 overflow-y-auto px-4 pt-4 pb-6'
+                    : 'xanadu-scroll-hidden flex w-80 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8'
                 }
-                onDismiss={() => setExpansionState({ threadId, status: null })}
-              />
-              <XanaduMarginPanel
-                placements={placements}
-                sideThread={sideThreadView}
-                isDraggingBlock={isDraggingAny}
-                pointerDragOver={Boolean(draggingBlock?.overDropZone)}
-                activeTraceBlockId={activeTraceBlockId}
-                focusedTracePreview={focusedTracePreview}
-                ancestors={ancestors}
-                descendants={descendants}
-                selectedSeedCount={selectedSeeds.size}
-                onDropBlock={(payload) =>
-                  pullBlockToSideMutation.mutate(payload)
-                }
-                onDropTerminal={handleDropTerminal}
-                onUndoPlacement={(placement) => undoMutation.mutate(placement)}
-                onContinuePlacement={
-                  projectId
-                    ? (placement) => continuePlacementMutation.mutate(placement)
-                    : undefined
-                }
-                onSendSideMessage={
-                  openSideThreadId
-                    ? (text) => sendSideMessageMutation.mutate(text)
-                    : undefined
-                }
-                onPromoteSideThread={
-                  onNavigateThread
-                    ? (targetId) => {
-                        setOpenSideThreadId(null)
-                        onNavigateThread(targetId)
+              >
+                <XanaduExpansionStatus
+                  status={shownExpansionStatus}
+                  pending={pendingExpansions}
+                  onResume={handleResumeExpansion}
+                  onDiscard={handleDiscardExpansion}
+                  onCancelRun={
+                    liveExpansionRunId
+                      ? () => cancelExpansionMutation.mutate(liveExpansionRunId)
+                      : undefined
+                  }
+                  onDismiss={() =>
+                    setExpansionState({ threadId, status: null })
+                  }
+                />
+                <XanaduMarginPanel
+                  placements={placements}
+                  sideThread={sideThreadView}
+                  isDraggingBlock={isDraggingAny}
+                  pointerDragOver={Boolean(draggingBlock?.overDropZone)}
+                  activeTraceBlockId={activeTraceBlockId}
+                  focusedTracePreview={focusedTracePreview}
+                  ancestors={ancestors}
+                  descendants={descendants}
+                  selectedSeedCount={selectedSeeds.size}
+                  onDropBlock={(payload) =>
+                    pullBlockToSideMutation.mutate(payload)
+                  }
+                  onDropTerminal={handleDropTerminal}
+                  onUndoPlacement={(placement) =>
+                    undoMutation.mutate(placement)
+                  }
+                  onContinuePlacement={
+                    projectId
+                      ? (placement) =>
+                          continuePlacementMutation.mutate(placement)
+                      : undefined
+                  }
+                  onSendSideMessage={
+                    openSideThreadId
+                      ? (text) => sendSideMessageMutation.mutate(text)
+                      : undefined
+                  }
+                  onPromoteSideThread={
+                    onNavigateThread
+                      ? (targetId) => {
+                          setOpenSideThreadId(null)
+                          onNavigateThread(targetId)
+                        }
+                      : undefined
+                  }
+                  onCloseSideThread={() => setOpenSideThreadId(null)}
+                  onReorderPlacement={handleReorderPlacement}
+                  onStartDiscussionFromSeeds={
+                    projectId && selectedSeeds.size > 0
+                      ? () => startDiscussionMutation.mutate()
+                      : undefined
+                  }
+                  onNavigateLineage={handleNavigateLineage}
+                  onOpenAlongside={handleOpenDestinationAlongside}
+                  onHoverBlockId={setActiveTraceBlockId}
+                />
+                {terminalViews.map((view, idx) => {
+                  const raw = terminalItems[idx]
+                  return (
+                    <ExpressiveTerminalCard
+                      key={view.presenceId}
+                      terminal={view}
+                      reducedMotion={reducedMotion}
+                      onRequestHandoff={
+                        raw
+                          ? () => handoffTerminalMutation.mutate(raw)
+                          : undefined
                       }
-                    : undefined
-                }
-                onCloseSideThread={() => setOpenSideThreadId(null)}
-                onReorderPlacement={handleReorderPlacement}
-                onStartDiscussionFromSeeds={
-                  projectId && selectedSeeds.size > 0
-                    ? () => startDiscussionMutation.mutate()
-                    : undefined
-                }
-                onNavigateLineage={handleNavigateLineage}
-                onOpenAlongside={handleOpenDestinationAlongside}
-                onHoverBlockId={setActiveTraceBlockId}
-              />
-              {terminalViews.map((view, idx) => {
-                const raw = terminalItems[idx]
-                return (
-                  <ExpressiveTerminalCard
-                    key={view.presenceId}
-                    terminal={view}
-                    reducedMotion={reducedMotion}
-                    onRequestHandoff={
-                      raw
-                        ? () => handoffTerminalMutation.mutate(raw)
-                        : undefined
-                    }
-                    onAcknowledgeSignal={
-                      raw
-                        ? (_presenceId, signalId) =>
-                            signalAttentionMutation.mutate({
-                              item: raw,
-                              signalId,
-                              status: 'acknowledged',
-                            })
-                        : undefined
-                    }
-                    onResolveSignal={
-                      raw
-                        ? (_presenceId, signalId) =>
-                            signalAttentionMutation.mutate({
-                              item: raw,
-                              signalId,
-                              status: 'resolved',
-                            })
-                        : undefined
-                    }
-                  />
-                )
-              })}
-            </div>
-          )}
+                      onAcknowledgeSignal={
+                        raw
+                          ? (_presenceId, signalId) =>
+                              signalAttentionMutation.mutate({
+                                item: raw,
+                                signalId,
+                                status: 'acknowledged',
+                              })
+                          : undefined
+                      }
+                      onResolveSignal={
+                        raw
+                          ? (_presenceId, signalId) =>
+                              signalAttentionMutation.mutate({
+                                item: raw,
+                                signalId,
+                                status: 'resolved',
+                              })
+                          : undefined
+                      }
+                    />
+                  )
+                })}
+              </div>,
+              outside?.rail,
+            )}
           {!showSideRail && isDraggingAny && (
             <div
               ref={dropOverlayRef}
@@ -1599,13 +1638,15 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               </p>
             </div>
           )}
-          {showExpandTarget && (
-            <XanaduExpandTarget
-              ref={expandTargetRef}
-              pointerOver={Boolean(dragState?.overExpandTarget)}
-              onDropBlock={handleExpandTargetDrop}
-            />
-          )}
+          {showExpandTarget &&
+            placedIn(
+              <XanaduExpandTarget
+                ref={expandTargetRef}
+                pointerOver={Boolean(dragState?.overExpandTarget)}
+                onDropBlock={handleExpandTargetDrop}
+              />,
+              outside?.expandTarget,
+            )}
         </div>
         {visibleTraceCurve && (
           <svg

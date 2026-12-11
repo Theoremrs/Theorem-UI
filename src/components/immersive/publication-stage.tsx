@@ -2,13 +2,24 @@
 // App page (artifacts/hosted-page), BlockFrame (an opaque-origin sandboxed
 // frame, LIMITED_SANDBOX: scripts only, no `allow` features, a blob URL, no referrer, one
 // MessagePort bridge), the pinned revision's session-free host
-// (lib/blocks/pinned-source: its own source, read-only, state kept in the
-// frame, no runs) and followTheme. The only addition is the `surfaces` member,
-// served by this publication's broker (publication-surfaces).
+// (lib/blocks/pinned-source: its own source, read-only, no runs) and
+// followTheme. Additions: the `surfaces` member, served by this publication's
+// broker (publication-surfaces); the `immersiveEvents` member, the page's log
+// of what its host adapter sealed (immersive/event-log, host-events); App state
+// kept as the presentation checkpoint (immersive/presentation-checkpoint); and
+// the live workspace (publication-workspace), loaded on demand.
 //
 // Browser only: the route renders it after hydration. The server render is the
 // fallback text, which stays on the page below the stage.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useHostedPage } from '@/components/artifacts/hosted-page'
 import {
   BlockFrame,
@@ -17,7 +28,13 @@ import {
 import type { BridgeHost } from '@/lib/blocks/bridge'
 import type { FrameConnection } from '@/lib/blocks/executor'
 import { followTheme } from '@/lib/blocks/hosted-app'
-import { pinnedAppState, pinnedSourceHost } from '@/lib/blocks/pinned-source'
+import { pinnedSourceHost } from '@/lib/blocks/pinned-source'
+import { createImmersiveEventLog } from '@/lib/immersive/event-log'
+import { createHostEventAdapter } from '@/lib/immersive/host-events'
+import {
+  checkpointAppState,
+  checkpointKey,
+} from '@/lib/immersive/presentation-checkpoint'
 import { brokerGrants } from '@/lib/theorem/immersive-publication'
 import type { PublicProjection } from '@/lib/theorem/immersive-publication'
 import { SurfaceOverlay, usePublicationSurfaces } from './publication-surfaces'
@@ -27,25 +44,60 @@ import type {
 } from './publication-surfaces'
 import { FALLBACK_ID } from './publication-fallback'
 
-/** In-frame state for one revision: it starts empty and never leaves the frame. */
-function useFrameState(revision: string) {
+// The thread, composer and Xanadu workspace load only on a page that shows them.
+const PublicationWorkspace = lazy(() => import('./publication-workspace'))
+
+/** App state for one revision: the presentation checkpoint this browser keeps for it. */
+function useFrameState(slug: string, revision: string) {
   const [held, setHeld] = useState<{
     revision: string
-    state: ReturnType<typeof pinnedAppState>
+    state: ReturnType<typeof checkpointAppState>
   }>()
   useEffect(() => {
-    const pinned = pinnedAppState(null)
+    const kept = checkpointAppState(checkpointKey(slug, revision))
     let active = true
-    void pinned.ready.then(() => {
-      if (active) setHeld({ revision, state: pinned })
+    void kept.ready.then(() => {
+      if (active) setHeld({ revision, state: kept })
     })
     return () => {
       active = false
-      pinned.dispose()
+      kept.dispose()
     }
-  }, [revision])
+  }, [slug, revision])
   return held?.revision === revision ? held.state : undefined
 }
+
+/** One adapter and one log per revision shown: the scene events this page has sealed. */
+function useSceneEvents(revision: string) {
+  return useMemo(() => {
+    void revision
+    const adapter = createHostEventAdapter()
+    return { adapter, log: createImmersiveEventLog(adapter.workspace) }
+  }, [revision])
+}
+
+/**
+ * Whether a pointer that went down on a host surface is still held: while it
+ * is, the frame takes no pointer events, so a drag from the conversation to
+ * "Expand here" crosses the App without the App swallowing it.
+ */
+function usePointerHeldOnHost() {
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    if (!held) return
+    const release = () => setHeld(false)
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+    return () => {
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
+    }
+  }, [held])
+  return [held, () => setHeld(true)] as const
+}
+
+const NAV_ACTION =
+  'rounded-md border border-border bg-background/90 px-3 py-1.5 text-sm shadow-sm motion-safe:transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 /** The publication's App, full page, with the host's surfaces over it. */
 export function PublicationStage({
@@ -59,14 +111,15 @@ export function PublicationStage({
   // Bytes that are not the ones Theorem recorded for this revision never run:
   // the page checks the source's digest before it builds anything.
   const page = useHostedPage(source, projection.artifact.sourceDigest)
-  const state = useFrameState(projection.revision)
+  const state = useFrameState(projection.slug, projection.revision)
+  const scene = useSceneEvents(projection.revision)
   const grants = useMemo(() => brokerGrants(projection), [projection])
   const surfaces = usePublicationSurfaces(grants)
   const host = useMemo(() => {
     if (!state) return undefined
     // BridgeHost's `surfaces` member (lib/blocks/bridge.ts) serves the frame's
-    // surfaces.declare/update/release from this broker. The intersection keeps
-    // this compiling on a bridge without that member, which then serves none.
+    // surfaces.declare/update/release from this broker; `immersiveEvents`
+    // lends the frame this page's scene events for its workspace only.
     const lent: BridgeHost & { surfaces: PublicationSurfacesHost } = {
       ...pinnedSourceHost(
         source,
@@ -74,9 +127,10 @@ export function PublicationStage({
         state.state,
       ),
       surfaces: surfaces.host,
+      immersiveEvents: scene.log.source,
     }
     return lent
-  }, [source, projection.revision, state, surfaces.host])
+  }, [source, projection.revision, state, surfaces.host, scene.log])
   const { reconnect } = surfaces
   const onConnection = useCallback(
     (connection: FrameConnection) => {
@@ -99,7 +153,26 @@ export function PublicationStage({
     contentDigest: projection.artifact.contentDigest,
     runtime: projection.runtime,
   }
+  const [slotElements, setSlotElements] = useState<
+    Readonly<Record<string, HTMLElement | null>>
+  >({})
+  const onSlotElement = useCallback(
+    (name: string, element: HTMLElement | null) =>
+      setSlotElements((known) =>
+        known[name] === element ? known : { ...known, [name]: element },
+      ),
+    [],
+  )
+  const elementOf = (kind: string) => {
+    const slot = surfaces.slots.find((one) => one.kind === kind)
+    return slot ? (slotElements[slot.name] ?? null) : null
+  }
+  const [pointerHeld, holdPointer] = usePointerHeldOnHost()
   const failure = page.error
+  const returnTo =
+    typeof window === 'undefined'
+      ? `/p/${projection.slug}`
+      : window.location.pathname + window.location.search
   // Focus enters the frame only when the person asks.
   const enter = () => frameBox.current?.querySelector('iframe')?.focus()
   return (
@@ -118,7 +191,11 @@ export function PublicationStage({
           Starting the interactive version…
         </p>
       ) : (
-        <div ref={frameBox} className="h-full w-full">
+        <div
+          ref={frameBox}
+          className="h-full w-full"
+          style={pointerHeld ? { pointerEvents: 'none' } : undefined}
+        >
           <BlockFrame
             src={page.src}
             host={host}
@@ -135,26 +212,46 @@ export function PublicationStage({
           />
         </div>
       )}
-      <SurfaceOverlay slots={surfaces.slots} provenance={provenance} />
+      <div onPointerDownCapture={holdPointer} className="contents">
+        <SurfaceOverlay
+          slots={surfaces.slots}
+          provenance={provenance}
+          live
+          onSlotElement={onSlotElement}
+        />
+      </div>
+      {/* The live workspace mounts only over an App that runs: its slots are
+          where the App asked for them. */}
+      {page.src && host && !failure && (
+        <Suspense fallback={null}>
+          <PublicationWorkspace
+            slug={projection.slug}
+            threadElement={elementOf('thread')}
+            branchElement={elementOf('xanadu-branch')}
+            adapter={scene.adapter}
+            log={scene.log}
+            returnTo={returnTo}
+          />
+        </Suspense>
+      )}
       <nav
         aria-label="Publication"
         data-runtime-exclusion=""
-        className="absolute right-3 bottom-3 flex gap-2"
+        className="absolute top-3 right-3 flex gap-2"
       >
         {page.src && host && !failure && (
-          <button
-            type="button"
-            onClick={enter}
-            className="rounded-md border border-border bg-background/90 px-3 py-1.5 text-sm shadow-sm motion-safe:transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
+          <button type="button" onClick={enter} className={NAV_ACTION}>
             Interact
           </button>
         )}
+        <a href={`#${FALLBACK_ID}`} className={NAV_ACTION}>
+          Text version
+        </a>
         <a
-          href={`#${FALLBACK_ID}`}
-          className="rounded-md border border-border bg-background/90 px-3 py-1.5 text-sm shadow-sm motion-safe:transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          href={`/login?${new URLSearchParams({ returnTo })}`}
+          className={NAV_ACTION}
         >
-          Read the text version
+          Sign in
         </a>
       </nav>
     </section>

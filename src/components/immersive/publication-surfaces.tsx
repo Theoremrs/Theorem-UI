@@ -9,9 +9,10 @@
 // the frame, by its declared bounds. No element gets an id from a slot, and no
 // handle, thread, branch or workspace id ever reaches the frame from here.
 //
-// There is no visitor or sign-in principal on this page yet (C4 is design
-// only), so a conversation surface is a labelled placeholder that says so. It
-// is never a stand-in chat.
+// For the person signed in to this host, publication-workspace mounts the real
+// thread, composer and Xanadu branch into the conversation regions. Without a
+// session, a conversation region is a labelled invitation that says why it is
+// empty. It is never a stand-in chat.
 import { useCallback, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { PRESENTATION_EXCLUSION } from '@/lib/blocks/presentation'
@@ -147,15 +148,21 @@ export function ProvenanceList({
   )
 }
 
+/** Where the host draws a conversation surface, by slot name, once it is mounted. */
+export type SlotElements = Readonly<Record<string, HTMLElement | null>>
+
 function SlotContent({
   kind,
   provenance,
+  live,
 }: {
   kind: SurfaceKind
   provenance: PublicationProvenance
+  /** The live workspace draws this conversation surface into the slot. */
+  live: boolean
 }) {
   if (needsConversation(kind))
-    return (
+    return live ? null : (
       <p className="text-sm">
         Conversations are not available on this page yet. Visitor and sign-in
         sessions are not enabled here, so nothing you type would be kept or
@@ -165,33 +172,69 @@ function SlotContent({
   return <ProvenanceList provenance={provenance} />
 }
 
-/** The host's own regions for the mounted slots, over the stage. */
+const hasArea = (slot: Pick<SurfaceSlot, 'bounds'>) =>
+  slot.bounds.width > 0 && slot.bounds.height > 0
+
+/**
+ * The host's own regions for the mounted slots, over the stage. Each region is
+ * keyed by its slot's name, so a region (and what the live workspace keeps in
+ * it) stays put across a new epoch and while the frame scrolls it out of view:
+ * a slot with no area is hidden, not unmounted.
+ */
 export function SurfaceOverlay({
   slots,
   provenance,
+  live = false,
+  onSlotElement,
 }: {
   slots: ReadonlyArray<SurfaceSlot>
   provenance: PublicationProvenance
+  /** A live workspace fills the conversation slots; otherwise they say why they are empty. */
+  live?: boolean
+  /** Told each slot region as it mounts (an element) and unmounts (null). */
+  onSlotElement?: (name: string, element: HTMLElement | null) => void
 }) {
   if (slots.length === 0) return null
   return (
     <div className="pointer-events-none absolute inset-0">
-      {slots.map((slot) => (
-        <section
-          key={slot.handle}
-          aria-label={SURFACE_NAMES[slot.kind]}
-          data-surface-kind={slot.kind}
-          data-surface-name={slot.name}
-          {...{ [PRESENTATION_EXCLUSION]: '' }}
-          style={slotStyle(slot)}
-          className="pointer-events-auto absolute flex flex-col gap-2 overflow-auto rounded-lg border border-border bg-background/95 p-3 text-foreground shadow-sm"
-        >
-          <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            {SURFACE_NAMES[slot.kind]}
-          </h2>
-          <SlotContent kind={slot.kind} provenance={provenance} />
-        </section>
-      ))}
+      {slots.map((slot) => {
+        const conversation = needsConversation(slot.kind)
+        const bare = live && slot.kind === 'xanadu-branch'
+        return (
+          <section
+            key={slot.name}
+            ref={(element) => onSlotElement?.(slot.name, element)}
+            aria-label={SURFACE_NAMES[slot.kind]}
+            data-surface-kind={slot.kind}
+            data-surface-name={slot.name}
+            {...{ [PRESENTATION_EXCLUSION]: '' }}
+            style={{
+              ...slotStyle(slot),
+              ...(!hasArea(slot) && { visibility: 'hidden' as const }),
+            }}
+            className={
+              bare
+                ? // "Expand here" is the App's own drawing until a branch or a
+                  // drag fills it: the host region stays clear over it.
+                  'absolute flex flex-col overflow-hidden [&>*]:pointer-events-auto'
+                : live && conversation
+                  ? 'pointer-events-auto absolute flex flex-col overflow-hidden rounded-2xl border border-border/60 bg-background/90 text-foreground shadow-lg backdrop-blur-md'
+                  : 'pointer-events-auto absolute flex flex-col gap-2 overflow-auto rounded-lg border border-border bg-background/95 p-3 text-foreground shadow-sm'
+            }
+          >
+            <h2
+              className={
+                live && conversation
+                  ? 'sr-only'
+                  : 'text-xs font-semibold tracking-wide text-muted-foreground uppercase'
+              }
+            >
+              {SURFACE_NAMES[slot.kind]}
+            </h2>
+            <SlotContent kind={slot.kind} provenance={provenance} live={live} />
+          </section>
+        )
+      })}
     </div>
   )
 }
