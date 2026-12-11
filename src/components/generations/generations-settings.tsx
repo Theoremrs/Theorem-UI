@@ -123,6 +123,9 @@ async function loadHarness(member: Member) {
     publicCard,
     experiences,
     generations: lineage.generations,
+    adoptionReceipts: Object.values(lineage.adoption_receipts_by_id).sort(
+      (left, right) => right.new_ordinal - left.new_ordinal,
+    ),
     candidates: await Promise.all(
       candidates.candidates.map((candidate) =>
         compareCandidate(
@@ -475,6 +478,29 @@ function HarnessWorkspace({
       >
         Refresh workspace
       </button>
+      {view === 'Evolution' && data.adoptionReceipts.length ? (
+        <details className="space-y-2 rounded-xl border p-4 text-sm">
+          <summary>Adoption receipts</summary>
+          <ol className="space-y-2">
+            {data.adoptionReceipts.map((receipt) => (
+              <li key={receipt.receipt_id} className="break-all">
+                <p>
+                  {receipt.prior_ordinal != null
+                    ? `Gen ${receipt.prior_ordinal} → `
+                    : ''}
+                  Gen {receipt.new_ordinal} ·{' '}
+                  {receipt.kind.kind.replaceAll('_', ' ')}
+                </p>
+                <p>
+                  Receipt {receipt.receipt_id} · Composition{' '}
+                  {receipt.adopted_composition_digest}
+                </p>
+                <p>Active ref commit {receipt.active_ref_commit_hash}</p>
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
       <fieldset disabled={busy} className="min-w-0">
         {view === 'Genesis Card' ? (
           <GenesisCardView

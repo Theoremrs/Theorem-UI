@@ -360,6 +360,17 @@ export async function openGenerationsClient() {
               adopted_composition_digest: string
             }[]
             compositions_by_digest: Record<string, CompositionSnapshot>
+            adoption_receipts_by_id: Record<
+              string,
+              {
+                receipt_id: string
+                prior_ordinal: number | null
+                new_ordinal: number
+                kind: AdoptionKind
+                adopted_composition_digest: string
+                active_ref_commit_hash: string
+              }
+            >
           }>(path + '/lineage'),
         evaluation: (receiptId: string) =>
           read<CandidateEvidence>(path + `/evaluations/${enc(receiptId)}`),

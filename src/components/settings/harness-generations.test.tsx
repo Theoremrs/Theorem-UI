@@ -266,6 +266,16 @@ test('Settings mounts card, Evolution and Catalog, and sends account-bound nativ
         { ordinal: 1, adopted_composition_digest: 'sha256:baseline' },
         { ordinal: 2, adopted_composition_digest: 'sha256:incumbent' },
       ],
+      adoption_receipts_by_id: {
+        'receipt-baseline': {
+          receipt_id: 'receipt-baseline',
+          prior_ordinal: null,
+          new_ordinal: 1,
+          kind: { kind: 'genesis_enrollment' },
+          adopted_composition_digest: 'sha256:baseline',
+          active_ref_commit_hash: 'sha256:graph-ref',
+        },
+      },
       compositions_by_digest: {
         'sha256:incumbent': {
           components: { context: { content_digest: 'sha256:before' } },
@@ -363,6 +373,8 @@ test('Settings mounts card, Evolution and Catalog, and sends account-bound nativ
   expect(payload).not.toContain('test-harness')
   await click(buttonNamed(container, 'Evolution')!)
   expect(container.textContent).toContain('1 record(s)')
+  expect(container.textContent).toContain('Receipt receipt-baseline')
+  expect(payload).not.toContain('receipt-baseline')
   await click(buttonNamed(container, 'Enable Personal Evolution')!)
   await waitFor(() =>
     buttonNamed(container, 'Pause Personal Evolution (Keep Work)'),
