@@ -441,7 +441,7 @@ test('Settings mounts card, Evolution and Catalog, and sends account-bound nativ
     ['package', 'my-derivative'],
     ['version', '3'],
     ['license', 'MIT'],
-  ]) {
+  ] as const) {
     exportForm.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value =
       value
   }
