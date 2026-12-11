@@ -1,4 +1,4 @@
-// SOURCING: Base UI Menu (account menu), @dnd-kit/core + @dnd-kit/sortable + @dnd-kit/modifiers (reordering the destinations), @dnd-kit/accessibility (saying a keyboard move aloud), Kit's home slot (the stage stands the fox in it), the agent terminal toggle, ThemeToggle (next-themes light/dark), the shell's mode routes and tenant hook, the opened folders (whether the Vault is offered), the sign-in helpers (sign out), glass/liquid-glass (the junction's tab is a pane of the navigation panel's glass)
+// SOURCING: Base UI Menu (account menu), @dnd-kit/core + @dnd-kit/sortable + @dnd-kit/modifiers (reordering the destinations), @dnd-kit/accessibility (saying a keyboard move aloud), Kit's home slot (the stage stands the fox in it), ThemeToggle (next-themes light/dark), the shell's mode routes and tenant hook, the opened folders (whether the Vault is offered), the sign-in helpers (sign out), glass/liquid-glass (the junction's tab is a pane of the navigation panel's glass)
 import { Menu } from '@base-ui/react/menu'
 import { LiveRegion, useAnnouncement } from '@dnd-kit/accessibility'
 import { DndContext, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
@@ -24,14 +24,11 @@ import type {
 import { Icon } from '@/components/icons'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import type { LiquidEdges } from '@/components/glass/liquid-glass/use-liquid-glass'
-import { Button } from '@/components/ui/button'
 import { ThemeToggle } from '@/components/settings/theme-toggle'
 import { KitPerch } from '@/components/kit/kit-stage'
 import { useSurfaceMaterial } from '@/lib/appearance'
 import { signOut, useSignInConfigured } from '@/lib/theorem/sign-in'
 import { useWorkspaces } from '@/lib/workspace/workspaces'
-import { useWorkbenchPlacement } from '@/components/workbench/use-workbench-placement'
-import { RailMark } from './rail-marks'
 import {
   MODES,
   modeLabel,
@@ -46,7 +43,6 @@ import { ChromeMenuPopup, menuItem } from './chrome-menu'
 
 import { Link } from '@tanstack/react-router'
 import { useCommandPalette } from './command-palette'
-import { WORKBENCH_LABEL } from '@/components/workbench/label'
 
 /** The rail's square controls: destinations and the account. */
 const railButton =
@@ -112,24 +108,6 @@ function AccountMenu() {
   )
 }
 
-/** Opens the workbench beside the conversation (where it was last docked), and closes it. */
-function TerminalToggle() {
-  const { requestedPlacement, toggle } = useWorkbenchPlacement()
-  const open = requestedPlacement !== undefined
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      aria-label={WORKBENCH_LABEL}
-      aria-pressed={open}
-      onClick={() => toggle()}
-      className={`${railButton} mb-2 aria-pressed:text-ink`}
-    >
-      <Icon.Terminal className="size-5" strokeWidth={1.75} />
-    </Button>
-  )
-}
-
 /**
  * The sheet reaching into the rail behind the active destination: a tab whose
  * right end flows into the sheet's edge through two concave corners. It paints
@@ -192,40 +170,6 @@ type Junction = {
   flush: boolean
   /** The surface the tab opens onto: the mode's panel, or the sheet. */
   joins: 'navigation' | 'sheet'
-}
-
-/**
- * Reveals the files in the navigator beside the rail, over the mode's own
- * list, and hides them again. It changes what the panel shows, not where the
- * person is. On the desktop the IDE and the Vault cover the panel, so from them
- * it goes back to Chat; a phone's drawer shows the panel over every mode.
- */
-function FilesControl({ collapsible }: { collapsible: boolean }) {
-  const mode = useShellMode()
-  const openMode = useOpenMode()
-  const panelMode = navigatorMode(mode)
-  const panelOpen = useShell((s) => !s.panelCollapsed[panelMode])
-  const filesShown = useShell((s) => s.filesShown)
-  const covered = collapsible && panelMode !== mode
-  const showing = filesShown && !covered && (panelOpen || !collapsible)
-  const toggle = () => {
-    const shell = useShell.getState()
-    if (showing) return shell.setFilesShown(false)
-    shell.setPanelOpen(panelMode, true)
-    shell.setFilesShown(true)
-    if (covered) void openMode('chat')
-  }
-  return (
-    <button
-      type="button"
-      aria-label="Files"
-      aria-pressed={showing}
-      onClick={toggle}
-      className={`${railButton} h-12 aria-pressed:text-ink`}
-    >
-      <RailMark.Files className="size-5" />
-    </button>
-  )
 }
 
 /**
@@ -311,8 +255,9 @@ function Destination({
 }
 
 /**
- * The global rail: one destination per mode, and Kit, the terminal and the
- * account at the foot. Destinations drag into the order the person wants, and
+ * The global rail: one destination per mode, and Kit, the theme and the
+ * account at the foot. The files and the workspace toggle are at the
+ * sidebar's foot (sidebar-foot.tsx). Destinations drag into the order the person wants, and
  * keep their colours as they move.
  * It is the base the sheet sits on, and stacks above the sheet's shadow and
  * glow so the junction's tab stays level with the panel it joins. The first
@@ -484,11 +429,8 @@ export function Rail({
           </nav>
         </SortableContext>
       </DndContext>
-      <div aria-hidden="true" className="my-2 h-px w-5 bg-separator" />
-      <FilesControl collapsible={collapsible} />
       <div className="flex-1" />
-      <KitPerch name="rail" className="mb-1" />
-      <TerminalToggle />
+      <KitPerch name="rail" className="mb-2" />
       <ThemeToggle />
       <AccountMenu />
     </div>

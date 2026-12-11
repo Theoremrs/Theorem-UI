@@ -90,6 +90,42 @@ export function doesWork(
   return spec.inputs.length > 0 || wired
 }
 
+/**
+ * The nodes to run so that the whole canvas has run: each one that does work and feeds
+ * nothing else that does. Running a node runs what it needs, so these cover the rest.
+ */
+export function runTargets(
+  patch: Patch,
+  specFor: (op: string) => OperatorSpec | undefined,
+): Array<string> {
+  const working = new Set(
+    patch.nodes
+      .filter(
+        (node) => !node.disabled && doesWork(specFor(node.op), patch, node.id),
+      )
+      .map((node) => node.id),
+  )
+  const feeds = new Set(
+    patch.wires
+      .filter((wire) => working.has(wire.to.node))
+      .map((wire) => wire.from.node),
+  )
+  return [...working].filter((id) => !feeds.has(id))
+}
+
+/** Where a whole canvas stands: the most pressing thing any of its working nodes says. */
+export function canvasMark(marks: ReadonlyArray<Mark>): Mark | undefined {
+  const order: Array<Mark> = [
+    'running',
+    'failed',
+    'waiting',
+    'stale',
+    'empty',
+    'done',
+  ]
+  return order.find((mark) => marks.includes(mark))
+}
+
 /** "Another" for a generator that already has a current result; otherwise "Run". */
 export function runLabel(
   spec: OperatorSpec | undefined,

@@ -3,11 +3,12 @@
 
    - a flat neutral ground ruled with a line grid, minor and major (the ruling itself
      is a CAD viewport's, after CADrs: see the ground below);
-   - nodes as square-cornered tiles, each wearing the colour of what it carries
-     (pictures violet, sound green, text pink, shapes blue), with the name written
-     under the tile and small flags on it;
-   - connectors as tabs on the left and right edges, joined by thin curved wires
-     that move while the node they feed is working;
+   - nodes as tiles whose connectors wear the colour of what they carry (pictures
+     violet, sound green, text pink, shapes blue), with small flags on them. A tile
+     has one border and a moderate corner; a transformer writes its kind and its
+     name inside it, and what a person put on the canvas has its name underneath;
+   - connectors as tabs centred on the left and right edges, joined by thin curved
+     wires that move while the node they feed is working;
    - a box around what is selected, in TouchDesigner's green, and its orange for
      what is happening now.
 
@@ -67,10 +68,14 @@
   --color-primary: var(--td-accent);
   --color-hover: color-mix(in oklab, var(--td-ink) 9%, var(--td-tile));
   --color-selected: color-mix(in oklab, var(--td-select) 24%, var(--td-tile));
-  --radius-sm: 1px;
-  --radius-md: 2px;
-  --radius-lg: 2px;
-  --radius-xl: 3px;
+  /* A tile's corner, and the corner of a control on it. A control is never rounder
+     than the tile it sits on. */
+  --td-radius: 8px;
+  --td-radius-control: 6px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
 }
 
 .dark .patch-network {
@@ -182,26 +187,30 @@
   --xy-controls-box-shadow: none;
 }
 .patch-network .react-flow__controls {
+  overflow: hidden;
   border: 1px solid var(--td-line);
-  border-radius: 1px;
+  border-radius: var(--td-radius-control);
 }
 
 /* ---- A tile -------------------------------------------------------------- */
 
+/* One border, at rest and selected: nothing is drawn over or under it. */
 .patch-network .td-tile {
   position: relative;
   border: 1px solid var(--td-line);
-  border-radius: 2px;
+  border-radius: var(--td-radius);
   background: var(--td-tile);
   color: var(--td-ink);
-  box-shadow: 0 1px 0 rgb(0 0 0 / 0.22);
 }
-/* A tile with no bar of its own still shows its colour along the top. */
-.patch-network .td-tile[data-face='input'],
-.patch-network .td-tile.td-view {
-  box-shadow:
-    inset 0 2px 0 var(--fam),
-    0 1px 0 rgb(0 0 0 / 0.22);
+/* A transformer is as wide as its name needs, between a preferred width and a
+   limit. Its settings take the width the body sets and never widen it. */
+.patch-network .td-tile[data-face='transformer'] {
+  width: max-content;
+  min-width: 256px;
+  max-width: 352px;
+}
+.patch-network .td-tile[data-face='transformer'] > .td-part {
+  contain: inline-size;
 }
 /* What a transformer made is shown as an output is: on the darkest ground there is. */
 .patch-network .td-tile.td-view {
@@ -213,7 +222,7 @@
   outline-offset: 3px;
 }
 /* A transformer that is skipped is still there, and says so: its flag is lit, its tile is
-   drawn back and the word is under it. */
+   drawn back and the word is beside its name. */
 .patch-network .td-tile[data-off] {
   border-style: dashed;
 }
@@ -255,47 +264,68 @@
 /* Settings opened under a model are a tile of their own. */
 .patch-network .td-bare > .td-part {
   border: 1px solid var(--td-line);
-  border-radius: 2px;
+  border-radius: var(--td-radius);
   background: var(--td-tile);
 }
 
-.patch-network .td-bar {
+/* A transformer's body: one block of text (what it is, and under that which one),
+   its flags, then Run. The text is centred in the body's height; the padding keeps
+   Run clear of the socket on the edge beside it. */
+.patch-network .td-body {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  padding-inline: 8px 3px;
-  border-radius: 1px 1px 0 0;
-  background: color-mix(in oklab, var(--fam) 24%, var(--td-tile));
-  box-shadow: inset 0 2px 0 var(--fam);
+  gap: 8px;
+  min-height: 64px;
+  padding-inline: 16px;
 }
-/* Whatever a tile holds under its bar is ruled off from it. */
+/* The light keeps a gutter of its own, so the title and the name under it start on
+   one edge. */
+.patch-network .td-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  row-gap: 3px;
+}
+.patch-network .td-text > [data-mark] {
+  grid-area: 1 / 1;
+  margin-inline-end: 7px;
+}
+.patch-network .td-text > .td-title,
+.patch-network .td-text > .td-under {
+  grid-column: 2;
+}
+/* Whatever a tile holds under its body is ruled off from it. */
 .patch-network .td-part {
-  border-top: 1px solid color-mix(in oklab, var(--fam) 30%, var(--td-line));
-}
-.patch-network .td-part + .td-part {
-  border-top-color: var(--td-line);
+  border-top: 1px solid var(--td-line);
 }
 .patch-network .td-title {
   min-width: 0;
-  flex: 1;
   overflow: hidden;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 1;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.patch-network .td-flags {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
 }
 
 /* A flag: a small square on the tile that is either on or off. */
 .patch-network .td-flag {
   display: flex;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  border-radius: 1px;
+  border-radius: var(--radius-md);
   color: var(--td-ink-faint);
 }
 .patch-network .td-flag:hover {
@@ -321,18 +351,42 @@
 .patch-network .td-flag.td-quiet:focus-visible {
   display: flex;
 }
+/* In a transformer's body a quiet flag keeps its place, so the body does not change
+   width under the pointer; it is only not drawn. Where nothing hovers it is drawn. */
+.patch-network
+  .td-body
+  .td-flag.td-quiet:not([aria-pressed='true']):not([aria-expanded='true']) {
+  display: flex;
+  opacity: 0;
+}
+.patch-network .group\/node:hover .td-body .td-flag.td-quiet,
+.patch-network .td-body .td-flag.td-quiet:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .patch-network .td-body .td-flag.td-quiet {
+    opacity: 1 !important;
+  }
+}
 
+/* Run is a secondary control: an outline at rest, the accent while it works. */
 .patch-network .td-run {
-  height: 18px;
+  display: inline-flex;
+  height: 32px;
+  min-width: 48px;
   flex-shrink: 0;
-  padding-inline: 7px;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 12px;
   border: 1px solid var(--td-line);
-  border-radius: 1px;
-  background: var(--td-well);
+  border-radius: var(--td-radius-control);
+  background: transparent;
   color: var(--td-ink);
-  font: 600 10.5px / 1 var(--font-mono);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  /* The label's own box is its capitals, so it sits at the true centre. */
+  text-box: trim-both cap alphabetic;
 }
 .patch-network .td-run:hover {
   border-color: var(--td-accent);
@@ -344,8 +398,9 @@
   color: var(--td-well);
 }
 
-/* The name under a tile, and beside it what the tile is doing when that is not
-   simply "done". */
+/* A node's name, and beside it what the node is doing when that is not simply
+   "done". Under the tile for what a person put on the canvas; in the body's text
+   for a transformer. */
 .patch-network .td-under {
   position: absolute;
   top: 100%;
@@ -356,6 +411,10 @@
   margin-top: 4px;
   font: 500 10.5px / 14px var(--font-mono);
   white-space: nowrap;
+}
+.patch-network .td-under[data-inside] {
+  position: static;
+  margin-top: 0;
 }
 .patch-network .td-name {
   min-width: 0;
@@ -374,7 +433,7 @@
   flex: 1;
   padding-inline: 3px;
   border: 1px solid var(--td-select);
-  border-radius: 1px;
+  border-radius: var(--radius-sm);
   background: var(--td-well);
   color: var(--td-ink);
   font: inherit;
@@ -396,7 +455,7 @@
 .patch-network .td-light {
   width: 7px;
   height: 7px;
-  border-radius: 1px;
+  border-radius: 2px;
 }
 
 /* ---- Connectors and wires ------------------------------------------------ */
@@ -407,8 +466,14 @@
   min-width: 0;
   min-height: 0;
   border: 1px solid var(--td-ground);
-  border-radius: 1.5px;
+  border-radius: 2px;
   background: color-mix(in oklab, var(--fam) 80%, var(--td-ink-muted));
+}
+/* The tab is small; what takes the pointer is a full target around it. */
+.patch-network .react-flow__handle.td-socket::after {
+  position: absolute;
+  inset: -7px -9.5px;
+  content: '';
 }
 .patch-network .react-flow__handle.td-socket:hover,
 .patch-network .react-flow__handle.td-socket.connectingto,
@@ -448,6 +513,6 @@
   width: 7px;
   height: 7px;
   flex-shrink: 0;
-  border-radius: 1px;
+  border-radius: 2px;
   background: var(--fam);
 }

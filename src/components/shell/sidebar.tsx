@@ -1,4 +1,4 @@
-// SOURCING: the organized thread tree and the IDE's sessions panel (components/organize), the shell's Explorer (headless-tree), Base UI Menu (project switcher), @tanstack/react-query via the shell's project and tenant hooks, FoldersSection (@headless-tree/react, desktop only), SpaceNotes (the canvas's note list), the Index panel, the Notes panel
+// SOURCING: the organized thread tree and the IDE's sessions panel (components/organize), the shell's Explorer (headless-tree), Base UI Menu (project switcher), @tanstack/react-query via the shell's project and tenant hooks, FoldersSection (@headless-tree/react, desktop only), SpaceNotes (the canvas's note list), the Index panel, the Notes panel, SidebarFoot (the tools along the foot), the GPU control (Spaces' own tool at the foot)
 import { Menu } from '@base-ui/react/menu'
 import { useNavigate } from '@tanstack/react-router'
 import { Suspense, lazy, useState } from 'react'
@@ -11,12 +11,13 @@ import { SessionsPanel } from '@/components/organize/sessions-panel'
 import { Button } from '@/components/ui/button'
 import { FoldersSection } from '@/components/workspace/folders'
 import { Sidebar, SidebarProvider } from '@/components/coss/sidebar'
-import { filesUnderPanel, hasOwnView, useShellMode } from './modes'
+import { hasOwnView, useShellMode } from './modes'
 import { useActiveProject, useTenant } from './projects'
 import { useShell } from './shell-state'
 import { ChromeMenuPopup, menuItem } from './chrome-menu'
 
 import { Explorer } from './explorer'
+import { SidebarFoot } from './sidebar-foot'
 
 import { PagesPanel } from '@/components/pages/pages-panel'
 import { NotesPanel } from '@/components/notes/notes-panel'
@@ -25,6 +26,12 @@ import { NotesPanel } from '@/components/notes/notes-panel'
 const SpacesSidebar = lazy(() =>
   import('@/components/canvas/spaces-sidebar').then((module) => ({
     default: module.SpacesSidebar,
+  })),
+)
+// Spaces' own tool at the sidebar's foot: the machines its 3D work runs on.
+const ComputeMachinePopover = lazy(() =>
+  import('@/components/program/compute-machine-popover').then((module) => ({
+    default: module.ComputeMachinePopover,
   })),
 )
 
@@ -125,12 +132,11 @@ function ProjectSwitcher({ stay = false }: { stay?: boolean }) {
 }
 
 /**
- * The navigator beside the rail: the active mode's list above the files. The
- * IDE has its sessions, and Theia its own explorer, so the folders show there
- * only when the rail's Files control reveals them. Chat's panel stays mounted
- * behind the IDE, Index, Notes, Pages, Spaces and the revealed files,
- * so its search, scroll and open branches survive a switch. The rail's Files
- * control reveals the files over the mode's list.
+ * The navigator beside the rail: the active mode's list, and along its foot
+ * the tools that are the same under every mode (SidebarFoot). The files are
+ * behind the foot's Files tool, which shows them in place of the mode's list.
+ * Chat's panel stays mounted behind the IDE, Index, Notes, Pages, Spaces and
+ * the revealed files, so its search, scroll and open branches survive a switch.
  */
 /** Composition slots share the existing project/thread/runtime context. */
 export function ContextPanel({
@@ -176,13 +182,20 @@ export function ContextPanel({
             <PagesPanel />
           </div>
         )}
-        {/* The rail's Files control shows the project's own files above the workspace folders. */}
+        {/* The foot's Files tool shows the project's own files above the workspace folders. */}
         {filesShown && <Explorer />}
-        {(filesShown || filesUnderPanel(mode)) && (
-          <FoldersSection fill={filesShown} />
-        )}
+        {filesShown && <FoldersSection fill />}
         {sections}
         {footer}
+        <SidebarFoot
+          end={
+            mode === 'spaces' ? (
+              <Suspense>
+                <ComputeMachinePopover variant="sidebar" />
+              </Suspense>
+            ) : undefined
+          }
+        />
       </Sidebar>
     </SidebarProvider>
   )

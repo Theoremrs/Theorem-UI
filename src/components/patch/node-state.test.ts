@@ -1,0 +1,92 @@
+// SOURCING: bun:test over what a canvas runs and how it reads as a whole.
+import { describe, expect, test } from 'bun:test'
+import type { OperatorSpec, Patch } from '@/lib/patch/types'
+import { canvasMark, runTargets } from './node-state'
+
+const spec = (change: Partial<OperatorSpec>): OperatorSpec =>
+  ({
+    id: 'x',
+    title: 'X',
+    effect: 'pure',
+    inputs: [],
+    outputs: [{ name: 'out', kinds: [] }],
+    params: [],
+    ...change,
+  }) as OperatorSpec
+
+const SPECS: Record<string, OperatorSpec> = {
+  // Holds what was put in it: nothing to run.
+  input: spec({ id: 'input', hints: { runnable: false } }),
+  template: spec({
+    id: 'template',
+    inputs: [{ name: 'in', kinds: [], required: false, many: false }],
+  }),
+  generate: spec({ id: 'generate', effect: 'generates' }),
+}
+const specFor = (op: string) => SPECS[op]
+
+const patch = (change: Partial<Patch>): Patch => ({
+  id: 'c',
+  nodes: [],
+  wires: [],
+  ...change,
+})
+
+describe('runTargets', () => {
+  test('a chain is run from its end: running the last node runs what it needs', () => {
+    const chain = patch({
+      nodes: [
+        { id: 'a', op: 'input' },
+        { id: 't', op: 'template' },
+        { id: 'g', op: 'generate' },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'a', port: 'out' }, to: { node: 't', port: 'in' } },
+        { id: 'w2', from: { node: 't', port: 'out' }, to: { node: 'g' } },
+      ],
+    })
+    expect(runTargets(chain, specFor)).toEqual(['g'])
+  })
+
+  test('each separate end is run, and an input alone is nothing to run', () => {
+    const two = patch({
+      nodes: [
+        { id: 'a', op: 'input' },
+        { id: 'g1', op: 'generate' },
+        { id: 'g2', op: 'generate' },
+      ],
+      wires: [{ id: 'w', from: { node: 'a', port: 'out' }, to: { node: 'g1' } }],
+    })
+    expect(runTargets(two, specFor)).toEqual(['g1', 'g2'])
+    expect(
+      runTargets(patch({ nodes: [{ id: 'a', op: 'input' }] }), specFor),
+    ).toEqual([])
+    // An operator this host does not have cannot be run either.
+    expect(
+      runTargets(patch({ nodes: [{ id: 'u', op: 'gone' }] }), specFor),
+    ).toEqual([])
+  })
+
+  test('a skipped node is not run, and what fed it becomes the end', () => {
+    const skipped = patch({
+      nodes: [
+        { id: 't', op: 'template' },
+        { id: 'g', op: 'generate', disabled: true },
+      ],
+      wires: [{ id: 'w', from: { node: 't', port: 'out' }, to: { node: 'g' } }],
+    })
+    expect(runTargets(skipped, specFor)).toEqual(['t'])
+  })
+})
+
+describe('canvasMark', () => {
+  test('the canvas says the most pressing thing any node says', () => {
+    expect(canvasMark([])).toBeUndefined()
+    expect(canvasMark(['done', 'done'])).toBe('done')
+    expect(canvasMark(['done', 'empty'])).toBe('empty')
+    expect(canvasMark(['empty', 'stale'])).toBe('stale')
+    expect(canvasMark(['stale', 'waiting'])).toBe('waiting')
+    expect(canvasMark(['waiting', 'failed', 'done'])).toBe('failed')
+    expect(canvasMark(['failed', 'running'])).toBe('running')
+  })
+})

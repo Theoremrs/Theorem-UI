@@ -157,6 +157,13 @@ export const CONTROLS = [
     name: 'layout',
     source: 'control/source/streamline-composition-layout-3.png',
   },
+  // Owner's 2026-12-10 set for the sidebar: the tools along its foot (the
+  // Librarian's shelf, the settings wheel, the files) and the mark a canvas
+  // wears in the context header.
+  { name: 'library', source: 'control/source/streamline-book-library-1.png' },
+  { name: 'settingsWheel', source: 'control/source/streamline-cog-3.png' },
+  { name: 'folderSearch', source: 'control/source/streamline-folder-search.png' },
+  { name: 'network', source: 'control/source/streamline-hierarchy-3.png' },
 ]
 
 /**

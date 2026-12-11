@@ -14,7 +14,7 @@ import { ItemPreview } from './item-preview'
 import { useItemIntake } from './use-item-intake'
 
 const FIELD =
-  'nodrag nowheel w-full min-w-0 rounded-[1px] border border-separator bg-sheet px-1.5 py-0.5 text-xs text-ink outline-none placeholder:text-ink-faint focus-visible:border-focus'
+  'nodrag nowheel w-full min-w-0 rounded-md border border-separator bg-sheet px-1.5 py-0.5 text-xs text-ink outline-none placeholder:text-ink-faint focus-visible:border-focus'
 
 function useDraft<T>(value: T) {
   const [draft, setDraft] = useState(value)

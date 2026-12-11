@@ -54,6 +54,8 @@ type ThreadSearchProps = Omit<
   adjacentAction?: ReactNode;
   fieldClassName?: string;
   listClassName?: string;
+  /** Theorem: what the rows are, when they are not threads (Spaces lists canvases). */
+  noun?: { one: string; many: string };
 } & ThreadSearchInteractionProps;
 
 export function matchSearchQuery(
@@ -66,6 +68,8 @@ export function matchSearchQuery(
     .toLowerCase()
     .includes(needle);
 }
+
+const THREADS = { one: "thread", many: "threads" };
 
 export function ThreadSearch({
   threads,
@@ -80,6 +84,7 @@ export function ThreadSearch({
   adjacentAction,
   fieldClassName,
   listClassName,
+  noun = THREADS,
   className,
   ...props
 }: ThreadSearchProps) {
@@ -275,7 +280,7 @@ export function ThreadSearch({
       <div
         id={listId}
         role="listbox"
-        aria-label="Threads"
+        aria-label={noun.many.charAt(0).toUpperCase() + noun.many.slice(1)}
         hidden={!listed}
         className={cn("flex flex-col gap-0.5", listClassName)}
       >
@@ -289,8 +294,8 @@ export function ThreadSearch({
           className="text-ink-muted px-2 py-4 text-center"
         >
           {threads.length === 0
-            ? "No threads yet"
-            : `No thread matches “${trimmed}”`}
+            ? `No ${noun.many} yet`
+            : `No ${noun.one} matches “${trimmed}”`}
         </span>
       )}
     </div>

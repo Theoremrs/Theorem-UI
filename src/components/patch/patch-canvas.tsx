@@ -49,7 +49,7 @@ import {
 import type { DrawnConnection } from '@/lib/patch/connect'
 import { freshId } from '@/lib/patch/edit'
 import { announceSelection } from '@/lib/patch/open-canvas'
-import { positionOf, uiAt, uiOf } from '@/lib/patch/place'
+import { clearBelow, positionOf, uiAt, uiOf } from '@/lib/patch/place'
 import type { Point } from '@/lib/patch/place'
 import {
   MADE_BELOW,
@@ -707,10 +707,22 @@ function Canvas({
     () => ({
       openNodeList: () => {
         const bounds = wrapper.current?.getBoundingClientRect()
-        openPaletteAt(
-          (bounds?.left ?? 0) + (bounds?.width ?? 600) / 2 - 144,
-          (bounds?.top ?? 0) + (bounds?.height ?? 400) / 3,
-        )
+        const clientX = (bounds?.left ?? 0) + (bounds?.width ?? 600) / 2 - 144
+        const clientY = (bounds?.top ?? 0) + (bounds?.height ?? 400) / 3
+        // No pointer says where the node goes, so it goes where nothing is.
+        const taken = flow.getNodes().map((drawn) => ({
+          ...drawn.position,
+          w: drawn.measured?.width ?? STEP_WIDTH,
+          h: drawn.measured?.height ?? NODE_HEIGHT,
+        }))
+        setPalette({
+          at: placeList(clientX, clientY),
+          flow: clearBelow(
+            flow.screenToFlowPosition({ x: clientX, y: clientY }),
+            { w: STEP_WIDTH, h: NODE_HEIGHT },
+            taken,
+          ),
+        })
       },
       toggleOutline: () => {
         const views = useScopedCanvasViews.getState()
@@ -718,7 +730,7 @@ function Canvas({
         views.setOutlineMode(viewId, !views.views[viewId]?.outlineMode)
       },
     }),
-    [openPaletteAt, patchId],
+    [flow, placeList, patchId],
   )
 
   const addHeld = useCallback(

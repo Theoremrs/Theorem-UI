@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { LibrarianStatus, OrganizeEvent } from '@/lib/theorem/organization'
-import { librarianHasNews } from './librarian-footer'
+import { librarianHasNews } from './librarian-panel'
 
 const NOW = 1_800_000_000_000
 const MINUTE = 60_000
@@ -18,7 +18,7 @@ const event = (atMs: number) =>
   ({ eventId: String(atMs), atMs, actor: 'librarian', kind: 'joined' }) as unknown as OrganizeEvent
 
 describe('librarianHasNews', () => {
-  test('a quiet, idle Librarian keeps the footer away', () => {
+  test('a quiet, idle Librarian has no news', () => {
     expect(librarianHasNews(status({}), NOW)).toBe(false)
     expect(librarianHasNews(status({ recent: [event(NOW - 16 * MINUTE)] }), NOW)).toBe(false)
   })

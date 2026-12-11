@@ -127,7 +127,7 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
             aria-label="Keep a copy"
             title="Keep a copy as an input"
             onClick={() => actions.keep(ownerId, everything)}
-            className="nodrag flex size-5 items-center justify-center rounded-[1px] border border-separator bg-raised text-ink-muted hover:text-ink"
+            className="nodrag flex size-5 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted hover:text-ink"
           >
             <Copy aria-hidden="true" className="size-3" />
           </button>
@@ -136,7 +136,7 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
             aria-label="Put away"
             title="Put this away. The transformer keeps it and can show it again."
             onClick={() => actions.putResultAway(ownerId)}
-            className="nodrag flex size-5 items-center justify-center rounded-[1px] border border-separator bg-raised text-ink-muted hover:text-ink"
+            className="nodrag flex size-5 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted hover:text-ink"
           >
             <X aria-hidden="true" className="size-3" />
           </button>

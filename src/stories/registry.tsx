@@ -68,7 +68,7 @@ import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
 import type { Theorem } from '@/lib/theorem/client'
 import { ComparePane } from '@/components/review/compare-pane'
 import { ReviewCard } from '@/components/review/review-card'
-import { LibrarianFooter } from '@/components/organize/librarian-footer'
+import { LibrarianPanel } from '@/components/organize/librarian-panel'
 import { ContextPanel } from '@/components/shell/sidebar'
 import { CommandPalette } from '@/components/shell/command-palette'
 import { ChatShell } from '@/components/shell/chat-shell'
@@ -237,12 +237,12 @@ function OrganizedSidebarStory() {
   )
 }
 
-function LibrarianFooterStory() {
+function LibrarianPanelStory() {
   const { data } = useOrganization()
   if (!data) return null
   return (
-    <div className="w-[354px] bg-sidebar">
-      <LibrarianFooter librarian={data.librarian} />
+    <div className="w-80 bg-sidebar p-3">
+      <LibrarianPanel librarian={data.librarian} />
     </div>
   )
 }
@@ -1885,7 +1885,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'face-listen': FaceListenStory,
   'theo-face-inverse': TheoFaceInverse,
   'organized-sidebar': OrganizedSidebarStory,
-  'librarian-footer': LibrarianFooterStory,
+  'librarian-panel': LibrarianPanelStory,
   'compare-pane': ComparePaneStory,
   'compare-pane-standalone': () => <ComparePaneStory standalone />,
   'review-card': ReviewCardStory,

@@ -40,3 +40,29 @@ export const uiAt = (node: Node, at: Point): JsonValue =>
 export function readingOrder(a: Point, b: Point): number {
   return a.y === b.y ? a.x - b.x : a.y - b.y
 }
+
+/**
+ * The nearest place at or below `at` where something of `size` touches nothing in
+ * `taken`, for a node added from outside the canvas, where no pointer says where.
+ */
+export function clearBelow(
+  at: Point,
+  size: { w: number; h: number },
+  taken: ReadonlyArray<Point & { w: number; h: number }>,
+  gap = 32,
+): Point {
+  let y = at.y
+  // Each pass moves below one thing in the way, so it ends within the list's length.
+  for (let pass = 0; pass <= taken.length; pass += 1) {
+    const inWay = taken.find(
+      (box) =>
+        at.x < box.x + box.w + gap &&
+        at.x + size.w + gap > box.x &&
+        y < box.y + box.h + gap &&
+        y + size.h + gap > box.y,
+    )
+    if (!inWay) break
+    y = inWay.y + inWay.h + gap
+  }
+  return { x: at.x, y }
+}

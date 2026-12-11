@@ -1,12 +1,21 @@
 // SOURCING: zustand (already the app's state library). Which canvas Spaces has open and
 // what is selected on it, for the parts of the app that sit outside the canvas: the chat
-// box sends its message from here, and brings back what the assistant changed.
+// box sends its message from here, and brings back what the assistant changed; the
+// sidebar's context header shows the canvas and holds its actions.
 import { create } from 'zustand'
 import type { PatchStore } from './store'
+
+/** What the drawn canvas can be asked to do from outside it. */
+export type OpenCanvasTools = {
+  /** Open the list of nodes to add, in the middle of the canvas. */
+  openNodeList: () => void
+}
 
 type OpenCanvasState = {
   /** The open canvas's own store, while a canvas is open. */
   store?: PatchStore
+  /** The open canvas's own controls, once it is drawn. */
+  tools?: OpenCanvasTools
   /** Ids of the nodes selected on it. */
   selected: Array<string>
 }
@@ -14,12 +23,15 @@ type OpenCanvasState = {
 export const useOpenCanvas = create<OpenCanvasState>(() => ({ selected: [] }))
 
 /** Say a canvas is open. Returns what says it closed. */
-export function announceCanvas(store: PatchStore): () => void {
-  useOpenCanvas.setState({ store, selected: [] })
+export function announceCanvas(
+  store: PatchStore,
+  tools?: OpenCanvasTools,
+): () => void {
+  useOpenCanvas.setState({ store, tools, selected: [] })
   return () => {
     // A newer canvas may already have taken its place.
     if (useOpenCanvas.getState().store === store)
-      useOpenCanvas.setState({ store: undefined, selected: [] })
+      useOpenCanvas.setState({ store: undefined, tools: undefined, selected: [] })
   }
 }
 

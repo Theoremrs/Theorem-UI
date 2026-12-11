@@ -22,6 +22,7 @@ export function ComputeMachinePopover({
   variant = 'pill',
   highlightWhenEmpty = false,
 }: {
+  /** `sidebar` is the compact one at the sidebar's foot; its panel opens upward. */
   variant?: 'pill' | 'sidebar'
   /** Subtle attention cue when the open canvas contains 3D/spatial GPU operators. */
   highlightWhenEmpty?: boolean
@@ -70,7 +71,12 @@ export function ComputeMachinePopover({
             <button
               type="button"
               data-slot="spaces-gpu-trigger"
-              className="flex w-full items-center gap-2 rounded-lg border border-separator/70 bg-raised/70 px-2.5 py-2 text-left text-xs text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              aria-label={
+                hasMachines
+                  ? `GPU machines: ${readyCount} of ${list.length} ready`
+                  : 'Connect a GPU machine'
+              }
+              className="flex h-7 max-w-36 min-w-0 items-center gap-1.5 rounded-md border border-separator/70 px-2 text-left text-xs text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink pointer-coarse:h-11"
             />
           ) : (
             <button
@@ -101,11 +107,13 @@ export function ComputeMachinePopover({
         />
         <Cpu aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
         <span className="min-w-0 flex-1 truncate">
-          {hasMachines
-            ? list.length === 1
-              ? primary!.name
-              : `${list.length} GPU machines`
-            : 'Connect GPU'}
+          {variant === 'sidebar'
+            ? 'GPU'
+            : hasMachines
+              ? list.length === 1
+                ? primary!.name
+                : `${list.length} GPU machines`
+              : 'Connect GPU'}
         </span>
         {variant === 'sidebar' && hasMachines && (
           <span className="shrink-0 text-[11px] text-ink-faint tabular-nums">
@@ -117,7 +125,7 @@ export function ComputeMachinePopover({
       <Popover.Portal>
         <Popover.Positioner
           side={variant === 'sidebar' ? 'top' : 'bottom'}
-          align={variant === 'sidebar' ? 'start' : 'end'}
+          align="end"
           sideOffset={8}
           collisionPadding={10}
           className="z-50"

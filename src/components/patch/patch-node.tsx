@@ -100,23 +100,20 @@ export function AddAfter({ nodeId }: { nodeId: string }) {
       aria-label="Do something with this"
       title="Do something with this"
       onClick={() => actions.addAfter(nodeId)}
-      className="nodrag absolute -end-2.5 -bottom-2.5 z-10 hidden size-5 items-center justify-center rounded-[1px] border border-separator bg-raised text-ink-muted group-hover/node:flex hover:border-focus hover:text-ink focus-visible:flex"
+      className="nodrag absolute -end-3 -bottom-3 z-10 hidden size-6 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted group-hover/node:flex hover:border-focus hover:text-ink focus-visible:flex"
     >
       <Plus aria-hidden="true" className="size-3" />
     </button>
   )
 }
 
-// One socket on a side sits level with the node's first line; several run down the
-// edge below it.
-const SOCKET_ALONE = 16
-const SOCKET_TOP = 36
-const SOCKET_STEP = 18
-const socketTop = (count: number, index: number) =>
-  count === 1 ? SOCKET_ALONE : SOCKET_TOP + index * SOCKET_STEP
-/** The height a node needs for the sockets on one side. */
-const socketsHeight = (count: number) =>
-  count <= 1 ? 0 : SOCKET_TOP + (count - 1) * SOCKET_STEP + 14
+// Sockets stand centred on a node's edge, each a full pointer target from the next.
+const SOCKET_STEP = 24
+/** A transformer's body: two lines of text with room around them. */
+const BODY_MIN = 64
+/** How tall a transformer's body is: taller when a side has more sockets than fit. */
+const bodyHeight = (ins: number, outs: number) =>
+  Math.max(BODY_MIN, Math.max(ins, outs) * SOCKET_STEP + 16)
 
 /**
  * A node's sockets along one edge. Their names stay out of the way: they show while a
@@ -128,7 +125,7 @@ export function EdgeSockets({
   idFor,
   named,
   quiet,
-  middle,
+  band,
 }: {
   side: 'in' | 'out'
   ports: ReadonlyArray<PortSpec>
@@ -137,8 +134,11 @@ export function EdgeSockets({
   named: boolean
   /** Hide a socket that has nothing to say until the pointer is over the node. */
   quiet?: (port: PortSpec) => boolean
-  /** Put a lone socket half way down the edge, for a node with no top line. */
-  middle?: boolean
+  /**
+   * The height of the part of the edge the sockets centre on (a transformer's body).
+   * Without it they centre on the whole edge.
+   */
+  band?: number
 }) {
   return (
     <>
@@ -151,10 +151,9 @@ export function EdgeSockets({
             side === 'in' ? 'start-0' : 'end-0',
           )}
           style={{
-            top:
-              middle && ports.length === 1
-                ? '50%'
-                : socketTop(ports.length, index),
+            top: `calc(${band === undefined ? '50%' : `${band / 2}px`} + ${
+              (index - (ports.length - 1) / 2) * SOCKET_STEP
+            }px)`,
           }}
         >
           <Handle
@@ -170,7 +169,7 @@ export function EdgeSockets({
           <span
             data-slot="socket-name"
             className={cn(
-              'pointer-events-none absolute top-0 -translate-y-1/2 rounded-[1px] bg-raised/95 px-1 font-mono text-[10.5px] leading-4 whitespace-nowrap text-ink-muted transition-opacity',
+              'pointer-events-none absolute top-0 -translate-y-1/2 rounded-sm bg-raised/95 px-1 font-mono text-[10.5px] leading-4 whitespace-nowrap text-ink-muted transition-opacity',
               side === 'in' ? 'end-2.5' : 'start-2.5',
               named ? 'opacity-100' : 'opacity-0 group-hover/node:opacity-100',
             )}
@@ -198,11 +197,14 @@ export function NameUnder({
   node,
   title,
   mark,
+  inside = false,
 }: {
   node: Node
   /** The kind's title, which the given name is made from. */
   title: string
   mark?: Mark
+  /** Written in the node's own text, under its title, instead of under the tile. */
+  inside?: boolean
 }) {
   const store = usePatchStore()
   const patch = usePatch((state) => state.view?.patch)
@@ -224,7 +226,11 @@ export function NameUnder({
       ? MARK_LABEL[mark].toLowerCase()
       : undefined
   return (
-    <div data-slot="node-name" className="td-under">
+    <div
+      data-slot="node-name"
+      data-inside={inside || undefined}
+      className="td-under"
+    >
       {renaming ? (
         <input
           autoFocus
@@ -237,6 +243,8 @@ export function NameUnder({
           onKeyDown={(event) => {
             // The canvas has its own keys; while a name is typed they are the field's.
             event.stopPropagation()
+            // Enter that confirms a composed character is not the end of the name.
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
             if (event.key === 'Enter') event.currentTarget.blur()
             else if (event.key === 'Escape') {
               event.currentTarget.value = node.label ?? ''
@@ -297,7 +305,7 @@ function SkipFlag({ node }: { node: Node }) {
       }
       className="td-flag td-quiet nodrag"
     >
-      <Power aria-hidden="true" className="size-3" />
+      <Power aria-hidden="true" className="size-3.5" />
     </button>
   )
 }
@@ -408,7 +416,7 @@ function InputFace({
         />
       )}
       {open && others.length > 0 && (
-        <div className="td-part flex flex-col gap-1.5 px-2.5 py-2">
+        <div className="td-part flex flex-col gap-2 px-3 py-2.5">
           {others.map((field) => (
             <ParamControl
               key={field.name}
@@ -424,7 +432,6 @@ function InputFace({
         ports={spec.outputs.slice(0, 1)}
         idFor={outHandle}
         named={false}
-        middle={model !== undefined}
       />
       <AddAfter nodeId={node.id} />
       <NameUnder node={node} title={spec.title} />
@@ -463,7 +470,7 @@ function SettingsMark({
       }
       className={cn('td-flag nodrag', className)}
     >
-      <SlidersHorizontal aria-hidden="true" className="size-3" />
+      <SlidersHorizontal aria-hidden="true" className="size-3.5" />
     </button>
   )
 }
@@ -507,7 +514,7 @@ function StepFace({
   useSocketsMoved(nodeId, `${open}:${shown.map((field) => field.name).join()}`)
 
   if (!patch) return null
-  // The bar says what kind of transformer this is; the name under the tile says which one.
+  // The title says what kind of transformer this is; the name under it says which one.
   const title = spec?.title || node.op
   const titleOf = (id: string) => {
     const other = patch.nodes.find((candidate) => candidate.id === id)
@@ -537,6 +544,7 @@ function StepFace({
   const inputs = spec?.inputs ?? []
   const outputs = spec?.outputs ?? []
   const family = familyOfNode(spec, look.outputs)
+  const body = bodyHeight(inputs.length, outputs.length)
 
   const setParam = (name: string, value: JsonValue) =>
     store.getState().edit([{ edit: 'set_param', node_id: nodeId, name, value }])
@@ -549,13 +557,7 @@ function StepFace({
       data-family={family}
       data-selected={selected || undefined}
       data-off={node.disabled || undefined}
-      className="td-tile group/node w-64"
-      style={{
-        minHeight: Math.max(
-          socketsHeight(inputs.length),
-          socketsHeight(outputs.length),
-        ),
-      }}
+      className="td-tile group/node"
     >
       {/* Anything dropped on the node as a whole lands here; the node sorts it out. */}
       <Handle
@@ -563,17 +565,40 @@ function StepFace({
         id={BODY_HANDLE}
         position={Position.Left}
         title="Drop anything on this transformer"
+        style={{ top: body / 2 }}
         className={cn(
           SOCKET,
-          '!top-4',
           !wiredInto.has(BODY_HANDLE) && 'pointer-events-none opacity-0',
         )}
       />
-      <div className="td-bar">
-        <StateMark mark={look.mark} />
-        <span className="td-title" title={about || undefined}>
-          {title}
-        </span>
+      {/* The body: what this is and which one, then its flags, then Run, set in from
+          the edge so it is not mistaken for the socket there. */}
+      <div className="td-body" style={{ minHeight: body }}>
+        <div className="td-text">
+          <StateMark mark={look.mark} />
+          <span className="td-title" title={about || undefined}>
+            {title}
+          </span>
+          <NameUnder node={node} title={title} mark={look.mark} inside />
+        </div>
+        <div className="td-flags">
+          {actions && works && resultPutAway(node) && resultItems(status) && (
+            // Only while the card is away: the way to get it back.
+            <button
+              type="button"
+              aria-label="Show what this made"
+              title="Show what this made"
+              onClick={() => actions.showResult(nodeId)}
+              className="td-flag nodrag"
+            >
+              <Eye aria-hidden="true" className="size-3.5" />
+            </button>
+          )}
+          {spec && <SkipFlag node={node} />}
+          {fields.length > 0 && (
+            <SettingsMark node={node} open={open} className="td-quiet" />
+          )}
+        </div>
         {works &&
           (running ? (
             <button
@@ -593,20 +618,6 @@ function StepFace({
               {action.label}
             </button>
           ))}
-        {actions && works && resultPutAway(node) && resultItems(status) && (
-          // Only while the card is away: the way to get it back.
-          <button
-            type="button"
-            aria-label="Show what this made"
-            title="Show what this made"
-            onClick={() => actions.showResult(nodeId)}
-            className="td-flag nodrag"
-          >
-            <Eye aria-hidden="true" className="size-3" />
-          </button>
-        )}
-        {spec && <SkipFlag node={node} />}
-        {fields.length > 0 && <SettingsMark node={node} open={open} />}
       </div>
       {/* A result card under this transformer hangs from here. */}
       <Handle
@@ -628,17 +639,17 @@ function StepFace({
       )}
 
       {open && about && (
-        <p className="td-part px-2.5 py-1.5 text-[11px] leading-snug text-ink-faint">
+        <p className="td-part px-4 py-2 text-[11px] leading-snug text-ink-faint">
           {about}
         </p>
       )}
 
       {shown.length > 0 && (
-        <div className="td-part flex flex-col gap-1.5 py-2">
+        <div className="td-part flex flex-col gap-2 py-2.5">
           {shown.map((field) => {
             const driven = wiredInto.has(paramHandle(field.name))
             return (
-              <div key={field.name} className="relative px-2.5">
+              <div key={field.name} className="relative px-4">
                 <Handle
                   type="target"
                   id={paramHandle(field.name)}
@@ -674,7 +685,7 @@ function StepFace({
       )}
 
       {(look.message || notes.length > 0 || conversions.length > 0) && (
-        <div className="td-part flex flex-col gap-0.5 px-2.5 py-1.5 text-[11px] leading-snug">
+        <div className="td-part flex flex-col gap-0.5 px-4 py-2 text-[11px] leading-snug">
           {look.message && (
             <p
               role={look.mark === 'failed' ? 'alert' : undefined}
@@ -707,15 +718,16 @@ function StepFace({
         quiet={(port) =>
           !wiring && !port.required && !wiredInto.has(inHandle(port.name))
         }
+        band={body}
       />
       <EdgeSockets
         side="out"
         ports={outputs}
         idFor={outHandle}
         named={open && outputs.length > 1}
+        band={body}
       />
       {outputs.length > 0 && <AddAfter nodeId={nodeId} />}
-      <NameUnder node={node} title={title} mark={look.mark} />
     </div>
   )
 }

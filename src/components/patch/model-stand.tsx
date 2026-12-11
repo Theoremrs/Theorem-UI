@@ -29,7 +29,7 @@ import { useItemIntake } from './use-item-intake'
 const KEY_TURN = 26
 
 const MARK =
-  'nodrag nopan flex size-5 items-center justify-center rounded-[1px] border border-separator bg-raised text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus'
+  'nodrag nopan flex size-5 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus'
 
 export function ModelStand({
   node,

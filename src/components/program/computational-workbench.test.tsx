@@ -322,15 +322,45 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
     expect(container.textContent).toContain('Portrait Lighting Pipeline')
     expect(container.textContent).toContain('Canvases')
     expect(container.textContent).toContain('Quick Scratchpad')
-    expect(container.textContent).toContain('Connect GPU')
+    // The GPU control is at the sidebar's foot now (shell/sidebar-foot.test.tsx),
+    // not in the Spaces list.
+    expect(container.textContent).not.toContain('Connect GPU')
     // Inbox project ('Chats') must not appear under Spaces, and Spaces must sit above Canvases.
     expect(container.textContent).not.toContain('Chats')
-    expect(container.textContent!.indexOf('Design Studio')).toBeLessThan(
-      container.textContent!.indexOf('Quick Scratchpad'),
+    const list = container.querySelector(
+      '[aria-label="Spaces and canvases"]',
+    )!
+    expect(list.textContent.indexOf('Design Studio')).toBeLessThan(
+      list.textContent.indexOf('Quick Scratchpad'),
     )
-    // Search icon triggers Command Palette instead of an encapsulated white text input.
-    expect(container.querySelector('input[aria-label="Search canvases"]')).toBeNull()
-    expect(container.querySelector('button[aria-label="Search (⌘K)"]')).toBeTruthy()
+    // The top is the chat sidebar's: a search row with two icon actions beside it,
+    // then the header for what is open, above the list.
+    const search = container.querySelector('[data-sidebar-search] [role="search"]')!
+    expect(search.querySelector('input[role="combobox"]')).toBeTruthy()
+    expect(search.querySelector('button[aria-label="New space"]')).toBeTruthy()
+    expect(search.querySelector('button[aria-label="New canvas"]')).toBeTruthy()
+    expect(container.querySelector('[role="listbox"]')!.getAttribute('aria-label')).toBe(
+      'Canvases',
+    )
+    const header = container.querySelector('[data-slot="context-header"]')!
+    expect(
+      search.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      header.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    // With no canvas open it is the Space: its figures and the one thing to do.
+    expect(header.getAttribute('data-kind')).toBe('Space')
+    expect(header.querySelector('h2')!.textContent).toBe('Design Studio')
+    expect(
+      [...header.querySelectorAll('dl > div')].map(
+        (fact) =>
+          `${fact.querySelector('dt')!.textContent}=${fact.querySelector('dd')!.textContent}`,
+      ),
+    ).toEqual(['Canvases=1', 'Boards=0', 'Spaces=1'])
+    expect(
+      [...header.querySelectorAll('footer button')].map((b) => b.textContent),
+    ).toEqual(['New canvas'])
     // Canvas rows carry @dnd-kit draggable role description.
     expect(
       container.querySelectorAll('[aria-roledescription="draggable"]').length,

@@ -137,6 +137,21 @@ import readAloudPaper from './readAloud-paper.svg'
 import skillLine from './skill-line.svg'
 import layoutLine from './layout-line.svg'
 import layoutAccent from './layout-accent.svg'
+import libraryLine from './library-line.svg'
+import libraryAccent from './library-accent.svg'
+import libraryTint from './library-tint.svg'
+import libraryPaper from './library-paper.svg'
+import settingsWheelLine from './settingsWheel-line.svg'
+import settingsWheelTint from './settingsWheel-tint.svg'
+import settingsWheelPaper from './settingsWheel-paper.svg'
+import folderSearchLine from './folderSearch-line.svg'
+import folderSearchAccent from './folderSearch-accent.svg'
+import folderSearchTint from './folderSearch-tint.svg'
+import folderSearchPaper from './folderSearch-paper.svg'
+import networkLine from './network-line.svg'
+import networkAccent from './network-accent.svg'
+import networkTint from './network-tint.svg'
+import networkPaper from './network-paper.svg'
 
 /** Each control mark's masks: the SVG's shape is the layer. */
 export const CONTROL_LAYERS = {
@@ -186,6 +201,10 @@ export const CONTROL_LAYERS = {
   readAloud: { line: readAloudLine, accent: readAloudAccent, paper: readAloudPaper },
   skill: { line: skillLine },
   layout: { line: layoutLine, accent: layoutAccent },
+  library: { line: libraryLine, accent: libraryAccent, tint: libraryTint, paper: libraryPaper },
+  settingsWheel: { line: settingsWheelLine, tint: settingsWheelTint, paper: settingsWheelPaper },
+  folderSearch: { line: folderSearchLine, accent: folderSearchAccent, tint: folderSearchTint, paper: folderSearchPaper },
+  network: { line: networkLine, accent: networkAccent, tint: networkTint, paper: networkPaper },
 } as const
 
 export type ControlIcon = keyof typeof CONTROL_LAYERS

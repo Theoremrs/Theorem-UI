@@ -1,4 +1,4 @@
-// SOURCING: bun:test over the rail's Files control and destination order, rendered with React into
+// SOURCING: bun:test over the rail's destinations (how they leave the files, and their order), rendered with React into
 // happy-dom inside a memory router with the app's mode routes. fetch is stubbed,
 // as no Theorem is running.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
@@ -66,55 +66,31 @@ afterEach(() => {
   cleanup()
 })
 
-test("on a phone, Files shows the drawer's files and stays in the mode", async () => {
-  const { router, rendered } = renderRail({})
+// The Files tool and the workspace toggle are at the sidebar's foot
+// (sidebar-foot.test.tsx). The rail's part is that a destination leaves the files.
+test('the rail carries the destinations, not the files or the workspace toggle', async () => {
+  const { rendered } = renderRail({ collapsible: true })
   const { container } = await rendered
-  const files = await waitFor(() =>
-    container.querySelector<HTMLButtonElement>('button[aria-label="Files"]'),
+  await waitFor(() =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Home"]'),
   )
-
-  await click(files)
-  await waitFor(() => files.getAttribute('aria-pressed') === 'true')
-  expect(useShell.getState().filesShown).toBe(true)
-  expect(router.state.location.pathname).toBe('/vault')
-
-  await click(files)
-  await waitFor(() => files.getAttribute('aria-pressed') === 'false')
-  expect(useShell.getState().filesShown).toBe(false)
+  expect(container.querySelector('button[aria-label="Files"]')).toBeNull()
+  expect(container.querySelector('button[aria-label="Workspace"]')).toBeNull()
 })
 
-test('on the desktop, Files leaves a mode that covers the panel', async () => {
-  const { router, rendered } = renderRail({ collapsible: true })
+test('Home restores its normal panel from the files before toggling it closed', async () => {
+  useShell.setState({ filesShown: true })
+  const { router, rendered } = renderRail({ collapsible: true }, '/')
   const { container } = await rendered
-  const files = await waitFor(() =>
-    container.querySelector<HTMLButtonElement>('button[aria-label="Files"]'),
-  )
-
-  await click(files)
-
-  await waitFor(() => router.state.location.pathname === '/')
-  expect(useShell.getState().filesShown).toBe(true)
-})
-
-test('Home restores its normal panel from Files before toggling it closed', async () => {
-  const { router, rendered } = renderRail({ collapsible: true })
-  const { container } = await rendered
-  const files = await waitFor(() =>
-    container.querySelector<HTMLButtonElement>('button[aria-label="Files"]'),
-  )
   const home = await waitFor(() =>
     container.querySelector<HTMLButtonElement>('button[aria-label="Home"]'),
   )
-
-  await click(files)
-  await waitFor(() => router.state.location.pathname === '/')
-  expect(useShell.getState().filesShown).toBe(true)
+  expect(home.getAttribute('aria-expanded')).toBe('false')
 
   await click(home)
   expect(useShell.getState().filesShown).toBe(false)
   expect(useShell.getState().panelCollapsed.chat).toBe(false)
   expect(home.getAttribute('aria-expanded')).toBe('true')
-  expect(files.getAttribute('aria-pressed')).toBe('false')
   expect(router.state.location.pathname).toBe('/')
 
   await click(home)
@@ -122,19 +98,14 @@ test('Home restores its normal panel from Files before toggling it closed', asyn
   expect(home.getAttribute('aria-expanded')).toBe('false')
 })
 
-test('a destination leaves Files and reopens its previously collapsed panel', async () => {
-  useShell.setState({ panelCollapsed: { notes: true } })
+test('a destination leaves the files and reopens its previously collapsed panel', async () => {
+  useShell.setState({ panelCollapsed: { notes: true }, filesShown: true })
   const { router, rendered } = renderRail({ collapsible: true }, '/')
   const { container } = await rendered
-  const files = await waitFor(() =>
-    container.querySelector<HTMLButtonElement>('button[aria-label="Files"]'),
-  )
   const notes = await waitFor(() =>
     container.querySelector<HTMLButtonElement>('button[aria-label="Notes"]'),
   )
 
-  await click(files)
-  expect(useShell.getState().filesShown).toBe(true)
   await click(notes)
   await waitFor(() => router.state.location.pathname === '/notes')
 
@@ -143,18 +114,14 @@ test('a destination leaves Files and reopens its previously collapsed panel', as
   expect(notes.getAttribute('aria-expanded')).toBe('true')
 })
 
-test('on a phone, the active destination returns from Files to its normal list', async () => {
+test('on a phone, the active destination returns from the files to its normal list', async () => {
+  useShell.setState({ filesShown: true })
   const { router, rendered } = renderRail({}, '/')
   const { container } = await rendered
-  const files = await waitFor(() =>
-    container.querySelector<HTMLButtonElement>('button[aria-label="Files"]'),
-  )
   const home = await waitFor(() =>
     container.querySelector<HTMLButtonElement>('button[aria-label="Home"]'),
   )
 
-  await click(files)
-  expect(useShell.getState().filesShown).toBe(true)
   await click(home)
 
   expect(useShell.getState().filesShown).toBe(false)

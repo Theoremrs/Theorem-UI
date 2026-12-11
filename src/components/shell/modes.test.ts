@@ -1,20 +1,17 @@
 // SOURCING: bun:test over the modes' own-view rules.
 import { expect, test } from 'bun:test'
-import { MODES, filesUnderPanel } from './modes'
+import { MODES, hasOwnView, navigatorMode } from './modes'
 
-test('the file tree sits under the panels of the modes with their own view', () => {
-  for (const mode of ['index', 'pages', 'spaces'] as const)
-    expect(filesUnderPanel(mode)).toBe(true)
+test('the modes with their own view show their own list in the navigator', () => {
+  for (const mode of ['index', 'pages', 'spaces', 'notes'] as const) {
+    expect(hasOwnView(mode)).toBe(true)
+    expect(navigatorMode(mode)).toBe(mode)
+  }
 })
 
-test('Notes keeps its own folders, so its Trash closes the panel', () => {
-  expect(filesUnderPanel('notes')).toBe(false)
-})
-
-test('beside the threads the files fold into the panel instead', () => {
+test('every other mode is not one of them', () => {
   const others = MODES.map((entry) => entry.mode).filter(
-    (mode) =>
-      !['index', 'pages', 'spaces', 'notes'].includes(mode),
+    (mode) => !['index', 'pages', 'spaces', 'notes'].includes(mode),
   )
-  for (const mode of others) expect(filesUnderPanel(mode)).toBe(false)
+  for (const mode of others) expect(hasOwnView(mode)).toBe(false)
 })

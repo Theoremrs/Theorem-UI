@@ -121,6 +121,49 @@ describe('patch canvas', () => {
     )
   })
 
+  test("a transformer's body is one block of text (its kind, then its name), its flags, then Run, with the sockets centred on its edges", async () => {
+    const { nodeEl } = await mount()
+    const template = nodeEl('t')!
+    const body = template.querySelector<HTMLElement>(':scope > .td-body')!
+    // What it is and which one, read together, inside the node.
+    const text = body.querySelector('.td-text')!
+    expect(text.querySelector('.td-title')!.textContent).toBe(
+      template.querySelector('.td-title')!.textContent,
+    )
+    const name = text.querySelector('[data-slot="node-name"]')!
+    expect(name.hasAttribute('data-inside')).toBe(true)
+    expect(name.textContent).toMatch(/^[a-z]+\d+$/)
+    expect(template.querySelectorAll('[data-slot="node-name"]')).toHaveLength(1)
+    // Run is the last thing in the body, after the text and the flags.
+    const parts = [...body.children].map((child) => child.className)
+    expect(parts.slice(0, 2)).toEqual(['td-text', 'td-flags'])
+    expect(body.lastElementChild!.textContent).toBe('Run')
+    expect(body.lastElementChild!.className).toContain('td-run')
+    // The flags are real buttons with names, kept in the body's own group.
+    expect(
+      [...body.querySelectorAll('.td-flags button')].map((flag) =>
+        flag.getAttribute('aria-label'),
+      ),
+    ).toEqual(['Skip this transformer', 'Settings'])
+    // The body is at least two lines tall, and every socket is centred on it.
+    const tall = Number.parseFloat(body.style.minHeight)
+    expect(tall).toBeGreaterThanOrEqual(64)
+    const anchors = [
+      ...template.querySelectorAll<HTMLElement>(':scope > div[data-family]'),
+    ]
+    expect(anchors.length).toBeGreaterThan(0)
+    for (const anchor of anchors)
+      expect(anchor.style.top).toStartWith(`calc(${tall / 2}px + `)
+    // The node is as wide as its text needs, not a fixed width.
+    expect(template.className).not.toContain('w-64')
+    // What a person put on the canvas keeps its name under its tile.
+    expect(
+      nodeEl('a')!
+        .querySelector('[data-slot="node-name"]')!
+        .hasAttribute('data-inside'),
+    ).toBe(false)
+  })
+
   test('an input is one container holding what was put in, with no name, labels or Run', async () => {
     const { store, nodeEl } = await mount()
     const input = nodeEl('a')!

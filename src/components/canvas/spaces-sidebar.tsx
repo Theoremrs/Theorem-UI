@@ -5,8 +5,10 @@
 // Canvas rows come from components/patch/patch-sidebar-rows. Earlier program
 // canvases are retired and are not listed.
 // Uses `@dnd-kit/core` so canvases can be dragged into any Space or back out
-// to Free canvases, a clean Search icon triggering the Command Palette (⌘K),
-// and contextual GPU compute connectivity in the footer.
+// to Free canvases. Its top is the chat sidebar's: the search row with its two
+// icon actions (ThreadSearch, here over canvases), then the context header for
+// what is open (the canvas, or the Space). The GPU control is at the sidebar's
+// foot (shell/sidebar-foot).
 import { ContextMenu } from '@base-ui/react/context-menu'
 import {
   DndContext,
@@ -20,7 +22,13 @@ import {
 import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { FolderPlus, SquarePen } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import {
+  ThreadSearch,
+  matchSearchQuery,
+} from '@/components/assistant-ui/elements/thread-search'
+import type { SearchableThread } from '@/components/assistant-ui/elements/thread-search'
 import { Icon } from '@/components/icons'
 import { NewProjectDialog } from '@/components/organize/new-project-dialog'
 import { TREE_TICK } from '@/components/organize/thread-row'
@@ -41,10 +49,11 @@ import {
   SidebarMenuSubItem,
 } from '@/components/coss/sidebar'
 import { FilesystemItem, FilesystemMarks } from '@/components/ui/filesystem-item'
-import { useCommandPalette } from '@/components/shell/command-palette'
+import { ContextHeader } from '@/components/shell/context-header'
+import type { ContextModel } from '@/components/shell/context-header'
 import { useActiveProject } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
-import { ComputeMachinePopover } from '@/components/program/compute-machine-popover'
+import { CanvasContextHeader } from '@/components/patch/canvas-context'
 import {
   PatchRow,
   projectOfPatch,
@@ -53,6 +62,7 @@ import {
 } from '@/components/patch/patch-sidebar-rows'
 import type { PatchDragPayload } from '@/components/patch/patch-sidebar-rows'
 import { useNewCanvas } from '@/components/patch/patch-surface'
+import { useOpenCanvas } from '@/lib/patch/open-canvas'
 import type { PatchSummary } from '@/lib/patch/types'
 import { ToolError } from '@/components/program/section'
 import {
@@ -519,6 +529,8 @@ function SessionGraphsGroup() {
   )
 }
 
+const CANVASES = { one: 'canvas', many: 'canvases' }
+
 export function SpacesSidebar() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -542,6 +554,11 @@ export function SpacesSidebar() {
   }, [rawProjects, organization?.projects])
   const [creatingSpace, setCreatingSpace] = useState(false)
   const [dragging, setDragging] = useState<DraggedRow>()
+  const [query, setQuery] = useState('')
+  const [activeHit, setActiveHit] = useState('')
+  const searching = query.trim() !== ''
+  const openCanvas = useOpenCanvas((state) => state.store)
+  const canvasTools = useOpenCanvas((state) => state.tools)
 
   const savedCanvasesQuery = useQuery({
     queryKey: savedCanvasesKey(false),
@@ -682,45 +699,182 @@ export function SpacesSidebar() {
 
   const viewingLegacyBoard = Boolean(search.canvas)
 
+  // Every canvas, newest first, for the search row.
+  const spaceTitles = useMemo(
+    () => new Map(spaces.map((space) => [space.projectId, space.title])),
+    [spaces],
+  )
+  const spaceIds = useMemo(() => new Set(spaceTitles.keys()), [spaceTitles])
+  const hits = useMemo(
+    () =>
+      [...(patchesQuery.data ?? [])]
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+        .map((summary): SearchableThread => {
+          const owner = projectOfPatch(summary, spaceIds)
+          return {
+            id: summary.id,
+            title: summary.title || 'Untitled canvas',
+            group: (owner && spaceTitles.get(owner)) || 'No Space',
+            preview: '',
+          }
+        }),
+    [patchesQuery.data, spaceIds, spaceTitles],
+  )
+  const matches = hits.filter((hit) => matchSearchQuery(hit, query))
+  const activeId = matches.some((hit) => hit.id === activeHit)
+    ? activeHit
+    : (matches[0]?.id ?? '')
+  const openHit = (patchId: string) => {
+    const summary = patchesQuery.data?.find((found) => found.id === patchId)
+    const owner = summary ? projectOfPatch(summary, spaceIds) : undefined
+    if (owner) useShell.getState().setProjectId(owner)
+    setQuery('')
+    void navigate({
+      to: '/spaces',
+      search: { patch: patchId, ...(owner ? { space: owner } : {}) },
+    })
+  }
+
+  // What the header shows when no canvas is open: the Space, or a board in it.
+  const openSummary = patchesQuery.data?.find(
+    (found) => found.id === search.patch,
+  )
+  const openOwner = openSummary
+    ? projectOfPatch(openSummary, spaceIds)
+    : undefined
+  const shownSpace = spaces.find(
+    (space) =>
+      space.projectId === (search.space ?? activeProject?.projectId),
+  )
+  const board = search.canvas
+    ? savedCanvasesQuery.data?.find((found) => found.id === search.canvas)
+    : undefined
+  const iconAction =
+    'text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-focus flex size-7 shrink-0 items-center justify-center rounded-md outline-none focus-visible:outline-2 disabled:opacity-50 pointer-coarse:size-11'
+  const placeModel: ContextModel = board
+    ? {
+        kind: 'Board',
+        title: board.title,
+        untitled: 'Untitled board',
+        mark: <Icon.Canvas className="size-[18px] text-ink-muted" />,
+        facts: shownSpace
+          ? [{ label: 'Space', value: shownSpace.title }]
+          : undefined,
+      }
+    : {
+        kind: shownSpace ? 'Space' : 'Spaces',
+        title: shownSpace?.title ?? 'All canvases',
+        mark: <Icon.Canvas className="size-[18px] text-ink-muted" />,
+        facts: [
+          {
+            label: 'Canvases',
+            value: shownSpace
+              ? (grouped.patchesBySpace.get(shownSpace.projectId)?.length ?? 0)
+              : grouped.freePatches.length,
+          },
+          {
+            label: 'Boards',
+            value: shownSpace
+              ? (grouped.boardsBySpace.get(shownSpace.projectId)?.length ?? 0)
+              : grouped.freeBoards.length,
+          },
+          { label: 'Spaces', value: spaces.length },
+        ],
+        actions: [
+          {
+            label: newCanvas.isPending ? 'Creating…' : 'New canvas',
+            primary: true,
+            disabled: newCanvas.isPending,
+            title: shownSpace
+              ? `Start a canvas in ${shownSpace.title}`
+              : 'Start a canvas',
+            onAct: () =>
+              shownSpace
+                ? handleNewSpaceCanvas(shownSpace.projectId)
+                : handleNewFreeCanvas(),
+          },
+        ],
+      }
+
   return (
     <div data-slot="spaces-sidebar" className="flex h-full min-h-0 flex-col">
-      {/* Clean top bar aligned with Chat's WorkspaceHeader + un-encapsulated Search icon (⌘K) */}
-      <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-3 pb-1.5">
-        <span className="truncate text-[1.0625rem] leading-tight font-semibold text-ink">
-          Spaces
-        </span>
-        <button
-          type="button"
-          aria-label="Search (⌘K)"
-          title="Search (⌘K)"
-          onClick={() => useCommandPalette.getState().setOpen(true)}
-          className="inline-flex size-7 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
-        >
-          <Icon.Search aria-hidden="true" className="size-4" />
-        </button>
+      {/* The chat sidebar's top: search with two icon actions beside it. */}
+      <div
+        className={cn(
+          'flex shrink-0 flex-col px-1.5 pt-2 pb-1',
+          searching && 'min-h-0 flex-1',
+        )}
+      >
+        <ThreadSearch
+          threads={hits}
+          query={query}
+          onQueryChange={setQuery}
+          activeId={activeId}
+          onActiveChange={setActiveHit}
+          onSelect={openHit}
+          placeholder="Search"
+          noun={CANVASES}
+          listWhenEmpty={false}
+          data-sidebar-search=""
+          adjacentAction={
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                aria-label="New space"
+                title="New space"
+                onClick={() => setCreatingSpace(true)}
+                className={iconAction}
+              >
+                <FolderPlus aria-hidden="true" className="size-4" />
+              </button>
+              <button
+                type="button"
+                data-slot="sidebar-new-canvas"
+                aria-label="New canvas"
+                title="New canvas"
+                disabled={newCanvas.isPending}
+                onClick={handleNewFreeCanvas}
+                className={iconAction}
+              >
+                <SquarePen aria-hidden="true" className="size-4" />
+              </button>
+            </div>
+          }
+          className={cn(
+            'max-w-none gap-1 rounded-none border-0 bg-transparent p-0 dark:bg-transparent',
+            searching && 'min-h-0 flex-1',
+          )}
+          fieldClassName="min-h-8 rounded-md border-0 bg-transparent px-2 py-0 ring-0 hover:bg-hover/60 has-focus-visible:bg-raised/70 has-focus-visible:ring-1 has-focus-visible:ring-separator dark:bg-transparent pointer-coarse:min-h-11"
+          listClassName="min-h-0 flex-1 overflow-y-auto pt-1"
+        />
       </div>
 
-      {/* Primary New canvas action (matching Chat's New thread button) */}
-      <SidebarMenu className="shrink-0 px-2 pb-1">
-        <SidebarMenuItem>
-          <SidebarMenuButton
-            data-appearance-recipe="ui.label"
-            disabled={newCanvas.isPending}
-            className="text-ink-muted hover:bg-hover hover:text-ink"
-            onClick={handleNewFreeCanvas}
-          >
-            <Icon.AddNode aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate">
-              {newCanvas.isPending ? 'Creating canvas…' : 'New canvas'}
-            </span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      </SidebarMenu>
+      {/* What is open: the canvas while one is, otherwise the Space. It reads the
+          canvas, not what is selected on it. */}
+      <div hidden={searching} className="shrink-0 px-1.5 pt-0.5 pb-1.5">
+        {openCanvas ? (
+          <CanvasContextHeader
+            store={openCanvas}
+            tools={canvasTools}
+            space={
+              openOwner
+                ? {
+                    projectId: openOwner,
+                    title: spaceTitles.get(openOwner) ?? 'Space',
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <ContextHeader model={placeModel} />
+        )}
+      </div>
 
       <SidebarContent
+        hidden={searching}
         role="navigation"
         aria-label="Spaces and canvases"
-        className="min-h-0 flex-1 gap-0 overflow-y-auto px-2 pb-3 [overscroll-behavior:contain] [scrollbar-gutter:stable]"
+        className="min-h-0 flex-1 gap-0 overflow-y-auto px-1.5 pb-3 [overscroll-behavior:contain] [scrollbar-gutter:stable]"
       >
         <ToolError
           error={
@@ -830,11 +984,6 @@ export function SpacesSidebar() {
           </details>
         )}
       </SidebarContent>
-
-      {/* GPU compute connectivity pinned cleanly in sidebar footer */}
-      <div className="shrink-0 border-t border-separator/70 p-2">
-        <ComputeMachinePopover variant="sidebar" />
-      </div>
 
       <NewProjectDialog
         kind="space"

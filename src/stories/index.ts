@@ -287,12 +287,10 @@ export const STORIES: readonly StoryMeta[] = [
   { id: 'project-home', title: 'Project home: composer, sessions and context on one page', lane: 'original', viewport: { width: 1440, height: 900 } },
   { id: 'session-graph', title: 'Session graph on the canvas: forks from the main, connections, outputs, Make main chat and saved views', lane: 'original', viewport: { width: 1440, height: 900 } },
   {
-    id: 'librarian-footer',
-    title: 'Librarian footer',
+    id: 'librarian-panel',
+    title: 'Librarian panel: what opens from its button at the sidebar foot',
     lane: 'original',
-    reference: SIDEBAR_REF,
-    viewport: { width: 354, height: 110 },
-    region: [59, 855, 354, 110],
+    viewport: { width: 344, height: 420 },
   },
   {
     id: 'compare-pane',

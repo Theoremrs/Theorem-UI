@@ -1,5 +1,6 @@
 // SOURCING: coss ui sidebar, collapsible, menu and input over Base UI, the shadcn button, @dnd-kit/core (DndContext, useDroppable and DragOverlay: a thread dragged onto a project moves there), @dnd-kit/sortable with @dnd-kit/modifiers and @dnd-kit/utilities (a project dragged to another place in its list, as the rail's destinations are), @tanstack/react-router, the shell's tenant, useGlideHighlight from components/motion, lib/theorem/organization, assistant-ui's thread-search element for search in the header (rows are assistant-ui thread-list items, see thread-row), lib/theorem/sidebar-prefs for pins and composable row layout. Interior hierarchy, borderless search header, 3-band composable pinned/active thread cards, 2-letter project monogram folders, and bottom Settled shelf are adapted from pingdotgg/t3code@3a40544ee3050019bbe0fb4b2be0c5e6321580fd (MIT) for SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 §7.1–7.3; thread membership is translated from mikecann/threadbear@78b77e1 (MIT, Mike Cann).
 import { ContextMenu } from '@base-ui/react/context-menu'
+import { formatDistanceToNowStrict } from 'date-fns'
 import { useAuiState } from '@assistant-ui/react'
 import {
   DndContext,
@@ -96,6 +97,12 @@ import { neighbour } from '@/lib/theorem/row-neighbour'
 import { useShellMode } from '@/components/shell/modes'
 import { useCreateProject, useTenant } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
+import { ContextHeader } from '@/components/shell/context-header'
+import type {
+  ContextLink,
+  ContextModel,
+  ContextState,
+} from '@/components/shell/context-header'
 import { describeError } from '@/lib/theorem/client'
 import {
   lastMoved,
@@ -123,7 +130,6 @@ import {
 } from '@/lib/theorem/sidebar-prefs'
 import type { Pin } from '@/lib/theorem/sidebar-prefs'
 import { cn } from '@/lib/utils'
-import { LibrarianFooter, librarianHasNews } from './librarian-footer'
 
 const HIGHLIGHTED = '[data-organize-row="primary"]'
 const panelMotion =
@@ -1028,6 +1034,126 @@ function SidebarSearch({
   )
 }
 
+/**
+ * What chat has open, for the header under the search: the thread, or with none
+ * open the project a new one would start in.
+ */
+function ChatContextHeader({
+  views,
+  projects,
+  onNewThread,
+}: {
+  views: ReturnType<typeof useOrganizedViews>
+  projects: readonly ProjectEntry[]
+  onNewThread: (projectId?: string) => void
+}) {
+  const { threadId } = useParams({ strict: false })
+  const activeProjectId = useShell((s) => s.projectId)
+  const running = useAuiState((s) => s.thread.isRunning)
+  const thread = threadId ? views.byId.get(threadId) : undefined
+  const pin: Pin | undefined = thread
+    ? { kind: 'thread', id: thread.threadId }
+    : undefined
+  const pinned = useSidebarPrefs((s) =>
+    pin ? isPinned(s.pins, pin) : false,
+  )
+  const togglePin = useSidebarPrefs((s) => s.togglePin)
+  const projectOf = (projectId: string | undefined) =>
+    projects.find((entry) => entry.projectId === projectId)
+
+  if (thread && pin) {
+    const project = projectOf(primaryProjectId(thread))
+    const state: ContextState | undefined =
+      running || thread.attention.running
+        ? { label: 'Working', tone: 'live' }
+        : thread.attention.reasons.length > 0
+          ? { label: 'Needs you', tone: 'warn' }
+          : thread.later
+            ? { label: 'Later', tone: 'quiet' }
+            : undefined
+    const moved = lastMoved(thread)
+    const model: ContextModel = {
+      kind: 'Thread',
+      title: thread.title,
+      untitled: 'New chat',
+      mark: <Icon.Thread className="size-[18px]" />,
+      state,
+      note: thread.summary?.text,
+      links: [
+        ...(project && !project.isInbox
+          ? [
+              {
+                label: 'Project',
+                Mark: Icon.Folder,
+                value: project.title,
+              } satisfies ContextLink,
+            ]
+          : []),
+        ...(moved > 0
+          ? [
+              {
+                label: 'Last message',
+                Mark: Icon.History,
+                value: `${formatDistanceToNowStrict(moved)} ago`,
+              } satisfies ContextLink,
+            ]
+          : []),
+      ],
+      actions: [
+        {
+          label: pinned ? 'Unpin' : 'Pin',
+          title: pinned
+            ? 'Take this thread out of Pinned'
+            : 'Keep this thread at the top of the sidebar',
+          onAct: () => togglePin(pin),
+        },
+        {
+          label: 'New thread',
+          primary: true,
+          title: project
+            ? `Start a thread in ${project.title}`
+            : 'Start a thread',
+          onAct: () => onNewThread(project?.projectId),
+        },
+      ],
+    }
+    return <ContextHeader model={model} />
+  }
+
+  const project =
+    projectOf(activeProjectId) ?? projects.find((entry) => entry.isInbox)
+  if (!project) return null
+  // Counted from the threads the list below shows, so the two never disagree.
+  const filed = views.projects.find(
+    (entry) => entry.project.projectId === project.projectId,
+  )
+  const model: ContextModel = {
+    kind: filed ? 'Project' : 'Chats',
+    title: filed ? project.title : 'All threads',
+    mark: <Icon.Folder className="size-[18px]" />,
+    note: filed ? project.state?.text : undefined,
+    facts: filed
+      ? [
+          { label: 'Threads', value: filed.threads.length },
+          { label: 'Outputs', value: project.outputCount },
+        ]
+      : [
+          { label: 'Threads', value: views.byId.size },
+          { label: 'Projects', value: views.projects.length },
+          { label: 'Need you', value: views.attention.length },
+        ],
+    actions: [
+      {
+        label: 'New thread',
+        primary: true,
+        title: filed ? `Start a thread in ${project.title}` : 'Start a thread',
+        onAct: () => onNewThread(project.projectId),
+      },
+    ],
+  }
+  return <ContextHeader model={model} />
+}
+
 function useFreshAfterRuns(known: (threadId: string) => boolean) {
   const client = useQueryClient()
   const { threadId } = useParams({ strict: false })
@@ -1198,6 +1324,14 @@ export function OrganizedPanel() {
           onCustomizeRows={() => setCustomizingRows(true)}
         />
       </div>
+      {/* What is open, directly under the search. */}
+      <div hidden={searching} className="shrink-0 px-1.5 pt-0.5 pb-1.5">
+        <ChatContextHeader
+          views={views}
+          projects={data?.projects ?? []}
+          onNewThread={newThread}
+        />
+      </div>
       <SharedThreadHoverProvider>
         {(dismissOnScroll) => (
           <SidebarContent
@@ -1300,9 +1434,6 @@ export function OrganizedPanel() {
         open={customizingRows}
         onOpenChange={setCustomizingRows}
       />
-      {data?.served && librarianHasNews(data.librarian) && (
-        <LibrarianFooter librarian={data.librarian} />
-      )}
     </div>
   )
 }

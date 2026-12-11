@@ -78,7 +78,7 @@ function PatchEdgeView({
           <div
             data-slot="wire-note"
             title={notes.join('\n')}
-            className="nodrag nopan pointer-events-auto absolute max-w-40 truncate rounded-[1px] border border-separator bg-raised/95 px-1 py-px font-mono text-[10px] text-ink-muted"
+            className="nodrag nopan pointer-events-auto absolute max-w-40 truncate rounded-sm border border-separator bg-raised/95 px-1 py-px font-mono text-[10px] text-ink-muted"
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
             }}
