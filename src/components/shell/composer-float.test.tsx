@@ -66,6 +66,8 @@ function laidOut(boxes: Map<string, DOMRect>) {
   ).mockImplementation(function (this: HTMLElement) {
     if (this.hasAttribute('data-workspace-area'))
       return boxes.get('area') ?? new DOMRect(0, 0, 0, 0)
+    if (this.hasAttribute('data-workbench-anchor'))
+      return boxes.get('column') ?? new DOMRect(0, 0, 0, 0)
     if (this.classList.contains('appearance-conversation-track'))
       return boxes.get('track') ?? new DOMRect(0, 0, 0, 0)
     if (this.classList.contains('aui-thread-viewport-footer'))
@@ -374,6 +376,43 @@ test('when the conversation track is hidden (Spaces mode), the composer floats a
     expect(hostWidth).toBeLessThanOrEqual(680)
     expect(float.host.style.getPropertyValue('--appearance-composer-limit')).toBe('680px')
     expect(float.host.style.bottom).toBe(`${window.innerHeight - (760 - 12)}px`)
+  } finally {
+    restore()
+  }
+})
+
+test('with no conversation track, the composer centres on the work column, not the area that runs under the navigation', async () => {
+  // The workspace area is the whole sheet (a focused artifact is full-bleed
+  // under the navigation); the work column starts where the navigation ends.
+  const boxes = new Map<string, DOMRect>([
+    ['area', new DOMRect(0, 0, 1280, 760)],
+    ['column', new DOMRect(320, 0, 960, 760)],
+    ['track', new DOMRect(0, 0, 0, 0)],
+    ['footer', new DOMRect(0, 0, 0, 0)],
+    ['composer', new DOMRect(280, 660, 720, 88)],
+  ])
+  const { float, layer, slot, space, track, restore } =
+    await shellWithComposer(boxes)
+  try {
+    // The same slot, standing in the work column as it does in the shell.
+    const column = document.createElement('div')
+    column.setAttribute('data-workbench-anchor', '')
+    track.parentElement!.insertBefore(column, track)
+    column.append(track)
+
+    expect(placeComposer({ floating: true, layer, slot, space, float })).toBe(
+      true,
+    )
+    const left = Number.parseFloat(float.host.style.left)
+    const width = Number.parseFloat(float.host.style.width)
+    expect(left).toBeGreaterThanOrEqual(320)
+    expect(left + width / 2).toBe(320 + 960 / 2)
+
+    // Without a marked column it is the area it centres on, as before.
+    column.removeAttribute('data-workbench-anchor')
+    placeComposer({ floating: true, layer, slot, space, float })
+    const wide = Number.parseFloat(float.host.style.left)
+    expect(wide + Number.parseFloat(float.host.style.width) / 2).toBe(1280 / 2)
   } finally {
     restore()
   }

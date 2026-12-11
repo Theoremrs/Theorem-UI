@@ -18,6 +18,9 @@
   --recipe-ui-section: 500 0.875rem / 1.4285714286 var(--font-sans);
   --recipe-ui-group: 600 0.9375rem / 1.3333333333 var(--font-sans);
   --recipe-metadata: 400 0.75rem / 1.5 var(--font-sans);
+  --recipe-source-site: 500 calc(0.71875rem * var(--appearance-scale-content)) / 1.3043478261 var(--font-sans);
+  --recipe-source-title: 600 calc(0.84375rem * var(--appearance-scale-content)) / 1.2222222222 var(--font-sans);
+  --recipe-source-description: 450 calc(0.75rem * var(--appearance-scale-content)) / 1.2916666667 var(--font-sans);
   --recipe-code: 400 0.875rem / 1.5 var(--font-mono);
   --recipe-heading-small: 600 1.1875rem / 1.3684210526 var(--font-sans);
   --recipe-heading-medium: 600 1.375rem / 1.3636363636 var(--font-sans);
@@ -32,10 +35,21 @@
   --appearance-editor-toolbar-gap: 0.5rem;
   --appearance-radius-control: 0.375rem;
   --appearance-radius-field: 0.5rem;
-  /* A bounded response block (chart, preview, file tree, terminal output):
+  /* A bounded response block (chart, file tree, terminal output):
      tighter than a message, wider than a control (interactive-responses
      plan §5, ~6px). */
   --appearance-radius-response: 0.375rem;
+  /* Source preview cards: mathematically concentric curvature family
+     (R_inner = max(4px, R_outer - padding)) with progressive G2 squircle
+     superellipse corners calibrated for superellipse(2) diagonal clearance
+     ((1 - 2^-0.25) * 22px = 3.5px, proportional to the 15px composer curve). */
+  --appearance-radius-card: 0.875rem;
+  --appearance-radius-card-squircle: 1.375rem;
+  --appearance-padding-card: 0.625rem;
+  --appearance-radius-card-inner: max(
+    0.25rem,
+    calc(var(--appearance-radius-card) - var(--appearance-padding-card))
+  );
   /* Messages, artifacts, code blocks and the composer share one wider corner
      (15px, owner's choice 2026-11-17). */
   --appearance-radius-message: 0.9375rem;
@@ -201,6 +215,23 @@
   letter-spacing: 0.01em;
   /* Counts and times line up from row to row. */
   font-variant-numeric: tabular-nums;
+}
+[data-appearance-recipe='source.site'] {
+  font: var(--recipe-source-site);
+  letter-spacing: -0.006em;
+  font-kerning: normal;
+}
+[data-appearance-recipe='source.title'] {
+  font: var(--recipe-source-title);
+  letter-spacing: -0.018em;
+  font-kerning: normal;
+  text-wrap: pretty;
+}
+[data-appearance-recipe='source.description'] {
+  font: var(--recipe-source-description);
+  letter-spacing: -0.01em;
+  font-kerning: normal;
+  text-wrap: pretty;
 }
 [data-appearance-recipe='code'] {
   font: var(--recipe-code);
@@ -379,13 +410,13 @@
 }
 .appearance-surface[data-surface-role='composer']:is(
     [data-material='glass'],
-    [data-material='liquid']
+    [data-material='liquid']:not([data-liquid='live'])
   ) {
   border-color: var(--glass-edge);
 }
 .appearance-surface[data-surface-role='composer']:is(
     [data-material='glass'],
-    [data-material='liquid']
+    [data-material='liquid']:not([data-liquid='live'])
   ):focus-within {
   border-color: var(--glass-edge-focus);
 }
@@ -1126,10 +1157,10 @@
   font-weight: 600;
   line-height: inherit;
 }
-/* Paragraphs avoid a lone last word; headings break into even lines. */
-.aui-md :is(.aui-md-p, .aui-md-li),
+/* Paragraphs, list items, and quotations avoid lone trailing words; headings break into even lines. */
+.aui-md :is(.aui-md-p, .aui-md-li, .aui-md-blockquote),
 [data-appearance-recipe='prose'],
-.theorem-note .ProseMirror :is(p, li) {
+.theorem-note .ProseMirror :is(p, li, blockquote) {
   text-wrap: pretty;
 }
 .aui-md :is(h1, h2, h3, h4, h5, h6),
@@ -1156,20 +1187,19 @@
   color: color-mix(in oklab, var(--ink) 60%, light-dark(#000, #fff));
 }
 
-/* Inline code reads as part of its sentence: regular-weight mono at the
-   prose's size in the reading ink, on a faint neutral fill with no border.
-   Its padding is horizontal only, so it never grows the line. */
+/* Inline code reads as a crisp editorial pill within its sentence: regular-weight
+   mono optically matched to prose x-height, on a subtle perceptual fill with an
+   inset hairline ring that never increases line-box height. */
 .aui-md-inline-code {
   font-family: var(--appearance-font-mono, var(--font-mono));
-  /* Paper Mono's x-height is 0.51 of its size against Plex's 0.52, so code
-     at 0.95em sits level with the words around it. */
-  font-size: 0.95em;
+  font-size: 0.89em;
   font-weight: 400;
   letter-spacing: normal;
   color: inherit;
-  background: color-mix(in oklab, currentColor 7%, transparent);
-  border-radius: 0.25em;
-  padding: 0 0.25em;
+  background: color-mix(in oklab, currentColor 6.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 13%, transparent);
+  border-radius: 0.3125em;
+  padding: 0.05em 0.35em;
   overflow-wrap: anywhere;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
@@ -1521,7 +1551,7 @@
 :root[data-material-status='paper'] [data-surface-role='status'] {
   --appearance-rim:
     inset 0 1px 0 var(--paper-highlight),
-    0 2px 8px color-mix(in srgb, var(--ink) 15%, transparent);
+    0 2px 8px color-mix(in oklab, var(--ink) 15%, transparent);
 }
 .appearance-surface:is(
     [data-surface-role='navigation'],
@@ -1536,7 +1566,7 @@
 :root[data-material-status='glass'] [data-surface-role='status'] {
   --appearance-rim:
     inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 var(--glass-shade),
-    0 4px 16px color-mix(in srgb, var(--ink) 15%, transparent);
+    0 4px 16px color-mix(in oklab, var(--ink) 15%, transparent);
   backdrop-filter: blur(var(--glass-blur));
 }
 .appearance-surface:is(
@@ -1576,7 +1606,7 @@
   .rail-junction[data-joins='navigation']
   > * {
   --junction-veil: color-mix(
-    in srgb,
+    in oklab,
     var(--composer-glass-tone)
       calc(var(--lg-body) * (1 - var(--lg-show)) * 100%),
     transparent
@@ -1913,4 +1943,82 @@
   .evidence-chart-axis {
     stroke: CanvasText;
   }
+}
+
+/* Source preview cards (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 S-01..S-04, T-01..T-04):
+   Single enclosing surface (zero nested card borders or internal dividers),
+   perceptual OKLab hairline, concentric inner radii, and G2 squircle progressive
+   enhancement. */
+[data-slot='link-preview'] {
+  background-color: var(--surface-raised);
+  border: var(--appearance-border) solid
+    color-mix(in oklab, var(--line-separator) 78%, transparent);
+  border-radius: var(--appearance-radius-card);
+  overflow: clip;
+  transition:
+    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    translate 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+@supports (corner-shape: squircle) {
+  [data-slot='link-preview'] {
+    border-radius: var(--appearance-radius-card-squircle);
+    corner-shape: squircle;
+  }
+  [data-slot='link-preview-favicon'],
+  [data-slot='link-preview-site-initial'] {
+    corner-shape: squircle;
+  }
+}
+[data-slot='link-preview-favicon'],
+[data-slot='link-preview-site-initial'] {
+  border-radius: var(--appearance-radius-card-inner);
+}
+[data-slot='link-preview']:has([data-slot='link-preview-title']:hover) {
+  border-color: color-mix(
+    in oklab,
+    var(--line-control) 34%,
+    var(--line-separator)
+  );
+  background-color: color-mix(
+    in oklab,
+    var(--surface-hover) 45%,
+    var(--surface-raised)
+  );
+  translate: 0 -1px;
+}
+[data-slot='link-preview']:has([data-slot='link-preview-title']:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='link-preview'] {
+    transition: none;
+  }
+  [data-slot='link-preview']:has([data-slot='link-preview-title']:hover) {
+    translate: none;
+  }
+}
+@media (forced-colors: active) {
+  [data-slot='link-preview'],
+  .glass-menu,
+  .appearance-surface:is(
+      [data-surface-role='composer'],
+      [data-surface-role='navigation']
+    ) {
+    background-color: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* T-02 / T-04: Relax multi-line clamps when keyboard focus lands inside a card
+   so truncated titles/descriptions remain readable without navigating away. */
+[data-slot='link-preview']:focus-within
+  :is([data-slot='link-preview-title'], [data-slot='link-preview-description']) {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
 }

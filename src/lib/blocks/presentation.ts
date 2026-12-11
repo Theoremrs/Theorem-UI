@@ -7,8 +7,10 @@ import type { FrameConnection } from './executor'
 import { call } from './sandbox/protocol'
 import type {
   Presentation,
+  PresentationClearBounds,
   PresentationExclusion,
   PresentationMode,
+  PresentationSafeArea,
   SandboxMethods,
 } from './sandbox/protocol'
 
@@ -93,20 +95,102 @@ export function frameVisible(element: HTMLElement): boolean {
   )
 }
 
+/**
+ * Derive convenience rectangular safe-area insets and clear usable bounds from
+ * live host exclusions without discarding the full irregular exclusions array (N-07).
+ */
+export function computePresentationSafeArea(
+  width: number,
+  height: number,
+  exclusions: ReadonlyArray<PresentationExclusion> | undefined,
+): { safeArea: PresentationSafeArea; clearBounds: PresentationClearBounds } {
+  const w = Math.max(0, Math.round(width))
+  const h = Math.max(0, Math.round(height))
+  if (!exclusions?.length || w === 0 || h === 0) {
+    return {
+      safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+      clearBounds: { x: 0, y: 0, width: w, height: h },
+    }
+  }
+  let top = 0
+  let right = 0
+  let bottom = 0
+  let left = 0
+
+  for (const box of exclusions) {
+    const x0 = Math.max(0, box.x)
+    const y0 = Math.max(0, box.y)
+    const x1 = Math.min(w, box.x + box.width)
+    const y1 = Math.min(h, box.y + box.height)
+    const bw = x1 - x0
+    const bh = y1 - y0
+    if (bw <= 0 || bh <= 0) continue
+
+    // Left vertical navigation / drawer overlay.
+    if (x0 <= 28 && x1 < w * 0.6 && bh >= h * 0.45) {
+      left = Math.max(left, Math.round(x1))
+      continue
+    }
+    // Right vertical side panel / inspector overlay.
+    if (x1 >= w - 28 && x0 > w * 0.4 && bh >= h * 0.45) {
+      right = Math.max(right, Math.round(w - x0))
+      continue
+    }
+    // Bottom horizontal / floating composer or status overlay.
+    if (y1 >= h * 0.72 && y0 >= h * 0.4 && bh < h * 0.6) {
+      bottom = Math.max(bottom, Math.round(h - y0))
+      continue
+    }
+    // Top standing host control ("Show conversation") or header band.
+    if (y0 <= 36 && y1 <= h * 0.35) {
+      top = Math.max(top, Math.round(y1))
+    }
+  }
+
+  if (left + right > w) {
+    right = Math.max(0, w - left)
+  }
+  if (top + bottom > h) {
+    bottom = Math.max(0, h - top)
+  }
+  return {
+    safeArea: { top, right, bottom, left },
+    clearBounds: {
+      x: left,
+      y: top,
+      width: Math.max(0, w - left - right),
+      height: Math.max(0, h - top - bottom),
+    },
+  }
+}
+
 function measure(
   element: HTMLElement,
   mode: PresentationMode,
   environment: PresentationEnvironment,
 ): Presentation {
   const room = presentationRoom(element, environment.room)
+  const width = Math.round(
+    element.clientWidth || element.getBoundingClientRect().width,
+  )
+  const height =
+    mode === 'inline' || !room ? inlineFillHeight() : room.clientHeight
   const exclusions = environment.exclusions?.()
+  const derived =
+    exclusions && exclusions.length > 0
+      ? computePresentationSafeArea(width, height, exclusions)
+      : undefined
   return {
     mode,
-    width: Math.round(element.clientWidth),
-    height: mode === 'inline' || !room ? inlineFillHeight() : room.clientHeight,
+    width,
+    height,
     dpr: window.devicePixelRatio,
     ...(environment.visible && { visible: environment.visible() }),
     ...(exclusions && { exclusions }),
+    ...(derived && {
+      safeArea: derived.safeArea,
+      clearBounds: derived.clearBounds,
+    }),
   }
 }
 
@@ -220,22 +304,40 @@ export function followPresentation(
     marked && typeof MutationObserver !== 'undefined'
       ? new MutationObserver(() => send())
       : undefined
-  // When the floating composer repositions (mobile keyboard / visualViewport)
-  // or teleports into [data-composer-float], its size may stay the same while
-  // its box moves. Observe style/child changes on [data-composer-float] so the
-  // frame immediately receives updated exclusions.
-  const floatHost =
-    environment.exclusions && typeof document !== 'undefined'
-      ? document.querySelector<HTMLElement>('[data-composer-float]')
-      : null
-  const floatObserver =
-    floatHost && typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(() => scrolled())
+  // When host overlays mount, unmount, toggle inert/hidden, or reposition
+  // (floating sidebar, drawer, floating composer, or Show conversation pill),
+  // their box may move or appear without resizing the frame. Watch document
+  // exclusion mutations cleanly and coalesce to at most one frame.
+  let observedRoom: HTMLElement | null = null
+  const syncRoom = () => {
+    const nextRoom = presentationRoom(element, environment.room)
+    if (nextRoom === observedRoom) return
+    if (observedRoom) observer.unobserve(observedRoom)
+    observedRoom = nextRoom
+    if (observedRoom) observer.observe(observedRoom)
+  }
+  const overlayTreeObserver =
+    environment.exclusions &&
+    typeof document !== 'undefined' &&
+    typeof MutationObserver !== 'undefined'
+      ? new MutationObserver((records) => {
+          for (const rec of records) {
+            if (element.contains(rec.target)) continue
+            if (
+              rec.target instanceof Element &&
+              rec.target.closest('[data-slot="artifact-runtime-layer"]')
+            )
+              continue
+            scrolled()
+            break
+          }
+        })
       : undefined
   void connection.connected.then(
     (rpc) => {
       if (!active) return
       send = () => {
+        syncRoom()
         const presentation = measure(element, mode(), environment)
         watchOverlays()
         const key = JSON.stringify(presentation)
@@ -250,19 +352,25 @@ export function followPresentation(
       }
       send()
       observer.observe(element)
-      const room = presentationRoom(element, environment.room)
-      if (room) observer.observe(room)
+      syncRoom()
       marking?.observe(marked!, {
         attributes: true,
         attributeFilter: ['data-visible'],
       })
-      floatObserver?.observe(floatHost!, {
+      overlayTreeObserver?.observe(document.body, {
         attributes: true,
-        attributeFilter: ['style', 'class'],
+        attributeFilter: [
+          PRESENTATION_EXCLUSION,
+          'style',
+          'class',
+          'hidden',
+          'inert',
+        ],
         childList: true,
         subtree: true,
       })
       window.addEventListener('resize', send)
+      window.addEventListener('theorem-appearance-reflow', scrolled)
       window.addEventListener('scroll', scrolled, true)
       window.visualViewport?.addEventListener('resize', scrolled)
       window.visualViewport?.addEventListener('scroll', scrolled)
@@ -274,11 +382,13 @@ export function followPresentation(
     stop: () => {
       active = false
       observer.disconnect()
+      observedRoom = null
       overlaySizes?.disconnect()
       marking?.disconnect()
-      floatObserver?.disconnect()
+      overlayTreeObserver?.disconnect()
       if (waiting) cancelAnimationFrame(waiting)
       window.removeEventListener('resize', send)
+      window.removeEventListener('theorem-appearance-reflow', scrolled)
       window.removeEventListener('scroll', scrolled, true)
       window.visualViewport?.removeEventListener('resize', scrolled)
       window.visualViewport?.removeEventListener('scroll', scrolled)

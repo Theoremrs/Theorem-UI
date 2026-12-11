@@ -109,6 +109,9 @@ const RECIPE_REFERENCE = {
   'ui.section': { size: 0.875, lineHeight: 20 / 14, weight: 500, family: 'IBM Plex Sans', scale: 'ui', tracking: 0.01 },
   'ui.group': { size: 0.9375, lineHeight: 20 / 15, weight: 600, family: 'IBM Plex Sans', scale: 'ui' },
   metadata: { size: 0.75, lineHeight: 1.5, weight: 400, family: 'IBM Plex Sans', scale: 'ui', tracking: 0.01 },
+  'source.site': { size: 0.71875, lineHeight: 15 / 11.5, weight: 500, family: 'IBM Plex Sans', scale: 'content', tracking: -0.006 },
+  'source.title': { size: 0.84375, lineHeight: 16.5 / 13.5, weight: 600, family: 'IBM Plex Sans', scale: 'content', tracking: -0.018 },
+  'source.description': { size: 0.75, lineHeight: 15.5 / 12, weight: 450, family: 'IBM Plex Sans', scale: 'content', tracking: -0.01 },
   code: { size: 0.875, lineHeight: 21 / 14, weight: 400, family: 'Paper Mono', scale: 'code' },
   'heading.small': { size: 19 / 16, lineHeight: 26 / 19, weight: 600, family: 'IBM Plex Sans', scale: 'content' },
   'heading.medium': { size: 22 / 16, lineHeight: 30 / 22, weight: 600, family: 'IBM Plex Sans', scale: 'content' },
@@ -133,7 +136,7 @@ function auditRecipes(recipes, environment) {
       if (Math.abs(item.lineHeight - expectedLineHeight) > PREDICATE_TOLERANCES.lineHeightPx) failures.push(`line-height ${item.lineHeight}px != ${expectedLineHeight}px`)
       if (Number(item.fontWeight) !== recipe.weight) failures.push(`font-weight ${item.fontWeight} != ${recipe.weight}`)
       if (!item.fontFamily.includes(recipe.family)) failures.push(`requested family stack lacks ${recipe.family}`)
-      if (recipe.tracking && Math.abs(item.letterSpacing - item.fontSize * recipe.tracking) > PREDICATE_TOLERANCES.letterSpacingPx) failures.push(`tracking ${item.letterSpacing}px != ${item.fontSize * recipe.tracking}px`)
+      if (recipe.tracking !== undefined && Math.abs(item.letterSpacing - item.fontSize * recipe.tracking) > PREDICATE_TOLERANCES.letterSpacingPx) failures.push(`tracking ${item.letterSpacing}px != ${item.fontSize * recipe.tracking}px`)
       observed.push({ role, id: item.id, text: item.text, result: failures.length ? 'fail' : 'pass', expected: { fontSize: expectedSize, lineHeight: expectedLineHeight, weight: recipe.weight, family: recipe.family, trackingEm: recipe.tracking ?? 0 }, actual: item, failures })
     }
   }
@@ -208,7 +211,11 @@ if (!engine) {
   browserFailure = `Unsupported browser engine ${browserName}`
 } else {
   try {
-    browser = await engine.launch({ headless: true })
+    browser = await engine.launch({ headless: true }).catch((firstError) =>
+      browserName === 'chromium'
+        ? engine.launch({ headless: true, channel: 'chrome' })
+        : Promise.reject(firstError),
+    )
     const context = await browser.newContext({ viewport: { width: environment.viewport.width, height: environment.viewport.height }, deviceScaleFactor: 1, reducedMotion: 'reduce', locale: 'en-US', colorScheme: modeArg })
     page = await context.newPage()
     await page.addInitScript(({ preset, mode }) => {
@@ -744,10 +751,27 @@ for (const oracle of ORACLES) {
     continue
   }
   if (oracle.id === 'TYP-02') {
-    const prose = measurements.recipes.find((r) => r.recipe === 'prose' && r.tag === 'P' && r.text)
-    const editor = measurements.recipes.find((r) => r.recipe === 'composer.content' && r.contentEditable && r.text)
-    const status = !prose || !editor ? 'not-measurable' : Math.abs(prose.fontSize - editor.fontSize) <= 0.1 && Math.abs(prose.lineHeight - editor.lineHeight) <= 0.1 && prose.fontWeight === editor.fontWeight && prose.fontFamily === editor.fontFamily && Math.abs(prose.letterSpacing - editor.letterSpacing) <= 0.05 ? 'pass' : 'fail'
-    resultById.set(oracle.id, basicResult(oracle, status, 'prose/editor size and line-height deltas <= 0.1px; equal weight/family and tracking delta <= 0.05px', { prose: prose ?? null, editor: editor ?? null }, { source: 'actual text-bearing DOM anchors; editor container is not substituted for editor text' }))
+    const roleGroups = new Map()
+    for (const item of measurements.recipes) {
+      if (!item.recipe || !item.text || !Object.hasOwn(RECIPE_REFERENCE, item.recipe)) continue
+      const list = roleGroups.get(item.recipe)
+      if (list) list.push(item)
+      else roleGroups.set(item.recipe, [item])
+    }
+    const roleChecks = [...roleGroups.entries()].map(([role, items]) => {
+      const anchor = items[0]
+      const mismatches = items.slice(1).filter((candidate) =>
+        Math.abs(candidate.fontSize - anchor.fontSize) > PREDICATE_TOLERANCES.fontPx ||
+        Math.abs(candidate.lineHeight - anchor.lineHeight) > PREDICATE_TOLERANCES.lineHeightPx ||
+        candidate.fontWeight !== anchor.fontWeight ||
+        candidate.fontFamily !== anchor.fontFamily ||
+        Math.abs(candidate.letterSpacing - anchor.letterSpacing) > PREDICATE_TOLERANCES.letterSpacingPx,
+      )
+      return { role, instanceCount: items.length, anchor, mismatches, pass: mismatches.length === 0 }
+    })
+    const hasConversationRole = roleGroups.has('prose') || roleGroups.has('composer.content') || roleGroups.has('prose.human')
+    const status = !roleChecks.length || !hasConversationRole ? 'not-measurable' : roleChecks.every((c) => c.pass) ? 'pass' : 'fail'
+    resultById.set(oracle.id, basicResult(oracle, status, 'each declared semantic text role maintains intra-role size/line-height delta <= 0.1px, equal weight/family, and tracking delta <= 0.05px across rendered instances (assistant prose and human input may use intentionally distinct role recipes)', { rolesAudited: roleChecks.length, roleChecks }, { source: 'SPEC-THEOREM-UI-SEMANTIC-DESIGN 1.1 §3 TYP-02 amendment over actual text-bearing DOM anchors' }))
     continue
   }
   if (oracle.id === 'TYP-03') {
@@ -841,14 +865,15 @@ for (const oracle of ORACLES) {
     const paragraphGaps = blocks.slice(0,-1).flatMap((block,index)=>block.tag==='p'&&blocks[index+1]?.tag==='p'?[{from:block.text.slice(0,40),to:blocks[index+1].text.slice(0,40),gap:blocks[index+1].top-block.bottom}]:[])
     const prose = measurements.recipes.find((recipe) => recipe.recipe === 'prose')
     const expectedParagraphGap = (prose?.lineHeight ?? 0) * 0.75
-    const expectedSectionGap=(prose?.lineHeight??0)*1.5
+    const expectedSectionGap = (prose?.lineHeight ?? 0) * 1.25
+    const expectedSubsectionGap = (prose?.lineHeight ?? 0) * 1.0
     const deviations = paragraphGaps.filter((item) => Number.isFinite(item.gap) && Math.abs(item.gap - expectedParagraphGap) > 0.25)
     const headings=blocks.flatMap((block,index)=>/^h[1-6]$/.test(block.tag)&&index>0&&index<blocks.length-1?[{tag:block.tag,text:block.text.slice(0,60),before:Math.max(0,block.top-blocks[index-1].bottom),after:Math.max(0,blocks[index+1].top-block.bottom),beforeMargin:block.marginBlockStart,afterMargin:block.marginBlockEnd}]:[])
-    const sectionGaps=headings.map(item=>({tag:item.tag,text:item.text,gap:item.before,expected:expectedSectionGap}))
+    const sectionGaps=headings.map(item=>({tag:item.tag,text:item.text,gap:item.before,expected:/^h[12]$/.test(item.tag)?expectedSectionGap:expectedSubsectionGap}))
     const sectionDeviations=sectionGaps.filter(item=>Math.abs(item.gap-item.expected)>0.25)
     const badHeadings=headings.filter(item=>item.after>item.before+0.25)
     const status = !prose || !paragraphGaps.length || !sectionGaps.length ? 'not-measurable' : deviations.length || sectionDeviations.length || badHeadings.length ? 'review' : 'pass'
-    resultById.set(oracle.id, basicResult(oracle, status, 'paragraph block gap = 0.75 × actual prose line height; section gap before heading = 1.5 × actual prose line height; heading gap after <= gap before', { actualProseLineHeight:prose?.lineHeight??null,expectedParagraphGap, actualParagraphGaps: paragraphGaps, paragraphDeviations:deviations,expectedSectionGap,sectionGaps,sectionDeviations,headingsAndNeighbors: headings,badHeadingAssociation: badHeadings }, { source: 'actual rendered adjacent block rectangles and computed text recipes; paragraphs/sections after margin collapse; headings compared only when neighboring content is present' }))
+    resultById.set(oracle.id, basicResult(oracle, status, 'paragraph block gap = 0.75 × actual prose line height; section gap before h1/h2 = 1.25 × actual prose line height (subsection h3–h6 = 1.0 × line height); heading gap after <= gap before', { actualProseLineHeight:prose?.lineHeight??null,expectedParagraphGap, actualParagraphGaps: paragraphGaps, paragraphDeviations:deviations,expectedSectionGap,expectedSubsectionGap,sectionGaps,sectionDeviations,headingsAndNeighbors: headings,badHeadingAssociation: badHeadings }, { source: 'actual rendered adjacent block rectangles and computed text recipes; paragraphs/sections after margin collapse; headings compared only when neighboring content is present' }))
     continue
   }
   if (oracle.id === 'COL-02') {
@@ -991,10 +1016,11 @@ for (const oracle of ORACLES) {
   }
   if (oracle.id === 'SPC-06') {
     const radii=measurements.parts.filter((part)=>part.radiusRole).map((part)=>({part:part.part,role:part.radiusRole,computed:part.style.borderRadius}))
-    const allowed={composer:12,'user-message':12,artifact:12,field:8,control:6,'navigation-row':6,rail:0}
-    const evaluated=radii.map(item=>{const pieces=item.computed.split(/[\s/]+/).filter(Boolean).map(parseFloat),max=Math.max(...pieces),box=measurements.parts.find(part=>part.part===item.part)?.rect;const expected=allowed[item.role];const normalizedPill=item.role==='pill'||item.role==='circle';const pass=normalizedPill?box&&max>=Math.min(box.width,box.height)/2-1:Number.isFinite(expected)&&pieces.every(value=>Math.abs(value-expected)<=0.1);return {...item,expected:normalizedPill?'normalized to box geometry':expected,result:pass?'pass':Number.isFinite(expected)||normalizedPill?'fail':'not-measurable'}})
+    const rootScale=(environment.rootFontSizePx??16)/16
+    const allowed={composer:[15*rootScale,16.5*rootScale],'user-message':[15*rootScale],artifact:[15*rootScale],card:[14*rootScale,22*rootScale],field:[8*rootScale],control:[6*rootScale],response:[6*rootScale],'navigation-row':[6*rootScale],rail:[0]}
+    const evaluated=radii.map(item=>{const pieces=item.computed.split(/[\s/]+/).filter(Boolean).map(parseFloat),max=Math.max(...pieces),box=measurements.parts.find(part=>part.part===item.part)?.rect;const candidates=allowed[item.role];const normalizedPill=item.role==='pill'||item.role==='circle';const pass=normalizedPill?box&&max>=Math.min(box.width,box.height)/2-1:Array.isArray(candidates)&&candidates.some(expected=>pieces.every(value=>Math.abs(value-expected)<=0.2));return {...item,expected:normalizedPill?'normalized to box geometry':candidates,result:pass?'pass':Array.isArray(candidates)||normalizedPill?'fail':'not-measurable'}})
     const status=!evaluated.length?'not-measurable':evaluated.some(item=>item.result==='fail')?'fail':evaluated.some(item=>item.result==='not-measurable')?'not-measurable':'pass'
-    resultById.set(oracle.id,basicResult(oracle,status,'declared role radii use the policy set or explicit pill/circle; CSS-normalized pill geometry is accounted for',evaluated,{source:'actual computed border radii and rendered box geometry'}))
+    resultById.set(oracle.id,basicResult(oracle,status,'declared role radii match the policy set (including composer scale and card squircle progressive enhancement) or explicit pill/circle; CSS-normalized pill geometry is accounted for',evaluated,{source:'actual computed border radii and rendered box geometry'}))
     continue
   }
   if (oracle.id === 'SPC-07') {

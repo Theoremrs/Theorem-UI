@@ -43,8 +43,8 @@ import type {
   ThreadTerminalItem,
 } from '@/lib/theorem/xanadu'
 import { connectorPath } from '@/lib/blocks/annotate/paths'
-import { extractAllBlocks } from './response-blocks'
-import type { ResponseBlock, ResponseBlockKind } from './response-blocks'
+import { extractAllBlocks, parseSettledBlocksPayload } from './response-blocks'
+import type { ResponseBlock } from './response-blocks'
 import {
   ExpressiveTerminalCard,
   XANADU_DRAG_MIME,
@@ -264,34 +264,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         for (const msg of snap.messages) {
           for (const part of msg.parts) {
             if (part.type !== 'response_blocks') continue
-            const payload = part.payload as { blocks?: unknown } | undefined
-            if (!Array.isArray(payload?.blocks)) continue
-            for (const raw of payload.blocks) {
-              if (typeof raw !== 'object' || raw === null) continue
-              const b = raw as Record<string, unknown>
-              if (
-                typeof b.blockId === 'string' &&
-                typeof b.revisionId === 'string' &&
-                typeof b.partId === 'string' &&
-                typeof b.messageId === 'string' &&
-                typeof b.markdown === 'string' &&
-                typeof b.position === 'number'
-              ) {
-                blocks.push({
-                  blockId: b.blockId,
-                  revisionId: b.revisionId,
-                  contentDigest:
-                    typeof b.contentDigest === 'string' ? b.contentDigest : '',
-                  kind: (typeof b.kind === 'string'
-                    ? b.kind
-                    : 'other') as ResponseBlockKind,
-                  markdown: b.markdown,
-                  messageId: b.messageId,
-                  partId: b.partId,
-                  position: b.position,
-                })
-              }
-            }
+            blocks.push(...parseSettledBlocksPayload(part.payload))
           }
         }
         return blocks

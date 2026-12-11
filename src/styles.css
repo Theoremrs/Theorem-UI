@@ -1131,7 +1131,7 @@
 }
 
 .dark {
-  --sheet-shade: color-mix(in srgb, var(--sheet-to), #000 22%);
+  --sheet-shade: color-mix(in oklab, var(--sheet-to), #000 22%);
 }
 
 /* Expressive restores the field's depth; Calm keeps the flatter sheet (design
@@ -1141,11 +1141,11 @@
    everything that samples it, is unchanged. A custom palette keeps its
    validated flat canvas (appearance.css). */
 :root[data-appearance-preset='expressive']:not([data-palette='custom']) {
-  --sheet-top: color-mix(in srgb, var(--sheet-from), #fff 22%);
+  --sheet-top: color-mix(in oklab, var(--sheet-from), #fff 22%);
 }
 :root.dark[data-appearance-preset='expressive']:not([data-palette='custom']) {
-  --sheet-top: color-mix(in srgb, var(--sheet-from), #fff 5%);
-  --sheet-shade: color-mix(in srgb, var(--sheet-to), #000 34%);
+  --sheet-top: color-mix(in oklab, var(--sheet-from), #fff 5%);
+  --sheet-shade: color-mix(in oklab, var(--sheet-to), #000 34%);
 }
 
 /* The field, sized to the whole sheet (--sheet-h, set by the shell) so every
@@ -1428,7 +1428,7 @@
   --lg-refract: 12;
   --lg-clarity: 0.65;
   --lg-body: 0.36;
-  --lg-rim-body: 0.16;
+  --lg-rim-body: var(--lg-body);
   --lg-lift: 0;
   --lg-saturate: 1.35;
   /* Unlit and unstroked (owner, 2026-11-22): every liquid pane loses its
@@ -1475,7 +1475,7 @@
 
 .dark {
   --lg-body: 0.42;
-  --lg-rim-body: 0.22;
+  --lg-rim-body: var(--lg-body);
   --lg-saturate: 1.25;
   --lg-light: 0;
   --lg-sheen: 0;
@@ -1579,6 +1579,15 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+
+  @media (forced-colors: active) {
+    background-color: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* The scroll edge: the conversation and the field soften and fade as they
@@ -1644,6 +1653,13 @@
   }
 
   @supports not (mask-image: none) {
+    &::before,
+    &::after {
+      content: none;
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
     &::before,
     &::after {
       content: none;
@@ -1827,12 +1843,14 @@
    panes of their glass (surface-liquid, glass/menu-glass), so what lies
    behind shows through their thinned body as it does through the surface's. Once the pane draws, the popup's own
    fill, hairline border and inner highlight give way to it. */
-.glass-menu[data-liquid='live'] {
-  background-color: transparent;
-  border-color: transparent;
+@media not (forced-colors: active) {
+  .glass-menu[data-liquid='live'] {
+    background-color: transparent;
+    border-color: transparent;
 
-  &::before {
-    content: none;
+    &::before {
+      content: none;
+    }
   }
 }
 

@@ -1,0 +1,509 @@
+{
+  "spec": "SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1",
+  "story": "response-sources-semantic",
+  "recordedAt": "2026-12-10T18:04:59.770Z",
+  "browser": "Chrome 158.0.8127.89",
+  "humanVisualAssessment": "unassessed",
+  "liveServerMediaRouteChecks": {
+    "arbitraryUrlParamStatus": 400,
+    "unknownTokenStatus": 404
+  },
+  "runs": [
+    {
+      "name": "wide-dark",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "colorScheme": "dark",
+      "screenshot": "docs/plans/evidence/semantic-preview/wide-dark.png",
+      "pageErrors": [],
+      "externalPublisherRequests": [],
+      "appFontRequests": [
+        "https://rsms.me/inter/inter.css"
+      ],
+      "mediaRequestsBeforeExpand": [
+        "/api/link-preview/v1/media?token=story_hero_canvas_01",
+        "/api/link-preview/v1/media?token=story_icon_canvas_01",
+        "/api/link-preview/v1/media?token=story_hero_spec_02",
+        "/api/link-preview/v1/media?token=story_icon_spec_02"
+      ],
+      "mediaRequestsAfterExpand": [
+        "/api/link-preview/v1/media?token=story_hero_canvas_01",
+        "/api/link-preview/v1/media?token=story_icon_canvas_01",
+        "/api/link-preview/v1/media?token=story_hero_spec_02",
+        "/api/link-preview/v1/media?token=story_icon_spec_02",
+        "/api/link-preview/v1/media?token=story_hero_intl_06"
+      ],
+      "metrics": {
+        "paneWidthPx": 608,
+        "columns": 3,
+        "totalSources": 8,
+        "visibleCount": 3,
+        "visibleSourceIds": [
+          "open-canvas",
+          "chatsource:retained:source:spec-v1",
+          "chatsource:retained:source:spec-v2"
+        ],
+        "cardWidths": [
+          196,
+          196,
+          196
+        ],
+        "cardHeights": [
+          197,
+          197,
+          197
+        ],
+        "maxCardAreaPx2": 38514,
+        "maxRowHeightDeltaPx": 0,
+        "layouts": [
+          "card",
+          "card",
+          "card"
+        ],
+        "buttonsInsideCards": 0,
+        "cardFooterChromeCount": 0,
+        "nestedBorderedDescendants": 0,
+        "nestedButtonsInLinks": 0,
+        "persistentActionsAtRest": 0,
+        "leakedPlumbingLabelsAtRest": false,
+        "countText": "3 of 8 sources",
+        "viewAllText": "Show all",
+        "horizontalOverflowPx": 0,
+        "untrustedCardImgCount": null,
+        "curvature": {
+          "cardBorderRadiusPx": 22,
+          "cardCornerShape": "superellipse(2)",
+          "innerMarkBorderRadiusPx": 4
+        },
+        "renderedImages": [
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_canvas_01",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
+          },
+          {
+            "slot": "link-preview-favicon",
+            "src": "/api/link-preview/v1/media?token=story_icon_canvas_01",
+            "complete": true,
+            "naturalWidth": 32,
+            "naturalHeight": 32
+          },
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_spec_02",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
+          },
+          {
+            "slot": "link-preview-favicon",
+            "src": "/api/link-preview/v1/media?token=story_icon_spec_02",
+            "complete": true,
+            "naturalWidth": 32,
+            "naturalHeight": 32
+          },
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_spec_02",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
+          },
+          {
+            "slot": "link-preview-favicon",
+            "src": "/api/link-preview/v1/media?token=story_icon_spec_02",
+            "complete": true,
+            "naturalWidth": 32,
+            "naturalHeight": 32
+          }
+        ],
+        "typography": {
+          "title": {
+            "fontSize": "13.5px",
+            "lineHeight": "16.5px",
+            "fontWeight": "600",
+            "letterSpacing": "-0.243px"
+          },
+          "description": {
+            "fontSize": "12px",
+            "lineHeight": "15.5px",
+            "fontWeight": "450",
+            "letterSpacing": "-0.12px"
+          },
+          "site": {
+            "fontSize": "11.5px",
+            "lineHeight": "15px",
+            "fontWeight": "500",
+            "letterSpacing": "-0.069px"
+          }
+        }
+      },
+      "interaction": {
+        "v2ShowsExactVersion": true,
+        "v2ShowsByteRange": true,
+        "escapeRestoredFocus": true,
+        "canvasNormalizedClean": true,
+        "expandedCount": 8,
+        "expandedIds": [
+          "open-canvas",
+          "chatsource:retained:source:spec-v1",
+          "chatsource:retained:source:spec-v2",
+          "missing-media",
+          "untrusted-media",
+          "intl-cjk-rtl",
+          "overflow-7",
+          "overflow-8"
+        ],
+        "untrustedCardImgCountAfterExpand": 0,
+        "intlHeroLoadedAfterExpand": true,
+        "duplicateEmojiPresent": false,
+        "retainedBodyRequestsBeforeOpen": 0
+      }
+    },
+    {
+      "name": "wide-light",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "colorScheme": "light",
+      "screenshot": "docs/plans/evidence/semantic-preview/wide-light.png",
+      "pageErrors": [],
+      "externalPublisherRequests": [],
+      "appFontRequests": [
+        "https://rsms.me/inter/inter.css"
+      ],
+      "mediaRequestsBeforeExpand": [
+        "/api/link-preview/v1/media?token=story_hero_canvas_01",
+        "/api/link-preview/v1/media?token=story_icon_canvas_01",
+        "/api/link-preview/v1/media?token=story_hero_spec_02",
+        "/api/link-preview/v1/media?token=story_icon_spec_02"
+      ],
+      "mediaRequestsAfterExpand": [
+        "/api/link-preview/v1/media?token=story_hero_canvas_01",
+        "/api/link-preview/v1/media?token=story_icon_canvas_01",
+        "/api/link-preview/v1/media?token=story_hero_spec_02",
+        "/api/link-preview/v1/media?token=story_icon_spec_02"
+      ],
+      "metrics": {
+        "paneWidthPx": 608,
+        "columns": 3,
+        "totalSources": 8,
+        "visibleCount": 3,
+        "visibleSourceIds": [
+          "open-canvas",
+          "chatsource:retained:source:spec-v1",
+          "chatsource:retained:source:spec-v2"
+        ],
+        "cardWidths": [
+          196,
+          196,
+          196
+        ],
+        "cardHeights": [
+          197,
+          197,
+          197
+        ],
+        "maxCardAreaPx2": 38514,
+        "maxRowHeightDeltaPx": 0,
+        "layouts": [
+          "card",
+          "card",
+          "card"
+        ],
+        "buttonsInsideCards": 0,
+        "cardFooterChromeCount": 0,
+        "nestedBorderedDescendants": 0,
+        "nestedButtonsInLinks": 0,
+        "persistentActionsAtRest": 0,
+        "leakedPlumbingLabelsAtRest": false,
+        "countText": "3 of 8 sources",
+        "viewAllText": "Show all",
+        "horizontalOverflowPx": 0,
+        "untrustedCardImgCount": null,
+        "curvature": {
+          "cardBorderRadiusPx": 22,
+          "cardCornerShape": "superellipse(2)",
+          "innerMarkBorderRadiusPx": 4
+        },
+        "renderedImages": [
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_canvas_01",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
+          },
+          {
+            "slot": "link-preview-favicon",
+            "src": "/api/link-preview/v1/media?token=story_icon_canvas_01",
+            "complete": true,
+            "naturalWidth": 32,
+            "naturalHeight": 32
+          },
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_spec_02",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
+          },
+          {
+            "slot": "link-preview-favicon",
+            "src": "/api/link-preview/v1/media?token=story_icon_spec_02",
+            "complete": true,
+            "naturalWidth": 32,
+            "naturalHeight": 32
+          },
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_spec_02",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
+          },
+          {
+            "slot": "link-preview-favicon",
+            "src": "/api/link-preview/v1/media?token=story_icon_spec_02",
+            "complete": true,
+            "naturalWidth": 32,
+            "naturalHeight": 32
+          }
+        ],
+        "typography": {
+          "title": {
+            "fontSize": "13.5px",
+            "lineHeight": "16.5px",
+            "fontWeight": "600",
+            "letterSpacing": "-0.243px"
+          },
+          "description": {
+            "fontSize": "12px",
+            "lineHeight": "15.5px",
+            "fontWeight": "450",
+            "letterSpacing": "-0.12px"
+          },
+          "site": {
+            "fontSize": "11.5px",
+            "lineHeight": "15px",
+            "fontWeight": "500",
+            "letterSpacing": "-0.069px"
+          }
+        }
+      }
+    },
+    {
+      "name": "split-dark",
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "colorScheme": "dark",
+      "screenshot": "docs/plans/evidence/semantic-preview/split-dark.png",
+      "pageErrors": [],
+      "externalPublisherRequests": [],
+      "appFontRequests": [
+        "https://rsms.me/inter/inter.css"
+      ],
+      "mediaRequestsBeforeExpand": [
+        "/api/link-preview/v1/media?token=story_hero_canvas_01",
+        "/api/link-preview/v1/media?token=story_icon_canvas_01",
+        "/api/link-preview/v1/media?token=story_hero_spec_02",
+        "/api/link-preview/v1/media?token=story_icon_spec_02"
+      ],
+      "mediaRequestsAfterExpand": [
+        "/api/link-preview/v1/media?token=story_hero_canvas_01",
+        "/api/link-preview/v1/media?token=story_icon_canvas_01",
+        "/api/link-preview/v1/media?token=story_hero_spec_02",
+        "/api/link-preview/v1/media?token=story_icon_spec_02"
+      ],
+      "metrics": {
+        "paneWidthPx": 420,
+        "columns": 2,
+        "totalSources": 8,
+        "visibleCount": 2,
+        "visibleSourceIds": [
+          "open-canvas",
+          "chatsource:retained:source:spec-v1"
+        ],
+        "cardWidths": [
+          204,
+          204
+        ],
+        "cardHeights": [
+          201,
+          201
+        ],
+        "maxCardAreaPx2": 41030,
+        "maxRowHeightDeltaPx": 0,
+        "layouts": [
+          "card",
+          "card"
+        ],
+        "buttonsInsideCards": 0,
+        "cardFooterChromeCount": 0,
+        "nestedBorderedDescendants": 0,
+        "nestedButtonsInLinks": 0,
+        "persistentActionsAtRest": 0,
+        "leakedPlumbingLabelsAtRest": false,
+        "countText": "2 of 8 sources",
+        "viewAllText": "Show all",
+        "horizontalOverflowPx": 0,
+        "untrustedCardImgCount": null,
+        "curvature": {
+          "cardBorderRadiusPx": 22,
+          "cardCornerShape": "superellipse(2)",
+          "innerMarkBorderRadiusPx": 4
+        },
+        "renderedImages": [
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_canvas_01",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
+          },
+          {
+            "slot": "link-preview-favicon",
+            "src": "/api/link-preview/v1/media?token=story_icon_canvas_01",
+            "complete": true,
+            "naturalWidth": 32,
+            "naturalHeight": 32
+          },
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_spec_02",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
+          },
+          {
+            "slot": "link-preview-favicon",
+            "src": "/api/link-preview/v1/media?token=story_icon_spec_02",
+            "complete": true,
+            "naturalWidth": 32,
+            "naturalHeight": 32
+          }
+        ],
+        "typography": {
+          "title": {
+            "fontSize": "13.5px",
+            "lineHeight": "16.5px",
+            "fontWeight": "600",
+            "letterSpacing": "-0.243px"
+          },
+          "description": {
+            "fontSize": "12px",
+            "lineHeight": "15.5px",
+            "fontWeight": "450",
+            "letterSpacing": "-0.12px"
+          },
+          "site": {
+            "fontSize": "11.5px",
+            "lineHeight": "15px",
+            "fontWeight": "500",
+            "letterSpacing": "-0.069px"
+          }
+        }
+      }
+    },
+    {
+      "name": "narrow-dark",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "colorScheme": "dark",
+      "screenshot": "docs/plans/evidence/semantic-preview/narrow-dark.png",
+      "pageErrors": [],
+      "externalPublisherRequests": [],
+      "appFontRequests": [
+        "https://rsms.me/inter/inter.css"
+      ],
+      "mediaRequestsBeforeExpand": [
+        "/api/link-preview/v1/media?token=story_hero_canvas_01",
+        "/api/link-preview/v1/media?token=story_icon_canvas_01"
+      ],
+      "mediaRequestsAfterExpand": [
+        "/api/link-preview/v1/media?token=story_hero_canvas_01",
+        "/api/link-preview/v1/media?token=story_icon_canvas_01"
+      ],
+      "metrics": {
+        "paneWidthPx": 348,
+        "columns": 1,
+        "totalSources": 8,
+        "visibleCount": 1,
+        "visibleSourceIds": [
+          "open-canvas"
+        ],
+        "cardWidths": [
+          232
+        ],
+        "cardHeights": [
+          217
+        ],
+        "maxCardAreaPx2": 50315,
+        "maxRowHeightDeltaPx": 0,
+        "layouts": [
+          "card"
+        ],
+        "buttonsInsideCards": 0,
+        "cardFooterChromeCount": 0,
+        "nestedBorderedDescendants": 0,
+        "nestedButtonsInLinks": 0,
+        "persistentActionsAtRest": 0,
+        "leakedPlumbingLabelsAtRest": false,
+        "countText": "1 of 8 sources",
+        "viewAllText": "Show all",
+        "horizontalOverflowPx": 0,
+        "untrustedCardImgCount": null,
+        "curvature": {
+          "cardBorderRadiusPx": 22,
+          "cardCornerShape": "superellipse(2)",
+          "innerMarkBorderRadiusPx": 4
+        },
+        "renderedImages": [
+          {
+            "slot": "link-preview-image",
+            "src": "/api/link-preview/v1/media?token=story_hero_canvas_01",
+            "complete": true,
+            "naturalWidth": 768,
+            "naturalHeight": 432
+          },
+          {
+            "slot": "link-preview-favicon",
+            "src": "/api/link-preview/v1/media?token=story_icon_canvas_01",
+            "complete": true,
+            "naturalWidth": 32,
+            "naturalHeight": 32
+          }
+        ],
+        "typography": {
+          "title": {
+            "fontSize": "13.5px",
+            "lineHeight": "16.5px",
+            "fontWeight": "600",
+            "letterSpacing": "-0.243px"
+          },
+          "description": {
+            "fontSize": "12px",
+            "lineHeight": "15.5px",
+            "fontWeight": "450",
+            "letterSpacing": "-0.12px"
+          },
+          "site": {
+            "fontSize": "11.5px",
+            "lineHeight": "15px",
+            "fontWeight": "500",
+            "letterSpacing": "-0.069px"
+          }
+        }
+      }
+    }
+  ]
+}

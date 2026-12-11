@@ -15,6 +15,15 @@
 // this browser. When it serves one, this store becomes its cache.
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import {
+  DEFAULT_SIDEBAR_ROW_LAYOUT,
+  resolveSidebarRowLayout,
+  serializeSidebarRowLayout,
+} from './thread-row-layout'
+import type {
+  SidebarRowLayout,
+  StoredSidebarRowLayout,
+} from './thread-row-layout'
 
 export type PinKind = 'thread' | 'project'
 export type Pin = { kind: PinKind; id: string }
@@ -153,6 +162,8 @@ type SidebarPrefs = {
   /** Session id → type id, only for sessions whose type the person chose. */
   sessionTypes: Readonly<Record<string, string>>
   customTypes: readonly SessionType[]
+  /** Composable 3-band thread row layout (Top / Middle / Bottom / Hidden + Spacers). */
+  rowLayout: SidebarRowLayout
   togglePin: (pin: Pin) => void
   movePin: (from: number, to: number) => void
   /** Drops pins whose session or project no longer exists, once the organization says so. */
@@ -165,6 +176,10 @@ type SidebarPrefs = {
   }) => string
   updateType: (id: string, change: { label?: string; mark?: TypeMark }) => void
   removeType: (id: string) => void
+  setRowLayout: (
+    next: SidebarRowLayout | ((current: SidebarRowLayout) => SidebarRowLayout),
+  ) => void
+  resetRowLayout: () => void
 }
 
 export const useSidebarPrefs = create<SidebarPrefs>()(
@@ -173,6 +188,7 @@ export const useSidebarPrefs = create<SidebarPrefs>()(
       pins: [],
       sessionTypes: {},
       customTypes: [],
+      rowLayout: DEFAULT_SIDEBAR_ROW_LAYOUT,
       togglePin: (pin) => set((s) => ({ pins: togglePin(s.pins, pin) })),
       movePin: (from, to) => set((s) => ({ pins: movePin(s.pins, from, to) })),
       prunePins: (exists) =>
@@ -211,15 +227,42 @@ export const useSidebarPrefs = create<SidebarPrefs>()(
             Object.entries(s.sessionTypes).filter(([, t]) => t !== id),
           ),
         })),
+      setRowLayout: (next) =>
+        set((s) => ({
+          rowLayout: resolveSidebarRowLayout(
+            typeof next === 'function' ? next(s.rowLayout) : next,
+          ),
+        })),
+      resetRowLayout: () => set({ rowLayout: DEFAULT_SIDEBAR_ROW_LAYOUT }),
     }),
     {
       name: 'theorem-sidebar-prefs',
       version: 1,
-      partialize: ({ pins, sessionTypes, customTypes }) => ({
+      partialize: ({ pins, sessionTypes, customTypes, rowLayout }) => ({
         pins,
         sessionTypes,
         customTypes,
+        rowLayout: serializeSidebarRowLayout(rowLayout),
       }),
+      merge: (persisted, current) => {
+        const stored = (persisted ?? {}) as Partial<{
+          pins: readonly Pin[]
+          sessionTypes: Readonly<Record<string, string>>
+          customTypes: readonly SessionType[]
+          rowLayout: StoredSidebarRowLayout
+        }>
+        return {
+          ...current,
+          ...(Array.isArray(stored.pins) ? { pins: stored.pins } : {}),
+          ...(stored.sessionTypes && typeof stored.sessionTypes === 'object'
+            ? { sessionTypes: stored.sessionTypes }
+            : {}),
+          ...(Array.isArray(stored.customTypes)
+            ? { customTypes: stored.customTypes }
+            : {}),
+          rowLayout: resolveSidebarRowLayout(stored.rowLayout),
+        }
+      },
     },
   ),
 )

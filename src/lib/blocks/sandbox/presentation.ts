@@ -18,6 +18,21 @@ export function applyPresentation(presentation: Presentation): void {
   root.dataset.theoremPresentation = presentation.mode
   root.style.setProperty('--theorem-available-width', `${presentation.width}px`)
   root.style.setProperty('--theorem-available-height', `${presentation.height}px`)
+  const safe = presentation.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 }
+  const clear = presentation.clearBounds ?? {
+    x: safe.left,
+    y: safe.top,
+    width: Math.max(0, presentation.width - safe.left - safe.right),
+    height: Math.max(0, presentation.height - safe.top - safe.bottom),
+  }
+  root.style.setProperty('--theorem-safe-area-top', `${safe.top}px`)
+  root.style.setProperty('--theorem-safe-area-right', `${safe.right}px`)
+  root.style.setProperty('--theorem-safe-area-bottom', `${safe.bottom}px`)
+  root.style.setProperty('--theorem-safe-area-left', `${safe.left}px`)
+  root.style.setProperty('--theorem-clear-x', `${clear.x}px`)
+  root.style.setProperty('--theorem-clear-y', `${clear.y}px`)
+  root.style.setProperty('--theorem-clear-width', `${clear.width}px`)
+  root.style.setProperty('--theorem-clear-height', `${clear.height}px`)
   for (const listener of listeners) listener(presentation)
   window.dispatchEvent(new Event(PRESENTATION_EVENT))
 }

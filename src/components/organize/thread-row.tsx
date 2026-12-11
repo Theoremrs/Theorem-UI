@@ -1,4 +1,4 @@
-// SOURCING: coss ui sidebar and collapsible, @dnd-kit/core useDraggable (a row carries its thread to another project), Base UI ContextMenu with coss menu parts, @tanstack/react-router Link, assistant-ui (the open thread's run state), thread-tree (the thread's last reply, for unread), date-fns for a sleeping thread's wake time. A row is one session: conversation branches (edits, regenerations) stay inside the conversation, and only forked sessions nest (docs/plans/projects-sidebar-and-session-graph.md §2.2, §4.3).
+// SOURCING: coss ui sidebar and collapsible, @dnd-kit/core useDraggable (a row carries its thread to another project), Base UI ContextMenu with coss menu parts, @tanstack/react-router Link, assistant-ui (the open thread's run state), thread-tree (the thread's last reply, for unread), date-fns for a sleeping thread's wake time, and T3 Code's composable 3-band row architecture (thread-row-bands.tsx, SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 N-03..N-06).
 import { ThreadListItemPrimitive, useAuiState } from '@assistant-ui/react'
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { useDraggable } from '@dnd-kit/core'
@@ -6,10 +6,8 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { format, isToday, isTomorrow } from 'date-fns'
 import { useContext, createContext, useEffect, useRef, useState } from 'react'
 import {
-  OriginMark,
   ThreadListItemByRemoteId,
   TreeGuide,
-  originLabel,
 } from '@/components/assistant-ui/elements/thread-list.aui'
 import {
   Collapsible,
@@ -17,31 +15,50 @@ import {
   CollapsibleTrigger,
 } from '@/components/coss/collapsible'
 import { Input } from '@/components/coss/input'
-import { Menu, MenuPopup, MenuTrigger } from '@/components/coss/menu'
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from '@/components/coss/menu'
 import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from '@/components/coss/sidebar'
 import { Icon } from '@/components/icons'
+import { useTenant } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
 import { useSeen } from '@/hooks/use-seen'
 import {
-  attentionLabel,
   primaryProjectId,
+  projectToOpenIn,
   useThreadEdits,
   useMarkSeen,
 } from '@/lib/theorem/organization'
 import type {
+  Glyph,
   Later,
   OrganizedViews,
+  OrganizeEvent,
   ProjectEntry,
   ThreadEntry,
 } from '@/lib/theorem/organization'
+import {
+  DEFAULT_SESSION_TYPE,
+  isPinned,
+  useSessionType,
+  useSidebarPrefs,
+} from '@/lib/theorem/sidebar-prefs'
+import { formatRelativeThreadAge } from '@/lib/theorem/thread-row-layout'
 import { useStartThreadFrom, useThreadTree } from '@/lib/theorem/thread-tree'
 import { useSeenThreads } from '@/lib/theorem/seen-threads'
 import { cn } from '@/lib/utils'
 import { appearancePair } from '@/lib/appearance-policy'
-import { SessionGlyph } from './glyphs'
+import { ComposableThreadRowContent } from './thread-row-bands'
+import type { ThreadRowStatusInfo } from './thread-row-bands'
+import { ThreadHoverCardTrigger } from './thread-hover-card'
+import type { ThreadHoverCardData } from './thread-hover-card'
 import { ThreadMenuItems } from './thread-menu'
 
 /** A nested row: indented, with no guide line or tick (owner, 2026-11-24). */
@@ -56,6 +73,12 @@ export type TreeContext = {
   served: boolean
   /** When the tree was last read: the clock a row measures its age against. */
   readAtMs: number
+  /** Recent librarian events, used for optional real model-vendor attribution when present. */
+  recentEvents?: readonly OrganizeEvent[]
+  /** True while any thread or project drag is active in the sidebar, suppressing hover popups. */
+  draggingAny?: boolean
+  /** Opens the "Sidebar thread rows" customization dialog from a row or header menu. */
+  onCustomizeRows?: () => void
 }
 
 export const OrganizeTree = createContext<TreeContext | null>(null)
@@ -65,6 +88,21 @@ const useTree = () => {
   if (!tree)
     throw new Error('A thread row renders inside the organized sidebar')
   return tree
+}
+
+const GLYPH_LABELS: Partial<Record<Glyph, string>> = {
+  code: 'Code',
+  layout: 'Layout',
+  stack: 'Architecture',
+  graph: 'Graph',
+  doc: 'Docs',
+  data: 'Data',
+  image: 'Design',
+  terminal: 'Terminal',
+  bug: 'Bugfix',
+  research: 'Research',
+  map: 'Atlas',
+  todo: 'Tasks',
 }
 
 const wakeLabel = (later: Later, views: OrganizedViews) => {
@@ -78,54 +116,17 @@ const wakeLabel = (later: Later, views: OrganizedViews) => {
   return format(at, 'MMM d')
 }
 
-/**
- * The row's trailing mark, as the owner's sidebar reference draws it: a dot
- * when it needs someone, a spinner while it runs, nothing at rest. The row
- * has no hover tooltip; its marks carry their meaning as screen-reader text.
- */
-function StatusMark({
-  thread,
-  running,
-  hint,
-}: {
-  thread: ThreadEntry
-  running: boolean
-  hint?: string
-}) {
-  const [reason] = thread.attention.reasons
-  if (hint)
-    return (
-      <span
-        data-appearance-recipe="metadata"
-        className="max-w-24 shrink-0 truncate text-ink-muted group-hover/thread:invisible group-has-data-popup-open/thread:invisible"
-      >
-        {hint}
-      </span>
-    )
-  if (reason)
-    return (
-      <span
-        className="flex size-5 shrink-0 items-center justify-center group-hover/thread:invisible group-has-data-popup-open/thread:invisible"
-      >
-        <span aria-hidden className="size-2 rounded-full bg-attention" />
-        <span className="sr-only">
-          , {reason.kind === 'failed' ? 'failed' : attentionLabel(reason)}
-        </span>
-      </span>
-    )
-  if (running)
-    return (
-      <span
-        className="flex size-5 shrink-0 items-center justify-center group-hover/thread:invisible group-has-data-popup-open/thread:invisible"
-      >
-        <span
-          aria-hidden
-          className="size-3 animate-spin rounded-full border-[1.5px] border-ink-faint border-t-ink-muted motion-reduce:animate-none"
-        />
-        <span className="sr-only">, running</span>
-      </span>
-    )
-  return null
+function resolveModelRef(
+  threadId: string,
+  events?: readonly OrganizeEvent[],
+): string | undefined {
+  if (!events) return undefined
+  for (const ev of events) {
+    if (ev.threadId === threadId && ev.evidence?.model) {
+      return ev.evidence.model
+    }
+  }
+  return undefined
 }
 
 export function RenameField({
@@ -140,7 +141,15 @@ export function RenameField({
   onCommit: (title: string) => void
 }) {
   const [value, setValue] = useState(title)
+  const inputRef = useRef<HTMLInputElement>(null)
   const settled = useRef(false)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      inputRef.current?.focus()
+      inputRef.current?.select()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
   const commit = () => {
     if (settled.current) return
     settled.current = true
@@ -150,18 +159,23 @@ export function RenameField({
   }
   return (
     <Input
+      ref={inputRef}
       autoFocus
       size="sm"
       aria-label={label}
       value={value}
-      className="h-7"
+      className="min-h-(--appearance-navigation-min,2.25rem) w-full"
       onFocus={(event) => event.target.select()}
       onChange={(event) => setValue(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return
-        if (event.key === 'Enter') commit()
-        else if (event.key === 'Escape') {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+          return
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          commit()
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
           settled.current = true
           onDone()
         }
@@ -170,16 +184,16 @@ export function RenameField({
   )
 }
 
-/**
- * One session where it is listed. A thread in several projects shows in each;
- * the pill glides to the one in its primary project and the others tint, so
- * every occurrence reads as open. Sessions forked from it open under it; its
- * own conversation branches never do.
- */
 type ThreadRowProps = {
   thread: ThreadEntry
-  /** The project this occurrence is listed under, or a quick view. */
+  /** The project this occurrence is listed under, or a quick view (`pinned`, `unsorted`, `settled`). */
   place: string
+  /** T3 row variant: `card` for 3-band top-level/pinned cards; `folder` for sub-rows under a project header. */
+  variant?: 'card' | 'folder'
+  /** Optional pin order controls when rendered in the Pinned section. */
+  pinOrder?: { index: number; count: number }
+  /** Marks older settled rows with calmer resting contrast. */
+  settled?: boolean
   childThreads?: readonly ThreadEntry[]
   /** Every thread's forks in this list, so a fork of a fork nests too. */
   childrenOf?: ReadonlyMap<string, readonly ThreadEntry[]>
@@ -188,10 +202,6 @@ type ThreadRowProps = {
   nested?: boolean
 }
 
-/**
- * One session where it is listed, as an assistant-ui thread-list item: the
- * row takes the runtime's item for its thread once the runtime lists it.
- */
 export function ThreadRow(props: ThreadRowProps) {
   return (
     <ThreadListItemByRemoteId remoteId={props.thread.threadId}>
@@ -203,29 +213,48 @@ export function ThreadRow(props: ThreadRowProps) {
 function Row({
   thread,
   place,
+  variant = 'folder',
+  pinOrder,
+  settled = false,
   childThreads = [],
   childrenOf,
-  hint,
   nested = false,
   scoped,
 }: ThreadRowProps & { scoped: boolean }) {
-  const { projects, views, served } = useTree()
+  const {
+    projects,
+    views,
+    served,
+    readAtMs,
+    recentEvents,
+    draggingAny,
+    onCustomizeRows,
+  } = useTree()
+  const tenant = useTenant()
+  const rowLayout = useSidebarPrefs((s) => s.rowLayout)
+  const pins = useSidebarPrefs((s) => s.pins)
+  const movePin = useSidebarPrefs((s) => s.movePin)
+  const sessionType = useSessionType(thread.threadId)
+  const isThreadPinned = isPinned(pins, {
+    kind: 'thread',
+    id: thread.threadId,
+  })
+
   const navigate = useNavigate()
   const { threadId: openId } = useParams({ strict: false })
   const isOpen = openId === thread.threadId
   const openHere = useAuiState((s) => s.thread.isRunning)
-  // Outside its own scope the item is the open thread's.
   const itemRunning = useAuiState((s) => s.threadListItem.isRunning)
   const running =
-    thread.attention.running ||
-    (scoped ? itemRunning : isOpen && openHere)
+    thread.attention.running || (scoped ? itemRunning : isOpen && openHere)
 
   const ref = useRef<HTMLLIElement>(null)
   const seen = useSeen(ref)
   const lastVisit = useSeenThreads((state) => state.at[thread.threadId])
-  // An unread badge is only possible after a visit and newer activity.
   const checkUnread =
-    seen && !isOpen && lastVisit !== undefined &&
+    seen &&
+    !isOpen &&
+    lastVisit !== undefined &&
     (thread.lastMessageAtMs === undefined || thread.lastMessageAtMs > lastVisit)
   const {
     data: tree,
@@ -237,9 +266,7 @@ function Row({
     lastVisit !== undefined &&
     tree?.lastReplyAtMs !== undefined &&
     tree.lastReplyAtMs > lastVisit
-  // The organization index can notice a new message before this row's cached
-  // branch data expires. Refresh once per changed index timestamp, irrespective
-  // of any clock difference between the browser and server.
+
   const observedLastMessageAt = useRef(thread.lastMessageAtMs)
   useEffect(() => {
     if (
@@ -251,16 +278,23 @@ function Row({
     observedLastMessageAt.current = thread.lastMessageAtMs
     void refetch()
   }, [checkUnread, dataUpdatedAt, thread.lastMessageAtMs, refetch])
+
   const hasChildren = childThreads.length > 0
   const [expanded, setExpanded] = useState(true)
   const [renaming, setRenaming] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [contextMenuOpen, setContextMenuOpen] = useState(false)
+  const dragFrom =
+    place === 'pinned' || place === 'settled'
+      ? (thread.memberships[0]?.projectId ?? 'unsorted')
+      : place
   const {
     setNodeRef: dragRef,
     listeners: dragListeners,
     isDragging,
   } = useDraggable({
     id: `${place}|${thread.threadId}`,
-    data: { thread, from: place } satisfies RowDrag,
+    data: { thread, from: dragFrom } satisfies RowDrag,
     disabled: renaming,
   })
 
@@ -268,26 +302,159 @@ function Row({
   const edits = useThreadEdits()
   const canStartFrom = !running && !startThread.isPending
 
+  const askedProject = useShell((s) => s.askedProject)
+  const activeOccurrenceProject = projectToOpenIn(
+    thread,
+    askedProject?.threadId === thread.threadId
+      ? askedProject.projectId
+      : undefined,
+  )
+
   const leave = () => {
     if (isOpen) void navigate({ to: '/' })
   }
-  const toProject = () =>
-    useShell.getState().setProjectId(primaryProjectId(thread))
+  const toProject = () => {
+    const shell = useShell.getState()
+    const target =
+      place !== 'unsorted' && place !== 'pinned' && place !== 'settled'
+        ? place
+        : thread.memberships[0]?.projectId
+    shell.askProject(
+      target ? { threadId: thread.threadId, projectId: target } : undefined,
+    )
+    shell.setProjectId(projectToOpenIn(thread, target))
+  }
 
-  // The row is the session, whichever of its conversation versions is selected.
-  // A row in the primary project takes the gliding pill, the rest tint.
   const current = isOpen
-  const primary = place === primaryProjectId(thread)
-  const hintText = !hint
-    ? undefined
-    : hint === 'later' && thread.later
+  const primary =
+    place === 'pinned'
+      ? true
+      : place === activeOccurrenceProject ||
+        (place === 'unsorted' && thread.memberships.length === 0)
+
+  const ageLabel =
+    readAtMs > 0
+      ? formatRelativeThreadAge(
+          thread.lastMessageAtMs ?? thread.createdAtMs,
+          readAtMs,
+        )
+      : null
+
+  const [primaryReason] = thread.attention.reasons
+  let status: ThreadRowStatusInfo | null = null
+  if (primaryReason?.kind === 'failed') {
+    status = { kind: 'failed', label: 'Failed' }
+  } else if (primaryReason?.kind === 'approval') {
+    status = { kind: 'approval', label: 'Approval' }
+  } else if (
+    primaryReason?.kind === 'review' ||
+    primaryReason?.kind === 'pending_turn'
+  ) {
+    status = {
+      kind: 'input',
+      label: primaryReason.kind === 'review' ? 'Input' : 'Waiting',
+    }
+  } else if (running) {
+    const runAge =
+      readAtMs > 0
+        ? formatRelativeThreadAge(
+            thread.lastMessageAtMs ?? thread.createdAtMs,
+            readAtMs,
+          )
+        : null
+    status = {
+      kind: 'working',
+      label: runAge && runAge !== 'now' ? `Working ${runAge}` : 'Working',
+    }
+  } else if (unread) {
+    status = { kind: 'done', label: 'Done' }
+  } else if (thread.later) {
+    status = { kind: 'scheduled', label: wakeLabel(thread.later, views) }
+  }
+
+  const primaryProjId = primaryProjectId(thread)
+  const primaryProject = projects.find(
+    (p) => p.projectId === primaryProjId && !p.isInbox,
+  )
+
+  const branchLabel =
+    sessionType.id !== DEFAULT_SESSION_TYPE
+      ? sessionType.label
+      : thread.glyph
+        ? GLYPH_LABELS[thread.glyph]
+        : undefined
+
+  const outputsLabel =
+    primaryReason?.kind === 'review'
+      ? primaryReason.optionCount > 1
+        ? `Review · ${primaryReason.optionCount}`
+        : 'Review'
+      : undefined
+
+  const subagentsLabel =
+    thread.later?.condition.kind === 'thread'
       ? wakeLabel(thread.later, views)
       : undefined
 
+  const environmentLabel =
+    variant === 'card' && tenant ? tenant : undefined
+
+  const modelRef = resolveModelRef(thread.threadId, recentEvents)
+  const providerVendor = modelRef?.split('/')[0] || undefined
+
+  const originSourceTitle = thread.origin?.threadId
+    ? views.byId.get(thread.origin.threadId)?.title
+    : undefined
+  const originText = thread.origin
+    ? thread.origin.kind === 'forked'
+      ? originSourceTitle
+        ? `Forked from ${originSourceTitle}`
+        : 'Forked session'
+      : originSourceTitle
+        ? `Continued from ${originSourceTitle}`
+        : 'Continued session'
+    : undefined
+
+  let statusDetail: string | undefined
+  if (primaryReason?.kind === 'review') {
+    statusDetail =
+      primaryReason.optionCount > 1
+        ? `Waiting for input · ${primaryReason.title} (${primaryReason.optionCount} options)`
+        : `Waiting for input · ${primaryReason.title}`
+  } else if (primaryReason?.kind === 'approval') {
+    statusDetail = `Approval needed · ${primaryReason.toolName}`
+  } else if (primaryReason?.kind === 'failed') {
+    statusDetail = 'Run failed'
+  } else if (thread.later) {
+    statusDetail = `Scheduled · ${wakeLabel(thread.later, views)}`
+  } else {
+    statusDetail = status?.label
+  }
+
   const items = (
     <>
+      {pinOrder && (
+        <>
+          <MenuItem
+            disabled={pinOrder.index === 0}
+            onClick={() => movePin(pinOrder.index, pinOrder.index - 1)}
+          >
+            <Icon.ArrowUp className="size-4" />
+            Move up in Pinned
+          </MenuItem>
+          <MenuItem
+            disabled={pinOrder.index === pinOrder.count - 1}
+            onClick={() => movePin(pinOrder.index, pinOrder.index + 1)}
+          >
+            <Icon.ArrowDown className="size-4" />
+            Move down in Pinned
+          </MenuItem>
+          <MenuSeparator />
+        </>
+      )}
       <ThreadMenuItems
         thread={thread}
+        fromPlace={dragFrom}
         projects={projects}
         running={views.running}
         served={served}
@@ -308,23 +475,53 @@ function Row({
           leave()
         }}
       />
+      {onCustomizeRows && (
+        <>
+          <MenuSeparator />
+          <MenuItem onClick={onCustomizeRows}>
+            <Icon.Settings className="size-4" />
+            Customize thread rows…
+          </MenuItem>
+        </>
+      )}
     </>
   )
 
   const title = thread.title || 'New chat'
+  const hoverPayload: ThreadHoverCardData = {
+    threadId: thread.threadId,
+    title,
+    projectId: primaryProject?.projectId,
+    projectTitle: primaryProject?.title,
+    projectOutputCount: primaryProject?.outputCount,
+    workspaceLabel: tenant ?? undefined,
+    topicLabel: branchLabel,
+    originText,
+    modelRef,
+    status,
+    statusDetail,
+    summaryText: thread.summary?.text,
+  }
   return (
-    <SidebarMenuSubItem ref={ref} className={cn('group/thread', TREE_TICK)}>
+    <SidebarMenuSubItem
+      ref={ref}
+      data-actions-open={menuOpen || undefined}
+      className={cn('group/thread', TREE_TICK)}
+    >
       <Collapsible open={expanded} onOpenChange={setExpanded}>
-        <ContextMenu.Root>
+        <ContextMenu.Root
+          open={contextMenuOpen}
+          onOpenChange={setContextMenuOpen}
+        >
           <ContextMenu.Trigger
             render={
               scoped ? (
                 <ThreadListItemPrimitive.Root
                   data-slot="aui_thread-list-item"
-                  className="relative flex items-center"
+                  className="relative flex w-full min-w-0 items-center"
                 />
               ) : (
-                <div className="relative flex items-center" />
+                <div className="relative flex w-full min-w-0 items-center" />
               )
             }
           >
@@ -340,95 +537,118 @@ function Row({
                 }
               />
             ) : (
-              <SidebarMenuSubButton
-                ref={dragRef}
-                {...dragListeners}
-                data-organize-row={
-                  current ? (primary ? 'primary' : 'also') : undefined
-                }
-                aria-current={current || undefined}
-                data-appearance-part="navigation-row"
-                data-appearance-recipe="ui.label"
-                data-appearance-radius-role="control"
-                data-unread={unread || undefined}
-                {...appearancePair(
-                  'primary',
-                  current ? 'selected' : 'navigation',
-                )}
-                className={cn(
-                  'h-8 w-full translate-x-0 pe-1 data-[organize-row=also]:bg-hover sm:h-8',
-                  'relative z-[1] hover:bg-hover',
-                  isDragging && 'opacity-40',
-                )}
-                render={
-                  <Link
-                    draggable={false}
-                    to="/c/$threadId"
-                    params={{ threadId: thread.threadId }}
-                    // Opening keeps the selected conversation version.
-                    onClick={toProject}
+              <div className="relative flex w-full min-w-0 items-center">
+                <ThreadHoverCardTrigger
+                  payload={hoverPayload}
+                  disabled={
+                    isDragging ||
+                    Boolean(draggingAny) ||
+                    menuOpen ||
+                    contextMenuOpen
+                  }
+                  render={
+                    <SidebarMenuSubButton
+                      ref={dragRef}
+                      {...dragListeners}
+                      data-organize-row={
+                        current ? (primary ? 'primary' : 'also') : undefined
+                      }
+                      aria-current={current || undefined}
+                      data-appearance-part="navigation-row"
+                      data-appearance-recipe="ui.label"
+                      data-appearance-radius-role="control"
+                      data-unread={unread || undefined}
+                      data-row-card={variant === 'card' ? 'true' : undefined}
+                      {...appearancePair(
+                        'primary',
+                        current ? 'selected' : 'navigation',
+                      )}
+                      className={cn(
+                        'min-h-(--appearance-navigation-min,2.25rem) h-auto w-full min-w-0 translate-x-0 font-normal data-[organize-row=also]:bg-hover',
+                        variant === 'card'
+                          ? 'px-2.5 py-2'
+                          : nested
+                            ? 'ps-11 pe-2.5 py-1.5'
+                            : 'ps-8 pe-2.5 py-1.5',
+                        'relative z-[1] hover:bg-hover group-hover/thread:bg-hover group-data-[actions-open]/thread:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                        current &&
+                          'bg-selected/85 group-hover/thread:bg-selected ring-separator/60 ring-1 ring-inset',
+                        isDragging && 'opacity-40',
+                      )}
+                      render={
+                        <Link
+                          draggable={false}
+                          to="/c/$threadId"
+                          params={{ threadId: thread.threadId }}
+                          onClick={toProject}
+                        />
+                      }
+                    />
+                  }
+                >
+                  <ComposableThreadRowContent
+                    variant={variant}
+                    layout={rowLayout}
+                    data={{
+                      title,
+                      projectName: primaryProject?.title,
+                      environmentLabel,
+                      originKind: thread.origin?.kind,
+                      showOriginMark: !nested,
+                      branchLabel,
+                      outputsLabel,
+                      subagentsLabel,
+                      providerVendor,
+                      status,
+                      ageLabel,
+                      pinned: isThreadPinned && variant === 'card',
+                      unread,
+                      isActive: current,
+                      isReceded: settled,
+                    }}
                   />
-                }
-              >
-                <SessionGlyph
-                  threadId={thread.threadId}
-                  className="text-ink-muted"
-                />
+                </ThreadHoverCardTrigger>
                 <span
+                  data-slot="thread-row-actions"
                   className={cn(
-                    'min-w-0 flex-1 truncate',
-                    unread && 'font-semibold',
-                    // A reply being written shows where it is.
-                    running && 'shimmer motion-reduce:animate-none',
+                    'pointer-events-none absolute top-1.5 end-1.5 z-[2] flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity',
+                    'group-hover/thread:pointer-events-auto group-hover/thread:opacity-100',
+                    'has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100',
+                    hasChildren && 'pointer-events-auto',
+                    menuOpen && 'pointer-events-auto opacity-100',
+                    'pointer-coarse:pointer-events-auto pointer-coarse:opacity-100',
                   )}
                 >
-                  {thread.origin && !nested && (
-                    // Provenance, not ancestry: a continuation, or a fork
-                    // whose source is not listed here.
-                    <OriginMark kind={thread.origin.kind} />
+                  {hasChildren && (
+                    <CollapsibleTrigger
+                      aria-label={expanded ? 'Collapse' : 'Expand'}
+                      className="group/branches text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus bg-hover/85 flex size-6 items-center justify-center rounded-sm backdrop-blur-xs outline-none focus-visible:outline-2 pointer-coarse:size-11"
+                    >
+                      <Icon.ChevronRight className="size-3.5 transition-transform duration-(--duration-snap) ease-snap group-data-panel-open/branches:rotate-90" />
+                    </CollapsibleTrigger>
                   )}
-                  {title}
-                  {thread.origin && (
-                    <span className="sr-only">
-                      , {originLabel[thread.origin.kind]}
-                    </span>
-                  )}
+                  <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+                    <MenuTrigger
+                      aria-label={`More options for ${title}`}
+                      className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus data-popup-open:bg-selected bg-hover/85 flex size-6 items-center justify-center rounded-sm backdrop-blur-xs outline-none focus-visible:outline-2 pointer-coarse:size-11"
+                    >
+                      <Icon.More className="size-3.5" />
+                    </MenuTrigger>
+                    <MenuPopup
+                      side="right"
+                      align="start"
+                      className="min-w-48"
+                    >
+                      {items}
+                    </MenuPopup>
+                  </Menu>
                 </span>
-                {unread && (
-                  <span className="shrink-0">
-                    <Icon.Chat aria-hidden className="size-3.5" />
-                    <span className="sr-only">, unread reply</span>
-                  </span>
-                )}
-                <StatusMark thread={thread} running={running} hint={hintText} />
-              </SidebarMenuSubButton>
-            )}
-            {!renaming && (
-              <span className="absolute inset-y-0 end-0.5 z-[2] flex items-center gap-0.5">
-                {hasChildren && (
-                  <CollapsibleTrigger
-                    aria-label={expanded ? 'Collapse' : 'Expand'}
-                    className="group/branches hidden size-5 items-center justify-center rounded-sm text-ink-muted group-hover/thread:flex hover:text-ink focus-visible:flex focus-visible:outline-2 focus-visible:outline-focus"
-                  >
-                    <Icon.ChevronRight className="size-3.5 transition-transform duration-(--duration-snap) ease-snap group-data-panel-open/branches:rotate-90" />
-                  </CollapsibleTrigger>
-                )}
-                <Menu>
-                  <MenuTrigger
-                    aria-label={`More options for ${title}`}
-                    className="flex size-5 items-center justify-center rounded-sm text-ink-muted opacity-0 outline-none group-hover/thread:opacity-100 hover:bg-selected hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-selected data-popup-open:opacity-100"
-                  >
-                    <Icon.More className="size-3.5" />
-                  </MenuTrigger>
-                  <MenuPopup side="right" align="start" className="min-w-48">
-                    {items}
-                  </MenuPopup>
-                </Menu>
-              </span>
+              </div>
             )}
           </ContextMenu.Trigger>
           <MenuPopup
             anchor={undefined}
+            finalFocus={renaming ? false : undefined}
             className="min-w-48"
             side="bottom"
             align="start"
@@ -439,12 +659,15 @@ function Row({
         {hasChildren && (
           <CollapsiblePanel className="duration-(--duration-glide) ease-glide data-ending-style:duration-(--duration-exit) data-ending-style:ease-exit">
             {childThreads.map((child, position) => (
-              <div key={child.threadId} className="relative ps-6">
-                <TreeGuide isLast={position === childThreads.length - 1} />
+              <div key={child.threadId} className="relative">
+                <span className="pointer-events-none absolute inset-y-0 start-6 z-[2]">
+                  <TreeGuide isLast={position === childThreads.length - 1} />
+                </span>
                 <ul>
                   <ThreadRow
                     thread={child}
                     place={place}
+                    variant="folder"
                     childThreads={childrenOf?.get(child.threadId)}
                     childrenOf={childrenOf}
                     nested
@@ -464,7 +687,6 @@ export function useRevealOpenThread(views: OrganizedViews) {
   const { threadId } = useParams({ strict: false })
   const thread = threadId ? views.byId.get(threadId) : undefined
   const primary = thread && primaryProjectId(thread)
-  // Having opened a failed thread is having seen the failure. Asked for once per failure.
   const failedAt = thread?.attention.reasons.find(
     (reason) => reason.kind === 'failed',
   )?.atMs

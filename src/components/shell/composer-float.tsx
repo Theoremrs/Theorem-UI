@@ -54,6 +54,22 @@ function place(element: HTMLElement, name: string, value: string) {
 }
 
 /**
+ * The column a composer with no conversation track stands in: the work column
+ * beside the navigation (`[data-workbench-anchor]`). The workspace area is wider
+ * than that — it runs under the navigation, so a focused artifact can be
+ * full-bleed — and a composer centred on it slides under the sidebar. Falls back
+ * to the workspace area where nothing marks a column.
+ */
+function workColumn(slot: HTMLElement | null): HTMLElement | null {
+  return (
+    slot?.closest<HTMLElement>('[data-workbench-anchor]') ??
+    slot?.closest<HTMLElement>('[data-workspace-area]') ??
+    document.querySelector<HTMLElement>('[data-workbench-anchor]') ??
+    document.querySelector<HTMLElement>('[data-workspace-area]')
+  )
+}
+
+/**
  * Puts the composer's element where it belongs: in its slot in the footer
  * while the conversation shows, in the float host while a focused scene owns
  * the workspace. It is the same element either way, so the editor is never
@@ -88,10 +104,7 @@ export function placeComposer({
   const footerBox = footer.getBoundingClientRect()
   const trackBox = track.getBoundingClientRect()
   const hiddenTrack = trackBox.width === 0 || footerBox.height === 0
-  const area = hiddenTrack
-    ? (slot.closest<HTMLElement>('[data-workspace-area]') ??
-      document.querySelector<HTMLElement>('[data-workspace-area]'))
-    : null
+  const area = hiddenTrack ? workColumn(slot) : null
   const areaBox = area?.getBoundingClientRect()
   const padding = hiddenTrack
     ? 12
@@ -101,9 +114,9 @@ export function placeComposer({
       ? areaBox.bottom - padding
       : footerBox.bottom - padding
   // When the conversation track is hidden (e.g. Spaces mode), keep the composer
-  // sized to Chat's standard measure and centered strictly inside
-  // `[data-workspace-area]` so `--composer-scale` (1.1x) never overflows across
-  // the sidebar or past the viewport edge.
+  // sized to Chat's standard measure and centered strictly inside the work
+  // column so `--composer-scale` (1.1x) never overflows across the sidebar or
+  // past the viewport edge.
   const chatMaxWidth = 680
   const safeSideInset = 24
   let hostLeft = trackBox.left
@@ -190,8 +203,7 @@ export function followComposerBox(placement: ComposerPlacement): () => void {
     const next = [
       footer?.closest<HTMLElement>('.appearance-conversation-track') ?? null,
       footer,
-      placement.slot.closest<HTMLElement>('[data-workspace-area]') ??
-        document.querySelector<HTMLElement>('[data-workspace-area]'),
+      workColumn(placement.slot),
       placement.layer.querySelector<HTMLElement>(COMPOSER),
     ]
     if (
@@ -215,6 +227,7 @@ export function followComposerBox(placement: ComposerPlacement): () => void {
   watch()
   arrived?.observe(placement.layer, { childList: true })
   window.addEventListener('resize', queue)
+  window.addEventListener('theorem-appearance-reflow', queue)
   window.addEventListener('scroll', queue, true)
   window.visualViewport?.addEventListener('resize', queue)
   window.visualViewport?.addEventListener('scroll', queue)
@@ -223,6 +236,7 @@ export function followComposerBox(placement: ComposerPlacement): () => void {
     sizes?.disconnect()
     arrived?.disconnect()
     window.removeEventListener('resize', queue)
+    window.removeEventListener('theorem-appearance-reflow', queue)
     window.removeEventListener('scroll', queue, true)
     window.visualViewport?.removeEventListener('resize', queue)
     window.visualViewport?.removeEventListener('scroll', queue)
@@ -291,7 +305,7 @@ export function useFloatingComposerInset(fallbackPx = 0): {
   useEffect(() => {
     const hostEl = float?.host
     const trackEl = float?.track
-    const areaEl = document.querySelector<HTMLElement>('[data-workspace-area]')
+    const areaEl = workColumn(null)
     const measureArea = () => {
       const box = areaEl?.getBoundingClientRect()
       return box && box.width > 0
