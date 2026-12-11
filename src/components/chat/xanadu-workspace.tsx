@@ -499,6 +499,16 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     () => new Set(persistedMessagesQuery.data ?? []),
     [persistedMessagesQuery.data],
   )
+  // A reply that settles means its turn is stored: read the stored messages
+  // again, so the message just sent can seed an expansion without waiting out
+  // the cache or a reload.
+  const settledCount = settledBlocks.length
+  useEffect(() => {
+    if (!threadId || settledCount === 0) return
+    void queryClient.invalidateQueries({
+      queryKey: ['xanadu', 'persisted-messages', threadId],
+    })
+  }, [queryClient, settledCount, threadId])
 
   // Expansions this identity saved for replay (a 202, or no answer at all).
   const pendingExpansionsQuery = useQuery({
@@ -1456,6 +1466,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         canExpand ? handleStartMessagePointerDrag : undefined
       }
       persistedMessageIds={persistedMessageIds}
+      persistedUserMessageOrder={persistedMessagesQuery.data}
     >
       <div
         ref={workspaceRef}
@@ -1503,7 +1514,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                 data-outside={outside?.rail ? 'true' : undefined}
                 className={
                   outside?.rail
-                    ? 'xanadu-scroll-hidden flex h-full w-full flex-col gap-5 overflow-y-auto px-4 pt-4 pb-6'
+                    ? 'xanadu-scroll-hidden flex h-full w-full flex-col gap-5 overflow-y-auto rounded-2xl border border-border/60 bg-background/90 px-4 pt-4 pb-6 text-foreground shadow-lg backdrop-blur-md'
                     : 'xanadu-scroll-hidden flex w-80 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8'
                 }
               >

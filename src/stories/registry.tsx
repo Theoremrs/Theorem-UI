@@ -121,7 +121,10 @@ import {
   WorkbenchDefaultArrangementStory,
 } from '@/components/workbench/workbench-feature-stories'
 import { WorkbenchResizeStory } from '@/components/workbench/workbench-resize-story'
-import { WorkbenchKeyboardJourneyStory, WorkbenchStudioFractalStory } from '@/components/workbench/workbench-keyboard-journey-story'
+import {
+  WorkbenchKeyboardJourneyStory,
+  WorkbenchStudioFractalStory,
+} from '@/components/workbench/workbench-keyboard-journey-story'
 import { PALETTE_MATRIX_REGISTRY } from '@/components/workbench/workbench-palette-stories'
 import { FaceFeel } from '@/components/face/face-feel'
 import { useNote } from '@/lib/theorem/notes'
@@ -148,6 +151,7 @@ import { ReferencePendulumStory } from './reference-pendulum-story'
 import { ReferenceTrustToyStory } from './reference-trust-toy-story'
 import { ImmersiveJourneyStory } from './immersive-journey-story'
 import { ImmersiveAdaptersStory } from './immersive-adapters-story'
+import { LandingPublicationStory } from './landing-publication-story'
 import { ReferenceTrustRuleStory } from './reference-trust-rule-story'
 import { SceneryHopfieldStory } from './scenery-hopfield-story'
 import { SceneryGradientDescentStory } from './scenery-gradient-descent-story'
@@ -605,7 +609,12 @@ function partsStory(messages: ThreadMessageLike[]) {
 }
 
 /** A finished reply holding an App document, after `text` when there is any. */
-const appReply = (documentId: string, title: string, content: string, text?: string) =>
+const appReply = (
+  documentId: string,
+  title: string,
+  content: string,
+  text?: string,
+) =>
   partsStory([
     {
       id: `message-${documentId}`,
@@ -648,11 +657,18 @@ const grayScottReply = (documentId: string, content: string) =>
   )
 
 /** An App counting its frames: expanding, collapsing or a theme change must leave the count climbing. */
-const frameCounterStory = appReply('doc_kit_frame_counter', 'Frame counter', FRAME_COUNTER)
+const frameCounterStory = appReply(
+  'doc_kit_frame_counter',
+  'Frame counter',
+  FRAME_COUNTER,
+)
 
 /** Each @theorem/ui control alone, drawing its Astryx reference's example, built as an App the agent writes is. */
 const kitControlStories = Object.fromEntries(
-  KIT_CONTROLS.map((control) => [`kit-${control}`, appReply(`doc_kit_${control}`, control, kitControlApp(control))]),
+  KIT_CONTROLS.map((control) => [
+    `kit-${control}`,
+    appReply(`doc_kit_${control}`, control, kitControlApp(control)),
+  ]),
 )
 
 /**
@@ -702,8 +718,14 @@ const HOST_STUDY_CSS = `
 }
 `
 
-const grayScottStudy = (direction: GrayScottDirection, host: 'corner' | 'beneath') => {
-  const Reply = grayScottReply(`doc_gray_scott_${direction}`, grayScottDirection(direction))
+const grayScottStudy = (
+  direction: GrayScottDirection,
+  host: 'corner' | 'beneath',
+) => {
+  const Reply = grayScottReply(
+    `doc_gray_scott_${direction}`,
+    grayScottDirection(direction),
+  )
   return function GrayScottStudy() {
     return (
       <div data-host-study={host}>
@@ -995,7 +1017,9 @@ function PlanCardStory() {
  * view's placement above the composer shows. The fake Theorem serves the organization fixture, where
  * the Theorem project has one thread working and one waiting for approval.
  */
-function activityStory(state: Partial<ReturnType<typeof useActivityView.getState>>) {
+function activityStory(
+  state: Partial<ReturnType<typeof useActivityView.getState>>,
+) {
   return function ActivityStory() {
     const [frame, setFrame] = useState<HTMLDivElement | null>(null)
     useLayoutEffect(() => {
@@ -1021,7 +1045,8 @@ function activityStory(state: Partial<ReturnType<typeof useActivityView.getState
         >
           <div className="mx-auto flex h-full max-w-(--spacing-reading) flex-col justify-end gap-4 p-4">
             <p className="text-sm text-ink-muted">
-              The conversation stays where it is while the activity view is open.
+              The conversation stays where it is while the activity view is
+              open.
             </p>
             <div
               data-appearance-part="composer"
@@ -1439,8 +1464,22 @@ const PRESENT_TREE = {
       _type: 'Row',
       gap: 'md',
       children: [
-        { _type: 'Fact', label: 'Checks passed', value: '128', delta: '+6', trend: 'up', upIsGood: true },
-        { _type: 'Fact', label: 'Open issues', value: '3', delta: '-2', trend: 'down', upIsGood: false },
+        {
+          _type: 'Fact',
+          label: 'Checks passed',
+          value: '128',
+          delta: '+6',
+          trend: 'up',
+          upIsGood: true,
+        },
+        {
+          _type: 'Fact',
+          label: 'Open issues',
+          value: '3',
+          delta: '-2',
+          trend: 'down',
+          upIsGood: false,
+        },
       ],
     },
     {
@@ -1449,7 +1488,10 @@ const PRESENT_TREE = {
         { label: 'Surface', priority: 'primary' },
         {
           label: 'State',
-          format: { kind: 'badge', tones: { Ready: 'success', Review: 'warning' } },
+          format: {
+            kind: 'badge',
+            tones: { Ready: 'success', Review: 'warning' },
+          },
         },
         { label: 'Checks', format: { kind: 'number' } },
         { label: 'Week', format: { kind: 'delta', unit: '%', decimals: 1 } },
@@ -1488,7 +1530,13 @@ function MathStory() {
     adapters: {
       threadList: {
         threadId: 'story-math',
-        threads: [{ status: 'regular', id: 'story-math', remoteId: 'thread_story_math' }],
+        threads: [
+          {
+            status: 'regular',
+            id: 'story-math',
+            remoteId: 'thread_story_math',
+          },
+        ],
       },
     },
   })
@@ -1590,7 +1638,13 @@ function ViewStory() {
     adapters: {
       threadList: {
         threadId: 'story-view',
-        threads: [{ status: 'regular', id: 'story-view', remoteId: 'thread_story_view' }],
+        threads: [
+          {
+            status: 'regular',
+            id: 'story-view',
+            remoteId: 'thread_story_view',
+          },
+        ],
       },
     },
   })
@@ -1651,7 +1705,7 @@ function ContextUsageStory() {
         content: [
           {
             type: 'text',
-            text: 'The conversation has room left. The ring beside the composer shows how much of the model\'s context the last request used.',
+            text: "The conversation has room left. The ring beside the composer shows how much of the model's context the last request used.",
           },
           {
             type: 'data',
@@ -1752,7 +1806,10 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'design-oracle-empty': () => <DesignOracleThreadStory empty />,
   'assistant-math': MathStory,
   'assistant-present': PresentStory,
-  'response-evidence': responseStory(evidenceMessages, 'story-response-evidence'),
+  'response-evidence': responseStory(
+    evidenceMessages,
+    'story-response-evidence',
+  ),
   'response-coding': responseStory(codingMessages, 'story-response-coding'),
   'response-writing': responseStory(writingMessages, 'story-response-writing'),
   'assistant-context-usage': ContextUsageStory,
@@ -1822,6 +1879,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'reference-trust-toy': ReferenceTrustToyStory,
   'immersive-journey': ImmersiveJourneyStory,
   'immersive-adapters': ImmersiveAdaptersStory,
+  'landing-publication': LandingPublicationStory,
   'reference-trust-rule': ReferenceTrustRuleStory,
   'scenery-hopfield': SceneryHopfieldStory,
   'scenery-gradient-descent': SceneryGradientDescentStory,

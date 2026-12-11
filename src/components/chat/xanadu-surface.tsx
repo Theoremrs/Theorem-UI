@@ -146,6 +146,13 @@ export type XanaduSurfaceContextValue = {
   ) => void
   /** User messages Theorem has stored; only these can seed an expansion. */
   persistedMessageIds?: ReadonlySet<string>
+  /**
+   * The same stored user messages in thread order. A message sent in this
+   * session keeps the runtime's local id until the history is read again; its
+   * position on the branch names its stored message, as the runtime's own
+   * edit alignment does (lib/theorem/runtime alignWithDurableBranch).
+   */
+  persistedUserMessageOrder?: ReadonlyArray<string>
 }
 
 const INERT_CONTEXT: XanaduSurfaceContextValue = {
@@ -182,6 +189,7 @@ export const XanaduSurfaceProvider: FC<
   onExpandMessage,
   onStartMessagePointerDrag,
   persistedMessageIds,
+  persistedUserMessageOrder,
 }) => {
   const ctx = useMemo<XanaduSurfaceContextValue>(
     () => ({
@@ -201,6 +209,7 @@ export const XanaduSurfaceProvider: FC<
       onExpandMessage,
       onStartMessagePointerDrag,
       persistedMessageIds,
+      persistedUserMessageOrder,
     }),
     [
       tracesByBlockId,
@@ -218,6 +227,7 @@ export const XanaduSurfaceProvider: FC<
       onExpandMessage,
       onStartMessagePointerDrag,
       persistedMessageIds,
+      persistedUserMessageOrder,
     ],
   )
   return (

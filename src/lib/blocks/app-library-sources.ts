@@ -77,6 +77,7 @@ import immersiveNarrative from '../immersive/narrative.ts?raw'
 import immersiveSceneState from '../immersive/scene-state.ts?raw'
 import immersiveWorkProjection from '../immersive/work-projection.ts?raw'
 import lumaIndex from './luma/index.ts?raw'
+import lumaV10Bundle from '../../../packages/luma-v10/dist/luma-v10.mjs?raw'
 import lumaSliceD from './luma/slice-d.ts?raw'
 import phaserExecution from './phaser/execution.ts?raw'
 import phaserGame from './phaser/game.ts?raw'
@@ -121,6 +122,10 @@ import uiStage from './ui/stage.tsx?raw'
 import uiThemeCss from './ui/theme.css?raw'
 import uiTheme from './ui/theme.tsx?raw'
 
+// An App receives the same pinned luma.gl 10.0.0 closure the host builds
+// (packages/luma-v10, exact 10.0.0), served with the library as cables' bundle
+// is: resolving the four packages from a CDN at App build time broke when the
+// CDN stopped answering `@luma.gl/core@~10.0.0/dynamic` (HTTP 404).
 const lumaAppV10Bridge = `export {
   luma,
   Buffer,
@@ -128,11 +133,9 @@ const lumaAppV10Bridge = `export {
   Shader,
   ComputePipeline,
   CommandEncoder,
-} from '@luma.gl/core'
-export { webgpuAdapter } from '@luma.gl/core/webgpu'
-export { webgl2Adapter } from '@luma.gl/core/webgl'
-export { Computation } from '@luma.gl/engine'
-export {
+  webgpuAdapter,
+  webgl2Adapter,
+  Computation,
   GPUGraph,
   CompiledGPUGraph,
   PreparedGPUGraphExecution,
@@ -142,16 +145,16 @@ export {
   GPUGraphGroupAggregation,
   validateGPUGraph,
   inspectGPUGraphCompilation,
-} from '@luma.gl/graph'
-export { GPUGraphState, GPUCopyOperation, GPUExpressionOperation } from '@luma.gl/graph/gpu-core'
-export {
+  GPUGraphState,
+  GPUCopyOperation,
+  GPUExpressionOperation,
   GPUVector,
   GPUData,
   CPUData,
   CPUVector,
   makeGPUVectorFromCPUVector,
   makeCPUVectorFromGPUVector,
-} from '@luma.gl/graph/gpu-data'
+} from './luma-v10.mjs'
 `
 
 const cablesAppRuntimeBridge = `export { default, CABLES, Op, Patch } from './cables-core.mjs'
@@ -191,6 +194,7 @@ export const librarySources: Record<string, Record<string, string>> = {
   },
   '@theorem/luma': {
     'index.ts': lumaIndex,
+    'luma-v10.mjs': lumaV10Bundle,
     'slice-d.ts': lumaSliceD,
     'v10.ts': lumaAppV10Bridge,
   },

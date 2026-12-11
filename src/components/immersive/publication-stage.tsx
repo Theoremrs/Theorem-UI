@@ -156,16 +156,22 @@ export function PublicationStage({
   const [slotElements, setSlotElements] = useState<
     Readonly<Record<string, HTMLElement | null>>
   >({})
+  // A region's ref is told null and then the element again whenever its ref
+  // callback is remade; only the element is kept, and a slot's region leaves
+  // with the slot (below), so that churn never changes state.
   const onSlotElement = useCallback(
-    (name: string, element: HTMLElement | null) =>
-      setSlotElements((known) =>
-        known[name] === element ? known : { ...known, [name]: element },
-      ),
+    (name: string, element: HTMLElement | null) => {
+      if (element)
+        setSlotElements((known) =>
+          known[name] === element ? known : { ...known, [name]: element },
+        )
+    },
     [],
   )
   const elementOf = (kind: string) => {
     const slot = surfaces.slots.find((one) => one.kind === kind)
-    return slot ? (slotElements[slot.name] ?? null) : null
+    const element = slot ? slotElements[slot.name] : undefined
+    return element?.isConnected ? element : null
   }
   const [pointerHeld, holdPointer] = usePointerHeldOnHost()
   const failure = page.error

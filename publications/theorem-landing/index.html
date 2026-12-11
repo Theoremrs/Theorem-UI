@@ -65,6 +65,9 @@
         touch-action: manipulation;
         cursor: pointer;
       }
+      h2[tabindex='-1']:focus {
+        outline: none;
+      }
       :focus-visible {
         outline: 2px solid var(--clay);
         outline-offset: 3px;
@@ -223,7 +226,7 @@
       }
       #reveal-line {
         position: sticky;
-        top: 40vh;
+        top: 66vh;
         text-align: center;
         font: 500 clamp(22px, 3.2vw, 38px) / 1.2 var(--display);
         margin: 0 auto;
@@ -290,6 +293,9 @@
         text-align: center;
         width: min(680px, 92vw);
         margin: 0 auto;
+        padding: 18px 24px 22px;
+        border-radius: 24px;
+        background: radial-gradient(closest-side, var(--bg) 70%, color-mix(in oklab, var(--bg) 0%, transparent));
       }
       #ending h2 {
         margin: 0;
@@ -700,17 +706,18 @@
         const raster = document.createElement('canvas')
         const context = raster.getContext('2d', { willReadFrequently: true })!
         const size = 200
+        const lines = text.split('\n')
         context.font = `700 ${size}px Georgia, 'Times New Roman', serif`
-        const width = Math.ceil(context.measureText(text).width) + 20
+        const width = Math.ceil(Math.max(...lines.map((line) => context.measureText(line).width))) + 20
         raster.width = width
-        raster.height = Math.ceil(size * 1.3)
+        raster.height = Math.ceil(size * 1.05 * lines.length + size * 0.3)
         context.font = `700 ${size}px Georgia, 'Times New Roman', serif`
         context.textBaseline = 'middle'
-        context.fillText(text, 10, raster.height / 2)
+        lines.forEach((line, row) => context.fillText(line, 10, size * 0.65 + row * size * 1.05))
         const pixels = context.getImageData(0, 0, raster.width, raster.height).data
         const inked: Array<number> = []
-        for (let y = 0; y < raster.height; y += 3)
-          for (let x = 0; x < raster.width; x += 3)
+        for (let y = 0; y < raster.height; y += 2)
+          for (let x = 0; x < raster.width; x += 2)
             if (pixels[(y * raster.width + x) * 4 + 3]! > 128) inked.push(x, y)
         const random = mulberry32(seed)
         const targets = new Float32Array(count * 2)
@@ -725,7 +732,7 @@
       /** Stage 2, scatter: every point starts in a seeded field around the message. */
       function scatter(targets: Float32Array, seed: number): Float32Array {
         const random = mulberry32(seed)
-        return targets.map((value, i) => (i % 2 === 0 ? (random() * 2 - 1) * 1.6 : (random() * 2 - 1) * 0.9))
+        return targets.map((value, i) => (i % 2 === 0 ? (random() * 2 - 1) * 1.5 : (random() * 2 - 1) * 1.1))
       }
       /** Stage 3, relax: each point descends toward its letter, x <- x - alpha * 2a(x - c). */
       async function relax(engine: LumaGradientDescentEngine | CpuRelaxer, steps: number) {
@@ -781,18 +788,19 @@
       // The hero program, run: two words, 512 points each (the kernel's 1024
       // dimensions per engine), relaxed on the GPU when WebGPU is present.
       // ------------------------------------------------------------------
-      const HERO_TEXT = 'Hello, world.'
+      const HERO_TEXT = 'Hello,\nworld.'
       const POINTS_PER_ENGINE = 512
+      const ENGINES = 4
       const SEED = 20261211
       let stage: 'sample' | 'scatter' | 'relax' | 'settle' = 'sample'
-      const targets = sampleLetterforms(HERO_TEXT, POINTS_PER_ENGINE * 2, SEED)
+      const targets = sampleLetterforms(HERO_TEXT, POINTS_PER_ENGINE * ENGINES, SEED)
       stage = 'scatter'
       const starts = scatter(targets, SEED + 1)
       const coefficientRandom = mulberry32(SEED + 2)
       const coefficients = Array.from({ length: targets.length }, (_, i) => (i % 2 === 0 ? 0.12 + coefficientRandom() * 1.5 : 0))
       for (let i = 1; i < coefficients.length; i += 2) coefficients[i] = coefficients[i - 1]!
       const ALPHA = 0.045
-      const halves = [0, 1].map((h) => {
+      const halves = Array.from({ length: ENGINES }, (_, h) => {
         const from = h * POINTS_PER_ENGINE * 2, to = from + POINTS_PER_ENGINE * 2
         return { coefficients: coefficients.slice(from, to), center: Array.from(targets.slice(from, to)), initial: Array.from(starts.slice(from, to)), alpha: ALPHA }
       })
@@ -842,7 +850,7 @@
         } catch (error) {
           // A lost device keeps the last positions and finishes on the CPU, labelled.
           gpuReason = reason(error)
-          engines = halves.map((problem) => new CpuRelaxer({ ...problem, initial: Array.from(positions.slice(0, problem.initial.length)) }))
+          engines = halves.map((problem, h) => new CpuRelaxer({ ...problem, initial: Array.from(positions.slice(h * POINTS_PER_ENGINE * 2, (h + 1) * POINTS_PER_ENGINE * 2)) }))
           backend = `CPU (WebGPU stopped: ${gpuReason})`
         } finally {
           relaxing = false
@@ -910,18 +918,20 @@
           return { x: W * 0.04, y: H * 0.11, width: W * 0.92, height: H * (beat === 'expand' || beat === 'follow' ? 0.5 : 0.62) }
         }
         const resting = { x: Math.max(64, W * 0.06), y: H * 0.13, width: Math.min(600, W * 0.44), height: H * 0.8 }
-        if (beat !== 'ending') return resting
+        // The move to the upper third happens at the end of Look closer, so the
+        // ending opens already composed.
+        const k = beat === 'ending' ? 1 : beat === 'inspect' ? smooth((t - 0.8) / 0.2) : 0
+        if (k <= 0) return resting
         const width = Math.min(760, W * 0.84)
         const top = { x: (W - width) / 2, y: H * 0.05, width, height: H * 0.38 }
-        const k = smooth(t / 0.35)
         return { x: lerp(resting.x, top.x, k), y: lerp(resting.y, top.y, k), width: lerp(resting.width, top.width, k), height: lerp(resting.height, top.height, k) }
       }
-      function expandRect(beat: string): Rect {
+      function expandRect(beat: string, t = 0): Rect {
         const W = innerWidth, H = innerHeight
-        const shown = ['expand', 'follow', 'understand', 'make', 'keep'].includes(beat) || (beat === 'inspect' && metrics().branches > 0)
+        const shown = ['expand', 'follow', 'understand', 'make', 'keep'].includes(beat) || (beat === 'inspect' && t < 0.8 && metrics().branches > 0)
         if (!shown) return NONE
         if (!wide()) return { x: W * 0.04, y: H * 0.64, width: W * 0.92, height: H * 0.3 }
-        return { x: W * 0.56, y: H * 0.42, width: Math.min(540, W * 0.39), height: H * 0.52 }
+        return { x: W * 0.56, y: H * 0.48, width: Math.min(540, W * 0.39), height: H * 0.47 }
       }
       const round = (r: Rect) => ({ x: Math.max(0, Math.round(r.x)), y: Math.max(0, Math.round(r.y)), width: Math.max(0, Math.round(r.width)), height: Math.max(0, Math.round(r.height)), unit: 'px' as const })
       const SLOTS = [
@@ -934,7 +944,7 @@
       const rects = () => {
         const at = beatAt(timeline, progress())
         const beat = at?.beat ?? 'arrival', t = at?.t ?? 0
-        return { workspace: workspaceRect(beat, t), 'expand-here': expandRect(beat) } as Record<string, Rect>
+        return { workspace: workspaceRect(beat, t), 'expand-here': expandRect(beat, t) } as Record<string, Rect>
       }
       function placeSlots() {
         const now = rects()
@@ -1027,13 +1037,15 @@
       const canvas = $<HTMLCanvasElement>('world')
       const context = canvas.getContext('2d')!
       let CW = 9, CH = 16, columns = 0, rows = 0, ratio = 1
+      const monoFont = () => getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace'
       let grid = new Float32Array(0)
       function resize() {
         ratio = Math.min(2, devicePixelRatio || 1)
         canvas.width = Math.round(innerWidth * ratio)
         canvas.height = Math.round(innerHeight * ratio)
-        CW = innerWidth < 600 ? 7 : 9
-        CH = innerWidth < 600 ? 13 : 16
+        CH = innerWidth < 600 ? 12 : 14
+        context.font = `${CH - 2}px ${monoFont()}`
+        CW = context.measureText('M').width
         columns = Math.ceil(innerWidth / CW)
         rows = Math.ceil(innerHeight / CH)
         grid = new Float32Array(columns * rows)
@@ -1046,12 +1058,12 @@
       /** Where the hero stands in this beat: a large title, then a sign above the horizon, then setting. */
       function camera(beat: string, t: number) {
         const W = innerWidth, H = innerHeight
-        const full = { cx: W / 2, cy: H * 0.42, s: Math.min(W * 0.44, H * 1.1) }
-        const sign = { cx: wide() ? W * 0.72 : W * 0.5, cy: H * 0.2, s: Math.min(W * 0.12, 190) }
-        const set = { cx: W * 0.5, cy: H * 0.5, s: Math.min(W * 0.16, 240) }
+        const full = { cx: W / 2, cy: H * 0.45, s: Math.min(W * 0.3, H * 0.52) }
+        const sign = { cx: wide() ? W * 0.585 : W * 0.5, cy: wide() ? H * 0.27 : H * 0.06, s: wide() ? Math.min(W * 0.05, 90) : 60 }
+        const set = { cx: wide() ? W * 0.16 : W * 0.5, cy: wide() ? H * 0.6 : H * 0.5, s: wide() ? 80 : 60 }
         if (beat === 'arrival') return { ...full, reveal: 0 }
         if (beat === 'reveal') { const k = smooth(t); return { cx: lerp(full.cx, sign.cx, k), cy: lerp(full.cy, sign.cy, k), s: lerp(full.s, sign.s, k), reveal: k } }
-        if (beat === 'ending') { const k = smooth(t / 0.6); return { cx: lerp(sign.cx, set.cx, k), cy: lerp(sign.cy, set.cy, k), s: lerp(sign.s, set.s, k), reveal: 1 } }
+        if (beat === 'ending') { const k = smooth(t / 0.3); return { cx: lerp(sign.cx, set.cx, k), cy: lerp(sign.cy, set.cy, k), s: lerp(sign.s, set.s, k), reveal: 1 } }
         return { ...sign, reveal: 1 }
       }
       const horizon = () => innerHeight * 0.46
@@ -1078,7 +1090,7 @@
         context.setTransform(ratio, 0, 0, ratio, 0, 0)
         context.fillStyle = a.bg
         context.fillRect(0, 0, W, H)
-        context.font = `${CH - 3}px ${getComputedStyle(document.body).getPropertyValue('--mono') || 'monospace'}`
+        context.font = `${CH - 2}px ${monoFont()}`
         context.textBaseline = 'top'
 
         const terrain = blankLayer(a.muted)
@@ -1172,7 +1184,7 @@
           context.arc(pointer!.x, pointer!.y, R, 0, Math.PI * 2)
           context.stroke()
           context.fillStyle = a.clay
-          context.font = `12px ${getComputedStyle(document.body).getPropertyValue('--mono') || 'monospace'}`
+          context.font = `12px ${monoFont()}`
           const label = `ink per cell · step ${stepCount} · objective ${objective?.toExponential(1) ?? '…'} · ${backend.split(' ')[0]}`
           context.fillText(label, Math.min(W - 360, pointer!.x + R * 0.72), Math.max(8, pointer!.y - R - 6))
         }
@@ -1240,7 +1252,7 @@
         const at = beatAt(timeline, progress())
         if ((at?.beat ?? 'arrival') === 'arrival') return
         const ws = workspaceRect(at?.beat ?? 'work', at?.t ?? 0)
-        const ex = expandRect(at?.beat ?? 'work')
+        const ex = expandRect(at?.beat ?? 'work', at?.t ?? 0)
         // One anchor per idea, standing at the workspace's foot.
         const baseX = ws.width > 0 ? ws.x + ws.width + 18 : W * 0.5
         const baseY = ws.width > 0 ? ws.y + ws.height * 0.18 : H * 0.6
@@ -1294,7 +1306,7 @@
           : `Nothing was sent from this page, so nothing was kept. Sign in at the top right to start a workspace of your own.${light}`
         if ($('inspect-panel').hidden) return
         const rows: Array<[string, string]> = [
-          ['Program', `${HERO_TEXT} · ${POINTS_PER_ENGINE * 2} points · seed ${SEED} · alpha ${ALPHA}`],
+          ['Program', `${HERO_TEXT.replace('\n', ' ')} · ${POINTS_PER_ENGINE * ENGINES} points · seed ${SEED} · alpha ${ALPHA}`],
           ['Stage', `${stage}, step ${stepCount}`],
           ['Objective', objective === null ? 'not computed yet' : objective.toExponential(3)],
           ['Compute', backend],

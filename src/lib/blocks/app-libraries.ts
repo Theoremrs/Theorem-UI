@@ -18,9 +18,27 @@ export interface AppLibrary {
 
 /** The Astryx components `@theorem/ui` exports or wraps, each its own module of `@astryxdesign/core`. */
 const ASTRYX_PARTS = [
-  'Badge', 'Button', 'Card', 'CheckboxInput', 'Divider', 'Field', 'HStack', 'IconButton', 'Kbd',
-  'NumberInput', 'ProgressBar', 'SegmentedControl', 'Selector', 'Slider', 'Spinner', 'Stack',
-  'Switch', 'Text', 'TextInput', 'ToggleButton', 'VStack',
+  'Badge',
+  'Button',
+  'Card',
+  'CheckboxInput',
+  'Divider',
+  'Field',
+  'HStack',
+  'IconButton',
+  'Kbd',
+  'NumberInput',
+  'ProgressBar',
+  'SegmentedControl',
+  'Selector',
+  'Slider',
+  'Spinner',
+  'Stack',
+  'Switch',
+  'Text',
+  'TextInput',
+  'ToggleButton',
+  'VStack',
 ]
 
 /** Astryx in Theorem's theme, and the controls the agent can reach. */
@@ -98,12 +116,8 @@ const phaserAdapter: AppLibrary = {
 
 /** Optional luma.gl 10.0.0 WebGPU compute & Slice D library (LC-AC-02, LC-D-04). */
 const lumaCompute: AppLibrary = {
-  dependencies: {
-    '@luma.gl/core': '10.0.0',
-    '@luma.gl/engine': '10.0.0',
-    '@luma.gl/graph': '10.0.0',
-    '@luma.gl/shaders': '10.0.0',
-  },
+  // The luma.gl 10.0.0 closure is served with the library (luma-v10.mjs).
+  dependencies: {},
   types: [],
 }
 
@@ -170,7 +184,9 @@ export const appLibrary = (specifier: string) =>
   Object.hasOwn(APP_LIBRARIES, specifier) ? APP_LIBRARIES[specifier] : undefined
 
 /** The pinned packages of every library an App's files import. */
-export function libraryDependencies(files: Record<string, string>): Record<string, string> {
+export function libraryDependencies(
+  files: Record<string, string>,
+): Record<string, string> {
   const pinned: Record<string, string> = {}
   for (const [name, library] of Object.entries(APP_LIBRARIES)) {
     const imported = new RegExp(`['"]${name.replace(/[/@]/g, '\\$&')}['"]`)

@@ -201,7 +201,17 @@ export const XanaduExpansionStatus: FC<{
  */
 export const UserMessageExpand: FC = () => {
   const xanadu = useXanaduSurface()
-  const messageId = useAuiState((s) => s.message.id)
+  const localId = useAuiState((s) => s.message.id)
+  // Which user turn this is on the branch shown, for a message whose stored
+  // id the runtime has not read back yet.
+  const turn = useAuiState((s) =>
+    s.thread.messages
+      .filter((message) => message.role === 'user')
+      .findIndex((message) => message.id === s.message.id),
+  )
+  const messageId = xanadu.persistedMessageIds?.has(localId)
+    ? localId
+    : (xanadu.persistedUserMessageOrder?.[turn] ?? localId)
   const excerpt = useAuiState((s) =>
     s.message.parts
       .map((part) => (part.type === 'text' ? part.text : ''))

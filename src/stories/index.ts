@@ -42,7 +42,7 @@ const CODING_REF = 'coding-workspace-mockup@2026-11-08.png'
 const KIT_SHEET = [184, 28, 912, 513] as const
 const KIT_TOLERANCE = {
   threshold: 0.2,
-  note: 'Package-bound reference: the same Astryx component from the same package, so its parts, sizes and spacing should land on the reference. Colours, font and radius are Theorem\'s theme by design (the accent, the surface, IBM Plex for the system face), so those pixels differ, and the kit\'s Slider shows its value as text where Astryx shows a tooltip. The differing share is reported, never a verdict.',
+  note: "Package-bound reference: the same Astryx component from the same package, so its parts, sizes and spacing should land on the reference. Colours, font and radius are Theorem's theme by design (the accent, the surface, IBM Plex for the system face), so those pixels differ, and the kit's Slider shows its value as text where Astryx shows a tooltip. The differing share is reported, never a verdict.",
 }
 
 export const STORIES: readonly StoryMeta[] = [
@@ -66,13 +66,15 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'response-evidence',
-    title: 'Interactive responses: a research answer with inspectable sources and a chart with its data',
+    title:
+      'Interactive responses: a research answer with inspectable sources and a chart with its data',
     lane: 'original',
     viewport: { width: 1024, height: 900 },
   },
   {
     id: 'response-coding',
-    title: 'Interactive responses: a coding answer keeping the failed step beside the fix',
+    title:
+      'Interactive responses: a coding answer keeping the failed step beside the fix',
     lane: 'original',
     viewport: { width: 1024, height: 768 },
   },
@@ -100,26 +102,84 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 1440, height: 900 },
   },
-  { id: 'design-oracle-preview', title: 'Design oracle F03: collapsed message preview', lane: 'original', viewport: { width: 1024, height: 768 } },
-  { id: 'design-oracle-content', title: 'Design oracle F04: code, table and long URL', lane: 'original', viewport: { width: 1024, height: 768 } },
-  { id: 'design-oracle-draft', title: 'Design oracle F05: composer draft and controls', lane: 'original', viewport: { width: 1440, height: 900 } },
-  { id: 'design-oracle-stream', title: 'Design oracle F06: active stream actions', lane: 'original', viewport: { width: 1440, height: 900 } },
-  { id: 'design-oracle-failure', title: 'Design oracle F07: failure and recovery', lane: 'original', viewport: { width: 1024, height: 768 } },
-  { id: 'design-oracle-navigation', title: 'Design oracle F08: selected navigation states', lane: 'original', viewport: { width: 1440, height: 900 }, threadId: 'thread-app-gallery' },
-  { id: 'design-oracle-reflow', title: 'Design oracle F09: scale and narrow reflow', lane: 'original', viewport: { width: 390, height: 844 } },
-  { id: 'design-oracle-rtl', title: 'Design oracle F10: RTL and CJK fallback', lane: 'original', viewport: { width: 390, height: 844 } },
-  { id: 'design-oracle-continuity', title: 'Design oracle F11: draft continuity', lane: 'original', viewport: { width: 1440, height: 900 } },
-  { id: 'design-oracle-markdown', title: 'Design oracle F12: Markdown inventory across both voices', lane: 'original', viewport: { width: 1024, height: 900 } },
+  {
+    id: 'design-oracle-preview',
+    title: 'Design oracle F03: collapsed message preview',
+    lane: 'original',
+    viewport: { width: 1024, height: 768 },
+  },
+  {
+    id: 'design-oracle-content',
+    title: 'Design oracle F04: code, table and long URL',
+    lane: 'original',
+    viewport: { width: 1024, height: 768 },
+  },
+  {
+    id: 'design-oracle-draft',
+    title: 'Design oracle F05: composer draft and controls',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'design-oracle-stream',
+    title: 'Design oracle F06: active stream actions',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'design-oracle-failure',
+    title: 'Design oracle F07: failure and recovery',
+    lane: 'original',
+    viewport: { width: 1024, height: 768 },
+  },
+  {
+    id: 'design-oracle-navigation',
+    title: 'Design oracle F08: selected navigation states',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    threadId: 'thread-app-gallery',
+  },
+  {
+    id: 'design-oracle-reflow',
+    title: 'Design oracle F09: scale and narrow reflow',
+    lane: 'original',
+    viewport: { width: 390, height: 844 },
+  },
+  {
+    id: 'design-oracle-rtl',
+    title: 'Design oracle F10: RTL and CJK fallback',
+    lane: 'original',
+    viewport: { width: 390, height: 844 },
+  },
+  {
+    id: 'design-oracle-continuity',
+    title: 'Design oracle F11: draft continuity',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'design-oracle-markdown',
+    title: 'Design oracle F12: Markdown inventory across both voices',
+    lane: 'original',
+    viewport: { width: 1024, height: 900 },
+  },
   {
     id: 'workbench-default',
     title: 'Workbench: Files, main and tools with the picker',
     lane: 'original',
     viewport: { width: 1280, height: 640 },
   },
-  { id: 'workbench-files', title: 'Workbench: Files with a symlink, ignored, hidden and partial listing', lane: 'original', viewport: { width: 1280, height: 640 } },
+  {
+    id: 'workbench-files',
+    title:
+      'Workbench: Files with a symlink, ignored, hidden and partial listing',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
   {
     id: 'workbench-threads',
-    title: 'Workbench: the Threads panel over three projects, a pinned thread, children and delegations, running, needs-you, unread and archived threads, a hostile title and four Herdr sessions',
+    title:
+      'Workbench: the Threads panel over three projects, a pinned thread, children and delegations, running, needs-you, unread and archived threads, a hostile title and four Herdr sessions',
     lane: 'translation',
     reference: 'workbench-threads@delta-sidebar.png',
     viewport: { width: 1280, height: 640 },
@@ -133,7 +193,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'workbench-default-arrangement',
-    title: 'Workbench: a fresh workbench with every capability granted: Threads on the left, Theo in the middle, Changes then Files on the right',
+    title:
+      'Workbench: a fresh workbench with every capability granted: Threads on the left, Theo in the middle, Changes then Files on the right',
     lane: 'translation',
     reference: 'workbench-default-arrangement@delta-2026-11-15.png',
     viewport: { width: 1280, height: 640 },
@@ -145,7 +206,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'workbench-delta-parity',
-    title: 'Workbench: Threads, Theo and Changes over an invented fixture at the reference size, in the colour ladder',
+    title:
+      'Workbench: Threads, Theo and Changes over an invented fixture at the reference size, in the colour ladder',
     lane: 'translation',
     reference: 'workbench-delta-parity@delta-2026-11-15.png',
     viewport: { width: 1568, height: 914 },
@@ -157,7 +219,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'workbench-changes-review',
-    title: 'Workbench: the Changes panel as a Review, twelve invented files in five folders at the reference size',
+    title:
+      'Workbench: the Changes panel as a Review, twelve invented files in five folders at the reference size',
     lane: 'translation',
     reference: 'workbench-changes-review@delta-2026-11-15.png',
     viewport: { width: 1568, height: 914 },
@@ -169,7 +232,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'workbench-theo-blocks',
-    title: 'Workbench: the Theo transcript as blocks (thinking, a folded turn, a running command, diffs streaming, a fenced block, the person\'s message) over an invented fixture at the reference size',
+    title:
+      "Workbench: the Theo transcript as blocks (thinking, a folded turn, a running command, diffs streaming, a fenced block, the person's message) over an invented fixture at the reference size",
     lane: 'translation',
     reference: 'workbench-theo-blocks@delta-2026-11-15.png',
     viewport: { width: 1568, height: 914 },
@@ -181,7 +245,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'workbench-theo-composer',
-    title: 'Workbench: the Theo composer during a working run (messages sent mid-turn over the box, a waiting approval pinned over it, an answered approval\'s receipt, the footer under it) over an invented fixture at the reference size',
+    title:
+      "Workbench: the Theo composer during a working run (messages sent mid-turn over the box, a waiting approval pinned over it, an answered approval's receipt, the footer under it) over an invented fixture at the reference size",
     lane: 'translation',
     reference: 'workbench-theo-composer@delta-2026-11-15.png',
     viewport: { width: 1568, height: 914 },
@@ -197,50 +262,300 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 1440, height: 900 },
   },
-  { id: 'workbench-delta-parity-before', title: 'Workbench: the same fixture as workbench-delta-parity in the colours from before the ladder', lane: 'translation', viewport: { width: 1568, height: 914 } },
-  { id: 'workbench-threads-withheld', title: 'Workbench: the Threads panel where the host grants no delete, tags, pin or admission', lane: 'translation', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-terminal', title: 'Workbench: a recorded terminal session with an alternate screen and a resize', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-immersive', title: 'Workbench: the immersive full-screen workspace, panes tiled edge to edge with page-drawn seams and pane controls', lane: 'original', viewport: { width: 1440, height: 900 } },
-  { id: 'workbench-terminal-adoption-pending', title: 'Workbench: the Shell chooser while the host is still looking for terminals', lane: 'original', viewport: { width: 1600, height: 640 } },
-  { id: 'workbench-terminal-adoption-unavailable', title: 'Workbench: the Shell chooser when the host cannot list its terminals, with a reason', lane: 'original', viewport: { width: 1600, height: 640 } },
-  { id: 'workbench-terminal-adoption-settled', title: 'Workbench: the Shell chooser when the host has settled and has no terminals', lane: 'original', viewport: { width: 1600, height: 640 } },
-  { id: 'workbench-editor', title: 'Workbench: the editor with tabs, CJK, ZWJ emoji, a wrapped line and a selection', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-editor-conflict', title: 'Workbench: the editor with a disk conflict', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-markdown-visual', title: 'Workbench: the Markdown panel in visual mode', lane: 'original', viewport: { width: 1280, height: 700 } },
-  { id: 'workbench-markdown-source', title: 'Workbench: the Markdown panel in source mode', lane: 'original', viewport: { width: 1280, height: 700 } },
-  { id: 'workbench-markdown-split', title: 'Workbench: the Markdown panel in split mode', lane: 'original', viewport: { width: 1280, height: 700 } },
-  { id: 'workbench-markdown-preview', title: 'Workbench: the Markdown panel in preview mode', lane: 'original', viewport: { width: 1280, height: 700 } },
-  { id: 'workbench-branches', title: 'Workbench: a reply with two branches, switched through the owner', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-search', title: 'Workbench: Search with matches in two files, one after CJK text', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-diagnostics', title: 'Workbench: Diagnostics for two open documents, every severity', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-run', title: 'Workbench: a finished run attached from the host list, with coloured output', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-run-list', title: 'Workbench: the list of runs on the host', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-terminal-program-report', title: 'Workbench: a program\'s own status report in the terminal pane, apart from the pane\'s state', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-run-list-exits', title: 'Workbench: the host run list with exit codes 0, 2 and none, and each run kind', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-recovery-reload', title: 'Workbench: edits kept on this device are offered back after a reload', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-cabinet', title: 'Workbench: the Artifacts panel with cards and previews over the grid', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-cabinet-picker', title: 'Workbench: Artifacts opened from the picker by key', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-face', title: 'Workbench: Theo face on the status row of the Theo panel, dark', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-face-custom', title: 'Workbench: Theo face on a custom warm palette', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-account-switch', title: 'Workbench: a draft, then another account is signed in', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-device-copy', title: 'Workbench: the layout read from this device, labelled, saving refused', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-arrangements', title: 'Workbench: presets applied by key and a saved arrangement kept across a reload', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-changes-binary-conflict', title: 'Workbench: Changes with a conflicted binary file, sides not shown as text', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-appearance', title: 'Workbench: a saved layout carries its theme; applying it restores the theme, a preset does not', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-layouts-page',title: 'Workbench: the Layouts page of the picker: save, apply, rename and delete a layout by key', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-agent-operations', title: 'Workbench: the agent reads the workbench and acts on it through two client operations', lane: 'original', viewport: { width: 1600, height: 640 } },
-  { id: 'workbench-add-selection', title: 'Workbench: Add Selection to chat from the editor and the Markdown panel, a reference in the composer and on the send', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-follow', title: 'Workbench: Follow the agent, a followed run\'s edit shown in a panel without taking the keyboard, paused by the person\'s own navigation and resumed', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-document-history', title: 'Workbench: a document\'s history drawer, the points listed and previewed, a restore asked first and refused while an edit is unaccepted or when the agent asks', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-presentation', title: 'Workbench: a document shown another way, the Show as chooser and the next presentation swapped in place, refused with unsaved changes', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-delegation', title: 'Workbench: a delegation changes panel brought back by a saved layout, the changed files with their letters, the before and after of one, a missing side said in words, hostile paths escaped', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-delegation-from-chat', title: 'Workbench: the delegations a conversation made, listed under the transcript; Alt+D chooses one and Enter opens its changes panel', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-replace', title: 'Workbench: Replace across the workspace from Search, asked with a preview, confirmed, run file by file, with a dirty file skipped, stopped between files and summarised', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-resize', title: 'Workbench: the window resized through three sizes, then the text enlarged, without clipping', lane: 'original', viewport: { width: 1440, height: 900 } },
-  { id: 'workbench-keyboard-journey', title: 'Workbench: the keyboard-only journey (tools, a document, changes, a pane, an approval, a terminal) and paste and copy on each surface', lane: 'original', viewport: { width: 1440, height: 900 } },
-  { id: 'workbench-studio-fractal', title: 'Workbench: Studio opened by its chord, the Fractal Explorer driven by keys (SIM-001, SIM-002)', lane: 'original', viewport: { width: 1440, height: 900 } },
-  { id: 'workbench-changes', title: 'Workbench: Changes with a diff open and a commit draft', lane: 'original', viewport: { width: 1280, height: 640 } },
-  { id: 'workbench-semantic-overlay', title: 'Workbench: the accessible overlay over the grid, read through the browser accessibility tree', lane: 'original', viewport: { width: 1280, height: 640 } },
+  {
+    id: 'workbench-delta-parity-before',
+    title:
+      'Workbench: the same fixture as workbench-delta-parity in the colours from before the ladder',
+    lane: 'translation',
+    viewport: { width: 1568, height: 914 },
+  },
+  {
+    id: 'workbench-threads-withheld',
+    title:
+      'Workbench: the Threads panel where the host grants no delete, tags, pin or admission',
+    lane: 'translation',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-terminal',
+    title:
+      'Workbench: a recorded terminal session with an alternate screen and a resize',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-immersive',
+    title:
+      'Workbench: the immersive full-screen workspace, panes tiled edge to edge with page-drawn seams and pane controls',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'workbench-terminal-adoption-pending',
+    title:
+      'Workbench: the Shell chooser while the host is still looking for terminals',
+    lane: 'original',
+    viewport: { width: 1600, height: 640 },
+  },
+  {
+    id: 'workbench-terminal-adoption-unavailable',
+    title:
+      'Workbench: the Shell chooser when the host cannot list its terminals, with a reason',
+    lane: 'original',
+    viewport: { width: 1600, height: 640 },
+  },
+  {
+    id: 'workbench-terminal-adoption-settled',
+    title:
+      'Workbench: the Shell chooser when the host has settled and has no terminals',
+    lane: 'original',
+    viewport: { width: 1600, height: 640 },
+  },
+  {
+    id: 'workbench-editor',
+    title:
+      'Workbench: the editor with tabs, CJK, ZWJ emoji, a wrapped line and a selection',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-editor-conflict',
+    title: 'Workbench: the editor with a disk conflict',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-markdown-visual',
+    title: 'Workbench: the Markdown panel in visual mode',
+    lane: 'original',
+    viewport: { width: 1280, height: 700 },
+  },
+  {
+    id: 'workbench-markdown-source',
+    title: 'Workbench: the Markdown panel in source mode',
+    lane: 'original',
+    viewport: { width: 1280, height: 700 },
+  },
+  {
+    id: 'workbench-markdown-split',
+    title: 'Workbench: the Markdown panel in split mode',
+    lane: 'original',
+    viewport: { width: 1280, height: 700 },
+  },
+  {
+    id: 'workbench-markdown-preview',
+    title: 'Workbench: the Markdown panel in preview mode',
+    lane: 'original',
+    viewport: { width: 1280, height: 700 },
+  },
+  {
+    id: 'workbench-branches',
+    title: 'Workbench: a reply with two branches, switched through the owner',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-search',
+    title: 'Workbench: Search with matches in two files, one after CJK text',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-diagnostics',
+    title: 'Workbench: Diagnostics for two open documents, every severity',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-run',
+    title:
+      'Workbench: a finished run attached from the host list, with coloured output',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-run-list',
+    title: 'Workbench: the list of runs on the host',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-terminal-program-report',
+    title:
+      "Workbench: a program's own status report in the terminal pane, apart from the pane's state",
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-run-list-exits',
+    title:
+      'Workbench: the host run list with exit codes 0, 2 and none, and each run kind',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-recovery-reload',
+    title:
+      'Workbench: edits kept on this device are offered back after a reload',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-cabinet',
+    title:
+      'Workbench: the Artifacts panel with cards and previews over the grid',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-cabinet-picker',
+    title: 'Workbench: Artifacts opened from the picker by key',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-face',
+    title: 'Workbench: Theo face on the status row of the Theo panel, dark',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-face-custom',
+    title: 'Workbench: Theo face on a custom warm palette',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-account-switch',
+    title: 'Workbench: a draft, then another account is signed in',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-device-copy',
+    title:
+      'Workbench: the layout read from this device, labelled, saving refused',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-arrangements',
+    title:
+      'Workbench: presets applied by key and a saved arrangement kept across a reload',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-changes-binary-conflict',
+    title:
+      'Workbench: Changes with a conflicted binary file, sides not shown as text',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-appearance',
+    title:
+      'Workbench: a saved layout carries its theme; applying it restores the theme, a preset does not',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-layouts-page',
+    title:
+      'Workbench: the Layouts page of the picker: save, apply, rename and delete a layout by key',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-agent-operations',
+    title:
+      'Workbench: the agent reads the workbench and acts on it through two client operations',
+    lane: 'original',
+    viewport: { width: 1600, height: 640 },
+  },
+  {
+    id: 'workbench-add-selection',
+    title:
+      'Workbench: Add Selection to chat from the editor and the Markdown panel, a reference in the composer and on the send',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-follow',
+    title:
+      "Workbench: Follow the agent, a followed run's edit shown in a panel without taking the keyboard, paused by the person's own navigation and resumed",
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-document-history',
+    title:
+      "Workbench: a document's history drawer, the points listed and previewed, a restore asked first and refused while an edit is unaccepted or when the agent asks",
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-presentation',
+    title:
+      'Workbench: a document shown another way, the Show as chooser and the next presentation swapped in place, refused with unsaved changes',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-delegation',
+    title:
+      'Workbench: a delegation changes panel brought back by a saved layout, the changed files with their letters, the before and after of one, a missing side said in words, hostile paths escaped',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-delegation-from-chat',
+    title:
+      'Workbench: the delegations a conversation made, listed under the transcript; Alt+D chooses one and Enter opens its changes panel',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-replace',
+    title:
+      'Workbench: Replace across the workspace from Search, asked with a preview, confirmed, run file by file, with a dirty file skipped, stopped between files and summarised',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-resize',
+    title:
+      'Workbench: the window resized through three sizes, then the text enlarged, without clipping',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'workbench-keyboard-journey',
+    title:
+      'Workbench: the keyboard-only journey (tools, a document, changes, a pane, an approval, a terminal) and paste and copy on each surface',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'workbench-studio-fractal',
+    title:
+      'Workbench: Studio opened by its chord, the Fractal Explorer driven by keys (SIM-001, SIM-002)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'workbench-changes',
+    title: 'Workbench: Changes with a diff open and a commit draft',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
+  {
+    id: 'workbench-semantic-overlay',
+    title:
+      'Workbench: the accessible overlay over the grid, read through the browser accessibility tree',
+    lane: 'original',
+    viewport: { width: 1280, height: 640 },
+  },
   {
     id: 'workbench-picker',
     title: 'Workbench: the tool picker in two columns',
@@ -265,7 +580,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'populated-shell',
-    title: 'Populated shell: pins, a long reply with a table and code, the composer and its + menu',
+    title:
+      'Populated shell: pins, a long reply with a table and code, the composer and its + menu',
     lane: 'original',
     viewport: { width: 1440, height: 900 },
     threadId: 'thread-app-gallery',
@@ -273,13 +589,25 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'new-chat',
-    title: 'New chat: the composer with its three most recent artifacts under it',
+    title:
+      'New chat: the composer with its three most recent artifacts under it',
     lane: 'original',
     viewport: { width: 1440, height: 900 },
     routes: { populated: true, reviewless: true },
   },
-  { id: 'project-home', title: 'Project home: composer, sessions and context on one page', lane: 'original', viewport: { width: 1440, height: 900 } },
-  { id: 'session-graph', title: 'Session graph on the canvas: forks from the main, connections, outputs, Make main chat and saved views', lane: 'original', viewport: { width: 1440, height: 900 } },
+  {
+    id: 'project-home',
+    title: 'Project home: composer, sessions and context on one page',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'session-graph',
+    title:
+      'Session graph on the canvas: forks from the main, connections, outputs, Make main chat and saved views',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
   {
     id: 'librarian-footer',
     title: 'Librarian footer',
@@ -361,7 +689,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'command-live',
-    title: 'A command\'s terminal as it runs, a line at a time, then closing when it ends well',
+    title:
+      "A command's terminal as it runs, a line at a time, then closing when it ends well",
     lane: 'original',
     viewport: { width: 900, height: 700 },
   },
@@ -373,7 +702,7 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'view-cells',
-    title: 'A view\'s cells in the terminal, edited and run again',
+    title: "A view's cells in the terminal, edited and run again",
     lane: 'original',
     viewport: { width: 900, height: 700 },
   },
@@ -417,7 +746,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'chromeless-gray-scott',
-    title: 'Chromeless artifacts: the Gray–Scott App in a reply, as the model wrote it',
+    title:
+      'Chromeless artifacts: the Gray–Scott App in a reply, as the model wrote it',
     lane: 'original',
     viewport: { width: 1280, height: 1100 },
   },
@@ -458,7 +788,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'kit-button',
-    title: '@theorem/ui Button: the first example on its Astryx page, in Theorem\'s theme, as an App',
+    title:
+      "@theorem/ui Button: the first example on its Astryx page, in Theorem's theme, as an App",
     lane: 'verbatim',
     reference: 'astryx-button@0.7.17-dark.png',
     viewport: { width: 1280, height: 720 },
@@ -468,7 +799,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'kit-number-input',
-    title: '@theorem/ui NumberInput: the first example on its Astryx page, in Theorem\'s theme, as an App',
+    title:
+      "@theorem/ui NumberInput: the first example on its Astryx page, in Theorem's theme, as an App",
     lane: 'verbatim',
     reference: 'astryx-number-input@0.7.17-dark.png',
     viewport: { width: 1280, height: 720 },
@@ -478,7 +810,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'kit-segmented-control',
-    title: '@theorem/ui SegmentedControl: the first example on its Astryx page, in Theorem\'s theme, as an App',
+    title:
+      "@theorem/ui SegmentedControl: the first example on its Astryx page, in Theorem's theme, as an App",
     lane: 'verbatim',
     reference: 'astryx-segmented-control@0.7.17-dark.png',
     viewport: { width: 1280, height: 720 },
@@ -488,7 +821,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'kit-selector',
-    title: '@theorem/ui Selector: the first example on its Astryx page, in Theorem\'s theme, as an App',
+    title:
+      "@theorem/ui Selector: the first example on its Astryx page, in Theorem's theme, as an App",
     lane: 'verbatim',
     reference: 'astryx-selector@0.7.17-dark.png',
     viewport: { width: 1280, height: 720 },
@@ -498,7 +832,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'kit-slider',
-    title: '@theorem/ui Slider: the first example on its Astryx page, in Theorem\'s theme, as an App',
+    title:
+      "@theorem/ui Slider: the first example on its Astryx page, in Theorem's theme, as an App",
     lane: 'verbatim',
     reference: 'astryx-slider@0.7.17-dark.png',
     viewport: { width: 1280, height: 720 },
@@ -508,7 +843,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'kit-switch',
-    title: '@theorem/ui Switch: the first example on its Astryx page, in Theorem\'s theme, as an App',
+    title:
+      "@theorem/ui Switch: the first example on its Astryx page, in Theorem's theme, as an App",
     lane: 'verbatim',
     reference: 'astryx-switch@0.7.17-dark.png',
     viewport: { width: 1280, height: 720 },
@@ -518,25 +854,29 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'presentation-frame-counter',
-    title: 'Presentation: an App counting its frames shows where it is shown; expanding and collapsing leave the count climbing',
+    title:
+      'Presentation: an App counting its frames shows where it is shown; expanding and collapsing leave the count climbing',
     lane: 'original',
     viewport: { width: 1280, height: 720 },
   },
   {
     id: 'chromeless-study-strip',
-    title: 'Chromeless artifacts study A: the picture, a caption, one strip of controls; host actions over the corner',
+    title:
+      'Chromeless artifacts study A: the picture, a caption, one strip of controls; host actions over the corner',
     lane: 'original',
     viewport: { width: 1280, height: 1100 },
   },
   {
     id: 'chromeless-study-inspector',
-    title: 'Chromeless artifacts study B: an inspector beside the picture; host actions beneath',
+    title:
+      'Chromeless artifacts study B: an inspector beside the picture; host actions beneath',
     lane: 'original',
     viewport: { width: 1280, height: 1100 },
   },
   {
     id: 'chromeless-study-overlay',
-    title: 'Chromeless artifacts study C: the picture alone, controls over it on demand; host actions over the corner',
+    title:
+      'Chromeless artifacts study C: the picture alone, controls over it on demand; host actions over the corner',
     lane: 'original',
     viewport: { width: 1280, height: 1100 },
   },
@@ -639,7 +979,8 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'theo-face-inverse',
-    title: 'Theo on the terminal surface: inverse face in dark, light and a custom palette',
+    title:
+      'Theo on the terminal surface: inverse face in dark, light and a custom palette',
     lane: 'translation',
     reference: 'theo-face@7fa8fcb3.png',
     viewport: { width: 1000, height: 600 },
@@ -663,7 +1004,7 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'plan-card',
-    title: "Plan card: the harness plan as drafted, in the thread",
+    title: 'Plan card: the harness plan as drafted, in the thread',
     lane: 'original',
     viewport: { width: 1280, height: 900 },
   },
@@ -708,13 +1049,15 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'agent-activity-right-all',
-    title: 'Agent activity: the right drawer over All work, with project labels',
+    title:
+      'Agent activity: the right drawer over All work, with project labels',
     lane: 'original',
     viewport: { width: 1280, height: 800 },
   },
   {
     id: 'agent-activity-workspace',
-    title: 'Agent activity: the full agent workspace, a thread waiting for approval',
+    title:
+      'Agent activity: the full agent workspace, a thread waiting for approval',
     lane: 'original',
     viewport: { width: 1280, height: 800 },
   },
@@ -723,6 +1066,13 @@ export const STORIES: readonly StoryMeta[] = [
     title: 'Tool calls: an App check with its problems',
     lane: 'original',
     viewport: { width: 760, height: 560 },
+  },
+  {
+    id: 'landing-publication',
+    title:
+      'Landing publication: the Theorem landing App on the publication stage, no backend',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
   },
   {
     id: 'immersive-construction',
