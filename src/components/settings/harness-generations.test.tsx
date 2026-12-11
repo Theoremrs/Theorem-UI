@@ -278,10 +278,18 @@ test('Settings mounts card, Evolution and Catalog, and sends account-bound nativ
       },
       compositions_by_digest: {
         'sha256:incumbent': {
-          components: { context: { content_digest: 'sha256:before' } },
+          components: {
+            context: { content_digest: 'sha256:before' },
+            removed: { content_digest: 'sha256:old' },
+            unchanged: { content_digest: 'sha256:same' },
+          },
         },
         'sha256:candidate': {
-          components: { context: { content_digest: 'sha256:after' } },
+          components: {
+            context: { content_digest: 'sha256:after' },
+            added: { content_digest: 'sha256:new-component' },
+            unchanged: { content_digest: 'sha256:same' },
+          },
         },
       },
     }),
@@ -381,6 +389,13 @@ test('Settings mounts card, Evolution and Catalog, and sends account-bound nativ
   )
 
   expect(container.textContent).toContain('sha256:before → sha256:after')
+  expect(container.textContent).toContain(
+    'added: not present → sha256:new-component',
+  )
+  expect(container.textContent).toContain('removed: sha256:old → removed')
+  expect(container.textContent).not.toContain(
+    'unchanged: sha256:same → sha256:same',
+  )
   expect(container.textContent).toContain('3 resolved pairs')
   expect(container.textContent).toContain('sha256:stored-observations')
   const uncertain = container.querySelector<HTMLButtonElement>(
