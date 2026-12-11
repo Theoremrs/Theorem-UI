@@ -1,11 +1,11 @@
 {
   "schema": "theorem.acceptance.report/1",
-  "created_at": "2026-12-11T06:45:48.996687+00:00",
+  "created_at": "2026-12-11T18:20:41.972278+00:00",
   "authority_grade": "reported/diagnostic",
   "feature_acceptance": "human-not-assessed",
   "release_authorization": "not-assessed",
   "scope": "selected-executable-probes",
-  "probe_status": "passed",
+  "probe_status": "blocked",
   "full_criteria_status": "not-run",
   "seed": 215,
   "scenarios": [
@@ -46,7 +46,7 @@
             {
               "kind": "measurement",
               "path": "case-01/measurement.json",
-              "sha256": "ec2382e57914532bd51436ee43828ae661e85c418cb833c5eda2178a8ba2b062",
+              "sha256": "ea224c71ed882dd852c3fd6f6af6555d96d89efbb9a27b4efb75158103548a22",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -66,7 +66,7 @@
             {
               "kind": "measurement",
               "path": "case-02/measurement.json",
-              "sha256": "0760be873e71600485eda5b7d7807d3d8ee460561baef1d7b0aaa589861d3657",
+              "sha256": "2b34e64c9f52a6569d68b264de4ed289f7c0624b63029958cbbc5d8ad815b63c",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -86,7 +86,7 @@
             {
               "kind": "measurement",
               "path": "case-03/measurement.json",
-              "sha256": "ceb4db24df617413ff58f0e6cd2c909c38c581079f9f8830c5333209793570ce",
+              "sha256": "0f8ab97b10ebaf7d33aa66276e0978e07418d2663b4ed25d16565371e86efec6",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -106,7 +106,7 @@
             {
               "kind": "measurement",
               "path": "case-04/measurement.json",
-              "sha256": "7852c8a6bd5fe0cfadad76deb2d6252f7ef49f0190eee2e9c51702447c774001",
+              "sha256": "a2361ffabb23da08f8cdd0aad448820ff532dff62b7afe2fadd89e5ac1ea15b3",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -126,7 +126,7 @@
             {
               "kind": "measurement",
               "path": "case-05/measurement.json",
-              "sha256": "437348080a4c46334d13c24caec62fc40657e0dbfef9022036f3bd03eaca3a86",
+              "sha256": "43a30457d94a7485b688186df072f03f77e6460918c422c133e7d350e7cdf233",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -146,7 +146,7 @@
             {
               "kind": "measurement",
               "path": "case-06/measurement.json",
-              "sha256": "8a963ee9dc8ab5abb08a379cf471c4307d40aa78732fe11410105d67d151aeae",
+              "sha256": "fb7467c5120f0848afe8f6c52d4970d95e3c635930e2305587b62bfe5c818a01",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -166,7 +166,7 @@
             {
               "kind": "measurement",
               "path": "case-07/measurement.json",
-              "sha256": "f19b2916a6a87f0f33cd67631f553455c03e572fec74e1d496ecef59cb3b32e0",
+              "sha256": "17dc31dab33f3d248fa4daf8a455e1681a8a953b708f4f36d9b590f7c24af6f7",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -186,7 +186,7 @@
             {
               "kind": "measurement",
               "path": "case-08/measurement.json",
-              "sha256": "dbede15164a1510347edbae9de54e708f96f27c9c95e4946df2f17228fabf217",
+              "sha256": "dbd66c1278eea0828b92513984acd09f985c3aaa482a1a6f2d0d5cdcb684fe5b",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -206,7 +206,7 @@
             {
               "kind": "measurement",
               "path": "case-09/measurement.json",
-              "sha256": "69ec69dc7fb7e8fe2234b803cf8e8304aab9c0097f72274ec82a8f84f5ff4771",
+              "sha256": "d590f2707acaf871481e80f2a1be1538ab6f2a6878d798d5d8db14bafc548741",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -226,7 +226,7 @@
             {
               "kind": "measurement",
               "path": "case-10/measurement.json",
-              "sha256": "8314825b18ab35b2c6ef568e6c89a088c287b62fc551a253cf114bdeee9bbdee",
+              "sha256": "262aef22dc85f753e73273d4d1f37f7471a217b83854366108a948acc49e68d4",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -246,7 +246,7 @@
             {
               "kind": "measurement",
               "path": "case-11/measurement.json",
-              "sha256": "dba7a7034d68a0b97019f6405e9450a4a81ede831224c7b19bed0be335706415",
+              "sha256": "33b2c0f3e847edbccfc9282701fb85b7f0799a01423acde4cdd0386a6df46ce8",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -266,7 +266,7 @@
             {
               "kind": "measurement",
               "path": "case-12/measurement.json",
-              "sha256": "04348f0521aee5cde2d0c7f7eebfd7f87d2d89324610da80a1418f4883f8e54d",
+              "sha256": "843f7fb7c945f1192dc114aacfac0866d53c62e5538ffda73f81badc121e94ee",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -280,9 +280,9 @@
           ]
         }
       ],
-      "request_sha256": "d7d34923dfe442f4db4a5bd8cf5857cb41d904a723fed8f23627ddbfb6761276",
-      "receipt_sha256": "413e4dcf0624eb87746919c05df566531e904ecacd3627b2c73858ad2ab6692e",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/CDF12-A01"
+      "request_sha256": "5e0c17b293448449c7f6c2f9089f4b111575ef460bbfeaac39356bd5685c379b",
+      "receipt_sha256": "02c7dabfbbcabaf002f6c97629f2b6a89778ae9421e36791de63bd8b79404ea9",
+      "evidence_directory": "/Volumes/SSD Samsung/tmp/theorem-cdf12-ssx10-run-fmHKhp/evidence-b45f8ce0-5a51-4ce4-a21b-e14d62b9dcfd/CDF12-A01"
     },
     {
       "id": "CDF12-A02",
@@ -318,7 +318,7 @@
             {
               "kind": "measurement",
               "path": "case-01/measurement.json",
-              "sha256": "07bc53ca8ad55a4b11084e37cb895b2f397bd41ab33f9cd317b09e7a5b9b981c",
+              "sha256": "80091a46c0ebfdc8882753147fb1bc63ea4af7cea2d86d7fa9aa73d566b2d804",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -352,7 +352,7 @@
             {
               "kind": "measurement",
               "path": "case-02/measurement.json",
-              "sha256": "e6acca7cae59f7ff7a729eda33cf8e7c7fdaf8c730312ccd27c31a7ed6c3dd69",
+              "sha256": "42c382371925285e86b31d2590a8f990a6d86ab57e3a0576b0f0d0d011e29144",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -386,7 +386,7 @@
             {
               "kind": "measurement",
               "path": "case-03/measurement.json",
-              "sha256": "cac55c62ff9c5ed3ba45ceace4d7022cafe1cea57ce318c5ec476910da28387f",
+              "sha256": "bfa09decfb60a78b97f7deab56b285ee21c9936c50b49ee64dba6ba2301cd0c7",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -420,7 +420,7 @@
             {
               "kind": "measurement",
               "path": "case-04/measurement.json",
-              "sha256": "e44f2e77ae45ef3ed95069f280b72d912864dcca38ad0a8b8f557b41fc5e71c0",
+              "sha256": "ceb47aff83ab6d99d633dc7a81d47565ac262ef322d24086a037a26f251374c2",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -454,7 +454,7 @@
             {
               "kind": "measurement",
               "path": "case-05/measurement.json",
-              "sha256": "491f389e58133dbec2d2e53ed1d05c05b48dcb06c8814755ba342a90a611af72",
+              "sha256": "e61995b17ce2a5679ea55eb1088889721713442babc9443d5b822563908ba65a",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -488,7 +488,7 @@
             {
               "kind": "measurement",
               "path": "case-06/measurement.json",
-              "sha256": "fb22ccbef5f1b84507db8b05b3a5dde2c0ce87e21360523425587a5c40ef49ba",
+              "sha256": "2722b1fcb9561d5144a0dcc82baff1a97f9e62c1edf8ecccd6c70dccc684c582",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -522,7 +522,7 @@
             {
               "kind": "measurement",
               "path": "case-07/measurement.json",
-              "sha256": "0323daef159c9b82c30fd4594675bb4a942f595f47c82101d9a94ac7c59801bf",
+              "sha256": "24910f1f2fe6de11fce6c3cb6179598b9281098f2a826b149bed8131860d3d8b",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -556,7 +556,7 @@
             {
               "kind": "measurement",
               "path": "case-08/measurement.json",
-              "sha256": "85f12b59a494be8d61d1918fbd7acf04d51f807b151937060258cbb352bc2428",
+              "sha256": "eca7abcc162db5fb3174220641acf6110c989b28a75243c436207e44fcdf9885",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -590,7 +590,7 @@
             {
               "kind": "measurement",
               "path": "case-09/measurement.json",
-              "sha256": "9338ebd814b4a822c7cb6208eea9d7ebd2fd7cc6e2e18b08da32cef927a5a3ba",
+              "sha256": "6b78a84d1d3f40d456b6c67ac2aa496588d42191910bf738d49fbea8015af8fd",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -618,9 +618,9 @@
           ]
         }
       ],
-      "request_sha256": "15eff4e4844748605c0b0b284dce7923adcb4013fe0b869300328b765bc140db",
-      "receipt_sha256": "688fd40388d82ca8437b511384253a8285348dd7648e3475aae4ee7d9ea40636",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/CDF12-A02"
+      "request_sha256": "809a0834df1148a17549d5738a4f7194a46dae227f6656040806f1f15b166b0c",
+      "receipt_sha256": "bbbb3f5ada5a1e4b0cc3ebd371348600508e75c6c403b2aad2016f91a0e66a4d",
+      "evidence_directory": "/Volumes/SSD Samsung/tmp/theorem-cdf12-ssx10-run-fmHKhp/evidence-b45f8ce0-5a51-4ce4-a21b-e14d62b9dcfd/CDF12-A02"
     },
     {
       "id": "CDF12-A03",
@@ -657,14 +657,14 @@
             {
               "kind": "measurement",
               "path": "case-01/measurement.json",
-              "sha256": "1814e43c2e3533da523b8e0ddb806c958304d096c0d8b7d170a63602a7be94bf",
+              "sha256": "711bbb9ef0634d7f5b897802c40c2c8fb99790c2d0bd85eb5058610e4e0d8bad",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
             {
               "kind": "event-trace",
               "path": "case-01/event-trace.json",
-              "sha256": "fa131be1a72dcc1613327b740c32097705938ad8f31de425f51b69cc2d20887f",
+              "sha256": "7869ec795bb0da294c2962edd428364a155003fcb40fbfdc7c813b55c0850480",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -684,14 +684,14 @@
             {
               "kind": "measurement",
               "path": "case-02/measurement.json",
-              "sha256": "199cd1c28d954b19a211995688216cc8c502a8d07fa46b0b2be0684cd32c86b6",
+              "sha256": "aa39ccf03d2503bd6d4e8e39bba1a735b65b0bbe8b6d21a056a730a152ef116f",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
             {
               "kind": "event-trace",
               "path": "case-02/event-trace.json",
-              "sha256": "44c406fdb4971233f502bd4ac984b0d218c286ffa461c58e0fc45c15098a6cfc",
+              "sha256": "bbbacb4526127b6388a35fbf21f8a9e6d119e338fcebb63cf3fb888410cc8bd1",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -711,14 +711,14 @@
             {
               "kind": "measurement",
               "path": "case-03/measurement.json",
-              "sha256": "a0cc731bf7e560c1ef16fdd1ea1a54a72d650a5045de18c1513c7e34aa951fdc",
+              "sha256": "78227cc52a9e0bbfe91e04d95ab76dd0fe34792ce4900cb2b1fd8a16d8a35e49",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
             {
               "kind": "event-trace",
               "path": "case-03/event-trace.json",
-              "sha256": "2cb8a1b2a1a4f4cf11714d459c05ecd684368c9628b308cb805bc25d9c753460",
+              "sha256": "eebff07b0a7dd1a68b8c819e09bc76524375b09ecfdaba18a0513467bc9c21d4",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -732,9 +732,9 @@
           ]
         }
       ],
-      "request_sha256": "0f76405e85a77b39da058e62385d811dcf875e19fb0354965b9d970b3509da74",
-      "receipt_sha256": "899a62f9a4908a377d05bf6aba2f83bf58f78f2980ab02cf6a7bd83d2f0be6ea",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/CDF12-A03"
+      "request_sha256": "46d95e867e772b25f3d8a7db5ee0db5db9e6ab2d922baea7c09e9079a137fc2c",
+      "receipt_sha256": "db08d68ebca85494298d244d66982d01615c4fc8141688b7290a7cac1711db5b",
+      "evidence_directory": "/Volumes/SSD Samsung/tmp/theorem-cdf12-ssx10-run-fmHKhp/evidence-b45f8ce0-5a51-4ce4-a21b-e14d62b9dcfd/CDF12-A03"
     },
     {
       "id": "CDF12-A04",
@@ -774,7 +774,7 @@
             {
               "kind": "measurement",
               "path": "case-01/measurement.json",
-              "sha256": "2a0a389ff5b54ee1365c74fb8d6712baa656c86d213ccf49131ebfa6ee161cf3",
+              "sha256": "cfbffeab62d79e31a0c1d5e3d06b9359e178a7bdea50de67888bca439fd03575",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -794,7 +794,7 @@
             {
               "kind": "measurement",
               "path": "case-02/measurement.json",
-              "sha256": "bff0d91a3f3b14d19770dbe7bee5269fa7185968d715742eedfbc3d0c6bcbf10",
+              "sha256": "01ba00191d29dcaf5c3a8115146aec9e80876a9898ee438c3e33e3400f13525f",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -814,7 +814,7 @@
             {
               "kind": "measurement",
               "path": "case-03/measurement.json",
-              "sha256": "1545a9c0c8f5c6dbdff5afd9ef58125493bfbf332b959e11cf63afef45ee67b0",
+              "sha256": "418bd65ced1fd2721bf4f1be7566ab3af440a7f168c507b92178050998187076",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -834,7 +834,7 @@
             {
               "kind": "measurement",
               "path": "case-04/measurement.json",
-              "sha256": "f5bb328fe3577a2ed1778a485392e3c93142150458a4fa18d8461642f19d0774",
+              "sha256": "e8ef37addc5c0a028f82919f0bd2d97f2e659867f92f5198403b8b40b2be0c67",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -854,7 +854,7 @@
             {
               "kind": "measurement",
               "path": "case-05/measurement.json",
-              "sha256": "a96c587efc26edaff2310f99f5021cc1fa7a17c2587f11fead32beb84212925d",
+              "sha256": "4419eacf22c2ab583ec4e8df5ce49d0aa3ab72638e1553bdfa378e02ffd3afd9",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -874,7 +874,7 @@
             {
               "kind": "measurement",
               "path": "case-06/measurement.json",
-              "sha256": "7adcfa84f836c58d62fcea8d4bdc77c499a507665fdc3239369b3b80b5c3ae2f",
+              "sha256": "92035f9b57805ef051d75d5bbed77e3f67500c92767e532eeab7ab95ecf8eb3a",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -894,7 +894,7 @@
             {
               "kind": "measurement",
               "path": "case-07/measurement.json",
-              "sha256": "17e9f22c305e9680079276094fa17a40be1fba0e83624a183a9d986944421574",
+              "sha256": "e4699879db79852635a74cbf37f4590188740f480cfb686f1f24b11de4db09cc",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -914,7 +914,7 @@
             {
               "kind": "measurement",
               "path": "case-08/measurement.json",
-              "sha256": "ea95308294afd08b2d372f9dbc6b09bb25220b62d7b539123e89d2b674be9489",
+              "sha256": "0ee3994161effd158c92da4df0477883423d2b0343a56b66cb2df6b3c37466aa",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -928,9 +928,9 @@
           ]
         }
       ],
-      "request_sha256": "dba56293d850c52952287fbeb2c703e3f3e2e610da73c57e997f8cb432d932fc",
-      "receipt_sha256": "76ab76925506e6cb2f88d9ce539db00be524b0e6aff6e36d228d03fbfa879255",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/CDF12-A04"
+      "request_sha256": "5d5dcabd24bcfc48cded8594ace9da3bc3f03596ca775f1e4ce82751982dbb7e",
+      "receipt_sha256": "4382968920ebe111fc79f1d3c1635e6b3df507d84cb497c4baef0c93d1643459",
+      "evidence_directory": "/Volumes/SSD Samsung/tmp/theorem-cdf12-ssx10-run-fmHKhp/evidence-b45f8ce0-5a51-4ce4-a21b-e14d62b9dcfd/CDF12-A04"
     },
     {
       "id": "CDF12-A05",
@@ -941,8 +941,8 @@
         "CDF12-R08",
         "CDF12-R26"
       ],
-      "status": "passed",
-      "probe_status": "passed",
+      "status": "blocked",
+      "probe_status": "blocked",
       "criterion_status": "not-run",
       "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
       "residual_subgates": [
@@ -959,45 +959,8 @@
           "status": "not-run"
         }
       ],
-      "cases": [
-        {
-          "case_id": "case-01",
-          "status": "passed",
-          "evidence": [
-            {
-              "kind": "measurement",
-              "path": "case-01/measurement.json",
-              "sha256": "84ddeda1be59bfdce7844c73ce0019c1b26edb67628342f629b06384ce75cca9",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "owner-readback",
-              "path": "case-01/owner-readback.json",
-              "sha256": "c3b1dff41a49234c5c64809fac2e0338f269da1d020a988dbce7d553b59122a1",
-              "origin": "live",
-              "collector": "theorem.cad-domain"
-            },
-            {
-              "kind": "event-trace",
-              "path": "case-01/event-trace.json",
-              "sha256": "1e5cee1fc3cbdc34b5c8fe551bb9fd71b11c8b1f5c213d02e267e39d2bae6ed4",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "screenshot",
-              "path": "case-01/capture.png",
-              "sha256": "619fdf4f52c6fb741bccc66c4f201dbf3d6d840ed65aba34ec0869b9680dae6e",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            }
-          ]
-        }
-      ],
-      "request_sha256": "c95e74b6d46205215ebee8ef4b8120ad98564468f6e5d01a8688119e3ca2d5f3",
-      "receipt_sha256": "cc7e9b33db4ff7c4c1b30b792660ffa3417bf7104cd37416df3f1487fe703e11",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/CDF12-A05"
+      "cases": [],
+      "reason": "Draft, selection and object preservation can only be read from the reference studio fixture store; the probe does not yet drive the composer draft owner (composer-state.ts) or a Space selection through the real shell."
     },
     {
       "id": "CDF12-A06",
@@ -1008,8 +971,8 @@
         "CDF12-R31",
         "CDF12-R33"
       ],
-      "status": "passed",
-      "probe_status": "passed",
+      "status": "blocked",
+      "probe_status": "blocked",
       "criterion_status": "not-run",
       "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
       "residual_subgates": [
@@ -1026,38 +989,8 @@
           "status": "not-run"
         }
       ],
-      "cases": [
-        {
-          "case_id": "case-01",
-          "status": "passed",
-          "evidence": [
-            {
-              "kind": "measurement",
-              "path": "case-01/measurement.json",
-              "sha256": "1f3902a11ea6f12607cef2e8cab7b91f58dd8ae951c2d7e8384440b82d43baa1",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "event-trace",
-              "path": "case-01/event-trace.json",
-              "sha256": "32bdc2befccf675dce115c63ee19bb1cb914098387a9cc5dc9582010c2c7b161",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "screenshot",
-              "path": "case-01/capture.png",
-              "sha256": "965700cb99ccce9e7bc8c5b98114fdf7ce65b3db21fd21614c2055689cbef107",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            }
-          ]
-        }
-      ],
-      "request_sha256": "b3c9c295ac33206674ab386a337a0042ebe30dfbdcec113046246a60303c8f0a",
-      "receipt_sha256": "e8622595dd102d82631865a3ef20ff2f18bc8e0fdf421bf02cd6f5fea09c3636",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/CDF12-A06"
+      "cases": [],
+      "reason": "Role coverage mounts five story specimens with a fake command bus, not the shell, chat, notebook, graph and review surfaces; those surfaces have not been migrated to CDF roles (surface ledger rows pending)."
     },
     {
       "id": "SSX10-A01",
@@ -1092,14 +1025,14 @@
             {
               "kind": "measurement",
               "path": "case-01/measurement.json",
-              "sha256": "7124c8a81727f7a29dd8e0a600cf35cb659ffe2e8e0d159c2ff4d3e8ca99518b",
+              "sha256": "1b1a441a9f7789571b6705122f13ab5b6cd2bab2ee297b3348309b4170145676",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
             {
               "kind": "event-trace",
               "path": "case-01/event-trace.json",
-              "sha256": "ce7fafd4579617bc430d09a12fc5594ba11901e94e03a264156f1dbbca525a59",
+              "sha256": "0e3bc6f747efe0fa0e3ed81d6bf3fabdb53cf23c1dcafb716ff0264f8d138af3",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -1119,14 +1052,14 @@
             {
               "kind": "measurement",
               "path": "case-02/measurement.json",
-              "sha256": "b0281432fdc942f2a2eaa40fc130c388c9d8c7b8f86c49ee361befaf7f536ef9",
+              "sha256": "f05548e5de2658596d2e1a7986e099c3e73bf32a9357169f0809c398dc42177b",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
             {
               "kind": "event-trace",
               "path": "case-02/event-trace.json",
-              "sha256": "0044d5a11f09015b10ec6a9580b9353a826eadc0ad78762a356b8f67a917874b",
+              "sha256": "10503d60421628e0842950ce09637a2ffec5379301f02fb0d1710ee0e4473b9b",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -1146,14 +1079,14 @@
             {
               "kind": "measurement",
               "path": "case-03/measurement.json",
-              "sha256": "d781876dc86be583d86a8d1aa451a3316625c731942050294d3ce03590d78e6d",
+              "sha256": "184e5ad9bdd76da7c94632e5150ab64105e8da50440528b3817389c46c17a4f1",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
             {
               "kind": "event-trace",
               "path": "case-03/event-trace.json",
-              "sha256": "5f7f43b5fe7779e4f0d463911e7d089cf722863893bf4fb63c70e8513add1a9a",
+              "sha256": "e18a0fd94245c06fa982084b14621f243686d359637b5e190b05329c59218cc0",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -1173,14 +1106,14 @@
             {
               "kind": "measurement",
               "path": "case-04/measurement.json",
-              "sha256": "557c2510880dc46e59a1b52fa12c7a0c22fa023595c30a86ac5e0e16fb8d2648",
+              "sha256": "735f9743647e67ad3000e14091546064f33ae7f29ee36ae75442efa4cf89cf9f",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
             {
               "kind": "event-trace",
               "path": "case-04/event-trace.json",
-              "sha256": "d8010ebdecc19d9eeddc674d2ea33803da2a242084e9053815c25107b7d39c63",
+              "sha256": "d3e7606171062db9b4f3000eee0dd9997a09da59dc8af51c9ec0e5c13010b2c6",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -1200,14 +1133,14 @@
             {
               "kind": "measurement",
               "path": "case-05/measurement.json",
-              "sha256": "d0e574268864d33a2228008dc731f7af755cdd76f950f1e7dd5b69ce6cdfff34",
+              "sha256": "bf8cddae27afd759d49d00d2cee173c740e0616e2f800ddb499a6d5e9a8a77f4",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
             {
               "kind": "event-trace",
               "path": "case-05/event-trace.json",
-              "sha256": "946792d687ae52d8c6463483766438c07e768dbd0a5c4f12ae02da357200baaa",
+              "sha256": "bcac1f0af4f0d945cc3099d857e30f4e7c5bc507fd2f47e1d16effab08973d52",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -1227,14 +1160,14 @@
             {
               "kind": "measurement",
               "path": "case-06/measurement.json",
-              "sha256": "b492e34f2b81742b8b8229539dee707493cda92898465d6e17228a66782f03d3",
+              "sha256": "a59ac282e29d759f696cff4bd49497f975dbc035614355b3907cf2e4542018e9",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
             {
               "kind": "event-trace",
               "path": "case-06/event-trace.json",
-              "sha256": "8476b3793836a0e0d6f767dc317ccf8da4db58c09d23bed565b5e75a084d2344",
+              "sha256": "13345b48c959e74d0aefd4327882e97c8a9b383f380186b563a43e5184a4b604",
               "origin": "live",
               "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
             },
@@ -1248,9 +1181,9 @@
           ]
         }
       ],
-      "request_sha256": "bf4424cf6d23df106e63fb89b9b408478c1666957a25e79612bf0593f2d30ad9",
-      "receipt_sha256": "a994338e53d90d0bff3fdcd81f373d83fe5580f7ab2cc8362d8766b86d12372e",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/SSX10-A01"
+      "request_sha256": "00664fcee0e42f31baddb61c735f3810ce19b877a189eb1c35c9cdcfdd68d469",
+      "receipt_sha256": "fc29d3a4b1b5e9b84d06244be7283598fcd228b8d0eaa04914d236da7b2f4b36",
+      "evidence_directory": "/Volumes/SSD Samsung/tmp/theorem-cdf12-ssx10-run-fmHKhp/evidence-b45f8ce0-5a51-4ce4-a21b-e14d62b9dcfd/SSX10-A01"
     },
     {
       "id": "SSX10-A02",
@@ -1259,8 +1192,8 @@
         "SSX10-R03",
         "SSX10-R06"
       ],
-      "status": "passed",
-      "probe_status": "passed",
+      "status": "blocked",
+      "probe_status": "blocked",
       "criterion_status": "not-run",
       "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
       "residual_subgates": [
@@ -1277,45 +1210,8 @@
           "status": "not-run"
         }
       ],
-      "cases": [
-        {
-          "case_id": "case-01",
-          "status": "passed",
-          "evidence": [
-            {
-              "kind": "measurement",
-              "path": "case-01/measurement.json",
-              "sha256": "e2c69e2a17a7467446edefd151697f93d63038ac5248d2027424f4bf1c3a877a",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "owner-readback",
-              "path": "case-01/owner-readback.json",
-              "sha256": "28af69b8b5e99966b343df78ecafaa65330af66a18171139f05bfd2729abb640",
-              "origin": "live",
-              "collector": "theorem.cad-domain"
-            },
-            {
-              "kind": "event-trace",
-              "path": "case-01/event-trace.json",
-              "sha256": "e60f15774f5a8e18138ee65730e492104fdc079600122a63e66099d476239cc2",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "screenshot",
-              "path": "case-01/capture.png",
-              "sha256": "e4bd2d82d4f9350f323aaea164655e1cd9b3e3722278191004b142516364c194",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            }
-          ]
-        }
-      ],
-      "request_sha256": "a500bb1b1cc7258d30328399f00cbf4f9896198064d0c360750f618c686cf7c1",
-      "receipt_sha256": "a709a5ba302679a7e9809741264bc61d2995c0dbe082873d8c191b5c947f4de2",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/SSX10-A02"
+      "cases": [],
+      "reason": "Orbit invariance needs a CAD domain owner (source digest, domain revision, object transform, execution ids); Theorem-UI has none, and the Spaces 3D view does not arrange placements."
     },
     {
       "id": "SSX10-A03",
@@ -1324,8 +1220,8 @@
         "SSX10-R12",
         "SSX10-R13"
       ],
-      "status": "passed",
-      "probe_status": "passed",
+      "status": "blocked",
+      "probe_status": "blocked",
       "criterion_status": "not-run",
       "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
       "residual_subgates": [
@@ -1338,45 +1234,8 @@
           "status": "not-run"
         }
       ],
-      "cases": [
-        {
-          "case_id": "case-01",
-          "status": "passed",
-          "evidence": [
-            {
-              "kind": "measurement",
-              "path": "case-01/measurement.json",
-              "sha256": "d75c36a13e3a10129f2b94cb6e015935eeddddb1cfea574584af921586492310",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "owner-readback",
-              "path": "case-01/owner-readback.json",
-              "sha256": "813dce05300346a133ec28a38b228d3ea8e6a040366021ece1d17c2c978ee984",
-              "origin": "live",
-              "collector": "theorem.cad-domain"
-            },
-            {
-              "kind": "event-trace",
-              "path": "case-01/event-trace.json",
-              "sha256": "b4a622018834f40d680baff23a7d856744a37cdd7fba9433fde0c562c9c866b8",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "screenshot",
-              "path": "case-01/capture.png",
-              "sha256": "172d763c9c5ef4f5f2d4540df2234b849b9a54aa29a08b5e803d7a5695925f9a",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            }
-          ]
-        }
-      ],
-      "request_sha256": "fffe97dc9ed0a685e74a5d64c74d0eae958d768d7b6fa159481a8bff339468bf",
-      "receipt_sha256": "e557c4db75b5e152664eb2f9b4e0e51dc17fd419cfc6522f329c5eeff57ef0b1",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/SSX10-A03"
+      "cases": [],
+      "reason": "Saved camera bookmarks have no owner: Theorem.SpaceWorld carries no view or bookmark record, so persistence can only be read from the fixture store."
     },
     {
       "id": "SSX10-A04",
@@ -1386,8 +1245,8 @@
         "SSX10-R15",
         "SSX10-R20"
       ],
-      "status": "passed",
-      "probe_status": "passed",
+      "status": "blocked",
+      "probe_status": "blocked",
       "criterion_status": "not-run",
       "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
       "residual_subgates": [
@@ -1404,45 +1263,8 @@
           "status": "not-run"
         }
       ],
-      "cases": [
-        {
-          "case_id": "case-01",
-          "status": "passed",
-          "evidence": [
-            {
-              "kind": "measurement",
-              "path": "case-01/measurement.json",
-              "sha256": "ed9c67696e71a47e204d5859bf1a4ea997d4ef72d4f74ee4fd5070b9eedff546",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "owner-readback",
-              "path": "case-01/owner-readback.json",
-              "sha256": "4f56712cb5af085b3e92a2be8fb3d2d25eec4cbfdeafe8b995ba8805e3150bce",
-              "origin": "live",
-              "collector": "theorem.cad-domain"
-            },
-            {
-              "kind": "event-trace",
-              "path": "case-01/event-trace.json",
-              "sha256": "649daaeb92c2385b7fa328a323bc523f05ca877ef402d4d0e43aaae23760c35c",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "screenshot",
-              "path": "case-01/capture.png",
-              "sha256": "824478c8019db725f4cf1c97ae77107d233e93adb0ad85959a9d2e06c30dfdb3",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            }
-          ]
-        }
-      ],
-      "request_sha256": "7bffe43e4a20c45b4558c0d9cd82a30eb3dba5fc5c4211c8b041d595cf53126f",
-      "receipt_sha256": "6b48dfa49da4135208a73258be7bd399ca03f3fe63114b897f737906c71901c1",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/SSX10-A04"
+      "cases": [],
+      "reason": "Chat-to-spatial placement has no owner contract: Xanadu placeChatBlock accepts only margin and discussion surfaces, and the fixture path was removed from chat."
     },
     {
       "id": "SSX10-A05",
@@ -1452,8 +1274,8 @@
         "SSX10-R10",
         "SSX10-R11"
       ],
-      "status": "passed",
-      "probe_status": "passed",
+      "status": "blocked",
+      "probe_status": "blocked",
       "criterion_status": "not-run",
       "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
       "residual_subgates": [
@@ -1470,45 +1292,8 @@
           "status": "not-run"
         }
       ],
-      "cases": [
-        {
-          "case_id": "case-01",
-          "status": "passed",
-          "evidence": [
-            {
-              "kind": "measurement",
-              "path": "case-01/measurement.json",
-              "sha256": "7b87da0a253c1d6d8dcddb93a03c669e0f2c0f7351b22831e7f1dbe746f0b190",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "owner-readback",
-              "path": "case-01/owner-readback.json",
-              "sha256": "4117b8636dee94c6d6f8ff546d7dab12013bfd2a54910d9960679ea6644b9efe",
-              "origin": "live",
-              "collector": "theorem.cad-domain"
-            },
-            {
-              "kind": "event-trace",
-              "path": "case-01/event-trace.json",
-              "sha256": "4c8ab8acbc860b262a942713b2ff2d0edec46805aca27d7416661768ad9c057c",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "screenshot",
-              "path": "case-01/capture.png",
-              "sha256": "e59dafa93876838fd686d9bc03a73f6c04184474460d5565cdb562a263ffb125",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            }
-          ]
-        }
-      ],
-      "request_sha256": "f0201edbe5d655dd6fed8676304eb1cd1ed248a41413f946b9a2eb693c365f55",
-      "receipt_sha256": "18d02a7f11a9b1145861db7ed60377bc6e7a5ce6d14c3ff4f50da90f001d4c05",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/SSX10-A05"
+      "cases": [],
+      "reason": "Port, transform and terminal continuity need CAD and terminal owners that Theorem-UI does not have; the previous probe observed fixture state only."
     },
     {
       "id": "SSX10-A06",
@@ -1518,8 +1303,8 @@
         "SSX10-R24",
         "SSX10-R26"
       ],
-      "status": "passed",
-      "probe_status": "passed",
+      "status": "blocked",
+      "probe_status": "blocked",
       "criterion_status": "not-run",
       "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
       "residual_subgates": [
@@ -1536,45 +1321,8 @@
           "status": "not-run"
         }
       ],
-      "cases": [
-        {
-          "case_id": "case-01",
-          "status": "passed",
-          "evidence": [
-            {
-              "kind": "measurement",
-              "path": "case-01/measurement.json",
-              "sha256": "285d47d4c130fd4c0dc5b9a1a355eb1399e8416f5b8fc38d726eca8b616c5def",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "owner-readback",
-              "path": "case-01/owner-readback.json",
-              "sha256": "7bb214ffbc9c72913359758f7e42ff6f604f33ce4c1ff2061eaecae9b7267d13",
-              "origin": "live",
-              "collector": "theorem.cad-domain"
-            },
-            {
-              "kind": "event-trace",
-              "path": "case-01/event-trace.json",
-              "sha256": "a95707d5cf938dccada213e06a09f2d8daf07a1f51cc693638d3d535e3c5d9ab",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            },
-            {
-              "kind": "screenshot",
-              "path": "case-01/capture.png",
-              "sha256": "841dc154c627b92307f589547d2260ac135d9e3d753dad8529596483e14011c6",
-              "origin": "live",
-              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
-            }
-          ]
-        }
-      ],
-      "request_sha256": "e190a77a95db76ab1f8d34e48fa98938d74d0e74206a2169f10431613f853b50",
-      "receipt_sha256": "b2475f77cd6ff02b54275aa305f98a88ce8b31c4812bf67bf070f681d3bc3fc2",
-      "evidence_directory": "/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/b0cd4320-f7de-41ce-b04f-c4770f1b9f6f/scratch/acceptance-verified/evidence-cf872ee1-4c2b-42bd-b238-5fe10766e616/SSX10-A06"
+      "cases": [],
+      "reason": "GPU loss fallback is implemented in the Spaces 3D view, but draft and execution preservation were read from the fixture store; the probe does not yet drive the real composer and Space owners."
     }
   ],
   "specifications": [
@@ -1664,14 +1412,14 @@
     "candidates": [
       {
         "repository": "Theoremrs/Theorem-UI",
-        "commit": "0215b7f3565f034626aefb9c2d1fa18b3496e499",
-        "build_id": "theorem-ui-worktree-0215b7f3565f-dirty"
+        "commit": "2285cad08eb8aaf1d9ea2035ce1ec97a16cf7516",
+        "build_id": "theorem-ui-2285cad08eb8"
       }
     ],
     "adapter": {
       "id": "theorem-ui-playwright-chrome-adapter",
       "revision": "1.0.0",
-      "sha256": "e322fa150b941b69aebdd88d45cbf1089bd361f758467666339853b33a2ee742"
+      "sha256": "edb24b98a8d7b09d72065998a66b7023f418d38dd4d20cb6c20581f45e8fe618"
     },
     "environment": {
       "id": "darwin-arm64-chrome-webgl2",
@@ -1681,8 +1429,9 @@
     }
   },
   "scenario_counts": {
-    "passed": 12
+    "passed": 5,
+    "blocked": 7
   },
-  "observed_case_count": 45,
-  "passed_case_count": 45
+  "observed_case_count": 38,
+  "passed_case_count": 38
 }
