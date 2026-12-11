@@ -41,8 +41,23 @@ await chmod(data, 0o700)
 const password = randomBytes(32).toString('hex')
 const cookieName = 'theorem_hg_' + randomBytes(8).toString('hex')
 const scope = 'tenant:read tenant:write models:invoke'
+const systemVariables = new Set([
+  'PATH',
+  'HOME',
+  'USER',
+  'TMPDIR',
+  'LANG',
+  'LC_ALL',
+  'DISPLAY',
+  'XAUTHORITY',
+])
+const loopbackEnv = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) => systemVariables.has(key) || key.startsWith('E2E_'),
+  ),
+)
 const env = {
-  ...process.env,
+  ...loopbackEnv,
   NODE_ENV: 'development',
   THEOREM_API_URL: native,
   THEOREM_API_TOKEN: '',
@@ -172,7 +187,7 @@ try {
     'The sealed witness session did not reach the native owner.',
   )
   assert.equal((await signedBootstrap.json()).tenantId, ready.tenant_id)
-  const { E2E_GENERATIONS_ACCOUNT: _account, ...browserEnv } = env
+  const { E2E_GENERATIONS_ACCOUNT: _account, ...browserEnv } = loopbackEnv
   browser = spawn(
     process.execPath,
     [join(root, 'scripts/e2e/harness-generations.mjs')],
@@ -181,6 +196,9 @@ try {
       stdio: 'inherit',
       env: {
         ...browserEnv,
+        E2E_DATA_DIR: data,
+        E2E_UI_PORT: String(uiPort),
+        E2E_API_PORT: String(port),
         E2E_HARNESS_GENERATIONS: '1',
         E2E_GENERATIONS_READ_ONLY: '0',
         E2E_GENERATIONS_HARNESS: ready.harness_id,
