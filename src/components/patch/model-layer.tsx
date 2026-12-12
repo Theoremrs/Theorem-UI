@@ -716,7 +716,6 @@ class Stage {
   dispose() {
     this.gone = true
     this.withdraw()
-    this.withdrawLayer()
     cancelAnimationFrame(this.frame)
     this.frame = 0
     this.lastFrame = undefined
@@ -730,9 +729,11 @@ class Stage {
     this.shadeLook.dispose()
     this.light.dispose()
     this.renderer.dispose()
-    // Give the context back now rather than when the page lets the canvas go: a page
-    // has only a few, and a canvas tilted and laid flat again makes a new surface.
-    this.renderer.forceContextLoss()
+    // Last, so what three.js still counts after all that is counted as left behind.
+    this.withdrawLayer()
+    // The context stays with the canvas: the next stage on this canvas (a remount, a
+    // new view) is handed the same one, and a context lost on purpose would leave it
+    // nothing to draw with.
   }
 }
 

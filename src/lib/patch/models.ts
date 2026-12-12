@@ -325,11 +325,23 @@ type Layer = {
 }
 
 const layers = new Set<Layer>()
+/** What layers still held when they went: kept, so a leak outlives its layer. */
+const leftBehind: LayerResources = { renderers: 0, geometries: 0, textures: 0, programs: 0 }
 
-/** A model layer says it is there, and what can be asked of it. */
+/**
+ * A model layer says it is there, and what can be asked of it. Withdrawing it (after it
+ * has let go of its own work) counts whatever it still holds as left behind.
+ */
 export function offerLayer(layer: Layer): () => void {
   layers.add(layer)
-  return () => layers.delete(layer)
+  return () => {
+    if (!layers.delete(layer)) return
+    const held = layer.resources()
+    leftBehind.renderers += held.renderers
+    leftBehind.geometries += held.geometries
+    leftBehind.textures += held.textures
+    leftBehind.programs += held.programs
+  }
 }
 
 const layerOf = (viewId: string) =>
@@ -363,7 +375,7 @@ export function layerRenderer(viewId: string): LayerRenderer | undefined {
 
 /** What every model layer on the page owns now. */
 export function layerResources(): LayerResources {
-  const total: LayerResources = { renderers: 0, geometries: 0, textures: 0, programs: 0 }
+  const total: LayerResources = { ...leftBehind }
   for (const layer of layers) {
     const owned = layer.resources()
     total.renderers += owned.renderers

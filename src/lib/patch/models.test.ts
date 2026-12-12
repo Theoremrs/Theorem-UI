@@ -4,6 +4,8 @@ import {
   HOME_TURN,
   TURN_PER_PIXEL,
   drawableModel,
+  layerResources,
+  offerLayer,
   readTurn,
   sameTurn,
   turned,
@@ -111,5 +113,25 @@ describe('turning a model', () => {
     expect(readTurn([0, 0, 0, Number.NaN])).toBe(HOME_TURN)
     // A turn that is not of unit length is made one.
     expect(readTurn([0, 0, 0, 4])).toEqual([0, 0, 0, 1])
+  })
+})
+
+describe('the layers a page holds', () => {
+  test('what a layer still holds when it goes is counted, not forgotten', () => {
+    const before = layerResources()
+    let held = { renderers: 1, geometries: 6, textures: 3, programs: 9 }
+    const withdraw = offerLayer({
+      frame: () => undefined,
+      pick: () => ({ outcome: 'refused', code: 'no_frame' }),
+      renderer: () => 'webgl2',
+      resources: () => held,
+      pending: () => [],
+    })
+    expect(layerResources().geometries).toBe(before.geometries + 6)
+    // It let go of everything but one texture before it went.
+    held = { renderers: 0, geometries: 0, textures: 1, programs: 0 }
+    withdraw()
+    withdraw()
+    expect(layerResources()).toEqual({ ...before, textures: before.textures + 1 })
   })
 })
