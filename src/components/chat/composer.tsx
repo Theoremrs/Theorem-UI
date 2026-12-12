@@ -24,6 +24,8 @@ import {
   ComposerReferences,
   useComposerReferences,
 } from '@/components/chat/composer-references'
+import { useHuginnReview } from '@/components/chat/composer-huginn'
+import type { HuginnChoice } from '@/components/chat/composer-huginn'
 import { ComposerPlus } from '@/components/chat/composer-plus'
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
 import { ModelPicker } from '@/components/chat/model-picker'
@@ -98,12 +100,16 @@ export const Composer: FC<{
   const review = useComposerReview()
   const boundRecipient = useConversationRecipient()
   const recipient = layout === 'sidecar' ? null : boundRecipient
+  const huginn = useHuginnReview(
+    recipient?.draftKey,
+    layout !== 'sidecar' && !review && !recovery && !slots?.tools,
+  )
   const openAgents = useOrganizationAgentsDialog((state) => state.setOpen)
   const shellRef = useRef<HTMLDivElement>(null)
   const surface = useComposerSurface()
   const preferredLayout = useAppearance((state) => state.appearance.layout)
   const {
-    tools: Tools = ComposerTools,
+    tools: Tools,
     settings: Settings = ComposerSettings,
     actions: Actions = ComposerPrimaryActions,
     context: Context = ComposerContext,
@@ -156,6 +162,7 @@ export const Composer: FC<{
             return
           }
           recordLaunches()
+          huginn.onSubmit(event)
         }}
         onKeyDown={busyInput.onKeyDown}
         className="aui-composer-root relative flex w-full min-w-0 flex-col"
@@ -234,7 +241,7 @@ export const Composer: FC<{
             data-appearance-spacing-role="related-controls"
           >
             <div className="appearance-composer-tools appearance-reading-plane">
-              <Tools />
+              {Tools ? <Tools /> : <ComposerTools huginn={huginn.choice} />}
             </div>
             <div className="appearance-composer-settings appearance-reading-plane">
               <Settings />
@@ -277,10 +284,10 @@ export const ComposerContext: FC<{ review: ComposerReview | undefined }> = ({
   </>
 )
 
-export const ComposerTools: FC = () => (
+export const ComposerTools: FC<{ huginn?: HuginnChoice | undefined }> = ({ huginn }) => (
   <>
     <ComposerAddAttachment />
-    <ComposerPlus />
+    <ComposerPlus huginn={huginn} />
   </>
 )
 
