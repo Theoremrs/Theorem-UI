@@ -39,6 +39,51 @@ const MOUNTING_PLATE: Part = {
   ],
 }
 
+/** A pipe flange: a turned profile, a bore, and a ring of bolt holes as many as asked. */
+export const PIPE_FLANGE: Part = {
+  script: `function(context is Context, definition) {
+  var sketch = newSketchOnPlane(context, makeId("profile"), { "sketchPlane" : plane(vector(0, 0, 0) * meter, vector(0, -1, 0), vector(1, 0, 0)) });
+  var r0 = definition.bore / 2;
+  var r1 = definition.hub / 2;
+  var r2 = definition.diameter / 2;
+  var t = definition.thickness;
+  var h = t + definition.hubHeight;
+  var corners = [vector(r0, 0 * meter), vector(r2, 0 * meter), vector(r2, t), vector(r1, t), vector(r1, h), vector(r0, h)];
+  for (var i = 0; i < 6; i += 1) {
+    skLineSegment(sketch, "edge" ~ i, { "start" : corners[i], "end" : corners[(i + 1) % 6] });
+  }
+  skSolve(sketch);
+  opRevolve(context, makeId("flange"), {
+    "entities" : qSketchRegion(makeId("profile")),
+    "axis" : line(vector(0, 0, 0) * meter, vector(0, 0, 1)),
+    "angleForward" : 360 * degree
+  });
+  var pitch = (r1 + r2) / 2;
+  for (var i = 0; i < definition.bolts; i += 1) {
+    var a = i * 360 / definition.bolts * degree;
+    fCylinder(context, makeId("bolt" ~ i), {
+      "bottomCenter" : vector(pitch * cos(a), pitch * sin(a), -1 * millimeter),
+      "topCenter" : vector(pitch * cos(a), pitch * sin(a), t + 1 * millimeter),
+      "radius" : definition.boltHole / 2
+    });
+    opBoolean(context, makeId("cut" ~ i), {
+      "tools" : qCreatedBy(makeId("bolt" ~ i), EntityType.BODY),
+      "targets" : qCreatedBy(makeId("flange"), EntityType.BODY),
+      "operationType" : BooleanOperationType.SUBTRACTION
+    });
+  }
+}`,
+  parameters: [
+    { name: 'diameter', kind: 'length', value: 120, min: 60, max: 300 },
+    { name: 'thickness', kind: 'length', value: 12, min: 4, max: 40 },
+    { name: 'hub', kind: 'length', value: 56, min: 30, max: 160 },
+    { name: 'hubHeight', label: 'Hub height', kind: 'length', value: 18, min: 0, max: 80 },
+    { name: 'bore', kind: 'length', value: 34, min: 6, max: 120 },
+    { name: 'bolts', kind: 'count', value: 6, min: 3, max: 16 },
+    { name: 'boltHole', label: 'Bolt hole', kind: 'length', value: 11, min: 3, max: 30 },
+  ],
+}
+
 export const PATCH_STORY_SEED: Patch = {
   id: 'story-canvas',
   title: 'Lighthouse studies',
@@ -100,6 +145,13 @@ export const PATCH_STORY_SEED: Patch = {
       label: 'Mounting plate',
       params: { items: [{ kind: PART_KIND, body: { at: 'inline', value: MOUNTING_PLATE } }] },
       ui: { x: 0, y: 820 },
+    },
+    {
+      id: 'flange',
+      op: 'input',
+      label: 'Pipe flange',
+      params: { items: [{ kind: PART_KIND, body: { at: 'inline', value: PIPE_FLANGE } }] },
+      ui: { x: 320, y: 820 },
     },
   ],
   wires: [

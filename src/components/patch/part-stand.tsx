@@ -1,28 +1,23 @@
 // SOURCING: the 3D model stand (model-stand.tsx) for the solid's place on the ground,
-// the parameter controls every operator uses (param-widgets.tsx), lib/patch/part and
+// the part's dossier (part-dossier.tsx) for its parameters, lib/patch/part and
 // part-run for the script and its solid, and React's portal for the handles. A part
-// on the canvas is an input like any other: its solid stands on the ground, its
-// parameters sit under it as a node's settings do, and once it is chosen, the faces its
-// lengths move carry a handle to drag. Nothing here knows a shape.
-import { useId, useMemo, useRef, useState } from 'react'
+// on the canvas is an input like any other: at rest its solid stands on the ground and
+// nothing else; chosen, its dossier opens beside it and the faces its lengths move
+// carry a handle to drag. Nothing here knows a shape.
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useModelSpots } from '@/lib/patch/models'
 import type { ModelMark, ShownMark } from '@/lib/patch/models'
-import {
-  parameterLabel,
-  partFields,
-  partWithValue,
-  unitOf,
-  withPart,
-} from '@/lib/patch/part'
+import { parameterLabel, partWithValue, unitOf, withPart } from '@/lib/patch/part'
 import type { Part } from '@/lib/patch/part'
-import type { PartHandle } from '@/lib/patch/part-compute'
+import { outlineOf, type PartHandle } from '@/lib/patch/part-compute'
 import { usePartSolid } from '@/lib/patch/part-run'
 import type { Item, JsonValue, Node } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
 import { ModelStand } from './model-stand'
-import { ParamControl } from './param-widgets'
+import { OUTLINE_MARK, PartDossier } from './part-dossier'
+import type { Live } from './part-dossier'
 
 /** How far a part may grow or shrink before its square is fitted to it again. */
 const REFRAME_ABOVE = 1.15
@@ -65,7 +60,24 @@ export function PartStand({
 }) {
   const spotKey = useId()
   // While a handle is held, the part follows the hand; the canvas hears once, at the end.
-  const [live, setLive] = useState<{ name: string; value: number } | null>(null)
+  const [live, setLive] = useState<Live>(null)
+  // The row or handle pointed at, so the other of the two lights up.
+  const [hot, setHot] = useState<string | null>(null)
+  // Closed by its own button; chosen again, it opens again.
+  const [closed, setClosed] = useState(false)
+  useEffect(() => {
+    if (!selected) setClosed(false)
+  }, [selected])
+  // Pressed anywhere on its node while the dossier is closed, the part opens it again.
+  useEffect(() => {
+    if (!selected || !closed) return
+    const reopen = (event: globalThis.PointerEvent) => {
+      const on = (event.target as Element | null)?.closest('.react-flow__node')
+      if (on?.getAttribute('data-id') === node.id) setClosed(false)
+    }
+    document.addEventListener('pointerdown', reopen, true)
+    return () => document.removeEventListener('pointerdown', reopen, true)
+  }, [closed, node.id, selected])
   const shownPart = useMemo(
     () => (live ? partWithValue(part, live.name, live.value) : part),
     [part, live],
@@ -84,17 +96,24 @@ export function PartStand({
   }
 
   const handles = solid?.handles
-  const marks = useMemo<ReadonlyArray<ModelMark> | undefined>(
-    () =>
-      selected && handles?.length
-        ? handles.map((handle) => ({
-            id: handle.name,
-            at: handle.at,
-            dir: handle.dir,
-          }))
-        : undefined,
-    [handles, selected],
-  )
+  const bodies = solid?.bodies
+  const marks = useMemo<ReadonlyArray<ModelMark> | undefined>(() => {
+    if (!selected || !bodies?.length) return undefined
+    // The solid's outermost points, for the dossier's bracket and leader.
+    const corners: Array<ModelMark> = outlineOf(bodies).map((at, index) => ({
+      id: `${OUTLINE_MARK}${index}`,
+      at,
+      dir: [0, 0, 0],
+    }))
+    return [
+      ...corners,
+      ...(handles ?? []).map((handle) => ({
+        id: handle.name,
+        at: handle.at,
+        dir: handle.dir,
+      })),
+    ]
+  }, [bodies, handles, selected])
 
   const commit = (name: string, value: JsonValue) => {
     if (typeof value !== 'number' && typeof value !== 'boolean') return
@@ -102,7 +121,6 @@ export function PartStand({
     onChange(items.map((held) => (held === item ? next : held)))
   }
 
-  const fields = useMemo(() => partFields(part), [part])
   const problem =
     run.state === 'failed'
       ? run.message
@@ -130,26 +148,20 @@ export function PartStand({
             : undefined
         }
       />
-      {problem && !nothingMade && solid && (
-        <p role="alert" className="px-3 pt-1 text-[11px] text-destructive">
-          {problem}
-        </p>
-      )}
-      {fields.length > 0 && (
-        <div className="td-part flex flex-col gap-2 px-3 py-2.5">
-          {fields.map((field) => (
-            <ParamControl
-              key={field.name}
-              field={field}
-              value={
-                live?.name === field.name
-                  ? roundTo(live.value, 2)
-                  : part.parameters.find((p) => p.name === field.name)?.value
-              }
-              onChange={(value) => commit(field.name, value)}
-            />
-          ))}
-        </div>
+      {selected && !closed && (
+        <PartDossier
+          spotKey={spotKey}
+          title={node.label ?? 'Part'}
+          part={part}
+          solid={solid}
+          problem={nothingMade ? undefined : problem}
+          live={live}
+          hot={hot}
+          onHot={setHot}
+          onLive={setLive}
+          onCommit={(name, value) => commit(name, value)}
+          onClose={() => setClosed(true)}
+        />
       )}
       {marks && handles && (
         <PartHandles
@@ -157,6 +169,8 @@ export function PartStand({
           part={part}
           handles={handles}
           live={live}
+          hot={hot}
+          onHot={setHot}
           onLive={setLive}
           onCommit={(name, value) => commit(name, value)}
         />
@@ -173,14 +187,18 @@ function PartHandles({
   part,
   handles,
   live,
+  hot,
+  onHot,
   onLive,
   onCommit,
 }: {
   spotKey: string
   part: Part
   handles: Array<PartHandle>
-  live: { name: string; value: number } | null
-  onLive: (next: { name: string; value: number } | null) => void
+  live: Live
+  hot: string | null
+  onHot: (name: string | null) => void
+  onLive: (next: Live) => void
   onCommit: (name: string, value: number) => void
 }) {
   const shown = useModelSpots((state) => state.marks[spotKey])
@@ -218,7 +236,7 @@ function PartHandles({
   }
 
   return createPortal(
-    <div data-slot="part-handles" className="pointer-events-none fixed inset-0 z-40">
+    <div data-slot="part-handles" className="pointer-events-none fixed inset-0 z-50">
       {shown.map((mark) => {
         const handle = handles.find((h) => h.name === mark.id)
         const parameter = part.parameters.find((p) => p.name === mark.id)
@@ -249,9 +267,12 @@ function PartHandles({
             <button
               type="button"
               data-slot="part-handle"
+              data-hot={hot === mark.id || undefined}
               aria-label={`${label}: ${roundTo(now, 2)}`}
+              onPointerEnter={() => onHot(mark.id)}
+              onPointerLeave={() => onHot(null)}
               className={cn(
-                'pointer-events-auto absolute size-3 -translate-1/2 cursor-grab rounded-full border-2 border-focus bg-raised shadow-sm active:cursor-grabbing',
+                'pointer-events-auto absolute size-3 -translate-1/2 cursor-grab rounded-full border-2 border-focus bg-raised shadow-sm transition-transform active:cursor-grabbing data-[hot]:scale-150 data-[hot]:bg-focus',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
               )}
               style={{ touchAction: 'none' }}

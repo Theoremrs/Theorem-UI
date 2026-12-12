@@ -48,6 +48,11 @@ pub struct ScriptFace {
     pub center: [f64; 3],
     /// Outward normal of a planar face.
     pub normal: Option<[f64; 3]>,
+    /// A point on, and the direction of, the axis of a cylinder, cone, sphere, torus or
+    /// surface of revolution.
+    pub axis: Option<[[f64; 3]; 2]>,
+    /// The radius of a cylinder or sphere (a cone's reference radius, a torus's major one), mm.
+    pub radius: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -247,6 +252,10 @@ fn mesh_body<K: Kernel>(kernel: &K, body: cadrs_kernel::BodyId) -> Result<Option
             area: f.area,
             center: [f.center.x, f.center.y, f.center.z],
             normal: f.plane.map(|pl| [pl.normal.x, pl.normal.y, pl.normal.z]),
+            axis: f.axis.map(|a| {
+                [[a.origin.x, a.origin.y, a.origin.z], [a.dir.x, a.dir.y, a.dir.z]]
+            }),
+            radius: f.radius,
         })
         .collect();
     Ok(Some(ScriptBody {
@@ -320,6 +329,12 @@ mod tests {
         assert!(result.problem.is_none(), "{:?}", result.problem);
         assert_eq!(result.bodies.len(), 1);
         let ring = std::f64::consts::PI * (100.0 - 25.0) * 4.0;
+        let mut radii: Vec<f64> = result.bodies[0].faces.iter().filter_map(|f| f.radius).collect();
+        radii.sort_by(f64::total_cmp);
+        assert_eq!(radii.len(), 2, "{radii:?}");
+        assert!((radii[0] - 5.0).abs() < 1e-6 && (radii[1] - 10.0).abs() < 1e-6, "{radii:?}");
+        let axis = result.bodies[0].faces.iter().find_map(|f| f.axis).expect("an axis");
+        assert!((axis[1][2].abs() - 1.0).abs() < 1e-9, "{axis:?}");
         assert!((result.bodies[0].volume - ring).abs() / ring < 1e-3, "{}", result.bodies[0].volume);
         assert!(!result.value.is_empty());
     }

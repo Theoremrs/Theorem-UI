@@ -10,8 +10,9 @@ import {
   withPart,
 } from './part'
 import type { Part } from './part'
-import { solidWith } from './part-compute'
+import { outlineOf, solidWith } from './part-compute'
 import type { Item } from './types'
+import { PIPE_FLANGE } from '@/stories/patch-canvas-story'
 
 /** A block whose width, depth and height are a person's to set. */
 const BLOCK: Part = {
@@ -77,11 +78,42 @@ describe('a part on the kernel', () => {
     expect(handles.map((h) => h.name).sort()).toEqual(['depth', 'height', 'width'])
   })
 
+  test('finds the round faces a diameter grows, and puts a handle on each', () => {
+    const solid = solidWith(wasm.cadrs_run_featurescript_json, PIPE_FLANGE)
+    expect(solid.problem).toBeNull()
+    const by = Object.fromEntries(solid.handles.map((h) => [h.name, h]))
+    // Diameters grow a radius at half their rate, outward from the axis.
+    for (const name of ['diameter', 'hub', 'bore']) {
+      expect(by[name]?.rate).toBeCloseTo(0.5, 6)
+      expect(Math.abs(by[name]!.dir[2])).toBeLessThan(1e-9)
+    }
+    expect(Math.hypot(by.diameter!.at[0], by.diameter!.at[1])).toBeCloseTo(60, 6)
+    expect(Math.hypot(by.bore!.at[0], by.bore!.at[1])).toBeCloseTo(17, 6)
+    // A bolt hole grows about its own axis, off the flange's.
+    expect(by.boltHole?.rate).toBeCloseTo(0.5, 6)
+    // Heights move flat faces, one for one.
+    expect(by.thickness?.dir).toEqual([0, 0, 1])
+    expect(by.hubHeight?.rate).toBeCloseTo(1, 6)
+  })
+
   test('says where a script went wrong, for whoever wrote it to fix', () => {
     const broken: Part = { script: 'function(context is Context, definition) {\n  nope(context);\n}', parameters: [] }
     const solid = solidWith(wasm.cadrs_run_featurescript_json, broken)
     expect(solid.problem?.line).toBe(2)
     expect(solid.bodies).toHaveLength(0)
     expect(solid.handles).toHaveLength(0)
+  })
+})
+
+describe('a part outline', () => {
+  test('keeps to the solid: a round part is bounded by its rim, never its box corners', () => {
+    const solid = solidWith(wasm.cadrs_run_featurescript_json, PIPE_FLANGE)
+    const points = outlineOf(solid.bodies)
+    expect(points.length).toBeGreaterThan(12)
+    // Every point lies on the flange: none farther out than its 60 mm rim.
+    for (const [x, y] of points) expect(Math.hypot(x, y)).toBeLessThanOrEqual(60 + 1e-3)
+    // And the rim is reached on every side.
+    expect(Math.max(...points.map(([x]) => x))).toBeCloseTo(60, 0)
+    expect(Math.min(...points.map(([, y]) => y))).toBeCloseTo(-60, 0)
   })
 })

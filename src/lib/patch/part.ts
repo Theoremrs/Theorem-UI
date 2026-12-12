@@ -131,7 +131,7 @@ export function parameterLabel(p: PartParameter): string {
   return unit ? `${words} (${unit})` : words
 }
 
-function humanName(name: string): string {
+export function humanName(name: string): string {
   const words = name
     .replace(/[_\-.]+/g, ' ')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
