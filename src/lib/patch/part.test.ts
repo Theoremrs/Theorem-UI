@@ -10,6 +10,7 @@ import {
   withPart,
 } from './part'
 import type { Part } from './part'
+import { featureNames, literalText, readFeaturesWith, withEntry } from './part-features'
 import { faceKey, solidWith } from './part-compute'
 import type { PartSolid } from './part-compute'
 import type { Item } from './types'
@@ -127,5 +128,31 @@ describe('a part on the kernel', () => {
     expect(solid.bodies).toHaveLength(0)
     expect(solid.handles).toHaveLength(0)
   })
-})
 
+  test("reads a script's features, and an entry set in its form is built", () => {
+    const { features, problem } = readFeaturesWith(
+      wasm.cadrs_read_features_json,
+      PIPE_FLANGE.script,
+    )
+    expect(problem).toBeNull()
+    expect(featureNames(features)).toEqual(['Sketch 1', 'Revolve 1', 'Cylinder 1', 'Boolean 1'])
+    expect(features[0]!.sketch.map((s) => s.op)).toEqual(['skLineSegment'])
+    const cylinder = features[2]!
+    expect(cylinder.repeated).toBe(true)
+    expect(cylinder.entries.find((e) => e.key === 'radius')?.reads).toEqual(['boltHole'])
+    const angle = features[1]!.entries.find((e) => e.key === 'angleForward')!
+    expect(angle.literal).toEqual({ value: 360, unit: 'degree' })
+    expect(PIPE_FLANGE.script.slice(angle.start, angle.end)).toBe('360 * degree')
+
+    const whole = solidWith(wasm.cadrs_run_featurescript_json, PIPE_FLANGE)
+    const half = solidWith(wasm.cadrs_run_featurescript_json, {
+      ...PIPE_FLANGE,
+      script: withEntry(PIPE_FLANGE.script, angle, literalText(180, 'degree')),
+    })
+    expect(half.problem).toBeNull()
+    const volume = (s: PartSolid) => s.bodies.reduce((sum, b) => sum + b.volume, 0)
+    // Half a turn: half the flange, less the bolt holes that fall in the half not made.
+    expect(volume(half)).toBeLessThan(volume(whole) * 0.6)
+    expect(volume(half)).toBeGreaterThan(volume(whole) * 0.4)
+  })
+})

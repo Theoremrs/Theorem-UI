@@ -112,7 +112,7 @@ async function runInProcess(part: Part): Promise<PartSolid> {
   const { ensureCadrsWasm } = await import('@/lib/spatial-xanadu/cadrs-wasm')
   if (!(await ensureCadrsWasm())) throw new Error('The CAD kernel did not load')
   const wasm = await import('@/spatial-wasm/theorem_spatial_cadrs')
-  return solidWith(wasm.cadrs_run_featurescript_json, part)
+  return solidWith(wasm.cadrs_run_featurescript_json, part, wasm.cadrs_read_features_json)
 }
 
 /**

@@ -11,16 +11,19 @@ import type { KeyboardEvent, PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { pickPart, useModelSpots } from '@/lib/patch/models'
 import type { ModelMark, ShownMark } from '@/lib/patch/models'
-import { parameterLabel, partWithValue, unitOf, withPart } from '@/lib/patch/part'
+import { humanName, parameterLabel, partWithValue, unitOf, withPart } from '@/lib/patch/part'
 import type { Part } from '@/lib/patch/part'
 import { faceKey } from '@/lib/patch/part-compute'
 import type { PartHandle } from '@/lib/patch/part-compute'
+import type { FeatureList as Features } from '@/lib/patch/part-features'
 import { usePartSolid } from '@/lib/patch/part-run'
 import type { Item, JsonValue, Node } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
 import { ModelStand } from './model-stand'
 import { PartDossier } from './part-dossier'
-import type { Live } from './part-dossier'
+import type { Live, Panel } from './part-dossier'
+import { FeatureList } from './part-feature-list'
+import { PartScript } from './part-script'
 
 /** The parameters a part's dossier opens with: the first ones its script names. */
 const FIRST_SHOWN = 3
@@ -76,11 +79,19 @@ export function PartStand({
   // The parameters the face last double-clicked answers to, and whether every row shows.
   const [picked, setPicked] = useState<Array<string>>([])
   const [expanded, setExpanded] = useState(false)
+  // The features or the script, opened below the rows, and the feature whose form is open.
+  const [panel, setPanel] = useState<Panel>(null)
+  const [openFeature, setOpenFeature] = useState<number | null>(null)
+  // While a feature's value is dragged or the script is being typed, the part follows it.
+  const [liveScript, setLiveScript] = useState<string | null>(null)
   useEffect(() => {
     if (selected) return
     setClosed(false)
     setPicked([])
     setExpanded(false)
+    setPanel(null)
+    setOpenFeature(null)
+    setLiveScript(null)
   }, [selected])
   // Pressed anywhere on its node while the dossier is closed, the part opens it again.
   useEffect(() => {
@@ -92,12 +103,17 @@ export function PartStand({
     document.addEventListener('pointerdown', reopen, true)
     return () => document.removeEventListener('pointerdown', reopen, true)
   }, [closed, node.id, selected])
-  const shownPart = useMemo(
-    () => (live ? partWithValue(part, live.name, live.value) : part),
-    [part, live],
-  )
+  const shownPart = useMemo(() => {
+    const scripted = liveScript === null ? part : { ...part, script: liveScript }
+    return live ? partWithValue(scripted, live.name, live.value) : scripted
+  }, [part, live, liveScript])
   const run = usePartSolid(shownPart, node.id)
   const solid = run.solid
+  // The features read from the part's own script: a form writes into that text, so it
+  // keeps them while a value it sets is being dragged.
+  const features = useRef<{ script: string; list: Features } | undefined>(undefined)
+  if (solid?.features && liveScript === null) features.current = { script: part.script, list: solid.features }
+  const readFeatures = features.current?.script === part.script ? features.current.list : undefined
 
   // The square stands for a radius that holds still while the part changes a little,
   // so a part made larger is drawn larger.
@@ -170,6 +186,22 @@ export function PartStand({
     const next = withPart(item, partWithValue(part, name, value))
     onChange(items.map((held) => (held === item ? next : held)))
   }
+  const commitScript = (script: string) => {
+    setLiveScript(null)
+    if (script === part.script) return
+    const next = withPart(item, { ...part, script })
+    onChange(items.map((held) => (held === item ? next : held)))
+  }
+  // A parameter named in a feature's form, brought onto the dossier and lit.
+  const bring = (name: string) => {
+    setPicked((was) => (was.includes(name) ? was : [...was, name]))
+    setHot(name)
+    setTimeout(() => setHot((was) => (was === name ? null : was)), PICK_LIT)
+  }
+  const labelOf = (name: string) => {
+    const parameter = part.parameters.find((p) => p.name === name)
+    return parameter?.label ?? humanName(name)
+  }
 
   const problem =
     run.state === 'failed'
@@ -212,7 +244,30 @@ export function PartStand({
           onLive={setLive}
           onCommit={(name, value) => commit(name, value)}
           onClose={() => setClosed(true)}
-        />
+          panel={panel}
+          onPanel={setPanel}
+        >
+          {panel === 'features' && readFeatures && (
+            <FeatureList
+              features={readFeatures.features}
+              script={part.script}
+              labelOf={labelOf}
+              open={openFeature}
+              onOpen={setOpenFeature}
+              onLive={setLiveScript}
+              onCommit={commitScript}
+              onBring={bring}
+            />
+          )}
+          {panel === 'script' && (
+            <PartScript
+              script={part.script}
+              line={solid?.problem?.line ?? undefined}
+              onLive={setLiveScript}
+              onCommit={commitScript}
+            />
+          )}
+        </PartDossier>
       )}
       {marks && handles && (
         <PartHandles

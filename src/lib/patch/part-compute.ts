@@ -9,6 +9,8 @@
 // the kernel's one entry as an argument.
 import type { Part } from './part'
 import { runRequest } from './part'
+import { readFeaturesWith } from './part-features'
+import type { FeatureList, FeatureReader } from './part-features'
 
 export type Vec3 = [number, number, number]
 
@@ -62,6 +64,8 @@ export type PartSolid = PartRun & {
    * that make it, or failing those the ones that place it.
    */
   owners: Record<string, Array<string>>
+  /** The script's features, when the kernel was given its reader. */
+  features?: FeatureList
 }
 
 /** A face's name across the bodies of one run. */
@@ -289,7 +293,9 @@ export function readingsWith(
   return { handles, owners }
 }
 
-export function solidWith(kernel: Kernel, part: Part): PartSolid {
+export function solidWith(kernel: Kernel, part: Part, read?: FeatureReader): PartSolid {
   const run = runPartWith(kernel, part)
-  return { ...run, ...readingsWith(kernel, part, run) }
+  const solid: PartSolid = { ...run, ...readingsWith(kernel, part, run) }
+  if (read) solid.features = readFeaturesWith(read, part.script)
+  return solid
 }

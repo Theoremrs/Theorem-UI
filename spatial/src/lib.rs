@@ -6,6 +6,7 @@
 pub mod brep;
 pub mod camera;
 pub mod featurescript;
+pub mod features;
 
 use brep::{CadSolidSpec, EvaluatedSubentity, evaluate_brep_solid, resolve_subentity_selector};
 use camera::{CadrsViewState, StandardView, convert_basis, step_for_with_spacing};
@@ -150,6 +151,14 @@ pub fn cadrs_run_featurescript_json(request_json: &str) -> Result<String, JsValu
     let request: featurescript::ScriptRequest =
         serde_json::from_str(request_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
     serde_json::to_string(&featurescript::run_script(&request))
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Reads a FeatureScript part's features (see `features`): each modelling call, the
+/// entries of its map, where each is in the script and what it reads.
+#[wasm_bindgen]
+pub fn cadrs_read_features_json(script: &str) -> Result<String, JsValue> {
+    serde_json::to_string(&features::read_features(script))
         .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
