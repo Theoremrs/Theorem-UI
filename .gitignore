@@ -19,9 +19,11 @@ __unconfig*
 .wrangler
 src/assets/icons/.theorem
 
-# The agent terminal's WebAssembly build (terminal/build.sh).
+# The agent terminal's WebAssembly build (terminal/build.sh) and CADrs spatial kernel build (spatial/build.sh).
 src/terminal-wasm
 terminal/target
+src/spatial-wasm
+spatial/target
 
 # The browser Q8 producer's staged same-origin assets (scripts/semantic-q8).
 .semantic-q8

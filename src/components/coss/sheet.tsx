@@ -7,7 +7,12 @@ import { useRender } from "@base-ui/react/use-render";
 import { XIcon } from "lucide-react";
 import type React from "react";
 import { cn } from "@/lib/utils";
+import { appearancePair } from "@/lib/appearance-policy";
 import { Button } from "@/components/ui/button";
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+} from "@/components/ui/cdf-profile-scope";
 import { ScrollArea } from "@/components/coss/scroll-area";
 
 export const Sheet: typeof SheetPrimitive.Root = SheetPrimitive.Root;
@@ -76,6 +81,7 @@ export function SheetPopup({
   variant = "default",
   closeProps,
   portalProps,
+  style,
   ...props
 }: SheetPrimitive.Popup.Props & {
   showCloseButton?: boolean;
@@ -84,13 +90,14 @@ export function SheetPopup({
   closeProps?: SheetPrimitive.Close.Props;
   portalProps?: SheetPrimitive.Portal.Props;
 }): React.ReactElement {
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes();
   return (
     <SheetPortal {...portalProps}>
       <SheetBackdrop />
       <SheetViewport side={side} variant={variant}>
         <SheetPrimitive.Popup
           className={cn(
-            "relative flex max-h-full min-h-0 w-full min-w-0 flex-col bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 transition-[opacity,translate] duration-200 ease-in-out will-change-transform before:pointer-events-none before:absolute before:inset-0 before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:opacity-0 data-starting-style:opacity-0 max-sm:before:hidden",
+            "relative flex max-h-full min-h-0 w-full min-w-0 flex-col overscroll-contain bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 transition-[opacity,translate] duration-200 ease-in-out will-change-transform before:pointer-events-none before:absolute before:inset-0 before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:opacity-0 data-starting-style:opacity-0 max-sm:before:hidden",
             side === "bottom" &&
               "row-start-2 border-t data-ending-style:translate-y-8 data-starting-style:translate-y-8",
             side === "top" &&
@@ -104,6 +111,9 @@ export function SheetPopup({
             className,
           )}
           data-slot="sheet-popup"
+          {...dataAttributes}
+          {...appearancePair("primary", "popover")}
+          style={mergeCdfPortalStyle(scopeStyle, style)}
           {...props}
         >
           {children}

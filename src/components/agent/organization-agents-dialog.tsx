@@ -53,7 +53,10 @@ export function OrganizationAgentsDialog() {
   const { open, setOpen } = useOrganizationAgentsDialog()
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-xl">
+      <DialogContent
+        data-cdf-surface="agents-and-harnesses"
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-xl"
+      >
         <DialogHeader>
           <DialogTitle className="font-heading text-lg font-semibold">
             Agents

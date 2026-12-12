@@ -36,11 +36,12 @@
     "e2e:admit": "node scripts/e2e/admit.mjs",
     "e2e:construction": "node scripts/e2e/immersive-construction.mjs",
     "e2e:adapters": "node scripts/e2e/immersive-adapters.mjs",
-    "dev": "sh terminal/build.sh && node node_modules/vite/bin/vite.js dev --port 3000",
+    "dev": "sh terminal/build.sh && sh spatial/build.sh && node node_modules/vite/bin/vite.js dev --port 3000",
     "generate-routes": "tsr generate",
     "build": "sh scripts/build.sh",
     "build:cloudflare": "sh scripts/build-cloudflare.sh",
     "build:terminal": "sh terminal/build.sh",
+    "build:spatial": "sh spatial/build.sh",
     "semantic-q8:stage": "bun scripts/semantic-q8/stage.mjs && bun scripts/semantic-q8/stage.mjs --code-only",
     "semantic-q8:verify": "bun scripts/semantic-q8/stage.mjs --verify && bun scripts/semantic-q8/stage.mjs --verify --code-only",
     "start": "bun run .output/server/index.mjs",
@@ -67,7 +68,8 @@
     "oracle:code": "node scripts/design-oracles/review-code-contrast.mjs",
     "oracle:states": "node scripts/design-oracles/review-color-states.mjs",
     "oracle:touch": "node scripts/design-oracles/review-touch-rhythm.mjs",
-    "oracle:matrix": "node scripts/design-oracles/matrix.mjs"
+    "oracle:matrix": "node scripts/design-oracles/matrix.mjs",
+    "acceptance:cdf12-ssx10": "node scripts/acceptance/run-cdf12-ssx10.mjs"
   },
   "dependencies": {
     "@assistant-ui/core": "0.3.36",

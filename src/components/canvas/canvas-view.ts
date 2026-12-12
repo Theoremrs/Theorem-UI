@@ -36,6 +36,30 @@ type CanvasView = {
   editing: string | undefined
   /** The card just added, which springs in and takes the selection. */
   arriving: string | undefined
+  /** How each canvas is shown on this device: the 2D board or its 3D projection. */
+  surfaceModes: Readonly<Record<string, SurfaceMode>>
+  setSurfaceMode: (spaceId: string, mode: SurfaceMode) => void
+}
+
+export type SurfaceMode = 'board-2d' | 'spatial-3d'
+
+// A device-local view preference, versioned so a later shape can migrate it (SSX10-R13, R27).
+const SURFACE_MODES_KEY = 'theorem.spaces.surface-modes/1'
+
+function readSurfaceModes(): Record<string, SurfaceMode> {
+  if (typeof localStorage === 'undefined') return {}
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(SURFACE_MODES_KEY) ?? '{}')
+    if (!parsed || typeof parsed !== 'object') return {}
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, SurfaceMode] =>
+          entry[1] === 'board-2d' || entry[1] === 'spatial-3d',
+      ),
+    )
+  } catch {
+    return {}
+  }
 }
 
 export const useCanvasView = create<CanvasView>()((set, get) => ({
@@ -87,4 +111,16 @@ export const useCanvasView = create<CanvasView>()((set, get) => ({
   spaceId: undefined,
   title: undefined,
   notice: undefined,
+  surfaceModes: readSurfaceModes(),
+  setSurfaceMode: (spaceId, mode) => {
+    const surfaceModes = { ...get().surfaceModes }
+    if (mode === 'board-2d') delete surfaceModes[spaceId]
+    else surfaceModes[spaceId] = mode
+    set({ surfaceModes })
+    try {
+      localStorage.setItem(SURFACE_MODES_KEY, JSON.stringify(surfaceModes))
+    } catch {
+      // Storage unavailable: the mode holds for this session only.
+    }
+  },
 }))

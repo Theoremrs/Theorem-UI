@@ -206,6 +206,7 @@ export const CitationSources: FC = () => {
     <section
       ref={containerRef}
       data-slot="citation-sources"
+      data-cdf-surface="source-collections"
       data-columns={gridColumns}
       data-pane-width={
         measuredWidth !== null ? Math.round(measuredWidth) : undefined

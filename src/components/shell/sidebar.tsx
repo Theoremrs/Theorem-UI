@@ -9,6 +9,7 @@ import { NewProjectDialog } from '@/components/organize/new-project-dialog'
 import { OrganizedPanel } from '@/components/organize/organized-panel'
 import { SessionsPanel } from '@/components/organize/sessions-panel'
 import { Button } from '@/components/ui/button'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
 import { FoldersSection } from '@/components/workspace/folders'
 import { Sidebar, SidebarProvider } from '@/components/coss/sidebar'
 import { hasOwnView, useShellMode } from './modes'
@@ -66,7 +67,10 @@ function ProjectSwitcher({ stay = false }: { stay?: boolean }) {
           }
         >
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-sm leading-tight font-medium">
+            <span
+              data-cdf-role="body"
+              className="truncate text-sm leading-tight font-medium"
+            >
               {project?.title ?? 'Project'}
             </span>
             <span className="truncate text-xs leading-tight text-ink-faint-sheet">
@@ -144,10 +148,15 @@ export function ContextPanel({
   footer,
 }: { sections?: ReactNode; footer?: ReactNode } = {}) {
   const mode = useShellMode()
+  const cdfProfile = useScopedCdfProfile()
   const filesShown = useShell((s) => s.filesShown)
   const threads = !hasOwnView(mode) && mode !== 'ide'
   return (
     <SidebarProvider
+      data-cdf-surface="navigation-sidebar"
+      data-surface-role="navigation"
+      data-cdf-profile={cdfProfile.profileId}
+      data-cdf-profile-revision={cdfProfile.profileRevision}
       data-appearance-recipe="ui.label"
       className="appearance-navigation on-sheet h-full min-h-0"
     >
