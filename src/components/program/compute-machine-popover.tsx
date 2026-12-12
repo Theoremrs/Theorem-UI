@@ -76,7 +76,7 @@ export function ComputeMachinePopover({
                   ? `GPU machines: ${readyCount} of ${list.length} ready`
                   : 'Connect a GPU machine'
               }
-              className="flex h-6 max-w-36 min-w-0 items-center gap-1.5 rounded-md border border-separator/70 px-1.5 text-left text-[11px] text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink pointer-coarse:h-11"
+              className="flex h-6 max-w-36 min-w-0 items-center gap-1 rounded-md border border-separator/70 px-1.5 text-left text-[10px] text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink pointer-coarse:h-11"
             />
           ) : (
             <button
@@ -97,7 +97,8 @@ export function ComputeMachinePopover({
         <span
           aria-hidden="true"
           className={cn(
-            'size-2 shrink-0 rounded-full',
+            'shrink-0 rounded-full',
+            variant === 'sidebar' ? 'size-1.5' : 'size-2',
             readyCount > 0
               ? 'bg-emerald-400'
               : hasMachines
@@ -107,7 +108,10 @@ export function ComputeMachinePopover({
         />
         <Cpu
           aria-hidden="true"
-          className="size-3.5 shrink-0 text-ink-muted"
+          className={cn(
+            'shrink-0 text-ink-muted',
+            variant === 'sidebar' ? 'size-3' : 'size-3.5',
+          )}
           // In the sidebar's foot it is drawn with the line of the marks beside it.
           strokeWidth={variant === 'sidebar' ? 1.15 : undefined}
         />
@@ -171,7 +175,9 @@ export function ComputeMachinePopover({
 
               {!machines.isPending && list.length === 0 && !adding && (
                 <div className="rounded-lg border border-dashed border-separator bg-sheet/60 p-3 text-xs text-ink-muted">
-                  <p className="font-medium text-ink">No GPU machine connected</p>
+                  <p className="font-medium text-ink">
+                    No GPU machine connected
+                  </p>
                   <p className="mt-1 leading-relaxed">
                     Connect a RunPod or self-hosted GPU worker to run 3D rig
                     fusion and ControlNet nodes directly from Spaces.
@@ -180,7 +186,10 @@ export function ComputeMachinePopover({
               )}
 
               {list.length > 0 && (
-                <ul className="space-y-2" aria-label="Connected compute machines">
+                <ul
+                  className="space-y-2"
+                  aria-label="Connected compute machines"
+                >
                   {list.map((machine) => {
                     const healthy = isMachineHealthy(machine.status)
                     return (
@@ -237,9 +246,11 @@ export function ComputeMachinePopover({
                           </div>
                         )}
                         {machine.capabilities.length === 1 &&
-                          machine.capabilities[0]?.toLowerCase() === 'runpod' && (
+                          machine.capabilities[0]?.toLowerCase() ===
+                            'runpod' && (
                             <p className="mt-1.5 text-[11px] leading-snug text-ink-muted">
-                              Account connected — add a spatial GPU worker URL to run 3D pose &amp; ControlNet nodes.
+                              Account connected — add a spatial GPU worker URL
+                              to run 3D pose &amp; ControlNet nodes.
                             </p>
                           )}
                       </li>

@@ -52,10 +52,7 @@ function LibrarianTool() {
       <PopoverTrigger
         render={
           <Toolbar.Button
-            aria-label={
-              news && says ? `Librarian: ${says}` : 'Librarian'
-            }
-            title={says ? `Librarian · ${says}` : 'Librarian'}
+            aria-label={news && says ? `Librarian: ${says}` : 'Librarian'}
             data-active={open || news || undefined}
             data-news={news || undefined}
             className={tool}
@@ -64,7 +61,7 @@ function LibrarianTool() {
       >
         <Icon.Library
           className={cn(
-            'size-4',
+            'size-3.5',
             librarian?.state === 'working' &&
               'animate-pulse motion-reduce:animate-none',
           )}
@@ -115,34 +112,27 @@ export function SidebarFoot({ end }: { end?: ReactNode }) {
         <Toolbar.Link
           render={<Link to="/settings" />}
           aria-label="Settings"
-          title="Settings"
           aria-current={inSettings ? 'page' : undefined}
           className={tool}
         >
-          <Icon.SettingsWheel className="size-4" />
+          <Icon.SettingsWheel className="size-3.5" />
         </Toolbar.Link>
         <LibrarianTool />
         <Toolbar.Button
           aria-label="Files"
-          title={filesShown ? 'Hide the files' : 'Show the files'}
           aria-pressed={filesShown}
           onClick={() => useShell.getState().setFilesShown(!filesShown)}
           className={tool}
         >
-          <Icon.FolderSearch className="size-4" />
+          <Icon.FolderSearch className="size-3.5" />
         </Toolbar.Button>
         <Toolbar.Button
           aria-label={WORKBENCH_LABEL}
-          title={
-            workbenchOpen
-              ? `Close the ${WORKBENCH_LABEL.toLowerCase()}`
-              : `Open the ${WORKBENCH_LABEL.toLowerCase()}`
-          }
           aria-pressed={workbenchOpen}
           onClick={() => toggle()}
           className={tool}
         >
-          <Icon.Terminal className="size-4" strokeWidth={MARK_LINE} />
+          <Icon.Terminal className="size-3.5" strokeWidth={MARK_LINE} />
         </Toolbar.Button>
       </Toolbar.Root>
       {end && (
