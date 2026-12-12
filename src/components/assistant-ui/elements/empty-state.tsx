@@ -11,7 +11,6 @@ export function EmptyState({ className, ...props }: ComponentProps<"div">) {
     <div
       data-slot="empty-state"
       data-cdf-surface="empty-loading-error-states"
-      data-surface-role="status"
       className={cn(
         "flex w-full max-w-md flex-col items-center gap-7",
         className,

@@ -22,10 +22,7 @@ import {
 import type { ReactNode } from 'react'
 import { useInspector } from '@/components/objects/object-inspector'
 import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
-import {
-  dispatchCdfSurfaceCommand,
-  useRegisterCdfSurfaceCommand,
-} from '@/lib/cdf/surface-commands'
+import { useRegisterCdfSurfaceCommand } from '@/lib/cdf/surface-commands'
 import { useNewNote } from '@/lib/theorem/note-library'
 import { ObjectLibrary } from '@/components/objects/object-library'
 import {
@@ -183,7 +180,9 @@ function NoteTab({
       data-pinned={pinned || undefined}
       className="group flex h-full min-w-0 items-center gap-1 ps-3 pe-2.5"
     >
-      <span className="max-w-[16rem] min-w-0 truncate">{title}</span>
+      <span data-cdf-role="body" className="max-w-[16rem] min-w-0 truncate">
+        {title}
+      </span>
       {note && (
         <NoteMenu
           note={note}
@@ -253,6 +252,7 @@ function AddTab({ group, containerApi }: IDockviewHeaderActionsProps) {
   return (
     <button
       type="button"
+      data-cdf-role={tools ? undefined : 'primary-action'}
       aria-label={tools ? 'Show every tool' : 'New page'}
       disabled={create.isPending}
       onClick={() =>
@@ -289,7 +289,9 @@ function PaneActions({ group, containerApi }: IDockviewHeaderActionsProps) {
       {active &&
         (kind === TOOL ||
           (!toolsOpen && (kind === 'note' || kind === 'record'))) && (
-          <ToolsToggle />
+          <span data-cdf-role="focus-indicator" className="flex">
+            <ToolsToggle />
+          </span>
         )}
       {corner && shell && (
         <div className="flex h-8 items-center px-0.5">{shell}</div>
@@ -334,57 +336,9 @@ function useToolSubject(active: string | undefined): ToolSubject | undefined {
  * pane or to split one. The focused pane's note is the route's, and the
  * arrangement is kept on this device.
  */
-function NotesCdfRoleBar({
-  toolsOpen,
-  onNewNote,
-}: {
-  toolsOpen: boolean
-  onNewNote: () => void
-}) {
-  const cdfProfile = useScopedCdfProfile()
-  return (
-    <div
-      data-slot="notes-cdf-role-bar"
-      className="pointer-events-none absolute top-2 left-3 z-10 flex items-center gap-1.5"
-    >
-      <span
-        data-cdf-role="body"
-        data-cdf-profile={cdfProfile.profileId}
-        data-appearance-recipe="prose"
-        className="pointer-events-auto rounded-md px-1.5 py-0.5 text-ink-muted"
-      >
-        Notebook
-      </span>
-      <button
-        type="button"
-        data-cdf-role="primary-action"
-        data-cdf-profile={cdfProfile.profileId}
-        onClick={onNewNote}
-        className="pointer-events-auto rounded-md border border-separator bg-raised/90 px-2 py-0.5 text-xs text-ink outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
-      >
-        New page
-      </button>
-      <button
-        type="button"
-        data-cdf-role="focus-indicator"
-        data-cdf-profile={cdfProfile.profileId}
-        aria-pressed={toolsOpen}
-        aria-label="Toggle notebook inspector"
-        onClick={() =>
-          dispatchCdfSurfaceCommand('notes.toggle-inspector', 'ui')
-        }
-        className="pointer-events-auto rounded-md border border-separator bg-raised/90 px-2 py-0.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
-      >
-        Inspector
-      </button>
-    </div>
-  )
-}
-
 export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   const { documentId } = useParams({ strict: false })
   const cdfProfile = useScopedCdfProfile()
-  const createNote = useNewNote()
   const navigate = useNavigate()
   // Lists, links and open notes follow the vault's changes from anywhere.
   useNotesEvents(useQueryClient())
@@ -394,23 +348,17 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   const active = useNotesWorkspace((s) => s.active)
   const focused = active ? specOfPane(active) : undefined
   const toolsOpen = useInspector((s) => s.open)
+  const surface = useRef<HTMLDivElement>(null)
   useRegisterCdfSurfaceCommand({
     surfaceKey: 'notebook',
     commandId: 'notes.toggle-inspector',
     shortcut: 'Alt+Shift+I',
+    bindShortcut: true,
     toggleValue: toolsOpen,
+    getToggleValue: () => useInspector.getState().open,
     onSetToggle: (next) => useInspector.setState({ open: next }),
+    scopeRef: surface,
   })
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.altKey && event.shiftKey && event.code === 'KeyI') {
-        event.preventDefault()
-        dispatchCdfSurfaceCommand('notes.toggle-inspector', 'keyboard')
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
   const subject = useToolSubject(active)
   const installed = useNotesTools((s) => s.tools)
   const closed = useClosedTools((s) => s.closed)
@@ -537,28 +485,14 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
       <ToolSubjectContext.Provider value={subject}>
         <PeekLayer />
         <div
+          ref={surface}
           data-notes-workspace=""
           data-cdf-role-surface="notebook"
           data-cdf-role="surface"
           data-cdf-profile={cdfProfile.profileId}
           data-groups={groups > 1 ? 'many' : 'one'}
-          className="relative flex h-full bg-(--notes-ground) ps-1 pe-4 pb-4"
+          className="flex h-full bg-(--notes-ground) ps-1 pe-4 pb-4"
         >
-          <NotesCdfRoleBar
-            toolsOpen={toolsOpen}
-            onNewNote={() => {
-              createNote.mutate(undefined, {
-                onSuccess: (note) => {
-                  if (api) openInFocus(api, note.documentId)
-                  else
-                    void navigate({
-                      to: '/notes/$documentId',
-                      params: { documentId: note.documentId },
-                    })
-                },
-              })
-            }}
-          />
           {focused?.kind === 'note' && <WritingRole documentId={focused.key} />}
           <div className="relative min-w-0 flex-1">
             <DockviewReact

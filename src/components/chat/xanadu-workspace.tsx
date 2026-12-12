@@ -13,10 +13,14 @@ import { useShell } from '@/components/shell/shell-state'
 import { toastManager } from '@/components/coss/toast'
 import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
 import {
-  dispatchCdfSurfaceCommand,
   useRegisterCdfSurfaceCommand,
 } from '@/lib/cdf/surface-commands'
-import { bootstrap, mutateThread, theorem } from '@/lib/theorem/client'
+import {
+  bootstrap,
+  describeError,
+  mutateThread,
+  theorem,
+} from '@/lib/theorem/client'
 import { placeSettledSeedOnSpace } from '@/lib/theorem/spatial-placements'
 import {
   primaryProjectId,
@@ -159,32 +163,24 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   )
   const [overlayDragOver, setOverlayDragOver] = useState(false)
   const [lineageRailPinned, setLineageRailPinned] = useState(false)
+  const workspaceRef = useRef<HTMLDivElement | null>(null)
   useRegisterCdfSurfaceCommand({
     surfaceKey: 'chat',
     commandId: 'chat.toggle-lineage-rail',
     shortcut: 'Alt+Shift+L',
+    bindShortcut: true,
     toggleValue: lineageRailPinned,
     onSetToggle: setLineageRailPinned,
+    // Only a conversation on screen takes the shortcut.
+    isAvailable: () => (workspaceRef.current?.offsetParent ?? null) !== null,
+    scopeRef: workspaceRef,
   })
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.altKey && event.shiftKey && event.code === 'KeyL') {
-        const ws = workspaceRef.current
-        if (!ws || ws.offsetParent === null) return
-        event.preventDefault()
-        dispatchCdfSurfaceCommand('chat.toggle-lineage-rail', 'keyboard')
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
   const [traceCurve, setTraceCurve] = useState<{
     blockId: string
     d: string
     toX: number
     toY: number
   } | null>(null)
-  const workspaceRef = useRef<HTMLDivElement | null>(null)
   const sideRailRef = useRef<HTMLDivElement | null>(null)
   const dropOverlayRef = useRef<HTMLDivElement | null>(null)
   const pendingDragRef = useRef<{
@@ -774,6 +770,13 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         type: 'success',
       })
     },
+    onError: (error) => {
+      toastManager.add({
+        type: 'error',
+        title: 'The passage was not placed on 3D Space',
+        description: describeError(error),
+      })
+    },
   })
 
   const handlePlaceInSpatial = useCallback(
@@ -1129,46 +1132,6 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         data-cdf-profile-revision={cdfProfile.profileRevision}
         className="relative flex h-full min-h-0 w-full flex-col"
       >
-        <div
-          data-slot="xanadu-lineage-bar"
-          className="pointer-events-none absolute top-2 right-3 z-20 flex items-center gap-1.5"
-        >
-          <span
-            data-cdf-role="body"
-            data-cdf-profile={cdfProfile.profileId}
-            data-appearance-recipe="prose"
-            className="pointer-events-auto rounded-md px-1.5 py-0.5 text-ink-faint opacity-75"
-          >
-            {threadTitle || 'Thread'}
-          </span>
-          <button
-            type="button"
-            data-cdf-role="primary-action"
-            data-cdf-profile={cdfProfile.profileId}
-            aria-pressed={lineageRailPinned}
-            aria-label="Toggle Xanadu lineage rail"
-            onClick={() =>
-              dispatchCdfSurfaceCommand('chat.toggle-lineage-rail', 'ui')
-            }
-            className="pointer-events-auto rounded-md border border-separator/70 bg-raised/85 px-2 py-0.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            Lineage
-          </button>
-          <button
-            type="button"
-            data-cdf-role="focus-indicator"
-            data-cdf-profile={cdfProfile.profileId}
-            aria-label="Jump to composer"
-            onClick={() => {
-              workspaceRef.current
-                ?.querySelector<HTMLElement>('[aria-label="Message input"]')
-                ?.focus()
-            }}
-            className="pointer-events-auto rounded-md border border-separator/70 bg-raised/85 px-1.5 py-0.5 text-xs text-ink-faint outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            Write
-          </button>
-        </div>
         {showParticipants && (
           <div className="shrink-0 px-4 pt-2 pb-1">
             <XanaduParticipantBar

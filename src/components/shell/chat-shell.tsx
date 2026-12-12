@@ -43,10 +43,7 @@ import {
   useCdfPortalAttributes,
   useScopedCdfProfile,
 } from '@/components/ui/cdf-profile-scope'
-import {
-  dispatchCdfSurfaceCommand,
-  useRegisterCdfSurfaceCommand,
-} from '@/lib/cdf/surface-commands'
+import { useRegisterCdfSurfaceCommand } from '@/lib/cdf/surface-commands'
 import { WorkspaceCommands } from '@/components/workspace/workspace-commands'
 import { cn } from '@/lib/utils'
 import { useWorkspaceRole } from '@/lib/workspace-role'
@@ -545,19 +542,11 @@ function DesktopShell(route: DockRoute) {
     surfaceKey: 'shell',
     commandId: 'shell.toggle-files',
     shortcut: 'Alt+Shift+F',
+    bindShortcut: true,
     toggleValue: filesShown,
+    getToggleValue: () => useShell.getState().filesShown,
     onSetToggle: (next) => useShell.getState().setFilesShown(next),
   })
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.altKey && event.shiftKey && event.code === 'KeyF') {
-        event.preventDefault()
-        dispatchCdfSurfaceCommand('shell.toggle-files', 'keyboard')
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
   return (
     <div
       data-appearance-part="shell"

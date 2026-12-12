@@ -466,6 +466,9 @@ export function resolveAppearance(
     life: defaults.life,
     cdfProfileId: cdfProfile.profileId,
     cdfProfileRevision: cdfProfile.profileRevision,
+    // Only a profile the person chose drives the interface's rhythm; without one the
+    // preset's profile is named but the current pixel rhythm stays (CDF 1.2 §3.1).
+    cdfProfileSelected: overrides.cdfProfileId === activeProfileId,
     cdfProfile,
   }
 }
@@ -833,6 +836,8 @@ function applyAppearance(appearance: ResolvedAppearance) {
   root.dataset.appearancePreset = appearance.preset
   root.dataset.cdfProfile = appearance.cdfProfileId
   root.dataset.cdfProfileRevision = appearance.cdfProfileRevision
+  if (appearance.cdfProfileSelected) root.dataset.cdfProfileSelected = ''
+  else delete root.dataset.cdfProfileSelected
   root.dataset.palette = appearance.palette
   root.dataset.density = appearance.density
   root.dataset.readingWidth = appearance.reading

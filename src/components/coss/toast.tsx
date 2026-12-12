@@ -92,7 +92,6 @@ function Toasts({
         )}
         data-position={position}
         data-slot="toast-viewport"
-        data-surface-role="status"
         {...dataAttributes}
         style={scopeStyle}
       >
@@ -105,9 +104,6 @@ function Toasts({
           return (
             <Toast.Root
               key={toast.id}
-              data-appearance-part="popover"
-              data-appearance-recipe="ui.label"
-              data-surface-role="popover"
               {...dataAttributes}
               {...appearancePair("primary", "popover")}
               className={cn(
@@ -212,7 +208,6 @@ function AnchoredToasts({
       <Toast.Viewport
         className="outline-none"
         data-slot="toast-viewport-anchored"
-        data-surface-role="status"
         {...dataAttributes}
         style={scopeStyle}
       >
@@ -244,9 +239,6 @@ function AnchoredToasts({
                     : "rounded-lg shadow-lg/5 before:rounded-[calc(var(--radius-lg)-1px)]",
                   upsertReplayClassName(toast),
                 )}
-                data-appearance-part={tooltipStyle ? "tooltip" : "popover"}
-                data-appearance-recipe={tooltipStyle ? "metadata" : "ui.label"}
-                data-surface-role="popover"
                 {...dataAttributes}
                 {...appearancePair("primary", "popover")}
                 {...toastData?.rootProps}

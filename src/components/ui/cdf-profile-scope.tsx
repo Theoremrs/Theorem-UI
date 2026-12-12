@@ -9,12 +9,23 @@ import { textRecipeProperties, useAppearance } from '@/lib/appearance'
 import { resolveCdfProfile } from '@/lib/cdf/profiles'
 import type { CdfProfileValues, ResolvedCdfProfile } from '@/lib/cdf/profiles'
 
-const CdfProfileScopeContext = createContext<ResolvedCdfProfile | null>(null)
+type CdfScope = {
+  profile: ResolvedCdfProfile
+  /** The scope's variables, for overlays portaled out of its subtree. */
+  style: CSSProperties
+  dataAttributes: {
+    'data-cdf-profile': string
+    'data-cdf-profile-revision': string
+    'data-density': ResolvedCdfProfile['density']
+  }
+}
+
+const CdfProfileScopeContext = createContext<CdfScope | null>(null)
 
 export function useScopedCdfProfile(): ResolvedCdfProfile {
   const scoped = useContext(CdfProfileScopeContext)
   const rootProfile = useAppearance((s) => s.appearance.cdfProfile)
-  return scoped ?? rootProfile
+  return scoped?.profile ?? rootProfile
 }
 
 /**
@@ -23,12 +34,7 @@ export function useScopedCdfProfile(): ResolvedCdfProfile {
  * so overlays there keep inheriting the root (CDF12-R30).
  */
 export function useCdfPortalScopeStyle(): CSSProperties | undefined {
-  const scoped = useContext(CdfProfileScopeContext)
-  const font = useAppearance((s) => s.appearance.font)
-  return useMemo(
-    () => (scoped ? cdfScopeVariables(scoped, font) : undefined),
-    [scoped, font],
-  )
+  return useContext(CdfProfileScopeContext)?.style
 }
 
 export function mergeCdfPortalStyle<State = unknown>(
@@ -50,23 +56,21 @@ export function mergeCdfPortalStyle<State = unknown>(
   return style ? { ...scopeStyle, ...style } : scopeStyle
 }
 
+const NO_SCOPE = { dataAttributes: {}, scopeStyle: undefined } as const
+
 /**
- * Propagates the effective CDF 1.2 profile identity, revision, density, and custom
- * properties onto portaled popup elements (`Dialog`, `Popover`, `Select`, `Menu`,
- * `Tooltip`, `Combobox`, `Autocomplete`, `CommandPalette`, `Sheet`, `Drawer`, `Toast`).
+ * The scope's profile identity, revision, density and custom properties for a portaled
+ * popup (`Dialog`, `Popover`, `Select`, `Menu`, `Tooltip`, `Combobox`, `Autocomplete`,
+ * `CommandPalette`, `Sheet`, `Drawer`, `Toast`). Outside a scope it is one constant empty
+ * result and reads no store: the popup inherits the document root like everything else.
  */
-export function useCdfPortalAttributes() {
+export function useCdfPortalAttributes(): {
+  dataAttributes: Partial<CdfScope['dataAttributes']>
+  scopeStyle: CSSProperties | undefined
+} {
   const scoped = useContext(CdfProfileScopeContext)
-  const profile = useScopedCdfProfile()
-  const scopeStyle = useCdfPortalScopeStyle()
-  return {
-    dataAttributes: {
-      'data-cdf-profile': profile.profileId,
-      'data-cdf-profile-revision': profile.profileRevision,
-      ...(scoped ? { 'data-density': scoped.density } : {}),
-    } as const,
-    scopeStyle,
-  }
+  if (!scoped) return NO_SCOPE
+  return { dataAttributes: scoped.dataAttributes, scopeStyle: scoped.style }
 }
 
 export function cdfScopeVariables(
@@ -86,10 +90,8 @@ export function cdfScopeVariables(
     '--appearance-scale-ui': `${profile.scales.ui}`,
     '--appearance-scale-code': `${profile.scales.code}`,
   }
-  if (profile.profileId !== 'compat-current') {
-    vars['--appearance-gap-group'] = `${profile.groupGapPx}px`
-    vars['--appearance-gap-related'] = `${profile.groupGapPx * 0.5}px`
-  }
+  // The scope's rhythm binds through appearance.css from `--cdf-group-gap`, where touch
+  // and coarse-pointer density still win.
   // The owner's recipes, declared again so they pick up this scope's scales and profile recipes.
   return { ...vars, ...textRecipeProperties(font, profile) } as CSSProperties
 }
@@ -127,10 +129,22 @@ export function CdfProfileScope({
     rootProfile,
   ])
 
-  const style = useMemo(() => cdfScopeVariables(resolved, font), [resolved, font])
+  const scope = useMemo<CdfScope>(
+    () => ({
+      profile: resolved,
+      style: cdfScopeVariables(resolved, font),
+      dataAttributes: {
+        'data-cdf-profile': resolved.profileId,
+        'data-cdf-profile-revision': resolved.profileRevision,
+        'data-density': resolved.density,
+      },
+    }),
+    [resolved, font],
+  )
+  const { style } = scope
 
   return (
-    <CdfProfileScopeContext.Provider value={resolved}>
+    <CdfProfileScopeContext.Provider value={scope}>
       <div
         data-cdf-scope=""
         data-cdf-profile={resolved.profileId}

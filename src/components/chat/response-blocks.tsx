@@ -385,7 +385,6 @@ export const ReplyText: FC<{
                 data-slot="xanadu-place-in-3d"
                 data-block-place-3d={block.blockId}
                 aria-label="Place settled passage on 3D Space"
-                title="Place settled passage on 3D Space (Alt+Enter on block handle)"
                 onClick={(event) => {
                   event.stopPropagation()
                   xanadu.onPlaceInSpatial?.(block)

@@ -87,9 +87,6 @@ export function AlertDialogPopup({
             className,
           )}
           data-slot="alert-dialog-popup"
-          data-appearance-part="popover"
-          data-appearance-recipe="ui.label"
-          data-surface-role="popover"
           {...dataAttributes}
           {...appearancePair("primary", "popover")}
           style={mergeCdfPortalStyle(scopeStyle, style)}

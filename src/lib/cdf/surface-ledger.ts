@@ -239,7 +239,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     disposition: 'migrated',
     acceptanceCases: ['CDF12-A10', 'SSX10-A04'],
     notes:
-      'Consumes terminal-appearance lookProperties, status surface role, and keyboard-operable EdgeHandle resize without remounting live sessions.',
+      'Consumes terminal-appearance lookProperties and keyboard-operable EdgeHandle resize without remounting live sessions. The DOM status surface role (the failed-reply error tint) is not applied to the dock.',
   },
   {
     id: 'agents-and-harnesses',
@@ -334,7 +334,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     disposition: 'migrated',
     acceptanceCases: ['CDF12-A06', 'CDF12-A16'],
     notes:
-      'EmptyState and Skeleton consume status surface role, motion-reduce animation guards, and data-cdf-surface="empty-loading-error-states".',
+      'EmptyState and Skeleton carry data-cdf-surface="empty-loading-error-states" and motion-reduce animation guards. The DOM status surface role is the failed-reply error tint, so only the failed-reply note wears it.',
   },
   {
     id: 'notifications',
@@ -343,13 +343,13 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     category: 'overlay',
     semanticRoles: ['status', 'ui.label'],
     componentOwner: 'src/components/coss/toast.tsx',
-    appearanceConsumer: 'src/appearance.css ([data-surface-role="status"])',
+    appearanceConsumer: 'src/components/coss/toast.tsx (popover fill per toast index)',
     stateOwner:
       'src/components/coss/toast.tsx (toastManager / anchoredToastManager)',
     disposition: 'migrated',
     acceptanceCases: ['CDF12-A06', 'CDF12-A16'],
     notes:
-      'Inventoried and migrated Toasts & AnchoredToasts portals in src/components/coss/toast.tsx with CDF profile scope propagation and status surface role.',
+      'Inventoried Toasts & AnchoredToasts portals in src/components/coss/toast.tsx with CDF profile scope propagation; their own popover look is kept.',
   },
 ] as const
 

@@ -43,7 +43,6 @@ const ProgramsPanel = lazy(() =>
  */
 function ProjectSwitcher({ stay = false }: { stay?: boolean }) {
   const { projects, project } = useActiveProject()
-  const cdfProfile = useScopedCdfProfile()
   const tenant = useTenant()
   const navigate = useNavigate()
   const [creating, setCreating] = useState(false)
@@ -71,9 +70,7 @@ function ProjectSwitcher({ stay = false }: { stay?: boolean }) {
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span
               data-cdf-role="body"
-              data-cdf-profile={cdfProfile.profileId}
-              data-appearance-recipe="prose"
-              className="truncate leading-tight font-medium"
+              className="truncate text-sm leading-tight font-medium"
             >
               {project?.title ?? 'Project'}
             </span>

@@ -424,9 +424,6 @@ export function CommandPalette() {
         <CommandDialogViewport>
           <Dialog.Popup
             aria-label="Command palette"
-            data-appearance-part="popover"
-            data-appearance-recipe="ui.label"
-            data-surface-role="popover"
             {...dataAttributes}
             {...appearancePair('primary', 'popover')}
             style={scopeStyle}

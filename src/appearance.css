@@ -97,14 +97,32 @@
   --appearance-prose-measure: var(--appearance-measure-wide);
 }
 
-/* CDF 1.2 constructive rhythm binding (CDF12-R03..06, R10, R30):
-   `compat-current` retains the v1 pixel rhythm above; active CDF 1.2 profiles
-   and local `<CdfProfileScope>` subtrees drive `--appearance-gap-group` and
-   `--appearance-gap-related` from the resolved profile's `--cdf-group-gap`. */
-:root[data-cdf-profile]:not([data-cdf-profile='compat-current']),
-[data-cdf-scope]:not([data-cdf-profile='compat-current']) {
-  --appearance-gap-group: var(--cdf-group-gap);
-  --appearance-gap-related: calc(0.5 * var(--cdf-group-gap));
+/* CDF 1.2 constructive rhythm binding (CDF12-R03..06, R10, R30): a profile the
+   person selected (or a local `<CdfProfileScope>`) drives the group and related
+   gaps from its `--cdf-group-gap`. Without a selection, and under
+   `compat-current`, the pixel rhythm above stays. Touch density and a coarse
+   pointer keep their larger targets, so the binding stands aside there. */
+@media not all and (pointer: coarse) {
+  :root[data-cdf-profile-selected]:not([data-cdf-profile='compat-current']):not(
+      [data-density='touch']
+    ),
+  [data-cdf-scope]:not([data-cdf-profile='compat-current']):not(
+      [data-density='touch']
+    ) {
+    --appearance-gap-group: var(--cdf-group-gap);
+    --appearance-gap-related: calc(0.5 * var(--cdf-group-gap));
+  }
+}
+@media (pointer: coarse) {
+  :root[data-cdf-profile-selected][data-density='compact']:not(
+      [data-cdf-profile='compat-current']
+    ),
+  [data-cdf-scope][data-density='compact']:not(
+      [data-cdf-profile='compat-current']
+    ) {
+    --appearance-gap-group: var(--cdf-group-gap);
+    --appearance-gap-related: calc(0.5 * var(--cdf-group-gap));
+  }
 }
 
 /* Settings: the page, its sections and their rows read the density contract
