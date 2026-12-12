@@ -11,8 +11,8 @@ import { assetUrl } from './assets'
 import { kindForName } from './kinds'
 import type { Item, JsonValue } from './types'
 
-/** The file formats the canvas can draw. */
-export type ModelFormat = 'gltf' | 'stl' | 'obj' | 'ply'
+/** The file formats the canvas can draw, and `part`: a solid a part's script made. */
+export type ModelFormat = 'gltf' | 'stl' | 'obj' | 'ply' | 'part'
 
 const FORMAT_OF: Record<string, ModelFormat> = {
   'model/gltf-binary': 'gltf',
@@ -115,7 +115,24 @@ export type ModelSpot = {
   y: number
   size: number
   turn: Turn
+  /**
+   * For a part: the radius, in its own millimetres, its square stands for, so a part
+   * made larger is drawn larger. A file is sized to its square instead.
+   */
+  frame?: number
+  /** For a part: the points a person can take hold of, in its own millimetres. */
+  marks?: ReadonlyArray<ModelMark>
 }
+
+/** A point on a part to take hold of, and the way it moves (its own axes, mm). */
+export type ModelMark = {
+  id: string
+  at: readonly [number, number, number]
+  dir: readonly [number, number, number]
+}
+
+/** Where a mark is on the screen: client pixels, and pixels per millimetre along `dir`. */
+export type ShownMark = { id: string; x: number; y: number; dx: number; dy: number }
 
 /** Whether a model has been drawn yet. Absent while it is being fetched. */
 export type ModelShown = 'ready' | 'failed'
@@ -124,13 +141,54 @@ type Models = {
   spots: Record<string, ModelSpot>
   count: number
   shown: Record<string, ModelShown>
+  /** Where each spot's marks were last drawn. */
+  marks: Record<string, ReadonlyArray<ShownMark>>
 }
 
 export const useModelSpots = create<Models>(() => ({
   spots: {},
   count: 0,
   shown: {},
+  marks: {},
 }))
+
+/** A part's triangles, in its own millimetres with Z up, by the spot's `url`. */
+export type PartMesh = {
+  positions: ArrayLike<number>
+  normals: ArrayLike<number>
+  indices: ArrayLike<number>
+  edges: ArrayLike<number>
+}
+
+const partMeshes = new Map<string, ReadonlyArray<PartMesh>>()
+/** Keep a part's solid where the layer will look for it. */
+export function holdPartMesh(url: string, bodies: ReadonlyArray<PartMesh>) {
+  partMeshes.set(url, bodies)
+  while (partMeshes.size > 64)
+    partMeshes.delete(partMeshes.keys().next().value as string)
+}
+export const partMesh = (url: string) => partMeshes.get(url)
+
+const sameMarks = (a: ReadonlyArray<ShownMark> | undefined, b: ReadonlyArray<ShownMark>) =>
+  a !== undefined &&
+  a.length === b.length &&
+  a.every(
+    (m, i) =>
+      m.id === b[i]!.id &&
+      Math.abs(m.x - b[i]!.x) < 0.25 &&
+      Math.abs(m.y - b[i]!.y) < 0.25 &&
+      Math.abs(m.dx - b[i]!.dx) < 0.01 &&
+      Math.abs(m.dy - b[i]!.dy) < 0.01,
+  )
+
+/** The layer's word on where a spot's marks are on the screen. */
+export function showMarks(key: string, marks: ReadonlyArray<ShownMark>) {
+  useModelSpots.setState((state) =>
+    sameMarks(state.marks[key], marks)
+      ? state
+      : { marks: { ...state.marks, [key]: marks } },
+  )
+}
 
 const sameSpot = (a: ModelSpot | undefined, b: ModelSpot) =>
   a !== undefined &&
@@ -140,6 +198,8 @@ const sameSpot = (a: ModelSpot | undefined, b: ModelSpot) =>
   a.x === b.x &&
   a.y === b.y &&
   a.size === b.size &&
+  a.frame === b.frame &&
+  a.marks === b.marks &&
   sameTurn(a.turn, b.turn)
 
 /** Say where a model stands. `key` is the node's own, for as long as it is shown. */
@@ -153,10 +213,12 @@ export function placeModel(key: string, spot: ModelSpot) {
 
 export function removeModel(key: string) {
   useModelSpots.setState((state) => {
-    if (!(key in state.spots) && !(key in state.shown)) return state
+    if (!(key in state.spots) && !(key in state.shown) && !(key in state.marks))
+      return state
     const { [key]: _spot, ...spots } = state.spots
     const { [key]: _shown, ...shown } = state.shown
-    return { spots, shown, count: Object.keys(spots).length }
+    const { [key]: _marks, ...marks } = state.marks
+    return { spots, shown, marks, count: Object.keys(spots).length }
   })
 }
 

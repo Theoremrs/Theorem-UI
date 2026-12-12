@@ -1,0 +1,348 @@
+// SOURCING: `cadrs_featurescript` (`netrondev/cadrs` at `ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec`,
+// MIT License, Copyright (c) 2026 Rouan van der Ende; see `spatial/LICENSE-cadrs.md`): Onshape's
+// FeatureScript run on cadrs's B-rep kernel. This module only hands a script its parameters and
+// turns the bodies it leaves into meshes the canvas draws.
+//
+// A part is a script and the parameters it reads. The script is the function Onshape's
+// `evalFeatureScript` takes, `function(context is Context, definition) { ... }`; Theorem calls it
+// with the parameters as `definition`, so `definition.width` is the Width a person sets.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use cadrs_featurescript::syntax;
+use cadrs_featurescript::value::{Dim, Key, Value};
+use cadrs_featurescript::{Error, Interp};
+use cadrs_kernel::{Kernel, TessQuality, Tessellation};
+use serde::{Deserialize, Serialize};
+
+/// One value a script reads from `definition`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptParameter {
+    pub name: String,
+    /// `length` (millimetres), `angle` (degrees), `number`, `count` or `boolean`; anything
+    /// else is passed as it is.
+    #[serde(default)]
+    pub kind: String,
+    pub value: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptRequest {
+    pub script: String,
+    #[serde(default)]
+    pub parameters: Vec<ScriptParameter>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptFace {
+    /// The face's index in its body's face list.
+    pub index: u32,
+    pub surface: String,
+    /// Exact area, mm².
+    pub area: f64,
+    /// Area centroid, mm.
+    pub center: [f64; 3],
+    /// Outward normal of a planar face.
+    pub normal: Option<[f64; 3]>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptBody {
+    pub positions: Vec<f32>,
+    pub normals: Vec<f32>,
+    pub indices: Vec<u32>,
+    /// For each triangle, the index of the face it lies on.
+    pub triangle_faces: Vec<u32>,
+    /// Edge polylines as segment pairs, for crease lines.
+    pub edges: Vec<f32>,
+    pub faces: Vec<ScriptFace>,
+    /// mm³.
+    pub volume: f64,
+    /// mm².
+    pub surface_area: f64,
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptProblem {
+    /// 1-based line in the script, when the interpreter knows it.
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptResult {
+    pub bodies: Vec<ScriptBody>,
+    /// What the script returned, as FeatureScript prints it (empty when nothing).
+    pub value: String,
+    /// What it printed with `println`.
+    pub output: Vec<String>,
+    pub problem: Option<ScriptProblem>,
+    pub kernel: String,
+}
+
+fn parameter_value(p: &ScriptParameter) -> Value {
+    let number = p.value.as_f64();
+    match (p.kind.as_str(), &p.value) {
+        ("length", _) if number.is_some() => Value::Qty(number.unwrap() / 1000.0, Dim::LENGTH),
+        ("angle", _) if number.is_some() => {
+            Value::Qty(number.unwrap().to_radians(), Dim::ANGLE)
+        }
+        (_, serde_json::Value::Bool(b)) => Value::Bool(*b),
+        (_, serde_json::Value::Number(n)) => Value::Num(n.as_f64().unwrap_or(0.0)),
+        (_, serde_json::Value::String(s)) => Value::str(s),
+        _ => Value::Undefined,
+    }
+}
+
+fn definition(parameters: &[ScriptParameter]) -> Value {
+    let map: BTreeMap<Key, Value> = parameters
+        .iter()
+        .map(|p| (Key::Str(Rc::from(p.name.as_str())), parameter_value(p)))
+        .collect();
+    Value::Map(Rc::new(map), None)
+}
+
+fn problem(error: Error) -> ScriptProblem {
+    match error {
+        Error::Syntax(e) => ScriptProblem {
+            line: Some(e.line),
+            message: e.message.to_string(),
+        },
+        Error::Run(e) => ScriptProblem {
+            line: (e.line > 0).then_some(e.line),
+            message: e.value.to_string(),
+        },
+    }
+}
+
+/// Runs the script with its parameters and meshes every body it leaves.
+pub fn run_script(request: &ScriptRequest) -> ScriptResult {
+    let mut result = ScriptResult {
+        bodies: Vec::new(),
+        value: String::new(),
+        output: Vec::new(),
+        problem: None,
+        kernel: String::new(),
+    };
+    let parsed = match syntax::parse(&request.script) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            result.problem = Some(problem(Error::Syntax(e)));
+            return result;
+        }
+    };
+    let mut interp = Interp::new();
+    let ran = interp.load(&parsed).and_then(|loaded| match loaded {
+        f @ Value::Function(_) => {
+            interp.call(&f, vec![Value::Context, definition(&request.parameters)], 0)
+        }
+        other => Ok(other),
+    });
+    match ran {
+        Ok(Value::Undefined) => {}
+        Ok(value) => result.value = value.to_string(),
+        Err(e) => result.problem = Some(problem(Error::Run(e))),
+    }
+    result.output = std::mem::take(&mut interp.output);
+
+    let kernel = &interp.context.kernel;
+    result.kernel = format!("cadrs_kernel/{}", kernel.name());
+    for body in interp.context.bodies_left() {
+        match mesh_body(kernel, body) {
+            Ok(Some(meshed)) => result.bodies.push(meshed),
+            Ok(None) => {}
+            Err(message) if result.problem.is_none() => {
+                result.problem = Some(ScriptProblem {
+                    line: None,
+                    message: format!("a body could not be drawn: {message}"),
+                })
+            }
+            Err(_) => {}
+        }
+    }
+    result
+}
+
+fn mesh_body<K: Kernel>(kernel: &K, body: cadrs_kernel::BodyId) -> Result<Option<ScriptBody>, String> {
+    let faces = kernel.faces(body).map_err(|e| e.to_string())?;
+    if faces.is_empty() {
+        return Ok(None);
+    }
+    let mass = kernel.mass_properties(body).map_err(|e| e.to_string())?;
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for f in &faces {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(f.center[axis]);
+            max[axis] = max[axis].max(f.center[axis]);
+        }
+    }
+    let size = (0..3).map(|a| max[a] - min[a]).fold(1.0_f64, f64::max);
+    let mesh = kernel
+        .tessellate_quality(
+            body,
+            Tessellation {
+                deflection: (size * 0.004).clamp(0.01, 0.5),
+                angle: std::f64::consts::PI / 36.0,
+            },
+            TessQuality::Fast,
+        )
+        .map_err(|e| e.to_string())?;
+
+    let mut positions = Vec::with_capacity(mesh.positions.len() * 3);
+    min = [f64::INFINITY; 3];
+    max = [f64::NEG_INFINITY; 3];
+    for p in &mesh.positions {
+        for (axis, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+            min[axis] = min[axis].min(v);
+            max[axis] = max[axis].max(v);
+            positions.push(v as f32);
+        }
+    }
+    if mesh.positions.is_empty() {
+        return Ok(None);
+    }
+    let normals = mesh
+        .normals
+        .iter()
+        .flat_map(|n| [n.x as f32, n.y as f32, n.z as f32])
+        .collect();
+    let index_of: std::collections::HashMap<_, u32> = faces
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.id, i as u32))
+        .collect();
+    let indices = mesh.indices.iter().flat_map(|t| [t[0], t[1], t[2]]).collect();
+    let triangle_faces = (0..mesh.indices.len())
+        .map(|t| {
+            mesh.triangle_faces
+                .get(t)
+                .and_then(|id| index_of.get(id).copied())
+                .unwrap_or(0)
+        })
+        .collect();
+    let mut edges = Vec::new();
+    for (_edge, poly) in &mesh.edges {
+        for pair in poly.windows(2) {
+            for p in pair {
+                edges.extend([p.x as f32, p.y as f32, p.z as f32]);
+            }
+        }
+    }
+    let faces = faces
+        .iter()
+        .enumerate()
+        .map(|(i, f)| ScriptFace {
+            index: i as u32,
+            surface: format!("{:?}", f.kind),
+            area: f.area,
+            center: [f.center.x, f.center.y, f.center.z],
+            normal: f.plane.map(|pl| [pl.normal.x, pl.normal.y, pl.normal.z]),
+        })
+        .collect();
+    Ok(Some(ScriptBody {
+        positions,
+        normals,
+        indices,
+        triangle_faces,
+        edges,
+        faces,
+        volume: mass.volume,
+        surface_area: mass.surface_area,
+        min,
+        max,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn length(name: &str, mm: f64) -> ScriptParameter {
+        ScriptParameter {
+            name: name.into(),
+            kind: "length".into(),
+            value: serde_json::json!(mm),
+        }
+    }
+
+    const PLATE: &str = r#"function(context is Context, definition) {
+        fCuboid(context, makeId("plate"), {
+            "corner1" : vector(0, 0, 0) * meter,
+            "corner2" : vector(definition.width, definition.depth, definition.height)
+        });
+    }"#;
+
+    #[test]
+    fn a_script_reads_its_parameters_and_leaves_a_meshed_body() {
+        let result = run_script(&ScriptRequest {
+            script: PLATE.into(),
+            parameters: vec![length("width", 40.0), length("depth", 20.0), length("height", 5.0)],
+        });
+        assert!(result.problem.is_none(), "{:?}", result.problem);
+        assert_eq!(result.bodies.len(), 1);
+        let body = &result.bodies[0];
+        assert!((body.volume - 4000.0).abs() < 1e-6, "{}", body.volume);
+        assert_eq!(body.faces.len(), 6);
+        assert!(!body.indices.is_empty());
+        assert_eq!(body.indices.len() / 3, body.triangle_faces.len());
+        assert!((body.max[0] - 40.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_hole_through_a_sketched_profile_is_cut() {
+        let script = r#"function(context is Context, definition) {
+            var sketch = newSketchOnPlane(context, makeId("sketch"), { "sketchPlane" : plane(vector(0, 0, 0) * meter, vector(0, 0, 1)) });
+            skCircle(sketch, "outer", { "center" : vector(0, 0) * meter, "radius" : definition.radius });
+            skCircle(sketch, "hole", { "center" : vector(0, 0) * meter, "radius" : definition.radius / 2 });
+            skSolve(sketch);
+            opExtrude(context, makeId("disc"), {
+                "entities" : qSketchRegion(makeId("sketch"), true),
+                "direction" : vector(0, 0, 1),
+                "endBound" : BoundingType.BLIND,
+                "endDepth" : definition.thickness
+            });
+            return evVolume(context, { "entities" : qCreatedBy(makeId("disc"), EntityType.BODY) }) / millimeter ^ 3;
+        }"#;
+        let result = run_script(&ScriptRequest {
+            script: script.into(),
+            parameters: vec![length("radius", 10.0), length("thickness", 4.0)],
+        });
+        assert!(result.problem.is_none(), "{:?}", result.problem);
+        assert_eq!(result.bodies.len(), 1);
+        let ring = std::f64::consts::PI * (100.0 - 25.0) * 4.0;
+        assert!((result.bodies[0].volume - ring).abs() / ring < 1e-3, "{}", result.bodies[0].volume);
+        assert!(!result.value.is_empty());
+    }
+
+    #[test]
+    fn a_mistake_names_its_line_and_keeps_what_was_built() {
+        let script = "function(context is Context, definition) {\n  fCuboid(context, makeId(\"a\"), { \"corner1\" : vector(0, 0, 0) * meter, \"corner2\" : vector(1, 1, 1) * centimeter });\n  undefinedThing(context);\n}";
+        let result = run_script(&ScriptRequest {
+            script: script.into(),
+            parameters: vec![],
+        });
+        let problem = result.problem.expect("a problem");
+        assert_eq!(problem.line, Some(3), "{}", problem.message);
+        assert_eq!(result.bodies.len(), 1);
+    }
+
+    #[test]
+    fn a_syntax_error_names_its_line() {
+        let result = run_script(&ScriptRequest {
+            script: "function(context is Context, definition) {\n  var x = ;\n}".into(),
+            parameters: vec![],
+        });
+        assert_eq!(result.problem.expect("a problem").line, Some(2));
+        assert!(result.bodies.is_empty());
+    }
+}

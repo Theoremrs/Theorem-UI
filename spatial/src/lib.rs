@@ -5,6 +5,7 @@
 
 pub mod brep;
 pub mod camera;
+pub mod featurescript;
 
 use brep::{CadSolidSpec, EvaluatedSubentity, evaluate_brep_solid, resolve_subentity_selector};
 use camera::{CadrsViewState, StandardView, convert_basis, step_for_with_spacing};
@@ -140,6 +141,16 @@ pub fn cadrs_evaluate_solid_json(spec_json: &str) -> Result<String, JsValue> {
         serde_json::from_str(spec_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
     let evaluated = evaluate_brep_solid(&spec).map_err(|e| JsValue::from_str(&e))?;
     serde_json::to_string(&evaluated).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Runs a FeatureScript part with its parameters (see `featurescript`). A mistake in the
+/// script is part of the answer (`problem`, with its line), not a thrown error.
+#[wasm_bindgen]
+pub fn cadrs_run_featurescript_json(request_json: &str) -> Result<String, JsValue> {
+    let request: featurescript::ScriptRequest =
+        serde_json::from_str(request_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&featurescript::run_script(&request))
+        .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 #[derive(Deserialize)]

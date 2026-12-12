@@ -10,6 +10,34 @@ import { createLocalHost } from '@/lib/patch/local-host'
 import { createPatchStore } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
 import type { Patch } from '@/lib/patch/types'
+import { PART_KIND } from '@/lib/patch/part'
+import type { Part } from '@/lib/patch/part'
+
+/** A plate with a bore, written the way the agent writes a part: FeatureScript plus its parameters. */
+const MOUNTING_PLATE: Part = {
+  script: `function(context is Context, definition) {
+  fCuboid(context, makeId("plate"), {
+    "corner1" : vector(0, 0, 0) * meter,
+    "corner2" : vector(definition.width, definition.depth, definition.thickness)
+  });
+  fCylinder(context, makeId("bore"), {
+    "bottomCenter" : vector(definition.width / 2, definition.depth / 2, -1 * millimeter),
+    "topCenter" : vector(definition.width / 2, definition.depth / 2, definition.thickness + 1 * millimeter),
+    "radius" : definition.bore / 2
+  });
+  opBoolean(context, makeId("cut"), {
+    "tools" : qCreatedBy(makeId("bore"), EntityType.BODY),
+    "targets" : qCreatedBy(makeId("plate"), EntityType.BODY),
+    "operationType" : BooleanOperationType.SUBTRACTION
+  });
+}`,
+  parameters: [
+    { name: 'width', kind: 'length', value: 60, min: 20, max: 200 },
+    { name: 'depth', kind: 'length', value: 40, min: 20, max: 200 },
+    { name: 'thickness', kind: 'length', value: 6, min: 2, max: 40 },
+    { name: 'bore', label: 'Bore', kind: 'length', value: 12, min: 2, max: 18 },
+  ],
+}
 
 export const PATCH_STORY_SEED: Patch = {
   id: 'story-canvas',
@@ -65,6 +93,13 @@ export const PATCH_STORY_SEED: Patch = {
       op: 'demo.generate',
       label: 'Second picture',
       ui: { x: 960, y: 420 },
+    },
+    {
+      id: 'plate',
+      op: 'input',
+      label: 'Mounting plate',
+      params: { items: [{ kind: PART_KIND, body: { at: 'inline', value: MOUNTING_PLATE } }] },
+      ui: { x: 0, y: 820 },
     },
   ],
   wires: [

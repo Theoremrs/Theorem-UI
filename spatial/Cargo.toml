@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 cadrs_kernel = { git = "https://github.com/netrondev/cadrs.git", rev = "ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec", default-features = false }
+cadrs_featurescript = { git = "https://github.com/netrondev/cadrs.git", rev = "ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec" }
 nalgebra = { version = "0.35", default-features = false, features = ["std", "serde-serialize"] }
 glam = { version = "0.30", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

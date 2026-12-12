@@ -17,6 +17,8 @@ import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Box3,
+  BufferAttribute,
+  BufferGeometry,
   Camera,
   CanvasTexture,
   DirectionalLight,
@@ -40,15 +42,15 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three'
-import type { BufferGeometry, Object3D, Texture } from 'three'
+import type { Object3D, Texture } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
-import { noteModel, useModelSpots } from '@/lib/patch/models'
-import type { ModelFormat, ModelSpot } from '@/lib/patch/models'
+import { noteModel, partMesh, showMarks, useModelSpots } from '@/lib/patch/models'
+import type { ModelFormat, ModelSpot, ShownMark } from '@/lib/patch/models'
 import { clipProjection, isPlan, worldFrame } from '@/lib/patch/world'
 import type { WorldCamera } from '@/lib/patch/world'
 import { useGround } from './ground-grid'
@@ -112,8 +114,50 @@ function solid(geometry: BufferGeometry): Object3D {
   return mesh
 }
 
+/** A part's solid from the kernel's triangles and edges, turned from Z up to Y up. */
+function partObject(url: string): Object3D {
+  const bodies = partMesh(url)
+  if (!bodies?.length) throw new Error('The part has no solid')
+  const group = new Group()
+  for (const body of bodies) {
+    const geometry = new BufferGeometry()
+    geometry.setAttribute(
+      'position',
+      new BufferAttribute(Float32Array.from(body.positions), 3),
+    )
+    if (body.normals.length === body.positions.length)
+      geometry.setAttribute(
+        'normal',
+        new BufferAttribute(Float32Array.from(body.normals), 3),
+      )
+    geometry.setIndex(new BufferAttribute(Uint32Array.from(body.indices), 1))
+    const mesh = new Mesh(geometry, plain())
+    if (body.edges.length) {
+      const lines = new BufferGeometry()
+      lines.setAttribute(
+        'position',
+        new BufferAttribute(Float32Array.from(body.edges), 3),
+      )
+      mesh.add(
+        new LineSegments(
+          lines,
+          new LineBasicMaterial({
+            color: EDGE_COLOUR,
+            transparent: true,
+            opacity: 0.55,
+          }),
+        ),
+      )
+    }
+    group.add(mesh)
+  }
+  group.rotation.x = -Math.PI / 2
+  return group
+}
+
 /** Read a model file into an object, in the file's own units and place. */
 async function read(url: string, format: ModelFormat): Promise<Object3D> {
+  if (format === 'part') return partObject(url)
   const response = await fetch(url)
   if (!response.ok) throw new Error(`The file answered ${response.status}`)
   if (Number(response.headers.get('content-length') ?? 0) > LARGEST_FILE)
@@ -166,14 +210,17 @@ type Fitted = {
   reach: Vector3
 }
 
-/** The model centred on its middle and sized so it fits inside a ball of radius 1. */
-function fitted(object: Object3D): Fitted {
+/**
+ * The model centred on its middle and sized so it fits inside a ball of radius 1, or,
+ * given a `frame`, so a ball of that radius would.
+ */
+function fitted(object: Object3D, frame?: number): Fitted {
   const model = new Group()
   model.add(object)
   model.updateMatrixWorld(true)
   const box = new Box3().setFromObject(object)
   const ball = box.getBoundingSphere(new Sphere())
-  const radius = ball.radius || 1
+  const radius = frame || ball.radius || 1
   object.position.sub(ball.center)
   model.scale.setScalar(1 / radius)
   return {
@@ -307,7 +354,8 @@ class Stage {
         !spot ||
         spot.canvas !== canvas ||
         spot.url !== stood.spot.url ||
-        spot.format !== stood.spot.format
+        spot.format !== stood.spot.format ||
+        spot.frame !== stood.spot.frame
       ) {
         this.scene.remove(stood.place)
         this.stood.delete(key)
@@ -335,10 +383,12 @@ class Stage {
     this.scene.add(place)
     const stood: Stood = { spot, place, stand, turn, ground }
     this.stood.set(key, stood)
-    const source = `${spot.format}:${spot.url}`
+    const source = `${spot.format}:${spot.url}:${spot.frame ?? ''}`
     let reading = fittedModels.get(source)
     if (!reading) {
-      reading = read(spot.url, spot.format).then(fitted)
+      reading = read(spot.url, spot.format).then((object) =>
+        fitted(object, spot.frame),
+      )
       fittedModels.set(source, reading)
     }
     reading.then(
@@ -419,6 +469,7 @@ class Stage {
     const world = this.view.world
     if (!world) {
       this.renderer.render(this.scene, this.camera)
+      this.mark(this.camera)
       return
     }
     const width = this.canvas.clientWidth
@@ -440,6 +491,41 @@ class Stage {
     camera.matrixWorldInverse.fromArray(Array.from(frame.view))
     camera.matrixWorld.copy(camera.matrixWorldInverse).invert()
     this.renderer.render(this.scene, camera)
+    this.mark(camera)
+  }
+
+  private point = new Vector3()
+  private ahead = new Vector3()
+
+  /** Tell each part where its marks were drawn, in the page's pixels. */
+  private mark(camera: Camera) {
+    const rect = this.canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    const toPage = (v: Vector3) => ({
+      x: rect.left + ((v.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - v.y) / 2) * rect.height,
+    })
+    for (const [key, { spot, turn, place }] of this.stood) {
+      if (!spot.marks?.length) continue
+      // The part as drawn: the copy's own object carries every turn and size.
+      const drawn = turn.children[0]?.children[0]
+      if (!drawn || !place.visible) continue
+      const shown: Array<ShownMark> = []
+      for (const mark of spot.marks) {
+        this.point.set(...mark.at).applyMatrix4(drawn.matrixWorld)
+        this.ahead
+          .set(
+            mark.at[0] + mark.dir[0],
+            mark.at[1] + mark.dir[1],
+            mark.at[2] + mark.dir[2],
+          )
+          .applyMatrix4(drawn.matrixWorld)
+        const at = toPage(this.point.project(camera))
+        const to = toPage(this.ahead.project(camera))
+        shown.push({ id: mark.id, x: at.x, y: at.y, dx: to.x - at.x, dy: to.y - at.y })
+      }
+      showMarks(key, shown)
+    }
   }
 
   dispose() {

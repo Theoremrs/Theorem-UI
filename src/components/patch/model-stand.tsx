@@ -17,7 +17,7 @@ import {
   turned,
   useModelSpots,
 } from '@/lib/patch/models'
-import type { ModelFormat, Turn } from '@/lib/patch/models'
+import type { ModelFormat, ModelMark, Turn } from '@/lib/patch/models'
 import { uiOf, uiWith } from '@/lib/patch/place'
 import { usePatchStore } from '@/lib/patch/store'
 import type { Item, Node } from '@/lib/patch/types'
@@ -37,6 +37,10 @@ export function ModelStand({
   model,
   items,
   onChange,
+  spotKey,
+  frame,
+  marks,
+  problem: shownProblem,
 }: {
   node: Node
   item: Item
@@ -44,9 +48,17 @@ export function ModelStand({
   /** Everything the node holds, so more can be dropped on it. */
   items: Array<Item>
   onChange: (next: Array<Item>) => void
+  /** The name its spot is kept under, when the caller needs to find it (a part's marks). */
+  spotKey?: string
+  /** A part's framing radius, in its own millimetres (see ModelSpot). */
+  frame?: number
+  marks?: ReadonlyArray<ModelMark>
+  /** Said where the model would be when there is none to show (a part's script failed). */
+  problem?: string
 }) {
   const store = usePatchStore()
-  const key = useId()
+  const ownKey = useId()
+  const key = spotKey ?? ownKey
   const canvas = useFlowStore((state) => state.domNode)
   // The node's own place and width, as one value so a move of any other node is not
   // this one's business.
@@ -68,7 +80,8 @@ export function ModelStand({
   )
 
   useLayoutEffect(() => {
-    if (!canvas || !at) return
+    // A part has no model until its first solid is made.
+    if (!canvas || !at || !model.url) return
     const [x = 0, y = 0, size = 0] = at.split(':').map(Number)
     if (!size) return
     placeModel(key, {
@@ -79,8 +92,10 @@ export function ModelStand({
       y,
       size,
       turn,
+      frame,
+      marks,
     })
-  }, [key, canvas, at, model.url, model.format, turn])
+  }, [key, canvas, at, model.url, model.format, turn, frame, marks])
   useEffect(() => () => removeModel(key), [key])
 
   const keep = (next: Turn | null) =>
@@ -160,7 +175,11 @@ export function ModelStand({
       {...dropHandlers}
     >
       <span className="sr-only">3D model: {name}</span>
-      {shown === undefined && (
+      {shownProblem ? (
+        <span role="alert" className="td-stand-note text-destructive">
+          {shownProblem}
+        </span>
+      ) : shown === undefined && (
         <span role="status" className="td-stand-note">
           {busy > 0 ? 'Adding…' : 'Loading…'}
         </span>
