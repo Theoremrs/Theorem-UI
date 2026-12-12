@@ -59,6 +59,10 @@ on:
       - 'tests/design-oracles/**'
       - 'scripts/e2e/**'
       - 'terminal/**'
+      - 'spatial/**'
+      - 'src/lib/patch/**'
+      - 'src/components/patch/**'
+      - 'src/lib/spatial-xanadu/**'
   workflow_dispatch:
 
 permissions:
@@ -84,7 +88,7 @@ jobs:
       - name: Install locked dependencies
         id: install
         run: bun install --frozen-lockfile
-      # Keep these versions in sync with terminal/rust-toolchain.toml and Cargo.toml.
+      # Keep these versions in sync with terminal/ and spatial/ rust-toolchain.toml and Cargo.toml.
       - name: Install the terminal Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
@@ -94,6 +98,8 @@ jobs:
         run: cargo install wasm-bindgen-cli --version 0.2.127 --locked
       - name: Generate terminal bindings and types
         run: bun run build:terminal
+      - name: Build the spatial kernel's WebAssembly
+        run: bun run build:spatial
       - name: Check types
         run: bun run typecheck
       - name: Check composer, response evidence, and delivery behavior
