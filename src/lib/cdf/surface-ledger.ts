@@ -148,7 +148,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
   {
     id: 'spaces-spatial-surface',
     routeOrOverlay:
-      '/spaces (2D Canvas board and 3D CADrs WebGL2/WebGPU spatial view)',
+      '/spaces (the node canvas: plan view or an orbitable ground, with parts standing on it)',
     category: 'route',
     semanticRoles: [
       'canvas',
@@ -158,10 +158,10 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
       'focus-indicator',
     ],
     componentOwner:
-      'src/components/canvas/canvas.tsx, space-spatial-view.tsx & spatial-object-node.tsx',
+      'src/components/canvas/canvas.tsx, src/components/patch/patch-canvas.tsx, world-*.tsx, model-layer.tsx & part-stand.tsx',
     appearanceConsumer: 'src/appearance.css & src/lib/spatial-xanadu/',
     stateOwner:
-      'src/lib/theorem/spaces.ts, cad-documents.ts, spatial-views.ts & spatial-placements.ts',
+      'src/lib/theorem/spaces.ts, spatial-views.ts, spatial-placements.ts & src/lib/patch/part.ts',
     disposition: 'migrated',
     acceptanceCases: [
       'CDF12-A06',
@@ -172,7 +172,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
       'SSX10-A06',
     ],
     notes:
-      'Backed by CADrs Rust/Wasm B-rep & camera kernel, Documents v2 CAD solids, Workbench saved camera bookmarks, 3D moveCardOp arrangement, WebGPU/WebGL2 + GPU-loss fallback, and spatial.view.toggle-grid.',
+      'Parts are model/x-featurescript items run on the CADrs kernel (spatial/ WebAssembly); one camera serves the node canvas and the ground (src/lib/patch/world.ts).',
   },
   {
     id: 'program-graph-canvas',

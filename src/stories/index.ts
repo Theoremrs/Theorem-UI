@@ -836,13 +836,6 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1440, height: 900 },
   },
   {
-    id: 'spatial-xanadu-studio',
-    title:
-      'Spatial Surface & Xanadu 1.0: Orbitable 3D WebGL2 adaptive world grid, frameless parametric CAD solids, typed computational graph ports, pinned Xanadu seeds, and floating bottom composer',
-    lane: 'original',
-    viewport: { width: 1440, height: 900 },
-  },
-  {
     id: 'programmable-canvas-stack',
     title: 'Programmable Canvas 1.0: Node component stack, sealed fields, Graph Lisp source map, and shared canvas host',
     lane: 'original',

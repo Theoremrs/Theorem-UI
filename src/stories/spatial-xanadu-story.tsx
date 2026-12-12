@@ -1,146 +1,15 @@
-// SOURCING: Probe harness for CDF 1.2 and SSX 1.0 executable probes.
-// The CDF layout, typography, usable-region and material cases mount product
-// components (`CdfTwoPaneLayout`, `CdfProfileScope`). The SSX coordinate case mounts the
-// reference CAD studio (`./reference-cad-studio` over
-// `@/lib/spatial-xanadu/reference-studio-store`), an in-memory fixture with no canvas,
-// chat, draft, terminal or CAD owner behind it. Results from those cases describe the
-// fixture model, not the product. Never computes expected values or verdicts.
+// SOURCING: Probe harness for CDF 1.2 executable probes. The layout, typography,
+// usable-region and material cases mount product components (`CdfTwoPaneLayout`,
+// `CdfProfileScope`). Never computes expected values or verdicts.
 
 import { useEffect, useMemo, useState } from 'react'
-import { Button } from '@/components/ui/button'
 import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { CdfTwoPaneLayout } from '@/components/ui/cdf-two-pane'
-import {
-  SpatialViewport,
-  getMountedSpatialRenderer,
-} from './reference-cad-studio'
 import {
   BUILTIN_CDF_PROFILES,
   resolveCdfProfile,
   resolveTypeRecipe,
 } from '@/lib/cdf'
-import {
-  convertCoordinateBasis,
-  createCadCanonicalObject,
-  createDefaultSpatialCamera,
-} from '@/lib/spatial-xanadu'
-import { useSpatialWorkspaceStore } from '@/lib/spatial-xanadu/reference-studio-store'
-
-/**
- * Interactive product story (`/story/spatial-xanadu-studio`):
- * Full-bleed orbitable 3D Spatial Surface + Frameless CAD + Pinned Xanadu Seeds +
- * Floating Bottom Composer with safe occlusion geometry.
- */
-export function SpatialXanaduStudioStory() {
-  const draft = useSpatialWorkspaceStore((s) => s.chatContinuity.unsentDraft)
-  const setDraft = useSpatialWorkspaceStore(
-    (s) => s.setChatDraftAndAttachments,
-  )
-  const [flowMode, setFlowMode] = useState<'spatial' | 'flow'>('spatial')
-
-  return (
-    <div
-      data-story="spatial-xanadu-studio"
-      className="relative flex h-dvh w-full flex-col overflow-clip bg-background text-ink"
-    >
-      {flowMode === 'spatial' ? (
-        <div className="min-h-0 flex-1">
-          <SpatialViewport
-            viewId="view:studio-main"
-            canvasId="canvas:studio-main"
-            showInspector
-          />
-        </div>
-      ) : (
-        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 overflow-auto px-6 pt-8 pb-36">
-          <div className="flex items-center justify-between border-b border-separator pb-3">
-            <h1 data-appearance-recipe="heading.medium">
-              Part Studio Design Review (Conversation Flow)
-            </h1>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setFlowMode('spatial')}
-            >
-              Open in Spatial Studio
-            </Button>
-          </div>
-          <article
-            data-appearance-recipe="prose"
-            className="flex flex-col gap-3 rounded-xl border border-separator bg-raised p-4"
-          >
-            <p>
-              The mounting flange (`input1`, 10 mm base width) feeds into the
-              Boolean Merge (`merge1`) alongside the 7-turn helical spool
-              (`input2`). Pinning this settled passage carries its exact
-              revision into the 3D workspace without losing your draft below.
-            </p>
-            <div className="flex gap-2">
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => {
-                  const store = useSpatialWorkspaceStore.getState()
-                  const seed = store.captureSettledSeedFromChat({
-                    objectId: 'cad:flange-input1',
-                    excerpt:
-                      'Settled flange tolerance passage (10 mm base, 1.5 mm bore + top chamfer).',
-                    followPolicy: 'pinned',
-                  })
-                  store.transferSeedToCanvas({
-                    seedId: seed.seedId,
-                    canvasId: 'canvas:studio-main',
-                    viewId: 'view:studio-main',
-                  })
-                  setFlowMode('spatial')
-                }}
-              >
-                Pin passage into Spatial Studio
-              </Button>
-            </div>
-          </article>
-        </main>
-      )}
-
-      {/* Protected Floating Bottom Composer Overlay (SSX10-R19, CDF12-R29) */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-4">
-        <div
-          data-appearance-part="composer"
-          data-surface-role="composer"
-          className="appearance-surface pointer-events-auto flex w-full max-w-2xl flex-col gap-2 rounded-[15px] border border-separator bg-composer/90 p-3 shadow-lg backdrop-blur-md"
-        >
-          <textarea
-            aria-label="Message input"
-            placeholder="Write a message or address a spatial seed…"
-            rows={2}
-            value={draft}
-            onChange={(e) => setDraft(e.currentTarget.value)}
-            data-appearance-recipe="composer.content"
-            className="w-full resize-none bg-transparent text-ink outline-none placeholder:text-ink-muted"
-          />
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() =>
-                  setFlowMode((m) => (m === 'spatial' ? 'flow' : 'spatial'))
-                }
-              >
-                {flowMode === 'spatial' ? 'Return to Chat Flow' : 'Spatial 3D'}
-              </Button>
-            </div>
-            <Button size="xs" aria-label="Send message">
-              Send
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// --- Mounted Product Probe Harness (`/story/cdf12-ssx10-harness`) ---
 
 type HarnessMode =
   | 'idle'
@@ -148,7 +17,6 @@ type HarnessMode =
   | 'typography'
   | 'usable_region'
   | 'material'
-  | 'coordinates'
 
 export function Cdf12Ssx10ProbeHarnessStory() {
   const [mode, setMode] = useState<HarnessMode>('idle')
@@ -161,11 +29,6 @@ export function Cdf12Ssx10ProbeHarnessStory() {
         setMode(nextMode)
         setConfig(nextConfig)
       },
-      spatialStore: useSpatialWorkspaceStore,
-      getRenderer: getMountedSpatialRenderer,
-      convertCoordinateBasis,
-      createDefaultSpatialCamera,
-      createCadCanonicalObject,
     }
     ;(window as unknown as Record<string, unknown>).__theoremProbeHarness = api
     return () => {
@@ -187,7 +50,6 @@ export function Cdf12Ssx10ProbeHarnessStory() {
       {mode === 'typography' && <TypographyProbeMount config={config} />}
       {mode === 'usable_region' && <UsableRegionProbeMount config={config} />}
       {mode === 'material' && <MaterialProbeMount config={config} />}
-      {mode === 'coordinates' && <CoordinatesProbeMount config={config} />}
       {mode === 'idle' && (
         <div className="p-6 text-sm text-ink-muted">
           CDF 1.2 & SSX 1.0 live probe harness ready.
@@ -533,40 +395,6 @@ function MaterialProbeMount({ config }: { config: Record<string, unknown> }) {
           WebkitBackdropFilter: material === 'glass' ? 'blur(14px)' : 'none',
         }}
       />
-    </div>
-  )
-}
-
-function CoordinatesProbeMount({ config }: { config: Record<string, unknown> }) {
-  const viewportCss = (config.viewport_css as [
-    number,
-    number,
-    number,
-    number,
-  ]) ?? [48, 32, 800, 600]
-  const dpr = Number(config.dpr ?? 1)
-  const [ox, oy, w, h] = viewportCss
-
-  return (
-    <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
-      <div
-        data-probe-coord-viewport=""
-        style={{
-          position: 'fixed',
-          left: `${ox}px`,
-          top: `${oy}px`,
-          width: `${w}px`,
-          height: `${h}px`,
-        }}
-      >
-        <SpatialViewport
-          viewId="view:coord-probe"
-          canvasId="canvas:coord-probe"
-          explicitDpr={dpr}
-          showInspector={false}
-          showHeader={false}
-        />
-      </div>
     </div>
   )
 }

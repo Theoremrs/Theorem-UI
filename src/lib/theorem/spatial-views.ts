@@ -16,10 +16,12 @@ import type {
   Vec3,
 } from '@/lib/spatial-xanadu/spatial-core'
 import { createDefaultSpatialCamera } from '@/lib/spatial-xanadu/spatial-core'
-import type { RendererBackendKind } from '@/lib/spatial-xanadu/webgl-scene-renderer'
 import { WORKBENCH_SCHEMA } from '@/lib/workbench/layout/sync'
 import { hasStatus, mutate, theorem } from './client'
 import type { Theorem } from './client'
+
+/** Which renderer a saved view would rather draw with. */
+export type RendererBackendKind = 'webgpu' | 'webgl2' | 'cpu-2d' | 'dom-object-list'
 
 export const SPATIAL_VIEW_BOOKMARK_SCHEMA = 'theorem.spatial-camera-bookmark/1'
 

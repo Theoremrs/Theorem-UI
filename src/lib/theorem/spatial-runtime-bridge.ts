@@ -1,5 +1,5 @@
 // SOURCING: Real Theorem product owners (`useAppearance`, `useComposer`, `useCanvasView`,
-// `useShell`, `cad-documents.ts`, `spatial-placements.ts`, `spatial-views.ts`, `spaces.ts`,
+// `useShell`, `spatial-placements.ts`, `spatial-views.ts`, `spaces.ts`,
 // `notes.ts`, `reviews.ts`, `artifact-store.ts`). Zero story fixture imports.
 //
 // Publishes a live signed-in semantic product runtime bridge on `window.__theoremProductRuntime`
@@ -24,15 +24,7 @@ import {
   convertCoordinateBasis,
   createDefaultSpatialCamera,
 } from '@/lib/spatial-xanadu/spatial-core'
-import { getGlobalLiveRendererResourceCount } from '@/lib/spatial-xanadu/webgl-scene-renderer'
 import { artifactStore } from './artifact-store'
-import {
-  buildDefaultCadGraphForDocuments,
-  createCadDocument,
-  executeCadCausalGraphOnServer,
-  fetchCadDocument,
-  reviseCadDocumentFenced,
-} from './cad-documents'
 import { mutate, theorem } from './client'
 import { createNote, noteKey } from './notes'
 import { theoremJson } from './passthrough'
@@ -49,7 +41,6 @@ import {
   executePinnedSeedContinuation,
   fetchPinnedSpatialSeed,
   moveSpatialPlacementOnServer,
-  placeCadDocumentOnSpace,
   placeSettledSeedOnSpace,
 } from './spatial-placements'
 import {
@@ -93,7 +84,6 @@ export function SpatialRuntimeBridge({
       runCadrsSharedCoreFixture,
       convertCoordinateBasis,
       createDefaultSpatialCamera,
-      getGlobalLiveRendererResourceCount,
       sha256Hex,
       // Notes & Reviews
       createNote: (markdown = '# Note\n') => createNote(markdown),
@@ -122,31 +112,7 @@ export function SpatialRuntimeBridge({
         )
         return { spaceId, title }
       },
-      // CAD Documents v2 & Graph Execution
-      createCadDocument: (
-        params: Omit<Parameters<typeof createCadDocument>[0], 'queryClient'>,
-      ) => createCadDocument({ ...params, queryClient }),
-      fetchCadDocument,
-      reviseCadDocumentFenced: (
-        params: Omit<
-          Parameters<typeof reviseCadDocumentFenced>[0],
-          'queryClient'
-        >,
-      ) => reviseCadDocumentFenced({ ...params, queryClient }),
-      buildDefaultCadGraphForDocuments,
-      executeCadCausalGraphOnServer: (
-        params: Omit<
-          Parameters<typeof executeCadCausalGraphOnServer>[0],
-          'queryClient'
-        >,
-      ) => executeCadCausalGraphOnServer({ ...params, queryClient }),
       // Spatial Placements & Pinned Xanadu Seeds
-      placeCadDocumentOnSpace: (
-        params: Omit<
-          Parameters<typeof placeCadDocumentOnSpace>[0],
-          'queryClient'
-        >,
-      ) => placeCadDocumentOnSpace({ ...params, queryClient }),
       moveSpatialPlacementOnServer: (
         params: Omit<
           Parameters<typeof moveSpatialPlacementOnServer>[0],

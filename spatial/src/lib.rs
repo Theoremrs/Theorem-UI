@@ -3,19 +3,17 @@
 // `cadrs_app` camera & ground-grid mathematics (`netrondev/cadrs` at
 // `ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec`; see `THIRD_PARTY_NOTICES.md`).
 
-pub mod brep;
 pub mod camera;
 pub mod featurescript;
 pub mod features;
 pub mod sketch;
 
-use brep::{CadSolidSpec, EvaluatedSubentity, evaluate_brep_solid, resolve_subentity_selector};
 use camera::{CadrsViewState, StandardView, convert_basis, step_for_with_spacing};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum SharedCoreFixtureInput {
     ConvertBasis {
@@ -37,8 +35,9 @@ pub enum SharedCoreFixtureInput {
         factor: f32,
         cursor_offset_px: [f32; 2],
     },
-    EvaluateSolidSummary {
-        spec: CadSolidSpec,
+    /// A part: its FeatureScript and parameters, run on the kernel.
+    RunPart {
+        request: featurescript::ScriptRequest,
     },
 }
 
@@ -53,6 +52,7 @@ pub struct SharedCoreFixtureOutput {
     pub next_view: Option<CadrsViewState>,
     pub analytical_volume: Option<f64>,
     pub triangle_count: Option<usize>,
+    /// A part's faces, by the surface each lies on.
     pub selectors: Option<Vec<String>>,
 }
 
@@ -120,8 +120,11 @@ pub fn run_shared_core_fixture(input: SharedCoreFixtureInput) -> Result<SharedCo
                 selectors: None,
             })
         }
-        SharedCoreFixtureInput::EvaluateSolidSummary { spec } => {
-            let solid = evaluate_brep_solid(&spec)?;
+        SharedCoreFixtureInput::RunPart { request } => {
+            let run = featurescript::run_script(&request);
+            if let Some(problem) = run.problem {
+                return Err(problem.message);
+            }
             Ok(SharedCoreFixtureOutput {
                 converted_point: None,
                 grid_step: None,
@@ -129,20 +132,17 @@ pub fn run_shared_core_fixture(input: SharedCoreFixtureInput) -> Result<SharedCo
                 ray_origin: None,
                 ray_dir: None,
                 next_view: None,
-                analytical_volume: Some(solid.analytical_volume),
-                triangle_count: Some(solid.triangle_count),
-                selectors: Some(solid.subentities.into_iter().map(|s| s.selector).collect()),
+                analytical_volume: Some(run.bodies.iter().map(|b| b.volume).sum()),
+                triangle_count: Some(run.bodies.iter().map(|b| b.indices.len() / 3).sum()),
+                selectors: Some(
+                    run.bodies
+                        .iter()
+                        .flat_map(|b| b.faces.iter().map(|f| f.surface.clone()))
+                        .collect(),
+                ),
             })
         }
     }
-}
-
-#[wasm_bindgen]
-pub fn cadrs_evaluate_solid_json(spec_json: &str) -> Result<String, JsValue> {
-    let spec: CadSolidSpec =
-        serde_json::from_str(spec_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let evaluated = evaluate_brep_solid(&spec).map_err(|e| JsValue::from_str(&e))?;
-    serde_json::to_string(&evaluated).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 /// Runs a FeatureScript part with its parameters (see `featurescript`). A mistake in the
@@ -169,26 +169,6 @@ pub fn cadrs_sketch_edit_json(request_json: &str) -> Result<String, JsValue> {
 pub fn cadrs_read_features_json(script: &str) -> Result<String, JsValue> {
     serde_json::to_string(&features::read_features(script))
         .map_err(|e| JsValue::from_str(&e.to_string()))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ResolveRequest {
-    target_selector: String,
-    previous_face_name: Option<cadrs_kernel::FaceName>,
-    current_subentities: Vec<EvaluatedSubentity>,
-}
-
-#[wasm_bindgen]
-pub fn cadrs_resolve_selector_json(req_json: &str) -> Result<String, JsValue> {
-    let req: ResolveRequest =
-        serde_json::from_str(req_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let res = resolve_subentity_selector(
-        &req.target_selector,
-        req.previous_face_name,
-        &req.current_subentities,
-    );
-    serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 #[wasm_bindgen]

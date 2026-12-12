@@ -19,8 +19,6 @@ import { fromBase64, toBase64 } from '@/lib/blocks/state'
 import { freeSpot } from '@/lib/free-spot'
 import { sha256Hex } from '@/lib/spatial-xanadu/sha256'
 import { RunWriter, artifactStore } from './artifact-store'
-import { createCadDocument } from './cad-documents'
-import type { CadDocumentRecord } from './cad-documents'
 import type { ArtifactStore } from './artifact-store'
 import { moveCardOp, placeCardOp } from './canvas-ops'
 import { describeError, mutate, theorem } from './client'
@@ -36,15 +34,8 @@ import {
 import type { Placement, SpaceSeed } from './spaces'
 import { startDiscussionFromSeeds } from './xanadu'
 
-export const CAD_PLACEMENT_OBJECT_KIND = 'cad_document'
 export const CHAT_SEED_PLACEMENT_OBJECT_KIND = 'xanadu_seed'
 export const XANADU_SEED_DOCUMENT_KIND = 'theorem.xanadu-seed'
-
-export const isCadPlacement = (
-  p: Placement,
-): p is Theorem.SpacePlacement.Object & {
-  object: { kind: typeof CAD_PLACEMENT_OBJECT_KIND }
-} => p.target === 'object' && p.object.kind === CAD_PLACEMENT_OBJECT_KIND
 
 export const isChatSeedPlacement = (
   p: Placement,
@@ -73,59 +64,6 @@ export type PinnedSpatialSeedPayload = {
 const DOCUMENT_SCHEMA = 'theorem-document/2'
 
 /**
- * Places a canonical CAD Document v2 onto a Theorem Space (`target: 'object'`,
- * `object.kind: 'cad_document'`) and settles the Space mutation on the backend.
- */
-export async function placeCadDocumentOnSpace(params: {
-  queryClient: QueryClient
-  seed: SpaceSeed
-  cadDocumentId: string
-  label?: string
-  rect?: Theorem.SpaceRect
-  placementId?: string
-}): Promise<{ placementId: string; spaceRecord: Theorem.SpaceRecord }> {
-  const loaded = await loadSpace(params.queryClient, params.seed)
-  const size = { w: params.rect?.w ?? 180, h: params.rect?.h ?? 140 }
-  const spot = params.rect
-    ? { x: params.rect.x, y: params.rect.y }
-    : freeSpot(
-        { x: 0, y: 0 },
-        (loaded.space.placements ?? []).map((p) => ({
-          x: p.rect.x,
-          y: p.rect.y,
-          width: p.rect.w,
-          height: p.rect.h,
-        })),
-        { width: size.w, height: size.h },
-        48,
-      )
-  const chosenId = params.placementId ?? `place:cad:${crypto.randomUUID()}`
-  const placement: Theorem.SpacePlacement.Object = {
-    id: chosenId,
-    target: 'object',
-    object: {
-      kind: CAD_PLACEMENT_OBJECT_KIND,
-      id: params.cadDocumentId,
-    },
-    rect: { x: spot.x, y: spot.y, w: size.w, h: size.h },
-    label: params.label,
-    authorship: userAuthorship,
-  }
-  editSpace(params.queryClient, params.seed.spaceId, placeCardOp(placement))
-  await settleSpace(params.queryClient, params.seed.spaceId)
-  const confirmed = await loadSpace(params.queryClient, params.seed)
-  const landed =
-    confirmed.space.placements?.find(
-      (p) =>
-        isCadPlacement(p) &&
-        p.object.id === params.cadDocumentId &&
-        (p.id === chosenId ||
-          (Math.abs(p.rect.x - spot.x) < 1 && Math.abs(p.rect.y - spot.y) < 1)),
-    ) ?? placement
-  return { placementId: landed.id, spaceRecord: confirmed }
-}
-
-/**
  * The project a Space belongs to: a project Space names it, and a child Space inherits
  * it from the nearest project Space up its parent chain. Undefined for a Space that is
  * in no project.
@@ -140,39 +78,6 @@ export async function resolveSpaceProjectId(
     current = (await theorem().spaces.get({ spaceId: current.parent })).space
   }
   return undefined
-}
-
-/** The one naming rule for a new CAD part, on the 2D board and in 3D alike. */
-export function newCadPartTitle(placements: readonly Placement[]): string {
-  return `Flange bracket ${placements.filter(isCadPlacement).length + 1}`
-}
-
-/**
- * Creates a flange bracket CAD document and places it on the Space, named by
- * `newCadPartTitle` from the Space's current placements.
- */
-export async function createCadPartOnSpace(params: {
-  queryClient: QueryClient
-  seed: SpaceSeed
-}): Promise<{
-  document: CadDocumentRecord
-  placementId: string
-  spaceRecord: Theorem.SpaceRecord
-}> {
-  const loaded = await loadSpace(params.queryClient, params.seed)
-  const document = await createCadDocument({
-    title: newCadPartTitle(loaded.space.placements ?? []),
-    solidKind: 'flange-bracket',
-    declaredUnit: 'mm',
-    queryClient: params.queryClient,
-  })
-  const placed = await placeCadDocumentOnSpace({
-    queryClient: params.queryClient,
-    seed: params.seed,
-    cadDocumentId: document.documentId,
-    label: document.title,
-  })
-  return { document, ...placed }
 }
 
 /**

@@ -10,7 +10,6 @@ import type {
   SpatialCameraState,
   StandardCadOrientation,
   Vec2,
-  Vec3,
 } from './spatial-core'
 
 export type CadrsRenderMode =
@@ -30,54 +29,6 @@ export type CadrsViewState = {
   perspective: boolean
   focal: number
   render?: CadrsRenderMode
-}
-
-export type CadrsSolidSpecInput = {
-  solidKind: string
-  width: number
-  depth: number
-  height: number
-  boreRadius: number
-  chamfer: boolean
-  stiffenerRib: boolean
-  splitTopFace?: boolean
-  scaleFactor?: number
-}
-
-export type CadrsEvaluatedSubentity = {
-  selector: string
-  faceName: unknown
-  semanticAlias: string
-  kind: 'face' | 'edge'
-  label: string
-  featureOrigin: string
-  normalApprox: Vec3
-  areaApprox: number
-}
-
-export type CadrsEvaluatedSolid = {
-  kernel: string
-  analyticalVolume: number
-  surfaceArea: number
-  aabbLocalMin: Vec3
-  aabbLocalMax: Vec3
-  positions: Float32Array
-  normals: Float32Array
-  indices: Uint32Array
-  triangleSubentityIndex: Uint16Array
-  triangleSelectors: readonly string[]
-  creaseSegmentPositions: Float32Array
-  triangleCount: number
-  subentities: readonly CadrsEvaluatedSubentity[]
-  /** Requested features the kernel could not build and left off this solid. */
-  diagnostics: readonly string[]
-}
-
-export type CadrsSelectorResolution = {
-  status: 'exact' | 'remapped' | 'ambiguous' | 'missing'
-  resolvedSelector: string | null
-  candidates: readonly string[]
-  matchKind: string | null
 }
 
 export type SharedCoreFixtureInput =
@@ -105,8 +56,9 @@ export type SharedCoreFixtureInput =
       cursor_offset_px: [number, number]
     }
   | {
-      op: 'evaluate_solid_summary'
-      spec: CadrsSolidSpecInput
+      op: 'run_part'
+      /** A part's FeatureScript, its parameters and drawn sketches, as `part-run` sends them. */
+      request: Record<string, unknown>
     }
 
 export type SharedCoreFixtureOutput = {
@@ -124,9 +76,6 @@ export type SharedCoreFixtureOutput = {
 let wasmReady = false
 let wasmInitPromise: Promise<boolean> | null = null
 let wasmInitError: string | null = null
-
-const SOLID_CACHE_LIMIT = 96
-const solidCache = new Map<string, CadrsEvaluatedSolid>()
 
 export type CadrsWasmStatus =
   | { state: 'idle' }
@@ -203,141 +152,6 @@ export function ensureCadrsWasm(): Promise<boolean> {
   })()
   wasmInitPromise = attempt
   return attempt
-}
-
-function solidCacheKey(spec: CadrsSolidSpecInput): string {
-  return JSON.stringify({
-    k: spec.solidKind,
-    w: Number(spec.width.toFixed(6)),
-    d: Number(spec.depth.toFixed(6)),
-    h: Number(spec.height.toFixed(6)),
-    b: Number(spec.boreRadius.toFixed(6)),
-    c: Boolean(spec.chamfer),
-    r: Boolean(spec.stiffenerRib),
-    sp: Boolean(spec.splitTopFace),
-    sc: Number((spec.scaleFactor ?? 1).toFixed(6)),
-  })
-}
-
-const CANONICAL_SELECTOR_ALIAS: Readonly<Record<string, string>> = {
-  'face:chamfer-bevel': 'face:chamfer-rim',
-  'face:bore-cyl': 'face:bore-inner',
-  'face:rib-web': 'face:stiffener-rib',
-}
-
-function normalizeCadrsSelector(raw: string): string {
-  return CANONICAL_SELECTOR_ALIAS[raw] ?? raw
-}
-
-export function evaluateCadrsSolidSync(
-  spec: CadrsSolidSpecInput,
-): CadrsEvaluatedSolid | null {
-  if (!wasmReady) return null
-  const key = solidCacheKey(spec)
-  const cached = solidCache.get(key)
-  if (cached) return cached
-
-  const rawJson = CadrsWasm.cadrs_evaluate_solid_json(
-    JSON.stringify({
-      solidKind: spec.solidKind,
-      width: spec.width,
-      depth: spec.depth,
-      height: spec.height,
-      boreRadius: spec.boreRadius,
-      chamfer: spec.chamfer,
-      stiffenerRib: spec.stiffenerRib,
-      splitTopFace: Boolean(spec.splitTopFace),
-      scaleFactor: spec.scaleFactor ?? 1,
-    }),
-  )
-  const parsed = JSON.parse(rawJson) as {
-    kernel: string
-    analyticalVolume: number
-    surfaceArea: number
-    aabbLocalMin: [number, number, number]
-    aabbLocalMax: [number, number, number]
-    positions: number[]
-    normals: number[]
-    indices: number[]
-    triangleSubentityIndex: number[]
-    triangleSelectors: string[]
-    creaseSegmentPositions: number[]
-    triangleCount: number
-    subentities: Array<{
-      selector: string
-      faceName: unknown
-      semanticAlias: string
-      kind: string
-      label: string
-      featureOrigin: string
-      normalApprox: [number, number, number]
-      areaApprox: number
-    }>
-    diagnostics?: string[]
-  }
-
-  const result: CadrsEvaluatedSolid = {
-    kernel: parsed.kernel,
-    analyticalVolume: parsed.analyticalVolume,
-    surfaceArea: parsed.surfaceArea,
-    aabbLocalMin: parsed.aabbLocalMin,
-    aabbLocalMax: parsed.aabbLocalMax,
-    positions: new Float32Array(parsed.positions),
-    normals: new Float32Array(parsed.normals),
-    indices: new Uint32Array(parsed.indices),
-    triangleSubentityIndex: new Uint16Array(parsed.triangleSubentityIndex),
-    triangleSelectors: parsed.triangleSelectors.map(normalizeCadrsSelector),
-    creaseSegmentPositions: new Float32Array(parsed.creaseSegmentPositions),
-    triangleCount: parsed.triangleCount,
-    subentities: parsed.subentities.map((s) => ({
-      selector: normalizeCadrsSelector(s.selector),
-      faceName: s.faceName,
-      semanticAlias: s.semanticAlias,
-      kind: s.kind === 'edge' ? 'edge' : 'face',
-      label: s.label,
-      featureOrigin: s.featureOrigin,
-      normalApprox: s.normalApprox,
-      areaApprox: s.areaApprox,
-    })),
-    diagnostics: parsed.diagnostics ?? [],
-  }
-
-  if (solidCache.size >= SOLID_CACHE_LIMIT) {
-    const oldest = solidCache.keys().next().value
-    if (oldest !== undefined) solidCache.delete(oldest)
-  }
-  solidCache.set(key, result)
-  return result
-}
-
-export async function evaluateCadrsSolid(
-  spec: CadrsSolidSpecInput,
-): Promise<CadrsEvaluatedSolid | null> {
-  await ensureCadrsWasm()
-  return evaluateCadrsSolidSync(spec)
-}
-
-export function resolveCadrsSelectorSync(params: {
-  targetSelector: string
-  previousFaceName?: unknown
-  currentSubentities: readonly CadrsEvaluatedSubentity[]
-}): CadrsSelectorResolution | null {
-  if (!wasmReady) return null
-  const raw = CadrsWasm.cadrs_resolve_selector_json(
-    JSON.stringify({
-      targetSelector: params.targetSelector,
-      previousFaceName: params.previousFaceName ?? null,
-      currentSubentities: params.currentSubentities,
-    }),
-  )
-  const parsed = JSON.parse(raw) as CadrsSelectorResolution
-  return {
-    ...parsed,
-    resolvedSelector: parsed.resolvedSelector
-      ? normalizeCadrsSelector(parsed.resolvedSelector)
-      : null,
-    candidates: parsed.candidates.map(normalizeCadrsSelector),
-  }
 }
 
 export function cadrsGridStepForSync(
