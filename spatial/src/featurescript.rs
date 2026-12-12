@@ -195,27 +195,31 @@ fn problem(error: Error) -> ScriptProblem {
     }
 }
 
-/// Runs the script with its parameters and meshes every body it leaves.
-pub fn run_script(request: &ScriptRequest) -> ScriptResult {
-    let mut result = ScriptResult {
+fn empty_result() -> ScriptResult {
+    ScriptResult {
         bodies: Vec::new(),
         value: String::new(),
         output: Vec::new(),
         problem: None,
         kernel: String::new(),
-    };
+    }
+}
+
+/// Runs the script with its parameters into `result` (its value, output and problem), and
+/// hands back the interpreter holding the bodies it left; `None` when it never ran.
+fn interpret(request: &ScriptRequest, result: &mut ScriptResult) -> Option<Interp> {
     let parsed = match syntax::parse(&request.script) {
         Ok(parsed) => parsed,
         Err(e) => {
             result.problem = Some(problem(Error::Syntax(e)));
-            return result;
+            return None;
         }
     };
     let definition = match definition(request) {
         Ok(d) => d,
         Err(message) => {
             result.problem = Some(ScriptProblem { line: None, message });
-            return result;
+            return None;
         }
     };
     let mut interp = Interp::new();
@@ -229,10 +233,14 @@ pub fn run_script(request: &ScriptRequest) -> ScriptResult {
         Err(e) => result.problem = Some(problem(Error::Run(e))),
     }
     result.output = std::mem::take(&mut interp.output);
+    Some(interp)
+}
 
-    let kernel = &interp.context.kernel;
+/// Meshes `bodies` of `kernel` into `result`, the first one that cannot be drawn its problem
+/// when it has none yet.
+fn mesh_into<K: Kernel>(kernel: &K, bodies: Vec<cadrs_kernel::BodyId>, result: &mut ScriptResult) {
     result.kernel = format!("cadrs_kernel/{}", kernel.name());
-    for body in interp.context.bodies_left() {
+    for body in bodies {
         match mesh_body(kernel, body) {
             Ok(Some(meshed)) => result.bodies.push(meshed),
             Ok(None) => {}
@@ -243,6 +251,52 @@ pub fn run_script(request: &ScriptRequest) -> ScriptResult {
                 })
             }
             Err(_) => {}
+        }
+    }
+}
+
+/// Runs the script with its parameters and meshes every body it leaves.
+pub fn run_script(request: &ScriptRequest) -> ScriptResult {
+    let mut result = empty_result();
+    if let Some(interp) = interpret(request, &mut result) {
+        let bodies = interp.context.bodies_left();
+        mesh_into(&interp.context.kernel, bodies, &mut result);
+    }
+    result
+}
+
+/// Runs the script and writes the bodies it leaves as one STEP file (AP214, millimetres): the
+/// part as the CADrs app imports it. A script that stops early still hands over what it built;
+/// one that builds nothing is an error.
+pub fn script_step(request: &ScriptRequest) -> Result<Vec<u8>, String> {
+    let mut result = empty_result();
+    let interp = interpret(request, &mut result);
+    let problem = result.problem.map(|p| match p.line {
+        Some(line) => format!("line {line}: {}", p.message),
+        None => p.message,
+    });
+    let Some(interp) = interp else {
+        return Err(problem.unwrap_or_else(|| "the script did not run".into()));
+    };
+    let bodies = interp.context.bodies_left();
+    if bodies.is_empty() {
+        return Err(problem.unwrap_or_else(|| "the script leaves no bodies".into()));
+    }
+    interp.context.kernel.export_step(&bodies).map_err(|e| e.to_string())
+}
+
+/// Reads a STEP file (what the CADrs app made of a part) and meshes its bodies as a script's
+/// would be.
+pub fn read_step(bytes: &[u8]) -> ScriptResult {
+    let mut result = empty_result();
+    let mut kernel = cadrs_kernel::DefaultKernel::new();
+    match kernel.import_step(bytes) {
+        Ok(bodies) => mesh_into(&kernel, bodies, &mut result),
+        Err(e) => {
+            result.problem = Some(ScriptProblem {
+                line: None,
+                message: format!("the CADrs model could not be read: {e}"),
+            })
         }
     }
     result
@@ -423,6 +477,33 @@ mod tests {
         let problem = result.problem.expect("a problem");
         assert_eq!(problem.line, Some(3), "{}", problem.message);
         assert_eq!(result.bodies.len(), 1);
+    }
+
+    #[test]
+    fn a_script_goes_to_step_and_back_with_its_volume() {
+        let request = ScriptRequest {
+            script: PLATE.into(),
+            parameters: vec![length("width", 40.0), length("depth", 20.0), length("height", 5.0)],
+            sketches: Vec::new(),
+        };
+        let step = script_step(&request).expect("a STEP file");
+        assert!(String::from_utf8_lossy(&step[..64]).contains("ISO-10303-21"));
+        let read = read_step(&step);
+        assert!(read.problem.is_none(), "{:?}", read.problem);
+        assert_eq!(read.bodies.len(), 1);
+        assert!((read.bodies[0].volume - 4000.0).abs() < 1e-3, "{}", read.bodies[0].volume);
+        assert_eq!(read.bodies[0].faces.len(), 6);
+    }
+
+    #[test]
+    fn a_script_that_builds_nothing_has_no_step() {
+        let error = script_step(&ScriptRequest {
+            script: "function(context is Context, definition) {\n}".into(),
+            parameters: vec![],
+            sketches: Vec::new(),
+        })
+        .expect_err("no bodies");
+        assert!(error.contains("no bodies"), "{error}");
     }
 
     #[test]

@@ -156,6 +156,21 @@ pub fn cadrs_run_featurescript_json(request_json: &str) -> Result<String, JsValu
 }
 
 /// One edit of a part's drawn sketch (see `sketch`): the solved sketch and what to draw.
+/// The part a script makes, as the STEP file the CADrs app imports.
+#[wasm_bindgen]
+pub fn cadrs_featurescript_step(request_json: &str) -> Result<Vec<u8>, JsValue> {
+    let request: featurescript::ScriptRequest =
+        serde_json::from_str(request_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    featurescript::script_step(&request).map_err(|e| JsValue::from_str(&e))
+}
+
+/// A STEP file's bodies, meshed as `cadrs_run_featurescript_json` meshes a script's.
+#[wasm_bindgen]
+pub fn cadrs_read_step_json(bytes: &[u8]) -> Result<String, JsValue> {
+    serde_json::to_string(&featurescript::read_step(bytes))
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 #[wasm_bindgen]
 pub fn cadrs_sketch_edit_json(request_json: &str) -> Result<String, JsValue> {
     let request: sketch::SketchEdit =
