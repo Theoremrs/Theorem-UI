@@ -340,9 +340,12 @@ async function captureProductReviewRenders(storageStatePath) {
     await stageLoc.getByRole('button', { name: 'Fit to view' }).click()
 
     // Dark perspective render
-    await widePage.evaluate(() => {
-      document.documentElement.classList.add('dark')
-    })
+    // next-themes reads the colour scheme; a bare class flip leaves its
+    // resolvedTheme (and so the 3D stage) on light.
+    await widePage.emulateMedia({ colorScheme: 'dark' })
+    await widePage.waitForFunction(
+      () => document.documentElement.classList.contains('dark'),
+    )
     await widePage.waitForTimeout(450)
     await widePage.screenshot({
       path: join(EVIDENCE_OUT_DIR, 'spaces-3d-dark.png'),
@@ -528,9 +531,10 @@ async function captureProductReviewRenders(storageStatePath) {
       type: 'png',
     })
 
-    await settingsPage.evaluate(() => {
-      document.documentElement.classList.add('dark')
-    })
+    await settingsPage.emulateMedia({ colorScheme: 'dark' })
+    await settingsPage.waitForFunction(
+      () => document.documentElement.classList.contains('dark'),
+    )
     await settingsPage.waitForTimeout(300)
     await settingsPage.screenshot({
       path: join(EVIDENCE_OUT_DIR, 'settings-appearance-cdf12-dark.png'),

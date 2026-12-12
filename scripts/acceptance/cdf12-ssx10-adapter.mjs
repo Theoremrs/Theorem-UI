@@ -897,7 +897,12 @@ async function runScenario(request) {
           surfaceKey,
         )
 
-        // Dispatch real Playwright keyboard press
+        // Shortcuts ignore keys typed into a text field (the composer takes
+        // focus on load), so move focus to the page first, as a person would.
+        await page.evaluate(() => {
+          const active = document.activeElement
+          if (active instanceof HTMLElement) active.blur()
+        })
         await page.keyboard.press(keyboardShortcut)
         await settleFrames(page)
 
@@ -993,41 +998,31 @@ async function runScenario(request) {
           trace,
         )
 
-        // Open ComparePane (`review`) in the real desktop DockShell via `seedLocalReviewForPane`
-        await page.evaluate(() => {
+        // Open ComparePane (`review`) in the real desktop DockShell on a review
+        // the server created for this thread.
+        const a06ReviewId = await page.evaluate(async () => {
           const rt = window.__theoremProductRuntime
           const { threadId } = rt.getContext()
-          rt.seedLocalReviewForPane({
-            schema: 'theorem-review/1',
-            reviewId: 'rev-cdf12-a06',
-            threadId: threadId || 'thread-a06',
+          if (!threadId) throw new Error('A06 needs an open thread for the review')
+          const review = await rt.createReview(threadId, {
             title: 'CDF 1.2 Surface Comparison',
-            status: 'open',
-            revision: 1,
-            createdAtMs: Date.now(),
             options: [
-              {
-                id: 'opt-a',
-                title: 'Calm Opaque Workbench',
-                baseline: true,
-                shots: [],
-              },
-              {
-                id: 'opt-b',
-                title: 'Expressive Matte Glass',
-                shots: [],
-              },
+              { title: 'Calm Opaque Workbench', baseline: true, shots: [] },
+              { title: 'Expressive Matte Glass', shots: [] },
             ],
           })
+          rt.openReview(review.reviewId)
+          return review.reviewId
         })
         surfaces.review = await measureSurfaceOnPage(
           'review',
           'Alt+Shift+KeyE',
           trace,
         )
-        await page.evaluate(() => {
-          window.__theoremProductRuntime.closeReview('rev-cdf12-a06')
-        })
+        await page.evaluate(
+          (reviewId) => window.__theoremProductRuntime.closeReview(reviewId),
+          a06ReviewId,
+        )
 
         // 4. `notebook` on `/notes`
         await waitForProductRuntime(page, '/notes')

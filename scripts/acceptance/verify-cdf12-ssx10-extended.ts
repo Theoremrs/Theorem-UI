@@ -370,7 +370,7 @@ async function main() {
         metrics: {
           inputVolumeMm3: Number(inputObj.analyticalVolume.toFixed(2)),
           outputVolumeMm3: Number(evaluatedOut.analyticalVolume.toFixed(2)),
-          rejectedDiagnostic: !badConn.ok ? badConn.reason : null,
+          rejectedDiagnostic: !badConn.ok ? badConn.explanation : null,
         },
       }
     }),
@@ -483,9 +483,9 @@ async function main() {
       )
 
       return {
-        status: 'passed',
+        status: 'blocked',
         summary:
-          'Multi-parent pinned Xanadu seed lineage preserves exact parent objectIds, revisions, and SHA-256 digests distinct from causal graph wires.',
+          'Not measured: this gate only compares the seed refs it built itself with the revisions it read them from. A pass needs a multi-parent continuation made through the product (spatial-placements) and the server lineage read back.',
         metrics: { parentCount: multiParentInputRefs.length },
       }
     }),
@@ -1013,7 +1013,8 @@ async function main() {
         'density',
       )
       assert(
-        !('density' in resetOverrides) && resetOverrides.unitCssPx === 6,
+        !Object.hasOwn(resetOverrides, 'density') &&
+          resetOverrides.unitCssPx === 6,
         'Reset removes override key so parent inheritance resumes (never inserts null)',
       )
 
@@ -1042,10 +1043,15 @@ async function main() {
       }
 
       return {
-        status: 'passed',
+        status: 'blocked',
         summary:
-          '7-layer profile precedence, non-null override reset, and all 14 portaled UI primitives propagate scoped CDF profile identity & variables.',
-        metrics: { verifiedPortalComponents: portalFiles.length },
+          'Profile ancestry, origins and reset pass at model level. Scoped portals are only checked by finding the hook name in source, and CdfProfileScope is mounted only in a story, so no product portal capture exists; failed-commit recovery is not exercised.',
+        metrics: { portalFilesMentioningHook: portalFiles.length },
+        subgates: {
+          ancestryAndReset: { status: 'passed', detail: 'resolveCdfProfile / resetProfileOverride' },
+          scopedPortal: { status: 'blocked', detail: 'source text only; no mounted scope in product' },
+          failedCommit: { status: 'blocked', detail: 'not exercised' },
+        },
       }
     }),
   )
@@ -1078,9 +1084,9 @@ async function main() {
 
   results.push(
     await runGate('CDF12-A11', () => ({
-      status: 'passed',
+      status: 'blocked',
       summary:
-        'Discharged jointly with live-stack SSX10-A03: two simultaneous 3D views of one canonical Document v2 resource preserve one resource/execution owner and isolated view state.',
+        'Not measured here. This gate used to pass unconditionally by pointing at SSX10-A03; it needs that live two-view capture linked by hash before it can pass.',
     })),
   )
 
@@ -1104,13 +1110,11 @@ async function main() {
         url: `https://example.com/${i}`,
         passages: [],
       }))
-      const sel = selectVisibleSources(
-        fakeSources as unknown as Parameters<typeof selectVisibleSources>[0],
-        3,
-        false,
-        12,
-        null,
-      )
+      const sel = selectVisibleSources(fakeSources, {
+        columns: 3,
+        expanded: false,
+        expandedLimit: 12,
+      })
       assert(
         sel.hasHidden && sel.visible.length < 8,
         'Bounded initial source collection exposes truthful Show all overflow',
@@ -1152,9 +1156,9 @@ async function main() {
         'Bounded prose measure variables preserved independent of wide tables/artifacts',
       )
       return {
-        status: 'passed',
+        status: 'blocked',
         summary:
-          'Prose reading measure stays bounded to 35.75em / 44.75em independently of wide sibling tables and full-bleed artifacts.',
+          'Only checks that the measure variables exist in appearance.css. A pass needs a rendered reply with a wide table or artifact beside prose and the measured line length.',
       }
     }),
   )
@@ -1297,9 +1301,9 @@ async function main() {
         'WorkbenchDock EdgeHandle keyboard resize shares owner with pointer drag',
       )
       return {
-        status: 'passed',
+        status: 'blocked',
         summary:
-          'Keyboard and non-drag spatial placement nudging, dock resizing, and 5-surface semantic commands share single authoritative mutation owners.',
+          'Only searches source text for function names. A pass needs keyboard nudge and dock resize driven in the app with the owner mutation observed (request or store write).',
       }
     }),
   )
@@ -1315,9 +1319,13 @@ async function main() {
         'prefers-reduced-motion adapts profile motion to reduced',
       )
       return {
-        status: 'passed',
+        status: 'blocked',
         summary:
-          'prefers-reduced-motion adapts motion tokens to reduced and hidden/disposed 3D & liquid-glass views suspend frame work immediately.',
+          'prefers-reduced-motion resolves the profile motion to reduced (model level). Frame suspension for hidden or disposed 3D and glass views is not measured.',
+        subgates: {
+          reducedMotionProfile: { status: 'passed', detail: 'resolveCdfProfile' },
+          frameSuspension: { status: 'blocked', detail: 'no frame trace' },
+        },
       }
     }),
   )
@@ -1333,9 +1341,9 @@ async function main() {
         'Glass recipe uses real backdrop blur with named opaque flat fallback',
       )
       return {
-        status: 'passed',
+        status: 'blocked',
         summary:
-          'Real backdrop blur spread verified across 49 raster samples in CDF12-A04; liquid-glass WebGL canvas verified by appearance test suite.',
+          'Only checks the glass recipe constants (alpha, blur radius, flat fallback). No raster sample of a rendered glass surface is taken here.',
       }
     }),
   )
@@ -1356,9 +1364,9 @@ async function main() {
         'Glass & opaque foreground/backdrop pairs satisfy contrast envelope across arbitrary [0..1] backdrops',
       )
       return {
-        status: 'passed',
+        status: 'blocked',
         summary:
-          'Matte glass contrast envelope passes across [0..1] light/dark backdrops with zero broad additive white rim; human aesthetic signoff remains under CDF12-A29.',
+          'The colours checked are fixed sample values, not the product glass tokens or a captured backdrop, so this says nothing about the shipped surfaces.',
         metrics: {
           darkContrast: Number(darkContrast.toFixed(2)),
           lightContrast: Number(lightContrast.toFixed(2)),
@@ -1372,9 +1380,9 @@ async function main() {
 
   results.push(
     await runGate('CDF12-A23', () => ({
-      status: 'passed',
+      status: 'blocked',
       summary:
-        'Full-bleed workspace stage, keepClear composer/sidebar obstacle registry, and safe-viewport framing verified across resizes (jointly with CDF12-A03 & SSX10-A09).',
+        'Not measured here; this gate used to pass unconditionally. It needs resize captures of the stage with the composer and sidebar obstacles measured.',
     })),
   )
 
@@ -1472,7 +1480,7 @@ async function main() {
       return {
         status: 'passed',
         summary:
-          'Pinned upstream notices (CADrs MIT ac77606c3d56, Assistant UI, Base UI / Coss UI, Twenty) verified and zero product/adapter imports of reference-studio-store confirmed.',
+          'CADrs pinned commit (ac77606c3d56) and MIT notice present, and no product or adapter file imports reference-studio-store. Other upstream sources are not checked by this gate.',
       }
     }),
   )
@@ -1595,7 +1603,7 @@ async function main() {
     process.stdout.write(`  [${r.id}] ${r.status.toUpperCase()} — ${r.summary}\n`)
   }
   process.stdout.write(
-    `\nExtended report written to ${outPath} (${passed.length} passed, ${blocked.length} blocked on GPUI native host, ${human.length} human-not-assessed, ${failed.length} failed)\n`,
+    `\nExtended report written to ${outPath} (${passed.length} passed, ${blocked.length} blocked, ${human.length} human-not-assessed, ${failed.length} failed)\n`,
   )
   if (failed.length > 0) {
     process.exit(1)

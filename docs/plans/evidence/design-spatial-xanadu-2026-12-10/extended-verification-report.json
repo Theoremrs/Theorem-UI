@@ -1,13 +1,13 @@
 {
   "schema": "theorem.acceptance.extended-report/1",
-  "created_at": "2026-12-11T20:12:52.861Z",
+  "created_at": "2026-12-12T01:12:27.571Z",
   "authority_grade": "reported/diagnostic",
   "feature_acceptance": "human-not-assessed",
   "counts": {
     "total": 32,
-    "passed": 29,
+    "passed": 20,
     "failed": 0,
-    "blocked": 1,
+    "blocked": 10,
     "human_not_assessed": 2
   },
   "gates": [
@@ -46,8 +46,8 @@
     },
     {
       "id": "SSX10-A10",
-      "status": "passed",
-      "summary": "Multi-parent pinned Xanadu seed lineage preserves exact parent objectIds, revisions, and SHA-256 digests distinct from causal graph wires.",
+      "status": "blocked",
+      "summary": "Not measured: this gate only compares the seed refs it built itself with the revisions it read them from. A pass needs a multi-parent continuation made through the product (spatial-placements) and the server lineage read back.",
       "metrics": {
         "parentCount": 2
       }
@@ -79,10 +79,10 @@
         "subjectCount": 133,
         "relationCount": 150,
         "totalTriangles": 261180,
-        "coldBuildMs": 119.37,
-        "steadyTickP50Ms": 0.205,
-        "steadyTickP95Ms": 3.9541,
-        "steadyTickP99Ms": 5.3064,
+        "coldBuildMs": 42.22,
+        "steadyTickP50Ms": 0.105,
+        "steadyTickP95Ms": 0.5287,
+        "steadyTickP99Ms": 1.2463,
         "mountDisposeCycles": 20,
         "leakedResources": 0
       }
@@ -109,10 +109,24 @@
     },
     {
       "id": "CDF12-A09",
-      "status": "passed",
-      "summary": "7-layer profile precedence, non-null override reset, and all 14 portaled UI primitives propagate scoped CDF profile identity & variables.",
+      "status": "blocked",
+      "summary": "Profile ancestry, origins and reset pass at model level. Scoped portals are only checked by finding the hook name in source, and CdfProfileScope is mounted only in a story, so no product portal capture exists; failed-commit recovery is not exercised.",
       "metrics": {
-        "verifiedPortalComponents": 14
+        "portalFilesMentioningHook": 14
+      },
+      "subgates": {
+        "ancestryAndReset": {
+          "status": "passed",
+          "detail": "resolveCdfProfile / resetProfileOverride"
+        },
+        "scopedPortal": {
+          "status": "blocked",
+          "detail": "source text only; no mounted scope in product"
+        },
+        "failedCommit": {
+          "status": "blocked",
+          "detail": "not exercised"
+        }
       }
     },
     {
@@ -122,8 +136,8 @@
     },
     {
       "id": "CDF12-A11",
-      "status": "passed",
-      "summary": "Discharged jointly with live-stack SSX10-A03: two simultaneous 3D views of one canonical Document v2 resource preserve one resource/execution owner and isolated view state."
+      "status": "blocked",
+      "summary": "Not measured here. This gate used to pass unconditionally by pointing at SSX10-A03; it needs that live two-view capture linked by hash before it can pass."
     },
     {
       "id": "CDF12-A12",
@@ -137,8 +151,8 @@
     },
     {
       "id": "CDF12-A14",
-      "status": "passed",
-      "summary": "Prose reading measure stays bounded to 35.75em / 44.75em independently of wide sibling tables and full-bleed artifacts."
+      "status": "blocked",
+      "summary": "Only checks that the measure variables exist in appearance.css. A pass needs a rendered reply with a wide table or artifact beside prose and the measured line length."
     },
     {
       "id": "CDF12-A15",
@@ -162,23 +176,33 @@
     },
     {
       "id": "CDF12-A19",
-      "status": "passed",
-      "summary": "Keyboard and non-drag spatial placement nudging, dock resizing, and 5-surface semantic commands share single authoritative mutation owners."
+      "status": "blocked",
+      "summary": "Only searches source text for function names. A pass needs keyboard nudge and dock resize driven in the app with the owner mutation observed (request or store write)."
     },
     {
       "id": "CDF12-A20",
-      "status": "passed",
-      "summary": "prefers-reduced-motion adapts motion tokens to reduced and hidden/disposed 3D & liquid-glass views suspend frame work immediately."
+      "status": "blocked",
+      "summary": "prefers-reduced-motion resolves the profile motion to reduced (model level). Frame suspension for hidden or disposed 3D and glass views is not measured.",
+      "subgates": {
+        "reducedMotionProfile": {
+          "status": "passed",
+          "detail": "resolveCdfProfile"
+        },
+        "frameSuspension": {
+          "status": "blocked",
+          "detail": "no frame trace"
+        }
+      }
     },
     {
       "id": "CDF12-A21",
-      "status": "passed",
-      "summary": "Real backdrop blur spread verified across 49 raster samples in CDF12-A04; liquid-glass WebGL canvas verified by appearance test suite."
+      "status": "blocked",
+      "summary": "Only checks the glass recipe constants (alpha, blur radius, flat fallback). No raster sample of a rendered glass surface is taken here."
     },
     {
       "id": "CDF12-A22",
-      "status": "passed",
-      "summary": "Matte glass contrast envelope passes across [0..1] light/dark backdrops with zero broad additive white rim; human aesthetic signoff remains under CDF12-A29.",
+      "status": "blocked",
+      "summary": "The colours checked are fixed sample values, not the product glass tokens or a captured backdrop, so this says nothing about the shipped surfaces.",
       "metrics": {
         "darkContrast": 17.51,
         "lightContrast": 19.47,
@@ -187,8 +211,8 @@
     },
     {
       "id": "CDF12-A23",
-      "status": "passed",
-      "summary": "Full-bleed workspace stage, keepClear composer/sidebar obstacle registry, and safe-viewport framing verified across resizes (jointly with CDF12-A03 & SSX10-A09)."
+      "status": "blocked",
+      "summary": "Not measured here; this gate used to pass unconditionally. It needs resize captures of the stage with the composer and sidebar obstacles measured."
     },
     {
       "id": "CDF12-A24",
@@ -203,7 +227,7 @@
     {
       "id": "CDF12-A26",
       "status": "passed",
-      "summary": "Pinned upstream notices (CADrs MIT ac77606c3d56, Assistant UI, Base UI / Coss UI, Twenty) verified and zero product/adapter imports of reference-studio-store confirmed."
+      "summary": "CADrs pinned commit (ac77606c3d56) and MIT notice present, and no product or adapter file imports reference-studio-store. Other upstream sources are not checked by this gate."
     },
     {
       "id": "CDF12-A27",
@@ -211,9 +235,9 @@
       "summary": "500 profile + constructive relationship resolutions completed within sub-millisecond p50/p95 bounds.",
       "metrics": {
         "resolutions": 500,
-        "p50Ms": 0.0395,
-        "p95Ms": 0.4538,
-        "p99Ms": 3.0891
+        "p50Ms": 0.0365,
+        "p95Ms": 0.1167,
+        "p99Ms": 0.3829
       }
     },
     {
