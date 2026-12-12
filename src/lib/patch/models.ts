@@ -181,6 +181,27 @@ const sameMarks = (a: ReadonlyArray<ShownMark> | undefined, b: ReadonlyArray<Sho
       Math.abs(m.dy - b[i]!.dy) < 0.01,
   )
 
+/** What of a part is under a point on the screen: which of its bodies, which triangle. */
+export type PartHit = { body: number; triangle: number }
+
+type Picker = (key: string, x: number, y: number) => PartHit | undefined
+const pickers = new Set<Picker>()
+
+/** A drawing surface offers to say what of its parts is under a point. */
+export function offerPicker(picker: Picker): () => void {
+  pickers.add(picker)
+  return () => pickers.delete(picker)
+}
+
+/** What of the part at spot `key` is under the client point `x`, `y`, if any. */
+export function pickPart(key: string, x: number, y: number): PartHit | undefined {
+  for (const picker of pickers) {
+    const hit = picker(key, x, y)
+    if (hit) return hit
+  }
+  return undefined
+}
+
 /** The layer's word on where a spot's marks are on the screen. */
 export function showMarks(key: string, marks: ReadonlyArray<ShownMark>) {
   useModelSpots.setState((state) =>

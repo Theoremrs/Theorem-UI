@@ -2,15 +2,18 @@
 // the part's dossier (part-dossier.tsx) for its parameters, lib/patch/part and
 // part-run for the script and its solid, and React's portal for the handles. A part
 // on the canvas is an input like any other: at rest its solid stands on the ground and
-// nothing else; chosen, its dossier opens flat on the ground under it and the faces its lengths move
-// carry a handle to drag. Nothing here knows a shape.
+// nothing else; chosen, its dossier opens flat on the ground under it with its first few
+// parameters, and the faces its lengths move carry a handle to drag. Double-clicking a face
+// of the solid brings that face's parameters onto the dossier. Nothing here knows a shape.
+import { useStoreApi } from '@xyflow/react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { useModelSpots } from '@/lib/patch/models'
+import { pickPart, useModelSpots } from '@/lib/patch/models'
 import type { ModelMark, ShownMark } from '@/lib/patch/models'
 import { parameterLabel, partWithValue, unitOf, withPart } from '@/lib/patch/part'
 import type { Part } from '@/lib/patch/part'
+import { faceKey } from '@/lib/patch/part-compute'
 import type { PartHandle } from '@/lib/patch/part-compute'
 import { usePartSolid } from '@/lib/patch/part-run'
 import type { Item, JsonValue, Node } from '@/lib/patch/types'
@@ -18,6 +21,11 @@ import { cn } from '@/lib/utils'
 import { ModelStand } from './model-stand'
 import { PartDossier } from './part-dossier'
 import type { Live } from './part-dossier'
+
+/** The parameters a part's dossier opens with: the first ones its script names. */
+const FIRST_SHOWN = 3
+/** How long a row brought in by a double-click stays lit with its handle, ms. */
+const PICK_LIT = 1200
 
 /** How far a part may grow or shrink before its square is fitted to it again. */
 const REFRAME_ABOVE = 1.15
@@ -63,10 +71,16 @@ export function PartStand({
   const [live, setLive] = useState<Live>(null)
   // The row or handle pointed at, so the other of the two lights up.
   const [hot, setHot] = useState<string | null>(null)
-  // Closed by its own button; chosen again, it opens again.
+  // Closed by Escape; chosen again, it opens again.
   const [closed, setClosed] = useState(false)
+  // The parameters the face last double-clicked answers to, and whether every row shows.
+  const [picked, setPicked] = useState<Array<string>>([])
+  const [expanded, setExpanded] = useState(false)
   useEffect(() => {
-    if (!selected) setClosed(false)
+    if (selected) return
+    setClosed(false)
+    setPicked([])
+    setExpanded(false)
   }, [selected])
   // Pressed anywhere on its node while the dossier is closed, the part opens it again.
   useEffect(() => {
@@ -94,6 +108,51 @@ export function PartStand({
     if (!kept || span > kept * REFRAME_ABOVE || span < kept * REFRAME_BELOW)
       frame.current = span * 1.08
   }
+
+  // Double-clicking a face of the solid, anywhere it is drawn on this canvas, chooses the
+  // part and brings that face's parameters onto its dossier.
+  const flow = useStoreApi()
+  const firstShown = part.parameters.slice(0, FIRST_SHOWN).map((p) => p.name)
+  const latest = useRef({ solid, selected, firstShown })
+  latest.current = { solid, selected, firstShown }
+  useEffect(() => {
+    let unlight: ReturnType<typeof setTimeout> | undefined
+    const pick = (event: MouseEvent) => {
+      const { solid: now, selected: chosen } = latest.current
+      const target = event.target as Element | null
+      const canvas = flow.getState().domNode
+      if (!now?.bodies.length || !target || !canvas?.contains(target)) return
+      if (target.closest('input, textarea, button, [contenteditable], .td-part')) return
+      const hit = pickPart(spotKey, event.clientX, event.clientY)
+      const face = hit && now.bodies[hit.body]?.triangleFaces[hit.triangle]
+      if (!hit || face === undefined) return
+      // The canvas would zoom on a double-click; this one was for the part.
+      event.preventDefault()
+      event.stopPropagation()
+      const names = now.owners[faceKey(hit.body, face)] ?? []
+      setPicked(names)
+      setExpanded(false)
+      setClosed(false)
+      if (!chosen) flow.getState().addSelectedNodes([node.id])
+      // Light the row the pick brought in, or the first it names when all were there.
+      const first = latest.current.firstShown
+      const lit = names.find((name) => !first.includes(name)) ?? names[0] ?? null
+      clearTimeout(unlight)
+      setHot(lit)
+      unlight = setTimeout(() => setHot((was) => (was === lit ? null : was)), PICK_LIT)
+    }
+    document.addEventListener('dblclick', pick, true)
+    return () => {
+      document.removeEventListener('dblclick', pick, true)
+      clearTimeout(unlight)
+    }
+  }, [flow, node.id, spotKey])
+
+  const everyRow = expanded || part.parameters.length <= FIRST_SHOWN + 1
+  const shown = part.parameters.filter(
+    (p, index) =>
+      everyRow || index < FIRST_SHOWN || picked.includes(p.name) || live?.name === p.name,
+  )
 
   const handles = solid?.handles
   const bodies = solid?.bodies
@@ -141,7 +200,10 @@ export function PartStand({
       />
       {selected && !closed && (
         <PartDossier
-          part={part}
+          shown={shown}
+          more={part.parameters.length - shown.length}
+          expanded={expanded}
+          onExpand={setExpanded}
           solid={solid}
           problem={nothingMade ? undefined : problem}
           live={live}

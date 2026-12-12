@@ -10,7 +10,8 @@ import {
   withPart,
 } from './part'
 import type { Part } from './part'
-import { solidWith } from './part-compute'
+import { faceKey, solidWith } from './part-compute'
+import type { PartSolid } from './part-compute'
 import type { Item } from './types'
 import { PIPE_FLANGE } from '@/stories/patch-canvas-story'
 
@@ -94,6 +95,29 @@ describe('a part on the kernel', () => {
     // Heights move flat faces, one for one.
     expect(by.thickness?.dir).toEqual([0, 0, 1])
     expect(by.hubHeight?.rate).toBeCloseTo(1, 6)
+  })
+
+  test('knows which parameters make each face, so a face picked names them', () => {
+    const solid = solidWith(wasm.cadrs_run_featurescript_json, PIPE_FLANGE)
+    const ownersOf = (found: (s: PartSolid['bodies'][number]['faces'][number]) => boolean) =>
+      solid.bodies.flatMap((body, b) =>
+        body.faces.filter(found).map((face) => solid.owners[faceKey(b, face.index)] ?? []),
+      )
+    const round = (radius: number) => (f: { radius?: number | null }) =>
+      Math.abs((f.radius ?? 0) - radius) < 1e-6
+    const flatAt = (z: number) => (f: { normal: unknown; center: number[] }) =>
+      f.normal !== null && Math.abs(f.center[2]! - z) < 1e-6
+    expect(ownersOf(round(60))).toEqual([['diameter']])
+    expect(ownersOf(round(17))).toEqual([['bore']])
+    expect(ownersOf(round(28))).toEqual([['hub']])
+    // A bolt hole is made by its size and by how many there are, not by what places it.
+    const holes = ownersOf(round(5.5))
+    expect(holes).toHaveLength(6)
+    for (const owners of holes) expect(owners).toEqual(['bolts', 'boltHole'])
+    expect(ownersOf(flatAt(12))).toEqual([['thickness']])
+    expect(ownersOf(flatAt(30))).toEqual([['thickness', 'hubHeight']])
+    // The face it stands on answers to nothing.
+    expect(ownersOf(flatAt(0))).toEqual([[]])
   })
 
   test('says where a script went wrong, for whoever wrote it to fix', () => {

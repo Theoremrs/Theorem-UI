@@ -4,7 +4,8 @@
 // Hand-rolled: scrubbing a value by dragging its name, which NumberInput does not do;
 // it is the field gesture of 3D and CAD tools.
 //
-// A part chosen on the canvas opens its dossier under the solid: each parameter as a row,
+// A part chosen on the canvas opens its dossier under the solid: its first few parameters
+// as rows, the ones a face double-clicked on the solid answers to, the rest on asking,
 // then what the solid measures. Rows and the handles on the solid answer each other:
 // pointing at one lights the other.
 import { NumberInput } from '@astryxdesign/core/NumberInput'
@@ -13,7 +14,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { useEffect, useRef } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { humanName, stepOf, unitOf } from '@/lib/patch/part'
-import type { Part, PartParameter } from '@/lib/patch/part'
+import type { PartParameter } from '@/lib/patch/part'
 import type { PartSolid } from '@/lib/patch/part-compute'
 
 /** Pixels of drag per step when scrubbing a value by its name. */
@@ -46,7 +47,10 @@ function measures(solid: PartSolid | undefined) {
 }
 
 export function PartDossier({
-  part,
+  shown,
+  more,
+  expanded,
+  onExpand,
   solid,
   problem,
   live,
@@ -56,7 +60,12 @@ export function PartDossier({
   onCommit,
   onClose,
 }: {
-  part: Part
+  /** The parameters given a row, in the part's order. */
+  shown: Array<PartParameter>
+  /** How many more the part has. */
+  more: number
+  expanded: boolean
+  onExpand: (next: boolean) => void
   solid: PartSolid | undefined
   problem: string | undefined
   live: Live
@@ -87,7 +96,7 @@ export function PartDossier({
           <Text size="sm" color="inherit">{problem}</Text>
         </p>
       )}
-      {part.parameters.map((parameter) => (
+      {shown.map((parameter) => (
         <Row
           key={parameter.name}
           parameter={parameter}
@@ -98,6 +107,17 @@ export function PartDossier({
           onCommit={onCommit}
         />
       ))}
+      {(more > 0 || expanded) && (
+        <button
+          type="button"
+          data-slot="part-more"
+          aria-expanded={expanded}
+          className="col-span-2 -mx-1 justify-self-start rounded-sm px-1 text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          onClick={() => onExpand(!expanded)}
+        >
+          <Text size="xsm" color="inherit">{expanded ? 'Fewer' : `${more} more`}</Text>
+        </button>
+      )}
       {readout && (
         <dl className="col-span-2 m-0 mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 border-t border-separator pt-1.5">
           <dt><Text size="xsm" color="secondary">Volume</Text></dt>

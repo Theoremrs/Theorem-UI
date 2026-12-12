@@ -1,9 +1,12 @@
 // SOURCING: none. What a part's script makes, read from the kernel's answer
-// (spatial/src/featurescript.rs), and where a person can take hold of it. A handle is
-// found by asking the kernel, not by knowing the shape: each length is nudged, the
-// script is run again, and the face that moved most is where that length shows: a flat
-// face moving along itself, or a round one (cylinder, sphere) growing about its axis. This runs wherever the kernel does (part.worker.ts in the page, in-process in
-// tests), so it takes the kernel's one entry as an argument.
+// (spatial/src/featurescript.rs), and where a person can take hold of it. Both are found
+// by asking the kernel, not by knowing the shape: each parameter is nudged and the script
+// run again. The faces that moved are the ones that parameter makes, so a face picked on
+// the solid names its parameters; a flat face moving along itself, or a round one
+// (cylinder, sphere) growing about its axis, moved; so did a face of a kind there are
+// now more or fewer of. The face a length moved most is where its handle goes. This runs
+// wherever the kernel does (part.worker.ts in the page, in-process in tests), so it takes
+// the kernel's one entry as an argument.
 import type { Part } from './part'
 import { runRequest } from './part'
 
@@ -52,7 +55,17 @@ export type PartHandle = {
   rate: number
 }
 
-export type PartSolid = PartRun & { handles: Array<PartHandle> }
+export type PartSolid = PartRun & {
+  handles: Array<PartHandle>
+  /**
+   * The parameters a face answers to, by `faceKey`, in the part's own order: the ones
+   * that make it, or failing those the ones that place it.
+   */
+  owners: Record<string, Array<string>>
+}
+
+/** A face's name across the bodies of one run. */
+export const faceKey = (body: number, face: number) => `${body}:${face}`
 
 export type Kernel = (requestJson: string) => string
 
@@ -70,6 +83,10 @@ type Flat = PartFace & { normal: Vec3 }
 type Round = PartFace & { axis: [Vec3, Vec3]; radius: number }
 
 const facesOf = (run: PartRun) => run.bodies.flatMap((body) => body.faces)
+const keyedFacesOf = (run: PartRun) =>
+  run.bodies.flatMap((body, b) =>
+    body.faces.map((face) => ({ face, key: faceKey(b, face.index) })),
+  )
 const isFlat = (face: PartFace): face is Flat => face.normal !== null
 const isRound = (face: PartFace): face is Round =>
   !isFlat(face) && Boolean(face.axis) && typeof face.radius === 'number'
@@ -135,23 +152,107 @@ function roundMove(face: Round, after: Array<PartFace>): number {
   return grew
 }
 
-/** The handles of a part that ran: one per length that moves a face. */
-export function handlesWith(kernel: Kernel, part: Part, base: PartRun): Array<PartHandle> {
-  if (base.problem || base.bodies.length === 0) return []
-  const before = facesOf(base)
+/** Faces of one kind: their surface, and the way they face or the size they turn at. */
+function kindOf(face: PartFace): string | undefined {
+  const round3 = (v: number) => Math.round(v * 1e3) / 1e3
+  if (isFlat(face)) return `${face.surface}|${face.normal.map(round3).join(',')}`
+  if (isRound(face)) return `${face.surface}|${round3(face.radius)}`
+  return undefined
+}
+
+function countKinds(faces: Array<PartFace>): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const face of faces) {
+    const kind = kindOf(face)
+    if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1)
+  }
+  return counts
+}
+
+/**
+ * What a nudge did to a face: nothing; made it (a flat face moved along itself, a round
+ * one grew about its axis); or only placed it (it turned, or its axis moved).
+ */
+function changeOf(face: PartFace, after: Array<PartFace>): 'none' | 'made' | 'placed' {
+  if (isFlat(face)) {
+    const parallel = after.some(
+      (c) => isFlat(c) && c.surface === face.surface && dot(c.normal, face.normal) >= 0.9999,
+    )
+    if (!parallel) return 'placed'
+    return flatMove(face, after) === 0 ? 'none' : 'made'
+  }
+  if (isRound(face)) {
+    const [origin, dir] = face.axis
+    const onAxis = after.some(
+      (c) =>
+        isRound(c) &&
+        c.surface === face.surface &&
+        Math.abs(dot(c.axis[1], dir)) >= 0.9999 &&
+        length(across(sub(c.axis[0], origin), dir)) <= 1e-3,
+    )
+    if (!onAxis) return 'placed'
+    return Math.abs(roundMove(face, after)) <= 1e-4 ? 'none' : 'made'
+  }
+  return 'none'
+}
+
+/** The value a parameter is nudged to, to see what it makes. */
+function nudged(parameter: Part['parameters'][number]): number | boolean | undefined {
+  const value = parameter.value
+  if (typeof value === 'boolean') return !value
+  if (parameter.kind === 'count') {
+    const up = value + 1
+    return parameter.max !== undefined && up > parameter.max ? value - 1 : up
+  }
+  const step =
+    parameter.kind === 'length'
+      ? Math.max(0.5, Math.abs(value) * 0.02)
+      : parameter.kind === 'angle'
+        ? 1
+        : Math.max(parameter.step ?? 0, Math.abs(value) * 0.02, 0.01)
+  const up = value + step
+  return parameter.max !== undefined && up > parameter.max ? value - step : up
+}
+
+/** Where each length can be taken hold of, and which parameters make each face. */
+export function readingsWith(
+  kernel: Kernel,
+  part: Part,
+  base: PartRun,
+): { handles: Array<PartHandle>; owners: Record<string, Array<string>> } {
   const handles: Array<PartHandle> = []
+  const owners: Record<string, Array<string>> = {}
+  if (base.problem || base.bodies.length === 0) return { handles, owners }
+  // The parameters that make a face, and the ones that only say where it is.
+  const made: Record<string, Array<string>> = {}
+  const placed: Record<string, Array<string>> = {}
+  const before = facesOf(base)
+  const keyed = keyedFacesOf(base)
+  const kinds = countKinds(before)
   for (const parameter of part.parameters) {
-    if (parameter.kind !== 'length' || typeof parameter.value !== 'number') continue
-    const step = Math.max(0.5, Math.abs(parameter.value) * 0.02)
-    const nudged: Part = {
+    const to = nudged(parameter)
+    if (to === undefined || to === parameter.value) continue
+    const after = runPartWith(kernel, {
       ...part,
       parameters: part.parameters.map((p) =>
-        p.name === parameter.name ? { ...p, value: parameter.value as number + step } : p,
+        p.name === parameter.name ? { ...p, value: to } : p,
       ),
-    }
-    const after = runPartWith(kernel, nudged)
+    })
     if (after.problem || after.bodies.length === 0) continue
     const moved = facesOf(after)
+    const kindsAfter = countKinds(moved)
+    for (const { face, key } of keyed) {
+      const kind = kindOf(face)
+      // A face of a kind there are now more or fewer of is made by what counts them.
+      const change =
+        kind !== undefined && kinds.get(kind) !== kindsAfter.get(kind)
+          ? 'made'
+          : changeOf(face, moved)
+      if (change === 'made') (made[key] ??= []).push(parameter.name)
+      else if (change === 'placed') (placed[key] ??= []).push(parameter.name)
+    }
+    if (parameter.kind !== 'length' || typeof parameter.value !== 'number') continue
+    const step = (to as number) - parameter.value
     let best: PartHandle | undefined
     let bestMove = 1e-4
     for (const face of before) {
@@ -170,20 +271,25 @@ export function handlesWith(kernel: Kernel, part: Part, base: PartRun): Array<Pa
       }
       if (!at || !out || Math.abs(move) <= bestMove) continue
       bestMove = Math.abs(move)
+      // Moved by a step down, the face moves the other way for a step up.
+      const sign = (move > 0 ? 1 : -1) * (step > 0 ? 1 : -1)
       best = {
         name: parameter.name,
         at,
-        dir: scale(out, move > 0 ? 1 : -1),
-        rate: Math.abs(move) / step,
+        dir: scale(out, sign),
+        rate: Math.abs(move / step),
       }
     }
     if (best) handles.push(best)
   }
-  return handles
+  for (const { key } of keyed) {
+    const names = made[key] ?? placed[key]
+    if (names) owners[key] = names
+  }
+  return { handles, owners }
 }
 
 export function solidWith(kernel: Kernel, part: Part): PartSolid {
   const run = runPartWith(kernel, part)
-  return { ...run, handles: handlesWith(kernel, part, run) }
+  return { ...run, ...readingsWith(kernel, part, run) }
 }
-

@@ -39,6 +39,7 @@ import {
   PointsMaterial,
   Scene,
   Sphere,
+  Raycaster,
   Vector3,
   WebGLRenderer,
 } from 'three'
@@ -49,8 +50,14 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
-import { noteModel, partMesh, showMarks, useModelSpots } from '@/lib/patch/models'
-import type { ModelFormat, ModelSpot, ShownMark } from '@/lib/patch/models'
+import {
+  noteModel,
+  offerPicker,
+  partMesh,
+  showMarks,
+  useModelSpots,
+} from '@/lib/patch/models'
+import type { ModelFormat, ModelSpot, PartHit, ShownMark } from '@/lib/patch/models'
 import { clipProjection, isPlan, worldFrame } from '@/lib/patch/world'
 import type { WorldCamera } from '@/lib/patch/world'
 import { useGround } from './ground-grid'
@@ -132,6 +139,8 @@ function partObject(url: string): Object3D {
       )
     geometry.setIndex(new BufferAttribute(Uint32Array.from(body.indices), 1))
     const mesh = new Mesh(geometry, plain())
+    // Which body a pick landed on; a copy of the solid keeps it.
+    mesh.userData.body = bodies.indexOf(body)
     if (body.edges.length) {
       const lines = new BufferGeometry()
       lines.setAttribute(
@@ -296,6 +305,10 @@ class Stage {
   private frame = 0
   private view: View = { left: 0, top: 0, x: 0, y: 0, zoom: 1 }
   private gone = false
+  /** The camera the last frame was drawn with, so a pick sees what was drawn. */
+  private drawnWith: Camera | undefined
+  private ray = new Raycaster()
+  private withdraw: () => void
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new WebGLRenderer({
@@ -322,7 +335,29 @@ class Stage {
     this.scene.add(key, fill)
     canvas.addEventListener('webglcontextlost', this.lost)
     canvas.addEventListener('webglcontextrestored', this.draw)
+    this.withdraw = offerPicker(this.pick)
     this.resize()
+  }
+
+  /** What of the part at `key` is under the client point `x`, `y`, as last drawn. */
+  pick = (key: string, x: number, y: number): PartHit | undefined => {
+    const stood = this.stood.get(key)
+    const camera = this.drawnWith
+    if (!stood?.place.visible || !camera) return undefined
+    const rect = this.canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return undefined
+    const nx = ((x - rect.left) / rect.width) * 2 - 1
+    const ny = 1 - ((y - rect.top) / rect.height) * 2
+    const near = new Vector3(nx, ny, -1).unproject(camera)
+    const far = new Vector3(nx, ny, 1).unproject(camera)
+    this.ray.set(near, far.sub(near).normalize())
+    for (const hit of this.ray.intersectObject(stood.turn, true)) {
+      const body = hit.object.userData.body
+      if (!(hit.object instanceof Mesh) || typeof body !== 'number') continue
+      if (hit.faceIndex === undefined || hit.faceIndex === null) continue
+      return { body, triangle: hit.faceIndex }
+    }
+    return undefined
   }
 
   private lost = (event: Event) => event.preventDefault()
@@ -469,6 +504,7 @@ class Stage {
     const world = this.view.world
     if (!world) {
       this.renderer.render(this.scene, this.camera)
+      this.drawnWith = this.camera
       this.mark(this.camera)
       return
     }
@@ -491,6 +527,7 @@ class Stage {
     camera.matrixWorldInverse.fromArray(Array.from(frame.view))
     camera.matrixWorld.copy(camera.matrixWorldInverse).invert()
     this.renderer.render(this.scene, camera)
+    this.drawnWith = camera
     this.mark(camera)
   }
 
@@ -530,6 +567,7 @@ class Stage {
 
   dispose() {
     this.gone = true
+    this.withdraw()
     cancelAnimationFrame(this.frame)
     this.canvas.removeEventListener('webglcontextlost', this.lost)
     this.canvas.removeEventListener('webglcontextrestored', this.draw)
