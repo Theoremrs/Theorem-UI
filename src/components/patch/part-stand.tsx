@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom'
 import { openInCadrs, useCadrsSaves } from '@/lib/patch/cadrs-session'
 import { itemName } from '@/lib/patch/kinds'
 import { pickPart, useModelSpots } from '@/lib/patch/models'
+import { usePatch } from '@/lib/patch/store'
 import type { ModelMark, ShownMark } from '@/lib/patch/models'
 import { humanName, parameterLabel, partWithValue, unitOf, withPart } from '@/lib/patch/part'
 import type { Part } from '@/lib/patch/part'
@@ -212,7 +213,10 @@ export function PartStand({
   useEffect(() => {
     held.current = { item, items, part, onChange }
   })
-  useCadrsSaves(node.id, part, (cadrs) => {
+  // A canvas's node ids are its own: the CADrs window belongs to this canvas's node.
+  const patchId = usePatch((state) => state.patchId)
+  const cadrsKey = `${patchId ?? ''}/${node.id}`
+  useCadrsSaves(cadrsKey, part, (cadrs) => {
     const now = held.current
     const next = withPart(now.item, { ...now.part, cadrs })
     now.onChange(now.items.map((was) => (was === now.item ? next : was)))
@@ -282,7 +286,13 @@ export function PartStand({
           onClose={() => setClosed(true)}
           panel={panel}
           onPanel={setPanel}
-          onCadrs={() => openInCadrs(node.id, part, itemName(item))}
+          onCadrs={() =>
+            openInCadrs(
+              cadrsKey,
+              part,
+              typeof item.meta?.name === 'string' || !node.label ? itemName(item) : node.label,
+            )
+          }
         >
           {panel === 'features' && readFeatures && (
             <FeatureList

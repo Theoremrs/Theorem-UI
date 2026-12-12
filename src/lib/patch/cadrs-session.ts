@@ -6,7 +6,9 @@
 // in a window of its own on the part: it asks for the part when it is ready, and hands back
 // the document each time the app saves it. A save lands on the part whether or not its
 // dossier is still open: the canvas node that holds the part takes it when it is there, and
-// one that comes back later takes what arrived while it was away.
+// one that comes back later takes what arrived while it was away. The link to the window
+// outlives a reload of this page (sessionStorage): the window keeps its opener, and its
+// saves still find the part.
 import { useEffect, useRef } from 'react'
 import { runRequest, scriptKey } from './part'
 import type { Part, PartCadrs } from './part'
@@ -14,19 +16,50 @@ import { CADRS_PATH, cadrsBlobs, cadrsOf } from './part-cadrs'
 
 type Session = {
   token: string
-  window: Window
-  /** The part as the node now holds it. */
-  part: Part
+  /** The app's window; after a reload of this page, the one its next message comes from. */
+  window: Window | null
+  /** The part as the node now holds it (after a reload, once the node is back). */
+  part: Part | null
   name: string
   /** `scriptKey` of the output the app was handed. */
   base: string
+  /** The app asked for the part before the node was back to give it. */
+  asked: boolean
 }
 
+const KEPT = 'theorem-cadrs:sessions'
+
 /** One CADrs window per part, by the key of the node that holds it. */
-const sessions = new Map<string, Session>()
+const sessions = new Map<string, Session>(kept())
 const takers = new Map<string, (cadrs: PartCadrs) => void>()
 const waiting = new Map<string, PartCadrs>()
-let listening = false
+
+function kept(): Array<[string, Session]> {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(KEPT) ?? '[]') as Array<
+      [string, { token: string; name: string; base: string }]
+    >
+    return saved.map(([key, { token, name, base }]) => [
+      key,
+      { token, name, base, window: null, part: null, asked: false },
+    ])
+  } catch {
+    return []
+  }
+}
+
+function keep() {
+  try {
+    sessionStorage.setItem(
+      KEPT,
+      JSON.stringify(
+        [...sessions].map(([key, { token, name, base }]) => [key, { token, name, base }]),
+      ),
+    )
+  } catch {
+    // Without sessionStorage the link lasts as long as this page.
+  }
+}
 
 async function partStep(part: Part): Promise<Uint8Array> {
   const { ensureCadrsWasm } = await import('@/lib/spatial-xanadu/cadrs-wasm')
@@ -36,11 +69,18 @@ async function partStep(part: Part): Promise<Uint8Array> {
 }
 
 async function handOver(session: Session) {
-  const { token, part } = session
+  const { token, part, window: app } = session
+  if (!app) return
+  if (!part) {
+    session.asked = true
+    return
+  }
+  session.asked = false
   try {
     const step = await partStep(part)
     session.base = scriptKey(part)
-    session.window.postMessage(
+    keep()
+    app.postMessage(
       {
         type: 'theorem-cadrs:part',
         token,
@@ -53,7 +93,7 @@ async function handOver(session: Session) {
       location.origin,
     )
   } catch (error) {
-    session.window.postMessage(
+    app.postMessage(
       {
         type: 'theorem-cadrs:problem',
         token,
@@ -84,7 +124,9 @@ function onMessage(event: MessageEvent) {
     | null
   if (!data || typeof data.type !== 'string' || !data.type.startsWith('theorem-cadrs:')) return
   for (const [key, session] of sessions) {
-    if (session.token !== data.token || event.source !== session.window) continue
+    if (session.token !== data.token) continue
+    if (!session.window && event.source) session.window = event.source as Window
+    if (event.source !== session.window) return
     if (data.type === 'theorem-cadrs:ready') void handOver(session)
     else if (data.type === 'theorem-cadrs:saved' && typeof data.document === 'string')
       deliver(
@@ -108,21 +150,25 @@ function onMessage(event: MessageEvent) {
  * it is already open. `key` names the node that holds the part.
  */
 export function openInCadrs(key: string, part: Part, name: string) {
-  if (!listening) {
-    addEventListener('message', onMessage)
-    listening = true
-  }
   const open = sessions.get(key)
-  if (open && !open.window.closed) {
+  const live = open?.window && !open.window.closed ? open.window : null
+  if (open && live && open.base === scriptKey(part)) {
     open.part = part
-    open.window.focus()
+    live.focus()
     return
   }
+  // A window on an earlier output of the script (its saves are all in) opens again on the
+  // part as it is now; otherwise a new window.
   const token = crypto.randomUUID()
   const url = `${CADRS_PATH}index.html?quick-start&part=${encodeURIComponent(token)}`
-  const opened = window.open(url, `cadrs-${token}`)
+  let opened = live
+  if (opened) {
+    opened.location.replace(url)
+    opened.focus()
+  } else opened = window.open(url, `cadrs-${token}`)
   if (!opened) return
-  sessions.set(key, { token, window: opened, part, name, base: scriptKey(part) })
+  sessions.set(key, { token, window: opened, part, name, base: scriptKey(part), asked: false })
+  keep()
 }
 
 /**
@@ -134,7 +180,9 @@ export function useCadrsSaves(key: string, part: Part, take: (cadrs: PartCadrs) 
   useEffect(() => {
     latest.current = take
     const session = sessions.get(key)
-    if (session) session.part = part
+    if (!session) return
+    session.part = part
+    if (session.asked) void handOver(session)
   })
   useEffect(() => {
     const taker = (cadrs: PartCadrs) => latest.current(cadrs)
@@ -149,3 +197,5 @@ export function useCadrsSaves(key: string, part: Part, take: (cadrs: PartCadrs) 
     }
   }, [key])
 }
+
+if (typeof window !== 'undefined') addEventListener('message', onMessage)
