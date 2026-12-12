@@ -7,10 +7,19 @@
 // perspective, so a model keeps its place and size exactly as the canvas pans and
 // zooms; each model is turned by itself (lib/patch/models). Nothing is drawn until
 // something changes: there is no animation loop.
+//
+// When the canvas is tilted (lib/patch/world) the same models are drawn through the
+// world camera the tilted nodes are drawn through, and stand up out of the ground as the
+// eye comes down from straight above: a display turn of the view, which the model's own
+// turn and file never see. Their drawing surface then lies over the canvas's tiles,
+// since nothing flat on the ground can hide something standing on it.
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Box3,
+  BufferAttribute,
+  BufferGeometry,
+  Camera,
   CanvasTexture,
   DirectionalLight,
   EdgesGeometry,
@@ -30,18 +39,27 @@ import {
   PointsMaterial,
   Scene,
   Sphere,
+  Raycaster,
   Vector3,
   WebGLRenderer,
 } from 'three'
-import type { BufferGeometry, Object3D, Texture } from 'three'
+import type { Object3D, Texture } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
-import { noteModel, useModelSpots } from '@/lib/patch/models'
-import type { ModelFormat, ModelSpot } from '@/lib/patch/models'
+import {
+  noteModel,
+  offerPicker,
+  partMesh,
+  showMarks,
+  useModelSpots,
+} from '@/lib/patch/models'
+import type { ModelFormat, ModelSpot, PartHit, ShownMark } from '@/lib/patch/models'
+import { clipProjection, isPlan, worldFrame } from '@/lib/patch/world'
+import type { WorldCamera } from '@/lib/patch/world'
 import { useGround } from './ground-grid'
 
 /** A file larger than this is not fetched to be drawn. */
@@ -54,7 +72,27 @@ const FILL = 0.84
 const PART_COLOUR = 0xcdd1d8
 const EDGE_COLOUR = 0x15161a
 
-type View = { left: number; top: number; x: number; y: number; zoom: number }
+type View = {
+  left: number
+  top: number
+  x: number
+  y: number
+  zoom: number
+  /** The canvas box, measured when drawing; absent in the plan view. */
+  world?: { camera: WorldCamera; anchor: HTMLElement }
+}
+
+/** How far a model has stood up: none in the plan view, fully once the eye is 15° down. */
+function standing(camera: WorldCamera | undefined): number {
+  if (!camera) return 0
+  return Math.min(1, Math.max(0, (90 - camera.pitchDeg) / 15))
+}
+
+/**
+ * Models read once per page: a canvas that is tilted moves its drawing surface and
+ * makes a new one, and should not fetch its files again for it.
+ */
+const fittedModels = new Map<string, Promise<Fitted>>()
 
 const plain = () =>
   new MeshStandardMaterial({
@@ -83,8 +121,52 @@ function solid(geometry: BufferGeometry): Object3D {
   return mesh
 }
 
+/** A part's solid from the kernel's triangles and edges, turned from Z up to Y up. */
+function partObject(url: string): Object3D {
+  const bodies = partMesh(url)
+  if (!bodies?.length) throw new Error('The part has no solid')
+  const group = new Group()
+  for (const body of bodies) {
+    const geometry = new BufferGeometry()
+    geometry.setAttribute(
+      'position',
+      new BufferAttribute(Float32Array.from(body.positions), 3),
+    )
+    if (body.normals.length === body.positions.length)
+      geometry.setAttribute(
+        'normal',
+        new BufferAttribute(Float32Array.from(body.normals), 3),
+      )
+    geometry.setIndex(new BufferAttribute(Uint32Array.from(body.indices), 1))
+    const mesh = new Mesh(geometry, plain())
+    // Which body a pick landed on; a copy of the solid keeps it.
+    mesh.userData.body = bodies.indexOf(body)
+    if (body.edges.length) {
+      const lines = new BufferGeometry()
+      lines.setAttribute(
+        'position',
+        new BufferAttribute(Float32Array.from(body.edges), 3),
+      )
+      mesh.add(
+        new LineSegments(
+          lines,
+          new LineBasicMaterial({
+            color: EDGE_COLOUR,
+            transparent: true,
+            opacity: 0.55,
+          }),
+        ),
+      )
+    }
+    group.add(mesh)
+  }
+  group.rotation.x = -Math.PI / 2
+  return group
+}
+
 /** Read a model file into an object, in the file's own units and place. */
 async function read(url: string, format: ModelFormat): Promise<Object3D> {
+  if (format === 'part') return partObject(url)
   const response = await fetch(url)
   if (!response.ok) throw new Error(`The file answered ${response.status}`)
   if (Number(response.headers.get('content-length') ?? 0) > LARGEST_FILE)
@@ -137,14 +219,17 @@ type Fitted = {
   reach: Vector3
 }
 
-/** The model centred on its middle and sized so it fits inside a ball of radius 1. */
-function fitted(object: Object3D): Fitted {
+/**
+ * The model centred on its middle and sized so it fits inside a ball of radius 1, or,
+ * given a `frame`, so a ball of that radius would.
+ */
+function fitted(object: Object3D, frame?: number): Fitted {
   const model = new Group()
   model.add(object)
   model.updateMatrixWorld(true)
   const box = new Box3().setFromObject(object)
   const ball = box.getBoundingSphere(new Sphere())
-  const radius = ball.radius || 1
+  const radius = frame || ball.radius || 1
   object.position.sub(ball.center)
   model.scale.setScalar(1 / radius)
   return {
@@ -153,22 +238,12 @@ function fitted(object: Object3D): Fitted {
   }
 }
 
-function discard(object: Object3D) {
-  object.traverse((child) => {
-    const part = child as Partial<Mesh>
-    part.geometry?.dispose()
-    const materials = Array.isArray(part.material)
-      ? part.material
-      : part.material
-        ? [part.material]
-        : []
-    for (const material of materials) {
-      for (const value of Object.values(material))
-        if ((value as Texture | undefined)?.isTexture)
-          (value as Texture).dispose()
-      material.dispose()
-    }
-  })
+/**
+ * A clone shares its geometry and materials with the read model, which is kept, so only
+ * what the clone made for itself is let go: nothing, for three's `clone(true)`.
+ */
+function discardShared(object: Object3D) {
+  object.removeFromParent()
 }
 
 /** A soft round shade, for the patch of ground under a model. */
@@ -197,6 +272,8 @@ function shade(): CanvasTexture {
 
 type Stood = {
   spot: ModelSpot
+  /** Stands the model up out of the ground when the canvas is tilted. */
+  stand: Group
   /** Placed and sized on the canvas. */
   place: Group
   /** Turned as the person left it. */
@@ -212,8 +289,9 @@ class Stage {
   private renderer: WebGLRenderer
   private scene = new Scene()
   private camera = new OrthographicCamera(0, 1, 0, -1, 0.1, 40_000)
+  /** The tilted canvas's camera, fed lib/patch/world's matrices. */
+  private worldCamera = new Camera()
   private stood = new Map<string, Stood>()
-  private read = new Map<string, Promise<Fitted>>()
   private turning = new Matrix4()
   private shadeMap = shade()
   private shadeShape = new PlaneGeometry(1, 1)
@@ -227,6 +305,10 @@ class Stage {
   private frame = 0
   private view: View = { left: 0, top: 0, x: 0, y: 0, zoom: 1 }
   private gone = false
+  /** The camera the last frame was drawn with, so a pick sees what was drawn. */
+  private drawnWith: Camera | undefined
+  private ray = new Raycaster()
+  private withdraw: () => void
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new WebGLRenderer({
@@ -237,6 +319,8 @@ class Stage {
     this.renderer.setClearColor(0x000000, 0)
     this.renderer.toneMapping = NeutralToneMapping
     this.camera.position.z = 20_000
+    this.worldCamera.matrixAutoUpdate = false
+    this.worldCamera.matrixWorldAutoUpdate = false
     const rooms = new PMREMGenerator(this.renderer)
     this.light = rooms.fromScene(new RoomEnvironment(), 0.04).texture
     rooms.dispose()
@@ -251,7 +335,29 @@ class Stage {
     this.scene.add(key, fill)
     canvas.addEventListener('webglcontextlost', this.lost)
     canvas.addEventListener('webglcontextrestored', this.draw)
+    this.withdraw = offerPicker(this.pick)
     this.resize()
+  }
+
+  /** What of the part at `key` is under the client point `x`, `y`, as last drawn. */
+  pick = (key: string, x: number, y: number): PartHit | undefined => {
+    const stood = this.stood.get(key)
+    const camera = this.drawnWith
+    if (!stood?.place.visible || !camera) return undefined
+    const rect = this.canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return undefined
+    const nx = ((x - rect.left) / rect.width) * 2 - 1
+    const ny = 1 - ((y - rect.top) / rect.height) * 2
+    const near = new Vector3(nx, ny, -1).unproject(camera)
+    const far = new Vector3(nx, ny, 1).unproject(camera)
+    this.ray.set(near, far.sub(near).normalize())
+    for (const hit of this.ray.intersectObject(stood.turn, true)) {
+      const body = hit.object.userData.body
+      if (!(hit.object instanceof Mesh) || typeof body !== 'number') continue
+      if (hit.faceIndex === undefined || hit.faceIndex === null) continue
+      return { body, triangle: hit.faceIndex }
+    }
+    return undefined
   }
 
   private lost = (event: Event) => event.preventDefault()
@@ -283,7 +389,8 @@ class Stage {
         !spot ||
         spot.canvas !== canvas ||
         spot.url !== stood.spot.url ||
-        spot.format !== stood.spot.format
+        spot.format !== stood.spot.format ||
+        spot.frame !== stood.spot.frame
       ) {
         this.scene.remove(stood.place)
         this.stood.delete(key)
@@ -300,20 +407,24 @@ class Stage {
 
   private stand(key: string, spot: ModelSpot) {
     const place = new Group()
+    const stand = new Group()
     const turn = new Group()
     const ground = new Mesh(this.shadeShape, this.shadeLook)
     // Behind all of the model; `arrange` puts it under the model's lowest point.
     ground.renderOrder = -1
-    place.add(ground, turn)
+    stand.add(ground, turn)
+    place.add(stand)
     place.visible = false
     this.scene.add(place)
-    const stood: Stood = { spot, place, turn, ground }
+    const stood: Stood = { spot, place, stand, turn, ground }
     this.stood.set(key, stood)
-    const source = `${spot.format}:${spot.url}`
-    let reading = this.read.get(source)
+    const source = `${spot.format}:${spot.url}:${spot.frame ?? ''}`
+    let reading = fittedModels.get(source)
     if (!reading) {
-      reading = read(spot.url, spot.format).then(fitted)
-      this.read.set(source, reading)
+      reading = read(spot.url, spot.format).then((object) =>
+        fitted(object, spot.frame),
+      )
+      fittedModels.set(source, reading)
     }
     reading.then(
       ({ model, reach }) => {
@@ -326,26 +437,32 @@ class Stage {
       },
       () => {
         // A file that failed is asked for again the next time it is shown.
-        this.read.delete(source)
+        fittedModels.delete(source)
         if (!this.gone && this.stood.get(key) === stood) noteModel(key, 'failed')
       },
     )
   }
 
   private arrange() {
-    const { left, top, x, y, zoom } = this.view
-    for (const { spot, place, turn, ground, reach } of this.stood.values()) {
+    const { left, top, x, y, zoom, world } = this.view
+    const up = standing(world?.camera)
+    // In the plan view, place in the drawing surface's pixels (y up); tilted, place in
+    // the world, whose origin is the canvas box's middle.
+    const box = world
+      ? { width: world.anchor.clientWidth, height: world.anchor.clientHeight }
+      : undefined
+    for (const { spot, place, stand, turn, ground, reach } of this.stood.values()) {
       const half = (spot.size * zoom) / 2
-      place.position.set(
-        left + x + spot.x * zoom + half,
-        -(top + y + spot.y * zoom + half),
-        0,
-      )
+      const across = x + spot.x * zoom + half
+      const down = y + spot.y * zoom + half
+      if (box) place.position.set(across - box.width / 2, box.height / 2 - down, 0)
+      else place.position.set(left + across, -(top + down), 0)
       place.scale.setScalar(half * FILL)
+      stand.rotation.x = (Math.PI / 2) * up
       turn.quaternion.set(...spot.turn)
       if (!reach) continue
-      // How wide and how low the turned model comes on the screen: each of its
-      // own axes adds its share along the screen's.
+      // How wide, how low and how deep the turned model comes: each of its own axes
+      // adds its share along the view's.
       const to = this.turning.makeRotationFromQuaternion(turn.quaternion).elements
       const wide =
         Math.abs(to[0]) * reach.x +
@@ -355,8 +472,21 @@ class Stage {
         Math.abs(to[1]) * reach.x +
         Math.abs(to[5]) * reach.y +
         Math.abs(to[9]) * reach.z
-      ground.position.set(0, -low - 0.03, -2)
-      ground.scale.set(wide * 2.3, wide * 0.5, 1)
+      const deep =
+        Math.abs(to[2]) * reach.x +
+        Math.abs(to[6]) * reach.y +
+        Math.abs(to[10]) * reach.z
+      // Standing, its lowest point rests on the ground.
+      place.position.z = low * half * FILL * up
+      // The shade: under the model on the screen in the plan view, flat on the ground
+      // under its foot once standing.
+      ground.position.set(0, -low - 0.03, -2 * (1 - up))
+      ground.rotation.x = (-Math.PI / 2) * up
+      ground.scale.set(
+        wide * (2.3 - 0.2 * up),
+        wide * 0.5 * (1 - up) + deep * 2.2 * up,
+        1,
+      )
     }
     this.draw()
   }
@@ -366,17 +496,84 @@ class Stage {
     if (this.frame || this.gone) return
     this.frame = requestAnimationFrame(() => {
       this.frame = 0
-      if (!this.gone) this.renderer.render(this.scene, this.camera)
+      if (!this.gone) this.render()
     })
+  }
+
+  private render() {
+    const world = this.view.world
+    if (!world) {
+      this.renderer.render(this.scene, this.camera)
+      this.drawnWith = this.camera
+      this.mark(this.camera)
+      return
+    }
+    const width = this.canvas.clientWidth
+    const height = this.canvas.clientHeight
+    const box = {
+      width: world.anchor.clientWidth,
+      height: world.anchor.clientHeight,
+    }
+    if (!width || !height || !box.width || !box.height) return
+    const frame = worldFrame(world.camera, box)
+    const clip = clipProjection(
+      frame,
+      { width, height },
+      { x: box.width / 2, y: box.height / 2 },
+    )
+    const camera = this.worldCamera
+    camera.projectionMatrix.fromArray(Array.from(clip))
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
+    camera.matrixWorldInverse.fromArray(Array.from(frame.view))
+    camera.matrixWorld.copy(camera.matrixWorldInverse).invert()
+    this.renderer.render(this.scene, camera)
+    this.drawnWith = camera
+    this.mark(camera)
+  }
+
+  private point = new Vector3()
+  private ahead = new Vector3()
+
+  /** Tell each part where its marks were drawn, in the page's pixels. */
+  private mark(camera: Camera) {
+    const rect = this.canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    const toPage = (v: Vector3) => ({
+      x: rect.left + ((v.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - v.y) / 2) * rect.height,
+    })
+    for (const [key, { spot, turn, place }] of this.stood) {
+      if (!spot.marks?.length) continue
+      // The part as drawn: the copy's own object carries every turn and size.
+      const drawn = turn.children[0]?.children[0]
+      if (!drawn || !place.visible) continue
+      const shown: Array<ShownMark> = []
+      for (const mark of spot.marks) {
+        this.point.set(...mark.at).applyMatrix4(drawn.matrixWorld)
+        this.ahead
+          .set(
+            mark.at[0] + mark.dir[0],
+            mark.at[1] + mark.dir[1],
+            mark.at[2] + mark.dir[2],
+          )
+          .applyMatrix4(drawn.matrixWorld)
+        const at = toPage(this.point.project(camera))
+        const to = toPage(this.ahead.project(camera))
+        shown.push({ id: mark.id, x: at.x, y: at.y, dx: to.x - at.x, dy: to.y - at.y })
+      }
+      showMarks(key, shown)
+    }
   }
 
   dispose() {
     this.gone = true
+    this.withdraw()
     cancelAnimationFrame(this.frame)
     this.canvas.removeEventListener('webglcontextlost', this.lost)
     this.canvas.removeEventListener('webglcontextrestored', this.draw)
-    for (const reading of this.read.values())
-      void reading.then(({ model }) => discard(model), () => {})
+    // The read models stay for the page (fittedModels): only this surface's copies go.
+    for (const { turn } of this.stood.values())
+      for (const copy of turn.children) discardShared(copy)
     this.shadeMap.dispose()
     this.shadeShape.dispose()
     this.shadeLook.dispose()
@@ -397,16 +594,25 @@ export default function ModelLayer({
   x,
   y,
   zoom,
+  camera,
 }: {
   anchor: HTMLElement | null
   x: number
   y: number
   zoom: number
+  /** The canvas view's camera: in the plan view the layer stays under the canvas. */
+  camera?: WorldCamera
 }) {
-  const { host, left, top } = useGround(anchor)
+  const ground = useGround(anchor)
+  const tilted = camera !== undefined && !isPlan(camera)
+  // Tilted, the models are drawn over the canvas's tiles, inside its own box.
+  const host = tilted ? anchor : ground.host
+  const left = tilted ? 0 : ground.left
+  const top = tilted ? 0 : ground.top
   const element = useRef<HTMLCanvasElement>(null)
   const stage = useRef<Stage | null>(null)
-  const view = useRef<View>({ left, top, x, y, zoom })
+  const world = tilted && anchor && camera ? { camera, anchor } : undefined
+  const view = useRef<View>({ left, top, x, y, zoom, world })
 
   useEffect(() => {
     const canvas = element.current
@@ -437,16 +643,24 @@ export default function ModelLayer({
   }, [anchor, host])
 
   useEffect(() => {
-    view.current = { left, top, x, y, zoom }
+    view.current = {
+      left,
+      top,
+      x,
+      y,
+      zoom,
+      world: tilted && anchor && camera ? { camera, anchor } : undefined,
+    }
     stage.current?.look(view.current)
-  }, [left, top, x, y, zoom])
+  }, [anchor, camera, left, tilted, top, x, y, zoom])
 
   const canvas = (
     <canvas
       ref={element}
       aria-hidden="true"
       data-slot="ground-models"
-      data-shared={host ? '' : undefined}
+      data-shared={host && !tilted ? '' : undefined}
+      data-tilted={tilted ? '' : undefined}
       className="ground-models"
     />
   )

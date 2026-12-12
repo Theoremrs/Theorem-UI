@@ -10,7 +10,18 @@ import { useAuiState } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent, FC, PropsWithChildren } from 'react'
 import { useShell } from '@/components/shell/shell-state'
-import { bootstrap, mutateThread, theorem } from '@/lib/theorem/client'
+import { toastManager } from '@/components/coss/toast'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
+import {
+  useRegisterCdfSurfaceCommand,
+} from '@/lib/cdf/surface-commands'
+import {
+  bootstrap,
+  describeError,
+  mutateThread,
+  theorem,
+} from '@/lib/theorem/client'
+import { placeSettledSeedOnSpace } from '@/lib/theorem/spatial-placements'
 import {
   primaryProjectId,
   useOrganization,
@@ -128,6 +139,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   children,
 }) => {
   const queryClient = useQueryClient()
+  const cdfProfile = useScopedCdfProfile()
   const reducedMotion = usePrefersReducedMotion()
   const [seedState, setSeedState] = useState<{
     threadId?: string
@@ -150,13 +162,25 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     null,
   )
   const [overlayDragOver, setOverlayDragOver] = useState(false)
+  const [lineageRailPinned, setLineageRailPinned] = useState(false)
+  const workspaceRef = useRef<HTMLDivElement | null>(null)
+  useRegisterCdfSurfaceCommand({
+    surfaceKey: 'chat',
+    commandId: 'chat.toggle-lineage-rail',
+    shortcut: 'Alt+Shift+L',
+    bindShortcut: true,
+    toggleValue: lineageRailPinned,
+    onSetToggle: setLineageRailPinned,
+    // Only a conversation on screen takes the shortcut.
+    isAvailable: () => (workspaceRef.current?.offsetParent ?? null) !== null,
+    scopeRef: workspaceRef,
+  })
   const [traceCurve, setTraceCurve] = useState<{
     blockId: string
     d: string
     toX: number
     toY: number
   } | null>(null)
-  const workspaceRef = useRef<HTMLDivElement | null>(null)
   const sideRailRef = useRef<HTMLDivElement | null>(null)
   const dropOverlayRef = useRef<HTMLDivElement | null>(null)
   const pendingDragRef = useRef<{
@@ -721,6 +745,48 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     [pullBlockToSideMutation, threadId],
   )
 
+  const placeInSpatialMutation = useMutation({
+    mutationFn: async (block: ResponseBlock) => {
+      if (!threadId || !projectId) {
+        throw new Error('Active thread and project are required to place on Space')
+      }
+      return placeSettledSeedOnSpace({
+        queryClient,
+        projectId,
+        sourceThreadId: threadId,
+        sourceMessageId: block.messageId,
+        blockId: block.blockId,
+        objectId: block.blockId,
+        pinnedRevision: block.revisionId,
+        sourceSha256: block.contentDigest || undefined,
+        markdown: block.markdown,
+        followPolicy: 'pinned',
+        recordXanaduDiscussion: true,
+      })
+    },
+    onSuccess: () => {
+      toastManager.add({
+        title: 'Placed settled passage on 3D Space',
+        type: 'success',
+      })
+    },
+    onError: (error) => {
+      toastManager.add({
+        type: 'error',
+        title: 'The passage was not placed on 3D Space',
+        description: describeError(error),
+      })
+    },
+  })
+
+  const handlePlaceInSpatial = useCallback(
+    (block: ResponseBlock) => {
+      if (!threadId || !projectId) return
+      placeInSpatialMutation.mutate(block)
+    },
+    [placeInSpatialMutation, projectId, threadId],
+  )
+
   const handleToggleSelectSeed = useCallback(
     (block: ResponseBlock) => {
       setSeedState((prev) => {
@@ -924,6 +990,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   const isDraggingAny = isDraggingBlock || draggingBlock !== null
 
   const showSideRail =
+    lineageRailPinned ||
     openSideThreadId !== null ||
     placements.length > 0 ||
     ancestors.length > 0 ||
@@ -1048,12 +1115,21 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       draggingBlock={draggingBlock}
       onStartPointerDrag={threadId ? handleStartPointerDrag : undefined}
       onMoveToMargin={threadId ? handleMoveToMargin : undefined}
+      onPlaceInSpatial={
+        threadId && projectId ? handlePlaceInSpatial : undefined
+      }
       onToggleSelectSeed={threadId ? handleToggleSelectSeed : undefined}
       onNavigateDestination={handleOpenDestinationAlongside}
     >
       <div
         ref={workspaceRef}
         data-slot="xanadu-workspace"
+        data-cdf-surface="chat-transcript-and-xanadu"
+        data-cdf-role-surface="chat"
+        data-cdf-role="surface"
+        data-surface-role="assistant-reading"
+        data-cdf-profile={cdfProfile.profileId}
+        data-cdf-profile-revision={cdfProfile.profileRevision}
         className="relative flex h-full min-h-0 w-full flex-col"
       >
         {showParticipants && (

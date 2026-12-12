@@ -97,6 +97,34 @@
   --appearance-prose-measure: var(--appearance-measure-wide);
 }
 
+/* CDF 1.2 constructive rhythm binding (CDF12-R03..06, R10, R30): a profile the
+   person selected (or a local `<CdfProfileScope>`) drives the group and related
+   gaps from its `--cdf-group-gap`. Without a selection, and under
+   `compat-current`, the pixel rhythm above stays. Touch density and a coarse
+   pointer keep their larger targets, so the binding stands aside there. */
+@media not all and (pointer: coarse) {
+  :root[data-cdf-profile-selected]:not([data-cdf-profile='compat-current']):not(
+      [data-density='touch']
+    ),
+  [data-cdf-scope]:not([data-cdf-profile='compat-current']):not(
+      [data-density='touch']
+    ) {
+    --appearance-gap-group: var(--cdf-group-gap);
+    --appearance-gap-related: calc(0.5 * var(--cdf-group-gap));
+  }
+}
+@media (pointer: coarse) {
+  :root[data-cdf-profile-selected][data-density='compact']:not(
+      [data-cdf-profile='compat-current']
+    ),
+  [data-cdf-scope][data-density='compact']:not(
+      [data-cdf-profile='compat-current']
+    ) {
+    --appearance-gap-group: var(--cdf-group-gap);
+    --appearance-gap-related: calc(0.5 * var(--cdf-group-gap));
+  }
+}
+
 /* Settings: the page, its sections and their rows read the density contract
    (models/settings/charts handoff section 6). One group step is the rhythm:
    a row is padded by it, a section is set off by it, and the page by two, so
@@ -2021,4 +2049,78 @@
   -webkit-line-clamp: unset;
   line-clamp: unset;
   overflow: visible;
+}
+
+/* CDF 1.2 constructive two-pane container & reduced-transparency / color-scheme
+   contracts (CDF12-R05, CDF12-R09..11, CDF12-R20, CDF12-R24, CDF12-R30). */
+:root {
+  color-scheme: light dark;
+  --cdf-unit: 4px;
+  --cdf-track-gap: 16px;
+  --cdf-group-gap: 12px;
+  --cdf-section-gap: 24px;
+  --cdf-min-main: 320px;
+  --cdf-min-inspector: 200px;
+  --cdf-max-inspector: 360px;
+  --cdf-inspector-fraction: 0.25;
+}
+
+:root.dark {
+  color-scheme: dark;
+}
+
+:root:not(.dark) {
+  color-scheme: light;
+}
+
+[data-cdf-two-pane] {
+  container: cdf-workspace / inline-size;
+  position: relative;
+  box-sizing: border-box;
+  inline-size: 100%;
+}
+
+[data-cdf-two-pane][data-cdf-mode='columns'] {
+  display: grid;
+  grid-template-columns: minmax(var(--cdf-min-main, 320px), 1fr) var(
+      --cdf-resolved-inspector,
+      clamp(
+        var(--cdf-min-inspector, 160px),
+        25cqi,
+        var(--cdf-max-inspector, 320px)
+      )
+    );
+  column-gap: var(--cdf-track-gap, 16px);
+  align-items: start;
+}
+
+[data-cdf-two-pane][data-cdf-mode='overlay'] {
+  display: block;
+}
+
+[data-cdf-two-pane][data-cdf-mode='overlay'] > [data-cdf-pane='main'] {
+  inline-size: 100%;
+}
+
+[data-cdf-two-pane][data-cdf-mode='overlay'] > [data-cdf-pane='inspector'] {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  inline-size: min(100%, var(--cdf-resolved-inspector, 240px));
+  z-index: 20;
+  background-color: var(--surface-raised);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.16);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-menu,
+  .glass-panel,
+  .appearance-surface:is(
+      [data-material='glass'],
+      [data-material='liquid']
+    ) {
+    background-color: var(--appearance-surface-fill, var(--surface-raised));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }

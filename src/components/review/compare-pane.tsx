@@ -9,6 +9,8 @@ import { CheckboxPrimitive } from '@/components/coss/checkbox'
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/coss/menu'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
+import { useRegisterCdfSurfaceCommand } from '@/lib/cdf/surface-commands'
 import { popIn } from '@/lib/motion'
 import { describeError } from '@/lib/theorem/client'
 import {
@@ -566,8 +568,20 @@ export function ComparePane({
   className?: string
 }) {
   const { data: review, error } = useReview(reviewId)
+  const cdfProfile = useScopedCdfProfile()
   const cancel = useCancelReview(reviewId)
   const shell = useRef<HTMLDivElement>(null)
+  // Alt+Shift+E expands the pane last focused or opened, where expanding is offered.
+  useRegisterCdfSurfaceCommand({
+    surfaceKey: 'review',
+    commandId: 'review.toggle-expanded',
+    shortcut: 'Alt+Shift+E',
+    bindShortcut: true,
+    enabled: onExpandedChange !== undefined,
+    toggleValue: expanded,
+    onSetToggle: (next) => onExpandedChange?.(next),
+    scopeRef: shell,
+  })
   useEffect(() => {
     if (shell.current) popIn(shell.current, { from: 0.97, ease: 'settle' })
   }, [])
@@ -576,6 +590,12 @@ export function ComparePane({
   return (
     <div
       ref={shell}
+      data-cdf-surface="diff-review-compare"
+      data-surface-role="artifact"
+      data-cdf-role-surface="review"
+      data-cdf-role="surface"
+      data-cdf-profile={cdfProfile.profileId}
+      data-cdf-profile-revision={cdfProfile.profileRevision}
       className={cn(
         '@container flex h-full flex-col bg-artifact text-ink',
         className,
@@ -583,7 +603,10 @@ export function ComparePane({
     >
       <header className="flex h-11 shrink-0 items-center gap-0.5 ps-4 pe-2">
         <h2 className="text-md font-semibold">Compare</h2>
-        <span className="min-w-0 flex-1 truncate ps-2 text-md text-ink-muted">
+        <span
+          data-cdf-role="body"
+          className="min-w-0 flex-1 truncate ps-2 text-md text-ink-muted"
+        >
           {review?.title}
         </span>
         {count !== undefined && (
@@ -610,6 +633,7 @@ export function ComparePane({
         {onExpandedChange && (
           <button
             type="button"
+            data-cdf-role="primary-action"
             aria-label={expanded ? 'Restore layout' : 'Compare side by side'}
             title={expanded ? 'Restore layout' : 'Compare side by side'}
             aria-pressed={expanded}
@@ -633,6 +657,7 @@ export function ComparePane({
         {onClose && (
           <button
             type="button"
+            data-cdf-role="focus-indicator"
             aria-label="Close"
             title="Close. Your draft stays."
             className={paneButton}

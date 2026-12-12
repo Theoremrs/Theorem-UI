@@ -25,6 +25,7 @@ import {
 } from '@/lib/patch/connect'
 import { itemsOf, kindLabel } from '@/lib/patch/kinds'
 import { drawableModel } from '@/lib/patch/models'
+import { readPart } from '@/lib/patch/part'
 import {
   familyOfItems,
   familyOfKinds,
@@ -48,6 +49,7 @@ import { cn } from '@/lib/utils'
 import { useCanvasActions } from './canvas-actions'
 import { InputSurface } from './input-surface'
 import { ModelStand } from './model-stand'
+import { PartStand } from './part-stand'
 import { MARK_LABEL, doesWork, nodeLook, runLabel } from './node-state'
 import type { Mark } from './node-state'
 import { ParamControl } from './param-widgets'
@@ -346,17 +348,20 @@ function InputFace({
   const family: Family = items.length > 0 ? familyOfItems(items) : 'text'
   // One 3D model, and nothing else: it stands on the ground with no tile around it.
   const only = items.length === 1 ? items[0] : undefined
-  const model = only ? drawableModel(only) : undefined
+  // A part (a script that makes a solid) stands the same way, its parameters under it.
+  const part = only ? readPart(only) : undefined
+  const model = only && !part ? drawableModel(only) : undefined
+  const bare = Boolean(model || part)
   return (
     <div
       data-slot="patch-node"
       data-node-id={node.id}
       data-face="input"
-      data-bare={model ? '' : undefined}
+      data-bare={bare ? '' : undefined}
       data-family={family}
       data-selected={selected || undefined}
       className={cn(
-        model ? 'td-bare' : 'td-tile',
+        bare ? 'td-bare' : 'td-tile',
         'group/node w-full min-w-48',
         // Another input held over this one: letting go adds it here.
         'in-[.patch-combine-target]:border-focus in-[.patch-combine-target]:ring-2 in-[.patch-combine-target]:ring-focus/40',
@@ -385,7 +390,16 @@ function InputFace({
           ])
         }
       />
-      {only && model ? (
+      {only && part ? (
+        <PartStand
+          node={node}
+          item={only}
+          part={part}
+          items={items}
+          selected={selected}
+          onChange={(next) => setParam(held, next)}
+        />
+      ) : only && model ? (
         <ModelStand
           node={node}
           item={only}
@@ -411,7 +425,7 @@ function InputFace({
           open={open}
           className={cn(
             'td-quiet absolute top-1.5',
-            model ? 'start-1' : 'end-1',
+            bare ? 'start-1' : 'end-1',
           )}
         />
       )}

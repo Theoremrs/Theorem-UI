@@ -1,0 +1,270 @@
+{
+  "schema": "theorem.acceptance.extended-report/1",
+  "created_at": "2026-12-12T01:12:27.571Z",
+  "authority_grade": "reported/diagnostic",
+  "feature_acceptance": "human-not-assessed",
+  "counts": {
+    "total": 32,
+    "passed": 20,
+    "failed": 0,
+    "blocked": 10,
+    "human_not_assessed": 2
+  },
+  "gates": [
+    {
+      "id": "SSX10-A07",
+      "status": "passed",
+      "summary": "Verified 1-2-5 adaptive CADrs world-grid intervals across 6 zoom decades and overhead-to-grazing pitch sweep in dark & light themes.",
+      "metrics": {
+        "uniqueSteps": [
+          0.2,
+          0.5,
+          2,
+          10,
+          50,
+          500,
+          2000,
+          10000
+        ],
+        "overheadFade": 1,
+        "grazingFadeAt2Deg": 0.15863407592045894
+      }
+    },
+    {
+      "id": "SSX10-A08",
+      "status": "passed",
+      "summary": "Frameless CADrs solid -> typed port 1.5x transform -> verified CADrs B-rep output volume; incompatible port type cleanly rejected.",
+      "metrics": {
+        "inputVolumeMm3": 3719.72,
+        "outputVolumeMm3": 22342.18
+      }
+    },
+    {
+      "id": "SSX10-A09",
+      "status": "passed",
+      "summary": "Expanded bottom composer, sidebar, and toolbar occlusions block canvas click-through and fitBoundsInSafeViewport frames 3D subjects clear of all chrome."
+    },
+    {
+      "id": "SSX10-A10",
+      "status": "blocked",
+      "summary": "Not measured: this gate only compares the seed refs it built itself with the revisions it read them from. A pass needs a multi-parent continuation made through the product (spatial-placements) and the server lineage read back.",
+      "metrics": {
+        "parentCount": 2
+      }
+    },
+    {
+      "id": "SSX10-A11",
+      "status": "passed",
+      "summary": "SSX10-A11 core subgate PASSED (9/9 identical CADrs fixtures across native aarch64-apple-darwin cargo test and wasm32-unknown-unknown); native-renderer GPUI subgate reported separately as BLOCKED.",
+      "metrics": {
+        "fixtureCasesVerified": 9,
+        "cadrsCommit": "ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec"
+      },
+      "subgates": {
+        "core": {
+          "status": "passed",
+          "detail": "9/9 math, camera, grid, and CADrs B-rep solid fixtures match between native Rust and WebAssembly."
+        },
+        "native-renderer": {
+          "status": "blocked",
+          "detail": "GPUI desktop GPU embedding host is outside Theorem-UI web repository; reported separately per SSX10-A11."
+        }
+      }
+    },
+    {
+      "id": "SSX10-A12",
+      "status": "passed",
+      "summary": "Verified 133-subject / 150-relation / 261,180-triangle CADrs workload and 20 mount/dispose cycles with 0 leaked resources.",
+      "metrics": {
+        "subjectCount": 133,
+        "relationCount": 150,
+        "totalTriangles": 261180,
+        "coldBuildMs": 42.22,
+        "steadyTickP50Ms": 0.105,
+        "steadyTickP95Ms": 0.5287,
+        "steadyTickP99Ms": 1.2463,
+        "mountDisposeCycles": 20,
+        "leakedResources": 0
+      }
+    },
+    {
+      "id": "SSX10-A13",
+      "status": "passed",
+      "summary": "Saved theorem.space/1 records preserve existing IDs, note/CAD/seed placements, and unknown optional metadata without introducing a second store."
+    },
+    {
+      "id": "SSX10-A14",
+      "status": "human-not-assessed",
+      "summary": "Human experiential review gate (SSX10-R01..28): signed-in /spaces 3D screenshots and WebM task recordings captured in docs/plans/evidence/design-spatial-xanadu-2026-12-10/; automated runs never mark this gate passed."
+    },
+    {
+      "id": "CDF12-A07",
+      "status": "passed",
+      "summary": "Profile & appearance schema imports through single appearance owner with explicit receipt and lossless unknown-extension round-trip."
+    },
+    {
+      "id": "CDF12-A08",
+      "status": "passed",
+      "summary": "Incompatible units, dependency cycles, and out-of-bound expressions reject before activation; constrained widths trigger deterministic overlay fallback."
+    },
+    {
+      "id": "CDF12-A09",
+      "status": "blocked",
+      "summary": "Profile ancestry, origins and reset pass at model level. Scoped portals are only checked by finding the hook name in source, and CdfProfileScope is mounted only in a story, so no product portal capture exists; failed-commit recovery is not exercised.",
+      "metrics": {
+        "portalFilesMentioningHook": 14
+      },
+      "subgates": {
+        "ancestryAndReset": {
+          "status": "passed",
+          "detail": "resolveCdfProfile / resetProfileOverride"
+        },
+        "scopedPortal": {
+          "status": "blocked",
+          "detail": "source text only; no mounted scope in product"
+        },
+        "failedCommit": {
+          "status": "blocked",
+          "detail": "not exercised"
+        }
+      }
+    },
+    {
+      "id": "CDF12-A10",
+      "status": "passed",
+      "summary": "Composer editor preserves single live DOM element across float transitions and retains unsent Unicode/IME drafts & attachments across theme/density/view changes."
+    },
+    {
+      "id": "CDF12-A11",
+      "status": "blocked",
+      "summary": "Not measured here. This gate used to pass unconditionally by pointing at SSX10-A03; it needs that live two-view capture linked by hash before it can pass."
+    },
+    {
+      "id": "CDF12-A12",
+      "status": "passed",
+      "summary": "Preserves Semantic 1.1 calibrated source-card recipes, 1–3 column pane-aware reflow, and bounded Show all overflow."
+    },
+    {
+      "id": "CDF12-A13",
+      "status": "passed",
+      "summary": "Typography recipes declare complete fallback stacks, content-auto bidi direction for multilingual scripts, and LTR non-ligature code shaping."
+    },
+    {
+      "id": "CDF12-A14",
+      "status": "blocked",
+      "summary": "Only checks that the measure variables exist in appearance.css. A pass needs a rendered reply with a wide table or artifact beside prose and the measured line length."
+    },
+    {
+      "id": "CDF12-A15",
+      "status": "passed",
+      "summary": "Verified OKLCH chroma-bisection gamut mapping, shortest-arc hue interpolation, powerless-hue neutrals, and straight-sRGB vs linear-premultiplied alpha math."
+    },
+    {
+      "id": "CDF12-A16",
+      "status": "passed",
+      "summary": "Forced-colors and reduced-transparency environments automatically adapt translucent materials to opaque high-contrast surfaces while preserving ARIA status/focus cues."
+    },
+    {
+      "id": "CDF12-A17",
+      "status": "passed",
+      "summary": "Concentric corner inset math and fine (24px) / coarse (44px) pointer hit-target bounds verified."
+    },
+    {
+      "id": "CDF12-A18",
+      "status": "passed",
+      "summary": "Compact density gaps coexist cleanly with 1.5x enlarged text scales and 44px coarse-pointer minimum hit targets."
+    },
+    {
+      "id": "CDF12-A19",
+      "status": "blocked",
+      "summary": "Only searches source text for function names. A pass needs keyboard nudge and dock resize driven in the app with the owner mutation observed (request or store write)."
+    },
+    {
+      "id": "CDF12-A20",
+      "status": "blocked",
+      "summary": "prefers-reduced-motion resolves the profile motion to reduced (model level). Frame suspension for hidden or disposed 3D and glass views is not measured.",
+      "subgates": {
+        "reducedMotionProfile": {
+          "status": "passed",
+          "detail": "resolveCdfProfile"
+        },
+        "frameSuspension": {
+          "status": "blocked",
+          "detail": "no frame trace"
+        }
+      }
+    },
+    {
+      "id": "CDF12-A21",
+      "status": "blocked",
+      "summary": "Only checks the glass recipe constants (alpha, blur radius, flat fallback). No raster sample of a rendered glass surface is taken here."
+    },
+    {
+      "id": "CDF12-A22",
+      "status": "blocked",
+      "summary": "The colours checked are fixed sample values, not the product glass tokens or a captured backdrop, so this says nothing about the shipped surfaces.",
+      "metrics": {
+        "darkContrast": 17.51,
+        "lightContrast": 19.47,
+        "worstCaseGlassContrast": 14.8
+      }
+    },
+    {
+      "id": "CDF12-A23",
+      "status": "blocked",
+      "summary": "Not measured here; this gate used to pass unconditionally. It needs resize captures of the stage with the composer and sidebar obstacles measured."
+    },
+    {
+      "id": "CDF12-A24",
+      "status": "passed",
+      "summary": "Malformed profile JSON, missing parent ancestry, and network-reaching custom CSS are refused cleanly without corrupting active state."
+    },
+    {
+      "id": "CDF12-A25",
+      "status": "blocked",
+      "summary": "Native GPUI desktop specimen is outside the Theorem-UI web repository; blocked on GPUI native host build."
+    },
+    {
+      "id": "CDF12-A26",
+      "status": "passed",
+      "summary": "CADrs pinned commit (ac77606c3d56) and MIT notice present, and no product or adapter file imports reference-studio-store. Other upstream sources are not checked by this gate."
+    },
+    {
+      "id": "CDF12-A27",
+      "status": "passed",
+      "summary": "500 profile + constructive relationship resolutions completed within sub-millisecond p50/p95 bounds.",
+      "metrics": {
+        "resolutions": 500,
+        "p50Ms": 0.0365,
+        "p95Ms": 0.1167,
+        "p99Ms": 0.3829
+      }
+    },
+    {
+      "id": "CDF12-A28",
+      "status": "passed",
+      "summary": "12/12 executable acceptance_runner.py probes passed with hashed evidence bindings, reported/diagnostic custody, and human-not-assessed discipline.",
+      "metrics": {
+        "candidateProbesSha256": "0e0ef962fd418ab926b3a52bb79a1d9a67c5844b43c74ce55bf4d7210f746a24",
+        "criteriaSha256": "60628e16783e6fab43daa2b128dc6065c2e50c9224f17fbddc74255f9c853868"
+      }
+    },
+    {
+      "id": "CDF12-A29",
+      "status": "human-not-assessed",
+      "summary": "Human product/design visual review gate (CDF12-R39): light/dark/narrow signed-in product renders and WebM recordings captured; automated checks never mark this gate passed."
+    },
+    {
+      "id": "CDF12-A30",
+      "status": "passed",
+      "summary": "All 20 CDF 1.2 surface ledger rows reconciled: 19 migrated with live DOM bindings & acceptance coverage, 1 compat-retained (ide-frame per handoff), 0 pending, 0 partial.",
+      "metrics": {
+        "total": 20,
+        "migrated": 19,
+        "partial": 0,
+        "compatRetained": 1,
+        "pending": 0
+      }
+    }
+  ]
+}

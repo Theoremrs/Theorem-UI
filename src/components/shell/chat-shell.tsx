@@ -40,6 +40,12 @@ import {
 import { WorkbenchDock } from '@/components/workbench/workbench-dock'
 import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+  useScopedCdfProfile,
+} from '@/components/ui/cdf-profile-scope'
+import { useRegisterCdfSurfaceCommand } from '@/lib/cdf/surface-commands'
 import { WorkspaceCommands } from '@/components/workspace/workspace-commands'
 import { cn } from '@/lib/utils'
 import { useWorkspaceRole } from '@/lib/workspace-role'
@@ -140,6 +146,7 @@ function NavigationDrawer({
   onOpenChange: (open: boolean) => void
 }) {
   const panelWidth = useShell((s) => s.panelWidth)
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} swipeDirection="left">
       <Drawer.Portal>
@@ -147,9 +154,14 @@ function NavigationDrawer({
         <Drawer.Viewport className="fixed inset-0 z-50 flex items-stretch justify-start">
           <Drawer.Popup
             data-appearance-part="drawer"
+            data-surface-role="navigation"
             data-runtime-exclusion={open ? '' : undefined}
-            style={{ '--drawer-panel': `${panelWidth}px` } as CSSProperties}
-            className={`appearance-navigation-drawer flex h-full max-w-full outline-none ${FLOATING_CARD_VARS} [--sheet-inset:3px]`}
+            {...dataAttributes}
+            style={mergeCdfPortalStyle(
+              scopeStyle,
+              { '--drawer-panel': `${panelWidth}px` } as CSSProperties,
+            )}
+            className={`appearance-navigation-drawer flex h-full max-w-full overscroll-contain outline-none ${FLOATING_CARD_VARS} [--sheet-inset:3px]`}
           >
             <Drawer.Title className="sr-only">Navigation</Drawer.Title>
             <div className="appearance-drawer-rail h-full bg-rail">
@@ -562,9 +574,26 @@ function DesktopShell(route: DockRoute) {
   if (vault && !vaultLoaded) setVaultLoaded(true)
   // The node canvas's ground is the sheet's, under the navigation and the dock.
   const onNetworkGround = useOnNetworkGround()
+  const cdfProfile = useScopedCdfProfile()
+  const filesShown = useShell((s) => s.filesShown)
+  useRegisterCdfSurfaceCommand({
+    surfaceKey: 'shell',
+    commandId: 'shell.toggle-files',
+    shortcut: 'Alt+Shift+F',
+    bindShortcut: true,
+    toggleValue: filesShown,
+    getToggleValue: () => useShell.getState().filesShown,
+    onSetToggle: (next) => useShell.getState().setFilesShown(next),
+  })
   return (
     <div
       data-appearance-part="shell"
+      data-surface-role="canvas"
+      data-cdf-surface="shell-frame"
+      data-cdf-role-surface="shell"
+      data-cdf-role="surface"
+      data-cdf-profile={cdfProfile.profileId}
+      data-cdf-profile-revision={cdfProfile.profileRevision}
       data-appearance-width-role="usable"
       data-workspace-role={
         mode === 'notes' && !full ? workspaceRole : undefined

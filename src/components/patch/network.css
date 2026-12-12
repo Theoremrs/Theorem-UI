@@ -168,6 +168,26 @@
   z-index: -1;
 }
 
+/* A tilted canvas (lib/patch/world). The WebGL ruling (world-grid.tsx) draws the lines,
+   so the CSS ruling keeps only the ground's colour. React Flow's renderer box, which
+   holds the pane, the tiles, their connectors and the wires, is drawn through the
+   world camera as one plane; the panels and controls beside it stay on the screen. The
+   models' surface lies over the tiles and under the panels. */
+.ground-grid[data-tilted] {
+  background-image: none;
+}
+.ground-grid[data-tilted]::before,
+.ground-grid[data-tilted]::after {
+  display: none;
+}
+.patch-network[data-world='tilted'] .react-flow__renderer {
+  transform: var(--world-matrix);
+  transform-origin: 0 0;
+}
+.ground-models[data-tilted] {
+  z-index: 4;
+}
+
 .patch-network .react-flow {
   --xy-background-color: transparent;
   --xy-edge-stroke: var(--td-wire);

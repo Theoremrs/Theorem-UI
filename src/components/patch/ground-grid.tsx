@@ -7,7 +7,15 @@
 // step follows the zoom, every tenth line is heavier, and the two axes through the
 // canvas's origin are drawn in their colours.
 import { useStore as useFlowStore } from '@xyflow/react'
-import { Suspense, lazy, useEffect, useLayoutEffect, useState } from 'react'
+import {
+  Suspense,
+  createContext,
+  lazy,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from 'react'
 import type { CSSProperties, ComponentType } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -16,13 +24,19 @@ import {
   useGroundHost,
 } from '@/lib/patch/ground'
 import { noteModel, useModelSpots } from '@/lib/patch/models'
+import { isPlan, useWorldCamera } from '@/lib/patch/world'
+import type { WorldCamera } from '@/lib/patch/world'
 
 type LayerProps = {
   anchor: HTMLElement | null
   x: number
   y: number
   zoom: number
+  camera?: WorldCamera
 }
+
+/** The canvas view whose camera the ground is drawn through (lib/patch/world). */
+export const WorldViewContext = createContext<string | undefined>(undefined)
 
 /**
  * Stands in when the drawing code could not be fetched (a dropped connection, a page
@@ -41,6 +55,11 @@ function NoModelLayer({ anchor }: LayerProps) {
 // Three and its loaders are only fetched by a canvas that has something to draw.
 const ModelLayer = lazy<ComponentType<LayerProps>>(() =>
   import('./model-layer').catch(() => ({ default: NoModelLayer })),
+)
+
+// The tilted ground's ruling, fetched the first time a canvas is tilted.
+const WorldGrid = lazy<ComponentType<LayerProps & { camera: WorldCamera }>>(
+  () => import('./world-grid').catch(() => ({ default: () => null })),
 )
 
 /**
@@ -87,12 +106,15 @@ export function GroundGrid({
   x = 0,
   y = 0,
   zoom = 1,
+  tilted = false,
 }: {
   /** The box the canvas is drawn in: canvas position 0,0 is its top left corner. */
   anchor: HTMLElement | null
   x?: number
   y?: number
   zoom?: number
+  /** Tilted, the WebGL ruling (world-grid.tsx) draws the lines and this only the ground. */
+  tilted?: boolean
 }) {
   const { host, left, top } = useGround(anchor)
   const step = groundStep(zoom) * zoom
@@ -107,6 +129,7 @@ export function GroundGrid({
       aria-hidden="true"
       data-slot="ground-grid"
       data-shared={host ? '' : undefined}
+      data-tilted={tilted ? '' : undefined}
       className="ground-grid"
       style={style}
     />
@@ -124,12 +147,31 @@ export function CanvasGround() {
   const y = useFlowStore((state) => state.transform[1])
   const zoom = useFlowStore((state) => state.transform[2])
   const models = useModelSpots((state) => state.count > 0)
+  const camera = useWorldCamera(useContext(WorldViewContext))
+  const tilted = !isPlan(camera)
   return (
     <>
-      <GroundGrid anchor={anchor} x={x} y={y} zoom={zoom} />
+      <GroundGrid anchor={anchor} x={x} y={y} zoom={zoom} tilted={tilted} />
+      {tilted && (
+        <Suspense fallback={null}>
+          <WorldGrid
+            anchor={anchor}
+            x={x}
+            y={y}
+            zoom={zoom}
+            camera={camera}
+          />
+        </Suspense>
+      )}
       {models && (
         <Suspense fallback={null}>
-          <ModelLayer anchor={anchor} x={x} y={y} zoom={zoom} />
+          <ModelLayer
+            anchor={anchor}
+            x={x}
+            y={y}
+            zoom={zoom}
+            camera={camera}
+          />
         </Suspense>
       )}
     </>

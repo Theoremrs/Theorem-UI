@@ -97,6 +97,7 @@ function NumberControl({
   integer,
   min,
   max,
+  step,
   slider,
   onCommit,
 }: {
@@ -105,6 +106,7 @@ function NumberControl({
   integer: boolean
   min?: number
   max?: number
+  step?: number
   slider: boolean
   onCommit: (next: number | null) => void
 }) {
@@ -126,7 +128,7 @@ function NumberControl({
           type="range"
           min={min}
           max={max}
-          step={integer ? 1 : 'any'}
+          step={integer ? 1 : (step ?? 'any')}
           value={draft === '' ? (min ?? 0) : draft}
           onChange={(event) => setDraft(event.target.value)}
           onPointerUp={commit}
@@ -146,7 +148,7 @@ function NumberControl({
       inputMode={integer ? 'numeric' : 'decimal'}
       min={min}
       max={max}
-      step={integer ? 1 : 'any'}
+      step={integer ? 1 : (step ?? 'any')}
       value={draft}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
@@ -279,6 +281,7 @@ export function ParamControl({
           integer={widget.integer}
           min={widget.min}
           max={widget.max}
+          step={widget.step}
           slider={widget.widget === 'slider'}
           onCommit={onChange}
         />

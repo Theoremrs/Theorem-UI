@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { ObjectLibrary } from '@/components/objects/object-library'
 import { PhonePane } from '@/components/objects/object-panes'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
 import { NotesWorkspace } from './notes-workspace'
 import { useNotesWorkspace } from './notes-workspace-state'
 import { OpenNote } from './open-note'
@@ -22,13 +23,31 @@ export function NotesView({
   actions?: ReactNode
 }) {
   const { documentId } = useParams({ strict: false })
+  const cdfProfile = useScopedCdfProfile()
   const phone = useNotesWorkspace((s) => s.phone)
   const navigate = useNavigate()
   // On a phone, opening a library, object or graph takes the place of the open note, or the library.
   useEffect(() => {
     if (phone && !docked) void navigate({ to: '/notes' })
   }, [phone, docked, navigate])
-  if (docked) return <NotesWorkspace actions={actions} />
-  if (documentId) return <OpenNote key={documentId} documentId={documentId} />
-  return phone ? <PhonePane spec={phone} /> : <ObjectLibrary scope="all" />
+  const content = docked ? (
+    <NotesWorkspace actions={actions} />
+  ) : documentId ? (
+    <OpenNote key={documentId} documentId={documentId} />
+  ) : phone ? (
+    <PhonePane spec={phone} />
+  ) : (
+    <ObjectLibrary scope="all" />
+  )
+  return (
+    <div
+      data-cdf-surface="notes-and-notebooks"
+      data-surface-role="canvas"
+      data-cdf-profile={cdfProfile.profileId}
+      data-cdf-profile-revision={cdfProfile.profileRevision}
+      className="h-full w-full"
+    >
+      {content}
+    </div>
+  )
 }

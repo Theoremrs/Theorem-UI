@@ -4,6 +4,10 @@
 import { appearancePair } from '@/lib/appearance-policy'
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import type React from "react";
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+} from "@/components/ui/cdf-profile-scope";
 import { cn } from "@/lib/utils";
 
 export const PopoverCreateHandle: typeof PopoverPrimitive.createHandle =
@@ -37,6 +41,7 @@ export function PopoverPopup({
   tooltipStyle = false,
   anchor,
   portalProps,
+  style,
   ...props
 }: PopoverPrimitive.Popup.Props & {
   portalProps?: PopoverPrimitive.Portal.Props;
@@ -47,6 +52,7 @@ export function PopoverPopup({
   tooltipStyle?: boolean;
   anchor?: PopoverPrimitive.Positioner.Props["anchor"];
 }): React.ReactElement {
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes();
   return (
     <PopoverPrimitive.Portal {...portalProps}>
       <PopoverPrimitive.Positioner
@@ -70,7 +76,9 @@ export function PopoverPopup({
           data-appearance-radius-role="field"
           data-appearance-recipe="ui.label"
           data-surface-role="popover"
+          {...dataAttributes}
           {...appearancePair('primary', 'popover')}
+          style={mergeCdfPortalStyle(scopeStyle, style)}
           {...props}
         >
           <PopoverPrimitive.Viewport

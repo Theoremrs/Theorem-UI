@@ -1,0 +1,18 @@
+{
+  "schema": "theorem.acceptance.checker-selftest/1",
+  "kind": "synthetic-checker-tests-only",
+  "checker_status": "passed",
+  "test_methods": 12,
+  "oracle_synthetic_positive_controls": 12,
+  "oracle_synthetic_fault_controls": 12,
+  "targeted_identity_control_regressions": 5,
+  "product_mutations_executed": 0,
+  "product_scenarios_executed": 0,
+  "product_status": "not-run",
+  "feature_acceptance": "human-not-assessed",
+  "authority_grade": "reported/diagnostic",
+  "runner_sha256": "b92b5d4d2a01e0a1533736e5b0e16fca5846032346905ff7c6f73245259afec1",
+  "selftest_sha256": "732811ea8ec2fa34a9cf633dc86b27aeda3dc31b8b14b65b73cf4945dad6bca7",
+  "failures": 0,
+  "errors": 0
+}

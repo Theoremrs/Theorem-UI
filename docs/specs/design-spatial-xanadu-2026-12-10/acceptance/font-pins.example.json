@@ -1,0 +1,10 @@
+{
+  "schema": "theorem.acceptance.font-pins/1",
+  "status": "not-configured",
+  "note": "Evaluator fills exact face/version/PostScript name and SHA256 from licensed fixture assets. Null hashes block nominal typography; never infer success from a CSS family string.",
+  "faces": {
+    "body": {"family":"Inter","weight":400,"postscript_name":null,"version":null,"sha256":null},
+    "title": {"family":"Inter","weight":700,"postscript_name":null,"version":null,"sha256":null},
+    "code": {"family":"JetBrains Mono","weight":400,"postscript_name":null,"version":null,"sha256":null}
+  }
+}

@@ -5,8 +5,8 @@ import type { JsonSchema, JsonValue, OperatorSpec } from './types'
 export type Widget =
   | { widget: 'text'; multiline: boolean }
   | { widget: 'select'; options: Array<JsonValue> }
-  | { widget: 'number'; integer: boolean; min?: number; max?: number }
-  | { widget: 'slider'; integer: boolean; min: number; max: number }
+  | { widget: 'number'; integer: boolean; min?: number; max?: number; step?: number }
+  | { widget: 'slider'; integer: boolean; min: number; max: number; step?: number }
   | { widget: 'switch' }
   | { widget: 'items' }
   | { widget: 'json' }
@@ -44,9 +44,13 @@ export function widgetFor(schema: JsonSchema): Widget {
     const integer = type === 'integer'
     const min = typeof schema.minimum === 'number' ? schema.minimum : undefined
     const max = typeof schema.maximum === 'number' ? schema.maximum : undefined
+    const step =
+      typeof schema.multipleOf === 'number' && schema.multipleOf > 0
+        ? { step: schema.multipleOf }
+        : {}
     if (min !== undefined && max !== undefined && max > min)
-      return { widget: 'slider', integer, min, max }
-    return { widget: 'number', integer, min, max }
+      return { widget: 'slider', integer, min, max, ...step }
+    return { widget: 'number', integer, min, max, ...step }
   }
   if (type === 'boolean') return { widget: 'switch' }
   return { widget: 'json' }
