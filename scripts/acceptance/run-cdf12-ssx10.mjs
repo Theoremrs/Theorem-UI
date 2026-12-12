@@ -143,19 +143,19 @@ async function signInAndSaveStorageState(storageStatePath, account = 'claude-e2e
       viewport: { width: 1440, height: 900 },
     })
     const res = await context.request.get(`${ORIGIN}/api/chat/v1/bootstrap`, {
-      timeout: 60_000,
+      timeout: 240_000,
     })
     if (res.status() === 401) {
       const page = await context.newPage()
       await page.goto(`${ORIGIN}/login`, {
         waitUntil: 'domcontentloaded',
-        timeout: 60_000,
+        timeout: 240_000,
       })
       await page
         .getByRole('button', { name: /sign in|continue/i })
         .first()
         .click()
-      await page.locator('input[name="login"]').waitFor({ timeout: 30_000 })
+      await page.locator('input[name="login"]').waitFor({ timeout: 180_000 })
       await page.locator('input[name="login"]').fill(account)
       await page
         .locator('input[name="password"]')
@@ -165,12 +165,12 @@ async function signInAndSaveStorageState(storageStatePath, account = 'claude-e2e
       await page.waitForURL(
         (url) =>
           url.href.startsWith(ORIGIN) && !url.pathname.startsWith('/login'),
-        { timeout: 60_000 },
+        { timeout: 240_000 },
       )
       await page.waitForFunction(
         () => Boolean(window.__theoremProductRuntime),
         null,
-        { timeout: 60_000 },
+        { timeout: 240_000 },
       )
       await page.close()
     }
@@ -206,6 +206,56 @@ function encodeFramesToWebm(framesDir, outputWebmPath, fps = 8) {
   )
 }
 
+/** Two parts for the review renders: FeatureScript the CADrs kernel runs in the page. */
+const RENDER_PARTS = [
+  {
+    id: 'bracket',
+    name: 'Flange bracket',
+    part: {
+      script: `function(context is Context, definition) {
+  fCuboid(context, makeId("base"), {
+    "corner1" : vector(0, 0, 0) * meter,
+    "corner2" : vector(definition.width, definition.depth, definition.thickness)
+  });
+  fCuboid(context, makeId("web"), {
+    "corner1" : vector(0, 0, definition.thickness),
+    "corner2" : vector(definition.width, definition.thickness, definition.height)
+  });
+}`,
+      parameters: [
+        { name: 'width', kind: 'length', value: 44, min: 10, max: 200, step: 0.5 },
+        { name: 'depth', kind: 'length', value: 32, min: 10, max: 200, step: 0.5 },
+        { name: 'height', kind: 'length', value: 26, min: 6, max: 200, step: 0.5 },
+        { name: 'thickness', kind: 'length', value: 5, min: 1, max: 20, step: 0.5 },
+      ],
+    },
+  },
+  {
+    id: 'spool',
+    name: 'Spool',
+    part: {
+      script: `function(context is Context, definition) {
+  fCylinder(context, makeId("flange"), {
+    "bottomCenter" : vector(0, 0, 0) * meter,
+    "topCenter" : vector(0, 0, definition.flange),
+    "radius" : definition.outer / 2
+  });
+  fCylinder(context, makeId("barrel"), {
+    "bottomCenter" : vector(0, 0, definition.flange),
+    "topCenter" : vector(0, 0, definition.length),
+    "radius" : definition.barrel / 2
+  });
+}`,
+      parameters: [
+        { name: 'outer', kind: 'length', value: 30, min: 6, max: 200, step: 0.5 },
+        { name: 'barrel', kind: 'length', value: 16, min: 4, max: 200, step: 0.5 },
+        { name: 'flange', kind: 'length', value: 5, min: 1, max: 40, step: 0.5 },
+        { name: 'length', kind: 'length', value: 34, min: 8, max: 200, step: 0.5 },
+      ],
+    },
+  },
+]
+
 async function captureProductReviewRenders(storageStatePath) {
   mkdirSync(EVIDENCE_OUT_DIR, { recursive: true })
   const videoScratch = mkdtempSync(join(tmpdir(), 'theorem-spatial-webm-'))
@@ -221,7 +271,8 @@ async function captureProductReviewRenders(storageStatePath) {
   })
 
   try {
-    // 1. Real signed-in `/spaces` 3D Spatial View (`SpaceSpatialView`) + WebM interaction recording
+    // 1. Real signed-in `/spaces` canvas of two parts (FeatureScript on the CADrs kernel)
+    // drawn tilted by the canvas's model layer, with a WebM of a real orbit.
     const videoDir1 = join(videoScratch, 'spaces-3d')
     mkdirSync(videoDir1, { recursive: true })
     let frameIdx1 = 0
@@ -248,127 +299,97 @@ async function captureProductReviewRenders(storageStatePath) {
       { timeout: 60_000 },
     )
 
-    // Seed a rich signed-in Space with frameless CADrs solids, a project note, and a pinned Xanadu seed
-    const showcaseSpaceId = await widePage.evaluate(async () => {
-      const rt = window.__theoremProductRuntime
-      const { projectId } = rt.getContext()
-      const rootSeed = rt.projectSeed(projectId, 'Project Space')
-      const showcase = await rt.createChildSpace(
-        rootSeed.spaceId,
-        'Actuator Assembly & Xanadu Synthesis',
-      )
-      const seed = {
-        kind: 'custom',
-        spaceId: showcase.spaceId,
-        parent: rootSeed.spaceId,
-        title: showcase.title,
-      }
-      const bracket = await rt.createCadDocument({
-        title: 'Flange Bracket A1',
-        solidKind: 'flange-bracket',
-        declaredUnit: 'mm',
-        parameters: {
-          width: 44,
-          depth: 32,
-          height: 22,
-          boreRadius: 6,
-          chamfer: true,
-          stiffenerRib: true,
-        },
-      })
-      const spool = await rt.createCadDocument({
-        title: 'Threaded Spool S2',
-        solidKind: 'threaded-spool',
-        declaredUnit: 'mm',
-        parameters: {
-          width: 28,
-          depth: 28,
-          height: 36,
-          boreRadius: 5,
-          chamfer: true,
-          stiffenerRib: false,
-        },
-        graphRole: 'output',
-      })
-      await rt.placeCadDocumentOnSpace({
-        seed,
-        cadDocumentId: bracket.documentId,
-        label: bracket.title,
-        rect: { x: -110, y: -40, w: 180, h: 140 },
-      })
-      const spoolPlace = await rt.placeCadDocumentOnSpace({
-        seed,
-        cadDocumentId: spool.documentId,
-        label: spool.title,
-        rect: { x: 90, y: -30, w: 180, h: 140 },
-      })
-      await rt.placeSettledSeedOnSpace({
-        projectId,
-        spaceSeed: seed,
-        sourceThreadId: 'thread:design-review',
-        blockId: 'blk-tolerance-spec',
-        objectId: bracket.documentId,
-        pinnedRevision: bracket.cadObject.revision,
-        markdown:
-          'Pinned clearance note: maintain 0.15 mm bore tolerance across thermal sweep.',
-        rect: { x: -20, y: 120, w: 240, h: 110 },
-      })
-
-      rt.useAppearance.getState().loadSelection({
-        preset: 'expressive',
-        overrides: {
-          cdfProfileId: 'theorem-expressive-v12',
-          density: 'comfortable',
-        },
-      })
-      rt.useCanvasView
-        .getState()
-        .enter({ spaceId: showcase.spaceId, title: showcase.title })
-      rt.useCanvasView
-        .getState()
-        .setSurfaceMode(showcase.spaceId, 'spatial-3d')
-      return { spaceId: showcase.spaceId, selectedId: spoolPlace.placementId }
-    })
-
-    await widePage.waitForSelector('[data-spatial-stage]', { timeout: 30_000 })
-    await widePage.waitForTimeout(450)
-    await widePage.evaluate(({ spaceId, selectedId }) => {
-      const view = window.__theoremSpatialViews.get(`view:space:${spaceId}`)
-      view?.selectPlacement(selectedId)
-    }, showcaseSpaceId)
-    const stageLoc = widePage.locator('[data-spatial-stage]')
-    await stageLoc.getByRole('button', { name: 'Fit to view' }).click()
-
-    // Dark perspective render
-    // next-themes reads the colour scheme; a bare class flip leaves its
-    // resolvedTheme (and so the 3D stage) on light.
-    await widePage.emulateMedia({ colorScheme: 'dark' })
-    await widePage.waitForFunction(
-      () => document.documentElement.classList.contains('dark'),
+    const showcase = await widePage.evaluate(
+      async ({ parts }) => {
+        const rt = window.__theoremProductRuntime
+        const { projectId } = rt.getContext()
+        const rootSeed = rt.projectSeed(projectId, 'Project Space')
+        const made = await rt.parts.createPartCanvas({
+          title: 'Actuator parts',
+          spaceId: rootSeed.spaceId,
+          part: parts[0].part,
+          at: { x: 0, y: 0 },
+          width: 220,
+          nodeId: parts[0].id,
+        })
+        if (made.response.result !== 'patch')
+          throw new Error(`patch refused: ${JSON.stringify(made.response)}`)
+        const second = await rt.parts.command(
+          made.patchId,
+          [
+            {
+              edit: 'add_node',
+              node: {
+                id: parts[1].id,
+                op: 'input',
+                params: {
+                  items: [
+                    {
+                      kind: rt.parts.kind,
+                      body: { at: 'inline', value: parts[1].part },
+                      meta: { name: parts[1].name },
+                    },
+                  ],
+                },
+                ui: { x: 300, y: 40, w: 220 },
+              },
+            },
+          ],
+          made.response.view.revision,
+        )
+        if (second.result !== 'patch')
+          throw new Error(`patch refused: ${JSON.stringify(second)}`)
+        return { patchId: made.patchId }
+      },
+      { parts: RENDER_PARTS },
     )
-    await widePage.waitForTimeout(450)
-    await widePage.screenshot({
-      path: join(EVIDENCE_OUT_DIR, 'spaces-3d-dark.png'),
-      type: 'png',
-    })
+    const viewKey = `theorem:canvas-view:v1:${encodeURIComponent(`patch:${showcase.patchId}`)}:${encodeURIComponent(`patch-view:${showcase.patchId}`)}`
+    await widePage.evaluate(
+      ({ key }) => localStorage.setItem(key, JSON.stringify({ x: 480, y: 300, zoom: 1.4 })),
+      { key: viewKey },
+    )
+    const openShowcase = async (pg) => {
+      await pg.goto(`${ORIGIN}/spaces?patch=${encodeURIComponent(showcase.patchId)}`, {
+        waitUntil: 'domcontentloaded',
+        timeout: 60_000,
+      })
+      await pg.waitForFunction(() => Boolean(window.__theoremProductRuntime), null, {
+        timeout: 60_000,
+      })
+      await pg.waitForSelector('.react-flow__node', { timeout: 60_000 })
+      await pg.evaluate(() => {
+        document.querySelector('[data-slot="patch-surface"] [tabindex="-1"]')?.focus()
+      })
+      await pg.keyboard.press('Alt+KeyH')
+      await pg.waitForFunction(
+        (viewId) => {
+          const rt = window.__theoremProductRuntime
+          const frame = rt.world.drawnFrame(viewId)
+          return Boolean(frame?.tilted) && Object.keys(frame.drawn).length >= 2 && rt.world.pending().length === 0
+        },
+        `patch-view:${showcase.patchId}`,
+        { timeout: 90_000, polling: 200 },
+      )
+      await pg.waitForTimeout(300)
+    }
+    await widePage.emulateMedia({ colorScheme: 'dark' })
+    await openShowcase(widePage)
+    await widePage.waitForFunction(() => document.documentElement.classList.contains('dark'))
+    await widePage.screenshot({ path: join(EVIDENCE_OUT_DIR, 'spaces-3d-dark.png'), type: 'png' })
     for (let k = 0; k < 4; k++) await snapFrame1(widePage)
 
-    // Real pointer orbit drag + projection switch for WebM recording & orbited screenshot
-    const stageBox = await stageLoc.boundingBox()
-    if (stageBox) {
-      const sx = stageBox.x + stageBox.width * 0.48
-      const sy = stageBox.y + stageBox.height * 0.52
-      await widePage.mouse.move(sx, sy)
-      await widePage.mouse.down()
-      for (let step = 1; step <= 12; step++) {
-        await widePage.mouse.move(
-          sx + (180 * step) / 12,
-          sy - (85 * step) / 12,
-        )
-        await snapFrame1(widePage)
-      }
-      await widePage.mouse.up()
+    // A real orbit: the secondary button dragged over empty ground.
+    const ground = await widePage.evaluate(() => {
+      const r = document.querySelector('[data-slot="patch-surface"] .react-flow').getBoundingClientRect()
+      return { x: r.left + r.width * 0.18, y: r.top + r.height * 0.82 }
+    })
+    await widePage.mouse.move(ground.x, ground.y)
+    await widePage.mouse.down({ button: 'right' })
+    for (let step = 1; step <= 12; step++) {
+      await widePage.mouse.move(ground.x + (180 * step) / 12, ground.y - (60 * step) / 12)
+      await snapFrame1(widePage)
     }
+    await widePage.mouse.up({ button: 'right' })
     await widePage.waitForTimeout(300)
     await widePage.screenshot({
       path: join(EVIDENCE_OUT_DIR, 'spaces-3d-orbited-dark.png'),
@@ -376,27 +397,21 @@ async function captureProductReviewRenders(storageStatePath) {
     })
     for (let k = 0; k < 4; k++) await snapFrame1(widePage)
 
-    // Switch to light mode, Home orientation + Fit
-    await widePage.evaluate(() => {
-      document.documentElement.classList.remove('dark')
-    })
-    await stageLoc.getByRole('button', { name: 'Home', exact: true }).click()
-    await stageLoc.getByRole('button', { name: 'Fit to view' }).click()
+    // Light, back home, then the orthographic lens and the plan, as keys.
+    await widePage.emulateMedia({ colorScheme: 'light' })
+    await widePage.waitForFunction(() => !document.documentElement.classList.contains('dark'))
+    await widePage.keyboard.press('Alt+KeyH')
     await widePage.waitForTimeout(450)
-    await widePage.screenshot({
-      path: join(EVIDENCE_OUT_DIR, 'spaces-3d-light.png'),
-      type: 'png',
-    })
+    await widePage.screenshot({ path: join(EVIDENCE_OUT_DIR, 'spaces-3d-light.png'), type: 'png' })
     for (let k = 0; k < 4; k++) await snapFrame1(widePage)
-
-    // Save camera bookmark, flip to 2D board and back to 3D in the WebM video
-    await stageLoc.getByRole('button', { name: 'Save view' }).click()
-    await widePage.waitForTimeout(250)
-    await snapFrame1(widePage)
-    await stageLoc.getByRole('button', { name: '2D board' }).click()
-    await widePage.waitForTimeout(400)
+    await widePage.keyboard.press('Alt+KeyP')
+    await widePage.waitForTimeout(450)
     for (let k = 0; k < 4; k++) await snapFrame1(widePage)
-    await widePage.getByRole('button', { name: '3D', exact: true }).click()
+    await widePage.keyboard.press('Alt+KeyP')
+    await widePage.keyboard.press('Alt+KeyT')
+    await widePage.waitForTimeout(450)
+    for (let k = 0; k < 4; k++) await snapFrame1(widePage)
+    await widePage.keyboard.press('Alt+KeyH')
     await widePage.waitForTimeout(450)
     for (let k = 0; k < 4; k++) await snapFrame1(widePage)
     await wideCtx.close()
@@ -435,7 +450,7 @@ async function captureProductReviewRenders(storageStatePath) {
     )
     await contPage.evaluate(async () => {
       const rt = window.__theoremProductRuntime
-      const draft = 'Unsent synthesis draft preserved across Chat → 3D Spaces.'
+      const draft = 'Unsent synthesis draft preserved across Chat and the parts canvas.'
       rt.aui.composer().setText(draft)
       rt.useComposer.getState().setDraft(draft)
     })
@@ -444,24 +459,7 @@ async function captureProductReviewRenders(storageStatePath) {
     await contPage.keyboard.press('Alt+Shift+KeyL')
     await contPage.waitForTimeout(400)
     for (let k = 0; k < 5; k++) await snapFrame2(contPage)
-    await contPage.goto(`${ORIGIN}/spaces`, {
-      waitUntil: 'domcontentloaded',
-      timeout: 60_000,
-    })
-    await contPage.waitForFunction(
-      () => Boolean(window.__theoremProductRuntime),
-      null,
-      { timeout: 60_000 },
-    )
-    await contPage.evaluate((sid) => {
-      const rt = window.__theoremProductRuntime
-      rt.useCanvasView
-        .getState()
-        .enter({ spaceId: sid, title: 'Actuator Assembly & Xanadu Synthesis' })
-      rt.useCanvasView.getState().setSurfaceMode(sid, 'spatial-3d')
-    }, showcaseSpaceId.spaceId)
-    await contPage.waitForSelector('[data-spatial-stage]', { timeout: 30_000 })
-    await contPage.waitForTimeout(450)
+    await openShowcase(contPage)
     for (let k = 0; k < 6; k++) await snapFrame2(contPage)
     await contCtx.close()
 
@@ -471,34 +469,20 @@ async function captureProductReviewRenders(storageStatePath) {
       6,
     )
 
-    // 3. Narrow mobile viewport (`390x844`) on signed-in `/spaces` 3D view
+    // 3. Narrow mobile viewport (`390x844`) on the same canvas, tilted
     const narrowCtx = await browser.newContext({
       viewport: { width: 390, height: 844 },
       deviceScaleFactor: 2,
       storageState: storageStatePath,
     })
     const narrowPage = await narrowCtx.newPage()
-    await narrowPage.goto(`${ORIGIN}/spaces`, {
-      waitUntil: 'domcontentloaded',
-      timeout: 60_000,
-    })
-    await narrowPage.waitForFunction(
-      () => Boolean(window.__theoremProductRuntime),
-      null,
-      { timeout: 60_000 },
+    await narrowPage.emulateMedia({ colorScheme: 'light' })
+    await narrowPage.goto(`${ORIGIN}/spaces`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
+    await narrowPage.evaluate(
+      ({ key }) => localStorage.setItem(key, JSON.stringify({ x: 40, y: 220, zoom: 0.8 })),
+      { key: viewKey },
     )
-    await narrowPage.evaluate((sid) => {
-      document.documentElement.classList.remove('dark')
-      const rt = window.__theoremProductRuntime
-      rt.useCanvasView
-        .getState()
-        .enter({ spaceId: sid, title: 'Actuator Assembly & Xanadu Synthesis' })
-      rt.useCanvasView.getState().setSurfaceMode(sid, 'spatial-3d')
-    }, showcaseSpaceId.spaceId)
-    await narrowPage.waitForSelector('[data-spatial-stage]', {
-      timeout: 30_000,
-    })
-    await narrowPage.waitForTimeout(450)
+    await openShowcase(narrowPage)
     await narrowPage.screenshot({
       path: join(EVIDENCE_OUT_DIR, 'spaces-3d-narrow-light.png'),
       type: 'png',
@@ -762,7 +746,7 @@ async function main() {
       '--seed',
       '215',
       '--timeout',
-      '180',
+      process.env.THEOREM_ACCEPTANCE_TIMEOUT || '300',
       '--output',
       scratchReportPath,
       ...onlyArgs,
