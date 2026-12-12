@@ -267,6 +267,8 @@ export function ComposerFloatHost() {
     <div
       ref={attach}
       data-composer-float=""
+      data-cdf-surface="bottom-composer"
+      data-surface-role="composer"
       className="appearance-conversation-track pointer-events-none fixed z-[31] flex flex-col"
     >
       <div

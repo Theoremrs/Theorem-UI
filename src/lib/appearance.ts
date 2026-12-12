@@ -785,21 +785,45 @@ export const useSurfaceMaterial = (role: SurfaceRole) =>
  */
 export function textRecipeProperties(
   font: ResolvedAppearance['font'],
+  cdfProfile?: Pick<ResolvedCdfProfile, 'profileId' | 'typeRecipes'>,
 ): Record<string, string> {
   const properties: Record<string, string> = {}
+  const useProfileOverrides =
+    Boolean(cdfProfile) && cdfProfile?.profileId !== 'compat-current'
   for (const [name, recipe] of Object.entries(TEXT_RECIPES)) {
+    const override = useProfileOverrides
+      ? cdfProfile?.typeRecipes[name]
+      : undefined
     // A custom font replaces the interface's text and code faces; what the
     // person writes keeps Manrope and its own line.
     const family =
       recipe.family === 'human'
         ? 'var(--font-human)'
         : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`
+    const scale = override ? override.scaleOwner : recipe.scale
+    const baseLineHeight = override
+      ? override.lineHeightRatio
+      : recipe.lineHeight
     const ratio =
       recipe.family === 'human'
-        ? recipe.lineHeight
-        : (font?.[`${recipe.scale}LineHeight`] ?? recipe.lineHeight)
-    properties[`--recipe-${name.replace('.', '-')}`] =
-      `${recipe.weight} calc(${recipe.size}rem * var(--appearance-scale-${recipe.scale})) / ${ratio} ${family}`
+        ? baseLineHeight
+        : (font?.[`${scale}LineHeight`] ?? baseLineHeight)
+    const weight = override ? override.weight : recipe.weight
+    const size = override ? override.sizeRem : recipe.size
+    properties[`--recipe-${name.replaceAll('.', '-')}`] =
+      `${weight} calc(${size}rem * var(--appearance-scale-${scale})) / ${ratio} ${family}`
+  }
+  if (useProfileOverrides && cdfProfile) {
+    for (const [name, extra] of Object.entries(cdfProfile.typeRecipes)) {
+      const key = `--recipe-${name.replaceAll('.', '-')}`
+      if (key in properties) continue
+      const isMono = extra.scaleOwner === 'code'
+      const family = `var(--appearance-font-${isMono ? 'mono' : 'text'}, var(--font-${isMono ? 'mono' : 'sans'}))`
+      const ratio =
+        font?.[`${extra.scaleOwner}LineHeight`] ?? extra.lineHeightRatio
+      properties[key] =
+        `${extra.weight} calc(${extra.sizeRem}rem * var(--appearance-scale-${extra.scaleOwner})) / ${ratio} ${family}`
+    }
   }
   return properties
 }
@@ -853,8 +877,17 @@ function applyAppearance(appearance: ResolvedAppearance) {
   }
   applyCustomCss(appearance.css)
   const { font, customPalette } = appearance
+  const proseSizeRem =
+    appearance.cdfProfile.profileId !== 'compat-current'
+      ? (appearance.cdfProfile.typeRecipes.prose?.sizeRem ?? TEXT_RECIPES.prose.size)
+      : TEXT_RECIPES.prose.size
+  const proseBaseLineHeight =
+    appearance.cdfProfile.profileId !== 'compat-current'
+      ? (appearance.cdfProfile.typeRecipes.prose?.lineHeightRatio ??
+        TEXT_RECIPES.prose.lineHeight)
+      : TEXT_RECIPES.prose.lineHeight
   const properties = {
-    '--appearance-prose-line-height': `calc(${TEXT_RECIPES.prose.size * (font?.contentLineHeight ?? TEXT_RECIPES.prose.lineHeight)}rem * var(--appearance-scale-content))`,
+    '--appearance-prose-line-height': `calc(${proseSizeRem * (font?.contentLineHeight ?? proseBaseLineHeight)}rem * var(--appearance-scale-content))`,
     '--appearance-font-text':
       font && `${JSON.stringify(font.textFamily)}, var(--font-sans)`,
     '--appearance-font-mono':
@@ -871,7 +904,9 @@ function applyAppearance(appearance: ResolvedAppearance) {
     if (value) root.style.setProperty(name, value)
     else root.style.removeProperty(name)
   }
-  for (const [key, value] of Object.entries(textRecipeProperties(font)))
+  for (const [key, value] of Object.entries(
+    textRecipeProperties(font, appearance.cdfProfile),
+  ))
     root.style.setProperty(key, value)
   for (const token of new Set(Object.values(COLOR_ROLES))) {
     for (const mode of ['light', 'dark'] as const) {

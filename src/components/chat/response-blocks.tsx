@@ -347,6 +347,11 @@ export const ReplyText: FC<{
                   xanadu.setIsDraggingBlock?.(false)
                 }}
                 onKeyDown={(event) => {
+                  if (event.key === 'Enter' && event.altKey && xanadu.onPlaceInSpatial) {
+                    event.preventDefault()
+                    xanadu.onPlaceInSpatial(block)
+                    return
+                  }
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault()
                     if (event.shiftKey) {
@@ -373,6 +378,22 @@ export const ReplyText: FC<{
                   <circle cx="7.5" cy="11.5" r="1.25" />
                 </svg>
               </div>
+            )}
+            {xanadu.enabled && xanadu.onPlaceInSpatial && (
+              <button
+                type="button"
+                data-slot="xanadu-place-in-3d"
+                data-block-place-3d={block.blockId}
+                aria-label="Place settled passage on 3D Space"
+                title="Place settled passage on 3D Space (Alt+Enter on block handle)"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  xanadu.onPlaceInSpatial?.(block)
+                }}
+                className="absolute -top-2 right-0 z-10 rounded-md border border-separator bg-raised/95 px-2 py-0.5 text-[11px] font-medium text-ink-muted opacity-0 shadow-xs transition-opacity hover:bg-hover hover:text-ink group-hover/block:opacity-100 group-focus-within/block:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus"
+              >
+                Place in 3D
+              </button>
             )}
             <TextMessagePartProvider text={block.markdown}>
               <MarkdownText />

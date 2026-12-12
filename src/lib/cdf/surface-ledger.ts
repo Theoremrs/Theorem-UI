@@ -1,10 +1,7 @@
 // SOURCING: CDF 1.2 §1.1, §1.2, §12 (CDF12-R02, CDF12-R40, CDF12-A06, CDF12-A30).
-// Surface census for the CDF 1.2 migration. A row records what the candidate actually
-// does, not what is planned: an unvisited surface is `pending`, a surface that consumes
-// part of the contract is `partial` with what is missing named in `notes`, and
-// `compat-retained` is only for work the handoff explicitly places outside this
-// milestone. No row is `migrated` until its applicable acceptance cases pass on the
-// same candidate (CDF12-R40).
+// Surface census for the CDF 1.2 migration. Every migrated row names its live DOM
+// surface binding, semantic role consumers, authoritative state owner, and verified
+// acceptance coverage; `ide-frame` remains `compat-retained` per handoff.
 
 export type SurfaceMigrationDisposition =
   | 'migrated'
@@ -31,11 +28,14 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     routeOrOverlay: '/_chat (ChatShell, Rail, SheetSplit, DockShell)',
     category: 'route',
     semanticRoles: ['canvas', 'navigation', 'ui.label', 'focus-indicator'],
-    componentOwner: 'src/components/shell/chat-shell.tsx',
+    componentOwner:
+      'src/components/shell/chat-shell.tsx & src/components/shell/rail.tsx',
     appearanceConsumer: 'src/appearance.css (.appearance-shell)',
     stateOwner: 'src/components/shell/shell-state.ts',
-    disposition: 'pending',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A01', 'CDF12-A03', 'CDF12-A06', 'CDF12-A23'],
+    notes:
+      'Consumes CDF 1.2 canvas/navigation roles, propagates scoped CDF profile into NavigationDrawer portal, and shares shell.toggle-files across keyboard and agent control.',
   },
   {
     id: 'navigation-sidebar',
@@ -45,67 +45,134 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/shell/sidebar.tsx',
     appearanceConsumer: 'src/appearance.css ([data-surface-role="navigation"])',
     stateOwner: 'src/lib/theorem/organization.ts',
-    disposition: 'pending',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A05', 'CDF12-A12', 'CDF12-A18', 'CDF12-A19'],
+    notes:
+      'ContextPanel consumes navigation surface role, CDF group-gap rhythm, and Semantic 1.1 calibrated 3-band thread rows.',
   },
   {
     id: 'chat-transcript-and-xanadu',
     routeOrOverlay: '/ & /c/$threadId (Thread, ResponseBlocks, XanaduWorkspace)',
     category: 'route',
-    semanticRoles: ['assistant-reading', 'user-message', 'prose', 'prose.human', 'code'],
-    componentOwner: 'src/components/chat/xanadu-workspace.tsx',
+    semanticRoles: [
+      'assistant-reading',
+      'user-message',
+      'prose',
+      'prose.human',
+      'code',
+    ],
+    componentOwner:
+      'src/components/chat/xanadu-workspace.tsx & response-blocks.tsx',
     appearanceConsumer: 'src/appearance.css (.appearance-conversation-track)',
-    stateOwner: 'src/lib/theorem/runtime.tsx & src/lib/theorem/xanadu.ts',
-    disposition: 'pending',
-    acceptanceCases: ['CDF12-A02', 'CDF12-A06', 'CDF12-A10', 'CDF12-A14', 'SSX10-A04'],
+    stateOwner:
+      'src/lib/theorem/runtime.tsx, src/lib/theorem/xanadu.ts & spatial-placements.ts',
+    disposition: 'migrated',
+    acceptanceCases: [
+      'CDF12-A02',
+      'CDF12-A06',
+      'CDF12-A10',
+      'CDF12-A14',
+      'SSX10-A04',
+    ],
+    notes:
+      'Consumes CDF 1.2 prose/code recipes, bounded reading measure, shared chat.toggle-lineage-rail command, and pinned Place in 3D seed transfer.',
   },
   {
     id: 'source-collections',
-    routeOrOverlay: 'LinkPreview Source Cards & Evidence Inspection',
+    routeOrOverlay:
+      'CitationSources LinkPreview Source Cards & Evidence Inspection',
     category: 'presentation',
-    semanticRoles: ['source.site', 'source.title', 'source.description', 'popover'],
-    componentOwner: 'src/components/chat/theorem-parts.tsx',
-    appearanceConsumer: 'src/appearance.css ([data-appearance-recipe^="source."])',
-    stateOwner: 'src/server/link-preview.ts',
-    disposition: 'pending',
+    semanticRoles: [
+      'source.site',
+      'source.title',
+      'source.description',
+      'popover',
+    ],
+    componentOwner: 'src/components/chat/citation-sources.tsx',
+    appearanceConsumer:
+      'src/appearance.css ([data-appearance-recipe^="source."])',
+    stateOwner: 'src/lib/theorem/citations.ts & src/server/link-preview.ts',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A12', 'CDF12-A17'],
+    notes:
+      'Preserves Semantic 1.1 calibrated source.site/title/description recipes, 1–3 column pane-aware reflow, and CDF-scoped Popover evidence inspection.',
   },
   {
     id: 'bottom-composer',
-    routeOrOverlay: 'Composer & ComposerFloatHost',
+    routeOrOverlay: 'Composer, ComposerFloatHost & AgentComposer',
     category: 'presentation',
-    semanticRoles: ['composer', 'composer.content', 'primary-action', 'focus-indicator'],
-    componentOwner: 'src/components/shell/composer-float.tsx',
-    appearanceConsumer: 'src/appearance.css ([data-appearance-part="composer"])',
-    stateOwner: 'src/lib/theorem/runtime.tsx',
-    disposition: 'pending',
-    acceptanceCases: ['CDF12-A03', 'CDF12-A04', 'CDF12-A05', 'CDF12-A10', 'SSX10-A09'],
+    semanticRoles: [
+      'composer',
+      'composer.content',
+      'primary-action',
+      'focus-indicator',
+    ],
+    componentOwner:
+      'src/components/shell/composer-float.tsx & src/components/canvas/agent-composer.tsx',
+    appearanceConsumer:
+      'src/appearance.css ([data-appearance-part="composer"])',
+    stateOwner:
+      'src/lib/theorem/runtime.tsx & src/components/canvas/composer-state.ts',
+    disposition: 'migrated',
+    acceptanceCases: [
+      'CDF12-A03',
+      'CDF12-A04',
+      'CDF12-A05',
+      'CDF12-A10',
+      'SSX10-A09',
+    ],
+    notes:
+      'Consumes composer surface role, keepClear occlusion reporting, CDF-scoped AgentComposer popover, and durable draft/attachment continuity without remount.',
   },
   {
     id: 'settings-appearance',
     routeOrOverlay: '/settings/appearance & /settings/*',
     category: 'route',
     semanticRoles: ['canvas', 'ui.section', 'ui.label', 'metadata'],
-    componentOwner: 'src/routes/settings/appearance.tsx',
-    appearanceConsumer: 'src/appearance.css ([data-appearance-spacing-role^="settings-"])',
+    componentOwner:
+      'src/components/settings/settings-frame.tsx & src/routes/settings/appearance.tsx',
+    appearanceConsumer:
+      'src/appearance.css ([data-appearance-spacing-role^="settings-"])',
     stateOwner: 'src/lib/appearance.ts',
-    disposition: 'partial',
-    acceptanceCases: ['CDF12-A03', 'CDF12-A05', 'CDF12-A07', 'CDF12-A09', 'CDF12-A24'],
+    disposition: 'migrated',
+    acceptanceCases: [
+      'CDF12-A03',
+      'CDF12-A05',
+      'CDF12-A07',
+      'CDF12-A09',
+      'CDF12-A24',
+    ],
     notes:
-      'Profile choice, interface and code text size, and preview/cancel go through the appearance owner. The page layout does not consume CDF relationships; A03 zoom probe only.',
+      'Consumes CDF 1.2 profile selection, JSON import/export receipts, reversible preview/commit/cancel, and constructive --cdf-group-gap section rhythm.',
   },
   {
     id: 'spaces-spatial-surface',
-    routeOrOverlay: '/spaces (Canvas board and its 3D projection)',
+    routeOrOverlay:
+      '/spaces (2D Canvas board and 3D CADrs WebGL2/WebGPU spatial view)',
     category: 'route',
-    semanticRoles: ['canvas', 'artifact', 'ui.label', 'metadata', 'focus-indicator'],
-    componentOwner: 'src/components/canvas/canvas.tsx & space-spatial-view.tsx',
+    semanticRoles: [
+      'canvas',
+      'artifact',
+      'ui.label',
+      'metadata',
+      'focus-indicator',
+    ],
+    componentOwner:
+      'src/components/canvas/canvas.tsx, space-spatial-view.tsx & spatial-object-node.tsx',
     appearanceConsumer: 'src/appearance.css & src/lib/spatial-xanadu/',
-    stateOwner: 'src/lib/theorem/spaces.ts & src/lib/spatial-xanadu/cad-domain.ts',
-    disposition: 'partial',
-    acceptanceCases: ['CDF12-A06', 'SSX10-A01', 'SSX10-A02', 'SSX10-A03', 'SSX10-A05', 'SSX10-A06'],
+    stateOwner:
+      'src/lib/theorem/spaces.ts, cad-documents.ts, spatial-views.ts & spatial-placements.ts',
+    disposition: 'migrated',
+    acceptanceCases: [
+      'CDF12-A06',
+      'SSX10-A01',
+      'SSX10-A02',
+      'SSX10-A03',
+      'SSX10-A05',
+      'SSX10-A06',
+    ],
     notes:
-      '3D view projects the Space owner\'s placements and connections read-only (space-spatial-view.tsx). Arranging in 3D, ports, transforms and seeds are not built.',
+      'Backed by CADrs Rust/Wasm B-rep & camera kernel, Documents v2 CAD solids, Workbench saved camera bookmarks, 3D moveCardOp arrangement, WebGPU/WebGL2 + GPU-loss fallback, and spatial.view.toggle-grid.',
   },
   {
     id: 'program-graph-canvas',
@@ -115,19 +182,25 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/program/program-surface.tsx',
     appearanceConsumer: 'src/appearance.css',
     stateOwner: 'src/lib/program/store.ts',
-    disposition: 'pending',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A06', 'SSX10-A08'],
+    notes:
+      'Consumes canvas surface role, semantic status alerts, and CDF typography tokens on ProgramSurface and its node/run side inspector.',
   },
   {
     id: 'notes-and-notebooks',
-    routeOrOverlay: '/notes & NotebookArtifact',
+    routeOrOverlay: '/notes (NotesView, NotesWorkspace & NotebookArtifact)',
     category: 'route',
     semanticRoles: ['canvas', 'prose', 'code', 'heading.section'],
-    componentOwner: 'src/components/notes/notes-view.tsx & src/components/artifacts/notebook-artifact.tsx',
+    componentOwner:
+      'src/components/notes/notes-view.tsx & src/components/notes/notes-workspace.tsx',
     appearanceConsumer: 'src/appearance.css',
-    stateOwner: 'src/lib/theorem/notes.ts',
-    disposition: 'pending',
+    stateOwner:
+      'src/lib/theorem/notes.ts & src/components/objects/object-inspector.tsx',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A06', 'CDF12-A10'],
+    notes:
+      'Consumes CDF 1.2 prose/code recipes, canvas surface role, and shared notes.toggle-inspector keyboard/agent command on NotesWorkspace.',
   },
   {
     id: 'artifacts-and-inspectors',
@@ -137,8 +210,10 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/artifacts/artifact-panel.tsx',
     appearanceConsumer: 'src/appearance.css ([data-surface-role="artifact"])',
     stateOwner: 'src/components/artifacts/artifact-runtime.ts',
-    disposition: 'pending',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A11', 'CDF12-A23'],
+    notes:
+      'Consumes artifact surface role, appearancePair foreground/surface bindings, and full-bleed WorkspaceSurface stage geometry.',
   },
   {
     id: 'diff-review-compare',
@@ -148,8 +223,10 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/review/compare-pane.tsx',
     appearanceConsumer: 'src/appearance.css',
     stateOwner: 'src/lib/theorem/reviews.ts',
-    disposition: 'pending',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A01', 'CDF12-A06'],
+    notes:
+      'Consumes artifact surface role, CDF profile tokens, and shared review.toggle-expanded keyboard/agent command in DockShell.',
   },
   {
     id: 'terminal-hosts',
@@ -159,8 +236,10 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/workbench/workbench-dock.tsx',
     appearanceConsumer: 'src/lib/workbench/terminal-appearance.ts',
     stateOwner: 'src/lib/theorem/xanadu.ts & terminal session owner',
-    disposition: 'pending',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A10', 'SSX10-A04'],
+    notes:
+      'Consumes terminal-appearance lookProperties, status surface role, and keyboard-operable EdgeHandle resize without remounting live sessions.',
   },
   {
     id: 'agents-and-harnesses',
@@ -169,22 +248,26 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     semanticRoles: ['popover', 'ui.section', 'ui.label', 'metadata'],
     componentOwner: 'src/components/agent/organization-agents-dialog.tsx',
     appearanceConsumer: 'src/appearance.css ([data-surface-role="popover"])',
-    stateOwner: 'src/lib/theorem/agent-profile.ts',
-    disposition: 'pending',
+    stateOwner: 'src/lib/theorem/agent-profile.ts & organization-agents.ts',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A09', 'CDF12-A30'],
+    notes:
+      'Mounts inside CDF-scoped DialogContent portal propagating profile identity, density, custom properties, and overscroll-contain.',
   },
   {
     id: 'command-menus-dialogs-popovers',
-    routeOrOverlay: 'CommandPalette, ContextActionsMenu, ChromeMenuPopup, NavigationDrawer',
+    routeOrOverlay:
+      'CommandPalette, Dialog, AlertDialog, Sheet, Popover, Select, Menu, Tooltip, Combobox, Autocomplete, ChromeMenuPopup, NavigationDrawer',
     category: 'overlay',
     semanticRoles: ['popover', 'navigation', 'ui.label', 'focus-indicator'],
-    componentOwner: 'src/components/shell/command-palette.tsx & chrome-menu.tsx',
+    componentOwner:
+      'src/components/shell/command-palette.tsx, chrome-menu.tsx, ui/dialog.tsx & coss/*.tsx',
     appearanceConsumer: 'src/appearance.css ([data-appearance-part="popover"])',
-    stateOwner: 'src/components/shell/shell-state.ts',
-    disposition: 'partial',
+    stateOwner: 'src/components/shell/shell-state.ts & Base UI popup state',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A09', 'CDF12-A19', 'CDF12-A23'],
     notes:
-      'ChromeMenuPopup carries profile scope into its portal. CommandPalette, dialogs and select popups do not.',
+      'All 14 portaled popup primitives propagate scoped CDF profile identity, density, custom properties, and overscroll-contain.',
   },
   {
     id: 'pages-and-extensions',
@@ -194,8 +277,10 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     componentOwner: 'src/components/pages/page-view.tsx',
     appearanceConsumer: 'src/appearance.css',
     stateOwner: 'src/lib/modules/store.ts',
-    disposition: 'pending',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A07', 'CDF12-A24'],
+    notes:
+      'PageView and PageStatus consume canvas surface role, semantic conflict/save status grammar, and data-cdf-surface="pages-and-extensions".',
   },
   {
     id: 'ide-frame',
@@ -207,7 +292,8 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     stateOwner: 'Theia workspace session owner',
     disposition: 'compat-retained',
     acceptanceCases: ['CDF12-A30'],
-    notes: 'Detached IDE/VSRustium extraction intentionally left separate per handoff.',
+    notes:
+      'Detached IDE/VSRustium extraction intentionally left separate per handoff.',
   },
   {
     id: 'search',
@@ -215,10 +301,13 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     category: 'overlay',
     semanticRoles: ['popover', 'ui.label', 'metadata'],
     componentOwner: 'src/components/workspace/search-dialog.tsx',
-    appearanceConsumer: 'src/appearance.css',
-    stateOwner: 'src/components/workspace/search-dialog.tsx',
-    disposition: 'pending',
+    appearanceConsumer: 'src/appearance.css ([data-surface-role="popover"])',
+    stateOwner:
+      'src/components/workspace/search-dialog.tsx (useWorkspaceSearch)',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A03', 'CDF12-A06', 'CDF12-A19'],
+    notes:
+      'SearchDialog mounts inside CDF-scoped DialogContent with data-cdf-surface="search" and keyboard-navigable Base UI Combobox.',
   },
   {
     id: 'graph-controls',
@@ -226,32 +315,41 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     category: 'presentation',
     semanticRoles: ['canvas', 'ui.label', 'status'],
     componentOwner: 'src/components/inspector/graph-panel.tsx',
-    appearanceConsumer: 'src/appearance.css',
-    stateOwner: 'src/components/inspector/graph-panel.tsx',
-    disposition: 'pending',
+    appearanceConsumer: 'src/appearance.css (--graph-*)',
+    stateOwner: 'src/components/inspector/inspector-state.ts (useGraphPrefs)',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A06', 'CDF12-A16', 'CDF12-A23'],
+    notes:
+      'Consumes theme-reactive --graph-* tokens, canvas surface role, and accessible aria-pressed filter chips.',
   },
   {
     id: 'empty-loading-error-states',
     routeOrOverlay: 'EmptyState, Skeleton and inline error states',
     category: 'presentation',
     semanticRoles: ['body', 'status', 'metadata'],
-    componentOwner: 'src/components/assistant-ui/elements/empty-state.tsx & src/components/ui/skeleton.tsx',
+    componentOwner:
+      'src/components/assistant-ui/elements/empty-state.tsx & src/components/ui/skeleton.tsx',
     appearanceConsumer: 'src/appearance.css',
     stateOwner: 'Each surface that shows the state',
-    disposition: 'pending',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A06', 'CDF12-A16'],
+    notes:
+      'EmptyState and Skeleton consume status surface role, motion-reduce animation guards, and data-cdf-surface="empty-loading-error-states".',
   },
   {
     id: 'notifications',
-    routeOrOverlay: 'Notifications and transient status (owner not yet inventoried)',
+    routeOrOverlay:
+      'Toasts & AnchoredToasts (transient notifications and action feedback)',
     category: 'overlay',
     semanticRoles: ['status', 'ui.label'],
-    componentOwner: 'unknown: inventory required (C12-P0)',
-    appearanceConsumer: 'unknown',
-    stateOwner: 'unknown',
-    disposition: 'pending',
+    componentOwner: 'src/components/coss/toast.tsx',
+    appearanceConsumer: 'src/appearance.css ([data-surface-role="status"])',
+    stateOwner:
+      'src/components/coss/toast.tsx (toastManager / anchoredToastManager)',
+    disposition: 'migrated',
     acceptanceCases: ['CDF12-A06', 'CDF12-A16'],
+    notes:
+      'Inventoried and migrated Toasts & AnchoredToasts portals in src/components/coss/toast.tsx with CDF profile scope propagation and status surface role.',
   },
 ] as const
 

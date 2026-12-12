@@ -31,6 +31,44 @@ export function useCdfPortalScopeStyle(): CSSProperties | undefined {
   )
 }
 
+export function mergeCdfPortalStyle<State = unknown>(
+  scopeStyle: CSSProperties | undefined,
+  style:
+    | CSSProperties
+    | ((state: State) => CSSProperties | undefined)
+    | undefined,
+): CSSProperties | ((state: State) => CSSProperties) | undefined {
+  if (!scopeStyle) {
+    return style as
+      | CSSProperties
+      | ((state: State) => CSSProperties)
+      | undefined
+  }
+  if (typeof style === 'function') {
+    return (state: State) => ({ ...scopeStyle, ...(style(state) ?? {}) })
+  }
+  return style ? { ...scopeStyle, ...style } : scopeStyle
+}
+
+/**
+ * Propagates the effective CDF 1.2 profile identity, revision, density, and custom
+ * properties onto portaled popup elements (`Dialog`, `Popover`, `Select`, `Menu`,
+ * `Tooltip`, `Combobox`, `Autocomplete`, `CommandPalette`, `Sheet`, `Drawer`, `Toast`).
+ */
+export function useCdfPortalAttributes() {
+  const scoped = useContext(CdfProfileScopeContext)
+  const profile = useScopedCdfProfile()
+  const scopeStyle = useCdfPortalScopeStyle()
+  return {
+    dataAttributes: {
+      'data-cdf-profile': profile.profileId,
+      'data-cdf-profile-revision': profile.profileRevision,
+      ...(scoped ? { 'data-density': scoped.density } : {}),
+    } as const,
+    scopeStyle,
+  }
+}
+
 export function cdfScopeVariables(
   profile: ResolvedCdfProfile,
   font: Parameters<typeof textRecipeProperties>[0],
@@ -48,8 +86,12 @@ export function cdfScopeVariables(
     '--appearance-scale-ui': `${profile.scales.ui}`,
     '--appearance-scale-code': `${profile.scales.code}`,
   }
-  // The owner's recipes, declared again so they pick up this scope's scales.
-  return { ...vars, ...textRecipeProperties(font) } as CSSProperties
+  if (profile.profileId !== 'compat-current') {
+    vars['--appearance-gap-group'] = `${profile.groupGapPx}px`
+    vars['--appearance-gap-related'] = `${profile.groupGapPx * 0.5}px`
+  }
+  // The owner's recipes, declared again so they pick up this scope's scales and profile recipes.
+  return { ...vars, ...textRecipeProperties(font, profile) } as CSSProperties
 }
 
 export function CdfProfileScope({

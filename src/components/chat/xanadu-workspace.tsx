@@ -10,7 +10,14 @@ import { useAuiState } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent, FC, PropsWithChildren } from 'react'
 import { useShell } from '@/components/shell/shell-state'
+import { toastManager } from '@/components/coss/toast'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
+import {
+  dispatchCdfSurfaceCommand,
+  useRegisterCdfSurfaceCommand,
+} from '@/lib/cdf/surface-commands'
 import { bootstrap, mutateThread, theorem } from '@/lib/theorem/client'
+import { placeSettledSeedOnSpace } from '@/lib/theorem/spatial-placements'
 import {
   primaryProjectId,
   useOrganization,
@@ -128,6 +135,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   children,
 }) => {
   const queryClient = useQueryClient()
+  const cdfProfile = useScopedCdfProfile()
   const reducedMotion = usePrefersReducedMotion()
   const [seedState, setSeedState] = useState<{
     threadId?: string
@@ -150,6 +158,26 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     null,
   )
   const [overlayDragOver, setOverlayDragOver] = useState(false)
+  const [lineageRailPinned, setLineageRailPinned] = useState(false)
+  useRegisterCdfSurfaceCommand({
+    surfaceKey: 'chat',
+    commandId: 'chat.toggle-lineage-rail',
+    shortcut: 'Alt+Shift+L',
+    toggleValue: lineageRailPinned,
+    onSetToggle: setLineageRailPinned,
+  })
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey && event.shiftKey && event.code === 'KeyL') {
+        const ws = workspaceRef.current
+        if (!ws || ws.offsetParent === null) return
+        event.preventDefault()
+        dispatchCdfSurfaceCommand('chat.toggle-lineage-rail', 'keyboard')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
   const [traceCurve, setTraceCurve] = useState<{
     blockId: string
     d: string
@@ -721,6 +749,41 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     [pullBlockToSideMutation, threadId],
   )
 
+  const placeInSpatialMutation = useMutation({
+    mutationFn: async (block: ResponseBlock) => {
+      if (!threadId || !projectId) {
+        throw new Error('Active thread and project are required to place on Space')
+      }
+      return placeSettledSeedOnSpace({
+        queryClient,
+        projectId,
+        sourceThreadId: threadId,
+        sourceMessageId: block.messageId,
+        blockId: block.blockId,
+        objectId: block.blockId,
+        pinnedRevision: block.revisionId,
+        sourceSha256: block.contentDigest || undefined,
+        markdown: block.markdown,
+        followPolicy: 'pinned',
+        recordXanaduDiscussion: true,
+      })
+    },
+    onSuccess: () => {
+      toastManager.add({
+        title: 'Placed settled passage on 3D Space',
+        type: 'success',
+      })
+    },
+  })
+
+  const handlePlaceInSpatial = useCallback(
+    (block: ResponseBlock) => {
+      if (!threadId || !projectId) return
+      placeInSpatialMutation.mutate(block)
+    },
+    [placeInSpatialMutation, projectId, threadId],
+  )
+
   const handleToggleSelectSeed = useCallback(
     (block: ResponseBlock) => {
       setSeedState((prev) => {
@@ -924,6 +987,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   const isDraggingAny = isDraggingBlock || draggingBlock !== null
 
   const showSideRail =
+    lineageRailPinned ||
     openSideThreadId !== null ||
     placements.length > 0 ||
     ancestors.length > 0 ||
@@ -1048,14 +1112,63 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       draggingBlock={draggingBlock}
       onStartPointerDrag={threadId ? handleStartPointerDrag : undefined}
       onMoveToMargin={threadId ? handleMoveToMargin : undefined}
+      onPlaceInSpatial={
+        threadId && projectId ? handlePlaceInSpatial : undefined
+      }
       onToggleSelectSeed={threadId ? handleToggleSelectSeed : undefined}
       onNavigateDestination={handleOpenDestinationAlongside}
     >
       <div
         ref={workspaceRef}
         data-slot="xanadu-workspace"
+        data-cdf-surface="chat-transcript-and-xanadu"
+        data-cdf-role-surface="chat"
+        data-cdf-role="surface"
+        data-surface-role="assistant-reading"
+        data-cdf-profile={cdfProfile.profileId}
+        data-cdf-profile-revision={cdfProfile.profileRevision}
         className="relative flex h-full min-h-0 w-full flex-col"
       >
+        <div
+          data-slot="xanadu-lineage-bar"
+          className="pointer-events-none absolute top-2 right-3 z-20 flex items-center gap-1.5"
+        >
+          <span
+            data-cdf-role="body"
+            data-cdf-profile={cdfProfile.profileId}
+            data-appearance-recipe="prose"
+            className="pointer-events-auto rounded-md px-1.5 py-0.5 text-ink-faint opacity-75"
+          >
+            {threadTitle || 'Thread'}
+          </span>
+          <button
+            type="button"
+            data-cdf-role="primary-action"
+            data-cdf-profile={cdfProfile.profileId}
+            aria-pressed={lineageRailPinned}
+            aria-label="Toggle Xanadu lineage rail"
+            onClick={() =>
+              dispatchCdfSurfaceCommand('chat.toggle-lineage-rail', 'ui')
+            }
+            className="pointer-events-auto rounded-md border border-separator/70 bg-raised/85 px-2 py-0.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            Lineage
+          </button>
+          <button
+            type="button"
+            data-cdf-role="focus-indicator"
+            data-cdf-profile={cdfProfile.profileId}
+            aria-label="Jump to composer"
+            onClick={() => {
+              workspaceRef.current
+                ?.querySelector<HTMLElement>('[aria-label="Message input"]')
+                ?.focus()
+            }}
+            className="pointer-events-auto rounded-md border border-separator/70 bg-raised/85 px-1.5 py-0.5 text-xs text-ink-faint outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            Write
+          </button>
+        </div>
         {showParticipants && (
           <div className="shrink-0 px-4 pt-2 pb-1">
             <XanaduParticipantBar

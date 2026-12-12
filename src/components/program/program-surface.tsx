@@ -385,13 +385,22 @@ function SidePanel() {
 export function ProgramSurface() {
   const search = useSearch({ strict: false })
   // A session graph opens on the same canvas as the programs (lib/theorem/sessions).
-  if (search.view)
-    return (
-      <SessionGraphSurface key={`view:${search.view}`} viewId={search.view} />
-    )
-  const scope = parseScope(search.sessions)
-  if (scope)
-    return <SessionGraphSurface key={scopeParam(scope)} scope={scope} />
-  const nodeId = search.program
-  return nodeId ? <OpenProgram key={nodeId} nodeId={nodeId} /> : <GraphsHome />
+  const body = search.view ? (
+    <SessionGraphSurface key={`view:${search.view}`} viewId={search.view} />
+  ) : (() => {
+      const scope = parseScope(search.sessions)
+      if (scope)
+        return <SessionGraphSurface key={scopeParam(scope)} scope={scope} />
+      const nodeId = search.program
+      return nodeId ? <OpenProgram key={nodeId} nodeId={nodeId} /> : <GraphsHome />
+    })()
+  return (
+    <div
+      data-cdf-surface="program-graph-canvas"
+      data-surface-role="canvas"
+      className="h-full w-full"
+    >
+      {body}
+    </div>
+  )
 }

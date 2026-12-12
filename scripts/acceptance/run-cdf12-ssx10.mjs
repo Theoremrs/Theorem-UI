@@ -1,20 +1,24 @@
 #!/usr/bin/env node
-// SOURCING: Live diagnostic orchestrator for Composable Design Framework 1.2 &
+// SOURCING: Live signed-in diagnostic orchestrator for Composable Design Framework 1.2 &
 // Spatial Surface and Xanadu 1.0 (`docs/specs/design-spatial-xanadu-2026-12-10/`).
-// Starts the real Theorem-UI Vite application, writes live candidate/font/adapter
-// bindings, executes `acceptance_runner.py` across all 12 executable probes
-// (`CDF12-A01`–`A06`, `SSX10-A01`–`A06`; the adapter reports fixture-only probes as
-// blocked), and captures reference studio fixture and Settings renders into
+// Boots the full Theorem signed-in stack (`scripts/e2e/stack.mjs` + `rustyred-thg-server` +
+// local OIDC + Vite UI) on isolated ports and an ephemeral data directory, signs in via the
+// real OIDC login route, executes `acceptance_runner.py` across all 12 executable probes
+// (`CDF12-A01`–`A06`, `SSX10-A01`–`A06`), and captures signed-in product screenshots and
+// WebM recordings on `/spaces` and `/settings/appearance` into
 // `docs/plans/evidence/design-spatial-xanadu-2026-12-10/`.
 
 import { execFileSync, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -35,8 +39,21 @@ const EVIDENCE_OUT_DIR = join(
   'docs/plans/evidence/design-spatial-xanadu-2026-12-10',
 )
 
-const PORT = Number(process.env.THEOREM_ACCEPTANCE_PORT || 3138)
-const ORIGIN = `http://127.0.0.1:${PORT}`
+const UI_PORT = Number(process.env.THEOREM_ACCEPTANCE_PORT || 3142)
+const API_PORT = Number(process.env.THEOREM_ACCEPTANCE_API_PORT || UI_PORT + 5200)
+const IDENTITY_PORT = Number(
+  process.env.THEOREM_ACCEPTANCE_IDENTITY_PORT || UI_PORT + 5206,
+)
+const SCRIPTED_PORT = Number(
+  process.env.THEOREM_ACCEPTANCE_SCRIPTED_PORT || UI_PORT + 5204,
+)
+const ORIGIN = `http://localhost:${UI_PORT}`
+
+const DEFAULT_SERVER_BIN =
+  '/Volumes/SSD Samsung/theorem-slots/slot-1/debug/rustyred-thg-server'
+const SERVER_BIN = process.env.E2E_SERVER_BIN || DEFAULT_SERVER_BIN
+const SERVER_REPO = '/Volumes/SSD Samsung/theorem-slots/slot-1'
+
 const CHROME_EXECUTABLE =
   process.env.E2E_CHROMIUM ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -74,10 +91,23 @@ function parseOpenTypeNames(buffer) {
     const nid = buffer.readUInt16BE(roff + 6)
     const len = buffer.readUInt16BE(roff + 8)
     const soff = buffer.readUInt16BE(roff + 10)
-    const raw = buffer.subarray(nameOff + strOff + soff, nameOff + strOff + soff + len)
-    if (pid === 3 && (eid === 1 || eid === 10) && lid === 0x0409 && [1, 4, 5, 6].includes(nid)) {
+    const raw = buffer.subarray(
+      nameOff + strOff + soff,
+      nameOff + strOff + soff + len,
+    )
+    if (
+      pid === 3 &&
+      (eid === 1 || eid === 10) &&
+      lid === 0x0409 &&
+      [1, 4, 5, 6].includes(nid)
+    ) {
       names[nid] = Buffer.from(raw).swap16().toString('utf16le')
-    } else if (pid === 1 && eid === 0 && !(nid in names) && [1, 4, 5, 6].includes(nid)) {
+    } else if (
+      pid === 1 &&
+      eid === 0 &&
+      !(nid in names) &&
+      [1, 4, 5, 6].includes(nid)
+    ) {
       names[nid] = raw.toString('latin1')
     }
   }
@@ -88,131 +118,407 @@ function parseOpenTypeNames(buffer) {
   }
 }
 
-async function waitForServer(url, timeoutMs = 45_000) {
+async function waitForHttp(url, acceptStatuses = [200], timeoutMs = 90_000) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     try {
       const res = await fetch(url)
-      if (res.ok) return true
+      if (acceptStatuses.includes(res.status)) return res.status
     } catch {
       // retry
     }
-    await new Promise((r) => setTimeout(r, 350))
+    await new Promise((r) => setTimeout(r, 400))
   }
-  return false
+  return null
 }
 
-// The spatial renders show the reference studio fixture story, not the product
-// Spaces view, which needs a signed-in Space owner; file names say so.
-async function captureReviewRenders() {
-  mkdirSync(EVIDENCE_OUT_DIR, { recursive: true })
+async function signInAndSaveStorageState(storageStatePath, account = 'claude-e2e') {
   const browser = await chromium.launch({
     headless: true,
     executablePath: CHROME_EXECUTABLE,
     args: ['--force-color-profile=srgb', '--enable-webgl', '--ignore-gpu-blocklist'],
   })
+  try {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    })
+    const res = await context.request.get(`${ORIGIN}/api/chat/v1/bootstrap`, {
+      timeout: 60_000,
+    })
+    if (res.status() === 401) {
+      const page = await context.newPage()
+      await page.goto(`${ORIGIN}/login`, {
+        waitUntil: 'domcontentloaded',
+        timeout: 60_000,
+      })
+      await page
+        .getByRole('button', { name: /sign in|continue/i })
+        .first()
+        .click()
+      await page.locator('input[name="login"]').waitFor({ timeout: 30_000 })
+      await page.locator('input[name="login"]').fill(account)
+      await page
+        .locator('input[name="password"]')
+        .fill(randomBytes(12).toString('hex'))
+      await page.getByRole('button', { name: 'Sign-in' }).click()
+      await page.getByRole('button', { name: 'Continue' }).click()
+      await page.waitForURL(
+        (url) =>
+          url.href.startsWith(ORIGIN) && !url.pathname.startsWith('/login'),
+        { timeout: 60_000 },
+      )
+      await page.waitForFunction(
+        () => Boolean(window.__theoremProductRuntime),
+        null,
+        { timeout: 60_000 },
+      )
+      await page.close()
+    }
+    await context.storageState({ path: storageStatePath })
+    await context.close()
+  } finally {
+    await browser.close()
+  }
+}
 
-  const hideDevCss = `
-    body > div:not(:has([data-story])):not([data-story]) { display: none !important; }
-  `
+const FFMPEG_BIN =
+  process.env.FFMPEG_BIN ||
+  (existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg')
+
+function encodeFramesToWebm(framesDir, outputWebmPath, fps = 8) {
+  execFileSync(
+    FFMPEG_BIN,
+    [
+      '-y',
+      '-framerate',
+      String(fps),
+      '-i',
+      join(framesDir, 'frame-%03d.png'),
+      '-c:v',
+      'libvpx',
+      '-b:v',
+      '2M',
+      '-pix_fmt',
+      'yuv420p',
+      outputWebmPath,
+    ],
+    { stdio: 'pipe' },
+  )
+}
+
+async function captureProductReviewRenders(storageStatePath) {
+  mkdirSync(EVIDENCE_OUT_DIR, { recursive: true })
+  const videoScratch = mkdtempSync(join(tmpdir(), 'theorem-spatial-webm-'))
+
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: CHROME_EXECUTABLE,
+    args: [
+      '--force-color-profile=srgb',
+      '--enable-webgl',
+      '--ignore-gpu-blocklist',
+    ],
+  })
 
   try {
-    // 1. Wide Spatial Xanadu Studio — Dark, Orbited Dark, Orthographic Dark, Light
+    // 1. Real signed-in `/spaces` 3D Spatial View (`SpaceSpatialView`) + WebM interaction recording
+    const videoDir1 = join(videoScratch, 'spaces-3d')
+    mkdirSync(videoDir1, { recursive: true })
+    let frameIdx1 = 0
+    const snapFrame1 = async (pg) => {
+      const idx = String(frameIdx1++).padStart(3, '0')
+      await pg.screenshot({
+        path: join(videoDir1, `frame-${idx}.png`),
+        type: 'png',
+      })
+    }
     const wideCtx = await browser.newContext({
       viewport: { width: 1440, height: 900 },
       deviceScaleFactor: 2,
+      storageState: storageStatePath,
     })
     const widePage = await wideCtx.newPage()
-    await widePage.goto(`${ORIGIN}/story/spatial-xanadu-studio`, {
+    await widePage.goto(`${ORIGIN}/spaces`, {
       waitUntil: 'domcontentloaded',
+      timeout: 60_000,
     })
-    await widePage.addStyleTag({ content: hideDevCss })
-    await widePage.waitForSelector('[data-story="spatial-xanadu-studio"]', {
-      timeout: 30_000,
-    })
-    await widePage.waitForSelector('[data-spatial-stage][data-spatial-backend="webgl2"]', {
-      timeout: 15_000,
+    await widePage.waitForFunction(
+      () => Boolean(window.__theoremProductRuntime),
+      null,
+      { timeout: 60_000 },
+    )
+
+    // Seed a rich signed-in Space with frameless CADrs solids, a project note, and a pinned Xanadu seed
+    const showcaseSpaceId = await widePage.evaluate(async () => {
+      const rt = window.__theoremProductRuntime
+      const { projectId } = rt.getContext()
+      const rootSeed = rt.projectSeed(projectId, 'Project Space')
+      const showcase = await rt.createChildSpace(
+        rootSeed.spaceId,
+        'Actuator Assembly & Xanadu Synthesis',
+      )
+      const seed = {
+        kind: 'custom',
+        spaceId: showcase.spaceId,
+        parent: rootSeed.spaceId,
+        title: showcase.title,
+      }
+      const bracket = await rt.createCadDocument({
+        title: 'Flange Bracket A1',
+        solidKind: 'flange-bracket',
+        declaredUnit: 'mm',
+        parameters: {
+          width: 44,
+          depth: 32,
+          height: 22,
+          boreRadius: 6,
+          chamfer: true,
+          stiffenerRib: true,
+        },
+      })
+      const spool = await rt.createCadDocument({
+        title: 'Threaded Spool S2',
+        solidKind: 'threaded-spool',
+        declaredUnit: 'mm',
+        parameters: {
+          width: 28,
+          depth: 28,
+          height: 36,
+          boreRadius: 5,
+          chamfer: true,
+          stiffenerRib: false,
+        },
+        graphRole: 'output',
+      })
+      await rt.placeCadDocumentOnSpace({
+        seed,
+        cadDocumentId: bracket.documentId,
+        label: bracket.title,
+        rect: { x: -110, y: -40, w: 180, h: 140 },
+      })
+      const spoolPlace = await rt.placeCadDocumentOnSpace({
+        seed,
+        cadDocumentId: spool.documentId,
+        label: spool.title,
+        rect: { x: 90, y: -30, w: 180, h: 140 },
+      })
+      await rt.placeSettledSeedOnSpace({
+        projectId,
+        spaceSeed: seed,
+        sourceThreadId: 'thread:design-review',
+        blockId: 'blk-tolerance-spec',
+        objectId: bracket.documentId,
+        pinnedRevision: bracket.cadObject.revision,
+        markdown:
+          'Pinned clearance note: maintain 0.15 mm bore tolerance across thermal sweep.',
+        rect: { x: -20, y: 120, w: 240, h: 110 },
+      })
+
+      rt.useAppearance.getState().loadSelection({
+        preset: 'expressive',
+        overrides: {
+          cdfProfileId: 'theorem-expressive-v12',
+          density: 'comfortable',
+        },
+      })
+      rt.useCanvasView
+        .getState()
+        .enter({ spaceId: showcase.spaceId, title: showcase.title })
+      rt.useCanvasView
+        .getState()
+        .setSurfaceMode(showcase.spaceId, 'spatial-3d')
+      return { spaceId: showcase.spaceId, selectedId: spoolPlace.placementId }
     })
 
-    // Dark baseline perspective
+    await widePage.waitForSelector('[data-spatial-stage]', { timeout: 30_000 })
+    await widePage.waitForTimeout(450)
+    await widePage.evaluate(({ spaceId, selectedId }) => {
+      const view = window.__theoremSpatialViews.get(`view:space:${spaceId}`)
+      view?.selectPlacement(selectedId)
+    }, showcaseSpaceId)
+    const stageLoc = widePage.locator('[data-spatial-stage]')
+    await stageLoc.getByRole('button', { name: 'Fit to view' }).click()
+
+    // Dark perspective render
     await widePage.evaluate(() => {
       document.documentElement.classList.add('dark')
     })
-    await widePage.waitForTimeout(350)
+    await widePage.waitForTimeout(450)
     await widePage.screenshot({
-      path: join(EVIDENCE_OUT_DIR, 'reference-studio-fixture-dark.png'),
+      path: join(EVIDENCE_OUT_DIR, 'spaces-3d-dark.png'),
       type: 'png',
     })
+    for (let k = 0; k < 4; k++) await snapFrame1(widePage)
 
-    // Real pointer orbit drag on empty 3D background to demonstrate 3D world-grid parallax & CAD solids
-    const stageBox = await widePage.locator('[data-spatial-stage]').boundingBox()
+    // Real pointer orbit drag + projection switch for WebM recording & orbited screenshot
+    const stageBox = await stageLoc.boundingBox()
     if (stageBox) {
-      const startX = stageBox.x + 140
-      const startY = stageBox.y + 240
-      await widePage.mouse.move(startX, startY)
+      const sx = stageBox.x + stageBox.width * 0.48
+      const sy = stageBox.y + stageBox.height * 0.52
+      await widePage.mouse.move(sx, sy)
       await widePage.mouse.down()
-      await widePage.mouse.move(startX + 165, startY - 90, { steps: 14 })
+      for (let step = 1; step <= 12; step++) {
+        await widePage.mouse.move(
+          sx + (180 * step) / 12,
+          sy - (85 * step) / 12,
+        )
+        await snapFrame1(widePage)
+      }
       await widePage.mouse.up()
     }
     await widePage.waitForTimeout(300)
     await widePage.screenshot({
-      path: join(EVIDENCE_OUT_DIR, 'reference-studio-fixture-orbited-dark.png'),
+      path: join(EVIDENCE_OUT_DIR, 'spaces-3d-orbited-dark.png'),
       type: 'png',
     })
+    for (let k = 0; k < 4; k++) await snapFrame1(widePage)
 
-    // Switch to light mode and reset to Home isometric framing for clean dark vs light comparison
+    // Switch to light mode, Home orientation + Fit
     await widePage.evaluate(() => {
       document.documentElement.classList.remove('dark')
     })
-    await widePage.getByRole('button', { name: 'Home' }).click()
-    await widePage.waitForTimeout(350)
+    await stageLoc.getByRole('button', { name: 'Home', exact: true }).click()
+    await stageLoc.getByRole('button', { name: 'Fit to view' }).click()
+    await widePage.waitForTimeout(450)
     await widePage.screenshot({
-      path: join(EVIDENCE_OUT_DIR, 'reference-studio-fixture-light.png'),
+      path: join(EVIDENCE_OUT_DIR, 'spaces-3d-light.png'),
       type: 'png',
     })
+    for (let k = 0; k < 4; k++) await snapFrame1(widePage)
+
+    // Save camera bookmark, flip to 2D board and back to 3D in the WebM video
+    await stageLoc.getByRole('button', { name: 'Save view' }).click()
+    await widePage.waitForTimeout(250)
+    await snapFrame1(widePage)
+    await stageLoc.getByRole('button', { name: '2D board' }).click()
+    await widePage.waitForTimeout(400)
+    for (let k = 0; k < 4; k++) await snapFrame1(widePage)
+    await widePage.getByRole('button', { name: '3D', exact: true }).click()
+    await widePage.waitForTimeout(450)
+    for (let k = 0; k < 4; k++) await snapFrame1(widePage)
     await wideCtx.close()
 
-    // 2. Narrow viewport (`390x844`) — Light mode content-aware overlay reflow & safe bottom composer
+    encodeFramesToWebm(
+      videoDir1,
+      join(EVIDENCE_OUT_DIR, 'spaces-3d-interaction.webm'),
+      8,
+    )
+
+    // 2. Chat-to-Spaces continuity WebM
+    const videoDir2 = join(videoScratch, 'chat-continuity')
+    mkdirSync(videoDir2, { recursive: true })
+    let frameIdx2 = 0
+    const snapFrame2 = async (pg) => {
+      const idx = String(frameIdx2++).padStart(3, '0')
+      await pg.screenshot({
+        path: join(videoDir2, `frame-${idx}.png`),
+        type: 'png',
+      })
+    }
+    const contCtx = await browser.newContext({
+      viewport: { width: 1280, height: 840 },
+      deviceScaleFactor: 1,
+      storageState: storageStatePath,
+    })
+    const contPage = await contCtx.newPage()
+    await contPage.goto(`${ORIGIN}/`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60_000,
+    })
+    await contPage.waitForFunction(
+      () => Boolean(window.__theoremProductRuntime),
+      null,
+      { timeout: 60_000 },
+    )
+    await contPage.evaluate(async () => {
+      const rt = window.__theoremProductRuntime
+      const draft = 'Unsent synthesis draft preserved across Chat → 3D Spaces.'
+      rt.aui.composer().setText(draft)
+      rt.useComposer.getState().setDraft(draft)
+    })
+    await contPage.waitForTimeout(350)
+    for (let k = 0; k < 4; k++) await snapFrame2(contPage)
+    await contPage.keyboard.press('Alt+Shift+KeyL')
+    await contPage.waitForTimeout(400)
+    for (let k = 0; k < 5; k++) await snapFrame2(contPage)
+    await contPage.goto(`${ORIGIN}/spaces`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60_000,
+    })
+    await contPage.waitForFunction(
+      () => Boolean(window.__theoremProductRuntime),
+      null,
+      { timeout: 60_000 },
+    )
+    await contPage.evaluate((sid) => {
+      const rt = window.__theoremProductRuntime
+      rt.useCanvasView
+        .getState()
+        .enter({ spaceId: sid, title: 'Actuator Assembly & Xanadu Synthesis' })
+      rt.useCanvasView.getState().setSurfaceMode(sid, 'spatial-3d')
+    }, showcaseSpaceId.spaceId)
+    await contPage.waitForSelector('[data-spatial-stage]', { timeout: 30_000 })
+    await contPage.waitForTimeout(450)
+    for (let k = 0; k < 6; k++) await snapFrame2(contPage)
+    await contCtx.close()
+
+    encodeFramesToWebm(
+      videoDir2,
+      join(EVIDENCE_OUT_DIR, 'chat-to-spaces-3d-continuity.webm'),
+      6,
+    )
+
+    // 3. Narrow mobile viewport (`390x844`) on signed-in `/spaces` 3D view
     const narrowCtx = await browser.newContext({
       viewport: { width: 390, height: 844 },
       deviceScaleFactor: 2,
+      storageState: storageStatePath,
     })
     const narrowPage = await narrowCtx.newPage()
-    await narrowPage.goto(`${ORIGIN}/story/spatial-xanadu-studio`, {
+    await narrowPage.goto(`${ORIGIN}/spaces`, {
       waitUntil: 'domcontentloaded',
+      timeout: 60_000,
     })
-    await narrowPage.addStyleTag({ content: hideDevCss })
-    await narrowPage.waitForSelector('[data-story="spatial-xanadu-studio"]', {
+    await narrowPage.waitForFunction(
+      () => Boolean(window.__theoremProductRuntime),
+      null,
+      { timeout: 60_000 },
+    )
+    await narrowPage.evaluate((sid) => {
+      document.documentElement.classList.remove('dark')
+      const rt = window.__theoremProductRuntime
+      rt.useCanvasView
+        .getState()
+        .enter({ spaceId: sid, title: 'Actuator Assembly & Xanadu Synthesis' })
+      rt.useCanvasView.getState().setSurfaceMode(sid, 'spatial-3d')
+    }, showcaseSpaceId.spaceId)
+    await narrowPage.waitForSelector('[data-spatial-stage]', {
       timeout: 30_000,
     })
-    await narrowPage.waitForSelector(
-      '[data-spatial-stage][data-spatial-backend="webgl2"]',
-      { timeout: 30_000 },
-    )
-    await narrowPage.evaluate(() => {
-      document.documentElement.classList.remove('dark')
-    })
-    await narrowPage.waitForTimeout(350)
+    await narrowPage.waitForTimeout(450)
     await narrowPage.screenshot({
-      path: join(EVIDENCE_OUT_DIR, 'reference-studio-fixture-narrow-light.png'),
+      path: join(EVIDENCE_OUT_DIR, 'spaces-3d-narrow-light.png'),
       type: 'png',
     })
     await narrowCtx.close()
 
-    // 3. Appearance Settings with CDF 1.2 Design Profile Preview/Commit/Import controls (Light & Dark)
+    // 4. Signed-in `/settings/appearance` with CDF 1.2 Design Profile controls (Light & Dark)
     const settingsCtx = await browser.newContext({
       viewport: { width: 1280, height: 900 },
       deviceScaleFactor: 2,
+      storageState: storageStatePath,
     })
     const settingsPage = await settingsCtx.newPage()
-    await settingsPage.goto(`${ORIGIN}/story/settings-appearance`, {
+    await settingsPage.goto(`${ORIGIN}/settings/appearance`, {
       waitUntil: 'domcontentloaded',
+      timeout: 60_000,
     })
-    await settingsPage.addStyleTag({ content: hideDevCss })
     await settingsPage.waitForSelector('[aria-label="Design profile"]', {
       timeout: 30_000,
     })
-    await settingsPage.locator('[aria-label="Design profile"]').scrollIntoViewIfNeeded()
+    await settingsPage
+      .locator('[aria-label="Design profile"]')
+      .scrollIntoViewIfNeeded()
     await settingsPage.evaluate(() => {
       document.documentElement.classList.remove('dark')
     })
@@ -231,8 +537,19 @@ async function captureReviewRenders() {
       type: 'png',
     })
     await settingsCtx.close()
+
+    // Remove obsolete story-fixture screenshots so no fixture image sits beside product renders
+    for (const oldName of [
+      'reference-studio-fixture-dark.png',
+      'reference-studio-fixture-orbited-dark.png',
+      'reference-studio-fixture-light.png',
+      'reference-studio-fixture-narrow-light.png',
+    ]) {
+      rmSync(join(EVIDENCE_OUT_DIR, oldName), { force: true })
+    }
   } finally {
     await browser.close()
+    rmSync(videoScratch, { recursive: true, force: true })
   }
 }
 
@@ -246,32 +563,85 @@ async function main() {
   }
   const skipRenders = process.argv.includes('--skip-renders')
 
-  const alreadyUp = await waitForServer(`${ORIGIN}/stories.json`, 1200)
-  let viteProc = null
+  if (!existsSync(join(REPO_ROOT, 'src/terminal-wasm/theorem_terminal.js'))) {
+    process.stdout.write('Building terminal WASM bindings (terminal/build.sh)...\n')
+    execFileSync('sh', ['terminal/build.sh'], {
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+    })
+  }
+  if (!existsSync(join(REPO_ROOT, 'src/spatial-wasm/theorem_spatial_cadrs.js'))) {
+    process.stdout.write('Building CADrs spatial WASM bindings (spatial/build.sh)...\n')
+    execFileSync('sh', ['spatial/build.sh'], {
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+    })
+  }
 
-  if (!alreadyUp) {
-    if (!existsSync(join(REPO_ROOT, 'src/terminal-wasm/theorem_terminal.js'))) {
-      process.stdout.write('Building terminal WASM bindings (terminal/build.sh)...\n')
-      execFileSync('sh', ['terminal/build.sh'], { cwd: REPO_ROOT, stdio: 'inherit' })
+  const scratchDir =
+    process.env.THEOREM_ACCEPTANCE_SCRATCH_DIR ||
+    mkdtempSync(join(tmpdir(), 'theorem-cdf12-ssx10-run-'))
+  mkdirSync(scratchDir, { recursive: true })
+  const storageStatePath = join(scratchDir, 'storage-state.json')
+
+  const bootstrapStatus = await waitForHttp(
+    `${ORIGIN}/api/chat/v1/bootstrap`,
+    [200, 401],
+    1500,
+  )
+  let stackProc = null
+  let stackDataDir = null
+
+  if (!bootstrapStatus) {
+    if (!existsSync(SERVER_BIN)) {
+      throw new Error(
+        `Built rustyred-thg-server binary not found at "${SERVER_BIN}". Set E2E_SERVER_BIN.`,
+      )
     }
-    process.stdout.write(`Starting live Theorem-UI Vite server at ${ORIGIN}...\n`)
-    viteProc = spawn(
+    stackDataDir = mkdtempSync(join(tmpdir(), 'theorem-acceptance-e2e-data-'))
+    process.stdout.write(
+      `Booting full signed-in Theorem stack (UI ${ORIGIN}, API :${API_PORT})...\n`,
+    )
+    stackProc = spawn(
       process.execPath,
-      ['node_modules/vite/bin/vite.js', 'dev', '--host', '127.0.0.1', '--port', String(PORT)],
+      ['scripts/e2e/stack.mjs'],
       {
         cwd: REPO_ROOT,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, BROWSER: 'none' },
+        env: {
+          ...process.env,
+          BROWSER: 'none',
+          E2E_SERVER_BIN: SERVER_BIN,
+          E2E_DATA_DIR: stackDataDir,
+          E2E_UI_PORT: String(UI_PORT),
+          E2E_API_PORT: String(API_PORT),
+          E2E_IDENTITY_PORT: String(IDENTITY_PORT),
+          E2E_SCRIPTED_PORT: String(SCRIPTED_PORT),
+          E2E_SCRIPTED_MODEL: '1',
+        },
       },
     )
-    const ready = await waitForServer(`${ORIGIN}/stories.json`, 45_000)
-    if (!ready) {
-      viteProc.kill('SIGTERM')
-      throw new Error(`Theorem-UI Vite dev server failed to start at ${ORIGIN}`)
+    let stackErr = ''
+    stackProc.stderr.on('data', (d) => {
+      stackErr += d.toString()
+    })
+    const readyStatus = await waitForHttp(
+      `${ORIGIN}/api/chat/v1/bootstrap`,
+      [200, 401],
+      120_000,
+    )
+    if (!readyStatus) {
+      stackProc.kill('SIGTERM')
+      throw new Error(
+        `Signed-in Theorem stack failed to start at ${ORIGIN}.\n${stackErr}`,
+      )
     }
   }
 
   try {
+    process.stdout.write(`Signing in test tenant on ${ORIGIN}...\n`)
+    await signInAndSaveStorageState(storageStatePath)
+
     const gitCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
       cwd: REPO_ROOT,
       encoding: 'utf-8',
@@ -283,16 +653,42 @@ async function main() {
     const buildId = dirtyStat
       ? `theorem-ui-worktree-${gitCommit.slice(0, 12)}-dirty`
       : `theorem-ui-${gitCommit.slice(0, 12)}`
+
+    const candidates = [
+      {
+        repository: 'Theoremrs/Theorem-UI',
+        commit: gitCommit,
+        build_id: buildId,
+      },
+    ]
+    if (existsSync(join(SERVER_REPO, '.git'))) {
+      try {
+        const serverCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+          cwd: SERVER_REPO,
+          encoding: 'utf-8',
+        }).trim()
+        if (/^[0-9a-f]{40}$/.test(serverCommit)) {
+          candidates.push({
+            repository: 'Theoremrs/Theorem',
+            commit: serverCommit,
+            build_id: `rustyred-thg-server-${serverCommit.slice(0, 12)}`,
+          })
+        }
+      } catch {
+        // single repo binding if server git metadata unavailable
+      }
+    }
+    candidates.push({
+      repository: 'netrondev/cadrs',
+      commit: 'ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec',
+      build_id: 'theorem-spatial-cadrs-wasm32-ac77606c3d56',
+    })
+
     const chromeVersion = execFileSync(CHROME_EXECUTABLE, ['--version'], {
       encoding: 'utf-8',
     }).trim()
     const adapterBytes = readFileSync(ADAPTER_MJS)
     const adapterSha256 = sha256Hex(adapterBytes)
-
-    const scratchDir =
-      process.env.THEOREM_ACCEPTANCE_SCRATCH_DIR ||
-      mkdtempSync(join(tmpdir(), 'theorem-cdf12-ssx10-run-'))
-    mkdirSync(scratchDir, { recursive: true })
 
     const candidateJsonPath = join(scratchDir, 'candidate.json')
     const fontPinsJsonPath = join(scratchDir, 'font-pins.json')
@@ -302,20 +698,14 @@ async function main() {
     const candidateConfig = {
       schema: 'theorem.acceptance.candidate/1',
       status: 'configured',
-      candidates: [
-        {
-          repository: 'Theoremrs/Theorem-UI',
-          commit: gitCommit,
-          build_id: buildId,
-        },
-      ],
+      candidates,
       adapter: {
-        id: 'theorem-ui-playwright-chrome-adapter',
-        revision: '1.0.0',
+        id: 'theorem-ui-signed-in-playwright-chrome-adapter',
+        revision: '2.0.0',
         sha256: adapterSha256,
       },
       environment: {
-        id: `darwin-${process.arch}-chrome-webgl2`,
+        id: `darwin-${process.arch}-chrome-webgl2-live-stack`,
         platform: `${process.platform}-${process.arch}`,
         host_version: chromeVersion,
         renderer: 'webgl2',
@@ -379,6 +769,7 @@ async function main() {
       env: {
         ...process.env,
         THEOREM_ACCEPTANCE_ORIGIN: ORIGIN,
+        THEOREM_ACCEPTANCE_STORAGE_STATE: storageStatePath,
         E2E_CHROMIUM: CHROME_EXECUTABLE,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -406,28 +797,40 @@ async function main() {
         `  [${s.id}] ${s.probe_status.toUpperCase()} (${(s.cases || []).length - failedCases.length}/${(s.cases || []).length} cases)${s.reason ? ` — ${s.reason}` : ''}\n`,
       )
       for (const fc of failedCases) {
-        process.stdout.write(`    - ${fc.case_id}: ${fc.status} — ${fc.reason || ''}\n`)
+        process.stdout.write(
+          `    - ${fc.case_id}: ${fc.status} — ${fc.reason || ''}\n`,
+        )
       }
     }
 
-    // Save portable summary report into docs/plans/evidence/design-spatial-xanadu-2026-12-10/
     if (onlyArgs.length === 0) {
       mkdirSync(EVIDENCE_OUT_DIR, { recursive: true })
-      copyFileSync(scratchReportPath, join(EVIDENCE_OUT_DIR, 'candidate-probes.json'))
+      copyFileSync(
+        scratchReportPath,
+        join(EVIDENCE_OUT_DIR, 'candidate-probes.json'),
+      )
     }
 
     if (!skipRenders && onlyArgs.length === 0) {
-      process.stdout.write('Capturing reference studio fixture and Settings renders...\n')
-      await captureReviewRenders()
-      process.stdout.write(`Saved renders and candidate-probes.json to ${EVIDENCE_OUT_DIR}\n`)
+      process.stdout.write(
+        'Capturing signed-in product screenshots and WebM recordings...\n',
+      )
+      await captureProductReviewRenders(storageStatePath)
+      process.stdout.write(
+        `Saved signed-in renders, WebM videos, and candidate-probes.json to ${EVIDENCE_OUT_DIR}\n`,
+      )
     }
 
     if (exitCode !== 0) {
       process.exitCode = exitCode
     }
   } finally {
-    if (viteProc) {
-      viteProc.kill('SIGTERM')
+    if (stackProc) {
+      stackProc.kill('SIGTERM')
+      await new Promise((r) => setTimeout(r, 600))
+    }
+    if (stackDataDir) {
+      rmSync(stackDataDir, { recursive: true, force: true })
     }
   }
 }

@@ -8,6 +8,10 @@ import type * as React from "react";
 import { useMenuGlass } from "@/components/glass/menu-glass";
 import { useComposedRefs } from "@/lib/composition";
 import { Icon } from "@/components/icons";
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+} from "@/components/ui/cdf-profile-scope";
 import { cn } from "@/lib/utils";
 
 export const MenuCreateHandle: typeof MenuPrimitive.createHandle =
@@ -43,6 +47,7 @@ export function MenuPopup({
   anchor,
   portalProps,
   ref,
+  style,
   ...props
 }: MenuPrimitive.Popup.Props & {
   align?: MenuPrimitive.Positioner.Props["align"];
@@ -56,6 +61,7 @@ export function MenuPopup({
   // that surface's glass.
   const { attach: glassRef, className: glassClass } = useMenuGlass();
   const popupRef = useComposedRefs(ref, glassRef);
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes();
   return (
     <MenuPortal {...portalProps}>
       <MenuPrimitive.Positioner
@@ -81,7 +87,9 @@ export function MenuPopup({
           data-appearance-radius-role="field"
           data-appearance-recipe="ui.label"
           data-surface-role="popover"
+          {...dataAttributes}
           {...appearancePair('primary', 'popover')}
+          style={mergeCdfPortalStyle(scopeStyle, style)}
           {...props}
         >
           <div className="max-h-(--available-height) w-full overflow-y-auto p-1">

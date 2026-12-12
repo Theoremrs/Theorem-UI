@@ -97,6 +97,16 @@
   --appearance-prose-measure: var(--appearance-measure-wide);
 }
 
+/* CDF 1.2 constructive rhythm binding (CDF12-R03..06, R10, R30):
+   `compat-current` retains the v1 pixel rhythm above; active CDF 1.2 profiles
+   and local `<CdfProfileScope>` subtrees drive `--appearance-gap-group` and
+   `--appearance-gap-related` from the resolved profile's `--cdf-group-gap`. */
+:root[data-cdf-profile]:not([data-cdf-profile='compat-current']),
+[data-cdf-scope]:not([data-cdf-profile='compat-current']) {
+  --appearance-gap-group: var(--cdf-group-gap);
+  --appearance-gap-related: calc(0.5 * var(--cdf-group-gap));
+}
+
 /* Settings: the page, its sections and their rows read the density contract
    (models/settings/charts handoff section 6). One group step is the rhythm:
    a row is padded by it, a section is set off by it, and the page by two, so

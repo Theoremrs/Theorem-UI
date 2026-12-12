@@ -18,6 +18,8 @@ import {
 } from '@/components/coss/command'
 import { useMenuGlass } from '@/components/glass/menu-glass'
 import { Icon } from '@/components/icons'
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
+import { appearancePair } from '@/lib/appearance-policy'
 import { SETTINGS_GROUPS } from '@/components/settings/sections'
 import { useCatalogEntries } from '@/lib/theorem/catalog'
 import {
@@ -405,6 +407,7 @@ export function CommandPalette() {
   useHotkey()
   const open = useCommandPalette((s) => s.open)
   const setOpen = useCommandPalette((s) => s.setOpen)
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   return (
     <CommandDialog
       open={open}
@@ -421,7 +424,13 @@ export function CommandPalette() {
         <CommandDialogViewport>
           <Dialog.Popup
             aria-label="Command palette"
-            className="w-full max-w-xl outline-none transition-[scale,opacity] duration-(--duration-snap) ease-snap data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0"
+            data-appearance-part="popover"
+            data-appearance-recipe="ui.label"
+            data-surface-role="popover"
+            {...dataAttributes}
+            {...appearancePair('primary', 'popover')}
+            style={scopeStyle}
+            className="w-full max-w-xl overscroll-contain outline-none transition-[scale,opacity] duration-(--duration-snap) ease-snap data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0"
           >
             {open && <Palette close={() => setOpen(false)} />}
           </Dialog.Popup>

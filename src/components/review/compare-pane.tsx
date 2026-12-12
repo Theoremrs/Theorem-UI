@@ -9,6 +9,11 @@ import { CheckboxPrimitive } from '@/components/coss/checkbox'
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/coss/menu'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
+import {
+  dispatchCdfSurfaceCommand,
+  useRegisterCdfSurfaceCommand,
+} from '@/lib/cdf/surface-commands'
 import { popIn } from '@/lib/motion'
 import { describeError } from '@/lib/theorem/client'
 import {
@@ -566,7 +571,31 @@ export function ComparePane({
   className?: string
 }) {
   const { data: review, error } = useReview(reviewId)
+  const cdfProfile = useScopedCdfProfile()
   const cancel = useCancelReview(reviewId)
+  const [localExpanded, setLocalExpanded] = useState(expanded)
+  const effectiveExpanded = onExpandedChange ? expanded : localExpanded
+  const setEffectiveExpanded = (next: boolean) => {
+    setLocalExpanded(next)
+    onExpandedChange?.(next)
+  }
+  useRegisterCdfSurfaceCommand({
+    surfaceKey: 'review',
+    commandId: 'review.toggle-expanded',
+    shortcut: 'Alt+Shift+E',
+    toggleValue: effectiveExpanded,
+    onSetToggle: setEffectiveExpanded,
+  })
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.altKey && event.shiftKey && event.code === 'KeyE') {
+        event.preventDefault()
+        dispatchCdfSurfaceCommand('review.toggle-expanded', 'keyboard')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
   const shell = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (shell.current) popIn(shell.current, { from: 0.97, ease: 'settle' })
@@ -576,6 +605,12 @@ export function ComparePane({
   return (
     <div
       ref={shell}
+      data-cdf-surface="diff-review-compare"
+      data-surface-role="artifact"
+      data-cdf-role-surface="review"
+      data-cdf-role="surface"
+      data-cdf-profile={cdfProfile.profileId}
+      data-cdf-profile-revision={cdfProfile.profileRevision}
       className={cn(
         '@container flex h-full flex-col bg-artifact text-ink',
         className,
@@ -583,8 +618,13 @@ export function ComparePane({
     >
       <header className="flex h-11 shrink-0 items-center gap-0.5 ps-4 pe-2">
         <h2 className="text-md font-semibold">Compare</h2>
-        <span className="min-w-0 flex-1 truncate ps-2 text-md text-ink-muted">
-          {review?.title}
+        <span
+          data-cdf-role="body"
+          data-cdf-profile={cdfProfile.profileId}
+          data-appearance-recipe="prose"
+          className="min-w-0 flex-1 truncate ps-2 text-ink-muted"
+        >
+          {review?.title ?? 'Review comparison'}
         </span>
         {count !== undefined && (
           <span className="shrink-0 px-1.5 text-sm text-ink-muted tabular-nums">
@@ -607,18 +647,22 @@ export function ComparePane({
             </MenuPopup>
           </Menu>
         )}
-        {onExpandedChange && (
-          <button
-            type="button"
-            aria-label={expanded ? 'Restore layout' : 'Compare side by side'}
-            title={expanded ? 'Restore layout' : 'Compare side by side'}
-            aria-pressed={expanded}
-            className={cn(paneButton, expanded && 'bg-selected')}
-            onClick={() => onExpandedChange(!expanded)}
-          >
-            <Icon.Expand className="size-4" />
-          </button>
-        )}
+        <button
+          type="button"
+          data-cdf-role="primary-action"
+          data-cdf-profile={cdfProfile.profileId}
+          aria-label={
+            effectiveExpanded ? 'Restore layout' : 'Compare side by side'
+          }
+          title={effectiveExpanded ? 'Restore layout' : 'Compare side by side'}
+          aria-pressed={effectiveExpanded}
+          className={cn(paneButton, effectiveExpanded && 'bg-selected')}
+          onClick={() =>
+            dispatchCdfSurfaceCommand('review.toggle-expanded', 'ui')
+          }
+        >
+          <Icon.Expand className="size-4" />
+        </button>
         {onDetach && (
           <button
             type="button"
@@ -630,20 +674,24 @@ export function ComparePane({
             <Icon.Detach className="size-4" />
           </button>
         )}
-        {onClose && (
-          <button
-            type="button"
-            aria-label="Close"
-            title="Close. Your draft stays."
-            className={paneButton}
-            onClick={onClose}
-          >
-            <Icon.X className="size-4" />
-          </button>
-        )}
+        <button
+          type="button"
+          data-cdf-role="focus-indicator"
+          data-cdf-profile={cdfProfile.profileId}
+          aria-label="Close"
+          title="Close. Your draft stays."
+          className={paneButton}
+          onClick={() => onClose?.()}
+        >
+          <Icon.X className="size-4" />
+        </button>
       </header>
       {review ? (
-        <Loaded review={review} standalone={standalone} expanded={expanded} />
+        <Loaded
+          review={review}
+          standalone={standalone}
+          expanded={effectiveExpanded}
+        />
       ) : (
         error && (
           <p role="alert" className="p-4 text-sm text-error-ink">

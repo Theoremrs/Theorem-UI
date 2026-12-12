@@ -7,6 +7,7 @@ import { ConversationRecipientProvider } from '@/lib/theorem/conversation-recipi
 import { CapabilityRecordsPublication } from '@/lib/artifacts/capabilities/publication'
 import { PreferencesSync } from '@/lib/theorem/models'
 import { TheoremRuntimeProvider } from '@/lib/theorem/runtime'
+import { SpatialRuntimeBridge } from '@/lib/theorem/spatial-runtime-bridge'
 import { ChatShell } from './chat-shell'
 import { CommandPalette } from './command-palette'
 import { useShellMode } from './modes'
@@ -34,6 +35,7 @@ export default function SignedInChat({
       onThreadIdChange={onThreadIdChange}
     >
       <ConversationRecipientProvider>
+        <SpatialRuntimeBridge projectId={projectId} threadId={threadId} />
         <ChatShell projectId={projectId} threadId={threadId} />
         {/* Owns every live artifact runtime above the answer, the dock and the
             expanded view, so moving between them never starts one again. */}

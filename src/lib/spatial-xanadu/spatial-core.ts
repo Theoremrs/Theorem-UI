@@ -3,7 +3,14 @@
 // right-handed Z-up product default + explicit right-handed Y-up conversion, perspective
 // and orthographic camera projections, depth-preserving unprojection, analytic ray/plane
 // & ray/AABB intersection, adaptive 1-2-5 world grid selection with zoom hysteresis, and
-// occlusion-aware safe work-area framing.
+// occlusion-aware safe work-area framing. Backed by the shared CADrs Rust/WebAssembly
+// camera & ground-grid core (`./cadrs-wasm`) when initialized.
+
+import {
+  cadrsGridStepForSync,
+  cadrsPanCameraSync,
+  cadrsZoomCameraAtSync,
+} from './cadrs-wasm'
 
 export type CoordinateBasis = 'right-handed-z-up' | 'right-handed-y-up'
 
@@ -409,8 +416,11 @@ export function panCamera(
   deltaCssY: number,
   viewport: ViewportContract,
 ): SpatialCameraState {
-  const { eye, right, up } = computeCameraBasis(camera)
   const [, , , h] = viewport.viewportCss
+  const cadrsPanned = cadrsPanCameraSync(camera, deltaCssX, deltaCssY, h)
+  if (cadrsPanned) return cadrsPanned
+
+  const { eye, right, up } = computeCameraBasis(camera)
   const dist = vec3Length(vec3Sub(camera.pivot, eye))
   const visibleHeight =
     camera.projection === 'perspective'
@@ -435,6 +445,14 @@ export function zoomCameraFocusPreserving(
   viewport: ViewportContract,
 ): SpatialCameraState {
   const clampedFactor = Math.min(10, Math.max(0.1, zoomFactor))
+  const cadrsZoomed = cadrsZoomCameraAtSync(
+    camera,
+    clampedFactor,
+    cursorCss,
+    viewport.viewportCss,
+  )
+  if (cadrsZoomed) return cadrsZoomed
+
   const groundNormal: Vec3 =
     camera.basis === 'right-handed-z-up' ? [0, 0, 1] : [0, 1, 0]
   const beforeRay = screenCssToRay(cursorCss, camera, viewport)
@@ -616,6 +634,7 @@ export function selectAdaptiveGridStep(params: {
       : params.camera.orthoHeightScene
   const s = visibleHeightScene / Math.max(1, params.viewportCssHeight)
   const ideal = Math.max(1e-9, s * targetPx)
+  const cadrsStep = cadrsGridStepForSync(s, targetPx)
 
   const expFloor = Math.floor(Math.log10(ideal))
   const candidates: Array<{ step: number; mantissa: 1 | 2 | 5; exponent: number }> =
@@ -631,12 +650,19 @@ export function selectAdaptiveGridStep(params: {
 
   let best: { step: number; mantissa: 1 | 2 | 5; exponent: number } =
     candidates[0] ?? { step: 1, mantissa: 1, exponent: 0 }
-  let bestLogDist = Math.abs(Math.log(best.step / ideal))
-  for (const c of candidates) {
-    const d = Math.abs(Math.log(c.step / ideal))
-    if (d < bestLogDist) {
-      best = c
-      bestLogDist = d
+  if (cadrsStep !== null && Number.isFinite(cadrsStep) && cadrsStep > 0) {
+    const matchedCadrs = candidates.find(
+      (c) => Math.abs(c.step - cadrsStep) <= c.step * 1e-4,
+    )
+    if (matchedCadrs) best = matchedCadrs
+  } else {
+    let bestLogDist = Math.abs(Math.log(best.step / ideal))
+    for (const c of candidates) {
+      const d = Math.abs(Math.log(c.step / ideal))
+      if (d < bestLogDist) {
+        best = c
+        bestLogDist = d
+      }
     }
   }
 

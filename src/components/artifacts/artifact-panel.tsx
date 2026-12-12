@@ -140,6 +140,8 @@ export function ArtifactPanel({
     return (
       <section
         aria-label="Artifact revision"
+        data-cdf-surface="artifacts-and-inspectors"
+        data-surface-role="artifact"
         className={cn(
           'flex h-full flex-col items-center justify-center gap-3 bg-artifact px-6 text-center text-sm text-ink-muted',
           className,
@@ -218,6 +220,7 @@ export function ArtifactPanel({
     <CanvasSplitDocument
       ref={sectionRef}
       role="region"
+      data-cdf-surface="artifacts-and-inspectors"
       data-appearance-part="artifact"
       data-appearance-radius-role="artifact"
       data-surface-role="artifact"

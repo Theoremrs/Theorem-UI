@@ -8,6 +8,12 @@
 //   fenced revision-checked edits, and explicit causal execution (`RUN`).
 
 import { canonicalJsonString, sha256Hex } from './sha256'
+import {
+  evaluateCadrsSolidSync,
+  isCadrsWasmReady,
+  resolveCadrsSelectorSync,
+} from './cadrs-wasm'
+import type { CadrsEvaluatedSolid, CadrsEvaluatedSubentity } from './cadrs-wasm'
 import type { Vec3 } from './spatial-core'
 import { vec3Cross, vec3Dot, vec3Length, vec3Normalize, vec3Sub } from './spatial-core'
 
@@ -35,6 +41,9 @@ export type CadSubentityRecord = {
   featureOrigin: string
   normalApprox: Vec3
   areaApprox: number
+  /** Persistent CADrs `FaceName` when evaluated through `cadrs_kernel`. */
+  cadrsFaceName?: unknown
+  semanticAlias?: string
 }
 
 export type CadCanonicalObject = {
@@ -43,6 +52,8 @@ export type CadCanonicalObject = {
   name: string
   solidKind: CadSolidKind
   declaredUnit: 'mm' | 'm' | 'wu'
+  /** Kernel backing this evaluated B-rep (`cadrs_kernel/default` when Wasm is initialized). */
+  kernelName?: string
   /** Domain-local transform (identity unless explicitly edited by a domain transform command). */
   objectTransform: [
     number, number, number, number,
@@ -60,9 +71,13 @@ export type CadCanonicalObject = {
   subentityHistory: Readonly<
     Record<
       string,
-      | { status: 'remapped'; to: string }
-      | { status: 'ambiguous'; candidates: readonly string[] }
-      | { status: 'removed' }
+      | { status: 'remapped'; to: string; previousFaceName?: unknown }
+      | {
+          status: 'ambiguous'
+          candidates: readonly string[]
+          previousFaceName?: unknown
+        }
+      | { status: 'removed'; previousFaceName?: unknown }
     >
   >
   analyticalVolume: number
@@ -258,6 +273,43 @@ function canonicalSourcePayload(
   })
 }
 
+function evaluateThroughCadrsIfReady(
+  solidKind: CadSolidKind,
+  parameters: CadParameters,
+): CadrsEvaluatedSolid | null {
+  if (!isCadrsWasmReady()) return null
+  try {
+    return evaluateCadrsSolidSync({
+      solidKind,
+      width: parameters.width,
+      depth: parameters.depth,
+      height: parameters.height,
+      boreRadius: parameters.boreRadius,
+      chamfer: parameters.chamfer,
+      stiffenerRib: parameters.stiffenerRib,
+      splitTopFace: Boolean(parameters.splitTopFace),
+      scaleFactor: parameters.scaleFactor ?? 1,
+    })
+  } catch {
+    return null
+  }
+}
+
+function subentitiesFromCadrs(
+  subentities: readonly CadrsEvaluatedSubentity[],
+): CadSubentityRecord[] {
+  return subentities.map((s) => ({
+    selector: s.selector,
+    kind: s.kind,
+    label: s.label,
+    featureOrigin: s.featureOrigin,
+    normalApprox: s.normalApprox,
+    areaApprox: s.areaApprox,
+    cadrsFaceName: s.faceName,
+    semanticAlias: s.semanticAlias,
+  }))
+}
+
 export function createCadCanonicalObject(params: {
   objectId: string
   name: string
@@ -289,22 +341,30 @@ export function createCadCanonicalObject(params: {
   const sourceSha256 = sha256Hex(sourceJson)
   const revisionCounter = 1
   const revision = `rev:${params.objectId}:${revisionCounter}:${sourceSha256.slice(0, 12)}`
+  const cadrs = evaluateThroughCadrsIfReady(solidKind, fullParams)
   return {
     schema: 'theorem.cad-solid/1',
     objectId: params.objectId,
     name: params.name,
     solidKind,
     declaredUnit,
+    kernelName: cadrs?.kernel ?? 'parametric-fallback',
     objectTransform: [...IDENTITY_MAT4],
     parameters: fullParams,
     revision,
     revisionCounter,
     sourceJson,
     sourceSha256,
-    subentities: computeSubentities(solidKind, fullParams),
+    subentities: cadrs
+      ? subentitiesFromCadrs(cadrs.subentities)
+      : computeSubentities(solidKind, fullParams),
     subentityHistory: {},
-    analyticalVolume: computeAnalyticalVolume(solidKind, fullParams),
-    aabbLocal: computeLocalAabb(fullParams),
+    analyticalVolume: cadrs
+      ? cadrs.analyticalVolume
+      : computeAnalyticalVolume(solidKind, fullParams),
+    aabbLocal: cadrs
+      ? { min: cadrs.aabbLocalMin, max: cadrs.aabbLocalMax }
+      : computeLocalAabb(fullParams),
   }
 }
 
@@ -331,10 +391,16 @@ export function resolveCadSubentity(
   object: CadCanonicalObject,
   selector: string,
 ): SubentityResolution {
-  const exact = object.subentities.find((s) => s.selector === selector)
+  const normalizedSelector =
+    selector === 'face:chamfer-bevel' ? 'face:chamfer-rim' : selector
+  const exact = object.subentities.find(
+    (s) => s.selector === normalizedSelector || s.selector === selector,
+  )
   if (exact) return { status: 'exact', selector: exact.selector, record: exact }
 
-  const hist = object.subentityHistory[selector]
+  const hist =
+    object.subentityHistory[normalizedSelector] ??
+    object.subentityHistory[selector]
   if (hist?.status === 'remapped') {
     const target = object.subentities.find((s) => s.selector === hist.to)
     if (target) {
@@ -346,6 +412,55 @@ export function resolveCadSubentity(
       }
     }
   }
+
+  // Consult `cadrs_kernel::naming::resolve` when a previous persistent `FaceName` was recorded.
+  if (
+    isCadrsWasmReady() &&
+    hist?.previousFaceName !== undefined &&
+    object.subentities.some((s) => s.cadrsFaceName !== undefined)
+  ) {
+    const cadrsSubs: CadrsEvaluatedSubentity[] = object.subentities
+      .filter((s) => s.cadrsFaceName !== undefined)
+      .map((s) => ({
+        selector: s.selector,
+        faceName: s.cadrsFaceName,
+        semanticAlias: s.semanticAlias ?? s.selector,
+        kind: s.kind,
+        label: s.label,
+        featureOrigin: s.featureOrigin,
+        normalApprox: s.normalApprox,
+        areaApprox: s.areaApprox,
+      }))
+    const cadrsRes = resolveCadrsSelectorSync({
+      targetSelector: normalizedSelector,
+      previousFaceName: hist.previousFaceName,
+      currentSubentities: cadrsSubs,
+    })
+    if (cadrsRes?.status === 'remapped' && cadrsRes.resolvedSelector) {
+      const target = object.subentities.find(
+        (s) => s.selector === cadrsRes.resolvedSelector,
+      )
+      if (target) {
+        return {
+          status: 'remapped',
+          requestedSelector: selector,
+          selector: target.selector,
+          record: target,
+        }
+      }
+    }
+    if (cadrsRes?.status === 'ambiguous') {
+      return {
+        status: 'ambiguous',
+        requestedSelector: selector,
+        candidates: cadrsRes.candidates,
+      }
+    }
+    if (cadrsRes?.status === 'missing') {
+      return { status: 'missing', requestedSelector: selector }
+    }
+  }
+
   if (hist?.status === 'ambiguous') {
     return {
       status: 'ambiguous',
@@ -373,26 +488,38 @@ export function mutateCadObjectCanonical(
     ...patch.parameters,
   }
   const nextTransform = patch.objectTransform ?? current.objectTransform
-  const nextSubentities = computeSubentities(current.solidKind, nextParams)
+  const cadrs = evaluateThroughCadrsIfReady(current.solidKind, nextParams)
+  const nextSubentities = cadrs
+    ? subentitiesFromCadrs(cadrs.subentities)
+    : computeSubentities(current.solidKind, nextParams)
   const nextHistory = { ...current.subentityHistory }
 
   if (!current.parameters.splitTopFace && nextParams.splitTopFace) {
+    const prevTop = current.subentities.find((s) => s.selector === 'face:base-top')
     nextHistory['face:base-top'] = {
       status: 'ambiguous',
       candidates: ['face:base-top-left', 'face:base-top-right'],
+      previousFaceName: prevTop?.cadrsFaceName,
     }
   }
   for (const prev of current.subentities) {
     if (!nextSubentities.some((s) => s.selector === prev.selector)) {
       if (!(prev.selector in nextHistory)) {
-        nextHistory[prev.selector] = { status: 'removed' }
+        nextHistory[prev.selector] = {
+          status: 'removed',
+          previousFaceName: prev.cadrsFaceName,
+        }
       }
     }
   }
   if (patch.renameSubentity) {
+    const prevFrom = current.subentities.find(
+      (s) => s.selector === patch.renameSubentity!.from,
+    )
     nextHistory[patch.renameSubentity.from] = {
       status: 'remapped',
       to: patch.renameSubentity.to,
+      previousFaceName: prevFrom?.cadrsFaceName,
     }
   }
 
@@ -410,6 +537,7 @@ export function mutateCadObjectCanonical(
 
   return {
     ...current,
+    kernelName: cadrs?.kernel ?? current.kernelName ?? 'parametric-fallback',
     parameters: nextParams,
     objectTransform: [...nextTransform],
     revision,
@@ -418,8 +546,12 @@ export function mutateCadObjectCanonical(
     sourceSha256,
     subentities: nextSubentities,
     subentityHistory: nextHistory,
-    analyticalVolume: computeAnalyticalVolume(current.solidKind, nextParams),
-    aabbLocal: computeLocalAabb(nextParams),
+    analyticalVolume: cadrs
+      ? cadrs.analyticalVolume
+      : computeAnalyticalVolume(current.solidKind, nextParams),
+    aabbLocal: cadrs
+      ? { min: cadrs.aabbLocalMin, max: cadrs.aabbLocalMax }
+      : computeLocalAabb(nextParams),
   }
 }
 
@@ -572,6 +704,19 @@ export function buildCadSolidMesh(
   object: CadCanonicalObject,
   radialSegments = 28,
 ): CadGeneratedMesh {
+  const cadrs = evaluateThroughCadrsIfReady(object.solidKind, object.parameters)
+  if (cadrs && cadrs.triangleCount > 0) {
+    return {
+      positions: cadrs.positions,
+      normals: cadrs.normals,
+      indices: cadrs.indices,
+      triangleSubentityIndex: cadrs.triangleSubentityIndex,
+      triangleSelectors: cadrs.triangleSelectors,
+      creaseSegmentPositions: cadrs.creaseSegmentPositions,
+      triangleCount: cadrs.triangleCount,
+      aabb: { min: cadrs.aabbLocalMin, max: cadrs.aabbLocalMax },
+    }
+  }
   const p = object.parameters
   const s = p.scaleFactor ?? 1
   const positions: number[] = []

@@ -27,10 +27,15 @@ import {
 } from './spatial-core'
 
 export type RendererBackendKind =
+  | 'webgpu'
   | 'webgl2'
   | 'cpu-2d'
   | 'dom-object-list'
   | 'static-preview'
+
+export type GpuLossInjectionMechanism =
+  | 'webgl-lose-context'
+  | 'webgpu-device-destroy'
 
 export type RendererPaletteTheme = {
   dark: boolean
@@ -77,18 +82,26 @@ export const DARK_SPATIAL_THEME: RendererPaletteTheme = {
   selectionHex: '#7ebdf7',
 }
 
+// Adapted from CADrs `crates/cadrs_app/src/ground_grid.wesl` (`ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec`,
+// MIT License, Copyright (c) 2026 Rouan van der Ende): anti-aliased `cover`, `over` premultiplied
+// compositing, `crowd` anti-hatching fade as projected line pitch shrinks toward a pixel, eye-depth
+// `dist_fade`, and grazing `facing` fade.
 const WORLD_GRID_VERTEX_GLSL = /* glsl */ `
 varying vec3 vWorldPos;
+varying vec3 vViewPos;
 void main() {
   vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+  vec4 mvPosition = viewMatrix * worldPosition;
   vWorldPos = worldPosition.xyz;
-  gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  vViewPos = mvPosition.xyz;
+  gl_Position = projectionMatrix * mvPosition;
 }
 `
 
 const WORLD_GRID_FRAGMENT_GLSL = /* glsl */ `
 precision highp float;
 varying vec3 vWorldPos;
+varying vec3 vViewPos;
 
 uniform float uMinorStep;
 uniform float uMajorStep;
@@ -100,46 +113,55 @@ uniform vec3 uMajorColor;
 uniform vec3 uAxisXColor;
 uniform vec3 uAxisYColor;
 
-float gridLineMask(vec2 coord, float stepSize, float widthPx) {
-  vec2 scaled = coord / max(stepSize, 1e-6);
-  vec2 deriv = fwidth(scaled);
-  vec2 dist = abs(fract(scaled - 0.5) - 0.5) / max(deriv, vec2(1e-6));
-  float line = min(dist.x, dist.y);
-  return 1.0 - clamp(line / widthPx, 0.0, 1.0);
+float cover(float dist, float halfWidth) {
+  return clamp(halfWidth + 0.5 - dist, 0.0, 1.0);
+}
+
+vec2 crowdFade(vec2 pxPerCell) {
+  return smoothstep(vec2(3.0), vec2(8.0), pxPerCell);
+}
+
+vec4 over(vec4 top, vec4 bot) {
+  return top + bot * (1.0 - top.a);
 }
 
 void main() {
   vec2 xy = vWorldPos.xy;
+  vec2 fw = max(fwidth(xy), vec2(1e-6));
+
   float distFromPivot = length(xy - uCameraPivot.xy);
-  float radialFade = 1.0 - smoothstep(uFadeRadius * 0.45, uFadeRadius, distFromPivot);
-  if (radialFade <= 0.002) discard;
+  float radialFade = 1.0 - smoothstep(uFadeRadius * 0.35, uFadeRadius, distFromPivot);
+  float eyeDepth = length(vViewPos);
+  float distFade = 1.0 - smoothstep(uFadeRadius * 0.45, uFadeRadius * 1.15, eyeDepth);
 
-  float minorMask = gridLineMask(xy, uMinorStep, 1.15);
-  float majorMask = gridLineMask(xy, uMajorStep, 1.55);
+  vec3 viewDir = normalize(-vViewPos);
+  float facing = smoothstep(0.03, 0.18, abs(viewDir.z));
+  float fade = radialFade * max(distFade, 0.2) * min(uGrazingFade, max(facing, 0.15));
+  if (fade <= 0.002) discard;
 
-  vec2 axisDeriv = max(fwidth(xy), vec2(1e-5));
-  float xAxisMask = 1.0 - clamp(abs(xy.y) / (axisDeriv.y * 1.9), 0.0, 1.0);
-  float yAxisMask = 1.0 - clamp(abs(xy.x) / (axisDeriv.x * 1.9), 0.0, 1.0);
+  float minorStep = max(uMinorStep, 1e-6);
+  float majorStep = max(uMajorStep, minorStep * 2.0);
 
-  vec3 color = uMinorColor;
-  float alpha = minorMask * 0.42;
+  vec2 dMinor = abs(xy - round(xy / minorStep) * minorStep) / fw;
+  vec2 cMinor = crowdFade(vec2(minorStep) / fw);
+  float aMinor = max(cover(dMinor.x, 0.45) * cMinor.x, cover(dMinor.y, 0.45) * cMinor.y) * 0.44;
 
-  if (majorMask > 0.01) {
-    color = mix(color, uMajorColor, majorMask);
-    alpha = max(alpha, majorMask * 0.78);
-  }
-  if (xAxisMask > 0.01) {
-    color = mix(color, uAxisXColor, xAxisMask);
-    alpha = max(alpha, xAxisMask * 0.92);
-  }
-  if (yAxisMask > 0.01) {
-    color = mix(color, uAxisYColor, yAxisMask);
-    alpha = max(alpha, yAxisMask * 0.92);
-  }
+  vec2 dMajor = abs(xy - round(xy / majorStep) * majorStep) / fw;
+  vec2 cMajor = crowdFade(vec2(majorStep) / fw);
+  float aMajor = max(cover(dMajor.x, 0.65) * cMajor.x, cover(dMajor.y, 0.65) * cMajor.y) * 0.80;
 
-  alpha *= radialFade * uGrazingFade;
-  if (alpha <= 0.005) discard;
-  gl_FragColor = vec4(color, alpha);
+  vec2 dAxis = abs(xy) / fw;
+  float aAxisX = cover(dAxis.y, 0.90) * 0.92;
+  float aAxisY = cover(dAxis.x, 0.90) * 0.92;
+
+  vec4 acc = vec4(uMinorColor * aMinor, aMinor);
+  acc = over(vec4(uMajorColor * aMajor, aMajor), acc);
+  acc = over(vec4(uAxisXColor * aAxisX, aAxisX), acc);
+  acc = over(vec4(uAxisYColor * aAxisY, aAxisY), acc);
+
+  acc *= fade;
+  if (acc.a <= 0.004) discard;
+  gl_FragColor = vec4(acc.rgb / max(acc.a, 1e-5), acc.a);
 }
 `
 
@@ -220,6 +242,17 @@ export class SpatialWebGlSceneRenderer {
   readonly mountId: string
   private canvas: HTMLCanvasElement
   private renderer: THREE.WebGLRenderer | null = null
+  private webgpuRenderer: {
+    setPixelRatio: (v: number) => void
+    setSize: (w: number, h: number, updateStyle?: boolean) => void
+    render: (scene: THREE.Scene, camera: THREE.Camera) => void
+    dispose: () => void
+    backend?: { device?: { destroy?: () => void; lost?: Promise<unknown> } }
+  } | null = null
+  private webgpuDevice: { destroy?: () => void; lost?: Promise<unknown> } | null =
+    null
+  private webgpuGridGroup: THREE.Group | null = null
+  private webgpuGridBuiltKey = ''
   private scene: THREE.Scene
   private perspCamera: THREE.PerspectiveCamera
   private orthoCamera: THREE.OrthographicCamera
@@ -261,6 +294,7 @@ export class SpatialWebGlSceneRenderer {
   private lastTheme: RendererPaletteTheme = DARK_SPATIAL_THEME
   private onContextLostCallback?: () => void
   private onContextRestoredCallback?: () => void
+  private onBackendChangedCallback?: (backend: RendererBackendKind) => void
   private handleContextLostBound: (e: Event) => void
   private handleContextRestoredBound: () => void
 
@@ -268,13 +302,16 @@ export class SpatialWebGlSceneRenderer {
     mountId: string
     canvas: HTMLCanvasElement
     forceFallback?: RendererBackendKind
+    preferredBackend?: 'webgl2' | 'webgpu'
     onContextLost?: () => void
     onContextRestored?: () => void
+    onBackendChanged?: (backend: RendererBackendKind) => void
   }) {
     this.mountId = options.mountId
     this.canvas = options.canvas
     this.onContextLostCallback = options.onContextLost
     this.onContextRestoredCallback = options.onContextRestored
+    this.onBackendChangedCallback = options.onBackendChanged
 
     this.scene = new THREE.Scene()
     this.perspCamera = new THREE.PerspectiveCamera(45, 1, 1, 10000)
@@ -303,6 +340,13 @@ export class SpatialWebGlSceneRenderer {
 
     if (options.forceFallback) {
       this.backend = options.forceFallback
+    } else if (options.preferredBackend === 'webgpu') {
+      void this.initWebGpu().then((ok) => {
+        if (!ok && !this.disposed) {
+          this.initWebGl2()
+          this.onBackendChangedCallback?.(this.backend)
+        }
+      })
     } else {
       this.initWebGl2()
     }
@@ -336,6 +380,194 @@ export class SpatialWebGlSceneRenderer {
       globalLiveRendererResources = Math.max(0, globalLiveRendererResources - 1)
     }
     mat.dispose()
+  }
+
+  private isGpuActive(): boolean {
+    return this.backend === 'webgl2' || this.backend === 'webgpu'
+  }
+
+  static async isWebGpuAvailable(): Promise<boolean> {
+    if (typeof navigator === 'undefined') return false
+    const gpu = (
+      navigator as unknown as {
+        gpu?: { requestAdapter?: () => Promise<unknown | null> }
+      }
+    ).gpu
+    if (!gpu?.requestAdapter) return false
+    try {
+      const adapter = await gpu.requestAdapter()
+      return Boolean(adapter)
+    } catch {
+      return false
+    }
+  }
+
+  async initWebGpu(): Promise<boolean> {
+    if (this.disposed) return false
+    const hasGpu = await SpatialWebGlSceneRenderer.isWebGpuAvailable()
+    if (!hasGpu || this.disposed) return false
+
+    try {
+      const mod = await import('three/webgpu')
+      if (this.disposed) return false
+      if (this.renderer) {
+        this.renderer.dispose()
+        this.renderer = null
+        globalLiveRendererResources = Math.max(0, globalLiveRendererResources - 1)
+      }
+      if (this.webgpuRenderer) {
+        this.webgpuRenderer.dispose()
+        this.webgpuRenderer = null
+        globalLiveRendererResources = Math.max(0, globalLiveRendererResources - 1)
+      }
+      const wgpu = new mod.WebGPURenderer({
+        canvas: this.canvas,
+        antialias: true,
+        forceWebGL: false,
+      })
+      await wgpu.init()
+      if (this.disposed) {
+        wgpu.dispose()
+        return false
+      }
+      wgpu.outputColorSpace = THREE.SRGBColorSpace
+      wgpu.autoClear = true
+      this.webgpuRenderer = wgpu as unknown as typeof this.webgpuRenderer
+      this.webgpuDevice =
+        (
+          wgpu as unknown as {
+            backend?: { device?: { destroy?: () => void; lost?: Promise<unknown> } }
+          }
+        ).backend?.device ?? null
+      if (this.webgpuDevice?.lost) {
+        void this.webgpuDevice.lost.then(() => {
+          if (this.disposed || this.backend !== 'webgpu') return
+          this.backend = 'dom-object-list'
+          this.cancelPendingJobs()
+          this.onContextLostCallback?.()
+          this.onBackendChangedCallback?.(this.backend)
+        })
+      }
+      globalLiveRendererResources += 1
+      this.backend = 'webgpu'
+      this.rebuildBaseScene()
+      this.onBackendChangedCallback?.('webgpu')
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private rebuildWebGpuGridLines(
+    gridStep: AdaptiveGridStepResult,
+    pivot: Vec3,
+    theme: RendererPaletteTheme,
+  ) {
+    const snapX =
+      Math.round(pivot[0] / gridStep.majorStepScene) * gridStep.majorStepScene
+    const snapY =
+      Math.round(pivot[1] / gridStep.majorStepScene) * gridStep.majorStepScene
+    const key = [
+      gridStep.minorStepScene,
+      gridStep.majorStepScene,
+      snapX,
+      snapY,
+      theme.gridMinorHex,
+      theme.gridMajorHex,
+      theme.axisXHex,
+      theme.axisYHex,
+    ].join('|')
+    if (this.webgpuGridGroup && this.webgpuGridBuiltKey === key) return
+
+    if (this.webgpuGridGroup) {
+      this.disposeSubjectGroup(this.webgpuGridGroup)
+      this.webgpuGridGroup = null
+    }
+
+    const group = new THREE.Group()
+    const extent = gridStep.majorStepScene * 12
+    const minorPts: number[] = []
+    const majorPts: number[] = []
+    const minor = gridStep.minorStepScene
+    const major = gridStep.majorStepScene
+    const count = Math.min(120, Math.round(extent / Math.max(1e-6, minor)))
+
+    for (let i = -count; i <= count; i++) {
+      const x = snapX + i * minor
+      const y = snapY + i * minor
+      const isMajorX = Math.abs(Math.round(x / major) * major - x) <= minor * 1e-3
+      const isMajorY = Math.abs(Math.round(y / major) * major - y) <= minor * 1e-3
+      if (Math.abs(x) > minor * 1e-3) {
+        ;(isMajorX ? majorPts : minorPts).push(
+          x,
+          snapY - extent,
+          0,
+          x,
+          snapY + extent,
+          0,
+        )
+      }
+      if (Math.abs(y) > minor * 1e-3) {
+        ;(isMajorY ? majorPts : minorPts).push(
+          snapX - extent,
+          y,
+          0,
+          snapX + extent,
+          y,
+          0,
+        )
+      }
+    }
+
+    if (minorPts.length > 0) {
+      const g = this.trackGeometry(new THREE.BufferGeometry())
+      g.setAttribute('position', new THREE.Float32BufferAttribute(minorPts, 3))
+      const m = this.trackMaterial(
+        new THREE.LineBasicMaterial({
+          color: new THREE.Color(theme.gridMinorHex),
+          transparent: true,
+          opacity: 0.42 * gridStep.grazingFade,
+        }),
+      )
+      group.add(new THREE.LineSegments(g, m))
+    }
+    if (majorPts.length > 0) {
+      const g = this.trackGeometry(new THREE.BufferGeometry())
+      g.setAttribute('position', new THREE.Float32BufferAttribute(majorPts, 3))
+      const m = this.trackMaterial(
+        new THREE.LineBasicMaterial({
+          color: new THREE.Color(theme.gridMajorHex),
+          transparent: true,
+          opacity: 0.78 * gridStep.grazingFade,
+        }),
+      )
+      group.add(new THREE.LineSegments(g, m))
+    }
+    const axG = this.trackGeometry(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(snapX - extent, 0, 0.01),
+        new THREE.Vector3(snapX + extent, 0, 0.01),
+      ]),
+    )
+    const axM = this.trackMaterial(
+      new THREE.LineBasicMaterial({ color: new THREE.Color(theme.axisXHex) }),
+    )
+    group.add(new THREE.LineSegments(axG, axM))
+
+    const ayG = this.trackGeometry(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, snapY - extent, 0.01),
+        new THREE.Vector3(0, snapY + extent, 0.01),
+      ]),
+    )
+    const ayM = this.trackMaterial(
+      new THREE.LineBasicMaterial({ color: new THREE.Color(theme.axisYHex) }),
+    )
+    group.add(new THREE.LineSegments(ayG, ayM))
+
+    this.webgpuGridGroup = group
+    this.webgpuGridBuiltKey = key
+    this.scene.add(group)
   }
 
   private initWebGl2() {
@@ -385,32 +617,34 @@ export class SpatialWebGlSceneRenderer {
     fillLight.position.set(-50, 40, 35)
     this.scene.add(fillLight)
 
-    // Large world XY reference plane with derivative shader grid
-    const planeGeom = this.trackGeometry(new THREE.PlaneGeometry(8000, 8000, 1, 1))
-    this.gridMaterial = this.trackMaterial(
-      new THREE.ShaderMaterial({
-        vertexShader: WORLD_GRID_VERTEX_GLSL,
-        fragmentShader: WORLD_GRID_FRAGMENT_GLSL,
-        transparent: true,
-        depthWrite: false,
-        depthTest: true,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uMinorStep: { value: 2 },
-          uMajorStep: { value: 10 },
-          uGrazingFade: { value: 1 },
-          uFadeRadius: { value: 300 },
-          uCameraPivot: { value: new THREE.Vector3(0, 0, 0) },
-          uMinorColor: { value: new THREE.Color(this.lastTheme.gridMinorHex) },
-          uMajorColor: { value: new THREE.Color(this.lastTheme.gridMajorHex) },
-          uAxisXColor: { value: new THREE.Color(this.lastTheme.axisXHex) },
-          uAxisYColor: { value: new THREE.Color(this.lastTheme.axisYHex) },
-        },
-      }),
-    )
-    this.gridMesh = new THREE.Mesh(planeGeom, this.gridMaterial)
-    this.gridMesh.renderOrder = -1
-    this.scene.add(this.gridMesh)
+    if (this.backend === 'webgl2') {
+      // Large world XY reference plane with CADrs-adapted derivative shader grid
+      const planeGeom = this.trackGeometry(new THREE.PlaneGeometry(8000, 8000, 1, 1))
+      this.gridMaterial = this.trackMaterial(
+        new THREE.ShaderMaterial({
+          vertexShader: WORLD_GRID_VERTEX_GLSL,
+          fragmentShader: WORLD_GRID_FRAGMENT_GLSL,
+          transparent: true,
+          depthWrite: false,
+          depthTest: true,
+          side: THREE.DoubleSide,
+          uniforms: {
+            uMinorStep: { value: 2 },
+            uMajorStep: { value: 10 },
+            uGrazingFade: { value: 1 },
+            uFadeRadius: { value: 300 },
+            uCameraPivot: { value: new THREE.Vector3(0, 0, 0) },
+            uMinorColor: { value: new THREE.Color(this.lastTheme.gridMinorHex) },
+            uMajorColor: { value: new THREE.Color(this.lastTheme.gridMajorHex) },
+            uAxisXColor: { value: new THREE.Color(this.lastTheme.axisXHex) },
+            uAxisYColor: { value: new THREE.Color(this.lastTheme.axisYHex) },
+          },
+        }),
+      )
+      this.gridMesh = new THREE.Mesh(planeGeom, this.gridMaterial)
+      this.gridMesh.renderOrder = -1
+      this.scene.add(this.gridMesh)
+    }
 
     // Quiet vertical +Z origin axis line
     const zGeom = this.trackGeometry(
@@ -439,7 +673,8 @@ export class SpatialWebGlSceneRenderer {
       this.trackedGeometries.size +
       this.trackedMaterials.size +
       this.trackedTextures.size +
-      (this.renderer ? 1 : 0)
+      (this.renderer ? 1 : 0) +
+      (this.webgpuRenderer ? 1 : 0)
     )
   }
 
@@ -455,7 +690,7 @@ export class SpatialWebGlSceneRenderer {
     jobId: string,
     executor: (isCancelled: () => boolean) => Promise<T>,
   ): Promise<T | null> {
-    if (this.disposed || this.backend !== 'webgl2') return Promise.resolve(null)
+    if (this.disposed || !this.isGpuActive()) return Promise.resolve(null)
     let cancelled = false
     this.unsettledJobs.set(jobId, () => {
       cancelled = true
@@ -484,10 +719,37 @@ export class SpatialWebGlSceneRenderer {
   }
 
   /**
+   * Induces real GPU loss (`webgpu-device-destroy` on WebGPU or `webgl-lose-context`
+   * on WebGL2) for runtime resilience testing (`SSX10-A06`).
+   */
+  injectRealGpuLoss(): GpuLossInjectionMechanism | null {
+    if (this.backend === 'webgpu' && this.webgpuDevice?.destroy) {
+      this.webgpuDevice.destroy()
+      this.backend = 'dom-object-list'
+      this.cancelPendingJobs()
+      this.onContextLostCallback?.()
+      this.onBackendChangedCallback?.(this.backend)
+      return 'webgpu-device-destroy'
+    }
+    if (this.injectRealWebGlContextLoss()) {
+      return 'webgl-lose-context'
+    }
+    return null
+  }
+
+  /**
    * Induces real WebGL context loss via `WEBGL_lose_context` for runtime resilience
    * testing (SSX10-A06); returns false if unsupported on the host context.
    */
   injectRealWebGlContextLoss(): boolean {
+    if (this.backend === 'webgpu' && this.webgpuDevice?.destroy) {
+      this.webgpuDevice.destroy()
+      this.backend = 'dom-object-list'
+      this.cancelPendingJobs()
+      this.onContextLostCallback?.()
+      this.onBackendChangedCallback?.(this.backend)
+      return true
+    }
     if (!this.renderer) return false
     const gl = this.renderer.getContext()
     const ext = gl.getExtension('WEBGL_lose_context')
@@ -503,6 +765,17 @@ export class SpatialWebGlSceneRenderer {
   }
 
   restoreWebGlContextLoss(): boolean {
+    if (this.webgpuRenderer && !this.renderer) {
+      void this.initWebGpu().then((ok) => {
+        if (ok) {
+          this.onContextRestoredCallback?.()
+        } else if (!this.disposed) {
+          this.initWebGl2()
+          this.onContextRestoredCallback?.()
+        }
+      })
+      return true
+    }
     if (!this.renderer) return false
     const gl = this.renderer.getContext()
     const ext = gl.getExtension('WEBGL_lose_context')
@@ -524,7 +797,12 @@ export class SpatialWebGlSceneRenderer {
     theme: RendererPaletteTheme,
   ) {
     this.lastTheme = theme
-    if (this.disposed || this.backend !== 'webgl2' || !this.renderer) return
+    if (
+      this.disposed ||
+      !this.isGpuActive() ||
+      (!this.renderer && !this.webgpuRenderer)
+    )
+      return
 
     this.scene.background = new THREE.Color(theme.backgroundHex)
     if (this.gridMaterial) {
@@ -651,7 +929,12 @@ export class SpatialWebGlSceneRenderer {
     theme: RendererPaletteTheme,
   ) {
     this.lastTheme = theme
-    if (this.disposed || this.backend !== 'webgl2' || !this.renderer) return
+    if (
+      this.disposed ||
+      !this.isGpuActive() ||
+      (!this.renderer && !this.webgpuRenderer)
+    )
+      return
     this.scene.background = new THREE.Color(theme.backgroundHex)
 
     const active = new Set(slabs.map((s) => s.placementId))
@@ -837,45 +1120,57 @@ export class SpatialWebGlSceneRenderer {
     if (
       !this.disposed &&
       !this.suspended &&
-      this.backend === 'webgl2' &&
-      this.renderer
+      this.isGpuActive() &&
+      (this.renderer || this.webgpuRenderer)
     ) {
       const rasterScale = viewport.rasterScale ?? 1
-      // Set pixelRatio once to `dpr * rasterScale` and pass CSS size with updateStyle=false
-      // so DPR is never multiplied twice (SSX10-R05, SSX10-A01).
-      this.renderer.setPixelRatio(viewport.dpr * rasterScale)
-      this.renderer.setSize(cssW, cssH, false)
+      const activeGpu = this.backend === 'webgpu' ? this.webgpuRenderer : this.renderer
+      if (activeGpu) {
+        // Set pixelRatio once to `dpr * rasterScale` and pass CSS size with updateStyle=false
+        // so DPR is never multiplied twice (SSX10-R05, SSX10-A01).
+        activeGpu.setPixelRatio(viewport.dpr * rasterScale)
+        activeGpu.setSize(cssW, cssH, false)
 
-      if (this.gridMesh && this.gridMaterial) {
-        this.gridMesh.visible = showWorldGrid
-        // The plane follows the pivot so a large canvas stays covered; lines are computed
-        // from world position, so the grid itself stays anchored to scene coordinates.
-        if (cameraState.basis === 'right-handed-z-up') {
-          this.gridMesh.position.set(
-            Math.round(cameraState.pivot[0] / gridStep.majorStepScene) *
-              gridStep.majorStepScene,
-            Math.round(cameraState.pivot[1] / gridStep.majorStepScene) *
-              gridStep.majorStepScene,
-            this.gridMesh.position.z,
+        if (this.backend === 'webgpu') {
+          if (showWorldGrid) {
+            this.rebuildWebGpuGridLines(
+              gridStep,
+              cameraState.pivot,
+              this.lastTheme,
+            )
+            if (this.webgpuGridGroup) this.webgpuGridGroup.visible = true
+          } else if (this.webgpuGridGroup) {
+            this.webgpuGridGroup.visible = false
+          }
+        } else if (this.gridMesh && this.gridMaterial) {
+          this.gridMesh.visible = showWorldGrid
+          if (cameraState.basis === 'right-handed-z-up') {
+            this.gridMesh.position.set(
+              Math.round(cameraState.pivot[0] / gridStep.majorStepScene) *
+                gridStep.majorStepScene,
+              Math.round(cameraState.pivot[1] / gridStep.majorStepScene) *
+                gridStep.majorStepScene,
+              this.gridMesh.position.z,
+            )
+          }
+          const u = this.gridMaterial.uniforms
+          if (u.uMinorStep) u.uMinorStep.value = gridStep.minorStepScene
+          if (u.uMajorStep) u.uMajorStep.value = gridStep.majorStepScene
+          if (u.uGrazingFade) u.uGrazingFade.value = gridStep.grazingFade
+          if (u.uFadeRadius) {
+            u.uFadeRadius.value = Math.max(250, gridStep.majorStepScene * 24)
+          }
+          ;(u.uCameraPivot?.value as THREE.Vector3 | undefined)?.set(
+            cameraState.pivot[0],
+            cameraState.pivot[1],
+            cameraState.pivot[2],
           )
         }
-        const u = this.gridMaterial.uniforms
-        if (u.uMinorStep) u.uMinorStep.value = gridStep.minorStepScene
-        if (u.uMajorStep) u.uMajorStep.value = gridStep.majorStepScene
-        if (u.uGrazingFade) u.uGrazingFade.value = gridStep.grazingFade
-        if (u.uFadeRadius) {
-          u.uFadeRadius.value = Math.max(250, gridStep.majorStepScene * 24)
+        if (this.zAxisLine) {
+          this.zAxisLine.visible = showWorldGrid
         }
-        ;(u.uCameraPivot?.value as THREE.Vector3 | undefined)?.set(
-          cameraState.pivot[0],
-          cameraState.pivot[1],
-          cameraState.pivot[2],
-        )
+        activeGpu.render(this.scene, activeCamera)
       }
-      if (this.zAxisLine) {
-        this.zAxisLine.visible = showWorldGrid
-      }
-      this.renderer.render(this.scene, activeCamera)
     }
 
     return { frameId: this.lastFrameId, gridStep, activeCamera }
@@ -974,6 +1269,11 @@ export class SpatialWebGlSceneRenderer {
       this.scene.remove(this.gridMesh)
       this.gridMesh = null
     }
+    if (this.webgpuGridGroup) {
+      this.disposeSubjectGroup(this.webgpuGridGroup)
+      this.webgpuGridGroup = null
+      this.webgpuGridBuiltKey = ''
+    }
     if (this.zAxisLine) {
       this.scene.remove(this.zAxisLine)
       this.zAxisLine = null
@@ -1007,6 +1307,12 @@ export class SpatialWebGlSceneRenderer {
     if (this.renderer) {
       this.renderer.dispose()
       this.renderer = null
+      globalLiveRendererResources = Math.max(0, globalLiveRendererResources - 1)
+    }
+    if (this.webgpuRenderer) {
+      this.webgpuRenderer.dispose()
+      this.webgpuRenderer = null
+      this.webgpuDevice = null
       globalLiveRendererResources = Math.max(0, globalLiveRendererResources - 1)
     }
     this.lastFrameId = ''
