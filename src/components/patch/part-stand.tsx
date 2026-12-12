@@ -2,7 +2,7 @@
 // the part's dossier (part-dossier.tsx) for its parameters, lib/patch/part and
 // part-run for the script and its solid, and React's portal for the handles. A part
 // on the canvas is an input like any other: at rest its solid stands on the ground and
-// nothing else; chosen, its dossier opens beside it and the faces its lengths move
+// nothing else; chosen, its dossier opens flat on the ground under it and the faces its lengths move
 // carry a handle to drag. Nothing here knows a shape.
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
@@ -11,12 +11,12 @@ import { useModelSpots } from '@/lib/patch/models'
 import type { ModelMark, ShownMark } from '@/lib/patch/models'
 import { parameterLabel, partWithValue, unitOf, withPart } from '@/lib/patch/part'
 import type { Part } from '@/lib/patch/part'
-import { outlineOf, type PartHandle } from '@/lib/patch/part-compute'
+import type { PartHandle } from '@/lib/patch/part-compute'
 import { usePartSolid } from '@/lib/patch/part-run'
 import type { Item, JsonValue, Node } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
 import { ModelStand } from './model-stand'
-import { OUTLINE_MARK, PartDossier } from './part-dossier'
+import { PartDossier } from './part-dossier'
 import type { Live } from './part-dossier'
 
 /** How far a part may grow or shrink before its square is fitted to it again. */
@@ -99,20 +99,11 @@ export function PartStand({
   const bodies = solid?.bodies
   const marks = useMemo<ReadonlyArray<ModelMark> | undefined>(() => {
     if (!selected || !bodies?.length) return undefined
-    // The solid's outermost points, for the dossier's bracket and leader.
-    const corners: Array<ModelMark> = outlineOf(bodies).map((at, index) => ({
-      id: `${OUTLINE_MARK}${index}`,
-      at,
-      dir: [0, 0, 0],
+    return (handles ?? []).map((handle) => ({
+      id: handle.name,
+      at: handle.at,
+      dir: handle.dir,
     }))
-    return [
-      ...corners,
-      ...(handles ?? []).map((handle) => ({
-        id: handle.name,
-        at: handle.at,
-        dir: handle.dir,
-      })),
-    ]
   }, [bodies, handles, selected])
 
   const commit = (name: string, value: JsonValue) => {
@@ -150,8 +141,6 @@ export function PartStand({
       />
       {selected && !closed && (
         <PartDossier
-          spotKey={spotKey}
-          title={node.label ?? 'Part'}
           part={part}
           solid={solid}
           problem={nothingMade ? undefined : problem}

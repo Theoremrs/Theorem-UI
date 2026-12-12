@@ -10,7 +10,7 @@ import {
   withPart,
 } from './part'
 import type { Part } from './part'
-import { outlineOf, solidWith } from './part-compute'
+import { solidWith } from './part-compute'
 import type { Item } from './types'
 import { PIPE_FLANGE } from '@/stories/patch-canvas-story'
 
@@ -105,15 +105,3 @@ describe('a part on the kernel', () => {
   })
 })
 
-describe('a part outline', () => {
-  test('keeps to the solid: a round part is bounded by its rim, never its box corners', () => {
-    const solid = solidWith(wasm.cadrs_run_featurescript_json, PIPE_FLANGE)
-    const points = outlineOf(solid.bodies)
-    expect(points.length).toBeGreaterThan(12)
-    // Every point lies on the flange: none farther out than its 60 mm rim.
-    for (const [x, y] of points) expect(Math.hypot(x, y)).toBeLessThanOrEqual(60 + 1e-3)
-    // And the rim is reached on every side.
-    expect(Math.max(...points.map(([x]) => x))).toBeCloseTo(60, 0)
-    expect(Math.min(...points.map(([, y]) => y))).toBeCloseTo(-60, 0)
-  })
-})

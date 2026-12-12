@@ -1,33 +1,20 @@
-// SOURCING: @theorem/annotate (lib/blocks/annotate) for the dossier's place and look:
-// its layer places the note beside the solid, brackets the solid and draws the
-// technical-drawing leader (the owner's annotation study), and its Note is the card.
-// Astryx's NumberInput types, steps (arrows, wheel) and bounds each value and Switch
-// holds a yes/no. Hand-rolled: scrubbing a value by dragging its name, which
-// NumberInput does not do; it is the field gesture of 3D and CAD tools.
+// SOURCING: Astryx's NumberInput types, steps (arrows, wheel) and bounds each value,
+// Switch holds a yes/no, Text sets the type. The tile is the canvas's own (.td-part, in
+// network.css): the dossier lies flat on the ground under the solid, as the node does.
+// Hand-rolled: scrubbing a value by dragging its name, which NumberInput does not do;
+// it is the field gesture of 3D and CAD tools.
 //
-// A part chosen on the canvas opens its dossier: each parameter as a row, then what the
-// solid measures. Rows and the handles on the solid answer each other: pointing at one
-// lights the other.
+// A part chosen on the canvas opens its dossier under the solid: each parameter as a row,
+// then what the solid measures. Rows and the handles on the solid answer each other:
+// pointing at one lights the other.
 import { NumberInput } from '@astryxdesign/core/NumberInput'
 import { Switch } from '@astryxdesign/core/Switch'
 import { Text } from '@astryxdesign/core/Text'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
-import { createPortal } from 'react-dom'
-import {
-  Annotation,
-  AnnotationLayer,
-  anchorStore,
-  boxAround,
-  Note,
-} from '@/lib/blocks/annotate'
-import { useModelSpots } from '@/lib/patch/models'
 import { humanName, stepOf, unitOf } from '@/lib/patch/part'
 import type { Part, PartParameter } from '@/lib/patch/part'
 import type { PartSolid } from '@/lib/patch/part-compute'
-
-/** The marks that outline the solid on screen, beside its handles. */
-export const OUTLINE_MARK = 'outline:'
 
 /** Pixels of drag per step when scrubbing a value by its name. */
 const PIXELS_PER_STEP = 3
@@ -59,8 +46,6 @@ function measures(solid: PartSolid | undefined) {
 }
 
 export function PartDossier({
-  spotKey,
-  title,
   part,
   solid,
   problem,
@@ -71,8 +56,6 @@ export function PartDossier({
   onCommit,
   onClose,
 }: {
-  spotKey: string
-  title: string
   part: Part
   solid: PartSolid | undefined
   problem: string | undefined
@@ -83,73 +66,47 @@ export function PartDossier({
   onCommit: (name: string, value: number | boolean) => void
   onClose: () => void
 }) {
-  const anchors = useMemo(() => anchorStore(), [])
   // Closed under the pointer, a row never hears it leave: let its handle go dark too.
   useEffect(() => () => onHot(null), [onHot])
-  // The solid on screen, bounded by the outline points the model layer projects.
-  useEffect(() => {
-    const place = () => {
-      const shown = useModelSpots.getState().marks[spotKey] ?? []
-      const corners = shown
-        .filter((mark) => mark.id.startsWith(OUTLINE_MARK))
-        .map((mark) => [mark.x, mark.y] as const)
-      anchors.set(
-        'part',
-        corners.length ? { box: boxAround(corners), visible: true } : undefined,
-      )
-      anchors.commit()
-    }
-    place()
-    return useModelSpots.subscribe((state, before) => {
-      if (state.marks[spotKey] !== before.marks[spotKey]) place()
-    })
-  }, [anchors, spotKey])
-
   const readout = measures(solid)
-  return createPortal(
-    <div data-slot="part-dossier" className="pointer-events-none fixed inset-0 z-40">
-      <AnnotationLayer anchors={anchors} className="absolute inset-0">
-        <Annotation
-          anchor="part"
-          subject="bracket"
-          connector="leader"
-          attach={14}
-          gap={28}
-          priority={5}
-        >
-          <Note title={title} onClose={onClose}>
-            <div className="grid w-64 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1">
-              {problem && (
-                // Inline: the card's own type rules outrank utility classes on a paragraph.
-                <p role="alert" className="col-span-2 m-0" style={{ color: 'var(--color-error-ink)' }}>
-                  <Text size="sm" color="inherit">{problem}</Text>
-                </p>
-              )}
-              {part.parameters.map((parameter) => (
-                <Row
-                  key={parameter.name}
-                  parameter={parameter}
-                  value={live?.name === parameter.name ? live.value : parameter.value}
-                  hot={hot === parameter.name}
-                  onHot={onHot}
-                  onLive={onLive}
-                  onCommit={onCommit}
-                />
-              ))}
-              {readout && (
-                <dl className="col-span-2 mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 border-t border-separator pt-1.5">
-                  <dt><Text size="xsm" color="secondary">Volume</Text></dt>
-                  <dd className="text-end"><Text size="xsm" hasTabularNumbers>{readout.volume}</Text></dd>
-                  <dt><Text size="xsm" color="secondary">Size</Text></dt>
-                  <dd className="text-end"><Text size="xsm" hasTabularNumbers>{readout.size}</Text></dd>
-                </dl>
-              )}
-            </div>
-          </Note>
-        </Annotation>
-      </AnnotationLayer>
-    </div>,
-    document.body,
+  return (
+    <div
+      data-slot="part-dossier"
+      role="group"
+      aria-label="Parameters"
+      // The canvas leaves presses inside alone: no node drag, no pan.
+      className="td-part nodrag nopan grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 px-3 py-2.5"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return
+        event.stopPropagation()
+        onClose()
+      }}
+    >
+      {problem && (
+        <p role="alert" className="col-span-2 m-0" style={{ color: 'var(--color-error-ink)' }}>
+          <Text size="sm" color="inherit">{problem}</Text>
+        </p>
+      )}
+      {part.parameters.map((parameter) => (
+        <Row
+          key={parameter.name}
+          parameter={parameter}
+          value={live?.name === parameter.name ? live.value : parameter.value}
+          hot={hot === parameter.name}
+          onHot={onHot}
+          onLive={onLive}
+          onCommit={onCommit}
+        />
+      ))}
+      {readout && (
+        <dl className="col-span-2 m-0 mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 border-t border-separator pt-1.5">
+          <dt><Text size="xsm" color="secondary">Volume</Text></dt>
+          <dd className="m-0 text-end"><Text size="xsm" hasTabularNumbers>{readout.volume}</Text></dd>
+          <dt><Text size="xsm" color="secondary">Size</Text></dt>
+          <dd className="m-0 text-end"><Text size="xsm" hasTabularNumbers>{readout.size}</Text></dd>
+        </dl>
+      )}
+    </div>
   )
 }
 
