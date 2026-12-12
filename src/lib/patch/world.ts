@@ -291,7 +291,9 @@ const STORAGE_PREFIX = 'theorem.patch.world.'
 function read(viewId: string): WorldCamera {
   try {
     const raw = globalThis.localStorage?.getItem(STORAGE_PREFIX + viewId)
-    if (!raw) return PLAN
+    // A canvas opens on the tilted ground until its person chooses another view
+    // (owner, 2026-12-12: the three-quarter view is the one to live with).
+    if (!raw) return HOME
     const parsed = JSON.parse(raw) as Partial<WorldCamera>
     return {
       yawDeg: wrapYaw(Number(parsed.yawDeg) || 0),
@@ -300,7 +302,7 @@ function read(viewId: string): WorldCamera {
         parsed.projection === 'orthographic' ? 'orthographic' : 'perspective',
     }
   } catch {
-    return PLAN
+    return HOME
   }
 }
 
