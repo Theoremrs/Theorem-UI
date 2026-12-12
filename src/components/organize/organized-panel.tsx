@@ -1,4 +1,4 @@
-// SOURCING: coss ui sidebar, collapsible, menu and input over Base UI, the shadcn button, @dnd-kit/core (DndContext, useDroppable and DragOverlay: a thread dragged onto a project moves there), @dnd-kit/sortable with @dnd-kit/modifiers and @dnd-kit/utilities (a project dragged to another place in its list, as the rail's destinations are), @tanstack/react-router, the shell's tenant, useGlideHighlight from components/motion, lib/theorem/organization, assistant-ui's thread-search element for search in the header (rows are assistant-ui thread-list items, see thread-row), lib/theorem/sidebar-prefs for pins. The shape (search in the header, New thread, Pinned, Projects, Recent, the Librarian below; rows, marks and labels after the ChatGPT and Codex sidebars the owner's review on 2026-11-14 named) is docs/plans/projects-sidebar-and-session-graph.md §5, after the Linear, Claude and Twenty sidebars on Mobbin; thread membership is translated from mikecann/threadbear@78b77e1 (MIT, Mike Cann).
+// SOURCING: coss ui sidebar, collapsible, menu and input over Base UI, the shadcn button, @dnd-kit/core (DndContext, useDroppable and DragOverlay: a thread dragged onto a project moves there), @dnd-kit/sortable with @dnd-kit/modifiers and @dnd-kit/utilities (a project dragged to another place in its list, as the rail's destinations are), @tanstack/react-router, the shell's tenant, useGlideHighlight from components/motion, lib/theorem/organization, assistant-ui's thread-search element for search in the header (rows are assistant-ui thread-list items, see thread-row), lib/theorem/sidebar-prefs for pins and composable row layout. Interior hierarchy, borderless search header, 3-band composable pinned/active thread cards, 2-letter project monogram folders, and bottom Settled shelf are adapted from pingdotgg/t3code@3a40544ee3050019bbe0fb4b2be0c5e6321580fd (MIT) for SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 §7.1–7.3; thread membership is translated from mikecann/threadbear@78b77e1 (MIT, Mike Cann).
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { useAuiState } from '@assistant-ui/react'
 import {
@@ -30,15 +30,24 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { Folder, FolderOpen } from 'lucide-react'
+import {
+  ChevronDown,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  Pin as PinIcon,
+  SquarePen,
+} from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { ThreadFromFailure } from '@/components/assistant-ui/elements/thread-list.aui'
-import { ThreadSearch } from '@/components/assistant-ui/elements/thread-search'
+import {
+  ThreadSearch,
+  matchSearchQuery,
+} from '@/components/assistant-ui/elements/thread-search'
 import type { SearchableThread } from '@/components/assistant-ui/elements/thread-search'
 import { focusComposer } from '@/components/chat/composer-references'
-import { Button } from '@/components/ui/button'
 import {
   Collapsible,
   CollapsiblePanel,
@@ -55,10 +64,7 @@ import {
 import {
   SidebarContent,
   SidebarGroup,
-  SidebarGroupAction,
-  SidebarGroupLabel,
   SidebarMenu,
-  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
@@ -68,11 +74,17 @@ import {
 } from '@/components/coss/sidebar'
 import { Icon } from '@/components/icons'
 import { useGlideHighlight } from '@/components/motion'
-import { DocumentTile, FolderTile } from '@/components/ui/folder'
+import { SidebarRowLayoutDialog } from '@/components/settings/sidebar-row-layout-dialog'
 import { FilesystemItem, FilesystemMarks } from '@/components/ui/filesystem-item'
-import { SessionGlyph } from './glyphs'
+import {
+  NoProjectMonogram,
+  ProjectMonogram,
+  ProjectStatusDot,
+  resolveProjectAggregateTone,
+} from './project-monogram'
 import { ProjectStateDialog } from './project-state-dialog'
 import { SessionTypeDialog } from './session-type-dialog'
+import { SharedThreadHoverProvider } from './thread-hover-card'
 import {
   TREE_TICK,
   OrganizeTree,
@@ -127,7 +139,8 @@ function useSectionOpen(key: string, fallback: boolean) {
 /** Threads a project lists before "Show more", so one busy project does not push the others away. */
 const THREADS_SHOWN = 4
 /** Chats outside every project list more: that is where a chat goes until it is filed. */
-const CHATS_SHOWN = 8
+const CHATS_SHOWN = 6
+const SETTLED_AGE_MS = 24 * 60 * 60 * 1000
 
 /** Where a dragged thread can land: a project, or out of every project (null). */
 type DropTarget = { projectId: string | null }
@@ -147,15 +160,9 @@ function takes(active: Active | null, projectId: string | null) {
     : !thread.memberships.some((m) => m.projectId === projectId)
 }
 
-const dropRing = 'rounded-lg bg-selected/50 outline-1 outline-focus'
+const dropRing =
+  'rounded-lg bg-selected/45 outline-1 outline-dashed outline-focus'
 
-/**
- * A group's name: the rows' own size a step heavier, in the quieter ink, with
- * the space above the group setting it apart instead of a rule (the sidebar
- * rhythm in chat-shell.css).
- */
-const HEADING = 'px-2'
-/** The group gap comes from the navigation's spacing role, not each group. */
 const GROUP = 'p-0'
 
 /** A thread lands on what the pointer is over; a project takes the place of the nearest project. */
@@ -178,22 +185,18 @@ const keepProjectsInList: Modifier = (args) =>
         transform: restrictToVerticalAxis(args),
       })
 
-/**
- * Cancels the click a drag's release makes. dnd-kit stops that click at the
- * document, before React hears it, and leaves its default: Firefox sends it to
- * the dragged row's link, which then loads its page. The window hears it first.
- */
 function cancelReleaseClick() {
-  const cancel = (event: Event) => event.preventDefault()
+  const cancel = (event: Event) => {
+    event.preventDefault()
+    event.stopPropagation()
+  }
   window.addEventListener('click', cancel, { capture: true, once: true })
-  // As long as dnd-kit's own guard stays up after a drag.
   setTimeout(
     () => window.removeEventListener('click', cancel, { capture: true }),
     50,
   )
 }
 
-/** The chat being started where the composer will file it, until its first message makes it a thread. */
 function useStartingIn() {
   const { threadId } = useParams({ strict: false })
   const mode = useShellMode()
@@ -208,11 +211,13 @@ function StartingRow() {
         data-organize-row="primary"
         data-appearance-recipe="ui.label"
         aria-current
-        className="relative z-[1] w-full translate-x-0"
+        className="bg-selected/80 ring-separator/60 relative z-[1] w-full translate-x-0 gap-2 ps-8 pe-2.5 py-1.5 font-normal ring-1 ring-inset"
         render={<button type="button" onClick={() => void focusComposer()} />}
       >
-        <Icon.NewChat aria-hidden />
-        <span className="min-w-0 flex-1 truncate text-start">New thread</span>
+        <SquarePen aria-hidden="true" className="text-ochre-ink size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-start font-medium">
+          New thread
+        </span>
       </SidebarMenuSubButton>
     </SidebarMenuSubItem>
   )
@@ -222,18 +227,18 @@ function StartingRow() {
 function ThreadRows({
   threads,
   place,
+  variant = 'folder',
   first = THREADS_SHOWN,
 }: {
   threads: readonly ThreadEntry[]
   place: string
+  variant?: 'card' | 'folder'
   /** How many show before "Show more". */
   first?: number
 }) {
   const { roots, children } = useMemo(() => nestByOrigin(threads), [threads])
   const { threadId: openThreadId } = useParams({ strict: false })
   const [showAll, setShowAll] = useState(false)
-  // The first few, and the open one wherever it is, so it stays visibly in its project.
-  // A nested open one keeps the root it shows under.
   const openRoot = openThreadId && rootOf(threads, openThreadId)
   const shown = showAll
     ? roots
@@ -248,6 +253,7 @@ function ThreadRows({
           key={thread.threadId}
           thread={thread}
           place={place}
+          variant={variant}
           childThreads={children.get(thread.threadId)}
           childrenOf={children}
         />
@@ -256,7 +262,7 @@ function ThreadRows({
         <SidebarMenuSubItem className={TREE_TICK}>
           <SidebarMenuSubButton
             data-appearance-recipe="ui.label"
-            className="w-full translate-x-0 text-ink-muted"
+            className="text-ink-muted hover:text-ink w-full translate-x-0 ps-8 pe-2.5"
             render={<button type="button" onClick={() => setShowAll(true)} />}
           >
             Show {hidden} more
@@ -277,10 +283,8 @@ function ProjectNode({
 }: {
   project: ProjectEntry
   threads: readonly ThreadEntry[]
-  /** A new chat is being started here, so its sessions are shown. */
   starting: boolean
   onNewThread: (projectId: string) => void
-  /** Moves the project one place up or down the list, where there is one. */
   onMove: { up?: () => void; down?: () => void }
   served: boolean
 }) {
@@ -295,12 +299,10 @@ function ProjectNode({
   const togglePin = useSidebarPrefs((s) => s.togglePin)
   const { projectId: openProjectId } = useParams({ strict: false })
   const current = openProjectId === project.projectId
-  // A graph is offered only where there is something to draw: a fork, a continuation or a message.
   const { data: hasGraph } = useQuery({
     ...organizationQuery(),
     select: (read) => projectHasSessionGraph(read, project.projectId),
   })
-  // One node does both: a dragged thread drops on it, and it is dragged among the projects.
   const {
     setNodeRef,
     listeners,
@@ -315,6 +317,61 @@ function ProjectNode({
   })
   const accepting = isOver && takes(active, project.projectId)
   const subtree = `project-tree-${project.projectId}`
+  const aggregateTone = useMemo(
+    () => resolveProjectAggregateTone(threads, project.outputCount),
+    [threads, project.outputCount],
+  )
+
+  const projectMenuItems = (
+    <>
+      <MenuItem onClick={() => onNewThread(project.projectId)}>
+        <Icon.NewChat className="size-4" />
+        New thread here
+      </MenuItem>
+      <MenuItem onClick={() => togglePin(pin)}>
+        {pinned ? (
+          <Icon.Unpin className="size-4" />
+        ) : (
+          <Icon.Pin className="size-4" />
+        )}
+        {pinned ? 'Unpin' : 'Pin'}
+      </MenuItem>
+      {served && (
+        <MenuItem onClick={() => setEditingState(true)}>
+          <Icon.Notes className="size-4" />
+          Where it stands
+        </MenuItem>
+      )}
+      {hasGraph && (
+        <MenuLinkItem
+          render={
+            <Link
+              to="/canvas"
+              search={{
+                sessions: scopeParam({
+                  kind: 'project',
+                  projectId: project.projectId,
+                }),
+              }}
+            />
+          }
+        >
+          <Icon.Graph className="size-4" />
+          Open graph
+        </MenuLinkItem>
+      )}
+      <MenuSeparator />
+      <MenuItem disabled={!onMove.up} onClick={onMove.up}>
+        <Icon.ArrowUp className="size-4" />
+        Move up
+      </MenuItem>
+      <MenuItem disabled={!onMove.down} onClick={onMove.down}>
+        <Icon.ArrowDown className="size-4" />
+        Move down
+      </MenuItem>
+    </>
+  )
+
   return (
     <SidebarMenuItem
       ref={setNodeRef}
@@ -329,16 +386,35 @@ function ProjectNode({
       <FilesystemItem
         open={open}
         row={
-          <>
+          <div
+            data-slot="project-row"
+            data-organize-row={current ? 'primary' : undefined}
+            className={cn(
+              'flex w-full min-w-0 items-center gap-0.5 rounded-md pe-1 hover:bg-hover/65',
+              current && 'bg-selected/85 ring-separator/60 ring-1 ring-inset',
+            )}
+          >
             <ContextMenu.Root>
               <ContextMenu.Trigger
                 render={
                   <SidebarMenuButton
                     {...listeners}
-                    data-appearance-recipe="ui.label"
-                    data-organize-row={current ? 'primary' : undefined}
+                    data-appearance-recipe="ui.section"
                     aria-current={current ? 'page' : undefined}
-                    className="relative z-[1] ps-8 pe-8 hover:bg-hover"
+                    onKeyDown={(event) => {
+                      if (event.altKey && event.key === 'ArrowUp' && onMove.up) {
+                        event.preventDefault()
+                        onMove.up()
+                      } else if (
+                        event.altKey &&
+                        event.key === 'ArrowDown' &&
+                        onMove.down
+                      ) {
+                        event.preventDefault()
+                        onMove.down()
+                      }
+                    }}
+                    className="relative z-[1] min-h-(--appearance-navigation-min,2.25rem) min-w-0 flex-1 gap-2 px-2 hover:bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                     render={
                       <Link
                         draggable={false}
@@ -352,89 +428,89 @@ function ProjectNode({
                   />
                 }
               >
+                <ProjectMonogram name={project.title} />
                 <span className="min-w-0 flex-1 truncate">{project.title}</span>
               </ContextMenu.Trigger>
               <MenuPopup anchor={undefined} className="min-w-48">
-                <MenuItem onClick={() => onNewThread(project.projectId)}>
-                  <Icon.NewChat className="size-4" />
-                  New thread here
-                </MenuItem>
-                <MenuItem onClick={() => togglePin(pin)}>
-                  {pinned ? (
-                    <Icon.Unpin className="size-4" />
-                  ) : (
-                    <Icon.Pin className="size-4" />
-                  )}
-                  {pinned ? 'Unpin' : 'Pin'}
-                </MenuItem>
-                {served && (
-                  <MenuItem onClick={() => setEditingState(true)}>
-                    <Icon.Notes className="size-4" />
-                    Where it stands
-                  </MenuItem>
-                )}
-                {hasGraph && (
-                  <MenuLinkItem
-                    render={
-                      <Link
-                        to="/canvas"
-                        search={{
-                          sessions: scopeParam({
-                            kind: 'project',
-                            projectId: project.projectId,
-                          }),
-                        }}
-                      />
-                    }
-                  >
-                    <Icon.Graph className="size-4" />
-                    Open graph
-                  </MenuLinkItem>
-                )}
-                <MenuSeparator />
-                <MenuItem disabled={!onMove.up} onClick={onMove.up}>
-                  <Icon.ArrowUp className="size-4" />
-                  Move up
-                </MenuItem>
-                <MenuItem disabled={!onMove.down} onClick={onMove.down}>
-                  <Icon.ArrowDown className="size-4" />
-                  Move down
-                </MenuItem>
+                {projectMenuItems}
               </MenuPopup>
             </ContextMenu.Root>
-            {/* The folder opens the project's entries, as a chevron would; the name beside it opens the project. */}
+
+            <ProjectStateDialog
+              project={project}
+              open={editingState}
+              onOpenChange={setEditingState}
+            />
+
+            <ProjectStatusDot tone={aggregateTone} />
+
+            {/* Trailing slot: shows truthful collapsed thread count at rest, swapping cleanly for + / More on hover/focus */}
+            <span className="relative z-[2] flex shrink-0 items-center">
+              {!open && threads.length > 0 && (
+                <span
+                  data-slot="project-collapsed-count"
+                  data-appearance-recipe="metadata"
+                  aria-label={`${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}`}
+                  className="text-ink-muted shrink-0 px-1.5 tabular-nums group-focus-within/project:hidden group-hover/project:hidden"
+                >
+                  {threads.length}
+                </span>
+              )}
+              <span className="hidden shrink-0 items-center gap-0.5 group-focus-within/project:flex group-hover/project:flex pointer-coarse:flex">
+                <Menu>
+                  <MenuTrigger
+                    aria-label={`More options for ${project.title}`}
+                    className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus data-popup-open:bg-selected flex size-6 items-center justify-center rounded-md outline-none focus-visible:outline-2 pointer-coarse:size-11"
+                  >
+                    <Icon.More className="size-3.5" />
+                  </MenuTrigger>
+                  <MenuPopup side="right" align="start" className="min-w-48">
+                    {projectMenuItems}
+                  </MenuPopup>
+                </Menu>
+                <button
+                  type="button"
+                  aria-label={`New thread in ${project.title}`}
+                  title={`New thread in ${project.title}`}
+                  className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus flex size-6 items-center justify-center rounded-md outline-none focus-visible:outline-2 pointer-coarse:size-11"
+                  onClick={() => onNewThread(project.projectId)}
+                >
+                  <Icon.Add className="size-3.5" />
+                </button>
+              </span>
+            </span>
+
             <button
               type="button"
               aria-expanded={open}
               aria-controls={subtree}
               aria-label={`${open ? 'Hide' : 'Show'} sessions in ${project.title}`}
               onClick={() => setOpen(!open)}
-              className="absolute start-1.5 top-1 z-[2] flex size-6 items-center justify-center rounded-md outline-none hover:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+              className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus relative z-[2] flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:outline-2 pointer-coarse:size-11"
             >
-              <FilesystemMarks folder open={open} chevron={false} />
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  'size-3.5 transition-transform duration-(--duration-snap) ease-snap',
+                  !open && '-rotate-90',
+                )}
+              />
             </button>
-            <ProjectStateDialog
-              project={project}
-              open={editingState}
-              onOpenChange={setEditingState}
-            />
-            {/* The project's new thread is its own target at the row's end. It shows under the pointer or keyboard, as Linear's and Claude's row actions do, so a list of projects is not a column of repeated buttons; only a click, Enter or Space starts one. */}
-            <SidebarMenuAction
-              aria-label={`New thread in ${project.title}`}
-              title={`New thread in ${project.title}`}
-              className="top-0.5 text-ink-muted transition-opacity hover:bg-selected hover:text-ink focus-visible:opacity-100 group-hover/project:opacity-100 md:opacity-0 pointer-coarse:opacity-100"
-              onClick={() => onNewThread(project.projectId)}
-            >
-              <Icon.NewChat className="size-3.5" />
-            </SidebarMenuAction>
-          </>
+          </div>
         }
       >
-        <SidebarMenuSub id={subtree} className="ms-4 me-0 gap-px border-l-0 pe-0">
-          <ThreadRows threads={threads} place={project.projectId} />
+        <SidebarMenuSub
+          id={subtree}
+          className="mx-0 translate-x-0 gap-0.5 border-0 px-0 py-0.5 *:before:hidden"
+        >
+          <ThreadRows
+            threads={threads}
+            place={project.projectId}
+            variant="folder"
+          />
           {project.outputCount > 0 && <ProjectOutputs project={project} />}
           {threads.length === 0 && project.outputCount === 0 && (
-            <li className="px-2 py-1 text-xs text-ink-muted">
+            <li className="ps-8 pe-2.5 py-1 text-xs text-ink-muted">
               No sessions yet. Drag one here, or start a new thread.
             </li>
           )}
@@ -451,11 +527,6 @@ const OUTPUT_MARK = {
   review: Icon.Approval,
 } as const
 
-/**
- * What the project's sessions made, as a folder in its tree: the agent's
- * folder colour, read when it is opened. An entry opens the session that
- * made it.
- */
 function ProjectOutputs({ project }: { project: ProjectEntry }) {
   const [open, setOpen] = useSectionOpen(`outputs:${project.projectId}`, false)
   const outputs = useProjectOutputs(open ? project.projectId : undefined)
@@ -469,7 +540,7 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
             data-appearance-recipe="ui.label"
             aria-expanded={open}
             aria-controls={list}
-            className="w-full translate-x-0 gap-1.5 ps-1 hover:bg-hover"
+            className="w-full translate-x-0 gap-1.5 ps-8 pe-2.5 hover:bg-hover"
             render={<button type="button" onClick={() => setOpen(!open)} />}
           >
             <FilesystemMarks
@@ -480,29 +551,37 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
                 open ? (
                   <FolderOpen
                     aria-hidden="true"
-                    className="size-4 shrink-0 fill-folder-agent/35 text-folder-agent"
+                    className="size-3.5 shrink-0 fill-folder-agent/35 text-folder-agent"
                   />
                 ) : (
                   <Folder
                     aria-hidden="true"
-                    className="size-4 shrink-0 fill-folder-agent text-folder-agent"
+                    className="size-3.5 shrink-0 fill-folder-agent text-folder-agent"
                   />
                 )
               }
             />
             <span className="min-w-0 flex-1 truncate text-start">Outputs</span>
-            <span data-appearance-recipe="ui.meta" className="text-xs text-ink-muted tabular-nums">
+            <span
+              data-appearance-recipe="metadata"
+              className="text-ink-muted tabular-nums"
+            >
               {project.outputCount}
             </span>
           </SidebarMenuSubButton>
         }
       >
-        <SidebarMenuSub id={list} className="me-0 gap-px border-l-0 pe-0">
+        <SidebarMenuSub
+          id={list}
+          className="mx-0 translate-x-0 gap-px border-0 px-0 *:before:hidden"
+        >
           {outputs.isPending && (
-            <li className="px-2 py-1 text-xs text-ink-muted">Reading…</li>
+            <li className="ps-11 pe-2.5 py-1 text-xs text-ink-muted">
+              Reading…
+            </li>
           )}
           {outputs.error && (
-            <li role="alert" className="px-2 py-1 text-xs text-error-ink">
+            <li role="alert" className="ps-11 pe-2.5 py-1 text-xs text-error-ink">
               {describeError(outputs.error)}
             </li>
           )}
@@ -513,9 +592,12 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
                 <SidebarMenuSubButton
                   data-appearance-recipe="ui.label"
                   title={`${output.title}, from its session`}
-                  className="w-full translate-x-0 hover:bg-hover"
+                  className="w-full translate-x-0 ps-11 pe-2.5 hover:bg-hover"
                   render={
-                    <Link to="/c/$threadId" params={{ threadId: output.threadId }} />
+                    <Link
+                      to="/c/$threadId"
+                      params={{ threadId: output.threadId }}
+                    />
                   }
                 >
                   <Mark aria-hidden className="text-ink-muted" />
@@ -530,7 +612,6 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
   )
 }
 
-/** Pin order: move one up or down, from the pinned row's menu. */
 function PinOrderItems({ index, count }: { index: number; count: number }) {
   const movePin = useSidebarPrefs((s) => s.movePin)
   return (
@@ -555,77 +636,9 @@ function PinOrderItems({ index, count }: { index: number; count: number }) {
 }
 
 /**
- * One pinned tile: a folder for a project, a page for a session, and its
- * name under it. A link like the row it stands for; its menu (right-click,
- * or the context-menu key) moves it in the shelf or unpins it.
- */
-function PinnedTile({
-  pin,
-  title,
-  index,
-  count,
-  current,
-}: {
-  pin: Pin
-  title: string
-  index: number
-  count: number
-  current: boolean
-}) {
-  const togglePin = useSidebarPrefs((s) => s.togglePin)
-  const link =
-    pin.kind === 'project' ? (
-      <Link
-        to="/projects/$projectId"
-        params={{ projectId: pin.id }}
-        onClick={() => useShell.getState().setProjectId(pin.id)}
-      />
-    ) : (
-      <Link to="/c/$threadId" params={{ threadId: pin.id }} />
-    )
-  return (
-    <li className="min-w-0">
-      <ContextMenu.Root>
-        <ContextMenu.Trigger
-          data-pinned-tile={pin.kind}
-          aria-current={current ? 'page' : undefined}
-          title={title}
-          className="group flex w-full min-w-0 flex-col items-center gap-1 rounded-lg px-1 pt-2 pb-1 text-ink outline-none transition-colors duration-100 hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus aria-[current=page]:bg-hover"
-          render={link}
-        >
-          {pin.kind === 'project' ? (
-            <FolderTile className="mt-0.5" />
-          ) : (
-            <DocumentTile>
-              <SessionGlyph
-                threadId={pin.id}
-                className="size-2.5 text-ink-muted dark:text-raised"
-              />
-            </DocumentTile>
-          )}
-          <span
-            data-appearance-recipe="ui.meta"
-            className="line-clamp-2 w-full text-center text-[11px] leading-3.5 break-words"
-          >
-            {title}
-          </span>
-        </ContextMenu.Trigger>
-        <MenuPopup anchor={undefined} className="min-w-48">
-          <PinOrderItems index={index} count={count} />
-          <MenuItem onClick={() => togglePin(pin)}>
-            <Icon.Unpin className="size-4" />
-            Unpin
-          </MenuItem>
-        </MenuPopup>
-      </ContextMenu.Root>
-    </li>
-  )
-}
-
-/**
- * The sessions and projects this person keeps at the top, in their order,
- * as a shelf of tiles three across. Kept in this browser until Theorem
- * serves a pin per person; pinning moves nothing and locks nothing.
+ * Pinned items rendered in T3's composable card grammar instead of skeuomorphic
+ * 3-across folder/document tiles: pinned threads render as full 3-band composable
+ * cards (`variant="card"`), and pinned projects render as compact monogram rows.
  */
 function PinnedGroup({
   projects,
@@ -635,73 +648,95 @@ function PinnedGroup({
   byId: ReadonlyMap<string, ThreadEntry>
 }) {
   const pins = useSidebarPrefs((s) => s.pins)
-  const [open, setOpen] = useSectionOpen('pinned', true)
-  const { projectId: openProjectId, threadId: openThreadId } = useParams({
-    strict: false,
-  })
-  // Each pin with what it stands for, in the person's order; a pin whose
-  // project or session is gone is left out.
-  const shelf = pins.flatMap((pin) => {
+  const togglePin = useSidebarPrefs((s) => s.togglePin)
+  const { projectId: openProjectId } = useParams({ strict: false })
+
+  type PinnedEntry =
+    | { kind: 'project'; pin: Pin; project: ProjectEntry; index: number }
+    | { kind: 'thread'; pin: Pin; thread: ThreadEntry; index: number }
+
+  const entries = pins.flatMap<PinnedEntry>((pin, index) => {
     if (pin.kind === 'project') {
       const project = projects.find((p) => p.projectId === pin.id)
-      return project
-        ? [{ pin, title: project.title, current: openProjectId === pin.id }]
-        : []
+      return project ? [{ kind: 'project', pin, project, index }] : []
     }
     const thread = byId.get(pin.id)
-    return thread
-      ? [
-          {
-            pin,
-            title: thread.title || 'New chat',
-            current: openThreadId === pin.id,
-          },
-        ]
-      : []
+    return thread ? [{ kind: 'thread', pin, thread, index }] : []
   })
-  // Shown once something is pinned, as Linear shows Favorites: an empty
-  // heading and a standing hint cost a sidebar row on every visit, and Pin is
-  // in every row's menu.
-  if (shelf.length === 0) return null
+
+  if (entries.length === 0) return null
+
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <SidebarGroup className={GROUP}>
-        <SidebarGroupLabel
-          data-appearance-recipe="ui.section"
-          className={HEADING}
-          render={
-            <CollapsibleTrigger className="w-full justify-start gap-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus" />
-          }
-        >
-          Pinned
-          <Icon.ChevronRight
-            aria-hidden
-            className="size-3.5 text-ink-muted transition-transform duration-(--duration-snap) ease-snap in-data-panel-open:rotate-90"
-          />
-        </SidebarGroupLabel>
-        <CollapsiblePanel className={panelMotion}>
-          <ul aria-label="Pinned" className="grid grid-cols-3 gap-1 px-1 pt-1">
-            {shelf.map(({ pin, title, current }) => (
-              <PinnedTile
-                key={`${pin.kind}:${pin.id}`}
-                pin={pin}
-                title={title}
-                current={current}
-                index={pins.indexOf(pin)}
-                count={pins.length}
+    <SidebarGroup data-slot="pinned-group" className={GROUP}>
+      <SidebarMenuSub className="mx-0 translate-x-0 gap-1 border-l-0 px-0 *:before:hidden">
+        {entries.map((entry) => {
+          if (entry.kind === 'thread') {
+            return (
+              <ThreadRow
+                key={`thread:${entry.thread.threadId}`}
+                thread={entry.thread}
+                place="pinned"
+                variant="card"
+                pinOrder={{ index: entry.index, count: pins.length }}
               />
-            ))}
-          </ul>
-        </CollapsiblePanel>
-      </SidebarGroup>
-    </Collapsible>
+            )
+          }
+          const current = openProjectId === entry.project.projectId
+          return (
+            <SidebarMenuSubItem
+              key={`project:${entry.project.projectId}`}
+              className={TREE_TICK}
+            >
+              <ContextMenu.Root>
+                <ContextMenu.Trigger
+                  data-pinned-tile="project"
+                  aria-current={current ? 'page' : undefined}
+                  render={
+                    <SidebarMenuSubButton
+                      data-appearance-recipe="ui.section"
+                      className="min-h-(--appearance-navigation-min,2.25rem) w-full translate-x-0 gap-2 px-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+                      render={
+                        <Link
+                          to="/projects/$projectId"
+                          params={{ projectId: entry.project.projectId }}
+                          onClick={() =>
+                            useShell
+                              .getState()
+                              .setProjectId(entry.project.projectId)
+                          }
+                        />
+                      }
+                    />
+                  }
+                >
+                  <ProjectMonogram name={entry.project.title} />
+                  <span className="min-w-0 flex-1 truncate">
+                    {entry.project.title}
+                  </span>
+                  <PinIcon
+                    aria-hidden="true"
+                    className="text-ink-faint size-3 shrink-0 rotate-12"
+                  />
+                </ContextMenu.Trigger>
+                <MenuPopup anchor={undefined} className="min-w-48">
+                  <PinOrderItems index={entry.index} count={pins.length} />
+                  <MenuItem onClick={() => togglePin(entry.pin)}>
+                    <Icon.Unpin className="size-4" />
+                    Unpin
+                  </MenuItem>
+                </MenuPopup>
+              </ContextMenu.Root>
+            </SidebarMenuSubItem>
+          )
+        })}
+      </SidebarMenuSub>
+    </SidebarGroup>
   )
 }
 
 /**
- * The chats outside every project, beside the projects and not among them: a
- * chat started with no project is listed here, and a thread dragged here
- * leaves its projects.
+ * Unfiled sessions (`No project`), wearing T3's dashed-square monogram and
+ * accepting dropped threads to remove them from their projects.
  */
 function ChatsGroup({
   threads,
@@ -712,55 +747,176 @@ function ChatsGroup({
   starting: boolean
   onNewChat: () => void
 }) {
+  const [open, setOpen] = useSectionOpen('unsorted-group', true)
   const { setNodeRef, isOver, active } = useDroppable({
     id: 'unsorted',
     data: { projectId: null } satisfies DropTarget,
   })
   const accepting = isOver && takes(active, null)
+  const expanded = open || starting
+
   return (
-    // It runs to the bottom of the list, so the space under the chats takes a thread out of its projects too.
     <SidebarGroup
       ref={setNodeRef}
       className={cn(GROUP, 'flex-1', accepting && dropRing)}
     >
-      <SidebarGroupLabel
-        data-appearance-recipe="ui.section"
-        className={HEADING}
-      >
-        Recent
-      </SidebarGroupLabel>
-      <SidebarGroupAction
-        aria-label="New chat"
-        title="New chat"
-        className="top-1 right-1"
-        onClick={onNewChat}
-      >
-        <Icon.Add />
-      </SidebarGroupAction>
-      {/* The rows a project nests, here at the top level: no guide line, no ticks. */}
-      <SidebarMenuSub className="mx-0 translate-x-0 gap-px border-l-0 px-0 *:before:hidden">
-        {starting && <StartingRow />}
-        <ThreadRows threads={threads} place="unsorted" first={CHATS_SHOWN} />
-      </SidebarMenuSub>
+      <Collapsible open={expanded} onOpenChange={setOpen}>
+        <div className="group/noproject flex w-full min-w-0 items-center gap-0.5 rounded-md pe-1 hover:bg-hover/65">
+          <CollapsibleTrigger
+            aria-label={expanded ? 'Hide unfiled sessions' : 'Show unfiled sessions'}
+            className="focus-visible:outline-focus flex min-h-(--appearance-navigation-min,2.25rem) min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-start outline-none focus-visible:outline-2"
+          >
+            <NoProjectMonogram />
+            <span
+              data-appearance-recipe="ui.section"
+              className="text-ink min-w-0 flex-1 truncate"
+            >
+              No project
+            </span>
+            {!expanded && threads.length > 0 && (
+              <span
+                data-appearance-recipe="metadata"
+                className="text-ink-muted shrink-0 px-1 tabular-nums"
+              >
+                {threads.length}
+              </span>
+            )}
+          </CollapsibleTrigger>
+          <button
+            type="button"
+            aria-label="New chat"
+            title="New chat"
+            onClick={onNewChat}
+            className="text-ink-muted hover:bg-selected hover:text-ink focus-visible:outline-focus flex size-6 shrink-0 items-center justify-center rounded-md opacity-0 outline-none group-focus-within/noproject:opacity-100 group-hover/noproject:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 pointer-coarse:size-11 pointer-coarse:opacity-100"
+          >
+            <Icon.Add className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-hidden="true"
+            tabIndex={-1}
+            onClick={() => setOpen(!expanded)}
+            className="text-ink-muted flex size-6 shrink-0 items-center justify-center rounded-md"
+          >
+            <ChevronDown
+              className={cn(
+                'size-3.5 transition-transform duration-(--duration-snap) ease-snap',
+                !expanded && '-rotate-90',
+              )}
+            />
+          </button>
+        </div>
+        <CollapsiblePanel className={panelMotion}>
+          <SidebarMenuSub className="mx-0 translate-x-0 gap-0.5 border-0 px-0 py-0.5 *:before:hidden">
+            {starting && <StartingRow />}
+            <ThreadRows
+              threads={threads}
+              place="unsorted"
+              variant="folder"
+              first={CHATS_SHOWN}
+            />
+          </SidebarMenuSub>
+        </CollapsiblePanel>
+      </Collapsible>
     </SidebarGroup>
   )
 }
 
 /**
- * The sidebar's search: assistant-ui's thread search over every thread the
- * tree draws, grouped by project, pins first. Its list takes the tree's place
- * while there is a query.
+ * Quiet T3-style bottom Settled shelf (`Settled   N >`) collecting older idle
+ * sessions (>= 24h without active runs or pending attention) for quick recall.
  */
+function SettledGroup({
+  threads,
+  readAtMs,
+}: {
+  readonly threads: readonly ThreadEntry[]
+  readonly readAtMs: number
+}) {
+  const [open, setOpen] = useSectionOpen('settled-shelf', false)
+  const settledThreads = useMemo(
+    () =>
+      readAtMs <= 0
+        ? []
+        : threads
+            .filter(
+              (thread) =>
+                !thread.attention.running &&
+                thread.attention.reasons.length === 0 &&
+                readAtMs - lastMoved(thread) >= SETTLED_AGE_MS,
+            )
+            .sort((a, b) => lastMoved(b) - lastMoved(a)),
+    [threads, readAtMs],
+  )
+
+  if (settledThreads.length === 0) return null
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <div
+        data-slot="settled-group"
+        className="border-separator/45 mt-2 border-t pt-1.5"
+      >
+        <CollapsibleTrigger className="text-ink-muted hover:bg-hover/65 hover:text-ink focus-visible:outline-focus flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-start outline-none focus-visible:outline-2">
+          <span
+            data-appearance-recipe="ui.label"
+            className="min-w-0 flex-1 truncate"
+          >
+            Settled
+          </span>
+          <span
+            data-appearance-recipe="metadata"
+            className="text-ink-muted shrink-0 tabular-nums"
+          >
+            {settledThreads.length}
+          </span>
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              'size-3.5 shrink-0 transition-transform duration-(--duration-snap) ease-snap',
+              !open && '-rotate-90',
+            )}
+          />
+        </CollapsibleTrigger>
+        <CollapsiblePanel className={panelMotion}>
+          <SidebarMenuSub className="mx-0 mt-1 translate-x-0 gap-0.5 border-l-0 px-0 *:before:hidden">
+            {settledThreads.slice(0, 10).map((thread) => (
+              <ThreadRow
+                key={`settled:${thread.threadId}`}
+                thread={thread}
+                place="settled"
+                variant="folder"
+                settled
+              />
+            ))}
+          </SidebarMenuSub>
+        </CollapsiblePanel>
+      </div>
+    </Collapsible>
+  )
+}
+
 function SidebarSearch({
   views,
+  organization,
   query,
   onQueryChange,
+  onNewThread,
+  onNewProject,
+  onCustomizeRows,
 }: {
   views: ReturnType<typeof useOrganizedViews>
+  organization: OrganizationRead | undefined
   query: string
   onQueryChange: (query: string) => void
+  onNewThread: () => void
+  onNewProject: () => void
+  onCustomizeRows: () => void
 }) {
   const navigate = useNavigate()
+  const tenant = useTenant()
+  const control = useLibrarianControl()
+  const librarian = organization?.served ? organization.librarian : undefined
   const pins = useSidebarPrefs((s) => s.pins)
   const [activeId, setActiveId] = useState('')
   const threads = useMemo(() => {
@@ -777,17 +933,14 @@ function SidebarSearch({
         (thread): SearchableThread => ({
           id: thread.threadId,
           title: thread.title || 'New chat',
-          group: titles.get(primaryProjectId(thread)) ?? 'Recent',
+          group: titles.get(primaryProjectId(thread)) ?? 'No project',
           preview: thread.summary?.text ?? '',
           pinned: isPinned(pins, { kind: 'thread', id: thread.threadId }),
         }),
       )
   }, [views, pins])
-  // The first match is active until the arrows move it.
-  const needle = query.toLowerCase()
-  const matches = threads.filter((thread) =>
-    `${thread.title} ${thread.preview}`.toLowerCase().includes(needle),
-  )
+
+  const matches = threads.filter((thread) => matchSearchQuery(thread, query))
   const active = matches.some((thread) => thread.id === activeId)
     ? activeId
     : (matches.find((thread) => thread.pinned) ?? matches[0])?.id ?? ''
@@ -797,6 +950,7 @@ function SidebarSearch({
     onQueryChange('')
     void navigate({ to: '/c/$threadId', params: { threadId } })
   }
+
   return (
     <ThreadSearch
       threads={threads}
@@ -808,84 +962,72 @@ function SidebarSearch({
       placeholder="Search"
       listWhenEmpty={false}
       data-sidebar-search=""
+      adjacentAction={
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Menu>
+            <MenuTrigger
+              aria-label="Workspace and sidebar options"
+              title={tenant ? `Theorem · ${tenant}` : 'Workspace options'}
+              className="text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-focus data-popup-open:bg-hover flex size-7 shrink-0 items-center justify-center rounded-md outline-none focus-visible:outline-2 pointer-coarse:size-11"
+            >
+              <FolderPlus aria-hidden="true" className="size-4" />
+            </MenuTrigger>
+            <MenuPopup align="end" className="min-w-52">
+              {tenant && (
+                <>
+                  <div className="text-ink-muted truncate px-2 py-1 text-xs">
+                    Theorem · {tenant}
+                  </div>
+                  <MenuSeparator />
+                </>
+              )}
+              <MenuItem onClick={onNewProject}>
+                <Icon.Folder className="size-4" />
+                New project
+              </MenuItem>
+              <MenuItem onClick={onCustomizeRows}>
+                <Icon.Settings className="size-4" />
+                Sidebar thread rows…
+              </MenuItem>
+              {librarian && (
+                <MenuItem
+                  onClick={() => control.mutate({ paused: !librarian.paused })}
+                >
+                  <Icon.Librarian className="size-4" />
+                  {librarian.paused
+                    ? 'Resume the Librarian'
+                    : 'Pause the Librarian'}
+                </MenuItem>
+              )}
+              <MenuSeparator />
+              <MenuLinkItem render={<Link to="/settings/appearance" />}>
+                <Icon.Settings className="size-4" />
+                Appearance settings
+              </MenuLinkItem>
+            </MenuPopup>
+          </Menu>
+          <button
+            type="button"
+            data-slot="sidebar-new-thread"
+            aria-label="New thread"
+            title="New thread"
+            onClick={onNewThread}
+            className="text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-focus flex size-7 shrink-0 items-center justify-center rounded-md outline-none focus-visible:outline-2 pointer-coarse:size-11"
+          >
+            <SquarePen aria-hidden="true" className="size-4" />
+          </button>
+        </div>
+      }
       className={cn(
         'max-w-none gap-1 rounded-none border-0 bg-transparent p-0 dark:bg-transparent',
-        query && 'min-h-0 flex-1',
+        query.trim() !== '' && 'min-h-0 flex-1',
       )}
-      fieldClassName="h-8 rounded-md bg-raised/55 px-2 py-0 ring-1 ring-separator ring-inset has-focus-visible:outline-2 has-focus-visible:outline-focus dark:bg-raised/55 [&_input]:outline-none! [&_input]:text-sm [&_input]:text-ink [&_input]:placeholder:text-ink-muted [&_svg]:text-ink-muted"
+      fieldClassName="min-h-8 rounded-md border-0 bg-transparent px-2 py-0 ring-0 hover:bg-hover/60 has-focus-visible:bg-raised/70 has-focus-visible:ring-1 has-focus-visible:ring-separator dark:bg-transparent pointer-coarse:min-h-11"
       listClassName="min-h-0 flex-1 overflow-y-auto pt-1"
     />
   )
 }
 
-function WorkspaceHeader({
-  organization,
-  onNewProject,
-  search,
-  searching,
-}: {
-  organization: OrganizationRead | undefined
-  onNewProject: () => void
-  search: React.ReactNode
-  searching: boolean
-}) {
-  const tenant = useTenant()
-  const control = useLibrarianControl()
-  const librarian = organization?.served ? organization.librarian : undefined
-  return (
-    <div
-      className={cn(
-        'flex shrink-0 flex-col gap-1 px-1.5 pt-1.5 pb-1',
-        searching && 'min-h-0 flex-1',
-      )}
-    >
-      <Menu>
-        <MenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              className="h-12 w-full justify-start gap-2 rounded-lg px-2 text-start font-normal hover:bg-hover data-popup-open:bg-hover"
-            />
-          }
-        >
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-[1.0625rem] leading-tight font-semibold">
-              Theorem
-            </span>
-            <span className="truncate text-xs leading-tight text-ink-faint-sheet">
-              {tenant ?? 'Personal workspace'}
-            </span>
-          </span>
-          <Icon.UpDown className="size-3.5 shrink-0 text-ink-faint" />
-        </MenuTrigger>
-        <MenuPopup align="start" className="min-w-52">
-          <MenuItem onClick={onNewProject}>
-            <Icon.Folder className="size-4" />
-            New project
-          </MenuItem>
-          {librarian && (
-            <MenuItem
-              onClick={() => control.mutate({ paused: !librarian.paused })}
-            >
-              <Icon.Librarian className="size-4" />
-              {librarian.paused
-                ? 'Resume the Librarian'
-                : 'Pause the Librarian'}
-            </MenuItem>
-          )}
-          <MenuSeparator />
-          <MenuLinkItem render={<Link to="/settings" />}>
-            <Icon.Settings className="size-4" />
-            Settings
-          </MenuLinkItem>
-        </MenuPopup>
-      </Menu>
-      {search}
-    </div>
-  )
-}
-
-/** Keeps the tree honest about what this tab just did: a new thread, a run ending. */
 function useFreshAfterRuns(known: (threadId: string) => boolean) {
   const client = useQueryClient()
   const { threadId } = useParams({ strict: false })
@@ -896,20 +1038,19 @@ function useFreshAfterRuns(known: (threadId: string) => boolean) {
   }, [client, running, missing])
 }
 
-/** Chat's panel: search in its header, New thread, the person's pins, a stable project tree and the chats outside it, the Librarian below. */
 export function OrganizedPanel() {
   const { data, error, isPending, dataUpdatedAt } = useOrganization()
   const navigate = useNavigate()
   const create = useCreateProject()
   const views = useOrganizedViews()
   const [query, setQuery] = useState('')
+  const [customizingRows, setCustomizingRows] = useState(false)
   const searching = query.trim() !== ''
   useRevealOpenThread(views)
   useFreshAfterRuns((threadId) => views.byId.has(threadId))
 
   const inbox = data?.projects.find((project) => project.isInbox)
   const startingIn = useStartingIn()
-  // A chat started outside every project shows under Recent until it is filed.
   const startingUnsorted =
     startingIn !== undefined &&
     (startingIn === inbox?.projectId ||
@@ -932,8 +1073,6 @@ export function OrganizedPanel() {
   const pillRef = useRef<HTMLDivElement>(null)
   useGlideHighlight(listRef, pillRef, HIGHLIGHTED, 'data-organize-row')
 
-  // The arrow keys walk the threads in the order the tree draws them. A pinned
-  // session is listed twice, so the walk goes by row, not by address.
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     if ((event.target as HTMLElement).closest('input, [role="menu"]')) return
@@ -959,32 +1098,26 @@ export function OrganizedPanel() {
     links[Number(next)]?.focus()
   }
 
-  // A pin whose session or project is gone goes too, once a complete read
-  // from Theorem has said so.
   const prunePins = useSidebarPrefs((s) => s.prunePins)
   useEffect(() => {
     const exists = data && livePins(data)
     if (exists) prunePins(exists)
   }, [data, prunePins])
 
-  // A drag starts after a few pixels, so a click on a row still opens it.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
   )
   const mover = useMoveThread()
-  /** The thread being dragged; a dragged project is its own row. */
   const [dragging, setDragging] = useState<RowDrag>()
-  /** A project is being dragged, so rows sit away from where they are laid out. */
   const [sorting, setSorting] = useState(false)
   const projectIds = views.projects.map(({ project }) => project.projectId)
   const projectItems = projectIds.map(projectItem)
   const setProjectOrder = useShell((s) => s.setProjectOrder)
-  // A new project opens on its own page, its name ready to type over.
+
   const createProject = () => {
     if (create.isPending) return
     create.mutate('New project', {
       onSuccess: ({ record }) => {
-        // It stays where it was made: first in the list.
         setProjectOrder([record.projectId, ...projectIds])
         void navigate({
           to: '/projects/$projectId',
@@ -994,9 +1127,14 @@ export function OrganizedPanel() {
       },
     })
   }
+  const [reorderStatus, setReorderStatus] = useState('')
   const placeProject = (from: number, to: number) => {
     if (from < 0 || to < 0 || from === to || to >= projectIds.length) return
+    const movedTitle = views.projects[from]?.project.title ?? 'Project'
     setProjectOrder(arrayMove(projectIds, from, to))
+    setReorderStatus(
+      `Moved ${movedTitle} to position ${to + 1} of ${projectIds.length}`,
+    )
   }
   const onDragStart = ({ active }: DragStartEvent) => {
     if (threadOf(active)) setDragging(active.data.current as RowDrag)
@@ -1032,49 +1170,49 @@ export function OrganizedPanel() {
       views,
       served: data?.served ?? false,
       readAtMs: dataUpdatedAt,
+      recentEvents: data?.librarian.recent,
+      draggingAny: sorting || Boolean(dragging),
+      onCustomizeRows: () => setCustomizingRows(true),
     }),
-    [data, views, dataUpdatedAt],
+    [data, views, dataUpdatedAt, sorting, dragging],
   )
 
   return (
     <div data-organize-panel className="flex h-full flex-col">
-      <WorkspaceHeader
-        organization={data}
-        onNewProject={createProject}
-        searching={searching}
-        search={
-          <SidebarSearch
-            views={views}
-            query={query}
-            onQueryChange={setQuery}
-          />
-        }
-      />
-      <SidebarMenu hidden={searching} className="shrink-0 px-2 pb-1">
-        <SidebarMenuItem>
-          <SidebarMenuButton
-            data-appearance-recipe="ui.label"
-            className="text-ink-muted hover:bg-hover hover:text-ink"
-            onClick={() => newThread()}
-          >
-            <Icon.NewChat aria-hidden />
-            <span className="min-w-0 flex-1 truncate">New thread</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      </SidebarMenu>
-      <SidebarContent
-        hidden={searching}
-        role="navigation"
-        aria-label="Threads"
-        className="relative gap-0 px-2 pb-3"
+      <p role="status" className="sr-only">
+        {reorderStatus}
+      </p>
+      <div
+        className={cn(
+          'flex shrink-0 flex-col px-1.5 pt-2 pb-1',
+          searching && 'min-h-0 flex-1',
+        )}
       >
+        <SidebarSearch
+          views={views}
+          organization={data}
+          query={query}
+          onQueryChange={setQuery}
+          onNewThread={() => newThread()}
+          onNewProject={createProject}
+          onCustomizeRows={() => setCustomizingRows(true)}
+        />
+      </div>
+      <SharedThreadHoverProvider>
+        {(dismissOnScroll) => (
+          <SidebarContent
+            hidden={searching}
+            role="navigation"
+            aria-label="Threads"
+            onScrollCapture={dismissOnScroll}
+            className="relative gap-0 px-1.5 pb-3"
+          >
         <div
           ref={pillRef}
           aria-hidden
           style={{ opacity: 0 }}
           className={cn(
-            'pointer-events-none absolute rounded-lg bg-selected',
-            // The highlight is placed by layout, which a dragged project leaves.
+            'pointer-events-none absolute rounded-md bg-selected',
             sorting && 'invisible',
           )}
         />
@@ -1091,26 +1229,11 @@ export function OrganizedPanel() {
               ref={listRef}
               onKeyDown={onKeyDown}
               data-appearance-spacing-role="group-controls"
-              className="flex flex-1 flex-col pt-2"
+              className="flex flex-1 flex-col pt-1"
             >
               <PinnedGroup projects={data?.projects ?? []} byId={views.byId} />
               <SidebarGroup className={GROUP}>
-                <SidebarGroupLabel
-                  data-appearance-recipe="ui.section"
-                  className={HEADING}
-                >
-                  Projects
-                </SidebarGroupLabel>
-                <SidebarGroupAction
-                  aria-label="New project"
-                  title="New project"
-                  className="top-1 right-1"
-                  disabled={create.isPending}
-                  onClick={createProject}
-                >
-                  <Icon.Add />
-                </SidebarGroupAction>
-                <SidebarMenu className="gap-px">
+                <SidebarMenu className="gap-0.5">
                   {isPending &&
                     Array.from({ length: 4 }, (_, index) => (
                       <SidebarMenuSkeleton key={index} />
@@ -1152,14 +1275,14 @@ export function OrganizedPanel() {
                 starting={startingUnsorted}
                 onNewChat={() => newThread()}
               />
+              <SettledGroup
+                threads={data?.threads ?? []}
+                readAtMs={dataUpdatedAt}
+              />
             </div>
             <DragOverlay dropAnimation={null}>
               {dragging && (
-                <div className="flex h-8 max-w-56 items-center gap-2 rounded-lg bg-raised px-2 text-sm shadow-md ring-1 ring-separator">
-                  <SessionGlyph
-                    threadId={dragging.thread.threadId}
-                    className="text-ink-muted"
-                  />
+                <div className="flex h-8 max-w-56 items-center gap-2 rounded-lg bg-raised px-2.5 text-sm font-medium shadow-md ring-1 ring-separator">
                   <span className="min-w-0 truncate">
                     {dragging.thread.title || 'New chat'}
                   </span>
@@ -1168,9 +1291,15 @@ export function OrganizedPanel() {
             </DragOverlay>
           </DndContext>
         </OrganizeTree.Provider>
-      </SidebarContent>
+          </SidebarContent>
+        )}
+      </SharedThreadHoverProvider>
       <ThreadFromFailure />
       <SessionTypeDialog />
+      <SidebarRowLayoutDialog
+        open={customizingRows}
+        onOpenChange={setCustomizingRows}
+      />
       {data?.served && librarianHasNews(data.librarian) && (
         <LibrarianFooter librarian={data.librarian} />
       )}

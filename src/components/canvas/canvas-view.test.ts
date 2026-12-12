@@ -53,3 +53,24 @@ describe('canvas view trail', () => {
     expect(useCanvasView.getState().trail).toEqual([])
   })
 })
+
+describe('per-Space surface mode', () => {
+  beforeEach(() => {
+    useCanvasView.setState({ surfaceModes: {} })
+    localStorage.removeItem('theorem.spaces.surface-modes/1')
+  })
+
+  test('3D mode belongs to one Space and survives a reload', () => {
+    useCanvasView.getState().setSurfaceMode('space-a', 'spatial-3d')
+    expect(useCanvasView.getState().surfaceModes).toEqual({ 'space-a': 'spatial-3d' })
+    expect(
+      JSON.parse(localStorage.getItem('theorem.spaces.surface-modes/1') ?? '{}'),
+    ).toEqual({ 'space-a': 'spatial-3d' })
+  })
+
+  test('returning to the 2D board drops the entry', () => {
+    useCanvasView.getState().setSurfaceMode('space-a', 'spatial-3d')
+    useCanvasView.getState().setSurfaceMode('space-a', 'board-2d')
+    expect(useCanvasView.getState().surfaceModes).toEqual({})
+  })
+})

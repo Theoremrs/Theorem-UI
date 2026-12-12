@@ -101,18 +101,28 @@ import { NoteNodeView } from './note-node'
 import type { NoteNode } from './note-node'
 import { FALLBACK_CANVAS_TITLE, SpaceNodeView } from './space-node'
 import type { SpaceNode } from './space-node'
+import { CadNodeView, SeedNodeView } from './spatial-object-node'
+import type { CadNode, SeedNode } from './spatial-object-node'
+import { SpaceSpatialView } from './space-spatial-view'
 import { EDIT_ZOOM } from './zoom'
+import {
+  createCadPartOnSpace,
+  isCadPlacement,
+  isChatSeedPlacement,
+} from '@/lib/theorem/spatial-placements'
 
 // Board actions in the right-click menu, as Notes installs Export as Markdown.
 installJsonCanvasActions()
 
-type CanvasNode = NoteNode | SpaceNode | GroupNode
+type CanvasNode = NoteNode | SpaceNode | GroupNode | CadNode | SeedNode
 type Point = { x: number; y: number }
 type Size = { w: number; h: number }
 
 const nodeTypes = {
   note: NoteNodeView,
   space: SpaceNodeView,
+  cad: CadNodeView,
+  seed: SeedNodeView,
   // Not "group": React Flow's stylesheet paints that type's box.
   frame: GroupNodeView,
 }
@@ -163,6 +173,22 @@ function nodesFrom(space: Theorem.Space): CanvasNode[] {
         height: h,
         ...(frame ? { parentId: frame.id } : {}),
       }
+      if (isCadPlacement(placement))
+        return [
+          {
+            ...base,
+            type: 'cad',
+            data: { cadDocumentId: placement.object.id, label: placement.label },
+          },
+        ]
+      if (isChatSeedPlacement(placement))
+        return [
+          {
+            ...base,
+            type: 'seed',
+            data: { seedDocumentId: placement.object.id, label: placement.label },
+          },
+        ]
       if (isNotePlacement(placement))
         return [
           {
@@ -973,6 +999,26 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
             title={space.title}
             onError={(message) => useCanvasView.setState({ notice: message })}
           />
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() => {
+              void createCadPartOnSpace({ queryClient, seed }).catch((err) =>
+                useCanvasView.setState({ notice: describeError(err) }),
+              )
+            }}
+          >
+            New CAD part
+          </Button>
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() =>
+              useCanvasView.getState().setSurfaceMode(spaceId, 'spatial-3d')
+            }
+          >
+            3D
+          </Button>
         </Panel>
         {selectedConnection && (
           <Panel position="top-left">
@@ -1042,6 +1088,8 @@ export function Canvas() {
   const { project, isPending } = useActiveProject()
   const crumb = useCanvasView((s) => s.trail.at(-1))
   const setProject = useCanvasView((s) => s.setProject)
+  const surfaceModes = useCanvasView((s) => s.surfaceModes)
+  const setSurfaceMode = useCanvasView((s) => s.setSurfaceMode)
   const projectId = project?.projectId
   useLayoutEffect(() => {
     if (projectId) setProject(projectId)
@@ -1055,9 +1103,29 @@ export function Canvas() {
   const seed: SpaceSeed = crumb
     ? { kind: 'custom', ...crumb }
     : projectSeed(project.projectId, project.title)
+  if (surfaceModes[seed.spaceId] === 'spatial-3d')
+    return (
+      <div
+        data-cdf-surface="spaces-spatial-surface"
+        data-surface-role="canvas"
+        className="h-full w-full"
+      >
+        <SpaceSpatialView
+          key={seed.spaceId}
+          seed={seed}
+          onSwitchTo2DBoard={() => setSurfaceMode(seed.spaceId, 'board-2d')}
+        />
+      </div>
+    )
   return (
-    <ReactFlowProvider key={seed.spaceId}>
-      <Surface seed={seed} rootTitle={project.title} />
-    </ReactFlowProvider>
+    <div
+      data-cdf-surface="spaces-spatial-surface"
+      data-surface-role="canvas"
+      className="h-full w-full"
+    >
+      <ReactFlowProvider key={seed.spaceId}>
+        <Surface seed={seed} rootTitle={project.title} />
+      </ReactFlowProvider>
+    </div>
   )
 }

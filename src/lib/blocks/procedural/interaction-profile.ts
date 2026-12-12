@@ -147,7 +147,9 @@ export const ARTIFACT_THEMES: Record<ArtifactThemeId, ArtifactThemeTokens> = {
 }
 
 export function resolveThemeTokens(state: ArtifactAppearanceState): ArtifactThemeTokens {
-  return ARTIFACT_THEMES[state.theme] ?? ARTIFACT_THEMES.dusk
+  return Object.hasOwn(ARTIFACT_THEMES, state.theme)
+    ? ARTIFACT_THEMES[state.theme]
+    : ARTIFACT_THEMES.dusk
 }
 
 /** Parse a 6-digit hex color into linear-sRGB relative luminance (WCAG 2.2). */
@@ -424,6 +426,10 @@ export interface StageLayoutMetrics {
   readonly safeBottomY: number
   /** Top edge (Y from stage top) of the usable stage area below any optional top override. */
   readonly safeTopY: number
+  /** Left edge (X from stage left) of the usable stage area clear of floating navigation (N-07). */
+  readonly safeLeftX: number
+  /** Right edge (X from stage left) of the usable stage area clear of right side panels (N-07). */
+  readonly safeRightX: number
   /** Maximum height for floating panels/sheets so they never clip behind composer or top edge. */
   readonly panelMaxHeightPx: number
 }
@@ -448,12 +454,34 @@ export function computeStageLayout(input: {
   const vheight = Math.max(200, input.visualViewportHeight ?? height)
   const keyboardOffset = Math.max(0, height - (vtop + vheight))
   const compact = width <= 600
-  const wideDesktop = width > 1000
   const dockHeight = input.dockHeight ?? (compact ? 54 : 52)
   const dockGapAboveComposer = compact ? 10 : 12
+  const exclusions = input.exclusions ?? []
+
+  // Locate left/right vertical host exclusions (floating navigation sidebar or drawer, N-07).
+  let safeLeftX = 0
+  let safeRightX = width
+  for (const box of exclusions) {
+    if (box.width <= 0 || box.height <= 0) continue
+    if (box.x <= 28 && box.x + box.width < width * 0.58 && box.height >= height * 0.45) {
+      safeLeftX = Math.max(safeLeftX, Math.round(box.x + box.width))
+    } else if (
+      box.x + box.width >= width - 28 &&
+      width - box.x < width * 0.58 &&
+      box.height >= height * 0.45
+    ) {
+      safeRightX = Math.min(safeRightX, Math.round(box.x))
+    }
+  }
+  if (safeRightX - safeLeftX < 200) {
+    safeLeftX = 0
+    safeRightX = width
+  }
+  const usableWidth = Math.max(200, safeRightX - safeLeftX)
+  const effectiveCompact = usableWidth <= 600
+  const effectiveWideDesktop = usableWidth > 1000
 
   // Locate bottom host exclusion (the real floating glass composer) that overlaps the lower half
-  const exclusions = input.exclusions ?? []
   const bottomExclusions = exclusions.filter(
     (box) =>
       box.width > 80 &&
@@ -500,12 +528,14 @@ export function computeStageLayout(input: {
   const panelMaxHeightPx = Math.max(120, Math.round(safeBottomY - safeTopY - 8))
 
   return {
-    compact,
-    wideDesktop,
+    compact: effectiveCompact,
+    wideDesktop: effectiveWideDesktop,
     composerDetected,
     dockBottomPx,
     safeBottomY,
     safeTopY,
+    safeLeftX,
+    safeRightX,
     panelMaxHeightPx,
   }
 }

@@ -1,0 +1,11 @@
+{
+  "schema": "theorem.acceptance.candidate/1",
+  "status": "not-configured",
+  "candidates": [
+    {"repository":"Theoremrs/Theorem-UI","commit":null,"build_id":null},
+    {"repository":"Theoremrs/Theorem","commit":null,"build_id":null}
+  ],
+  "adapter": {"id":null,"revision":null,"sha256":null},
+  "environment": {"id":null,"platform":null,"host_version":null,"renderer":null},
+  "note": "These are future tested candidates, not the research source pins. Every exercised repository/build and the actual adapter/environment must be identified. Do not put credentials here. A separate native candidate must additionally identify Platinum and its actual renderer/GPUI dependency revisions."
+}

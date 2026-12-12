@@ -79,12 +79,14 @@
 .appearance-navigation [data-appearance-spacing-role='group-controls'] {
   gap: var(--appearance-gap-group);
 }
-[data-appearance-preset='calm'] .appearance-shell .sheet {
-  border-radius: 0;
-  box-shadow: none;
-}
 [data-appearance-preset='calm'] .appearance-shell .lift-glow {
   display: none;
+}
+/* When FloatingCard is portaled into SidebarFloatHost over a full-bleed stage,
+   it sits outside .sheet's overflow-hidden clip; preserve its bottom-start 15px curve. */
+[data-sidebar-float][data-active='true']
+  :is(.panel-lift, [data-surface-role='navigation']) {
+  border-end-start-radius: var(--panel-radius, 15px);
 }
 [data-appearance-part='rail'] button,
 [data-appearance-part='rail'] a {
@@ -98,13 +100,16 @@
   min-width: 1.5rem;
   min-height: 1.5rem;
 }
-/* The sidebar's rhythm, after the ChatGPT and Codex sidebars the owner's
-   review on 2026-11-14 named as its reference: 28px rows that touch, 14px
-   marks, and section labels in the row's own size, set apart by weight, a
-   quieter ink and the space above them rather than by being larger. Touch
-   density and coarse pointers keep their larger targets. */
+/* Sidebar interior rhythm (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 N-02..N-06):
+   Calibrated ~36px (2.25rem) one-line desktop thread/project rows and ~34px search
+   controls that grow smoothly with two-line supporting context (~52px) or enlarged
+   text (never fixed-height caps), compact 30px (1.875rem) density override, and
+   >= 44x44px (2.75rem) non-overlapping targets on touch density and coarse pointers. */
 [data-organize-panel] {
-  --appearance-navigation-min: 1.75rem;
+  --appearance-navigation-min: 2.25rem;
+}
+:root[data-density='compact'] [data-organize-panel] {
+  --appearance-navigation-min: 1.875rem;
 }
 :root[data-density='touch'] [data-organize-panel] {
   --appearance-navigation-min: 2.75rem;
@@ -115,7 +120,7 @@
   }
 }
 [data-organize-panel] :is([data-sidebar='menu'], [data-sidebar='menu-sub']) {
-  gap: 0;
+  gap: 1px;
 }
 [data-organize-panel]
   :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button'])
@@ -124,7 +129,7 @@
   height: 0.875rem;
 }
 [data-organize-panel] [data-sidebar='group-label'] {
-  min-height: var(--appearance-navigation-min);
+  min-height: 2rem;
   font: var(--recipe-ui-section);
   color: var(--ink-muted);
 }

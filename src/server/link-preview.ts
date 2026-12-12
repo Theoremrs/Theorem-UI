@@ -11,6 +11,16 @@ import dns from 'node:dns/promises'
 import https from 'node:https'
 import http from 'node:http'
 import net from 'node:net'
+import {
+  decodeHtmlEntities,
+  normalizeHtmlMetadataText,
+  truncateCodePoints,
+} from '../lib/theorem/preview-text'
+import {
+  linkPreviewMediaHandler,
+  registerPreviewMedia,
+} from './link-preview-media'
+import type { PreviewMediaDescriptor } from './link-preview-media'
 
 export interface LinkMetadata {
   href: string
@@ -19,6 +29,12 @@ export interface LinkMetadata {
   image?: string
   siteName?: string
   favicon?: string
+  /** Owner-validated same-origin media delivery descriptors (M-01/M-04).
+   *  Registered without eager download during metadata discovery (M-02/P-02). */
+  media?: {
+    image?: PreviewMediaDescriptor
+    favicon?: PreviewMediaDescriptor
+  }
 }
 
 const CACHE_MS = 30 * 60_000
@@ -373,31 +389,6 @@ async function fetchPublicWorker(
   }
 }
 
-function numericEntity(digits: string, radix: number): string {
-  const point = parseInt(digits, radix)
-  return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff)
-    ? String.fromCodePoint(point)
-    : '\uFFFD'
-}
-
-const namedEntities: Record<string, string> = {
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&apos;': "'",
-}
-
-// Decode each reference once: decoded ampersands must not start another pass.
-const entity = (text: string): string =>
-  text
-    .replace(/&(?:amp|lt|gt|quot|apos|#[xX][0-9a-fA-F]+|#\d+);/g, (match) => {
-      if (match.charAt(1) !== '#') return namedEntities[match] ?? match
-      const hex = /[xX]/.test(match.charAt(2))
-      return numericEntity(match.slice(hex ? 3 : 2, -1), hex ? 16 : 10)
-    })
-    .trim()
-
 /** Find a tag's closing angle bracket with a forward-only attribute scan.
  *  Quotes delimit quoted values, but remain literal in unquoted values/names. */
 function tagEnd(html: string, cursor: number): number {
@@ -542,14 +533,24 @@ function headFields(head: string): {
     if (templateDepth > 0 || (name !== 'meta' && name !== 'link')) continue
     const attributes = tagAttributes(head, attributesStart, end)
     if (name === 'meta') {
-      const value = entity(attributes.get('content') ?? '')
-      if (!value) continue
+      const rawContent = attributes.get('content') ?? ''
+      if (!rawContent) continue
+      const decodedUrl = decodeHtmlEntities(rawContent).trim()
+      let normalizedText: string | undefined
       for (const attribute of ['property', 'name']) {
         const key = attributes.get(attribute)?.toLowerCase()
-        if (key && !metadata.has(key)) metadata.set(key, value)
+        if (!key || metadata.has(key)) continue
+        const isUrlKey =
+          key === 'og:image' ||
+          key === 'og:image:secure_url' ||
+          key === 'twitter:image'
+        const value = isUrlKey
+          ? decodedUrl
+          : (normalizedText ??= normalizeHtmlMetadataText(rawContent))
+        if (value) metadata.set(key, value)
       }
     } else {
-      const href = entity(attributes.get('href') ?? '')
+      const href = decodeHtmlEntities(attributes.get('href') ?? '').trim()
       if (!href) continue
       for (const rel of (attributes.get('rel') ?? '')
         .toLowerCase()
@@ -590,7 +591,7 @@ export function extractMetadata(html: string, base: URL): LinkMetadata {
   } = headFields(html.slice(0, 200_000))
   const title =
     firstField(metadata, 'og:title', 'twitter:title') ??
-    (entity(documentTitle ?? '') || undefined)
+    (normalizeHtmlMetadataText(documentTitle ?? '') || undefined)
   const description = firstField(
     metadata,
     'og:description',
@@ -607,10 +608,10 @@ export function extractMetadata(html: string, base: URL): LinkMetadata {
     absolute(base, '/favicon.ico')
   return {
     href: base.href,
-    ...(title && { title: title.slice(0, 300) }),
-    ...(description && { description: description.slice(0, 500) }),
+    ...(title && { title: truncateCodePoints(title, 300) }),
+    ...(description && { description: truncateCodePoints(description, 500) }),
     ...(image && { image }),
-    ...(siteName && { siteName: siteName.slice(0, 120) }),
+    ...(siteName && { siteName: truncateCodePoints(siteName, 120) }),
     ...(favicon && { favicon }),
   }
 }
@@ -708,7 +709,31 @@ async function resolveUncachedMetadata(url: URL): Promise<LinkMetadata | null> {
       finalUrl.hash = ''
       const meta = extractMetadata(response.body, finalUrl)
       // A page with no title at all is not a preview worth drawing.
-      if (meta.title || meta.description || meta.image) value = meta
+      if (meta.title || meta.description || meta.image) {
+        // Register approved same-origin media tokens without downloading image
+        // payloads eagerly; actual media fetches happen on visible demand (P-02).
+        const imageDescriptor = registerPreviewMedia(
+          meta.image,
+          'card',
+          finalUrl.href,
+        )
+        const faviconDescriptor = registerPreviewMedia(
+          meta.favicon,
+          'favicon',
+          finalUrl.href,
+        )
+        value = {
+          ...meta,
+          ...(imageDescriptor || faviconDescriptor
+            ? {
+                media: {
+                  ...(imageDescriptor && { image: imageDescriptor }),
+                  ...(faviconDescriptor && { favicon: faviconDescriptor }),
+                },
+              }
+            : {}),
+        }
+      }
     }
   } catch (error) {
     // Admission is temporary, not evidence that the page lacks metadata.
@@ -723,14 +748,19 @@ async function resolveUncachedMetadata(url: URL): Promise<LinkMetadata | null> {
   return value
 }
 
-/** GET /api/link-preview/v1?url=… — metadata, 404 when unavailable,
- *  or an uncached 503 when temporary preview capacity is exhausted. */
+/** GET /api/link-preview/v1?url=… or /api/link-preview/v1/media?token=… —
+ *  metadata, approved same-origin media delivery, 404 when unavailable, or an
+ *  uncached 503 when temporary preview capacity is exhausted. */
 export async function linkPreviewHandler({
   request,
 }: {
   request: Request
 }): Promise<Response> {
-  const href = new URL(request.url).searchParams.get('url')
+  const parsedUrl = new URL(request.url)
+  if (parsedUrl.pathname.replace(/\/+$/, '').endsWith('/media')) {
+    return linkPreviewMediaHandler({ request })
+  }
+  const href = parsedUrl.searchParams.get('url')
   if (!href || !publicHttpUrl(href))
     return Response.json(
       { error: 'A public http(s) url query parameter is required.' },

@@ -197,7 +197,14 @@ void main() {
   // u_bodyLow across a band around u_split (0 top, 1 bottom).
   float down = clamp((local.y + half_.y) / u_size.y, 0.0, 1.0);
   float body = mix(u_body, u_bodyLow, smoothstep(u_split - 0.1, u_split + 0.1, down));
-  col = mix(col, u_tone, mix(body, u_rimBody, rim));
+  // T-05 artifact-aware matte glass: when directional edge lighting is disabled
+  // (u_light = u_sheen = u_stroke = 0), keep uniform tone pull and uniform
+  // backdrop transmission across the 23px bevel so real artifact scenes transmit
+  // right to the edge without a pale/white synthetic-sheet perimeter halo.
+  // Explicit experimental studies (curved, satin) have litRim > 0 and retain
+  // their clearer, closed lit rim as a positive control (AC-25).
+  float litRim = clamp(u_light + u_sheen * 2.0 + u_stroke, 0.0, 1.0);
+  col = mix(col, u_tone, mix(body, u_rimBody, rim * litRim));
   col += u_lift;
 
   vec3 L = normalize(vec3(-0.42, -0.78, 0.62));
@@ -242,6 +249,8 @@ void main() {
     col = mix(col, flat_, join);
   }
 
-  float alpha = mask * (1.0 - u_show * (1.0 - rim) * (1.0 - contour));
+  float rimClose = rim * litRim;
+  float contourClose = contour * litRim;
+  float alpha = mask * (1.0 - u_show * (1.0 - rimClose) * (1.0 - contourClose));
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
 }`

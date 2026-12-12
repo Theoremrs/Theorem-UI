@@ -222,6 +222,100 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
           description: 'Where the published tile helpers live in the package.',
           siteName: 'Example Docs',
         }
+      if (url.includes('opencanvas.example.com'))
+        return {
+          href: url,
+          title: 'Open Canvas — Collaborative AI Workspace',
+          description:
+            'Build, edit, and inspect documents and code beside a live conversation.',
+          siteName: 'Open Canvas',
+          media: {
+            image: {
+              url: '/api/link-preview/v1/media?token=story_hero_canvas_01',
+              kind: 'card',
+              status: 'ready',
+              width: 768,
+              height: 432,
+            },
+            favicon: {
+              url: '/api/link-preview/v1/media?token=story_icon_canvas_01',
+              kind: 'favicon',
+              status: 'ready',
+              width: 32,
+              height: 32,
+            },
+          },
+        }
+      if (url.includes('specs.example.com'))
+        return {
+          href: url,
+          title: 'Theorem Semantic Preview Specification',
+          description:
+            'Full LinkPreview card anatomy, bounded collection layout, and media privacy.',
+          siteName: 'Theorem Specs',
+          media: {
+            image: {
+              url: '/api/link-preview/v1/media?token=story_hero_spec_02',
+              kind: 'card',
+              status: 'ready',
+              width: 768,
+              height: 432,
+            },
+            favicon: {
+              url: '/api/link-preview/v1/media?token=story_icon_spec_02',
+              kind: 'favicon',
+              status: 'ready',
+              width: 32,
+              height: 32,
+            },
+          },
+        }
+      if (url.includes('textonly.example.com'))
+        return {
+          href: url,
+          title: 'Text-Only Research Note',
+          description:
+            'Deliberate text-only fallback card when no approved thumbnail exists.',
+          siteName: 'Research Notes',
+        }
+      if (url.includes('untrusted-publisher.example'))
+        return {
+          href: url,
+          title: 'Untrusted Publisher Media Control',
+          description:
+            'Carries only an unapproved external publisher image URL that must stay blocked.',
+          siteName: 'Untrusted Publisher',
+          image: 'https://untrusted-publisher.example/tracker-hero.png',
+          favicon: 'https://untrusted-publisher.example/tracker-icon.ico',
+        }
+      if (url.includes('intl.example.com'))
+        return {
+          href: url,
+          title:
+            '🧬 原文 · العربية — Multilingual Source Card Typography & Reflow Calibration',
+          description:
+            'Verifies CJK, RTL, astral Unicode site initials, and scalable content recipes.',
+          siteName: '🧬 Intl Lab',
+          media: {
+            image: {
+              url: '/api/link-preview/v1/media?token=story_hero_intl_06',
+              kind: 'card',
+              status: 'ready',
+              width: 768,
+              height: 432,
+            },
+          },
+        }
+      if (url.includes('overflow.example.com'))
+        return {
+          href: url,
+          title: url.includes('source-7')
+            ? 'Overflow Source Seven'
+            : 'Overflow Source Eight',
+          description:
+            'Revealed on View all without eager acquisition while folded.',
+          siteName: 'Overflow Archive',
+        }
       return new Response(JSON.stringify({ error: 'No preview metadata.' }), {
         status: 404,
         headers: { 'content-type': 'application/json' },

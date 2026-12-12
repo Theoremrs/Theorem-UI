@@ -10,7 +10,7 @@ import type { Theorem } from '@/lib/theorem/client'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from './theorem-parts'
 import { blocksForPart, RESPONSE_BLOCKS_PART } from './response-blocks'
-import { cleanup, render, waitFor } from '../../../test/blocks/render'
+import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 
 // Xanadu 1.0 M1: the mounted thread draws the owner's settled blocks with the
 // owner's ids (X04/X05 mounted half), and provisional text without any.
@@ -192,4 +192,236 @@ test('text without published blocks stays provisional and has no identity', asyn
   )
   expect(container.querySelector('[data-block-id]')).toBeNull()
   expect(container.textContent).toContain('Second idea')
+})
+
+test('F-LEGACY / AC-12: unknown block kind normalizes to other and still renders its canonical Markdown', async () => {
+  const customBlocks = [
+    block(0, 'paragraph', 'First idea.'),
+    block(1, 'heading', '## Second idea'),
+    block(2, 'future_callout_v9', '- a list\n- of two'),
+    block(3, 'code', '```ts\nconst x = 1\n```'),
+  ]
+  const { container } = await render(
+    <Harness messages={toAssistantMessages([settled(customBlocks)])} />,
+  )
+  await waitFor(() => drawn(container).length === 4)
+  const blocks = drawn(container)
+  expect(blocks.map((el) => el.dataset.blockKind)).toEqual([
+    'paragraph',
+    'heading',
+    'other',
+    'code',
+  ])
+  expect(blocks[2]?.querySelectorAll('li')).toHaveLength(2)
+})
+
+test('F-LEGACY / AC-12: partial-invalid or non-complete block sets fall back completely to provisional Markdown without dropping content or inventing IDs', async () => {
+  // Case 1: One malformed block inside payload.blocks (missing blockId on block 1)
+  const malformedPayload = settled([
+    BLOCKS[0]!,
+    { ...BLOCKS[1]!, blockId: '' },
+    BLOCKS[2]!,
+    BLOCKS[3]!,
+  ])
+  const first = await render(
+    <Harness messages={toAssistantMessages([malformedPayload])} />,
+  )
+  await waitFor(() =>
+    first.container.querySelector('[data-block-state="provisional"]'),
+  )
+  expect(first.container.querySelector('[data-block-id]')).toBeNull()
+  expect(first.container.textContent).toContain('First idea.')
+  expect(first.container.textContent).toContain('Second idea')
+  expect(first.container.textContent).toContain('of two')
+  expect(first.container.textContent).toContain('const x = 1')
+  await cleanup()
+
+  // Case 2: Position gap (block 1 omitted from array)
+  const gapPayload = settled([BLOCKS[0]!, BLOCKS[2]!, BLOCKS[3]!])
+  const second = await render(
+    <Harness messages={toAssistantMessages([gapPayload])} />,
+  )
+  await waitFor(() =>
+    second.container.querySelector('[data-block-state="provisional"]'),
+  )
+  expect(second.container.querySelector('[data-block-id]')).toBeNull()
+  expect(second.container.textContent).toContain('Second idea')
+  await cleanup()
+
+  // Case 3: Trailing block omitted (positions 0..2 contiguous, but block 3 missing from canonical text)
+  const truncatedPayload = settled([BLOCKS[0]!, BLOCKS[1]!, BLOCKS[2]!])
+  const third = await render(
+    <Harness messages={toAssistantMessages([truncatedPayload])} />,
+  )
+  await waitFor(() =>
+    third.container.querySelector('[data-block-state="provisional"]'),
+  )
+  expect(third.container.querySelector('[data-block-id]')).toBeNull()
+  expect(third.container.textContent).toContain('const x = 1')
+  await cleanup()
+
+  // Case 4: Unsettled payload status
+  const streamingPayload = settled()
+  ;(
+    streamingPayload.parts[1]!.payload as { status: string }
+  ).status = 'streaming'
+  const fourth = await render(
+    <Harness messages={toAssistantMessages([streamingPayload])} />,
+  )
+  await waitFor(() =>
+    fourth.container.querySelector('[data-block-state="provisional"]'),
+  )
+  expect(fourth.container.querySelector('[data-block-id]')).toBeNull()
+  expect(fourth.container.textContent).toContain('First idea.')
+})
+
+test('F-MIXED / AC-11: mounted Thread Copy button copies complete canonical Markdown including structured ui.present tables and unknown values', async () => {
+  let copiedText = ''
+  const originalClipboard = navigator.clipboard
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async (value: string) => {
+        copiedText = value
+      },
+    },
+  })
+
+  try {
+    const mixedMessage: ThreadMessageLike = {
+      id: 'msg_mixed',
+      role: 'assistant',
+      status: { type: 'complete', reason: 'stop' },
+      content: [
+        {
+          type: 'text',
+          text: 'Measured p95 latency across storage backends (preliminary):',
+        },
+        {
+          type: 'data',
+          name: 'theorem-client_operation',
+          data: {
+            operation: 'ui.present',
+            requestRef: 'req-mixed-1',
+            args: {
+              _type: 'Table',
+              caption: 'Backend latency',
+              columns: [
+                { label: 'Backend', priority: 'primary' },
+                { label: 'p95', format: { kind: 'number', unit: 'ms' } },
+              ],
+              rows: [
+                ['SQLite WAL', 4.2],
+                ['Cold S3', null],
+              ],
+            },
+          },
+        },
+      ],
+    }
+
+    const { container } = await render(<Harness messages={[mixedMessage]} />)
+    await waitFor(() => container.textContent.includes('Backend latency'))
+    const copyBtn = await waitFor(() =>
+      Array.from(container.querySelectorAll('button')).find((b) =>
+        (b.getAttribute('aria-label') ?? b.textContent).includes('Copy'),
+      ),
+    )
+    expect(copyBtn.hasAttribute('disabled')).toBe(false)
+    await click(copyBtn)
+    await waitFor(() => copiedText.includes('| Cold S3 | — |'))
+    expect(copiedText).toContain(
+      'Measured p95 latency across storage backends (preliminary):',
+    )
+    expect(copiedText).toContain('| Backend | p95 (ms) |')
+    expect(copiedText).toContain('| SQLite WAL | 4.2 |')
+    expect(copiedText).toContain('| Cold S3 | — |')
+  } finally {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: originalClipboard,
+    })
+  }
+})
+
+test('C-04: settled response blocks publish theorem-semantic-composition-v1 policy and section-specific data-semantic-template roles', async () => {
+  const md = [
+    'Opening conversational diagnosis without an artificial title.',
+    '| Option | p95 |\n| --- | --- |\n| WAL | 4.2 ms |',
+    '1. Enable WAL.\n2. Verify checkpoint.',
+  ].join('\n\n')
+  const customBlocks = [
+    block(
+      0,
+      'paragraph',
+      'Opening conversational diagnosis without an artificial title.',
+      'answer',
+      'msg-freq',
+    ),
+    block(
+      1,
+      'table',
+      '| Option | p95 |\n| --- | --- |\n| WAL | 4.2 ms |',
+      'answer',
+      'msg-freq',
+    ),
+    block(
+      2,
+      'list',
+      '1. Enable WAL.\n2. Verify checkpoint.',
+      'answer',
+      'msg-freq',
+    ),
+  ]
+  const freqMsg: Theorem.Message = {
+    ...settled(customBlocks, 'msg-freq'),
+    parts: [
+      {
+        partId: 'answer',
+        type: 'text',
+        payload: {
+          text: md,
+          segment: 0,
+          purpose: 'answer',
+          status: 'complete',
+        },
+      },
+      {
+        partId: 'msg-freq:response_blocks',
+        type: 'response_blocks',
+        payload: {
+          status: 'complete',
+          messageId: 'msg-freq',
+          encoding: 'theorem-chat-block/1',
+          blocks: customBlocks,
+        },
+      },
+    ],
+  }
+
+  const { container } = await render(
+    <Harness messages={toAssistantMessages([freqMsg])} />,
+  )
+  await waitFor(() =>
+    Boolean(container.querySelector('[data-block-id="chatblock_msg-freq_0"]')),
+  )
+  const root = container.querySelector('.aui-response-blocks')
+  expect(root?.getAttribute('data-semantic-policy')).toBe(
+    'theorem-semantic-composition-v1',
+  )
+  expect(
+    container
+      .querySelector('[data-block-id="chatblock_msg-freq_0"]')
+      ?.getAttribute('data-semantic-template'),
+  ).toBe('prose')
+  expect(
+    container
+      .querySelector('[data-block-id="chatblock_msg-freq_1"]')
+      ?.getAttribute('data-semantic-template'),
+  ).toBe('comparison-table')
+  expect(
+    container
+      .querySelector('[data-block-id="chatblock_msg-freq_2"]')
+      ?.getAttribute('data-semantic-template'),
+  ).toBe('ordered-procedure')
 })

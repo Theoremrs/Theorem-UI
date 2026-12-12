@@ -16,7 +16,9 @@ import { Icon } from '@/components/icons'
 import { NoteExcerpt } from '@/components/notes/note-excerpt'
 import { useNoteView } from '@/components/notes/note-view'
 import { Button } from '@/components/ui/button'
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import { Textarea } from '@/components/ui/textarea'
+import { appearancePair } from '@/lib/appearance-policy'
 import { askOnCanvas, CANVAS_ACTIONS } from '@/lib/theorem/canvas-agent'
 import type {
   CanvasRunUpdate,
@@ -205,7 +207,8 @@ function ComposerBody({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const close = useComposer((s) => s.close)
-  const [prompt, setPrompt] = useState('')
+  const prompt = useComposer((s) => s.draft)
+  const setPrompt = useComposer((s) => s.setDraft)
   const [run, setRun] = useState<Run>({ phase: 'idle' })
   const abort = useRef<AbortController>(undefined)
   // A result lands on the canvas being looked at, nested or not.
@@ -331,7 +334,10 @@ function ComposerBody({
   useEffect(() => setBusy(running), [running, setBusy])
   const submit = () => {
     const text = prompt.trim()
-    if (text && !running) void start(text, 'Answer')
+    if (text && !running) {
+      setPrompt('')
+      void start(text, 'Answer')
+    }
   }
 
   return (
@@ -452,6 +458,7 @@ export function AgentComposer({ projectId }: { projectId: string }) {
   const request = useComposer((s) => s.request)
   const seq = useComposer((s) => s.seq)
   const close = useComposer((s) => s.close)
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   const anchor = request?.anchor
   return (
     <Popover.Root
@@ -479,7 +486,15 @@ export function AgentComposer({ projectId }: { projectId: string }) {
           collisionPadding={12}
           className="z-50"
         >
-          <Popover.Popup className="w-[min(420px,calc(100vw-24px))] rounded-xl bg-popover p-3 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none data-closed:animate-out data-closed:fade-out-0 data-open:animate-in data-open:fade-in-0">
+          <Popover.Popup
+            data-appearance-part="popover"
+            data-appearance-recipe="ui.label"
+            data-surface-role="popover"
+            {...dataAttributes}
+            {...appearancePair('primary', 'popover')}
+            style={scopeStyle}
+            className="w-[min(420px,calc(100vw-24px))] rounded-xl bg-popover p-3 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none data-closed:animate-out data-closed:fade-out-0 data-open:animate-in data-open:fade-in-0"
+          >
             <Popover.Title className="sr-only">Ask Theorem</Popover.Title>
             {request && (
               // A new request starts a fresh body, so its run state resets.

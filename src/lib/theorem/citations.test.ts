@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
 import {
   citationContextReference,
+  citationDisplayExcerpt,
+  citationDisplayLabel,
   citationEvidenceKind,
   citationReferenceKey,
   citationUrl,
@@ -941,4 +943,91 @@ test('a retained range keeps the part that proved it, not a matching preview par
   expect(sources[0]!.passages).toMatchObject([
     { partId: 'retained-part', excerpt, span: { startByte: 40, endByte: 60 } },
   ])
+})
+
+test('S-07/C-03/AC-06: display normalization cleans discovery transport markup without altering raw evidence, spans, or retained literal code', () => {
+  const rawDiscoveryLabel = 'Benchmarks &mdash; &lt;b&gt;Theorem&lt;/b&gt; Docs'
+  const rawDiscoveryExcerpt =
+    'Measured &lt;em&gt;p50&lt;/em&gt; = 12.4 ms &mdash; &le; 15 ms; use <code>&lt;em&gt;literal&lt;/em&gt;</code> &amp; `<strong/>` 🧬 原文.'
+  const expectedDiscoveryLabel = 'Benchmarks — Theorem Docs'
+  const expectedDiscoveryExcerpt =
+    'Measured p50 = 12.4 ms — ≤ 15 ms; use <em>literal</em> & `<strong/>` 🧬 原文.'
+
+  const rawRetainedExcerpt =
+    'Use <em>emphasis</em> and &mdash; with <code>Vec&lt;u8&gt;</code>; 🧬 12.4 ms'
+  const retainedByteLength = new TextEncoder().encode(rawRetainedExcerpt).byteLength
+  const retainedSpan = { startByte: 128, endByte: 128 + retainedByteLength }
+
+  const [discovery, retained] = collectCitationSources([
+    {
+      type: 'data',
+      name: 'theorem-citation',
+      id: 'part-discovery',
+      data: {
+        sourceId: 'search-hit-1',
+        sourceKind: 'web_search',
+        label: rawDiscoveryLabel,
+        provenance: {
+          url: 'https://example.com/benchmarks',
+          excerpt: rawDiscoveryExcerpt,
+        },
+      },
+    },
+    {
+      type: 'data',
+      name: 'theorem-citation',
+      id: 'part-retained',
+      data: {
+        sourceId: 'chatsource:retained:source:first',
+        sourceKind: 'web_read',
+        label: 'HTML <em> reference',
+        provenance: {
+          url: 'https://example.com/benchmarks',
+          excerpt: rawRetainedExcerpt,
+          source: retainedRef,
+          span: retainedSpan,
+        },
+      },
+    },
+  ])
+
+  // Distinct identities stay separate even on the same URL.
+  expect(discovery).toBeDefined()
+  expect(retained).toBeDefined()
+  expect(discovery!.key).not.toBe(retained!.key)
+
+  // Display projection normalizes discovery transport markup only.
+  expect(citationDisplayLabel(discovery!)).toBe(expectedDiscoveryLabel)
+  expect(citationDisplayExcerpt(discovery!, discovery!.passages[0]!.excerpt)).toBe(
+    expectedDiscoveryExcerpt,
+  )
+
+  // Retained capture plain text preserves literal HTML/entity code verbatim.
+  expect(citationDisplayLabel(retained!)).toBe('HTML <em> reference')
+  expect(citationDisplayExcerpt(retained!, retained!.passages[0]!.excerpt)).toBe(
+    rawRetainedExcerpt,
+  )
+
+  // Raw evidence store and context references remain byte-for-byte unchanged.
+  expect(discovery!.label).toBe(rawDiscoveryLabel)
+  expect(discovery!.passages[0]!.excerpt).toBe(rawDiscoveryExcerpt)
+  expect(retained!.passages[0]!.excerpt).toBe(rawRetainedExcerpt)
+  expect(retained!.passages[0]!.span).toEqual(retainedSpan)
+  expect(retained!.capture).toEqual(retainedRef)
+
+  const discoveryRef = JSON.parse(
+    citationContextReference(discovery!, 'thread-1', 'msg-1').excerpt!,
+  ).citation
+  expect(discoveryRef.label).toBe(rawDiscoveryLabel)
+  expect(discoveryRef.passages[0].excerpt).toBe(rawDiscoveryExcerpt)
+
+  const retainedRefEnvelope = JSON.parse(
+    citationContextReference(retained!, 'thread-1', 'msg-1').excerpt!,
+  ).citation
+  expect(retainedRefEnvelope.provenance.source).toEqual(retainedRef)
+  expect(retainedRefEnvelope.passages[0]).toMatchObject({
+    partId: 'part-retained',
+    excerpt: rawRetainedExcerpt,
+    span: retainedSpan,
+  })
 })

@@ -257,7 +257,12 @@ export function Dock({
       previous: placement.corner,
     })
     setPlacement((was) =>
-      was.corner === next.corner && was.sheet === next.sheet ? was : next,
+      was.corner === next.corner &&
+      was.sheet === next.sheet &&
+      was.inset?.left === next.inset?.left &&
+      was.inset?.right === next.inset?.right
+        ? was
+        : next,
     )
   }
 
@@ -294,7 +299,15 @@ export function Dock({
       data-sheet={placement.sheet ? '' : undefined}
       data-open={open || undefined}
       className="tu-dock"
-      style={{ '--tu-dock-gap': `${DOCK_GAP}px` } as CSSProperties}
+      style={
+        {
+          '--tu-dock-gap': `${DOCK_GAP}px`,
+          ...(placement.inset && {
+            insetInlineStart: `${placement.inset.left}px`,
+            insetInlineEnd: `${placement.inset.right}px`,
+          }),
+        } as CSSProperties
+      }
     >
       {panel !== undefined && open && (
         <div

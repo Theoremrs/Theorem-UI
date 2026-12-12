@@ -1,5 +1,6 @@
 // SOURCING: none — bun:test over Settings, Appearance, rendered into happy-dom through test/blocks/render with the real shell state
 import { afterEach, expect, test } from 'bun:test'
+import { act } from 'react'
 import { useShell } from '@/components/shell/shell-state'
 import { AppearanceSettings } from './appearance'
 import { cleanup, click, render } from '../../../test/blocks/render'
@@ -31,4 +32,34 @@ test('Settings, Appearance opens the Workspace as a drawer until the person make
 
   await click(choice('Drawer'))
   expect(useShell.getState().workbenchAttachment).toBe('drawer')
+})
+
+test('Settings, Appearance previews a design change and cancel restores the prior appearance', async () => {
+  const { useAppearance } = await import('@/lib/appearance')
+  useAppearance.getState().resetOverrides()
+  useAppearance.getState().selectPreset('calm')
+
+  const { container } = await render(<AppearanceSettings />)
+  expect(useAppearance.getState().appearance.cdfProfile.profileId).toBe(
+    'theorem-calm-v12',
+  )
+  expect(container.querySelector('[aria-label="Design profile"]')).not.toBeNull()
+
+  const startBtn = [...container.querySelectorAll('button')].find(
+    (b) => b.textContent?.trim() === 'Start preview',
+  )!
+  await click(startBtn)
+
+  // Mutate density during preview, then cancel preview and confirm restoration
+  await act(async () => {
+    useAppearance.getState().setOverrides({ density: 'compact' })
+  })
+  expect(useAppearance.getState().appearance.density).toBe('compact')
+
+  const cancelBtn = [...container.querySelectorAll('button')].find(
+    (b) => b.textContent?.trim() === 'Cancel preview',
+  )!
+  await click(cancelBtn)
+  expect(useAppearance.getState().appearance.density).toBe('comfortable')
+  expect(useAppearance.getState().previewBackup).toBeNull()
 })
