@@ -16,3 +16,8 @@ crate-type = ["cdylib", "rlib"]
 cadrs_core.workspace = true
 wasm-bindgen.workspace = true
 js-sys.workspace = true
+
+# Ids are random: in a page, from the browser's crypto (in the app, cadrs_social asks for it).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { workspace = true, features = ["js"] }
+getrandom = { workspace = true, features = ["wasm_js"] }
