@@ -41,13 +41,16 @@ export function ModelStand({
   frame,
   marks,
   problem: shownProblem,
+  flowId = node.id,
 }: {
+  /** The node whose `ui` keeps how the model is turned. */
   node: Node
   item: Item
   model: { url: string; format: ModelFormat }
   /** Everything the node holds, so more can be dropped on it. */
   items: Array<Item>
-  onChange: (next: Array<Item>) => void
+  /** Absent for what a transformer made: nothing is dropped on it or removed from it. */
+  onChange?: (next: Array<Item>) => void
   /** The name its spot is kept under, when the caller needs to find it (a part's marks). */
   spotKey?: string
   /** A part's framing radius, in its own millimetres (see ModelSpot). */
@@ -55,6 +58,8 @@ export function ModelStand({
   marks?: ReadonlyArray<ModelMark>
   /** Said where the model would be when there is none to show (a part's script failed). */
   problem?: string
+  /** The canvas node the model stands in, when it is not `node` (a transformer's result card). */
+  flowId?: string
 }) {
   const store = usePatchStore()
   const ownKey = useId()
@@ -63,7 +68,7 @@ export function ModelStand({
   // The node's own place and width, as one value so a move of any other node is not
   // this one's business.
   const at = useFlowStore((state) => {
-    const found = state.nodeLookup.get(node.id)
+    const found = state.nodeLookup.get(flowId)
     if (!found) return ''
     const { x, y } = found.internals.positionAbsolute
     return `${x}:${y}:${found.measured.width ?? found.width ?? 0}`
@@ -76,7 +81,7 @@ export function ModelStand({
   const shown = useModelSpots((state) => state.shown[key])
   const { replace, busy, problem, over, dropHandlers } = useItemIntake(
     items,
-    onChange,
+    onChange ?? (() => {}),
   )
 
   useLayoutEffect(() => {
@@ -172,7 +177,7 @@ export function ModelStand({
       onPointerMove={move}
       onPointerUp={end}
       onPointerCancel={end}
-      {...dropHandlers}
+      {...(onChange ? dropHandlers : {})}
     >
       <span className="sr-only">3D model: {name}</span>
       {shownProblem ? (
@@ -210,15 +215,17 @@ export function ModelStand({
         >
           <Rotate3d aria-hidden="true" className="size-3" />
         </button>
-        <button
-          type="button"
-          aria-label="Remove"
-          title="Remove"
-          onClick={() => replace(0, undefined)}
-          className={MARK}
-        >
-          <X aria-hidden="true" className="size-3" />
-        </button>
+        {onChange && (
+          <button
+            type="button"
+            aria-label="Remove"
+            title="Remove"
+            onClick={() => replace(0, undefined)}
+            className={MARK}
+          >
+            <X aria-hidden="true" className="size-3" />
+          </button>
+        )}
       </div>
     </div>
   )

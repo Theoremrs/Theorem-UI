@@ -51,6 +51,69 @@ function spanOf(solid: { bodies: Array<{ min: number[]; max: number[] }> }): num
   return span
 }
 
+/** The square a solid stands in: a radius that holds still while the part changes a little. */
+function useFrame(solid: { bodies: Array<{ min: number[]; max: number[] }> } | undefined) {
+  const frame = useRef<number | undefined>(undefined)
+  const span = solid ? spanOf(solid) : 0
+  if (span > 0) {
+    const kept = frame.current
+    if (!kept || span > kept * REFRAME_ABOVE || span < kept * REFRAME_BELOW)
+      frame.current = span * 1.08
+  }
+  return frame.current
+}
+
+/** What went wrong making the part, where the script says. */
+function problemOf(run: ReturnType<typeof usePartSolid>): string | undefined {
+  const solid = run.solid
+  return run.state === 'failed'
+    ? run.message
+    : solid?.problem
+      ? solid.problem.line
+        ? `Line ${solid.problem.line}: ${solid.problem.message}`
+        : solid.problem.message
+      : undefined
+}
+
+/**
+ * A part a transformer made, on its result card: its solid stands on the ground as an
+ * input's does. Its parameters belong to what it was made from, so it has no dossier.
+ */
+export function MadePart({
+  owner,
+  flowId,
+  item,
+  part,
+}: {
+  owner: Node
+  flowId: string
+  item: Item
+  part: Part
+}) {
+  const spotKey = useId()
+  const run = usePartSolid(part, flowId)
+  const solid = run.solid
+  const frame = useFrame(solid)
+  const problem = problemOf(run)
+  const nothingMade = solid !== undefined && solid.bodies.length === 0
+  return (
+    <ModelStand
+      node={owner}
+      flowId={flowId}
+      item={item}
+      model={{ url: solid?.key ?? '', format: 'part' }}
+      items={[item]}
+      spotKey={spotKey}
+      frame={frame}
+      problem={
+        nothingMade || (run.state === 'failed' && !solid)
+          ? (problem ?? 'The script made nothing')
+          : undefined
+      }
+    />
+  )
+}
+
 const roundTo = (value: number, places: number) => {
   const scale = 10 ** places
   return Math.round(value * scale) / scale
@@ -126,13 +189,7 @@ export function PartStand({
 
   // The square stands for a radius that holds still while the part changes a little,
   // so a part made larger is drawn larger.
-  const frame = useRef<number | undefined>(undefined)
-  const span = solid ? spanOf(solid) : 0
-  if (span > 0) {
-    const kept = frame.current
-    if (!kept || span > kept * REFRAME_ABOVE || span < kept * REFRAME_BELOW)
-      frame.current = span * 1.08
-  }
+  const frame = useFrame(solid)
 
   // Double-clicking a face of the solid, anywhere it is drawn on this canvas, chooses the
   // part and brings that face's parameters onto its dossier.
@@ -227,14 +284,7 @@ export function PartStand({
     return parameter?.label ?? humanName(name)
   }
 
-  const problem =
-    run.state === 'failed'
-      ? run.message
-      : solid?.problem
-        ? solid.problem.line
-          ? `Line ${solid.problem.line}: ${solid.problem.message}`
-          : solid.problem.message
-        : undefined
+  const problem = problemOf(run)
   const nothingMade = solid !== undefined && solid.bodies.length === 0
 
   return (
@@ -246,7 +296,7 @@ export function PartStand({
         items={items}
         onChange={onChange}
         spotKey={spotKey}
-        frame={frame.current}
+        frame={frame}
         marks={marks}
         problem={
           nothingMade || (run.state === 'failed' && !solid)
