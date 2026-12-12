@@ -105,11 +105,10 @@ import { CadNodeView, SeedNodeView } from './spatial-object-node'
 import type { CadNode, SeedNode } from './spatial-object-node'
 import { SpaceSpatialView } from './space-spatial-view'
 import { EDIT_ZOOM } from './zoom'
-import { createCadDocument } from '@/lib/theorem/cad-documents'
 import {
+  createCadPartOnSpace,
   isCadPlacement,
   isChatSeedPlacement,
-  placeCadDocumentOnSpace,
 } from '@/lib/theorem/spatial-placements'
 
 // Board actions in the right-click menu, as Notes installs Export as Markdown.
@@ -1004,23 +1003,9 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
             variant="outline"
             size="xs"
             onClick={() => {
-              void createCadDocument({
-                title: 'Mounting Flange',
-                solidKind: 'flange-bracket',
-                declaredUnit: 'mm',
-                queryClient,
-              })
-                .then((doc) =>
-                  placeCadDocumentOnSpace({
-                    queryClient,
-                    seed,
-                    cadDocumentId: doc.documentId,
-                    label: doc.title,
-                  }),
-                )
-                .catch((err) =>
-                  useCanvasView.setState({ notice: describeError(err) }),
-                )
+              void createCadPartOnSpace({ queryClient, seed }).catch((err) =>
+                useCanvasView.setState({ notice: describeError(err) }),
+              )
             }}
           >
             New CAD part

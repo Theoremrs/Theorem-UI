@@ -295,9 +295,19 @@ export class SpatialWebGlSceneRenderer {
   private onContextLostCallback?: () => void
   private onContextRestoredCallback?: () => void
   private onBackendChangedCallback?: (backend: RendererBackendKind) => void
+  private onWebGpuFailedCallback?: (reason: string) => void
   private handleContextLostBound: (e: Event) => void
   private handleContextRestoredBound: () => void
 
+  /**
+   * A canvas takes one context type for its life, so a renderer is bound to one canvas
+   * and one backend. Switching backend, or recovering from a lost WebGPU device, means a
+   * fresh canvas and a new renderer.
+   *
+   * With `preferredBackend: 'webgpu'` the canvas is left alone until WebGPU is ready;
+   * if it cannot start, `onWebGpuFailed` fires and the caller mounts a fresh canvas for
+   * WebGL2 (the failed attempt may already hold this canvas's context).
+   */
   constructor(options: {
     mountId: string
     canvas: HTMLCanvasElement
@@ -306,12 +316,14 @@ export class SpatialWebGlSceneRenderer {
     onContextLost?: () => void
     onContextRestored?: () => void
     onBackendChanged?: (backend: RendererBackendKind) => void
+    onWebGpuFailed?: (reason: string) => void
   }) {
     this.mountId = options.mountId
     this.canvas = options.canvas
     this.onContextLostCallback = options.onContextLost
     this.onContextRestoredCallback = options.onContextRestored
     this.onBackendChangedCallback = options.onBackendChanged
+    this.onWebGpuFailedCallback = options.onWebGpuFailed
 
     this.scene = new THREE.Scene()
     this.perspCamera = new THREE.PerspectiveCamera(45, 1, 1, 10000)
@@ -341,11 +353,11 @@ export class SpatialWebGlSceneRenderer {
     if (options.forceFallback) {
       this.backend = options.forceFallback
     } else if (options.preferredBackend === 'webgpu') {
-      void this.initWebGpu().then((ok) => {
-        if (!ok && !this.disposed) {
-          this.initWebGl2()
-          this.onBackendChangedCallback?.(this.backend)
-        }
+      // Nothing draws until WebGPU is ready or has failed.
+      this.backend = 'static-preview'
+      void this.initWebGpu().then((result) => {
+        if (result.ok || this.disposed) return
+        this.webGpuFailed(result.reason)
       })
     } else {
       this.initWebGl2()
@@ -402,24 +414,27 @@ export class SpatialWebGlSceneRenderer {
     }
   }
 
-  async initWebGpu(): Promise<boolean> {
-    if (this.disposed) return false
+  private webGpuFailed(reason: string) {
+    if (this.disposed) return
+    this.backend = 'dom-object-list'
+    this.cancelPendingJobs()
+    this.onBackendChangedCallback?.(this.backend)
+    this.onWebGpuFailedCallback?.(reason)
+  }
+
+  /** Starts WebGPU on this renderer's canvas, which must not hold a WebGL context. */
+  private async initWebGpu(): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (this.disposed) return { ok: false, reason: 'renderer disposed' }
+    if (this.renderer) {
+      return { ok: false, reason: 'this canvas already holds a WebGL2 context' }
+    }
     const hasGpu = await SpatialWebGlSceneRenderer.isWebGpuAvailable()
-    if (!hasGpu || this.disposed) return false
+    if (this.disposed) return { ok: false, reason: 'renderer disposed' }
+    if (!hasGpu) return { ok: false, reason: 'no WebGPU adapter' }
 
     try {
       const mod = await import('three/webgpu')
-      if (this.disposed) return false
-      if (this.renderer) {
-        this.renderer.dispose()
-        this.renderer = null
-        globalLiveRendererResources = Math.max(0, globalLiveRendererResources - 1)
-      }
-      if (this.webgpuRenderer) {
-        this.webgpuRenderer.dispose()
-        this.webgpuRenderer = null
-        globalLiveRendererResources = Math.max(0, globalLiveRendererResources - 1)
-      }
+      if (this.disposed) return { ok: false, reason: 'renderer disposed' }
       const wgpu = new mod.WebGPURenderer({
         canvas: this.canvas,
         antialias: true,
@@ -428,7 +443,7 @@ export class SpatialWebGlSceneRenderer {
       await wgpu.init()
       if (this.disposed) {
         wgpu.dispose()
-        return false
+        return { ok: false, reason: 'renderer disposed' }
       }
       wgpu.outputColorSpace = THREE.SRGBColorSpace
       wgpu.autoClear = true
@@ -440,6 +455,8 @@ export class SpatialWebGlSceneRenderer {
           }
         ).backend?.device ?? null
       if (this.webgpuDevice?.lost) {
+        // A lost device takes the same path as a lost WebGL context: the readable list
+        // shows, and restoring mounts a fresh canvas.
         void this.webgpuDevice.lost.then(() => {
           if (this.disposed || this.backend !== 'webgpu') return
           this.backend = 'dom-object-list'
@@ -452,9 +469,12 @@ export class SpatialWebGlSceneRenderer {
       this.backend = 'webgpu'
       this.rebuildBaseScene()
       this.onBackendChangedCallback?.('webgpu')
-      return true
-    } catch {
-      return false
+      return { ok: true }
+    } catch (error) {
+      return {
+        ok: false,
+        reason: error instanceof Error ? error.message : String(error),
+      }
     }
   }
 
@@ -751,10 +771,11 @@ export class SpatialWebGlSceneRenderer {
       return true
     }
     if (!this.renderer) return false
-    const gl = this.renderer.getContext()
-    const ext = gl.getExtension('WEBGL_lose_context')
-    if (!ext) return false
-    ext.loseContext()
+    try {
+      this.renderer.forceContextLoss()
+    } catch {
+      return false
+    }
     // Ensure synchronous state transition even before microtask event dispatch completes.
     if (this.backend === 'webgl2') {
       this.backend = 'dom-object-list'
@@ -764,32 +785,20 @@ export class SpatialWebGlSceneRenderer {
     return true
   }
 
+  /**
+   * Asks a lost WebGL2 context back in place. The `webglcontextrestored` event rebuilds
+   * the scene, once. Returns false when this renderer cannot recover in place (WebGPU,
+   * or no WebGL2 context): the caller mounts a fresh canvas instead.
+   */
   restoreWebGlContextLoss(): boolean {
-    if (this.webgpuRenderer && !this.renderer) {
-      void this.initWebGpu().then((ok) => {
-        if (ok) {
-          this.onContextRestoredCallback?.()
-        } else if (!this.disposed) {
-          this.initWebGl2()
-          this.onContextRestoredCallback?.()
-        }
-      })
+    if (this.disposed || !this.renderer) return false
+    if (!this.renderer.getContext().isContextLost()) return this.backend === 'webgl2'
+    try {
+      this.renderer.forceContextRestore()
       return true
+    } catch {
+      return false
     }
-    if (!this.renderer) return false
-    const gl = this.renderer.getContext()
-    const ext = gl.getExtension('WEBGL_lose_context')
-    if (ext) {
-      try {
-        ext.restoreContext()
-      } catch {
-        // If context wasn't in lost state according to driver, proceed to fresh allocation.
-      }
-    }
-    this.backend = 'webgl2'
-    this.rebuildBaseScene()
-    this.onContextRestoredCallback?.()
-    return true
   }
 
   syncSubjects(
@@ -1169,7 +1178,17 @@ export class SpatialWebGlSceneRenderer {
         if (this.zAxisLine) {
           this.zAxisLine.visible = showWorldGrid
         }
-        activeGpu.render(this.scene, activeCamera)
+        if (this.backend === 'webgpu') {
+          try {
+            activeGpu.render(this.scene, activeCamera)
+          } catch (error) {
+            this.webGpuFailed(
+              error instanceof Error ? error.message : String(error),
+            )
+          }
+        } else {
+          activeGpu.render(this.scene, activeCamera)
+        }
       }
     }
 

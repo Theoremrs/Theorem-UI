@@ -70,6 +70,9 @@ pub struct EvaluatedBrepSolid {
     pub crease_segment_positions: Vec<f32>,
     pub triangle_count: usize,
     pub subentities: Vec<EvaluatedSubentity>,
+    /// Features requested by the spec that the kernel could not build (empty when complete).
+    #[serde(default)]
+    pub diagnostics: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +262,25 @@ fn semantic_alias_for(name: &FaceName, normal: [f64; 3], split_top: bool) -> (St
     )
 }
 
+type FeatureStep = Result<(cadrs_kernel::BodyId, BodyNames), String>;
+
+/// Applies one optional feature step, or records why it was dropped.
+fn apply_feature(
+    feature: &str,
+    step: FeatureStep,
+    body: &mut cadrs_kernel::BodyId,
+    names: &mut BodyNames,
+    diagnostics: &mut Vec<String>,
+) {
+    match step {
+        Ok((next_body, next_names)) => {
+            *body = next_body;
+            *names = next_names;
+        }
+        Err(reason) => diagnostics.push(format!("{feature} dropped: {reason}")),
+    }
+}
+
 pub fn evaluate_brep_solid(spec: &CadSolidSpec) -> Result<EvaluatedBrepSolid, String> {
     let mut k = DefaultKernel::new();
     let scale = spec.scale_factor.unwrap_or(1.0).max(0.05);
@@ -268,6 +290,9 @@ pub fn evaluate_brep_solid(spec: &CadSolidSpec) -> Result<EvaluatedBrepSolid, St
     let hw = w * 0.5;
     let hd = d * 0.5;
 
+    // A feature the kernel could not build is left off the solid and named here, so the
+    // caller knows the solid is missing it instead of reading it as complete.
+    let mut diagnostics: Vec<String> = Vec::new();
     let (cur_body, cur_names): (cadrs_kernel::BodyId, BodyNames) =
         if spec.solid_kind == "threaded-spool" {
             // Revolved stepped cylindrical spool around +Z on XZ plane.
@@ -343,19 +368,20 @@ pub fn evaluate_brep_solid(spec: &CadSolidSpec) -> Result<EvaluatedBrepSolid, St
                 let bf = r_fl.bodies[0];
                 let nf = naming::name_body(&k, bf, OP_FLANGE_EXTRUDE, &r_fl.history, &[])
                     .map_err(|e| e.to_string())?;
-                if let Ok(r_u) = k.boolean(BoolOp::Union, body, &[bf]) {
+                let step = (|| -> FeatureStep {
+                    let r_u = k.boolean(BoolOp::Union, body, &[bf]).map_err(|e| e.to_string())?;
                     let bu = r_u.bodies[0];
-                    if let Ok(nu) = naming::name_body(
+                    let nu = naming::name_body(
                         &k,
                         bu,
                         OP_FLANGE_UNION,
                         &r_u.history,
                         &[(body, &names), (bf, &nf)],
-                    ) {
-                        body = bu;
-                        names = nu;
-                    }
-                }
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok((bu, nu))
+                })();
+                apply_feature("flange union", step, &mut body, &mut names, &mut diagnostics);
             }
 
             if spec.solid_kind == "boolean-merge" {
@@ -374,24 +400,26 @@ pub fn evaluate_brep_solid(spec: &CadSolidSpec) -> Result<EvaluatedBrepSolid, St
                     120,
                     12,
                 );
-                if let Ok(r_c) = k.extrude(&cross_prof, Extent::Blind(h * 0.7)) {
+                let step = (|| -> FeatureStep {
+                    let r_c = k
+                        .extrude(&cross_prof, Extent::Blind(h * 0.7))
+                        .map_err(|e| e.to_string())?;
                     let bc = r_c.bodies[0];
-                    if let Ok(nc) = naming::name_body(&k, bc, OP_MERGE_SECONDARY, &r_c.history, &[])
-                        && let Ok(r_u) = k.boolean(BoolOp::Union, body, &[bc])
-                    {
-                        let bu = r_u.bodies[0];
-                        if let Ok(nu) = naming::name_body(
-                            &k,
-                            bu,
-                            OP_MERGE_UNION,
-                            &r_u.history,
-                            &[(body, &names), (bc, &nc)],
-                        ) {
-                            body = bu;
-                            names = nu;
-                        }
-                    }
-                }
+                    let nc = naming::name_body(&k, bc, OP_MERGE_SECONDARY, &r_c.history, &[])
+                        .map_err(|e| e.to_string())?;
+                    let r_u = k.boolean(BoolOp::Union, body, &[bc]).map_err(|e| e.to_string())?;
+                    let bu = r_u.bodies[0];
+                    let nu = naming::name_body(
+                        &k,
+                        bu,
+                        OP_MERGE_UNION,
+                        &r_u.history,
+                        &[(body, &names), (bc, &nc)],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok((bu, nu))
+                })();
+                apply_feature("merge union", step, &mut body, &mut names, &mut diagnostics);
             }
 
             let bore_r = spec.bore_radius * scale;
@@ -405,24 +433,28 @@ pub fn evaluate_brep_solid(spec: &CadSolidSpec) -> Result<EvaluatedBrepSolid, St
                     normal: Vector3::z_axis(),
                 };
                 let bore_prof = circle_profile(bore_plane, 0.0, bore_y, actual_r, 130, 13);
-                if let Ok(r_b) = k.extrude(&bore_prof, Extent::Blind(h + 1.0)) {
+                let step = (|| -> FeatureStep {
+                    let r_b = k
+                        .extrude(&bore_prof, Extent::Blind(h + 1.0))
+                        .map_err(|e| e.to_string())?;
                     let bb = r_b.bodies[0];
-                    if let Ok(nb) = naming::name_body(&k, bb, OP_BORE_EXTRUDE, &r_b.history, &[])
-                        && let Ok(r_cut) = k.boolean(BoolOp::Subtract, body, &[bb])
-                    {
-                        let bc = r_cut.bodies[0];
-                        if let Ok(nc) = naming::name_body(
-                            &k,
-                            bc,
-                            OP_BORE_SUBTRACT,
-                            &r_cut.history,
-                            &[(body, &names), (bb, &nb)],
-                        ) {
-                            body = bc;
-                            names = nc;
-                        }
-                    }
-                }
+                    let nb = naming::name_body(&k, bb, OP_BORE_EXTRUDE, &r_b.history, &[])
+                        .map_err(|e| e.to_string())?;
+                    let r_cut = k
+                        .boolean(BoolOp::Subtract, body, &[bb])
+                        .map_err(|e| e.to_string())?;
+                    let bc = r_cut.bodies[0];
+                    let nc = naming::name_body(
+                        &k,
+                        bc,
+                        OP_BORE_SUBTRACT,
+                        &r_cut.history,
+                        &[(body, &names), (bb, &nb)],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok((bc, nc))
+                })();
+                apply_feature("bore subtract", step, &mut body, &mut names, &mut diagnostics);
             }
 
             if spec.stiffener_rib && has_flange {
@@ -441,55 +473,53 @@ pub fn evaluate_brep_solid(spec: &CadSolidSpec) -> Result<EvaluatedBrepSolid, St
                     140,
                     14,
                 );
-                if let Ok(r_rib) = k.extrude(&rib_prof, Extent::Blind((h - base_h) * 0.72)) {
+                let step = (|| -> FeatureStep {
+                    let r_rib = k
+                        .extrude(&rib_prof, Extent::Blind((h - base_h) * 0.72))
+                        .map_err(|e| e.to_string())?;
                     let br = r_rib.bodies[0];
-                    if let Ok(nr) = naming::name_body(&k, br, OP_RIB_EXTRUDE, &r_rib.history, &[])
-                        && let Ok(r_u) = k.boolean(BoolOp::Union, body, &[br])
-                    {
-                        let bu = r_u.bodies[0];
-                        if let Ok(nu) = naming::name_body(
-                            &k,
-                            bu,
-                            OP_RIB_UNION,
-                            &r_u.history,
-                            &[(body, &names), (br, &nr)],
-                        ) {
-                            body = bu;
-                            names = nu;
-                        }
-                    }
-                }
+                    let nr = naming::name_body(&k, br, OP_RIB_EXTRUDE, &r_rib.history, &[])
+                        .map_err(|e| e.to_string())?;
+                    let r_u = k.boolean(BoolOp::Union, body, &[br]).map_err(|e| e.to_string())?;
+                    let bu = r_u.bodies[0];
+                    let nu = naming::name_body(
+                        &k,
+                        bu,
+                        OP_RIB_UNION,
+                        &r_u.history,
+                        &[(body, &names), (br, &nr)],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok((bu, nu))
+                })();
+                apply_feature("stiffener rib union", step, &mut body, &mut names, &mut diagnostics);
             }
 
             if spec.chamfer {
                 // Chamfer the front top straight edge of the base slab (`y` near `-hd`, `z` near `base_h`).
                 let ch_dist = (base_h.min(w).min(d) * 0.12).clamp(0.15, 2.5);
-                if let Ok(edges) = k.edges(body) {
-                    let target_edge = edges.iter().find(|e| {
-                        (e.mid.z - base_h).abs() < 0.25 && (e.mid.y + hd).abs() < 0.25
-                    });
-                    if let Some(edge) = target_edge
-                        && let Ok(r_ch) =
-                            k.chamfer(body, &[edge.id], ChamferSpec::EqualDistance(ch_dist))
-                    {
-                        let bch = r_ch.bodies[0];
-                        if let Ok(nch) = naming::name_body(
-                            &k,
-                            bch,
-                            OP_CHAMFER,
-                            &r_ch.history,
-                            &[(body, &names)],
-                        ) {
-                            body = bch;
-                            names = nch;
-                        }
-                    }
-                }
+                let step = (|| -> FeatureStep {
+                    let edges = k.edges(body).map_err(|e| e.to_string())?;
+                    let edge = edges
+                        .iter()
+                        .find(|e| (e.mid.z - base_h).abs() < 0.25 && (e.mid.y + hd).abs() < 0.25)
+                        .ok_or_else(|| "no front top edge to chamfer".to_string())?;
+                    let r_ch = k
+                        .chamfer(body, &[edge.id], ChamferSpec::EqualDistance(ch_dist))
+                        .map_err(|e| e.to_string())?;
+                    let bch = r_ch.bodies[0];
+                    let nch =
+                        naming::name_body(&k, bch, OP_CHAMFER, &r_ch.history, &[(body, &names)])
+                            .map_err(|e| e.to_string())?;
+                    Ok((bch, nch))
+                })();
+                apply_feature("chamfer", step, &mut body, &mut names, &mut diagnostics);
             }
 
             if spec.split_top_face {
                 // Split the base top planar face along X = 0 into two topological pieces (`split: 1`, `split: 2`).
-                if let Ok(faces) = k.faces(body) {
+                let step = (|| -> FeatureStep {
+                    let faces = k.faces(body).map_err(|e| e.to_string())?;
                     let top_faces: Vec<FaceId> = faces
                         .iter()
                         .filter(|f| {
@@ -500,29 +530,24 @@ pub fn evaluate_brep_solid(spec: &CadSolidSpec) -> Result<EvaluatedBrepSolid, St
                         })
                         .map(|f| f.id)
                         .collect();
-                    if !top_faces.is_empty() {
-                        let split_plane = Plane {
-                            origin: Point3::origin(),
-                            x_dir: Vector3::y_axis(),
-                            normal: Vector3::x_axis(),
-                        };
-                        if let Ok(r_sp) =
-                            k.split_faces(body, &top_faces, &SplitTool::Plane(split_plane))
-                        {
-                            let bsp = r_sp.bodies[0];
-                            if let Ok(nsp) = naming::name_body(
-                                &k,
-                                bsp,
-                                OP_SPLIT_TOP,
-                                &r_sp.history,
-                                &[(body, &names)],
-                            ) {
-                                body = bsp;
-                                names = nsp;
-                            }
-                        }
+                    if top_faces.is_empty() {
+                        return Err("no base top face to split".to_string());
                     }
-                }
+                    let split_plane = Plane {
+                        origin: Point3::origin(),
+                        x_dir: Vector3::y_axis(),
+                        normal: Vector3::x_axis(),
+                    };
+                    let r_sp = k
+                        .split_faces(body, &top_faces, &SplitTool::Plane(split_plane))
+                        .map_err(|e| e.to_string())?;
+                    let bsp = r_sp.bodies[0];
+                    let nsp =
+                        naming::name_body(&k, bsp, OP_SPLIT_TOP, &r_sp.history, &[(body, &names)])
+                            .map_err(|e| e.to_string())?;
+                    Ok((bsp, nsp))
+                })();
+                apply_feature("split top face", step, &mut body, &mut names, &mut diagnostics);
             }
 
             (body, names)
@@ -640,6 +665,7 @@ pub fn evaluate_brep_solid(spec: &CadSolidSpec) -> Result<EvaluatedBrepSolid, St
         crease_segment_positions,
         triangle_count: mesh.indices.len(),
         subentities,
+        diagnostics,
     })
 }
 
@@ -762,6 +788,8 @@ mod tests {
         assert!(solid.triangle_count >= 24);
         assert!(solid.subentities.iter().any(|s| s.selector == "face:chamfer-bevel"));
         assert!(solid.subentities.iter().any(|s| s.selector == "face:base-top"));
+        // Every requested feature landed, so nothing is reported missing.
+        assert!(solid.diagnostics.is_empty(), "{:?}", solid.diagnostics);
 
         // Removing chamfer makes `face:chamfer-bevel` genuinely missing (never nearest-face substituted).
         let chamfer_sub = solid

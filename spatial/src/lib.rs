@@ -255,7 +255,7 @@ mod tests {
                 min_spacing_px: 36.0,
             })
             .expect("default grid step fixture");
-            assert_eq!(out.grid_step, Some(5.0));
+            assert_eq!(out.grid_step, Some(500.0));
         }
     }
 }

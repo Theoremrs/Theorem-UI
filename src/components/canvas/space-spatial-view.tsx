@@ -7,7 +7,7 @@
 // - 3D placement arrangement commits `moveCardOp` to the Spaces backend without mutating CAD geometry.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent, PointerEvent, WheelEvent } from 'react'
+import type { KeyboardEvent, PointerEvent } from 'react'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useTheme } from 'next-themes'
 import { toastManager } from '@/components/coss/toast'
@@ -22,11 +22,13 @@ import {
 import {
   DARK_SPATIAL_THEME,
   LIGHT_SPATIAL_THEME,
+  PARAMETRIC_FALLBACK_KERNEL,
   SpatialWebGlSceneRenderer,
   applyStandardCadView,
   createDefaultSpatialCamera,
   ensureCadrsWasm,
   fitBoundsInSafeViewport,
+  getCadrsWasmStatus,
   getGlobalLiveRendererResourceCount,
   intersectRayPlane,
   orbitCamera,
@@ -54,24 +56,25 @@ import type {
 import {
   buildDefaultCadGraphForDocuments,
   cadDocumentKey,
-  createCadDocument,
   executeCadCausalGraphOnServer,
   fetchCadDocument,
   reviseCadDocumentFenced,
 } from '@/lib/theorem/cad-documents'
 import type { CadDocumentRecord } from '@/lib/theorem/cad-documents'
+import { describeError } from '@/lib/theorem/client'
 import type { Theorem } from '@/lib/theorem/client'
 import { noteShape } from '@/lib/theorem/note-kinds'
 import { useNote } from '@/lib/theorem/notes'
 import { isNotePlacement, useSpaceRecord } from '@/lib/theorem/spaces'
 import type { SpaceSeed } from '@/lib/theorem/spaces'
 import {
+  createCadPartOnSpace,
   executePinnedSeedContinuation,
   fetchPinnedSpatialSeed,
   isCadPlacement,
   isChatSeedPlacement,
   moveSpatialPlacementOnServer,
-  placeCadDocumentOnSpace,
+  resolveSpaceProjectId,
 } from '@/lib/theorem/spatial-placements'
 import type { PinnedSpatialSeedPayload } from '@/lib/theorem/spatial-placements'
 import {
@@ -80,6 +83,8 @@ import {
   useSpaceSavedViews,
 } from '@/lib/theorem/spatial-views'
 import { cn } from '@/lib/utils'
+import { clampOrbitPitch, layoutProjectedLabels } from './spatial-view-layout'
+import type { LabelRect, ProjectedLabelItem } from './spatial-view-layout'
 
 const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect
@@ -197,8 +202,18 @@ export type MountedSpatialViewHandle = {
 
 const mountedSpatialViews = new Map<string, MountedSpatialViewHandle>()
 
+/**
+ * Publishes the mounted views on `window.__theoremSpatialViews` for the live-stack
+ * acceptance probes. Development builds only (the local e2e stack runs vite dev); the
+ * global goes away with the last mounted view.
+ */
 function syncWindowSpatialViews() {
-  if (typeof window === 'undefined') return
+  if (!import.meta.env.DEV || typeof window === 'undefined') return
+  const host = window as unknown as { __theoremSpatialViews?: unknown }
+  if (mountedSpatialViews.size === 0) {
+    delete host.__theoremSpatialViews
+    return
+  }
   const api = {
     list: () => [...mountedSpatialViews.keys()],
     get: (viewId?: string) => {
@@ -208,9 +223,19 @@ function syncWindowSpatialViews() {
     },
     getGlobalLiveResourceCount: () => getGlobalLiveRendererResourceCount(),
   }
-  ;(
-    window as unknown as { __theoremSpatialViews?: typeof api }
-  ).__theoremSpatialViews = api
+  host.__theoremSpatialViews = api
+}
+
+/** A pinned seed's passage as plain text for its 3D panel. */
+function seedPanelText(markdown: string): string {
+  return markdown
+    .replace(/```[^\n]*/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 function PlacementLabel({
@@ -322,16 +347,45 @@ export function SpaceSpatialView({
   } | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [backend, setBackend] = useState<RendererBackendKind>('webgl2')
+  // A canvas keeps its first context type, so every backend switch or GPU recovery
+  // mounts a fresh canvas (this key) and a new renderer for the requested backend.
+  const [canvasGeneration, setCanvasGeneration] = useState(0)
+  const requestedBackendRef = useRef<'webgl2' | 'webgpu'>('webgl2')
+  const pendingSwitchRef = useRef<{
+    target: 'webgl2' | 'webgpu'
+    resolve: (ok: boolean) => void
+  } | null>(null)
+  // Bumped when a restored context rebuilds the scene, so subjects are synced again.
+  const [sceneEpoch, setSceneEpoch] = useState(0)
+  // Who placed the camera: the automatic fit, a restored bookmark, or the person. The
+  // automatic fit never overrides a bookmark or a gesture.
+  const cameraSourceRef = useRef<'auto-fit' | 'bookmark' | 'user'>('auto-fit')
+  const markUserCamera = () => {
+    cameraSourceRef.current = 'user'
+  }
+  // The viewport size the automatic fit last framed.
+  const lastFitSizeRef = useRef<[number, number] | null>(null)
+  const labelNodesRef = useRef(new Map<string, HTMLElement>())
   const [stage, setStage] = useState<[number, number, number, number]>([
     0, 0, 800, 600,
   ])
   const [occlusions, setOcclusions] = useState<readonly OcclusionRegion[]>([])
   const [gridStep, setGridStep] = useState<AdaptiveGridStepResult | null>(null)
 
+  // The CADrs kernel loads with this view, not with chat.
   useEffect(() => {
     let active = true
-    void ensureCadrsWasm().then(() => {
-      if (active) setWasmReady(true)
+    void ensureCadrsWasm().then((ok) => {
+      if (!active) return
+      setWasmReady(ok)
+      if (!ok) {
+        const status = getCadrsWasmStatus()
+        toastManager.add({
+          type: 'error',
+          title: 'CAD kernel did not load',
+          description: status.state === 'failed' ? status.error : undefined,
+        })
+      }
     })
     return () => {
       active = false
@@ -441,20 +495,47 @@ export function SpaceSpatialView({
   const nonCadSlabs: BoardPlacementSlab[] = useMemo(
     () =>
       placements
-        .filter((p) => !isCadPlacement(p))
+        // A pinned seed is its text panel, not a slab sized in board pixels.
+        .filter((p) => !isCadPlacement(p) && !isChatSeedPlacement(p))
         .map((placement) => ({
           placement,
           placementId: placement.id,
           ownerRevision,
           selected: placement.id === selectedId,
-          tintRole:
-            placement.target === 'space' || isChatSeedPlacement(placement)
-              ? 'secondary'
-              : 'primary',
+          tintRole: placement.target === 'space' ? 'secondary' : 'primary',
           ...boardRectToSlab(effectiveRectOf(placement)),
         })),
     [placements, ownerRevision, selectedId, dragPreviewRect],
   )
+
+  // Where each pinned seed's panel is anchored: its board rect's center on the ground.
+  const seedAnchors = useMemo(() => {
+    const map = new Map<string, Vec3>()
+    for (const p of seedPlacements) {
+      const rect = effectiveRectOf(p)
+      map.set(p.id, [rect.x + rect.w / 2, -(rect.y + rect.h / 2), 0])
+    }
+    return map
+  }, [seedPlacements, dragPreviewRect])
+
+  const fitTargets = (placementId?: string) => {
+    const slabs: PlacementSlabSubject[] = nonCadSlabs.filter(
+      (s) => !placementId || s.placementId === placementId,
+    )
+    for (const [pid, anchor] of seedAnchors) {
+      if (placementId && pid !== placementId) continue
+      slabs.push({
+        placementId: pid,
+        ownerRevision,
+        centerScene: anchor,
+        sizeScene: [1, 1, 0],
+      })
+    }
+    const cad = cadSubjects.filter(
+      (s) => !placementId || s.placementId === placementId,
+    )
+    return combinedBoundsOf(slabs, cad)
+  }
 
   // All interactive placements in stable Space order (used for labels, connections, keyboard cycling, and fallback list).
   const allItemCenters = useMemo(() => {
@@ -462,6 +543,7 @@ export function SpaceSpatialView({
     for (const s of nonCadSlabs) {
       map.set(s.placementId, s.centerScene)
     }
+    for (const [pid, anchor] of seedAnchors) map.set(pid, anchor)
     for (const c of cadSubjects) {
       const midZ =
         (c.object.aabbLocal.min[2] + c.object.aabbLocal.max[2]) * 0.5
@@ -472,28 +554,65 @@ export function SpaceSpatialView({
       ])
     }
     return map
-  }, [nonCadSlabs, cadSubjects])
+  }, [nonCadSlabs, cadSubjects, seedAnchors])
 
-  // Mount and dispose the renderer with this view (SSX10-R21, R26).
+  /** Mounts a fresh canvas and renderer for `target`; resolves with whether it drew. */
+  const remountRenderer = (target: 'webgl2' | 'webgpu') =>
+    new Promise<boolean>((resolve) => {
+      pendingSwitchRef.current?.resolve(false)
+      pendingSwitchRef.current = { target, resolve }
+      requestedBackendRef.current = target
+      setCanvasGeneration((g) => g + 1)
+    })
+
+  const remountRendererRef = useRef(remountRenderer)
+  remountRendererRef.current = remountRenderer
+
+  // Mount and dispose the renderer with this view and with each fresh canvas (SSX10-R21, R26).
   useIsomorphicLayoutEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const mountId = `mount:${crypto.randomUUID()}`
-    mountIdRef.current = mountId
+    const target = requestedBackendRef.current
+    const settleSwitch = (ok: boolean) => {
+      const pending = pendingSwitchRef.current
+      if (!pending) return
+      pendingSwitchRef.current = null
+      pending.resolve(ok)
+    }
     const renderer = new SpatialWebGlSceneRenderer({
-      mountId,
+      mountId: mountIdRef.current,
       canvas,
+      preferredBackend: target,
       onContextLost: () => setBackend('dom-object-list'),
-      onContextRestored: () => setBackend(renderer.getBackend()),
-      onBackendChanged: (next) => setBackend(next),
+      onContextRestored: () => {
+        setBackend(renderer.getBackend())
+        setSceneEpoch((e) => e + 1)
+      },
+      onBackendChanged: (next) => {
+        setBackend(next)
+        if (next === 'webgpu') settleSwitch(true)
+      },
+      onWebGpuFailed: (reason) => {
+        // The failed attempt may hold this canvas: WebGL2 gets a fresh one, and the
+        // WebGPU preference is dropped so it is not saved with the next view.
+        console.error('WebGPU renderer failed; continuing with WebGL2', reason)
+        settleSwitch(false)
+        toastManager.add({
+          type: 'error',
+          title: 'WebGPU did not start',
+          description: reason,
+        })
+        void remountRenderer('webgl2')
+      },
     })
     rendererRef.current = renderer
     setBackend(renderer.getBackend())
+    if (target === 'webgl2') settleSwitch(renderer.getBackend() === 'webgl2')
     return () => {
-      rendererRef.current = null
+      if (rendererRef.current === renderer) rendererRef.current = null
       renderer.dispose()
     }
-  }, [])
+  }, [canvasGeneration])
 
   // Measure stage bounds and shell occlusion regions (composer, sidebar, toolbar) (SSX10-R19, SSX10-A09).
   useIsomorphicLayoutEffect(() => {
@@ -569,26 +688,25 @@ export function SpaceSpatialView({
       return
     }
     initializedSpaceIdRef.current = space.id
+    lastFitSizeRef.current = [stage[2], stage[3]]
     const saved = savedViews.data?.defaultView
     if (saved) {
-      setCamera((prev) => cameraFromBookmark(saved, prev.generation + 1))
-      setShowGrid(saved.showWorldGrid)
       if (
         saved.preferredBackend === 'webgpu' &&
-        rendererRef.current &&
-        rendererRef.current.getBackend() !== 'webgpu'
+        requestedBackendRef.current !== 'webgpu'
       ) {
-        void rendererRef.current.initWebGpu()
+        // A saved WebGPU preference is only taken up where WebGPU exists.
+        void SpatialWebGlSceneRenderer.isWebGpuAvailable().then((available) => {
+          if (available) void remountRenderer('webgpu')
+        })
       }
-    } else {
-      setCamera((c) =>
-        fitBoundsInSafeViewport(
-          combinedBoundsOf(nonCadSlabs, cadSubjects),
-          c,
-          viewport,
-          occlusions,
-        ),
-      )
+      // The person's own gesture while the Space loaded wins over the bookmark.
+      if (cameraSourceRef.current === 'user') return
+      cameraSourceRef.current = 'bookmark'
+      setCamera((prev) => cameraFromBookmark(saved, prev.generation + 1))
+      setShowGrid(saved.showWorldGrid)
+    } else if (cameraSourceRef.current === 'auto-fit') {
+      setCamera((c) => fitBoundsInSafeViewport(fitTargets(), c, viewport, occlusions))
     }
   }, [
     space,
@@ -599,9 +717,29 @@ export function SpaceSpatialView({
     cadQueries,
     nonCadSlabs,
     cadSubjects,
+    seedAnchors,
     viewport,
     occlusions,
   ])
+
+  // A resized viewport refits while the camera is still the automatic fit.
+  const stageWidth = stage[2]
+  const stageHeight = stage[3]
+  useEffect(() => {
+    if (!space || initializedSpaceIdRef.current !== space.id) return
+    const last = lastFitSizeRef.current
+    if (!last || cameraSourceRef.current !== 'auto-fit') return
+    if (
+      Math.abs(last[0] - stageWidth) < 1 &&
+      Math.abs(last[1] - stageHeight) < 1
+    ) {
+      return
+    }
+    lastFitSizeRef.current = [stageWidth, stageHeight]
+    setCamera((c) => fitBoundsInSafeViewport(fitTargets(), c, viewport, occlusions))
+    // Only a size change refits; the bounds and viewport are read as they are now.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [space?.id, stageWidth, stageHeight])
 
   useIsomorphicLayoutEffect(() => {
     const renderer = rendererRef.current
@@ -628,7 +766,16 @@ export function SpaceSpatialView({
         ? prev
         : frame.gridStep,
     )
-  }, [cadSubjects, nonCadSlabs, theme, camera, viewport, showGrid, backend])
+  }, [
+    cadSubjects,
+    nonCadSlabs,
+    theme,
+    camera,
+    viewport,
+    showGrid,
+    backend,
+    sceneEpoch,
+  ])
 
   const selectedPlacement = useMemo(
     () => placements.find((p) => p.id === selectedId),
@@ -678,6 +825,7 @@ export function SpaceSpatialView({
   }
 
   useEffect(() => {
+    if (!import.meta.env.DEV) return
     const handle: MountedSpatialViewHandle = {
       mountId: mountIdRef.current,
       viewId,
@@ -708,6 +856,7 @@ export function SpaceSpatialView({
       setCamera: (next) => {
         initializedSpaceIdRef.current =
           liveStateRef.current.space?.id ?? '__manual__'
+        cameraSourceRef.current = 'user'
         setCamera((prev) => ({
           ...next,
           generation: Math.max(prev.generation + 1, next.generation),
@@ -716,6 +865,7 @@ export function SpaceSpatialView({
       orbitBy: (dYaw, dPitch) => {
         initializedSpaceIdRef.current =
           liveStateRef.current.space?.id ?? '__manual__'
+        cameraSourceRef.current = 'user'
         setCamera((prev) => orbitCamera(prev, dYaw, dPitch))
       },
       setSceneLayoutMode: (mode) => setSceneLayoutMode(mode),
@@ -780,21 +930,16 @@ export function SpaceSpatialView({
           showWorldGrid: s.showGrid,
           bookmarkId,
           name,
-          preferredBackend: s.backend,
+          preferredBackend: s.backend === 'webgpu' ? 'webgpu' : 'webgl2',
           queryClient,
         })
       },
-      switchBackend: async (target) => {
-        const renderer = rendererRef.current
-        if (!renderer) return false
-        if (target === 'webgpu') {
-          return renderer.initWebGpu()
-        }
-        return renderer.restoreWebGlContextLoss()
-      },
+      switchBackend: (target) => remountRendererRef.current(target),
       injectGpuLoss: () => rendererRef.current?.injectRealGpuLoss() ?? null,
-      restoreGpu: () =>
-        rendererRef.current?.restoreWebGlContextLoss() ?? false,
+      restoreGpu: () => {
+        void remountRendererRef.current(requestedBackendRef.current)
+        return true
+      },
       scheduleJob: (jobId, delayMs = 250) => {
         const renderer = rendererRef.current
         if (!renderer) return Promise.resolve(null)
@@ -823,10 +968,12 @@ export function SpaceSpatialView({
   }, [viewId, space?.id, ownerRevision, queryClient])
 
   const gpuActive = backend === 'webgl2' || backend === 'webgpu'
+  // A WebGPU canvas that is still starting: neither drawing nor stopped.
+  const gpuStarting = backend === 'static-preview'
 
   const labels = useMemo(
     () =>
-      placements.map((placement) => {
+      placements.filter((p) => !isChatSeedPlacement(p)).map((placement) => {
         const cadRec = isCadPlacement(placement)
           ? cadRecordsByDocId.get(placement.object.id)
           : undefined
@@ -875,6 +1022,89 @@ export function SpaceSpatialView({
     ],
   )
 
+  // Each pinned seed reads as its own text, on a compact panel at its placement.
+  const seedPanels = useMemo(
+    () =>
+      seedPlacements.map((placement) => {
+        const anchor = seedAnchors.get(placement.id) ?? [0, 0, 0]
+        const p = projectScenePoint(anchor, camera, viewport)
+        const payload = seedPayloadsByDocId.get(placement.object.id)
+        const text = payload ? seedPanelText(payload.markdown) : undefined
+        const label = placement.label?.replace(/(…|\.\.\.)$/, '').trim()
+        return {
+          placement,
+          payload,
+          text,
+          // A label cut from the passage's first line says nothing the text does not.
+          showTitle: !(text && label && text.startsWith(label)),
+          selected: placement.id === selectedId,
+          x: p.screenCss[0] - stage[0],
+          y: p.screenCss[1] - stage[1],
+          visible: p.inFrustum,
+        }
+      }),
+    [seedPlacements, seedAnchors, seedPayloadsByDocId, selectedId, camera, viewport, stage],
+  )
+
+  // Keep labels and seed panels inside the viewport and off each other and the toolbar.
+  useIsomorphicLayoutEffect(() => {
+    const nodes = labelNodesRef.current
+    const items: ProjectedLabelItem[] = []
+    for (const l of labels) {
+      const el = nodes.get(l.placement.id)
+      if (!el || !l.visible) continue
+      items.push({
+        id: l.placement.id,
+        anchorX: l.x,
+        anchorY: l.y,
+        width: el.offsetWidth,
+        height: el.offsetHeight,
+        align: 'above',
+        priority: l.selected ? 2 : 0,
+      })
+    }
+    for (const panel of seedPanels) {
+      const el = nodes.get(panel.placement.id)
+      if (!el || !panel.visible) continue
+      items.push({
+        id: panel.placement.id,
+        anchorX: panel.x,
+        anchorY: panel.y,
+        width: el.offsetWidth,
+        height: el.offsetHeight,
+        align: 'center',
+        priority: panel.selected ? 2 : 1,
+      })
+    }
+    const obstacles: LabelRect[] = []
+    const toolbar = toolbarRef.current?.getBoundingClientRect()
+    if (toolbar) {
+      obstacles.push({
+        left: toolbar.left - stage[0],
+        top: toolbar.top - stage[1],
+        width: toolbar.width,
+        height: toolbar.height,
+      })
+    }
+    const placed = layoutProjectedLabels(
+      items,
+      { width: stage[2], height: stage[3] },
+      obstacles,
+    )
+    for (const [id, rect] of placed) {
+      const el = nodes.get(id)
+      if (!el) continue
+      el.style.left = `${rect.left}px`
+      el.style.top = `${rect.top}px`
+      el.style.visibility = 'visible'
+    }
+  }, [labels, seedPanels, stage])
+
+  const labelRef = (placementId: string) => (el: HTMLElement | null) => {
+    if (el) labelNodesRef.current.set(placementId, el)
+    else labelNodesRef.current.delete(placementId)
+  }
+
   const projectedCenters = useMemo(() => {
     const map = new Map<string, { x: number; y: number }>()
     for (const [pid, center] of allItemCenters.entries()) {
@@ -888,29 +1118,22 @@ export function SpaceSpatialView({
   }, [allItemCenters, camera, viewport, stage])
 
   const fit = () => {
-    const targetSlabs = selectedId
-      ? nonCadSlabs.filter((s) => s.placementId === selectedId)
-      : nonCadSlabs
-    const targetCad = selectedId
-      ? cadSubjects.filter((s) => s.placementId === selectedId)
-      : cadSubjects
+    // A requested fit is the person's framing: it is not redone on resize.
+    markUserCamera()
     setCamera((c) =>
-      fitBoundsInSafeViewport(
-        combinedBoundsOf(targetSlabs, targetCad),
-        c,
-        viewport,
-        occlusions,
-      ),
+      fitBoundsInSafeViewport(fitTargets(selectedId), c, viewport, occlusions),
     )
   }
 
-  const toggleProjection = () =>
+  const toggleProjection = () => {
+    markUserCamera()
     setCamera((c) =>
       switchCameraProjection(
         c,
         c.projection === 'perspective' ? 'orthographic' : 'perspective',
       ),
     )
+  }
 
   const pickPlacementAtScreen = (
     screenCss: Vec2,
@@ -1037,11 +1260,12 @@ export function SpaceSpatialView({
       return
     }
 
-    setCamera((c) =>
-      g.mode === 'orbit'
-        ? orbitCamera(c, -dx * 0.45, dy * 0.35)
-        : panCamera(c, dx, dy, viewport),
-    )
+    markUserCamera()
+    setCamera((c) => {
+      if (g.mode !== 'orbit') return panCamera(c, dx, dy, viewport)
+      const next = orbitCamera(c, -dx * 0.45, dy * 0.35)
+      return { ...next, pitchDeg: clampOrbitPitch(c.pitchDeg, next.pitchDeg) }
+    })
   }
 
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
@@ -1067,7 +1291,7 @@ export function SpaceSpatialView({
           seed,
           placementId: committed.placementId,
           rect: committed.rect,
-        })
+        }).catch((error) => reportFailure('Placement not moved', error))
       }
       return
     }
@@ -1095,9 +1319,13 @@ export function SpaceSpatialView({
     }
   }
 
-  const onWheel = (event: WheelEvent<HTMLDivElement>) => {
+  const onWheel = (event: globalThis.WheelEvent) => {
     if (pointInsideOcclusion([event.clientX, event.clientY], occlusions)) return
+    if ((event.target as HTMLElement).closest('[data-spatial-interactive-ui]')) {
+      return
+    }
     event.preventDefault()
+    markUserCamera()
     const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12
     setCamera((c) =>
       zoomCameraFocusPreserving(
@@ -1108,6 +1336,17 @@ export function SpaceSpatialView({
       ),
     )
   }
+  // React attaches wheel listeners as passive, where preventDefault is ignored and the
+  // page scrolls under the zoom; this one is not passive.
+  const onWheelRef = useRef(onWheel)
+  onWheelRef.current = onWheel
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const listener = (event: globalThis.WheelEvent) => onWheelRef.current(event)
+    el.addEventListener('wheel', listener, { passive: false })
+    return () => el.removeEventListener('wheel', listener)
+  }, [])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
@@ -1176,7 +1415,7 @@ export function SpaceSpatialView({
           x: selectedPlacement.rect.x + dx,
           y: selectedPlacement.rect.y + dy,
         },
-      })
+      }).catch((error) => reportFailure('Placement not moved', error))
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       if (!placements.length) return
@@ -1188,6 +1427,11 @@ export function SpaceSpatialView({
     }
   }
 
+  const reportFailure = (title: string, error: unknown) => {
+    console.error(title, error)
+    toastManager.add({ type: 'error', title, description: describeError(error) })
+  }
+
   const handleSaveViewBookmark = async () => {
     if (!space) return
     setBusyAction('save-view')
@@ -1197,13 +1441,16 @@ export function SpaceSpatialView({
         viewId,
         camera,
         showWorldGrid: showGrid,
-        preferredBackend: backend,
+        // Only a renderer that is drawing with WebGPU saves that preference.
+        preferredBackend: backend === 'webgpu' ? 'webgpu' : 'webgl2',
         queryClient,
       })
       toastManager.add({
         title: 'Saved 3D camera view',
         description: `Stored camera bookmark for ${space.title || 'this canvas'}.`,
       })
+    } catch (error) {
+      reportFailure('3D view not saved', error)
     } finally {
       setBusyAction(null)
     }
@@ -1212,19 +1459,10 @@ export function SpaceSpatialView({
   const handleCreateCadPart = async () => {
     setBusyAction('new-cad')
     try {
-      const created = await createCadDocument({
-        title: `Flange Bracket ${cadPlacements.length + 1}`,
-        solidKind: 'flange-bracket',
-        declaredUnit: 'mm',
-        queryClient,
-      })
-      const placed = await placeCadDocumentOnSpace({
-        queryClient,
-        seed,
-        cadDocumentId: created.documentId,
-        label: created.title,
-      })
+      const placed = await createCadPartOnSpace({ queryClient, seed })
       setSelectedId(placed.placementId)
+    } catch (error) {
+      reportFailure('CAD part not created', error)
     } finally {
       setBusyAction(null)
     }
@@ -1255,6 +1493,7 @@ export function SpaceSpatialView({
       })
       if (outcome.outcome === 'rejected') {
         toastManager.add({
+          type: 'error',
           title: 'CAD edit refused by revision fence',
           description: outcome.message,
         })
@@ -1265,6 +1504,8 @@ export function SpaceSpatialView({
             : prev,
         )
       }
+    } catch (error) {
+      reportFailure('CAD edit not saved', error)
     } finally {
       setBusyAction(null)
     }
@@ -1284,10 +1525,24 @@ export function SpaceSpatialView({
         graph,
         queryClient,
       })
-      toastManager.add({
-        title: 'Executed CAD graph',
-        description: `Recorded run ${result.runId.slice(0, 18)}…`,
-      })
+      if (result.rejected.length) {
+        const titleOf = (documentId: string) =>
+          cadRecordsByDocId.get(documentId)?.title ?? documentId
+        toastManager.add({
+          type: 'error',
+          title: `CAD graph ran; ${result.rejected.length} of ${result.documentOutcomes.length} parts not updated`,
+          description: result.rejected
+            .map((r) => `${titleOf(r.documentId)}: ${r.message}`)
+            .join('\n'),
+        })
+      } else {
+        toastManager.add({
+          title: 'Executed CAD graph',
+          description: `Recorded run ${result.runId.slice(0, 18)}…`,
+        })
+      }
+    } catch (error) {
+      reportFailure('CAD graph did not run', error)
     } finally {
       setBusyAction(null)
     }
@@ -1297,36 +1552,50 @@ export function SpaceSpatialView({
     if (!selectedSeedPayload?.seedDocumentId) return
     setBusyAction('continue-seed')
     try {
-      const projectId = seed.kind === 'project' ? seed.projectId : 'default'
+      // The Space's own project, never a stand-in.
+      const continuationProjectId =
+        seed.kind === 'project'
+          ? seed.projectId
+          : await resolveSpaceProjectId(space)
+      if (!continuationProjectId) {
+        toastManager.add({
+          type: 'error',
+          title: 'Continue from seed needs a project canvas',
+          description: `${space?.title ?? 'This canvas'} is not in a project.`,
+        })
+        return
+      }
       const res = await executePinnedSeedContinuation({
         seedDocumentIds: [selectedSeedPayload.seedDocumentId],
-        projectId,
+        projectId: continuationProjectId,
         title: `Continuation from ${selectedSeedPayload.blockId}`,
       })
       toastManager.add({
+        type: res.discussionError ? 'error' : undefined,
         title: 'Started continuation from pinned seed',
-        description: `Run ${res.runId.slice(0, 18)}… pinned to ${selectedSeedPayload.pinnedRevision.slice(0, 12)}.`,
+        description: res.discussionError
+          ? `Run ${res.runId.slice(0, 18)}… recorded; no discussion started: ${res.discussionError}`
+          : `Run ${res.runId.slice(0, 18)}… pinned to ${selectedSeedPayload.pinnedRevision.slice(0, 12)}.`,
       })
+    } catch (error) {
+      reportFailure('Continuation did not start', error)
     } finally {
       setBusyAction(null)
     }
   }
 
   const handleToggleBackend = async () => {
-    const renderer = rendererRef.current
-    if (!renderer) return
-    if (backend === 'webgpu') {
-      renderer.restoreWebGlContextLoss()
-      setBackend(renderer.getBackend())
-    } else {
-      const ok = await renderer.initWebGpu()
-      if (!ok) {
-        toastManager.add({
-          title: 'WebGPU unavailable on this browser adapter',
-          description: 'Continuing with WebGL2 spatial renderer.',
-        })
-      }
+    const target = backend === 'webgpu' ? 'webgl2' : 'webgpu'
+    if (target === 'webgpu' && !(await SpatialWebGlSceneRenderer.isWebGpuAvailable())) {
+      toastManager.add({
+        type: 'error',
+        title: 'WebGPU unavailable on this browser adapter',
+        description: 'Continuing with WebGL2 spatial renderer.',
+      })
+      return
     }
+    // A failed WebGPU start reports itself and falls back to WebGL2 on a fresh canvas.
+    await remountRenderer(target)
   }
 
   const connections = space?.connections ?? []
@@ -1352,11 +1621,11 @@ export function SpaceSpatialView({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onWheel={onWheel}
       className="relative h-full min-h-0 w-full select-none overflow-clip bg-background outline-none focus-visible:ring-2 focus-visible:ring-focus"
       style={{ touchAction: 'none' }}
     >
       <canvas
+        key={canvasGeneration}
         ref={canvasRef}
         aria-hidden="true"
         className={cn('block h-full w-full', !gpuActive && 'invisible')}
@@ -1399,12 +1668,10 @@ export function SpaceSpatialView({
                 'object' in placement ? placement.object.id : placement.id
               }
               aria-pressed={selected}
+              ref={labelRef(placement.id)}
               onClick={() => setSelectedId(placement.id)}
-              style={{
-                left: `${x}px`,
-                top: `${y}px`,
-                transform: 'translate(-50%, -100%)',
-              }}
+              // The layout pass places it inside the viewport, off other labels.
+              style={{ left: `${x}px`, top: `${y}px`, visibility: 'hidden' }}
               className={cn(
                 'absolute z-10 max-w-60 truncate rounded px-1.5 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-focus',
                 selected
@@ -1421,7 +1688,39 @@ export function SpaceSpatialView({
           ) : null,
         )}
 
-      {!gpuActive && (
+      {gpuActive &&
+        seedPanels.map(
+          ({ placement, payload, text, showTitle, selected, x, y, visible }) =>
+          visible ? (
+            <button
+              key={placement.id}
+              type="button"
+              data-spatial-interactive-ui=""
+              data-spatial-seed-panel=""
+              data-placement-id={placement.id}
+              data-object-id={placement.object.id}
+              aria-pressed={selected}
+              ref={labelRef(placement.id)}
+              onClick={() => setSelectedId(placement.id)}
+              style={{ left: `${x}px`, top: `${y}px`, visibility: 'hidden' }}
+              className={cn(
+                'absolute z-10 flex w-64 flex-col gap-0.5 rounded-md border bg-raised/95 px-2.5 py-1.5 text-start text-xs text-ink shadow-sm focus-visible:outline-2 focus-visible:outline-focus',
+                selected ? 'border-focus ring-1 ring-focus' : 'border-separator',
+              )}
+            >
+              {showTitle && (
+                <span className="truncate font-medium">
+                  <PlacementLabel placement={placement} seedPayload={payload} />
+                </span>
+              )}
+              {text !== undefined && (
+                <span className="line-clamp-4 text-ink">{text}</span>
+              )}
+            </button>
+          ) : null,
+        )}
+
+      {!gpuActive && !gpuStarting && (
         <div
           data-spatial-interactive-ui=""
           data-spatial-fallback={backend}
@@ -1439,7 +1738,7 @@ export function SpaceSpatialView({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => rendererRef.current?.restoreWebGlContextLoss()}
+              onClick={() => void remountRenderer(requestedBackendRef.current)}
             >
               Restore 3D
             </Button>
@@ -1490,9 +1789,9 @@ export function SpaceSpatialView({
       <div
         ref={toolbarRef}
         data-spatial-interactive-ui=""
-        className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex flex-wrap items-center justify-between gap-2"
+        className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex items-center justify-between gap-2"
       >
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-lg border border-separator bg-raised/90 px-1.5 py-1 shadow-sm">
+        <div className="pointer-events-auto flex min-w-0 flex-wrap items-center gap-1 rounded-lg border border-separator bg-raised/90 px-1.5 py-1 shadow-sm">
           <span
             data-cdf-role="body"
             data-cdf-profile={cdfProfile.profileId}
@@ -1519,9 +1818,10 @@ export function SpaceSpatialView({
                 key={preset}
                 size="xs"
                 variant="ghost"
-                onClick={() =>
+                onClick={() => {
+                  markUserCamera()
                   setCamera((c) => applyStandardCadView(c, preset))
-                }
+                }}
               >
                 {preset.charAt(0).toUpperCase() + preset.slice(1)}
               </Button>
@@ -1589,6 +1889,7 @@ export function SpaceSpatialView({
               onClick={() => {
                 const b = savedViews.data?.defaultView
                 if (b) {
+                  cameraSourceRef.current = 'bookmark'
                   setCamera((prev) =>
                     cameraFromBookmark(b, prev.generation + 1),
                   )
@@ -1617,7 +1918,7 @@ export function SpaceSpatialView({
           </Button>
         </div>
         <Button
-          className="pointer-events-auto"
+          className="pointer-events-auto shrink-0"
           size="xs"
           variant="outline"
           data-cdf-role="primary-action"
@@ -1645,6 +1946,27 @@ export function SpaceSpatialView({
                 {Math.round(selectedCadRecord.cadObject.analyticalVolume)}{' '}
                 {selectedCadRecord.cadObject.declaredUnit}³
               </span>
+              {selectedCadRecord.cadObject.kernelName ===
+                PARAMETRIC_FALLBACK_KERNEL && (
+                <span
+                  data-spatial-kernel-fallback=""
+                  className="text-ink-muted"
+                >
+                  Parametric fallback
+                  {selectedCadRecord.cadObject.kernelFallbackReason
+                    ? `: ${selectedCadRecord.cadObject.kernelFallbackReason}`
+                    : ''}
+                </span>
+              )}
+              {selectedCadRecord.cadObject.kernelDiagnostics?.map((d) => (
+                <span
+                  key={d}
+                  data-spatial-kernel-diagnostic=""
+                  className="text-ink-muted"
+                >
+                  {d}
+                </span>
+              ))}
               {selectedSubentity?.objectId === selectedCadRecord.documentId && (
                 <span className="rounded bg-selected px-1.5 py-0.5 font-mono text-ink">
                   {selectedSubentity.selector}

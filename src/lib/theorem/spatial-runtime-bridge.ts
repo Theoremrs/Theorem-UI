@@ -3,8 +3,9 @@
 // `notes.ts`, `reviews.ts`, `artifact-store.ts`). Zero story fixture imports.
 //
 // Publishes a live signed-in semantic product runtime bridge on `window.__theoremProductRuntime`
-// when `SignedInChat` is mounted, enabling browser automation and live-stack acceptance probes
-// to inspect and invoke real server-backed Theorem owners.
+// while `SignedInChat` is mounted in a development build (the local e2e stack runs vite dev),
+// so live-stack acceptance probes can inspect and invoke real server-backed Theorem owners.
+// Production builds never load this module (see `signed-in-chat.tsx`).
 
 import { useEffect } from 'react'
 import { useAui } from '@assistant-ui/react'
@@ -14,13 +15,16 @@ import { useComposer } from '@/components/canvas/composer-state'
 import { useShell } from '@/components/shell/shell-state'
 import { useAppearance } from '@/lib/appearance'
 import {
+  ensureCadrsWasm,
+  getCadrsWasmStatus,
+  runCadrsSharedCoreFixture,
+} from '@/lib/spatial-xanadu/cadrs-wasm'
+import { sha256Hex } from '@/lib/spatial-xanadu/sha256'
+import {
   convertCoordinateBasis,
   createDefaultSpatialCamera,
-  ensureCadrsWasm,
-  getGlobalLiveRendererResourceCount,
-  runCadrsSharedCoreFixture,
-  sha256Hex,
-} from '@/lib/spatial-xanadu'
+} from '@/lib/spatial-xanadu/spatial-core'
+import { getGlobalLiveRendererResourceCount } from '@/lib/spatial-xanadu/webgl-scene-renderer'
 import { artifactStore } from './artifact-store'
 import {
   buildDefaultCadGraphForDocuments,
@@ -32,8 +36,8 @@ import {
 import { mutate, theorem } from './client'
 import { createNote, noteKey } from './notes'
 import { theoremJson } from './passthrough'
-import { closeReview, openReview } from './reviews'
-import type { Review } from './reviews'
+import { closeReview, createReview, openReview } from './reviews'
+import type { CreateReviewInput } from './reviews'
 import {
   createChildSpace,
   editSpace,
@@ -65,7 +69,7 @@ export function SpatialRuntimeBridge({
   const aui = useAui()
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (!import.meta.env.DEV || typeof window === 'undefined') return
     const api = {
       getContext: () => ({
         projectId,
@@ -85,6 +89,7 @@ export function SpatialRuntimeBridge({
       theoremJson,
       artifactStore,
       ensureCadrsWasm,
+      getCadrsWasmStatus,
       runCadrsSharedCoreFixture,
       convertCoordinateBasis,
       createDefaultSpatialCamera,
@@ -95,13 +100,8 @@ export function SpatialRuntimeBridge({
       getCachedNote: (docId: string) => queryClient.getQueryData(noteKey(docId)),
       openReview,
       closeReview,
-      seedLocalReviewForPane: (review: Review) => {
-        queryClient.setQueryData(
-          ['theorem', 'reviews', 'one', review.reviewId],
-          review,
-        )
-        openReview(review.reviewId)
-      },
+      createReview: (threadId: string, input: CreateReviewInput) =>
+        createReview(queryClient, threadId, input),
       // Spaces
       projectSeed,
       loadSpace: (seed: Parameters<typeof loadSpace>[1]) =>
@@ -171,9 +171,13 @@ export function SpatialRuntimeBridge({
       ) => saveSpaceCameraBookmark({ ...params, queryClient }),
       cameraFromBookmark,
     }
-    ;(
-      window as unknown as { __theoremProductRuntime?: typeof api }
-    ).__theoremProductRuntime = api
+    const host = window as unknown as { __theoremProductRuntime?: typeof api }
+    host.__theoremProductRuntime = api
+    return () => {
+      if (host.__theoremProductRuntime === api) {
+        delete host.__theoremProductRuntime
+      }
+    }
   }, [projectId, threadId, queryClient, aui])
 
   return null

@@ -12,11 +12,11 @@ import type { QueryClient } from '@tanstack/react-query'
 import type {
   CoordinateBasis,
   ProjectionMode,
-  RendererBackendKind,
   SpatialCameraState,
   Vec3,
-} from '@/lib/spatial-xanadu'
-import { createDefaultSpatialCamera } from '@/lib/spatial-xanadu'
+} from '@/lib/spatial-xanadu/spatial-core'
+import { createDefaultSpatialCamera } from '@/lib/spatial-xanadu/spatial-core'
+import type { RendererBackendKind } from '@/lib/spatial-xanadu/webgl-scene-renderer'
 import { WORKBENCH_SCHEMA } from '@/lib/workbench/layout/sync'
 import { hasStatus, mutate, theorem } from './client'
 import type { Theorem } from './client'

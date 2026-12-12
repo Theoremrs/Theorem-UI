@@ -20,16 +20,16 @@ import {
 } from '@/lib/blocks/artifact-runtime'
 import type { ResultRef, RunRef } from '@/lib/blocks/artifact-runtime'
 import { fromBase64, toBase64 } from '@/lib/blocks/state'
+// Imported by module, not through the `@/lib/spatial-xanadu` barrel, so chat surfaces
+// that read CAD documents do not pull in the three.js renderer.
 import {
   IDENTITY_MAT4,
   connectTypedGraphPorts,
   createCadCanonicalObject,
-  ensureCadrsWasm,
   executeComputationalGraph,
   mutateCadObjectCanonical,
   resolveCadSubentity,
-  sha256Hex,
-} from '@/lib/spatial-xanadu'
+} from '@/lib/spatial-xanadu/cad-domain'
 import type {
   CadCanonicalObject,
   CadParameters,
@@ -37,7 +37,9 @@ import type {
   SpatialComputationalGraph,
   SpatialGraphNode,
   SpatialGraphWire,
-} from '@/lib/spatial-xanadu'
+} from '@/lib/spatial-xanadu/cad-domain'
+import { ensureCadrsWasm } from '@/lib/spatial-xanadu/cadrs-wasm'
+import { sha256Hex } from '@/lib/spatial-xanadu/sha256'
 import { RunWriter, artifactStore } from './artifact-store'
 import type { ArtifactStore } from './artifact-store'
 import { hasStatus, mutate, theorem } from './client'
@@ -607,10 +609,36 @@ export function buildDefaultCadGraphForDocuments(params: {
   return graph
 }
 
+/** What one run did to one CAD document it read. */
+export type CadGraphDocumentOutcome =
+  | {
+      documentId: string
+      outcome: 'applied'
+      expectedRevision: string
+      newRevision: string
+    }
+  | {
+      documentId: string
+      outcome: 'rejected'
+      expectedRevision: string
+      reasonCode: string
+      message: string
+    }
+  | {
+      documentId: string
+      outcome: 'failed'
+      expectedRevision: string
+      message: string
+    }
+
 /**
  * Explicitly executes one causal CAD computational graph run against real Documents v2
  * inputs and records durable `RunRef` + `ResultRef` artifacts in `/api/apps/v1/artifacts`
  * (`SSX10-R08`, `SSX10-R11`, `SSX10-A05`, `SSX10-A08`).
+ *
+ * Each document is revised on its own revision fence first, then the receipt is written
+ * with every document's outcome. This is not atomic: a document can be revised while
+ * another is refused, and `rejected` lists the ones that were not.
  */
 export async function executeCadCausalGraphOnServer(params: {
   spaceId: string
@@ -622,6 +650,8 @@ export async function executeCadCausalGraphOnServer(params: {
   resultRef: ResultRef
   graph: SpatialComputationalGraph
   documents: Record<string, CadDocumentRecord>
+  documentOutcomes: CadGraphDocumentOutcome[]
+  rejected: Exclude<CadGraphDocumentOutcome, { outcome: 'applied' }>[]
 }> {
   await ensureCadrsWasm()
   const store = params.store ?? artifactStore()
@@ -648,6 +678,54 @@ export async function executeCadCausalGraphOnServer(params: {
     cadObjects: cadObjectsById,
     executionId: runId,
   })
+
+  // Revise every involved document first, so the receipt records what actually landed.
+  const documentOutcomes: CadGraphDocumentOutcome[] = []
+  for (const docId of docIds) {
+    const prev = recordsById[docId]!
+    const nextObj = executed.cadObjects[docId]
+    const expectedRevision = prev.cadObject.revision
+    try {
+      const outcome = await reviseCadDocumentFenced({
+        documentId: docId,
+        expectedRevision,
+        parameterPatch:
+          nextObj && nextObj.sourceSha256 !== prev.cadObject.sourceSha256
+            ? nextObj.parameters
+            : undefined,
+        appendExecutionId: runId,
+        queryClient: params.queryClient,
+      })
+      if (outcome.outcome === 'applied') {
+        recordsById[docId] = outcome.record
+        documentOutcomes.push({
+          documentId: docId,
+          outcome: 'applied',
+          expectedRevision,
+          newRevision: outcome.newRevision,
+        })
+      } else {
+        documentOutcomes.push({
+          documentId: docId,
+          outcome: 'rejected',
+          expectedRevision,
+          reasonCode: outcome.reasonCode,
+          message: outcome.message,
+        })
+      }
+    } catch (error) {
+      documentOutcomes.push({
+        documentId: docId,
+        outcome: 'failed',
+        expectedRevision,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+  const rejected = documentOutcomes.filter(
+    (o): o is Exclude<CadGraphDocumentOutcome, { outcome: 'applied' }> =>
+      o.outcome !== 'applied',
+  )
 
   const primaryDoc = loadedRecords[0]
   const sourceRef = primaryDoc
@@ -690,6 +768,7 @@ export async function executeCadCausalGraphOnServer(params: {
         nodeId: n.nodeId,
         summary: n.lastComputedSummary,
       })),
+    documentOutcomes,
   })
   const stateBytes = new TextEncoder().encode(statePayload)
   const stateDigest = await digestBytes(stateBytes)
@@ -740,29 +819,12 @@ export async function executeCadCausalGraphOnServer(params: {
   })
   await store.putResult(resultRef, stateBytes)
 
-  // Persist derived parameters & executionId receipt back to involved CAD Documents v2.
-  for (const docId of docIds) {
-    const prev = recordsById[docId]!
-    const nextObj = executed.cadObjects[docId]
-    const outcome = await reviseCadDocumentFenced({
-      documentId: docId,
-      expectedRevision: prev.cadObject.revision,
-      parameterPatch:
-        nextObj && nextObj.sourceSha256 !== prev.cadObject.sourceSha256
-          ? nextObj.parameters
-          : undefined,
-      appendExecutionId: runId,
-      queryClient: params.queryClient,
-    })
-    if (outcome.outcome === 'applied') {
-      recordsById[docId] = outcome.record
-    }
-  }
-
   return {
     runId,
     resultRef,
     graph: executed.graph,
     documents: recordsById,
+    documentOutcomes,
+    rejected,
   }
 }

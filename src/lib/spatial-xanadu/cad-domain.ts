@@ -10,6 +10,7 @@
 import { canonicalJsonString, sha256Hex } from './sha256'
 import {
   evaluateCadrsSolidSync,
+  getCadrsWasmStatus,
   isCadrsWasmReady,
   resolveCadrsSelectorSync,
 } from './cadrs-wasm'
@@ -54,6 +55,14 @@ export type CadCanonicalObject = {
   declaredUnit: 'mm' | 'm' | 'wu'
   /** Kernel backing this evaluated B-rep (`cadrs_kernel/default` when Wasm is initialized). */
   kernelName?: string
+  /**
+   * Set when `kernelName` is `parametric-fallback`: why the CADrs kernel did not evaluate
+   * this revision. Fallback selectors and volumes differ from the kernel's, so callers
+   * show this rather than treat the two as the same.
+   */
+  kernelFallbackReason?: string
+  /** Requested features the CADrs kernel could not build into this revision's solid. */
+  kernelDiagnostics?: readonly string[]
   /** Domain-local transform (identity unless explicitly edited by a domain transform command). */
   objectTransform: [
     number, number, number, number,
@@ -273,13 +282,30 @@ function canonicalSourcePayload(
   })
 }
 
+export const PARAMETRIC_FALLBACK_KERNEL = 'parametric-fallback'
+
+type CadrsEvaluation =
+  | { solid: CadrsEvaluatedSolid; fallbackReason?: undefined }
+  | { solid: null; fallbackReason: string }
+
 function evaluateThroughCadrsIfReady(
   solidKind: CadSolidKind,
   parameters: CadParameters,
-): CadrsEvaluatedSolid | null {
-  if (!isCadrsWasmReady()) return null
+): CadrsEvaluation {
+  if (!isCadrsWasmReady()) {
+    const status = getCadrsWasmStatus()
+    return {
+      solid: null,
+      fallbackReason:
+        status.state === 'failed'
+          ? `CADrs kernel failed to load: ${status.error}`
+          : status.state === 'loading'
+            ? 'CADrs kernel still loading'
+            : 'CADrs kernel not loaded',
+    }
+  }
   try {
-    return evaluateCadrsSolidSync({
+    const solid = evaluateCadrsSolidSync({
       solidKind,
       width: parameters.width,
       depth: parameters.depth,
@@ -290,8 +316,16 @@ function evaluateThroughCadrsIfReady(
       splitTopFace: Boolean(parameters.splitTopFace),
       scaleFactor: parameters.scaleFactor ?? 1,
     })
-  } catch {
-    return null
+    return solid
+      ? { solid }
+      : { solid: null, fallbackReason: 'CADrs kernel returned no solid' }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error('CADrs kernel failed to evaluate solid', error)
+    return {
+      solid: null,
+      fallbackReason: `CADrs kernel failed to evaluate: ${message}`,
+    }
   }
 }
 
@@ -341,14 +375,17 @@ export function createCadCanonicalObject(params: {
   const sourceSha256 = sha256Hex(sourceJson)
   const revisionCounter = 1
   const revision = `rev:${params.objectId}:${revisionCounter}:${sourceSha256.slice(0, 12)}`
-  const cadrs = evaluateThroughCadrsIfReady(solidKind, fullParams)
+  const evaluation = evaluateThroughCadrsIfReady(solidKind, fullParams)
+  const cadrs = evaluation.solid
   return {
     schema: 'theorem.cad-solid/1',
     objectId: params.objectId,
     name: params.name,
     solidKind,
     declaredUnit,
-    kernelName: cadrs?.kernel ?? 'parametric-fallback',
+    kernelName: cadrs?.kernel ?? PARAMETRIC_FALLBACK_KERNEL,
+    kernelFallbackReason: evaluation.fallbackReason,
+    kernelDiagnostics: cadrs?.diagnostics.length ? cadrs.diagnostics : undefined,
     objectTransform: [...IDENTITY_MAT4],
     parameters: fullParams,
     revision,
@@ -488,7 +525,8 @@ export function mutateCadObjectCanonical(
     ...patch.parameters,
   }
   const nextTransform = patch.objectTransform ?? current.objectTransform
-  const cadrs = evaluateThroughCadrsIfReady(current.solidKind, nextParams)
+  const evaluation = evaluateThroughCadrsIfReady(current.solidKind, nextParams)
+  const cadrs = evaluation.solid
   const nextSubentities = cadrs
     ? subentitiesFromCadrs(cadrs.subentities)
     : computeSubentities(current.solidKind, nextParams)
@@ -537,7 +575,9 @@ export function mutateCadObjectCanonical(
 
   return {
     ...current,
-    kernelName: cadrs?.kernel ?? current.kernelName ?? 'parametric-fallback',
+    kernelName: cadrs?.kernel ?? PARAMETRIC_FALLBACK_KERNEL,
+    kernelFallbackReason: evaluation.fallbackReason,
+    kernelDiagnostics: cadrs?.diagnostics.length ? cadrs.diagnostics : undefined,
     parameters: nextParams,
     objectTransform: [...nextTransform],
     revision,
@@ -704,7 +744,10 @@ export function buildCadSolidMesh(
   object: CadCanonicalObject,
   radialSegments = 28,
 ): CadGeneratedMesh {
-  const cadrs = evaluateThroughCadrsIfReady(object.solidKind, object.parameters)
+  const cadrs = evaluateThroughCadrsIfReady(
+    object.solidKind,
+    object.parameters,
+  ).solid
   if (cadrs && cadrs.triangleCount > 0) {
     return {
       positions: cadrs.positions,

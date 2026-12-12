@@ -69,6 +69,8 @@ export type CadrsEvaluatedSolid = {
   creaseSegmentPositions: Float32Array
   triangleCount: number
   subentities: readonly CadrsEvaluatedSubentity[]
+  /** Requested features the kernel could not build and left off this solid. */
+  diagnostics: readonly string[]
 }
 
 export type CadrsSelectorResolution = {
@@ -121,24 +123,47 @@ export type SharedCoreFixtureOutput = {
 
 let wasmReady = false
 let wasmInitPromise: Promise<boolean> | null = null
+let wasmInitError: string | null = null
 
 const SOLID_CACHE_LIMIT = 96
 const solidCache = new Map<string, CadrsEvaluatedSolid>()
+
+export type CadrsWasmStatus =
+  | { state: 'idle' }
+  | { state: 'loading' }
+  | { state: 'ready' }
+  | { state: 'failed'; error: string }
 
 export function isCadrsWasmReady(): boolean {
   return wasmReady
 }
 
 /**
+ * Where the kernel is: not asked for yet, loading, ready, or failed with the reason the
+ * last attempt gave. Callers that evaluate CAD while it is not ready get the parametric
+ * fallback, and can say so with this.
+ */
+export function getCadrsWasmStatus(): CadrsWasmStatus {
+  if (wasmReady) return { state: 'ready' }
+  if (wasmInitPromise) return { state: 'loading' }
+  if (wasmInitError) return { state: 'failed', error: wasmInitError }
+  return { state: 'idle' }
+}
+
+/**
  * Ensures the CADrs Rust/WebAssembly kernel is initialized in either a browser
  * runtime (fetching the Vite-emitted `.wasm` asset) or a Bun/Node runtime
  * (reading `theorem_spatial_cadrs_bg.wasm` from disk via `initSync`).
+ *
+ * Nothing starts this on import: the module is ~10 MB, so it loads when the 3D view
+ * mounts or a CAD operation needs the kernel. A failure is kept for
+ * `getCadrsWasmStatus` and the next call tries again.
  */
 export function ensureCadrsWasm(): Promise<boolean> {
   if (wasmReady) return Promise.resolve(true)
   if (wasmInitPromise) return wasmInitPromise
 
-  wasmInitPromise = (async () => {
+  const attempt = (async () => {
     try {
       const isNodeLike =
         typeof process !== 'undefined' &&
@@ -161,24 +186,24 @@ export function ensureCadrsWasm(): Promise<boolean> {
         )
         const bytes = fs.readFileSync(url.fileURLToPath(wasmUrl))
         CadrsWasm.initSync({ module: bytes })
-        wasmReady = true
-        return true
+      } else {
+        await CadrsWasm.default()
       }
-
-      await CadrsWasm.default()
       wasmReady = true
+      wasmInitError = null
       return true
-    } catch {
-      wasmInitPromise = null
+    } catch (error) {
+      wasmInitError = error instanceof Error ? error.message : String(error)
+      console.error('CADrs WebAssembly kernel failed to initialize', error)
       return false
+    } finally {
+      // Both paths await before settling, so this runs after the assignment below.
+      wasmInitPromise = null
     }
   })()
-
-  return wasmInitPromise
+  wasmInitPromise = attempt
+  return attempt
 }
-
-// Kick off eager background initialization when imported in a browser or Bun test environment.
-void ensureCadrsWasm()
 
 function solidCacheKey(spec: CadrsSolidSpecInput): string {
   return JSON.stringify({
@@ -248,6 +273,7 @@ export function evaluateCadrsSolidSync(
       normalApprox: [number, number, number]
       areaApprox: number
     }>
+    diagnostics?: string[]
   }
 
   const result: CadrsEvaluatedSolid = {
@@ -273,6 +299,7 @@ export function evaluateCadrsSolidSync(
       normalApprox: s.normalApprox,
       areaApprox: s.areaApprox,
     })),
+    diagnostics: parsed.diagnostics ?? [],
   }
 
   if (solidCache.size >= SOLID_CACHE_LIMIT) {
@@ -362,10 +389,15 @@ export function cadrsViewToSpatialCamera(
     ? 'perspective'
     : 'orthographic'
   const orthoHeightScene = Math.max(1e-2, view.scale * safeH)
-  const radiusScene = Math.max(
-    base.nearScene * 2,
-    orthoHeightScene / (2 * Math.max(1e-6, halfTan)),
-  )
+  // In perspective the CADrs scale is the eye distance. In orthographic it is only the
+  // visible height: the eye keeps its distance, or every pan and zoom would move it
+  // into the scene.
+  const radiusScene = view.perspective
+    ? Math.max(
+        base.nearScene * 2,
+        orthoHeightScene / (2 * Math.max(1e-6, halfTan)),
+      )
+    : base.radiusScene
   return {
     ...base,
     projection,
@@ -430,7 +462,8 @@ export function cadrsZoomCameraAtSync(
   }
   const [vx, vy, vw, vh] = viewportCss
   const offsetX = cursorCss[0] - (vx + vw * 0.5)
-  const offsetY = (vy + vh * 0.5) - cursorCss[1]
+  // CADrs offsets are logical px from the viewport center with y down.
+  const offsetY = cursorCss[1] - (vy + vh * 0.5)
   const view = spatialCameraToCadrsView(camera, vh)
   const nextJson = CadrsWasm.cadrs_camera_zoom_at_json(
     JSON.stringify(view),

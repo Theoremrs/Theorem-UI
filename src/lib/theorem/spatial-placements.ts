@@ -17,11 +17,13 @@ import {
 import type { ResultRef, RunRef } from '@/lib/blocks/artifact-runtime'
 import { fromBase64, toBase64 } from '@/lib/blocks/state'
 import { freeSpot } from '@/lib/free-spot'
-import { sha256Hex } from '@/lib/spatial-xanadu'
+import { sha256Hex } from '@/lib/spatial-xanadu/sha256'
 import { RunWriter, artifactStore } from './artifact-store'
+import { createCadDocument } from './cad-documents'
+import type { CadDocumentRecord } from './cad-documents'
 import type { ArtifactStore } from './artifact-store'
 import { moveCardOp, placeCardOp } from './canvas-ops'
-import { mutate, theorem } from './client'
+import { describeError, mutate, theorem } from './client'
 import type { Theorem } from './client'
 import { contentDigest, encodeNote, noteMarkdown } from './note-canonical'
 import {
@@ -124,6 +126,56 @@ export async function placeCadDocumentOnSpace(params: {
 }
 
 /**
+ * The project a Space belongs to: a project Space names it, and a child Space inherits
+ * it from the nearest project Space up its parent chain. Undefined for a Space that is
+ * in no project.
+ */
+export async function resolveSpaceProjectId(
+  space: Theorem.Space | undefined,
+): Promise<string | undefined> {
+  let current = space
+  for (let depth = 0; current && depth < 16; depth++) {
+    if (current.role === 'project') return current.project.id
+    if (!current.parent) return undefined
+    current = (await theorem().spaces.get({ spaceId: current.parent })).space
+  }
+  return undefined
+}
+
+/** The one naming rule for a new CAD part, on the 2D board and in 3D alike. */
+export function newCadPartTitle(placements: readonly Placement[]): string {
+  return `Flange bracket ${placements.filter(isCadPlacement).length + 1}`
+}
+
+/**
+ * Creates a flange bracket CAD document and places it on the Space, named by
+ * `newCadPartTitle` from the Space's current placements.
+ */
+export async function createCadPartOnSpace(params: {
+  queryClient: QueryClient
+  seed: SpaceSeed
+}): Promise<{
+  document: CadDocumentRecord
+  placementId: string
+  spaceRecord: Theorem.SpaceRecord
+}> {
+  const loaded = await loadSpace(params.queryClient, params.seed)
+  const document = await createCadDocument({
+    title: newCadPartTitle(loaded.space.placements ?? []),
+    solidKind: 'flange-bracket',
+    declaredUnit: 'mm',
+    queryClient: params.queryClient,
+  })
+  const placed = await placeCadDocumentOnSpace({
+    queryClient: params.queryClient,
+    seed: params.seed,
+    cadDocumentId: document.documentId,
+    label: document.title,
+  })
+  return { document, ...placed }
+}
+
+/**
  * Moves or resizes an existing placement on a Theorem Space from either the 2D board
  * or the 3D spatial view (`SSX10-R06`, `SSX10-R12`, `SSX10-A02`) without mutating
  * any canonical CAD source or triggering computational graph execution.
@@ -172,12 +224,15 @@ export async function placeSettledSeedOnSpace(params: {
   seedPayload: PinnedSpatialSeedPayload
   placementId: string
   spaceRecord: Theorem.SpaceRecord
+  /** Why the Xanadu discussion was not recorded, when it was asked for and refused. */
+  discussionError?: string
 }> {
   const spaceSeed =
     params.spaceSeed ??
     projectSeed(params.projectId, params.projectTitle ?? 'Project Space')
 
   let discussionThreadId: string | undefined
+  let discussionError: string | undefined
   if (params.recordXanaduDiscussion && params.sourceMessageId) {
     try {
       const env = await startDiscussionFromSeeds({
@@ -194,8 +249,9 @@ export async function placeSettledSeedOnSpace(params: {
         ],
       })
       discussionThreadId = env.record.thread.threadId
-    } catch {
-      // If block was locally synthesized or Xanadu route refused non-chat seed, keep seed document authoritative.
+    } catch (error) {
+      // The seed document stays authoritative; the caller says the lineage is missing.
+      discussionError = describeError(error)
     }
   }
 
@@ -291,6 +347,7 @@ export async function placeSettledSeedOnSpace(params: {
     seedPayload: storedPayload,
     placementId: landed.id,
     spaceRecord: confirmed,
+    ...(discussionError ? { discussionError } : {}),
   }
 }
 
@@ -332,6 +389,8 @@ export async function executePinnedSeedContinuation(params: {
     source_sha256: string
   }>
   discussionThreadId?: string
+  /** Why no Xanadu discussion was started from the seeds; the run is still recorded. */
+  discussionError?: string
   resultRef: ResultRef
 }> {
   const store = params.store ?? artifactStore()
@@ -343,6 +402,7 @@ export async function executePinnedSeedContinuation(params: {
   }
 
   let discussionThreadId: string | undefined
+  let discussionError: string | undefined
   try {
     const env = await startDiscussionFromSeeds({
       projectId: params.projectId,
@@ -357,24 +417,27 @@ export async function executePinnedSeedContinuation(params: {
               revisionId: s.pinnedRevision,
             }
           : {
+              // No chat message to cite: the seed's own Documents v2 record, at the
+              // revision this seed was read at (`objectId` is the chat block id).
               kind: 'resource' as const,
               location: {
                 resource: {
                   kind: 'document',
-                  documentId: s.objectId,
+                  documentId: s.seedDocumentId!,
                 },
                 revision: {
                   kind: 'pinned',
-                  revision: s.pinnedRevision,
-                  sha256: s.sourceSha256,
+                  revision: Number(s.serverRevision!.position),
+                  sha256: s.serverRevision!.contentDigest.replace(/^sha256:/, ''),
                 },
               },
             },
       ),
     })
     discussionThreadId = env.record.thread.threadId
-  } catch {
-    // Keep artifactStore continuation run authoritative when resource seed kind is custom.
+  } catch (error) {
+    // The continuation run below stays recorded; the caller says the discussion is missing.
+    discussionError = describeError(error)
   }
 
   const inputRefs = seeds.map((s) => ({
@@ -460,6 +523,7 @@ export async function executePinnedSeedContinuation(params: {
     runId,
     inputRefs,
     discussionThreadId,
+    ...(discussionError ? { discussionError } : {}),
     resultRef,
   }
 }
