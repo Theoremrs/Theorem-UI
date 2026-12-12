@@ -9,6 +9,8 @@ import { useStoreApi } from '@xyflow/react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { openInCadrs, useCadrsSaves } from '@/lib/patch/cadrs-session'
+import { itemName } from '@/lib/patch/kinds'
 import { pickPart, useModelSpots } from '@/lib/patch/models'
 import type { ModelMark, ShownMark } from '@/lib/patch/models'
 import { humanName, parameterLabel, partWithValue, unitOf, withPart } from '@/lib/patch/part'
@@ -205,6 +207,16 @@ export function PartStand({
     const held = withPart(item, next)
     onChange(items.map((was) => (was === item ? held : was)))
   }
+  // The CADrs app's saves land on the part as the canvas holds it when they arrive.
+  const held = useRef({ item, items, part, onChange })
+  useEffect(() => {
+    held.current = { item, items, part, onChange }
+  })
+  useCadrsSaves(node.id, part, (cadrs) => {
+    const now = held.current
+    const next = withPart(now.item, { ...now.part, cadrs })
+    now.onChange(now.items.map((was) => (was === now.item ? next : was)))
+  })
   const commitSketch = (name: string, sketch: JsonValue) => {
     setLiveSketch(null)
     commitPart(withSketch(part, name, sketch))
@@ -270,6 +282,7 @@ export function PartStand({
           onClose={() => setClosed(true)}
           panel={panel}
           onPanel={setPanel}
+          onCadrs={() => openInCadrs(node.id, part, itemName(item))}
         >
           {panel === 'features' && readFeatures && (
             <FeatureList
