@@ -73,6 +73,7 @@ export function PartDossier({
   onClose,
   panel,
   onPanel,
+  onCadrs,
   children,
 }: {
   /** The parameters given a row, in the part's order. */
@@ -91,6 +92,8 @@ export function PartDossier({
   onClose: () => void
   panel: Panel
   onPanel: (next: Panel) => void
+  /** Opens the part in the CADrs app. */
+  onCadrs: () => void
   /** The open panel. */
   children?: ReactNode
 }) {
@@ -153,6 +156,15 @@ export function PartDossier({
               <Text size="xsm" color="inherit">{label}</Text>
             </button>
           ))}
+          <button
+            type="button"
+            data-slot="part-cadrs"
+            aria-label="Open in CADrs"
+            className={quiet}
+            onClick={onCadrs}
+          >
+            <Text size="xsm" color="inherit">CADrs</Text>
+          </button>
         </span>
       </div>
       {children}

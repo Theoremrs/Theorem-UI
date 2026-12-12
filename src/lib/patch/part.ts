@@ -30,10 +30,29 @@ export type PartParameter = {
  */
 export type PartSketch = { name: string; sketch: JsonValue }
 
+/**
+ * The part as the CADrs app last saved it, when a person opened it there: the app's own
+ * document, whose first Part Studio imports what the script makes and goes on from there with
+ * the features they added (cadrs-app/bridge), and that document's parts.
+ */
+export type PartCadrs = {
+  /** The document as the app stores it (`document.ron`). */
+  document: string
+  /** The files it imports, by the names the app stores them under (`<hash>.<ext>`), base64. */
+  blobs: Array<{ name: string; data: string }>
+  /** Its parts, one STEP file, base64: absent when it had none. */
+  step?: string
+  /** Why it has no parts, as the app's rebuild said. */
+  problem?: string
+  /** `scriptKey` of the run whose output the document imports. */
+  base: string
+}
+
 export type Part = {
   script: string
   parameters: Array<PartParameter>
   sketches?: Array<PartSketch>
+  cadrs?: PartCadrs
 }
 
 const KINDS = new Set<PartParameterKind>(['length', 'angle', 'number', 'count', 'boolean'])
@@ -65,6 +84,27 @@ function readParameter(value: JsonValue): PartParameter | undefined {
   return parameter
 }
 
+function readCadrs(value: JsonValue | undefined): PartCadrs | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const { document, blobs, step, problem, base } = value
+  if (typeof document !== 'string' || typeof base !== 'string') return undefined
+  const cadrs: PartCadrs = {
+    document,
+    blobs: Array.isArray(blobs)
+      ? blobs.flatMap((blob) =>
+          blob && typeof blob === 'object' && !Array.isArray(blob) &&
+          typeof blob.name === 'string' && typeof blob.data === 'string'
+            ? [{ name: blob.name, data: blob.data }]
+            : [],
+        )
+      : [],
+    base,
+  }
+  if (typeof step === 'string' && step) cadrs.step = step
+  if (typeof problem === 'string' && problem) cadrs.problem = problem
+  return cadrs
+}
+
 /** The part an item holds, or undefined when it holds none. */
 export function readPart(item: Item): Part | undefined {
   if (!isPartKind(item.kind) || item.body.at !== 'inline') return undefined
@@ -83,9 +123,13 @@ export function readPart(item: Item): Part | undefined {
           : [],
       )
     : []
-  return sketches.length
-    ? { script: value.script, parameters, sketches }
-    : { script: value.script, parameters }
+  const cadrs = readCadrs(value.cadrs)
+  return {
+    script: value.script,
+    parameters,
+    ...(sketches.length ? { sketches } : {}),
+    ...(cadrs ? { cadrs } : {}),
+  }
 }
 
 function partValue(part: Part): JsonObject {
@@ -101,6 +145,17 @@ function partValue(part: Part): JsonObject {
     }),
     ...(part.sketches?.length
       ? { sketches: part.sketches.map(({ name, sketch }) => ({ name, sketch })) }
+      : {}),
+    ...(part.cadrs
+      ? {
+          cadrs: {
+            document: part.cadrs.document,
+            blobs: part.cadrs.blobs.map(({ name, data }) => ({ name, data })),
+            ...(part.cadrs.step ? { step: part.cadrs.step } : {}),
+            ...(part.cadrs.problem ? { problem: part.cadrs.problem } : {}),
+            base: part.cadrs.base,
+          },
+        }
       : {}),
   }
 }
@@ -194,10 +249,8 @@ export function runRequest(part: Part) {
   }
 }
 
-/** A stable name for a part as it is now, for caching its solid. */
-export function partKey(part: Part): string {
-  const text = JSON.stringify(runRequest(part))
-  // FNV-1a, twice over, for a short key: identity, not security.
+/** FNV-1a, twice over, for a short key: identity, not security. */
+function fingerprint(text: string): string {
   let a = 0x811c9dc5
   let b = 0x01000193
   for (let i = 0; i < text.length; i++) {
@@ -205,5 +258,18 @@ export function partKey(part: Part): string {
     a = Math.imul(a ^ c, 0x01000193) >>> 0
     b = Math.imul(b ^ c, 0x5bd1e995) >>> 0
   }
-  return `part:${a.toString(36)}${b.toString(36)}:${text.length}`
+  return `${a.toString(36)}${b.toString(36)}:${text.length}`
+}
+
+/** A stable name for what the part's script makes: its script, parameters and sketches. */
+export function scriptKey(part: Part): string {
+  return `part:${fingerprint(JSON.stringify(runRequest(part)))}`
+}
+
+/** A stable name for a part as it is now, for caching its solid. */
+export function partKey(part: Part): string {
+  const scripted = scriptKey(part)
+  if (!part.cadrs) return scripted
+  const { document, step, problem, base } = part.cadrs
+  return `${scripted}|cadrs:${fingerprint(`${base}\n${document}\n${step ?? problem ?? ''}`)}`
 }

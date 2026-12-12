@@ -12,6 +12,11 @@ import type { PartSolid } from './part-compute'
 
 /** A script that runs longer than this is stopped. */
 const LONGEST_RUN_MS = 15_000
+/**
+ * A part opened in CADrs may load the app's document code first and rebuild its document
+ * after the script (part-cadrs).
+ */
+const LONGEST_CADRS_RUN_MS = 60_000
 const KEPT = 48
 
 /** A solid, with the key of the part that made it. */
@@ -154,6 +159,7 @@ function pump() {
   }
   worker ??= startWorker()
   const id = nextId++
+  const longest = waiting.part.cadrs ? LONGEST_CADRS_RUN_MS : LONGEST_RUN_MS
   const timer = setTimeout(() => {
     if (running?.id !== id) return
     const done = running
@@ -161,11 +167,11 @@ function pump() {
     settleRun(done.record, 'stopped')
     stopWorker()
     const error = new Error(
-      `The script ran for more than ${LONGEST_RUN_MS / 1000} seconds and was stopped`,
+      `The script ran for more than ${longest / 1000} seconds and was stopped`,
     )
     for (const { reject } of done.settle) reject(error)
     pump()
-  }, LONGEST_RUN_MS)
+  }, longest)
   running = { ...waiting, id, timer, record: logRun(waiting.lane, waiting.key) }
   worker.postMessage({ id, part: waiting.part })
 }
@@ -174,6 +180,14 @@ async function runInProcess(part: Part): Promise<PartSolid> {
   const { ensureCadrsWasm } = await import('@/lib/spatial-xanadu/cadrs-wasm')
   if (!(await ensureCadrsWasm())) throw new Error('The CAD kernel did not load')
   const wasm = await import('@/spatial-wasm/theorem_spatial_cadrs')
+  if (part.cadrs) {
+    const { cadrsSolidWith } = await import('./part-cadrs')
+    return cadrsSolidWith(
+      { step: wasm.cadrs_featurescript_step, read: wasm.cadrs_read_step_json },
+      { ...part, cadrs: part.cadrs },
+      wasm.cadrs_read_features_json,
+    )
+  }
   return solidWith(wasm.cadrs_run_featurescript_json, part, wasm.cadrs_read_features_json)
 }
 

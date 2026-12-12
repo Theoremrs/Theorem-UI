@@ -9,7 +9,10 @@ import { useStoreApi } from '@xyflow/react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { openInCadrs, useCadrsSaves } from '@/lib/patch/cadrs-session'
+import { itemName } from '@/lib/patch/kinds'
 import { pickPart, useModelSpots } from '@/lib/patch/models'
+import { usePatch } from '@/lib/patch/store'
 import type { ModelMark, ShownMark } from '@/lib/patch/models'
 import { humanName, parameterLabel, partWithValue, unitOf, withPart } from '@/lib/patch/part'
 import type { Part } from '@/lib/patch/part'
@@ -262,6 +265,19 @@ export function PartStand({
     const held = withPart(item, next)
     onChange(items.map((was) => (was === item ? held : was)))
   }
+  // The CADrs app's saves land on the part as the canvas holds it when they arrive.
+  const held = useRef({ item, items, part, onChange })
+  useEffect(() => {
+    held.current = { item, items, part, onChange }
+  })
+  // A canvas's node ids are its own: the CADrs window belongs to this canvas's node.
+  const patchId = usePatch((state) => state.patchId)
+  const cadrsKey = `${patchId ?? ''}/${node.id}`
+  useCadrsSaves(cadrsKey, part, (cadrs) => {
+    const now = held.current
+    const next = withPart(now.item, { ...now.part, cadrs })
+    now.onChange(now.items.map((was) => (was === now.item ? next : was)))
+  })
   const commitSketch = (name: string, sketch: JsonValue) => {
     setLiveSketch(null)
     commitPart(withSketch(part, name, sketch))
@@ -320,6 +336,13 @@ export function PartStand({
           onClose={() => setClosed(true)}
           panel={panel}
           onPanel={setPanel}
+          onCadrs={() =>
+            openInCadrs(
+              cadrsKey,
+              part,
+              typeof item.meta?.name === 'string' || !node.label ? itemName(item) : node.label,
+            )
+          }
         >
           {panel === 'features' && readFeatures && (
             <FeatureList
