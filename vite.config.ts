@@ -203,6 +203,11 @@ const semanticQ8Dir = fileURLToPath(
 )
 const semanticQ8Staged = existsSync(`${semanticQ8Dir}/manifest.json`)
 
+// The CADrs app built for the browser with Theorem's page around it (cadrs-app/build.sh):
+// a part's dossier opens it at /cadrs on that part. Without the build there is no /cadrs.
+const cadrsAppDir = fileURLToPath(new URL('./.cadrs-app/public', import.meta.url))
+const cadrsAppStaged = existsSync(`${cadrsAppDir}/index.html`)
+
 const config = defineConfig({
   // Oracle harnesses and their captured DOM are not application sources.
   // Their writes must not hot-reload another concurrent browser check.
@@ -317,6 +322,9 @@ const config = defineConfig({
         },
       },
       publicAssets: [
+        ...(cadrsAppStaged
+          ? [{ baseURL: '/cadrs', dir: cadrsAppDir, maxAge: 0 }]
+          : []),
         ...(semanticQ8Staged
           ? [
               ...['producer', 'transformers', 'runtime'].map((name) => ({
