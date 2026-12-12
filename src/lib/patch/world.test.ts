@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  FIELD_OF_VIEW_DEG,
   FRONT,
   HOME,
   PLAN,
@@ -7,6 +8,7 @@ import {
   cssMatrix,
   groundUnder,
   isPlan,
+  lensOf,
   multiply,
   orbit,
   transform,
@@ -52,6 +54,26 @@ describe('world camera', () => {
       expect(p.x).toBeCloseTo(x, 6)
       expect(p.y).toBeCloseTo(y, 6)
     }
+  })
+
+  test('a lens sets how far the eye stands, and the DOM tilt keeps to the WebGL camera', () => {
+    expect(lensOf(HOME)).toBe(FIELD_OF_VIEW_DEG)
+    expect(lensOf({ ...HOME, fovDeg: 500 })).toBe(120)
+    const wide = { ...HOME, fovDeg: 60 }
+    expect(worldFrame(wide, box).focal).toBeCloseTo(box.height / (2 * Math.tan(Math.PI / 6)), 9)
+    expect(worldFrame(wide, box).distance).toBeLessThan(worldFrame(HOME, box).distance)
+    for (const [x, y] of [
+      [600, 400],
+      [80, 700],
+    ] as const) {
+      const css = throughCss(wide, x, y)
+      const gl = throughGl(wide, x, y)
+      expect(css.x).toBeCloseTo(gl.x, 4)
+      expect(css.y).toBeCloseTo(gl.y, 4)
+    }
+    // The middle of the box keeps its place whatever the lens.
+    expect(throughCss(wide, 600, 400).x).toBeCloseTo(600, 6)
+    expect(throughCss(wide, 600, 400).y).toBeCloseTo(400, 6)
   })
 
   test('the DOM tilt and the WebGL camera put a ground point in one place', () => {

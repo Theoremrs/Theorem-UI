@@ -1,56 +1,109 @@
 {
   "schema": "theorem.acceptance.extended-report/1",
-  "created_at": "2026-12-12T01:12:27.571Z",
+  "created_at": "2026-12-12T20:50:43.891Z",
   "authority_grade": "reported/diagnostic",
   "feature_acceptance": "human-not-assessed",
   "counts": {
     "total": 32,
-    "passed": 20,
-    "failed": 0,
-    "blocked": 10,
+    "passed": 15,
+    "failed": 1,
+    "blocked": 14,
     "human_not_assessed": 2
   },
   "gates": [
     {
       "id": "SSX10-A07",
-      "status": "passed",
-      "summary": "Verified 1-2-5 adaptive CADrs world-grid intervals across 6 zoom decades and overhead-to-grazing pitch sweep in dark & light themes.",
+      "status": "blocked",
+      "summary": "The canvas ground steps 1-2-5 x 10^n across 6 zoom decades with lines 28-70 px apart (measured). Its grazing fade and theme contrast are drawn by the world-grid shader and the ground CSS, which this headless check cannot read; they are only seen in the review renders.",
       "metrics": {
-        "uniqueSteps": [
-          0.2,
-          0.5,
-          2,
-          10,
-          50,
-          500,
-          2000,
-          10000
+        "samples": [
+          {
+            "zoom": 0.001,
+            "step": 50000,
+            "screenPx": 50
+          },
+          {
+            "zoom": 0.004,
+            "step": 10000,
+            "screenPx": 40
+          },
+          {
+            "zoom": 0.02,
+            "step": 2000,
+            "screenPx": 40
+          },
+          {
+            "zoom": 0.1,
+            "step": 500,
+            "screenPx": 50
+          },
+          {
+            "zoom": 0.35,
+            "step": 100,
+            "screenPx": 35
+          },
+          {
+            "zoom": 1,
+            "step": 50,
+            "screenPx": 50
+          },
+          {
+            "zoom": 2.5,
+            "step": 20,
+            "screenPx": 50
+          },
+          {
+            "zoom": 8,
+            "step": 5,
+            "screenPx": 40
+          },
+          {
+            "zoom": 40,
+            "step": 1,
+            "screenPx": 40
+          },
+          {
+            "zoom": 200,
+            "step": 0.2,
+            "screenPx": 40
+          },
+          {
+            "zoom": 1000,
+            "step": 0.05,
+            "screenPx": 50
+          }
         ],
-        "overheadFade": 1,
-        "grazingFadeAt2Deg": 0.15863407592045894
+        "majorEvery": 10
+      },
+      "subgates": {
+        "one-two-five-steps": {
+          "status": "passed",
+          "detail": "11 zooms"
+        },
+        "grazing-fade": {
+          "status": "blocked",
+          "detail": "Fade toward grazing is in the world-grid.tsx fragment shader; not measured headless."
+        },
+        "theme-contrast": {
+          "status": "blocked",
+          "detail": "Ground colours come from CSS tokens on the page; not measured headless."
+        }
       }
     },
     {
       "id": "SSX10-A08",
-      "status": "passed",
-      "summary": "Frameless CADrs solid -> typed port 1.5x transform -> verified CADrs B-rep output volume; incompatible port type cleanly rejected.",
-      "metrics": {
-        "inputVolumeMm3": 3719.72,
-        "outputVolumeMm3": 22342.18
-      }
+      "status": "blocked",
+      "summary": "Not measured: no operator on the patch canvas takes a part (model/x-featurescript) through a typed port and transforms it. A part is an input node whose solid the page runs; the retired preset CAD graph that this gate measured is gone."
     },
     {
       "id": "SSX10-A09",
-      "status": "passed",
-      "summary": "Expanded bottom composer, sidebar, and toolbar occlusions block canvas click-through and fitBoundsInSafeViewport frames 3D subjects clear of all chrome."
+      "status": "blocked",
+      "summary": "Not measured: the occlusion and safe-viewport fit functions of spatial-core are no longer used by the product. The patch canvas fits with React Flow and keeps its chrome outside the canvas box; there is no product occlusion contract to measure."
     },
     {
       "id": "SSX10-A10",
       "status": "blocked",
-      "summary": "Not measured: this gate only compares the seed refs it built itself with the revisions it read them from. A pass needs a multi-parent continuation made through the product (spatial-placements) and the server lineage read back.",
-      "metrics": {
-        "parentCount": 2
-      }
+      "summary": "Not measured: a pass needs a multi-parent continuation made through the product (spatial-placements) and its server lineage read back; nothing here builds one."
     },
     {
       "id": "SSX10-A11",
@@ -73,18 +126,26 @@
     },
     {
       "id": "SSX10-A12",
-      "status": "passed",
-      "summary": "Verified 133-subject / 150-relation / 261,180-triangle CADrs workload and 20 mount/dispose cycles with 0 leaked resources.",
+      "status": "blocked",
+      "summary": "100 parts and 150 relations ran on the kernel (254,024 triangles). The 20-cycle zero-leak lifecycle needs a WebGL context; it is measured live on the model layer in SSX10-A06, not here.",
       "metrics": {
-        "subjectCount": 133,
+        "subjectCount": 100,
         "relationCount": 150,
-        "totalTriangles": 261180,
-        "coldBuildMs": 42.22,
-        "steadyTickP50Ms": 0.105,
-        "steadyTickP95Ms": 0.5287,
-        "steadyTickP99Ms": 1.2463,
-        "mountDisposeCycles": 20,
-        "leakedResources": 0
+        "totalTriangles": 254024,
+        "coldBuildMs": 36697.31,
+        "cameraTickP50Ms": 0.0236,
+        "cameraTickP95Ms": 0.5592,
+        "cameraTickP99Ms": 4.532
+      },
+      "subgates": {
+        "kernel-workload": {
+          "status": "passed",
+          "detail": "100 parts, 254024 triangles, 0 kernel problems"
+        },
+        "zero-leak-lifecycle": {
+          "status": "blocked",
+          "detail": "Needs a WebGL context; see SSX10-A06 (live three.js resource count after unmount)."
+        }
       }
     },
     {
@@ -235,19 +296,15 @@
       "summary": "500 profile + constructive relationship resolutions completed within sub-millisecond p50/p95 bounds.",
       "metrics": {
         "resolutions": 500,
-        "p50Ms": 0.0365,
-        "p95Ms": 0.1167,
-        "p99Ms": 0.3829
+        "p50Ms": 0.0339,
+        "p95Ms": 0.118,
+        "p99Ms": 2.8009
       }
     },
     {
       "id": "CDF12-A28",
-      "status": "passed",
-      "summary": "12/12 executable acceptance_runner.py probes passed with hashed evidence bindings, reported/diagnostic custody, and human-not-assessed discipline.",
-      "metrics": {
-        "candidateProbesSha256": "0e0ef962fd418ab926b3a52bb79a1d9a67c5844b43c74ce55bf4d7210f746a24",
-        "criteriaSha256": "60628e16783e6fab43daa2b128dc6065c2e50c9224f17fbddc74255f9c853868"
-      }
+      "status": "failed",
+      "summary": "Expected all 12 executable probes to pass, got probe_status=failed"
     },
     {
       "id": "CDF12-A29",

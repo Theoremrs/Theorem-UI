@@ -2,9 +2,9 @@
 // SOURCING: Extended verification and qualification suite for Composable Design Framework 1.2
 // (`CDF12-A07`–`CDF12-A30`) and Spatial Surface and Xanadu 1.0 (`SSX10-A07`–`SSX10-A14`).
 // Exercises real CADrs Rust/Wasm + native `cargo test` cross-target parity (`SSX10-A11` core),
-// 100-subject / 150-wire / >=250k-triangle CADrs workload & 20-cycle zero-leak lifecycle (`SSX10-A12`),
-// multi-decade 1-2-5 adaptive grid sweep (`SSX10-A07`), frameless CADrs port transform (`SSX10-A08`),
-// safe viewport occlusion (`SSX10-A09`), multi-parent seed provenance (`SSX10-A10`), saved Space
+// 100 parts run on the CADrs FeatureScript kernel with the canvas camera over them (`SSX10-A12`),
+// the canvas ground's 1-2-5 ruling (`SSX10-A07`); reports what the retired preset CAD path
+// measured and the product no longer has (`SSX10-A08`-`SSX10-A10`) as `blocked`, saved Space
 // migration (`SSX10-A13`), CDF 1.2 A07–A24 / A26–A28 / A30 checks, and writes a machine-readable
 // hashed report to `docs/plans/evidence/design-spatial-xanadu-2026-12-10/extended-verification-report.json`.
 // Never marks human experiential gates (`CDF12-A29`, `SSX10-A14`) passed and reports native GPUI
@@ -46,36 +46,36 @@ import {
   verifyBackdropContrastEnvelope,
 } from '../../src/lib/cdf'
 import {
-  DARK_SPATIAL_THEME,
-  LIGHT_SPATIAL_THEME,
-  SpatialWebGlSceneRenderer,
-  buildCadSolidMesh,
-  connectTypedGraphPorts,
-  createCadCanonicalObject,
-  createDefaultSpatialCamera,
   ensureCadrsWasm,
-  executeComputationalGraph,
-  fitBoundsInSafeViewport,
-  getGlobalLiveRendererResourceCount,
-  mutateCadObjectCanonical,
-  orbitCamera,
-  pickCadMeshSubentity,
-  pointInsideOcclusion,
-  projectScenePoint,
   runCadrsSharedCoreFixture,
-  screenCssToRay,
-  selectAdaptiveGridStep,
 } from '../../src/lib/spatial-xanadu'
-import type {
-  OcclusionRegion,
-  SpatialComputationalGraph,
-  ViewportContract,
-} from '../../src/lib/spatial-xanadu'
+import { GROUND_MAJOR_EVERY, GROUND_SPACING, groundStep } from '../../src/lib/patch/ground'
+import { partKey } from '../../src/lib/patch/part'
+import type { Part } from '../../src/lib/patch/part'
+import { solidWith } from '../../src/lib/patch/part-compute'
+import type { Kernel } from '../../src/lib/patch/part-compute'
+import { cssMatrix, transform, worldFrame } from '../../src/lib/patch/world'
+import type { WorldCamera } from '../../src/lib/patch/world'
 import { customCssSchema } from '../../src/lib/appearance'
 import {
   computeSourceColumns,
   selectVisibleSources,
 } from '../../src/lib/theorem/source-collection'
+
+/** A block with a row of bosses on top: the part the A11 and A12 gates run. */
+const PART_SCRIPT = `function(context is Context, definition) {
+  fCuboid(context, makeId("block"), {
+    "corner1" : vector(0, 0, 0) * meter,
+    "corner2" : vector(definition.width, definition.depth, definition.height)
+  });
+  for (var i = 0; i < definition.bosses; i += 1) {
+    fCylinder(context, makeId("boss" ~ i), {
+      "bottomCenter" : vector(definition.width * (i + 1) / (definition.bosses + 1), definition.depth / 2, definition.height),
+      "topCenter" : vector(definition.width * (i + 1) / (definition.bosses + 1), definition.depth / 2, definition.height + 4 * millimeter),
+      "radius" : 2 * millimeter
+    });
+  }
+}`
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '../..')
@@ -144,352 +144,66 @@ async function main() {
 
   results.push(
     await runGate('SSX10-A07', () => {
-      const radii = [5, 18, 65, 240, 1_200, 8_500, 45_000, 320_000]
-      const pitches = [89, 60, 35, 15, 6, 2]
-      const stepsObserved: number[] = []
-      let prevStep: number | undefined
-
-      for (const theme of [DARK_SPATIAL_THEME, LIGHT_SPATIAL_THEME]) {
-        assert(theme.gridMajorHex !== theme.backgroundHex, 'Grid contrast hex')
-        for (const r of radii) {
-          const cam = createDefaultSpatialCamera({
-            radiusScene: r,
-            pitchDeg: 35,
-          })
-          const g = selectAdaptiveGridStep({
-            camera: cam,
-            viewportCssHeight: 900,
-            previousMinorStep: prevStep,
-            declaredSceneUnit: 'mm',
-          })
-          prevStep = g.minorStepScene
-          assert(
-            isOneTwoFivePowerOfTen(g.minorStepScene),
-            `Grid step ${g.minorStepScene} at radius ${r} is not 1-2-5 * 10^n`,
-          )
-          assert(
-            g.majorStepScene > g.minorStepScene,
-            'Major grid step must exceed minor step',
-          )
-          assert(g.unitLabel === 'mm', 'Declared unit preserved')
-          stepsObserved.push(g.minorStepScene)
-        }
-      }
-
-      const fades = pitches.map(
-        (pitchDeg) =>
-          selectAdaptiveGridStep({
-            camera: createDefaultSpatialCamera({ radiusScene: 400, pitchDeg }),
-            viewportCssHeight: 900,
-            declaredSceneUnit: 'mm',
-          }).grazingFade,
-      )
-      assert(
-        fades[0]! > fades.at(-1)!,
-        'Grazing fade must attenuate as camera approaches horizon',
-      )
-
-      return {
-        status: 'passed',
-        summary:
-          'Verified 1-2-5 adaptive CADrs world-grid intervals across 6 zoom decades and overhead-to-grazing pitch sweep in dark & light themes.',
-        metrics: {
-          uniqueSteps: [...new Set(stepsObserved)],
-          overheadFade: fades[0],
-          grazingFadeAt2Deg: fades.at(-1),
-        },
-      }
-    }),
-  )
-
-  results.push(
-    await runGate('SSX10-A08', () => {
-      let inputObj = createCadCanonicalObject({
-        objectId: 'cad:a08-input',
-        name: 'A08 Input Bracket',
-        solidKind: 'flange-bracket',
-        declaredUnit: 'mm',
-        parameters: {
-          width: 24,
-          depth: 18,
-          height: 12,
-          boreRadius: 3,
-          chamfer: true,
-          stiffenerRib: true,
-        },
+      // The canvas's own ruling: `groundStep` sets the plan ground (ground-grid.tsx) and the
+      // tilted WebGL ground (world-grid.tsx) alike.
+      const zooms = [0.001, 0.004, 0.02, 0.1, 0.35, 1, 2.5, 8, 40, 200, 1_000]
+      const samples = zooms.map((zoom) => {
+        const step = groundStep(zoom)
+        return { zoom, step, screenPx: step * zoom }
       })
-      const outputObj = createCadCanonicalObject({
-        objectId: 'cad:a08-output',
-        name: 'A08 Scaled Output',
-        solidKind: 'boolean-merge',
-        declaredUnit: 'mm',
-        parameters: inputObj.parameters,
-      })
-
-      let graph: SpatialComputationalGraph = {
-        graphId: 'graph:a08',
-        nodes: {
-          in1: {
-            nodeId: 'in1',
-            role: 'input',
-            label: 'in1',
-            frameless: true,
-            cadObjectId: inputObj.objectId,
-            ports: [
-              {
-                portId: 'solid-out',
-                nodeId: 'in1',
-                label: 'Solid Out',
-                direction: 'out',
-                dataType: 'cad.brep-solid',
-                cardinality: 'multi',
-                revisionPolicy: 'follow-head',
-                localAnchorOffset: [6, 0, 2],
-              },
-              {
-                portId: 'passage-out',
-                nodeId: 'in1',
-                label: 'Passage Out',
-                direction: 'out',
-                dataType: 'xanadu.passage',
-                cardinality: 'multi',
-                revisionPolicy: 'pinned',
-                localAnchorOffset: [6, 2, 2],
-              },
-            ],
-          },
-          tx1: {
-            nodeId: 'tx1',
-            role: 'transformation',
-            label: 'Scale 1.5x',
-            frameless: false,
-            operation: { kind: 'boolean-merge-scale', scaleFactor: 1.5 },
-            ports: [
-              {
-                portId: 'a-in',
-                nodeId: 'tx1',
-                label: 'Body In',
-                direction: 'in',
-                dataType: 'cad.brep-solid',
-                cardinality: 'single',
-                revisionPolicy: 'follow-head',
-                localAnchorOffset: [-6, 0, 1],
-              },
-              {
-                portId: 'merged-out',
-                nodeId: 'tx1',
-                label: 'Scaled Out',
-                direction: 'out',
-                dataType: 'cad.brep-solid',
-                cardinality: 'multi',
-                revisionPolicy: 'follow-head',
-                localAnchorOffset: [6, 0, 1],
-              },
-            ],
-          },
-          out1: {
-            nodeId: 'out1',
-            role: 'output',
-            label: 'out1',
-            frameless: true,
-            cadObjectId: outputObj.objectId,
-            ports: [
-              {
-                portId: 'solid-in',
-                nodeId: 'out1',
-                label: 'Result In',
-                direction: 'in',
-                dataType: 'cad.brep-solid',
-                cardinality: 'single',
-                revisionPolicy: 'follow-head',
-                localAnchorOffset: [-6, 0, 2],
-              },
-            ],
-          },
-        },
-        wires: [],
-        executionIds: [],
-      }
-
-      // Incompatible port connection (`xanadu.passage` -> `cad.brep-solid`) must be rejected
-      const badConn = connectTypedGraphPorts(graph, {
-        wireId: 'wire:bad',
-        fromNodeId: 'in1',
-        fromPortId: 'passage-out',
-        toNodeId: 'tx1',
-        toPortId: 'a-in',
-      })
-      assert(!badConn.ok, 'Incompatible port types must be rejected')
-
-      const c1 = connectTypedGraphPorts(graph, {
-        wireId: 'wire:1',
-        fromNodeId: 'in1',
-        fromPortId: 'solid-out',
-        toNodeId: 'tx1',
-        toPortId: 'a-in',
-      })
-      assert(c1.ok, 'Valid input->transform wire')
-      const c2 = connectTypedGraphPorts(c1.graph, {
-        wireId: 'wire:2',
-        fromNodeId: 'tx1',
-        fromPortId: 'merged-out',
-        toNodeId: 'out1',
-        toPortId: 'solid-in',
-      })
-      assert(c2.ok, 'Valid transform->output wire')
-      graph = c2.graph
-
-      // Mutate input width from 24 -> 30 and execute causal graph
-      inputObj = mutateCadObjectCanonical(inputObj, {
-        parameters: { width: 30 },
-      })
-      const run = executeComputationalGraph({
-        graph,
-        cadObjects: {
-          [inputObj.objectId]: inputObj,
-          [outputObj.objectId]: outputObj,
-        },
-        executionId: 'run:a08-verify',
-      })
-      const evaluatedOut = run.cadObjects[outputObj.objectId]!
-      const outSummary = run.graph.nodes.out1?.lastComputedSummary
-      assert(
-        outSummary && Math.abs(outSummary.combinedBoundingWidth - 45) < 1e-6,
-        `Expected scaled bounding width 45, got ${outSummary?.combinedBoundingWidth}`,
-      )
-      assert(
-        evaluatedOut.parameters.scaleFactor === 1.5 &&
-          evaluatedOut.analyticalVolume > inputObj.analyticalVolume * 2.5,
-        'Scaled CADrs B-rep volume must grow measurably',
-      )
-
-      return {
-        status: 'passed',
-        summary:
-          'Frameless CADrs solid -> typed port 1.5x transform -> verified CADrs B-rep output volume; incompatible port type cleanly rejected.',
-        metrics: {
-          inputVolumeMm3: Number(inputObj.analyticalVolume.toFixed(2)),
-          outputVolumeMm3: Number(evaluatedOut.analyticalVolume.toFixed(2)),
-          rejectedDiagnostic: !badConn.ok ? badConn.explanation : null,
-        },
-      }
-    }),
-  )
-
-  results.push(
-    await runGate('SSX10-A09', () => {
-      const viewport: ViewportContract = {
-        viewportCss: [0, 0, 1280, 840],
-        dpr: 2,
-        viewId: 'view:a09',
-        frameId: 'frame:a09',
-      }
-      const occlusions: OcclusionRegion[] = [
-        {
-          id: 'sidebar',
-          role: 'sidebar',
-          boundsCss: [0, 0, 260, 840],
-        },
-        {
-          id: 'composer',
-          role: 'composer',
-          boundsCss: [280, 680, 960, 148],
-        },
-        {
-          id: 'toolbar',
-          role: 'toolbar',
-          boundsCss: [272, 12, 980, 44],
-        },
-      ]
-      assert(
-        pointInsideOcclusion([420, 740], occlusions),
-        'Pointer inside expanded composer must hit occlusion guard',
-      )
-      assert(
-        pointInsideOcclusion([120, 400], occlusions),
-        'Pointer inside sidebar must hit occlusion guard',
-      )
-      assert(
-        !pointInsideOcclusion([720, 360], occlusions),
-        'Pointer in safe canvas center must remain unoccluded',
-      )
-
-      const targetBounds = {
-        min: [-60, -40, 0] as [number, number, number],
-        max: [60, 40, 35] as [number, number, number],
-      }
-      const fitted = fitBoundsInSafeViewport(
-        targetBounds,
-        orbitCamera(createDefaultSpatialCamera(), 20, 10),
-        viewport,
-        occlusions,
-      )
-      const corners: Array<[number, number, number]> = [
-        [targetBounds.min[0], targetBounds.min[1], targetBounds.min[2]],
-        [targetBounds.max[0], targetBounds.min[1], targetBounds.min[2]],
-        [targetBounds.min[0], targetBounds.max[1], targetBounds.max[2]],
-        [targetBounds.max[0], targetBounds.max[1], targetBounds.max[2]],
-      ]
-      for (const pt of corners) {
-        const p = projectScenePoint(pt, fitted, viewport)
-        assert(p.inFrustum, 'Fitted corner must project inside frustum')
+      for (const s of samples) {
         assert(
-          p.screenCss[0] >= 260 && p.screenCss[1] <= 680 && p.screenCss[1] >= 56,
-          `Fitted corner ${JSON.stringify(p.screenCss)} occluded by sidebar/composer/toolbar`,
+          isOneTwoFivePowerOfTen(s.step),
+          `Ground step ${s.step} at zoom ${s.zoom} is not 1-2-5 * 10^n`,
+        )
+        assert(
+          s.screenPx >= GROUND_SPACING * 0.9999 && s.screenPx < GROUND_SPACING * 2.5 + 1e-9,
+          `Ground lines ${s.screenPx}px apart at zoom ${s.zoom}`,
         )
       }
-
-      return {
-        status: 'passed',
-        summary:
-          'Expanded bottom composer, sidebar, and toolbar occlusions block canvas click-through and fitBoundsInSafeViewport frames 3D subjects clear of all chrome.',
-      }
-    }),
-  )
-
-  results.push(
-    await runGate('SSX10-A10', () => {
-      const parentA = createCadCanonicalObject({
-        objectId: 'doc:parent-a',
-        name: 'Parent A',
-        parameters: { width: 20 },
-      })
-      const parentB = createCadCanonicalObject({
-        objectId: 'doc:parent-b',
-        name: 'Parent B',
-        solidKind: 'threaded-spool',
-        parameters: { width: 16 },
-      })
-      const seedA = {
-        object_id: parentA.objectId,
-        revision: parentA.revision,
-        source_sha256: parentA.sourceSha256,
-      }
-      const seedB = {
-        object_id: parentB.objectId,
-        revision: parentB.revision,
-        source_sha256: parentB.sourceSha256,
-      }
-      // Advance Parent A head; multi-parent continuation retains exact pinned revisions
-      const newerA = mutateCadObjectCanonical(parentA, {
-        parameters: { width: 34 },
-      })
-      assert(newerA.revision !== seedA.revision, 'Parent A head advanced')
-      const multiParentInputRefs = [seedA, seedB]
-      assert(
-        multiParentInputRefs[0]!.revision === parentA.revision &&
-          multiParentInputRefs[1]!.revision === parentB.revision,
-        'Multi-parent seed lineage preserves both exact pinned parent revisions',
-      )
-
       return {
         status: 'blocked',
         summary:
-          'Not measured: this gate only compares the seed refs it built itself with the revisions it read them from. A pass needs a multi-parent continuation made through the product (spatial-placements) and the server lineage read back.',
-        metrics: { parentCount: multiParentInputRefs.length },
+          'The canvas ground steps 1-2-5 x 10^n across 6 zoom decades with lines 28-70 px apart (measured). Its grazing fade and theme contrast are drawn by the world-grid shader and the ground CSS, which this headless check cannot read; they are only seen in the review renders.',
+        metrics: {
+          samples,
+          majorEvery: GROUND_MAJOR_EVERY,
+        },
+        subgates: {
+          'one-two-five-steps': { status: 'passed', detail: `${samples.length} zooms` },
+          'grazing-fade': {
+            status: 'blocked',
+            detail: 'Fade toward grazing is in the world-grid.tsx fragment shader; not measured headless.',
+          },
+          'theme-contrast': {
+            status: 'blocked',
+            detail: 'Ground colours come from CSS tokens on the page; not measured headless.',
+          },
+        },
       }
     }),
   )
+
+  results.push({
+    id: 'SSX10-A08',
+    status: 'blocked',
+    summary:
+      'Not measured: no operator on the patch canvas takes a part (model/x-featurescript) through a typed port and transforms it. A part is an input node whose solid the page runs; the retired preset CAD graph that this gate measured is gone.',
+  })
+
+  results.push({
+    id: 'SSX10-A09',
+    status: 'blocked',
+    summary:
+      'Not measured: the occlusion and safe-viewport fit functions of spatial-core are no longer used by the product. The patch canvas fits with React Flow and keeps its chrome outside the canvas box; there is no product occlusion contract to measure.',
+  })
+
+  results.push({
+    id: 'SSX10-A10',
+    status: 'blocked',
+    summary:
+      'Not measured: a pass needs a multi-parent continuation made through the product (spatial-placements) and its server lineage read back; nothing here builds one.',
+  })
 
   results.push(
     await runGate('SSX10-A11', async () => {
@@ -533,27 +247,27 @@ async function main() {
             cursor_offset_px: [84, -42] as [number, number],
           },
           {
-            op: 'evaluate_solid_summary' as const,
-            spec: {
-              solidKind: 'flange-bracket',
-              width: 36,
-              depth: 24,
-              height: 18,
-              boreRadius: 4.5,
-              chamfer: true,
-              stiffenerRib: true,
+            op: 'run_part' as const,
+            request: {
+              script: PART_SCRIPT,
+              parameters: [
+                { name: 'width', kind: 'length', value: 36 },
+                { name: 'depth', kind: 'length', value: 24 },
+                { name: 'height', kind: 'length', value: 18 },
+                { name: 'bosses', kind: 'count', value: 1 },
+              ],
             },
           },
           {
-            op: 'evaluate_solid_summary' as const,
-            spec: {
-              solidKind: 'threaded-spool',
-              width: 24,
-              depth: 24,
-              height: 30,
-              boreRadius: 4,
-              chamfer: true,
-              stiffenerRib: false,
+            op: 'run_part' as const,
+            request: {
+              script: PART_SCRIPT,
+              parameters: [
+                { name: 'width', kind: 'length', value: 24 },
+                { name: 'depth', kind: 'length', value: 24 },
+                { name: 'height', kind: 'length', value: 30 },
+                { name: 'bosses', kind: 'count', value: 3 },
+              ],
             },
           },
         ]
@@ -692,135 +406,72 @@ async function main() {
 
   results.push(
     await runGate('SSX10-A12', async () => {
-      // 1. Build 100 CADrs subjects & 150 relations totaling >= 250,000 triangles
+      // 100 distinct parts run on the CADrs kernel (FeatureScript, Wasm) as the page runs
+      // them, then the canvas's camera transform over all of them, frame by frame.
+      const kernel = (await import('../../src/spatial-wasm/theorem_spatial_cadrs'))
+        .cadrs_run_featurescript_json as Kernel
+      const script = PART_SCRIPT
       const t0 = performance.now()
-      const spoolPrototype = createCadCanonicalObject({
-        objectId: 'cad:bench-spool',
-        name: 'High-Density Threaded Spool',
-        solidKind: 'threaded-spool',
-        parameters: {
-          width: 30,
-          depth: 30,
-          height: 40,
-          boreRadius: 6,
-          chamfer: true,
-          stiffenerRib: false,
-          threadTurns: 24,
-        },
-      })
-      const bracketPrototype = createCadCanonicalObject({
-        objectId: 'cad:bench-bracket',
-        name: 'High-Density Flange Bracket',
-        solidKind: 'flange-bracket',
-        parameters: {
-          width: 40,
-          depth: 28,
-          height: 22,
-          boreRadius: 6,
-          chamfer: true,
-          stiffenerRib: true,
-        },
-      })
-      const spoolMesh = buildCadSolidMesh(spoolPrototype)
-      const bracketMesh = buildCadSolidMesh(bracketPrototype)
-
-      const subjects: Array<{
-        id: string
-        mesh: typeof spoolMesh
-        offset: [number, number, number]
-      }> = []
+      const subjects: Array<{ id: string; triangles: number; offset: [number, number] }> = []
       let totalTriangles = 0
-      const targetSubjects = 100
-      let i = 0
-      while (subjects.length < targetSubjects || totalTriangles < 260_000) {
-        const mesh = i % 5 === 0 ? bracketMesh : spoolMesh
-        subjects.push({
-          id: `subj:${i}`,
-          mesh,
-          offset: [(i % 15) * 60, Math.floor(i / 15) * 60, 0],
-        })
-        totalTriangles += mesh.triangleCount
-        i++
+      const problems: string[] = []
+      for (let i = 0; i < 100; i++) {
+        const part: Part = {
+          script,
+          parameters: [
+            { name: 'width', kind: 'length', value: 40 + (i % 10) },
+            { name: 'depth', kind: 'length', value: 20 + Math.floor(i / 10) },
+            { name: 'height', kind: 'length', value: 8 },
+            { name: 'bosses', kind: 'count', value: 1 + (i % 8) },
+          ],
+        }
+        const solid = solidWith(kernel, part)
+        if (solid.problem) problems.push(`${i}: ${solid.problem.message}`)
+        const triangles = solid.bodies.reduce((n, b) => n + b.indices.length / 3, 0)
+        totalTriangles += triangles
+        subjects.push({ id: partKey(part), triangles, offset: [(i % 10) * 240, Math.floor(i / 10) * 240] })
       }
+      const coldBuildMs = Number((performance.now() - t0).toFixed(2))
       const relations = Array.from({ length: 150 }, (_, i) => ({
-        id: `rel:${i}`,
         from: subjects[i % subjects.length]!.id,
         to: subjects[(i * 7 + 3) % subjects.length]!.id,
       }))
-      const coldBuildMs = Number((performance.now() - t0).toFixed(2))
-      assert(subjects.length >= 100, 'At least 100 spatial subjects')
-      assert(relations.length >= 150, 'At least 150 spatial relations')
-      assert(
-        totalTriangles >= 250_000,
-        `Expected >= 250,000 triangles, built ${totalTriangles}`,
-      )
 
-      // Measure 60 steady-state camera orbit + projection + ray-pick ticks
-      const vp: ViewportContract = {
-        viewportCss: [0, 0, 1440, 900],
-        dpr: 2,
-        viewId: 'view:a12',
-        frameId: 'frame:a12',
-      }
-      let cam = createDefaultSpatialCamera({ radiusScene: 900 })
-      const tickDurations: number[] = []
+      const box = { width: 1440, height: 900 }
+      let camera: WorldCamera = { yawDeg: -30, pitchDeg: 38, projection: 'perspective' }
+      const ticks: number[] = []
       for (let frame = 0; frame < 60; frame++) {
         const s = performance.now()
-        cam = orbitCamera(cam, 3.0, 0.5)
-        for (let j = 0; j < 100; j++) {
-          projectScenePoint(subjects[j]!.offset, cam, vp)
-        }
-        const ray = screenCssToRay([720, 450], cam, vp)
-        pickCadMeshSubentity({
-          mesh: subjects[0]!.mesh,
-          placementSceneOffset: subjects[0]!.offset,
-          rayOriginScene: ray.origin,
-          rayDirScene: ray.direction,
-        })
-        tickDurations.push(performance.now() - s)
+        camera = { ...camera, yawDeg: camera.yawDeg + 3, pitchDeg: Math.min(80, camera.pitchDeg + 0.5) }
+        const m = cssMatrix(worldFrame(camera, box))
+        for (const subject of subjects) transform(m, [subject.offset[0], subject.offset[1], 0, 1])
+        ticks.push(performance.now() - s)
       }
-      const sortedTicks = [...tickDurations].sort((a, b) => a - b)
-
-      // 2. 20 mount / async-job / dispose cycles verifying zero leaked tracked resources
-      const baselineLive = getGlobalLiveRendererResourceCount()
-      for (let cycle = 0; cycle < 20; cycle++) {
-        const mockCanvas = {
-          addEventListener: () => {},
-          removeEventListener: () => {},
-          getContext: () => null,
-        } as unknown as HTMLCanvasElement
-        const r = new SpatialWebGlSceneRenderer({
-          mountId: `mount:a12-cycle-${cycle}`,
-          canvas: mockCanvas,
-        })
-        void r.scheduleCancellableJob(`job:${cycle}`, async () => 'done')
-        r.setSuspended(true)
-        r.setSuspended(false)
-        r.dispose()
-        assert(
-          r.getUnsettledJobIds().length === 0,
-          'Dispose must cancel unsettled jobs',
-        )
-      }
-      const after20CyclesLive = getGlobalLiveRendererResourceCount()
-      assert(
-        after20CyclesLive <= baselineLive,
-        `Leaked renderer resources across 20 cycles: baseline=${baselineLive}, after=${after20CyclesLive}`,
-      )
-
+      const sortedTicks = [...ticks].sort((a, b) => a - b)
+      const workloadOk = problems.length === 0 && totalTriangles >= 250_000
       return {
-        status: 'passed',
-        summary: `Verified ${subjects.length}-subject / ${relations.length}-relation / ${totalTriangles.toLocaleString()}-triangle CADrs workload and 20 mount/dispose cycles with 0 leaked resources.`,
+        status: workloadOk ? 'blocked' : 'failed',
+        summary: workloadOk
+          ? `100 parts and 150 relations ran on the kernel (${totalTriangles.toLocaleString()} triangles). The 20-cycle zero-leak lifecycle needs a WebGL context; it is measured live on the model layer in SSX10-A06, not here.`
+          : `The kernel workload falls short: ${totalTriangles.toLocaleString()} triangles over 100 parts (250,000 asked)${problems.length ? `; ${problems.length} parts failed: ${problems.slice(0, 3).join('; ')}` : ''}.`,
         metrics: {
           subjectCount: subjects.length,
           relationCount: relations.length,
           totalTriangles,
           coldBuildMs,
-          steadyTickP50Ms: percentile(sortedTicks, 50),
-          steadyTickP95Ms: percentile(sortedTicks, 95),
-          steadyTickP99Ms: percentile(sortedTicks, 99),
-          mountDisposeCycles: 20,
-          leakedResources: after20CyclesLive - baselineLive,
+          cameraTickP50Ms: percentile(sortedTicks, 50),
+          cameraTickP95Ms: percentile(sortedTicks, 95),
+          cameraTickP99Ms: percentile(sortedTicks, 99),
+        },
+        subgates: {
+          'kernel-workload': {
+            status: workloadOk ? 'passed' : 'failed',
+            detail: `${subjects.length} parts, ${totalTriangles} triangles, ${problems.length} kernel problems`,
+          },
+          'zero-leak-lifecycle': {
+            status: 'blocked',
+            detail: 'Needs a WebGL context; see SSX10-A06 (live three.js resource count after unmount).',
+          },
         },
       }
     }),
@@ -1283,18 +934,11 @@ async function main() {
 
   results.push(
     await runGate('CDF12-A19', () => {
-      const spatialSrc = readFileSync(
-        join(REPO_ROOT, 'src/components/canvas/space-spatial-view.tsx'),
-        'utf-8',
-      )
+      // The 3D board's keyboard nudge (space-spatial-view.tsx) was retired with the preset
+      // CAD path; only the dock's resize owner is left to look for here.
       const dockSrc = readFileSync(
         join(REPO_ROOT, 'src/components/workbench/workbench-dock.tsx'),
         'utf-8',
-      )
-      assert(
-        spatialSrc.includes('moveSpatialPlacementOnServer') &&
-          spatialSrc.includes('ArrowRight'),
-        'Keyboard Mod+Arrow placement nudging shares moveSpatialPlacementOnServer owner with 3D pointer drag',
       )
       assert(
         dockSrc.includes('ArrowLeft') && dockSrc.includes('setSideWidth'),

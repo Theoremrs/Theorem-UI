@@ -33,6 +33,7 @@ type LayerProps = {
   y: number
   zoom: number
   camera?: WorldCamera
+  viewId?: string
 }
 
 /** The canvas view whose camera the ground is drawn through (lib/patch/world). */
@@ -147,7 +148,8 @@ export function CanvasGround() {
   const y = useFlowStore((state) => state.transform[1])
   const zoom = useFlowStore((state) => state.transform[2])
   const models = useModelSpots((state) => state.count > 0)
-  const camera = useWorldCamera(useContext(WorldViewContext))
+  const viewId = useContext(WorldViewContext)
+  const camera = useWorldCamera(viewId)
   const tilted = !isPlan(camera)
   return (
     <>
@@ -171,6 +173,7 @@ export function CanvasGround() {
             y={y}
             zoom={zoom}
             camera={camera}
+            viewId={viewId}
           />
         </Suspense>
       )}

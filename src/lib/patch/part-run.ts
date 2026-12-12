@@ -28,15 +28,74 @@ function keep(key: string, solid: PartSolid): KeptSolid {
   return tagged
 }
 
+/**
+ * One run of a part's script on the kernel: a solid found already made is not a run.
+ * `lane` names who asked for it (a node).
+ */
+export type PartRunRecord = {
+  runId: string
+  lane: string
+  key: string
+  startedAt: number
+  settledAt?: number
+  outcome?: 'made' | 'failed' | 'stopped'
+}
+
+const LOGGED = 512
+const runLog: Array<PartRunRecord> = []
+let logged = 0
+
+function logRun(lane: string, key: string): PartRunRecord {
+  const record: PartRunRecord = {
+    runId: `kernel-run:${(++logged).toString(36)}:${key}`,
+    lane,
+    key,
+    startedAt: Date.now(),
+  }
+  runLog.push(record)
+  if (runLog.length > LOGGED) runLog.shift()
+  return record
+}
+
+function settleRun(record: PartRunRecord, outcome: PartRunRecord['outcome']) {
+  record.settledAt = Date.now()
+  record.outcome = outcome
+}
+
+/** The solid kept for a part's key, if it has been made on this page. */
+export const keptSolid = (key: string): KeptSolid | undefined => kept.get(key)
+
+/** The kernel runs of this page, oldest first; `lane` keeps one asker's. */
+export function partRuns(lane?: string): Array<PartRunRecord> {
+  return runLog
+    .filter((record) => lane === undefined || record.lane === lane)
+    .map((record) => ({ ...record }))
+}
+
+/** Runs asked for and not yet settled: the one running, then the ones waiting. */
+export function unsettledPartRuns(): Array<string> {
+  return [
+    ...(running ? [running.record.runId] : []),
+    ...[...queue.entries()].map(([lane, waiting]) => `waiting:${lane}:${waiting.key}`),
+  ]
+}
+
 type Waiting = {
   key: string
+  lane: string
   part: Part
   settle: Array<{ resolve: (solid: KeptSolid) => void; reject: (error: Error) => void }>
 }
 
 let worker: Worker | undefined
 let nextId = 1
-let running: (Waiting & { id: number; timer: ReturnType<typeof setTimeout> }) | undefined
+let running:
+  | (Waiting & {
+      id: number
+      timer: ReturnType<typeof setTimeout>
+      record: PartRunRecord
+    })
+  | undefined
 /** Waiting requests by lane: a newer request in a lane replaces one not yet started. */
 const queue = new Map<string, Waiting>()
 
@@ -56,6 +115,7 @@ function startWorker(): Worker {
     if (!done || done.id !== event.data.id) return
     clearTimeout(done.timer)
     running = undefined
+    settleRun(done.record, event.data.solid ? 'made' : 'failed')
     if (event.data.solid) {
       const solid = keep(done.key, event.data.solid)
       for (const { resolve } of done.settle) resolve(solid)
@@ -72,6 +132,7 @@ function startWorker(): Worker {
     stopWorker()
     if (done) {
       clearTimeout(done.timer)
+      settleRun(done.record, 'failed')
       const error = new Error(event.message || 'The kernel stopped')
       for (const { reject } of done.settle) reject(error)
     }
@@ -97,6 +158,7 @@ function pump() {
     if (running?.id !== id) return
     const done = running
     running = undefined
+    settleRun(done.record, 'stopped')
     stopWorker()
     const error = new Error(
       `The script ran for more than ${LONGEST_RUN_MS / 1000} seconds and was stopped`,
@@ -104,7 +166,7 @@ function pump() {
     for (const { reject } of done.settle) reject(error)
     pump()
   }, LONGEST_RUN_MS)
-  running = { ...waiting, id, timer }
+  running = { ...waiting, id, timer, record: logRun(waiting.lane, waiting.key) }
   worker.postMessage({ id, part: waiting.part })
 }
 
@@ -124,7 +186,17 @@ export function solvePart(part: Part, lane = partKey(part)): Promise<KeptSolid> 
   const ready = kept.get(key)
   if (ready) return Promise.resolve(keep(key, ready))
   if (typeof Worker === 'undefined') {
-    return runInProcess(part).then((solid) => keep(key, solid))
+    const record = logRun(lane, key)
+    return runInProcess(part).then(
+      (solid) => {
+        settleRun(record, 'made')
+        return keep(key, solid)
+      },
+      (error: unknown) => {
+        settleRun(record, 'failed')
+        throw error
+      },
+    )
   }
   return new Promise((resolve, reject) => {
     const waiting = queue.get(lane)
@@ -132,7 +204,7 @@ export function solvePart(part: Part, lane = partKey(part)): Promise<KeptSolid> 
     else {
       // What the replaced request's callers wait for is this newer part.
       const settle = [...(waiting?.settle ?? []), { resolve, reject }]
-      queue.set(lane, { key, part, settle })
+      queue.set(lane, { key, lane, part, settle })
     }
     pump()
   })
