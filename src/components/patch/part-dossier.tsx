@@ -22,8 +22,8 @@ const PIXELS_PER_STEP = 3
 
 export type Live = { name: string; value: number } | null
 
-/** What opens below the rows: the script's features, or the script. */
-export type Panel = 'features' | 'script' | null
+/** What opens below the rows: the script's features, the script, or a drawn sketch. */
+export type Panel = 'features' | 'script' | 'sketch' | null
 
 const PANELS: Array<[Exclude<Panel, null>, string]> = [
   ['features', 'Features'],
@@ -102,8 +102,8 @@ export function PartDossier({
       role="group"
       aria-label="Parameters"
       // The canvas leaves presses inside alone: no node drag, no pan.
-      // The script is read and written at a code editor's width, wider than the solid's.
-      data-wide={panel === 'script' || undefined}
+      // The script and a sketch are worked at a code editor's width, wider than the solid's.
+      data-wide={panel === 'script' || panel === 'sketch' || undefined}
       className="td-part nodrag nopan grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 px-3 py-2.5 data-[wide]:relative data-[wide]:z-10 data-[wide]:w-[34rem]"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -145,7 +145,7 @@ export function PartDossier({
               key={id}
               type="button"
               data-slot={`part-${id}`}
-              aria-pressed={panel === id}
+              aria-pressed={panel === id || (id === 'features' && panel === 'sketch')}
               className={quiet}
               onClick={() => onPanel(panel === id ? null : id)}
             >

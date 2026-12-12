@@ -24,9 +24,16 @@ export type PartParameter = {
   step?: number
 }
 
+/**
+ * A sketch a person drew for the part: cadrs's own sketch, constraints and dimensions with
+ * it, kept as cadrs writes it. The script reads its curves as `definition.sketches.<name>`.
+ */
+export type PartSketch = { name: string; sketch: JsonValue }
+
 export type Part = {
   script: string
   parameters: Array<PartParameter>
+  sketches?: Array<PartSketch>
 }
 
 const KINDS = new Set<PartParameterKind>(['length', 'angle', 'number', 'count', 'boolean'])
@@ -68,7 +75,17 @@ export function readPart(item: Item): Part | undefined {
   const parameters = Array.isArray(value.parameters)
     ? value.parameters.flatMap((entry) => readParameter(entry) ?? [])
     : []
-  return { script: value.script, parameters }
+  const sketches = Array.isArray(value.sketches)
+    ? value.sketches.flatMap((entry) =>
+        entry && typeof entry === 'object' && !Array.isArray(entry) &&
+        typeof entry.name === 'string' && entry.sketch && typeof entry.sketch === 'object'
+          ? [{ name: entry.name, sketch: entry.sketch }]
+          : [],
+      )
+    : []
+  return sketches.length
+    ? { script: value.script, parameters, sketches }
+    : { script: value.script, parameters }
 }
 
 function partValue(part: Part): JsonObject {
@@ -79,8 +96,12 @@ function partValue(part: Part): JsonObject {
       if (p.label !== undefined) out.label = p.label
       if (p.min !== undefined) out.min = p.min
       if (p.max !== undefined) out.max = p.max
+      if (p.step !== undefined) out.step = p.step
       return out
     }),
+    ...(part.sketches?.length
+      ? { sketches: part.sketches.map(({ name, sketch }) => ({ name, sketch })) }
+      : {}),
   }
 }
 
@@ -169,6 +190,7 @@ export function runRequest(part: Part) {
       kind,
       value,
     })),
+    ...(part.sketches?.length ? { sketches: part.sketches } : {}),
   }
 }
 

@@ -33,6 +33,9 @@ export function FeatureList({
   onLive,
   onCommit,
   onBring,
+  sketches,
+  onEditSketch,
+  onAddSketch,
 }: {
   features: Array<Feature>
   /** The script the features were read from. */
@@ -46,6 +49,10 @@ export function FeatureList({
   onCommit: (script: string) => void
   /** Brings a parameter's row onto the dossier. */
   onBring: (name: string) => void
+  /** The names of the sketches drawn for the part, which open to be drawn in. */
+  sketches: Array<string>
+  onEditSketch: (name: string) => void
+  onAddSketch: () => void
 }) {
   const names = featureNames(features)
   return (
@@ -66,6 +73,16 @@ export function FeatureList({
                 {shownId(feature.id)}
               </span>
             </button>
+            {isOpen && sketches.includes(shownId(feature.id)) && (
+              <button
+                type="button"
+                data-slot="part-edit-sketch"
+                className="-mx-1 ms-2 self-start rounded-sm px-1 text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                onClick={() => onEditSketch(shownId(feature.id))}
+              >
+                <Text size="xsm" color="inherit">Edit sketch</Text>
+              </button>
+            )}
             {isOpen && (
               <FeatureForm
                 feature={feature}
@@ -79,6 +96,16 @@ export function FeatureList({
           </li>
         )
       })}
+      <li className="flex">
+        <button
+          type="button"
+          data-slot="part-add-sketch"
+          className="-mx-1 rounded-sm px-1 text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          onClick={onAddSketch}
+        >
+          <Text size="xsm" color="inherit">Add sketch</Text>
+        </button>
+      </li>
     </ul>
   )
 }

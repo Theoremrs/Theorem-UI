@@ -16,6 +16,7 @@ import type { Part } from '@/lib/patch/part'
 import { faceKey } from '@/lib/patch/part-compute'
 import type { PartHandle } from '@/lib/patch/part-compute'
 import type { FeatureList as Features } from '@/lib/patch/part-features'
+import { withNewSketch, withSketch } from '@/lib/patch/part-sketch'
 import { usePartSolid } from '@/lib/patch/part-run'
 import type { Item, JsonValue, Node } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
@@ -24,6 +25,7 @@ import { PartDossier } from './part-dossier'
 import type { Live, Panel } from './part-dossier'
 import { FeatureList } from './part-feature-list'
 import { PartScript } from './part-script'
+import { PartSketchEditor } from './part-sketch-editor'
 
 /** The parameters a part's dossier opens with: the first ones its script names. */
 const FIRST_SHOWN = 3
@@ -84,6 +86,9 @@ export function PartStand({
   const [openFeature, setOpenFeature] = useState<number | null>(null)
   // While a feature's value is dragged or the script is being typed, the part follows it.
   const [liveScript, setLiveScript] = useState<string | null>(null)
+  // The drawn sketch open in the dossier, and the sketch while a point of it is dragged.
+  const [sketchName, setSketchName] = useState<string | null>(null)
+  const [liveSketch, setLiveSketch] = useState<JsonValue | null>(null)
   useEffect(() => {
     if (selected) return
     setClosed(false)
@@ -92,6 +97,8 @@ export function PartStand({
     setPanel(null)
     setOpenFeature(null)
     setLiveScript(null)
+    setSketchName(null)
+    setLiveSketch(null)
   }, [selected])
   // Pressed anywhere on its node while the dossier is closed, the part opens it again.
   useEffect(() => {
@@ -104,9 +111,11 @@ export function PartStand({
     return () => document.removeEventListener('pointerdown', reopen, true)
   }, [closed, node.id, selected])
   const shownPart = useMemo(() => {
-    const scripted = liveScript === null ? part : { ...part, script: liveScript }
+    const drawn =
+      liveSketch !== null && sketchName ? withSketch(part, sketchName, liveSketch) : part
+    const scripted = liveScript === null ? drawn : { ...drawn, script: liveScript }
     return live ? partWithValue(scripted, live.name, live.value) : scripted
-  }, [part, live, liveScript])
+  }, [part, live, liveScript, liveSketch, sketchName])
   const run = usePartSolid(shownPart, node.id)
   const solid = run.solid
   // The features read from the part's own script: a form writes into that text, so it
@@ -192,6 +201,21 @@ export function PartStand({
     const next = withPart(item, { ...part, script })
     onChange(items.map((held) => (held === item ? next : held)))
   }
+  const commitPart = (next: Part) => {
+    const held = withPart(item, next)
+    onChange(items.map((was) => (was === item ? held : was)))
+  }
+  const commitSketch = (name: string, sketch: JsonValue) => {
+    setLiveSketch(null)
+    commitPart(withSketch(part, name, sketch))
+  }
+  const addSketch = () => {
+    const next = withNewSketch(part)
+    const made = next.sketches![next.sketches!.length - 1]!.name
+    commitPart(next)
+    setSketchName(made)
+    setPanel('sketch')
+  }
   // A parameter named in a feature's form, brought onto the dossier and lit.
   const bring = (name: string) => {
     setPicked((was) => (was.includes(name) ? was : [...was, name]))
@@ -257,6 +281,21 @@ export function PartStand({
               onLive={setLiveScript}
               onCommit={commitScript}
               onBring={bring}
+              sketches={(part.sketches ?? []).map((s) => s.name)}
+              onEditSketch={(name) => {
+                setSketchName(name)
+                setPanel('sketch')
+              }}
+              onAddSketch={addSketch}
+            />
+          )}
+          {panel === 'sketch' && sketchName && (
+            <PartSketchEditor
+              key={sketchName}
+              part={part}
+              name={sketchName}
+              onLive={setLiveSketch}
+              onCommit={(sketch) => commitSketch(sketchName, sketch)}
             />
           )}
           {panel === 'script' && (

@@ -10,6 +10,7 @@ import {
   withPart,
 } from './part'
 import type { Part } from './part'
+import { axisConstraints, editSketch, withNewSketch, withSketch } from './part-sketch'
 import { featureNames, literalText, readFeaturesWith, withEntry } from './part-features'
 import { faceKey, solidWith } from './part-compute'
 import type { PartSolid } from './part-compute'
@@ -154,5 +155,56 @@ describe('a part on the kernel', () => {
     // Half a turn: half the flange, less the bolt holes that fall in the half not made.
     expect(volume(half)).toBeLessThan(volume(whole) * 0.6)
     expect(volume(half)).toBeGreaterThan(volume(whole) * 0.4)
+  })
+
+  test('a sketch drawn for a part is solved, extruded, and driven by a parameter', () => {
+    const empty: Part = {
+      script: 'function(context is Context, definition) {\n}',
+      parameters: [{ name: 'width', kind: 'length', value: 40 }],
+    }
+    const started = withNewSketch(empty)
+    expect(started.sketches?.map((s) => s.name)).toEqual(['sketch1'])
+    // Nothing drawn yet: the part runs and makes nothing.
+    expect(solidWith(wasm.cadrs_run_featurescript_json, started).problem).toBeNull()
+
+    const drawn = editSketch(started, {
+      sketch: started.sketches![0]!.sketch,
+      ops: [{
+        type: 'add_polyline',
+        points: [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 20 }, { x: 0, y: 20 }],
+        closed: true,
+        construction: false,
+      }],
+      pxPerMm: 4,
+    })
+    expect(drawn.problem).toBeNull()
+    const squared = editSketch(started, {
+      sketch: drawn.sketch,
+      ops: [axisConstraints(undefined, drawn)!],
+      pxPerMm: 4,
+    })
+    expect(squared.constraints.map((c) => c.kind).sort()).toEqual([
+      'horizontal', 'horizontal', 'vertical', 'vertical',
+    ])
+    const bottom = drawn.curves.find((c) => c.path.every((p) => Math.abs(p.y) < 1e-9))!
+    const dimensioned = editSketch(started, {
+      sketch: squared.sketch,
+      dimension: { points: [], curves: [bottom.id], origin: false, cursor: { x: 15, y: -6 } },
+      pxPerMm: 4,
+    })
+    const bound = editSketch(started, {
+      sketch: dimensioned.sketch,
+      setValue: [dimensioned.dimensions[0]!.id, '#width'],
+      pxPerMm: 4,
+    })
+    expect(bound.problem).toBeNull()
+    expect(bound.dimensions[0]!.expr).toBe('#width')
+
+    const part = withSketch(started, 'sketch1', bound.sketch)
+    const volume = (p: Part) =>
+      solidWith(wasm.cadrs_run_featurescript_json, p).bodies.reduce((sum, b) => sum + b.volume, 0)
+    expect(volume(part)).toBeGreaterThan(0)
+    // Twice the width, twice the volume: the parameter drives the sketch's dimension.
+    expect(volume(partWithValue(part, 'width', 80)) / volume(part)).toBeCloseTo(2, 4)
   })
 })

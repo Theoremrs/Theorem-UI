@@ -7,6 +7,7 @@ pub mod brep;
 pub mod camera;
 pub mod featurescript;
 pub mod features;
+pub mod sketch;
 
 use brep::{CadSolidSpec, EvaluatedSubentity, evaluate_brep_solid, resolve_subentity_selector};
 use camera::{CadrsViewState, StandardView, convert_basis, step_for_with_spacing};
@@ -152,6 +153,14 @@ pub fn cadrs_run_featurescript_json(request_json: &str) -> Result<String, JsValu
         serde_json::from_str(request_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
     serde_json::to_string(&featurescript::run_script(&request))
         .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// One edit of a part's drawn sketch (see `sketch`): the solved sketch and what to draw.
+#[wasm_bindgen]
+pub fn cadrs_sketch_edit_json(request_json: &str) -> Result<String, JsValue> {
+    let request: sketch::SketchEdit =
+        serde_json::from_str(request_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&sketch::edit(request)).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 /// Reads a FeatureScript part's features (see `features`): each modelling call, the

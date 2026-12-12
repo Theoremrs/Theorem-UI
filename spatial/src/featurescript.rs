@@ -14,6 +14,8 @@ use cadrs_featurescript::syntax;
 use cadrs_featurescript::value::{Dim, Key, Value};
 use cadrs_featurescript::{Error, Interp};
 use cadrs_kernel::{Kernel, TessQuality, Tessellation};
+
+use crate::sketch;
 use serde::{Deserialize, Serialize};
 
 /// One value a script reads from `definition`.
@@ -28,12 +30,26 @@ pub struct ScriptParameter {
     pub value: serde_json::Value,
 }
 
+/// A sketch a person drew for the part, by the name the script reads it by.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedSketch {
+    pub name: String,
+    pub sketch: cadrs_sketch::Sketch,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptRequest {
     pub script: String,
     #[serde(default)]
     pub parameters: Vec<ScriptParameter>,
+    /// Solved with the parameters and handed to the script as `definition.sketches.<name>`:
+    /// a list of curves, each a map with its `kind` (`line`, `circle`, `arc`), an `id`, and
+    /// `start`/`end`, `center`/`radius` or `start`/`mid`/`end`, as `skLineSegment`,
+    /// `skCircle` and `skArc` take them.
+    #[serde(default)]
+    pub sketches: Vec<NamedSketch>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -108,12 +124,62 @@ fn parameter_value(p: &ScriptParameter) -> Value {
     }
 }
 
-fn definition(parameters: &[ScriptParameter]) -> Value {
-    let map: BTreeMap<Key, Value> = parameters
+fn key(name: &str) -> Key {
+    Key::Str(Rc::from(name))
+}
+
+fn point(p: cadrs_sketch::Vec2) -> Value {
+    Value::vector(&[p.x / 1000.0, p.y / 1000.0], Dim::LENGTH)
+}
+
+/// A drawn sketch's curves, as FeatureScript values.
+fn sketch_value(curves: &[sketch::DrawnCurve]) -> Value {
+    let items = curves
         .iter()
-        .map(|p| (Key::Str(Rc::from(p.name.as_str())), parameter_value(p)))
+        .enumerate()
+        .map(|(i, c)| {
+            let mut m = BTreeMap::new();
+            m.insert(key("id"), Value::str(format!("c{i}")));
+            match *c {
+                sketch::DrawnCurve::Line { start, end } => {
+                    m.insert(key("kind"), Value::str("line"));
+                    m.insert(key("start"), point(start));
+                    m.insert(key("end"), point(end));
+                }
+                sketch::DrawnCurve::Circle { center, radius } => {
+                    m.insert(key("kind"), Value::str("circle"));
+                    m.insert(key("center"), point(center));
+                    m.insert(key("radius"), Value::Qty(radius / 1000.0, Dim::LENGTH));
+                }
+                sketch::DrawnCurve::Arc { start, mid, end } => {
+                    m.insert(key("kind"), Value::str("arc"));
+                    m.insert(key("start"), point(start));
+                    m.insert(key("mid"), point(mid));
+                    m.insert(key("end"), point(end));
+                }
+            }
+            Value::Map(Rc::new(m), None)
+        })
         .collect();
-    Value::Map(Rc::new(map), None)
+    Value::array(items)
+}
+
+fn definition(request: &ScriptRequest) -> Result<Value, String> {
+    let mut map: BTreeMap<Key, Value> = request
+        .parameters
+        .iter()
+        .map(|p| (key(&p.name), parameter_value(p)))
+        .collect();
+    if !request.sketches.is_empty() {
+        let mut sketches = BTreeMap::new();
+        for named in &request.sketches {
+            let solved = sketch::solved(named.sketch.clone(), &request.parameters)
+                .map_err(|e| format!("sketch `{}`: {e}", named.name))?;
+            sketches.insert(key(&named.name), sketch_value(&sketch::drawn(&solved)));
+        }
+        map.insert(key("sketches"), Value::Map(Rc::new(sketches), None));
+    }
+    Ok(Value::Map(Rc::new(map), None))
 }
 
 fn problem(error: Error) -> ScriptProblem {
@@ -145,11 +211,16 @@ pub fn run_script(request: &ScriptRequest) -> ScriptResult {
             return result;
         }
     };
+    let definition = match definition(request) {
+        Ok(d) => d,
+        Err(message) => {
+            result.problem = Some(ScriptProblem { line: None, message });
+            return result;
+        }
+    };
     let mut interp = Interp::new();
     let ran = interp.load(&parsed).and_then(|loaded| match loaded {
-        f @ Value::Function(_) => {
-            interp.call(&f, vec![Value::Context, definition(&request.parameters)], 0)
-        }
+        f @ Value::Function(_) => interp.call(&f, vec![Value::Context, definition], 0),
         other => Ok(other),
     });
     match ran {
@@ -296,6 +367,7 @@ mod tests {
         let result = run_script(&ScriptRequest {
             script: PLATE.into(),
             parameters: vec![length("width", 40.0), length("depth", 20.0), length("height", 5.0)],
+            sketches: Vec::new(),
         });
         assert!(result.problem.is_none(), "{:?}", result.problem);
         assert_eq!(result.bodies.len(), 1);
@@ -325,6 +397,7 @@ mod tests {
         let result = run_script(&ScriptRequest {
             script: script.into(),
             parameters: vec![length("radius", 10.0), length("thickness", 4.0)],
+            sketches: Vec::new(),
         });
         assert!(result.problem.is_none(), "{:?}", result.problem);
         assert_eq!(result.bodies.len(), 1);
@@ -345,6 +418,7 @@ mod tests {
         let result = run_script(&ScriptRequest {
             script: script.into(),
             parameters: vec![],
+            sketches: Vec::new(),
         });
         let problem = result.problem.expect("a problem");
         assert_eq!(problem.line, Some(3), "{}", problem.message);
@@ -356,8 +430,42 @@ mod tests {
         let result = run_script(&ScriptRequest {
             script: "function(context is Context, definition) {\n  var x = ;\n}".into(),
             parameters: vec![],
+            sketches: Vec::new(),
         });
         assert_eq!(result.problem.expect("a problem").line, Some(2));
         assert!(result.bodies.is_empty());
+    }
+
+    #[test]
+    fn a_drawn_sketch_is_read_from_definition_and_follows_its_parameter() {
+        let drawn = crate::sketch::edit(
+            serde_json::from_value(serde_json::json!({
+                "ops": [{
+                    "type": "add_polyline",
+                    "points": [{"x": 0, "y": 0}, {"x": 40, "y": 0}, {"x": 40, "y": 20}, {"x": 0, "y": 20}],
+                    "closed": true,
+                    "construction": false
+                }]
+            }))
+            .unwrap(),
+        );
+        let script = r#"function(context is Context, definition) {
+  var sketch1 = newSketchOnPlane(context, makeId("sketch1"), { "sketchPlane" : plane(vector(0, 0, 0) * meter, vector(0, 0, 1), vector(1, 0, 0)) });
+  for (var c in definition.sketches.sketch1) {
+    if (c.kind == "line") skLineSegment(sketch1, c.id, { "start" : c.start, "end" : c.end });
+    if (c.kind == "circle") skCircle(sketch1, c.id, { "center" : c.center, "radius" : c.radius });
+    if (c.kind == "arc") skArc(sketch1, c.id, { "start" : c.start, "mid" : c.mid, "end" : c.end });
+  }
+  skSolve(sketch1);
+  opExtrude(context, makeId("extrude1"), { "entities" : qSketchRegion(makeId("sketch1")), "direction" : vector(0, 0, 1), "endDepth" : definition.depth });
+}"#;
+        let result = run_script(&ScriptRequest {
+            script: script.into(),
+            parameters: vec![length("depth", 10.0)],
+            sketches: vec![NamedSketch { name: "sketch1".into(), sketch: drawn.sketch }],
+        });
+        assert!(result.problem.is_none(), "{:?}", result.problem);
+        assert_eq!(result.bodies.len(), 1);
+        assert!((result.bodies[0].volume - 8000.0).abs() < 1e-6);
     }
 }
