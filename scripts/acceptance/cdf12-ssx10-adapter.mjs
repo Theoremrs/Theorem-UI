@@ -129,8 +129,9 @@ async function waitForHarness(page) {
     waitUntil: 'domcontentloaded',
   })
   await page.addStyleTag({ content: DEV_OVERLAY_HIDE_CSS })
+  // A cold dev server compiles the story on first visit.
   await page.waitForFunction(() => Boolean(window.__theoremProbeHarness), null, {
-    timeout: 30_000,
+    timeout: 240_000,
   })
 }
 

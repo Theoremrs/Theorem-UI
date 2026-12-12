@@ -62,6 +62,21 @@ import {
   selectVisibleSources,
 } from '../../src/lib/theorem/source-collection'
 
+/** A block with a row of bosses on top: the part the A11 and A12 gates run. */
+const PART_SCRIPT = `function(context is Context, definition) {
+  fCuboid(context, makeId("block"), {
+    "corner1" : vector(0, 0, 0) * meter,
+    "corner2" : vector(definition.width, definition.depth, definition.height)
+  });
+  for (var i = 0; i < definition.bosses; i += 1) {
+    fCylinder(context, makeId("boss" ~ i), {
+      "bottomCenter" : vector(definition.width * (i + 1) / (definition.bosses + 1), definition.depth / 2, definition.height),
+      "topCenter" : vector(definition.width * (i + 1) / (definition.bosses + 1), definition.depth / 2, definition.height + 4 * millimeter),
+      "radius" : 2 * millimeter
+    });
+  }
+}`
+
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '../..')
 const EVIDENCE_DIR = join(
@@ -232,27 +247,27 @@ async function main() {
             cursor_offset_px: [84, -42] as [number, number],
           },
           {
-            op: 'evaluate_solid_summary' as const,
-            spec: {
-              solidKind: 'flange-bracket',
-              width: 36,
-              depth: 24,
-              height: 18,
-              boreRadius: 4.5,
-              chamfer: true,
-              stiffenerRib: true,
+            op: 'run_part' as const,
+            request: {
+              script: PART_SCRIPT,
+              parameters: [
+                { name: 'width', kind: 'length', value: 36 },
+                { name: 'depth', kind: 'length', value: 24 },
+                { name: 'height', kind: 'length', value: 18 },
+                { name: 'bosses', kind: 'count', value: 1 },
+              ],
             },
           },
           {
-            op: 'evaluate_solid_summary' as const,
-            spec: {
-              solidKind: 'threaded-spool',
-              width: 24,
-              depth: 24,
-              height: 30,
-              boreRadius: 4,
-              chamfer: true,
-              stiffenerRib: false,
+            op: 'run_part' as const,
+            request: {
+              script: PART_SCRIPT,
+              parameters: [
+                { name: 'width', kind: 'length', value: 24 },
+                { name: 'depth', kind: 'length', value: 24 },
+                { name: 'height', kind: 'length', value: 30 },
+                { name: 'bosses', kind: 'count', value: 3 },
+              ],
             },
           },
         ]
@@ -395,19 +410,7 @@ async function main() {
       // them, then the canvas's camera transform over all of them, frame by frame.
       const kernel = (await import('../../src/spatial-wasm/theorem_spatial_cadrs'))
         .cadrs_run_featurescript_json as Kernel
-      const script = `function(context is Context, definition) {
-  fCuboid(context, makeId("block"), {
-    "corner1" : vector(0, 0, 0) * meter,
-    "corner2" : vector(definition.width, definition.depth, definition.height)
-  });
-  for (var i = 0; i < definition.bosses; i += 1) {
-    fCylinder(context, makeId("boss" ~ i), {
-      "bottomCenter" : vector(definition.width * (i + 1) / (definition.bosses + 1), definition.depth / 2, definition.height),
-      "topCenter" : vector(definition.width * (i + 1) / (definition.bosses + 1), definition.depth / 2, definition.height + 4 * millimeter),
-      "radius" : 2 * millimeter
-    });
-  }
-}`
+      const script = PART_SCRIPT
       const t0 = performance.now()
       const subjects: Array<{ id: string; triangles: number; offset: [number, number] }> = []
       let totalTriangles = 0
