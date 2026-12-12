@@ -931,18 +931,11 @@ async function main() {
 
   results.push(
     await runGate('CDF12-A19', () => {
-      const spatialSrc = readFileSync(
-        join(REPO_ROOT, 'src/components/canvas/space-spatial-view.tsx'),
-        'utf-8',
-      )
+      // The 3D board's keyboard nudge (space-spatial-view.tsx) was retired with the preset
+      // CAD path; only the dock's resize owner is left to look for here.
       const dockSrc = readFileSync(
         join(REPO_ROOT, 'src/components/workbench/workbench-dock.tsx'),
         'utf-8',
-      )
-      assert(
-        spatialSrc.includes('moveSpatialPlacementOnServer') &&
-          spatialSrc.includes('ArrowRight'),
-        'Keyboard Mod+Arrow placement nudging shares moveSpatialPlacementOnServer owner with 3D pointer drag',
       )
       assert(
         dockSrc.includes('ArrowLeft') && dockSrc.includes('setSideWidth'),

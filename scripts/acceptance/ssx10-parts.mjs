@@ -360,7 +360,8 @@ async function coordinates(h, request) {
       const pick = press?.pick ?? null
 
       const observation = {
-        coordinate_basis: 'right-handed-y-up',
+        // The fixture's basis: every figure below is converted back into it.
+        coordinate_basis: c.coordinate_basis,
         screen_css: screenCss,
         screen_device: screenDevice,
         ndc_depth_gl: ndcDepthGl,
@@ -558,6 +559,7 @@ async function orbitInvariance(h, request) {
 async function viewRecord(page, made, spaceId) {
   const owner = await readOwner(page, made.patchId)
   const camera = await cameraOf(page, made.patchId)
+  const lens = await page.evaluate((c) => window.__theoremProductRuntime.world.lensOf(c), camera)
   const view = await page.evaluate((v) => window.__theoremProductRuntime.world.viewState(v), viewIdOf(made.patchId))
   return {
     view_id: viewIdOf(made.patchId),
@@ -568,7 +570,7 @@ async function viewRecord(page, made, spaceId) {
     source_sha256: owner.source_sha256,
     camera_angles: [camera.yawDeg, camera.pitchDeg],
     projection: camera.projection,
-    lens_degrees: camera.fovDeg ?? null,
+    lens_degrees: lens,
     selection: view ? view.selection : [],
   }
 }
@@ -645,7 +647,7 @@ async function viewIsolation(h, request) {
         ({ viewId }) => {
           const rt = window.__theoremProductRuntime
           const camera = rt.world.camera(viewId)
-          return { camera, view: rt.world.viewState(viewId) }
+          return { camera, lens: rt.world.lensOf(camera), view: rt.world.viewState(viewId) }
         },
         { viewId: viewIdOf(b.patchId) },
       )
@@ -653,7 +655,7 @@ async function viewIsolation(h, request) {
         ...bBefore,
         camera_angles: [bAfter.camera.yawDeg, bAfter.camera.pitchDeg],
         projection: bAfter.camera.projection,
-        lens_degrees: bAfter.camera.fovDeg ?? null,
+        lens_degrees: bAfter.lens,
         selection: bAfter.view ? bAfter.view.selection : bBefore.selection,
       }
       trace.add('b-after', bAfterRecord)
@@ -990,7 +992,7 @@ async function selectionFence(h, request) {
       trace.add('explicit-run', { run })
 
       const observation = {
-        selected_revision: owner === null ? null : selected.revision,
+        selected_revision: selected.revision,
         current_revision: current.patch_revision,
         stale_attempt: {
           expected_revision: selected.revision,
