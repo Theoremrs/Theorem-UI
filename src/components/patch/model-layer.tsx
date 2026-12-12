@@ -52,12 +52,21 @@ import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import {
   noteModel,
+  offerLayer,
   offerPicker,
   partMesh,
   showMarks,
   useModelSpots,
 } from '@/lib/patch/models'
-import type { ModelFormat, ModelSpot, PartHit, ShownMark } from '@/lib/patch/models'
+import type {
+  DrawnFrame,
+  FencedPick,
+  LayerRenderer,
+  ModelFormat,
+  ModelSpot,
+  PartHit,
+  ShownMark,
+} from '@/lib/patch/models'
 import { clipProjection, isPlan, worldFrame } from '@/lib/patch/world'
 import type { WorldCamera } from '@/lib/patch/world'
 import { useGround } from './ground-grid'
@@ -307,10 +316,22 @@ class Stage {
   private gone = false
   /** The camera the last frame was drawn with, so a pick sees what was drawn. */
   private drawnWith: Camera | undefined
+  /** The last frame drawn, named, with what was in it. */
+  private lastFrame: DrawnFrame | undefined
+  private drawnFrames = 0
+  private name = Math.random().toString(36).slice(2, 8)
+  /** While the WebGL context is lost nothing is drawn, and each model says so. */
+  private contextLost = false
+  /** Files being read for this surface. */
+  private reading = 0
   private ray = new Raycaster()
   private withdraw: () => void
+  private withdrawLayer: () => void
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(
+    private canvas: HTMLCanvasElement,
+    viewId?: string,
+  ) {
     this.renderer = new WebGLRenderer({
       canvas,
       alpha: true,
@@ -334,10 +355,33 @@ class Stage {
     fill.position.set(1.5, -0.3, 1)
     this.scene.add(key, fill)
     canvas.addEventListener('webglcontextlost', this.lost)
-    canvas.addEventListener('webglcontextrestored', this.draw)
+    canvas.addEventListener('webglcontextrestored', this.restored)
     this.withdraw = offerPicker(this.pick)
+    this.withdrawLayer = offerLayer({
+      viewId,
+      frame: () => this.lastFrame,
+      pick: this.pickFenced,
+      renderer: this.rendererName,
+      resources: () => ({
+        renderers: this.gone ? 0 : 1,
+        geometries: this.renderer.info.memory.geometries,
+        textures: this.renderer.info.memory.textures,
+        programs: this.renderer.info.programs?.length ?? 0,
+      }),
+      pending: () => [
+        ...(this.frame ? [`frame:${this.name}:${this.drawnFrames + 1}`] : []),
+        ...(this.reading ? [`read:${this.name}:${this.reading}`] : []),
+      ],
+    })
     this.resize()
   }
+
+  private rendererName = (): LayerRenderer =>
+    this.contextLost
+      ? 'lost'
+      : this.renderer.capabilities.isWebGL2
+        ? 'webgl2'
+        : 'webgl'
 
   /** What of the part at `key` is under the client point `x`, `y`, as last drawn. */
   pick = (key: string, x: number, y: number): PartHit | undefined => {
@@ -360,7 +404,79 @@ class Stage {
     return undefined
   }
 
-  private lost = (event: Event) => event.preventDefault()
+  /**
+   * The context is gone (the GPU was reset, or the browser took it back): keep the
+   * context's promise to return, and let each model show its plain stand-in meanwhile.
+   */
+  private lost = (event: Event) => {
+    event.preventDefault()
+    this.contextLost = true
+    this.lastFrame = undefined
+    for (const [key, { place }] of this.stood)
+      if (place.visible) noteModel(key, 'failed')
+  }
+
+  private restored = () => {
+    this.contextLost = false
+    for (const [key, { place }] of this.stood)
+      if (place.visible) noteModel(key, 'ready')
+    this.draw()
+  }
+
+  /**
+   * What is under the client point `x`, `y` in the frame named by `fence`, as it was
+   * drawn: refused when a newer frame is drawn or waiting, or when the model hit was
+   * drawn at another revision than the one asked about.
+   */
+  pickFenced = (
+    x: number,
+    y: number,
+    fence: { frameId: string; revision?: string },
+  ): FencedPick => {
+    const drawn = this.lastFrame
+    const camera = this.drawnWith
+    if (!drawn || !camera) return { outcome: 'refused', code: 'no_frame' }
+    if (this.frame || this.contextLost || drawn.frameId !== fence.frameId)
+      return { outcome: 'refused', code: 'stale_frame', frameId: drawn.frameId }
+    const rect = this.canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return { outcome: 'missed', frameId: drawn.frameId }
+    const nx = ((x - rect.left) / rect.width) * 2 - 1
+    const ny = 1 - ((y - rect.top) / rect.height) * 2
+    const near = new Vector3(nx, ny, -1).unproject(camera)
+    const far = new Vector3(nx, ny, 1).unproject(camera)
+    this.ray.set(near, far.sub(near).normalize())
+    let best: { key: string; body: number; triangle: number; distance: number; point: Vector3 } | undefined
+    for (const [key, stood] of this.stood) {
+      if (!stood.place.visible || !drawn.drawn[key]) continue
+      for (const hit of this.ray.intersectObject(stood.turn, true)) {
+        const body = hit.object.userData.body
+        if (!(hit.object instanceof Mesh) || typeof body !== 'number') continue
+        if (hit.faceIndex === undefined || hit.faceIndex === null) continue
+        if (!best || hit.distance < best.distance)
+          best = { key, body, triangle: hit.faceIndex, distance: hit.distance, point: hit.point }
+        break
+      }
+    }
+    if (!best) return { outcome: 'missed', frameId: drawn.frameId }
+    const was = drawn.drawn[best.key]!
+    if (fence.revision !== undefined && fence.revision !== was.revision)
+      return {
+        outcome: 'refused',
+        code: 'stale_revision',
+        frameId: drawn.frameId,
+        revision: was.revision,
+      }
+    return {
+      outcome: 'picked',
+      frameId: drawn.frameId,
+      key: best.key,
+      object: was.object,
+      revision: was.revision,
+      body: best.body,
+      triangle: best.triangle,
+      point: [best.point.x, best.point.y, best.point.z],
+    }
+  }
 
   /** Match the drawing surface to the box it fills. */
   resize = () => {
@@ -426,8 +542,10 @@ class Stage {
       )
       fittedModels.set(source, reading)
     }
+    this.reading++
     reading.then(
       ({ model, reach }) => {
+        this.reading--
         if (this.gone || this.stood.get(key) !== stood) return
         turn.add(model.clone(true))
         stood.reach = reach
@@ -436,6 +554,7 @@ class Stage {
         this.arrange()
       },
       () => {
+        this.reading--
         // A file that failed is asked for again the next time it is shown.
         fittedModels.delete(source)
         if (!this.gone && this.stood.get(key) === stood) noteModel(key, 'failed')
@@ -502,9 +621,11 @@ class Stage {
 
   private render() {
     const world = this.view.world
+    if (this.contextLost) return
     if (!world) {
       this.renderer.render(this.scene, this.camera)
       this.drawnWith = this.camera
+      this.note(this.camera, false)
       this.mark(this.camera)
       return
     }
@@ -528,7 +649,34 @@ class Stage {
     camera.matrixWorld.copy(camera.matrixWorldInverse).invert()
     this.renderer.render(this.scene, camera)
     this.drawnWith = camera
+    this.note(camera, true)
     this.mark(camera)
+  }
+
+  /** Name the frame just drawn and keep what it was drawn with. */
+  private note(camera: Camera, tilted: boolean) {
+    this.drawnFrames++
+    const rect = this.canvas.getBoundingClientRect()
+    const drawn: DrawnFrame['drawn'] = {}
+    const middle = new Vector3()
+    for (const [key, { spot, place, turn }] of this.stood) {
+      if (!place.visible) continue
+      turn.getWorldPosition(middle)
+      drawn[key] = {
+        ...(spot.object ? { object: spot.object } : {}),
+        revision: spot.url,
+        middle: [middle.x, middle.y, middle.z],
+      }
+    }
+    this.lastFrame = {
+      frameId: `${this.name}:${this.drawnFrames}`,
+      view: [...camera.matrixWorldInverse.elements],
+      projection: [...camera.projectionMatrix.elements],
+      surface: [rect.left, rect.top, rect.width, rect.height],
+      pixelRatio: this.renderer.getPixelRatio(),
+      tilted,
+      drawn,
+    }
   }
 
   private point = new Vector3()
@@ -568,9 +716,12 @@ class Stage {
   dispose() {
     this.gone = true
     this.withdraw()
+    this.withdrawLayer()
     cancelAnimationFrame(this.frame)
+    this.frame = 0
+    this.lastFrame = undefined
     this.canvas.removeEventListener('webglcontextlost', this.lost)
-    this.canvas.removeEventListener('webglcontextrestored', this.draw)
+    this.canvas.removeEventListener('webglcontextrestored', this.restored)
     // The read models stay for the page (fittedModels): only this surface's copies go.
     for (const { turn } of this.stood.values())
       for (const copy of turn.children) discardShared(copy)
@@ -579,6 +730,9 @@ class Stage {
     this.shadeLook.dispose()
     this.light.dispose()
     this.renderer.dispose()
+    // Give the context back now rather than when the page lets the canvas go: a page
+    // has only a few, and a canvas tilted and laid flat again makes a new surface.
+    this.renderer.forceContextLoss()
   }
 }
 
@@ -595,8 +749,11 @@ export default function ModelLayer({
   y,
   zoom,
   camera,
+  viewId,
 }: {
   anchor: HTMLElement | null
+  /** The canvas view the layer draws, so its frames can be found by it. */
+  viewId?: string
   x: number
   y: number
   zoom: number
@@ -619,7 +776,7 @@ export default function ModelLayer({
     if (!canvas) return
     let made: Stage | undefined
     try {
-      made = new Stage(canvas)
+      made = new Stage(canvas, viewId)
     } catch {
       // No 3D drawing in this browser: each model says so where it stands.
     }
@@ -640,7 +797,7 @@ export default function ModelLayer({
       stage.current = null
     }
     // A canvas moved into or out of the sheet's layer is a new drawing surface.
-  }, [anchor, host])
+  }, [anchor, host, viewId])
 
   useEffect(() => {
     view.current = {

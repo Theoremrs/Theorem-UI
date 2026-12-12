@@ -122,6 +122,8 @@ export type ModelSpot = {
   frame?: number
   /** For a part: the points a person can take hold of, in its own millimetres. */
   marks?: ReadonlyArray<ModelMark>
+  /** The canonical thing the model stands for (its canvas and node), when known. */
+  object?: string
 }
 
 /** A point on a part to take hold of, and the way it moves (its own axes, mm). */
@@ -221,6 +223,7 @@ const sameSpot = (a: ModelSpot | undefined, b: ModelSpot) =>
   a.size === b.size &&
   a.frame === b.frame &&
   a.marks === b.marks &&
+  a.object === b.object &&
   sameTurn(a.turn, b.turn)
 
 /** Say where a model stands. `key` is the node's own, for as long as it is shown. */
@@ -250,4 +253,128 @@ export function noteModel(key: string, shown: ModelShown) {
       ? state
       : { shown: { ...state.shown, [key]: shown } },
   )
+}
+
+/**
+ * One frame a canvas's model layer drew: its identity, the matrices its camera drew it
+ * with, and what it drew. A pick is answered against this frame and no other.
+ */
+export type DrawnFrame = {
+  frameId: string
+  /** World to the eye's frame, column-major. */
+  view: Array<number>
+  /** The eye's frame to clip space, column-major, depth -1 to 1 (OpenGL). */
+  projection: Array<number>
+  /** The drawing surface in client pixels: x, y, width, height. */
+  surface: [number, number, number, number]
+  /** Drawn pixels per client pixel. */
+  pixelRatio: number
+  /** Whether the frame went through the tilted canvas's world camera. */
+  tilted: boolean
+  /** What was drawn, by spot key: what it stands for, the revision drawn, its middle. */
+  drawn: Record<
+    string,
+    { object?: string; revision: string; middle: [number, number, number] }
+  >
+}
+
+/** What a fenced pick answers: the thing hit in exactly the frame and revision asked. */
+export type FencedPick =
+  | {
+      outcome: 'picked'
+      frameId: string
+      key: string
+      object?: string
+      revision: string
+      body: number
+      triangle: number
+      /** The point hit, in the world of the frame. */
+      point: [number, number, number]
+    }
+  | { outcome: 'missed'; frameId: string }
+  | {
+      outcome: 'refused'
+      code: 'no_frame' | 'stale_frame' | 'stale_revision'
+      frameId?: string
+      revision?: string
+    }
+
+/** Which way a layer draws: its WebGL context, or none while that context is lost. */
+export type LayerRenderer = 'webgl2' | 'webgl' | 'lost'
+
+/** What a model layer owns, for counting what it leaves behind. */
+export type LayerResources = {
+  renderers: number
+  geometries: number
+  textures: number
+  programs: number
+}
+
+type Layer = {
+  viewId?: string
+  frame: () => DrawnFrame | undefined
+  pick: (
+    x: number,
+    y: number,
+    fence: { frameId: string; revision?: string },
+  ) => FencedPick
+  renderer: () => LayerRenderer
+  resources: () => LayerResources
+  /** Work asked of the layer and not yet done: a frame waiting to be drawn, a file read. */
+  pending: () => Array<string>
+}
+
+const layers = new Set<Layer>()
+
+/** A model layer says it is there, and what can be asked of it. */
+export function offerLayer(layer: Layer): () => void {
+  layers.add(layer)
+  return () => layers.delete(layer)
+}
+
+const layerOf = (viewId: string) =>
+  [...layers].reverse().find((layer) => layer.viewId === viewId)
+
+/** The last frame the model layer of canvas view `viewId` drew. */
+export function drawnFrame(viewId: string): DrawnFrame | undefined {
+  return layerOf(viewId)?.frame()
+}
+
+/**
+ * What of a model is under the client point `x`, `y` in canvas view `viewId`, answered
+ * only when the layer's last frame is `fence.frameId` and, given a revision, the model
+ * hit was drawn at that revision. Anything else is refused, never answered from a
+ * nearer frame or revision.
+ */
+export function pickFenced(
+  viewId: string,
+  x: number,
+  y: number,
+  fence: { frameId: string; revision?: string },
+): FencedPick {
+  const layer = layerOf(viewId)
+  if (!layer) return { outcome: 'refused', code: 'no_frame' }
+  return layer.pick(x, y, fence)
+}
+
+export function layerRenderer(viewId: string): LayerRenderer | undefined {
+  return layerOf(viewId)?.renderer()
+}
+
+/** What every model layer on the page owns now. */
+export function layerResources(): LayerResources {
+  const total: LayerResources = { renderers: 0, geometries: 0, textures: 0, programs: 0 }
+  for (const layer of layers) {
+    const owned = layer.resources()
+    total.renderers += owned.renderers
+    total.geometries += owned.geometries
+    total.textures += owned.textures
+    total.programs += owned.programs
+  }
+  return total
+}
+
+/** Work still waiting in any model layer on the page. */
+export function layerPending(): Array<string> {
+  return [...layers].flatMap((layer) => layer.pending())
 }

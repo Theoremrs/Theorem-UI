@@ -19,7 +19,7 @@ import {
 } from '@/lib/patch/models'
 import type { ModelFormat, ModelMark, Turn } from '@/lib/patch/models'
 import { uiOf, uiWith } from '@/lib/patch/place'
-import { usePatchStore } from '@/lib/patch/store'
+import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type { Item, Node } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
 import { ItemPreview } from './item-preview'
@@ -57,6 +57,9 @@ export function ModelStand({
   problem?: string
 }) {
   const store = usePatchStore()
+  const patchId = usePatch((state) => state.patchId)
+  // What the model stands for: this node of this canvas.
+  const object = patchId ? `patch:${patchId}#${node.id}` : undefined
   const ownKey = useId()
   const key = spotKey ?? ownKey
   const canvas = useFlowStore((state) => state.domNode)
@@ -94,8 +97,9 @@ export function ModelStand({
       turn,
       frame,
       marks,
+      object,
     })
-  }, [key, canvas, at, model.url, model.format, turn, frame, marks])
+  }, [key, canvas, at, model.url, model.format, turn, frame, marks, object])
   useEffect(() => () => removeModel(key), [key])
 
   const keep = (next: Turn | null) =>

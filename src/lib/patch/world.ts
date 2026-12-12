@@ -23,6 +23,11 @@ export type WorldCamera = {
   /** Height of the eye above the ground, in degrees; 90 looks straight down. */
   pitchDeg: number
   projection: Projection
+  /**
+   * The lens: how wide the perspective view sees, top to bottom, in degrees. Absent, the
+   * canvas's own lens. A wider lens brings the eye nearer, so the middle keeps its size.
+   */
+  fovDeg?: number
 }
 
 export const PLAN: WorldCamera = {
@@ -51,8 +56,17 @@ export const SIDE: WorldCamera = {
   projection: 'orthographic',
 }
 
-/** The lens: how wide the perspective view sees, top to bottom. */
-const FIELD_OF_VIEW_DEG = 34
+/** The canvas's own lens: how wide the perspective view sees, top to bottom. */
+export const FIELD_OF_VIEW_DEG = 34
+const NARROWEST_LENS = 10
+const WIDEST_LENS = 120
+
+/** The lens a camera sees through, held to the lenses the canvas draws well. */
+export function lensOf(camera: WorldCamera): number {
+  const fov = camera.fovDeg
+  if (fov === undefined || !Number.isFinite(fov)) return FIELD_OF_VIEW_DEG
+  return Math.min(WIDEST_LENS, Math.max(NARROWEST_LENS, fov))
+}
 
 /** The plan view: React Flow draws the canvas itself, untransformed. */
 export function isPlan(camera: WorldCamera): boolean {
@@ -145,7 +159,7 @@ export type WorldFrame = {
 
 export function worldFrame(camera: WorldCamera, box: Box): WorldFrame {
   const height = Math.max(1, box.height)
-  const focal = height / (2 * Math.tan((FIELD_OF_VIEW_DEG * Math.PI) / 360))
+  const focal = height / (2 * Math.tan((lensOf(camera) * Math.PI) / 360))
   const distance = focal
   const yaw = (wrapYaw(camera.yawDeg) * Math.PI) / 180
   const pitch = (clampPitch(camera.pitchDeg) * Math.PI) / 180
@@ -298,6 +312,9 @@ function read(viewId: string): WorldCamera {
       pitchDeg: clampPitch(Number(parsed.pitchDeg ?? 90)),
       projection:
         parsed.projection === 'orthographic' ? 'orthographic' : 'perspective',
+      ...(typeof parsed.fovDeg === 'number'
+        ? { fovDeg: lensOf({ ...PLAN, fovDeg: parsed.fovDeg }) }
+        : {}),
     }
   } catch {
     return PLAN
@@ -315,6 +332,7 @@ export const useWorldCameras = create<{
       yawDeg: wrapYaw(camera.yawDeg),
       pitchDeg: clampPitch(camera.pitchDeg),
       projection: camera.projection,
+      ...(camera.fovDeg === undefined ? {} : { fovDeg: lensOf(camera) }),
     }
     set((state) => ({ cameras: { ...state.cameras, [viewId]: next } }))
     try {
