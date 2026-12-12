@@ -438,13 +438,13 @@
 }
 .appearance-surface[data-surface-role='composer']:is(
     [data-material='glass'],
-    [data-material='liquid']:not([data-liquid='live'])
+    [data-material='liquid']
   ) {
   border-color: var(--glass-edge);
 }
 .appearance-surface[data-surface-role='composer']:is(
     [data-material='glass'],
-    [data-material='liquid']:not([data-liquid='live'])
+    [data-material='liquid']
   ):focus-within {
   border-color: var(--glass-edge-focus);
 }

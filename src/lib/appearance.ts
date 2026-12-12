@@ -389,15 +389,19 @@ export type AppearanceSelection = z.infer<typeof appearanceSelectionSchema>
 const flatMaterials = Object.fromEntries(
   SURFACE_ROLES.map((role) => [role, 'flat']),
 ) as Record<SurfaceRole, Material>
+// The side panel and the composer are one liquid glass in every preset, the
+// glass chosen to sit over the node canvas and the 3D ground (owner, 2026-12-12).
 const presetDefaults = {
-  calm: { materials: flatMaterials, life: false },
+  calm: {
+    materials: { ...flatMaterials, navigation: 'liquid', composer: 'liquid' },
+    life: false,
+  },
   expressive: {
     materials: {
       ...flatMaterials,
       canvas: 'paper',
-      navigation: 'glass',
-      // The composer and the side panel are the same frost over the Life field.
-      composer: 'glass',
+      navigation: 'liquid',
+      composer: 'liquid',
       'user-message': 'paper',
     },
     life: true,
@@ -741,9 +745,13 @@ export const useAppearance = create<AppearanceState>()(
         }
         const nextOverrides = appearanceOverridesSchema.parse({
           ...state.overrides,
-          ...(profile.values.density ? { density: profile.values.density } : {}),
+          ...(profile.values.density
+            ? { density: profile.values.density }
+            : {}),
           ...(profile.values.scales
-            ? { scales: { ...state.overrides.scales, ...profile.values.scales } }
+            ? {
+                scales: { ...state.overrides.scales, ...profile.values.scales },
+              }
             : {}),
           cdfProfileId: profile.id,
         })
@@ -884,7 +892,8 @@ function applyAppearance(appearance: ResolvedAppearance) {
   const { font, customPalette } = appearance
   const proseSizeRem =
     appearance.cdfProfile.profileId !== 'compat-current'
-      ? (appearance.cdfProfile.typeRecipes.prose?.sizeRem ?? TEXT_RECIPES.prose.size)
+      ? (appearance.cdfProfile.typeRecipes.prose?.sizeRem ??
+        TEXT_RECIPES.prose.size)
       : TEXT_RECIPES.prose.size
   const proseBaseLineHeight =
     appearance.cdfProfile.profileId !== 'compat-current'

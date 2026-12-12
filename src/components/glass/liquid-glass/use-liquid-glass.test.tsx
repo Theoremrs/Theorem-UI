@@ -802,16 +802,15 @@ test('an existing message growing in place moves the pane', async () => {
   expect(renders.at(-1)?.pane.rect.top).toBe(paneBox.top + 120)
 })
 
-test('T-05 / AC-25: default material has zero directional edge lighting and uniform rimBody, while curved study enables lit rim positive control', async () => {
+test('the default material keeps its lit rim, and a study can light it differently', async () => {
   instrument()
   const { pane } = await mount()
   const defaultMaterial = renders.at(-1)!.pane.material
-  expect(defaultMaterial.light).toBe(0)
-  expect(defaultMaterial.sheen).toBe(0)
-  expect(defaultMaterial.stroke).toBe(0)
-  expect(defaultMaterial.rimBody).toBeCloseTo(defaultMaterial.body, 5)
+  expect(defaultMaterial.light).toBeCloseTo(0.3, 5)
+  expect(defaultMaterial.stroke).toBeCloseTo(0.1, 5)
+  expect(defaultMaterial.shade).toBeCloseTo(0.2, 5)
+  expect(defaultMaterial.rimBody).toBeCloseTo(0.4, 5)
 
-  // Explicit experimental study activates non-zero edge lighting as AC-25 positive control.
   pane.style.setProperty('--lg-light', '0.85')
   pane.style.setProperty('--lg-sheen', '0.08')
   pane.style.setProperty('--lg-rim-body', '0.08')

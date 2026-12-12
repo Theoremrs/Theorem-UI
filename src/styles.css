@@ -1131,7 +1131,7 @@
 }
 
 .dark {
-  --sheet-shade: color-mix(in oklab, var(--sheet-to), #000 22%);
+  --sheet-shade: color-mix(in srgb, var(--sheet-to), #000 22%);
 }
 
 /* Expressive restores the field's depth; Calm keeps the flatter sheet (design
@@ -1141,11 +1141,11 @@
    everything that samples it, is unchanged. A custom palette keeps its
    validated flat canvas (appearance.css). */
 :root[data-appearance-preset='expressive']:not([data-palette='custom']) {
-  --sheet-top: color-mix(in oklab, var(--sheet-from), #fff 22%);
+  --sheet-top: color-mix(in srgb, var(--sheet-from), #fff 22%);
 }
 :root.dark[data-appearance-preset='expressive']:not([data-palette='custom']) {
-  --sheet-top: color-mix(in oklab, var(--sheet-from), #fff 5%);
-  --sheet-shade: color-mix(in oklab, var(--sheet-to), #000 34%);
+  --sheet-top: color-mix(in srgb, var(--sheet-from), #fff 5%);
+  --sheet-shade: color-mix(in srgb, var(--sheet-to), #000 34%);
 }
 
 /* The field, sized to the whole sheet (--sheet-h, set by the shell) so every
@@ -1428,7 +1428,7 @@
   --lg-refract: 12;
   --lg-clarity: 0.65;
   --lg-body: 0.36;
-  --lg-rim-body: var(--lg-body);
+  --lg-rim-body: 0.16;
   --lg-lift: 0;
   --lg-saturate: 1.35;
   /* Unlit and unstroked (owner, 2026-11-22): every liquid pane loses its
@@ -1475,7 +1475,7 @@
 
 .dark {
   --lg-body: 0.42;
-  --lg-rim-body: var(--lg-body);
+  --lg-rim-body: 0.22;
   --lg-saturate: 1.25;
   --lg-light: 0;
   --lg-sheen: 0;
