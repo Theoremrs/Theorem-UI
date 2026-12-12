@@ -24,6 +24,14 @@ export type PartFace = {
   axis?: [Vec3, Vec3] | null
   /** A cylinder's or sphere's radius, mm. */
   radius?: number | null
+  /**
+   * The face's persistent name: cadrs's `FaceName`, serialized by cadrs, as a string
+   * because its 64-bit numbers would round as JavaScript numbers. Opaque here: kept with a
+   * reference to the face and handed back to `resolveFace` after the part runs again.
+   */
+  name: string
+  /** The name in words, after the feature that made the face: "plate / end cap". */
+  describe: string
 }
 
 export type PartBody = {
@@ -33,6 +41,8 @@ export type PartBody = {
   triangleFaces: Array<number>
   edges: Array<number>
   faces: Array<PartFace>
+  /** Names of faces merged into another: [merged-away name, the face's name now]. */
+  aliases: Array<[string, string]>
   volume: number
   surfaceArea: number
   min: Vec3

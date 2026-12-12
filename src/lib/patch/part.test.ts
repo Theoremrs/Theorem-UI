@@ -13,6 +13,7 @@ import type { Part } from './part'
 import { axisConstraints, editSketch, withNewSketch, withSketch } from './part-sketch'
 import { featureNames, literalText, readFeaturesWith, withEntry } from './part-features'
 import { faceKey, solidWith } from './part-compute'
+import { resolveFaceWith } from './part-resolve'
 import type { PartSolid } from './part-compute'
 import type { Item } from './types'
 import { PIPE_FLANGE } from '@/stories/patch-canvas-story'
@@ -68,6 +69,25 @@ describe('a part on the kernel', () => {
     expect(solid.bodies).toHaveLength(1)
     expect(solid.bodies[0]!.volume).toBeCloseTo(8000, 4)
     expect(solid.bodies[0]!.faces).toHaveLength(6)
+  })
+
+  test('names every face, and finds each again by its name after a parameter changes', () => {
+    const before = solidWith(wasm.cadrs_run_featurescript_json, BLOCK).bodies[0]!
+    const after = solidWith(wasm.cadrs_run_featurescript_json, partWithValue(BLOCK, 'width', 60))
+      .bodies[0]!
+    expect(new Set(before.faces.map((f) => f.name)).size).toBe(6)
+    expect(before.faces.map((f) => f.describe)).toContain('block / end cap')
+    for (const face of before.faces) {
+      const found = resolveFaceWith(wasm.cadrs_resolve_face_json, face, after)
+      expect(found.match).toBe('exact')
+      expect(after.faces[found.index!]!.describe).toBe(face.describe)
+    }
+    const gone = resolveFaceWith(
+      wasm.cadrs_resolve_face_json,
+      { name: before.faces[0]!.name.replace(/"op":"[^"]+"/, '"op":"00000000-0000-0000-0000-000000000001"'), center: [500, 500, 500] },
+      after,
+    )
+    expect(gone).toEqual({ index: null, match: 'lost' })
   })
 
   test('finds the face each length moves, with how fast it moves', () => {

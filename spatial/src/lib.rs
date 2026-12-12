@@ -155,6 +155,16 @@ pub fn cadrs_run_featurescript_json(request_json: &str) -> Result<String, JsValu
         .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// Finds a face picked on a part again in a fresh run of it (see `featurescript::resolve_face`):
+/// `{ index, match }`, `match` one of `exact`, `renamed`, `geometric` or `lost` (index null).
+#[wasm_bindgen]
+pub fn cadrs_resolve_face_json(request_json: &str) -> Result<String, JsValue> {
+    let request: featurescript::ResolveRequest =
+        serde_json::from_str(request_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let result = featurescript::resolve_face(&request).map_err(|e| JsValue::from_str(&e))?;
+    serde_json::to_string(&result).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 /// One edit of a part's drawn sketch (see `sketch`): the solved sketch and what to draw.
 #[wasm_bindgen]
 pub fn cadrs_sketch_edit_json(request_json: &str) -> Result<String, JsValue> {

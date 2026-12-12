@@ -25,3 +25,7 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = "symbols"
+
+# cadrs_featurescript, vendored with persistent face names (vendor/cadrs_featurescript/README.md).
+[patch."https://github.com/netrondev/cadrs.git"]
+cadrs_featurescript = { path = "vendor/cadrs_featurescript" }
