@@ -78,6 +78,36 @@
   --radius-xl: 8px;
 }
 
+/* Chrome laid over the canvas, such as its view menu, wears the app's colours rather
+   than the network's. The palette's tokens are read at the root, before the scope
+   above re-points them, and handed back to what is marked .td-chrome. */
+:root {
+  --shell-surface-raised: var(--surface-raised);
+  --shell-surface-hover: var(--surface-hover);
+  --shell-surface-selected: var(--surface-selected);
+  --shell-line-separator: var(--line-separator);
+  --shell-ink: var(--ink);
+  --shell-ink-muted: var(--ink-muted);
+  --shell-focus: var(--focus);
+}
+.patch-network .td-chrome {
+  --surface-raised: var(--shell-surface-raised);
+  --surface-hover: var(--shell-surface-hover);
+  --surface-selected: var(--shell-surface-selected);
+  --line-separator: var(--shell-line-separator);
+  --ink: var(--shell-ink);
+  --ink-muted: var(--shell-ink-muted);
+  --focus: var(--shell-focus);
+  --line-focus: var(--shell-focus);
+  --color-raised: var(--shell-surface-raised);
+  --color-hover: var(--shell-surface-hover);
+  --color-selected: var(--shell-surface-selected);
+  --color-separator: var(--shell-line-separator);
+  --color-ink: var(--shell-ink);
+  --color-ink-muted: var(--shell-ink-muted);
+  --color-focus: var(--shell-focus);
+}
+
 .dark .patch-network {
   --td-tile: #2a2c32;
   --td-well: #16171b;

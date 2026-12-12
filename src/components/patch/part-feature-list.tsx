@@ -6,6 +6,7 @@
 // entries the script gives it. Nothing here is made for one feature: a number with its
 // unit gets a number field, true or false a switch, anything else the script's own text,
 // and the parameters an entry reads are named so a press brings their rows in.
+import '@astryxdesign/core/astryx.css'
 import { NumberInput } from '@astryxdesign/core/NumberInput'
 import { Switch } from '@astryxdesign/core/Switch'
 import { Text } from '@astryxdesign/core/Text'

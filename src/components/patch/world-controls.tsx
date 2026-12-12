@@ -30,12 +30,14 @@ export function WorldViewControls({
     ['side', 'Side', 'Side view', side],
   ]
   return (
-    <Panel position="top-right">
+    // The sheet's Layout button stands in the canvas's top-right corner: the row keeps
+    // to its left.
+    <Panel position="top-right" style={{ marginRight: 56 }}>
       <div
         role="toolbar"
         aria-label="View"
         data-slot="world-view-controls"
-        className="flex items-center gap-0.5 rounded-md border border-separator bg-raised/90 p-0.5 backdrop-blur-xs"
+        className="td-chrome flex items-center gap-0.5 rounded-md border border-separator bg-raised/90 p-0.5 backdrop-blur-xs"
       >
         {views.map(([name, label, full, pressed]) => (
           <button

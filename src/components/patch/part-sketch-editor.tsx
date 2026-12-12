@@ -8,6 +8,7 @@
 // stays level); a dimension is placed on what is picked and may be typed as a formula of the
 // part's parameters (`#width / 2`), so the parameter drives it; picked geometry takes the
 // constraints that fit it; points are dragged through the solver.
+import '@astryxdesign/core/astryx.css'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { useEffect, useMemo, useRef, useState } from 'react'

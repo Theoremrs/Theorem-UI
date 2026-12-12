@@ -8,6 +8,7 @@
 // as rows, the ones a face double-clicked on the solid answers to, the rest on asking,
 // then what the solid measures. Rows and the handles on the solid answer each other:
 // pointing at one lights the other.
+import '@astryxdesign/core/astryx.css'
 import { NumberInput } from '@astryxdesign/core/NumberInput'
 import { Switch } from '@astryxdesign/core/Switch'
 import { Text } from '@astryxdesign/core/Text'
