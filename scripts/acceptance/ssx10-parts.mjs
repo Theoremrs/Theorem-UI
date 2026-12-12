@@ -24,13 +24,13 @@ const PROBE_SCRIPT = `function(context is Context, definition) {
   }
 }`
 
-function probePart({ width = 10, bosses = 1 } = {}) {
+function probePart({ width = 10, depth = 14, height = 6, bosses = 1 } = {}) {
   return {
     script: PROBE_SCRIPT,
     parameters: [
       { name: 'width', kind: 'length', value: width, min: 2, max: 200, step: 0.1 },
-      { name: 'depth', kind: 'length', value: 14, min: 2, max: 200, step: 0.1 },
-      { name: 'height', kind: 'length', value: 6, min: 1, max: 100, step: 0.1 },
+      { name: 'depth', kind: 'length', value: depth, min: 2, max: 200, step: 0.1 },
+      { name: 'height', kind: 'length', value: height, min: 1, max: 100, step: 0.1 },
       { name: 'bosses', kind: 'count', value: bosses, min: 0, max: 4 },
       { name: 'bossHeight', label: 'Boss height', kind: 'length', value: 5, min: 1, max: 50, step: 0.1 },
       { name: 'bossDiameter', label: 'Boss diameter', kind: 'length', value: 5, min: 1, max: 50, step: 0.1 },
@@ -39,6 +39,12 @@ function probePart({ width = 10, bosses = 1 } = {}) {
 }
 
 const NODE_ID = 'part'
+
+/** With SSX10_TRACE set, each step's time goes to stderr (stdout is the protocol's). */
+const T0 = Date.now()
+const step = (name) => {
+  if (process.env.SSX10_TRACE) process.stderr.write(`[ssx10 +${Date.now() - T0}ms] ${name}\n`)
+}
 const NODE_WIDTH = 200
 const viewIdOf = (patchId) => `patch-view:${patchId}`
 const viewportKey = (patchId) =>
@@ -209,21 +215,55 @@ function makeTrace() {
   }
 }
 
+
+/** React Flow's box (where the model layer draws) at a fixed viewport rect. */
+async function pinBox(page, viewport) {
+  await page.evaluate(async ([x, y, w, hh]) => {
+        const surface = document.querySelector('[data-slot="patch-surface"]')
+        const box = () => surface.querySelector('.react-flow').getBoundingClientRect()
+        Object.assign(surface.style, { position: 'fixed', left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${hh}px`, zIndex: '2147483000' })
+        for (let i = 0; i < 4; i++) {
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+          // An ancestor may hold the surface's fixed box, so move it by its own style.
+          const st = surface.style
+          const b = box()
+          Object.assign(st, {
+            left: `${parseFloat(st.left) + (x - b.left)}px`,
+            top: `${parseFloat(st.top) + (y - b.top)}px`,
+            width: `${parseFloat(st.width) + (w - b.width)}px`,
+            height: `${parseFloat(st.height) + (hh - b.height)}px`,
+          })
+        }
+  }, viewport)
+}
+
 // -------------------------------------------------------------------------------------
 // SSX10-A01: coordinates
 // -------------------------------------------------------------------------------------
 
 async function coordinates(h, request) {
   const receipts = []
+  // One signed-in page per device pixel ratio, reused case to case: a page load under a
+  // busy dev server is most of a case's time.
+  const pages = new Map()
+  const pageFor = async (dpr) => {
+    if (!pages.has(dpr)) {
+      const context = await h.openSignedInProductContext(h.browser, {
+        viewport: { width: 1024, height: 768 },
+        dpr,
+      })
+      const page = await context.newPage()
+      await h.waitForProductRuntime(page, '/spaces')
+      pages.set(dpr, { context, page })
+    }
+    return pages.get(dpr).page
+  }
+  try {
   for (const c of request.cases) {
-    const context = await h.openSignedInProductContext(h.browser, {
-      viewport: { width: 1024, height: 768 },
-      dpr: c.dpr,
-    })
-    const page = await context.newPage()
     const trace = makeTrace()
     try {
-      await h.waitForProductRuntime(page, '/spaces')
+      const page = await pageFor(c.dpr)
+      step(`${c.case_id} runtime`)
       const [vx, vy, vw, vh] = c.viewport_css
 
       // The fixture's camera in the product's terms. The fixture is Y-up; the canvas's world
@@ -258,34 +298,58 @@ async function coordinates(h, request) {
       const made = await createPartCanvas(page, {
         title: `SSX10-A01 ${c.case_id}`,
         spaceId,
-        part: probePart(),
+        // A wide, flat plate: the line of sight to the point (under the ground at the
+        // plate's middle) passes well inside it at every fixture yaw.
+        part: probePart({ width: 40, depth: 40, height: 4, bosses: 0 }),
         at: { x: gx, y: gy },
         width: NODE_WIDTH,
         nodeId: NODE_ID,
       })
+      step(`${c.case_id} part canvas made`)
       trace.add('create-part-canvas', { patchId: made.patchId, nodeId: made.nodeId, response: made.response.result, revision: made.response.view?.revision })
       const viewId = viewIdOf(made.patchId)
       await openCanvas(h, page, made.patchId, { viewport: pan })
-      // The canvas box at the fixture's viewport offset and size (a layout constraint on the
-      // real surface, like sizing a window).
-      await page.evaluate(([x, y, w, hh]) => {
-        const el = document.querySelector('[data-slot="patch-surface"]')
-        Object.assign(el.style, {
-          position: 'fixed',
-          left: `${x}px`,
-          top: `${y}px`,
-          width: `${w}px`,
-          height: `${hh}px`,
-          zIndex: '2147483000',
-        })
-      }, c.viewport_css)
+      step(`${c.case_id} canvas open`)
+      // The canvas box (React Flow's own box, where the model layer draws) at the
+      // fixture's viewport offset and size: the surface around it is moved and sized so
+      // its own columns keep their widths, like sizing a window.
+      await pinBox(page, c.viewport_css)
       await page.evaluate(
         ({ viewId, camera }) => window.__theoremProductRuntime.world.setCamera(viewId, camera),
         { viewId, camera },
       )
       trace.add('set-world-camera', { viewId, camera })
       const owner = await readOwner(page, made.patchId)
-      const frame = await settledFrame(page, made.patchId, { tilted: true, revision: owner.part_revision })
+      let frame = await settledFrame(page, made.patchId, { tilted: true, revision: owner.part_revision })
+      // The canvas stands a part above the ground; the fixture's point is under it. Pan
+      // the canvas (the graph placement stays the fixture's) so the part's drawn middle
+      // lies on the line of sight through the point, found by unprojecting the point's
+      // screen position to the middle's height with the drawn matrices.
+      const lineOfSight = []
+      for (let round = 0; round < 3; round++) {
+        const k = Object.keys(frame.drawn).find((d) => frame.drawn[d].object === owner.object_id)
+        if (!k) break
+        const middle = frame.drawn[k].middle
+        const pv = new Matrix4().fromArray(frame.projection).multiply(new Matrix4().fromArray(frame.view))
+        const at = apply(pv.elements, [...pointWorld, 1])
+        const inverse = pv.clone().invert()
+        const ends = [-1, 1].map((z) => {
+          const v = new Vector4(at[0] / at[3], at[1] / at[3], z, 1).applyMatrix4(inverse)
+          return [v.x / v.w, v.y / v.w, v.z / v.w]
+        })
+        const t = (middle[2] - ends[0][2]) / (ends[1][2] - ends[0][2])
+        const target = ends[0].map((v, i) => v + t * (ends[1][i] - v))
+        const shift = [target[0] - middle[0], target[1] - middle[1]]
+        lineOfSight.push({ middle, target, shift, frameId: frame.frameId })
+        if (Math.hypot(shift[0], shift[1]) < 0.01) break
+        pan.x += shift[0]
+        pan.y -= shift[1]
+        await openCanvas(h, page, made.patchId, { viewport: pan })
+        await pinBox(page, c.viewport_css)
+        frame = await settledFrame(page, made.patchId, { tilted: true, revision: owner.part_revision })
+      }
+      trace.add('pan-part-onto-line-of-sight', { rounds: lineOfSight, pan })
+      step(`${c.case_id} frame settled`)
       const drawnCamera = await cameraOf(page, made.patchId)
       const boxRect = await page.evaluate(() => {
         const r = document.querySelector('[data-slot="patch-surface"] .react-flow').getBoundingClientRect()
@@ -326,6 +390,33 @@ async function coordinates(h, request) {
         (v) => v / c.scene_units_per_meter,
       )
 
+      // Where the drawn frame shows the part, by fenced picks over the whole surface,
+      // before the click (which selects the tile and so draws a new frame).
+      const pickScan = await page.evaluate(
+        ({ viewId, frameId }) => {
+          const rt = window.__theoremProductRuntime
+          const f = rt.world.drawnFrame(viewId)
+          const [sx, sy, sw, sh] = f.surface
+          let box = null
+          let refused = null
+          for (let y = sy; y < sy + sh; y += 6)
+            for (let x = sx; x < sx + sw; x += 6) {
+              const p = rt.world.pickFenced(viewId, x, y, { frameId })
+              if (p.outcome === 'refused') refused = p.code
+              if (p.outcome !== 'picked') continue
+              box = box ? [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)] : [x, y, x, y]
+            }
+          return { step_css: 6, hit_box_css: box, refused }
+        },
+        { viewId, frameId: frame.frameId },
+      )
+      const middleOnScreen = key
+        ? (() => {
+            const m = frame.drawn[key].middle
+            const cm = apply(frame.projection, apply(frame.view, [...m, 1]))
+            return [sx + ((cm[0] / cm[3] + 1) / 2) * sw, sy + ((1 - cm[1] / cm[3]) / 2) * sh]
+          })()
+        : null
       // A real click at that point; the pick is asked at the press, fenced by the frame
       // and revision just read.
       await page.evaluate(
@@ -353,6 +444,7 @@ async function coordinates(h, request) {
       )
       await page.mouse.click(screenCss[0], screenCss[1])
       const press = await page.evaluate(() => window.__ssxPress)
+      step(`${c.case_id} clicked`)
       trace.add('mouse-click-fenced-pick', { screenCss, press })
       await h.settleFrames(page)
       const after = await readOwner(page, made.patchId)
@@ -392,6 +484,10 @@ async function coordinates(h, request) {
           eye_distance_world: -eye[2],
           product_ndc_z: ndc[2],
           canvas_box_css: boxRect,
+          pick_scan: pickScan,
+          line_of_sight_pan: lineOfSight,
+          canvas_pan: pan,
+          part_middle_on_screen_css: middleOnScreen,
           drawn_surface_css: frame.surface,
           device_pixel_ratio: frame.pixelRatio,
           view_matrix: frame.view,
@@ -403,9 +499,10 @@ async function coordinates(h, request) {
       receipts.push({ case_id: c.case_id, status: 'observed', evidence: ev.files })
     } catch (error) {
       receipts.push({ case_id: c.case_id, status: 'blocked', reason: `Probe could not run: ${error?.message ?? error}` })
-    } finally {
-      await context.close()
     }
+  }
+  } finally {
+    for (const { context } of pages.values()) await context.close()
   }
   return { status: 'observed', cases: receipts }
 }
@@ -522,10 +619,10 @@ async function orbitInvariance(h, request) {
       await page.mouse.click(nodePoint.x, nodePoint.y)
       const input = page
         .getByRole('group', { name: 'Parameters' })
-        .getByLabel('width', { exact: true })
+        .getByRole('spinbutton', { name: 'Width', exact: true })
         .first()
       await input.waitFor({ timeout: 15_000 })
-      const label = (await input.getAttribute('aria-label')) ?? 'width'
+      const label = 'Width'
       await input.click()
       await page.keyboard.press('ControlOrMeta+A')
       await page.keyboard.type(String(c.new_width))
@@ -749,12 +846,14 @@ async function chatTransfer(h, request) {
           // The settled output: a note document at its first revision.
           const settled = await rt.createNote('# Settled chat output\n\nwidth: 10\n')
           const settledNote = await rt.fetchNote(settled.documentId)
+          // A note's revision: its position in the document's history and its digest.
+          const revisionOf = (note) => `${String(note.revision.position)}:${note.revision.contentDigest}`
           const settledRunId = `run_settled_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
           const settledRuntimeId = `runtime_${activeThreadId}`
           const executionIdsBefore = [settledRunId]
           const seed = {
             object_id: settled.documentId,
-            revision: String(settledNote.revision),
+            revision: revisionOf(settledNote),
             source_sha256: rt.sha256Hex(settledNote.savedMarkdown),
             run_id: settledRunId,
             runtime_instance_id: settledRuntimeId,
@@ -762,7 +861,7 @@ async function chatTransfer(h, request) {
           let newerRevision = seed.revision
           if (cfg.advance_source_before_transfer) {
             await rt.saveNote(settled.documentId, '# Settled chat output\n\nwidth: 18\n')
-            newerRevision = String((await rt.fetchNote(settled.documentId)).revision)
+            newerRevision = revisionOf(await rt.fetchNote(settled.documentId))
           }
           const spaceSeed = rt.projectSeed(projectId, 'Project Space')
           const placed = await rt.placeSettledSeedOnSpace({
@@ -811,7 +910,7 @@ async function chatTransfer(h, request) {
               continuation: { run_id: cont.runId, input_ref: cont.inputRefs[0] },
               execution_ids_after_continuation: [...executionIdsAfterTransfer, cont.runId],
             },
-            readback: { persisted, continuationResultRef: cont.resultRef, settledNote: { documentId: settledNote.documentId, revision: settledNote.revision } },
+            readback: { persisted, continuationResultRef: cont.resultRef, settledNote: { documentId: settledNote.documentId, revision: revisionOf(settledNote) }, newerRevision },
           }
         },
         { cfg: c, draft },
@@ -898,7 +997,7 @@ async function selectionFence(h, request) {
       await h.settleFrames(page)
       const solid = await page.evaluate((k) => window.__theoremProductRuntime.parts.solid(k), owner.part_revision)
       const face = solid?.bodies[boss.pick.body]?.triangleFaces[boss.pick.triangle] ?? null
-      const lit = await page.evaluate(() => [...document.querySelectorAll('[aria-label="Parameters"] input')].map((i) => i.getAttribute('aria-label')))
+      const lit = await page.evaluate(() => [...document.querySelectorAll('[aria-label="Parameters"] input')].map((i) => i.labels?.[0]?.textContent ?? null))
       const selected = {
         object_id: owner.object_id,
         revision: owner.patch_revision,
@@ -1049,7 +1148,7 @@ async function keyboardSelectPart(page) {
   for (let i = 0; i < 40; i++) {
     await page.keyboard.press('Tab')
     const on = await page.evaluate(() => document.activeElement?.closest('.react-flow__node')?.getAttribute('data-id') ?? null)
-    if (on === NODE_ID && document) break
+    if (on === NODE_ID) break
   }
   await page.keyboard.press('Enter')
   await page.waitForTimeout(150)
