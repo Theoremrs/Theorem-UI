@@ -7,25 +7,37 @@
     <style>
       /*
        * Theorem landing publication (SPEC-THEOREM-LANDING-EXPERIENCE-1.1).
-       * One authored App: seven beats over normal document scroll, a glyph world
-       * drawn by a real program (the hero is relaxed by luma.gl v10 WebGPU
-       * compute, or the same arithmetic on the CPU, labelled), and host-owned
-       * surfaces for the live Theorem workspace. Authority stays with the host.
+       * One authored App over normal document scroll: a glyph message drawn by
+       * a real program (relaxed by luma.gl v10 WebGPU compute, or the same
+       * arithmetic on the CPU, labelled), one continuous pull-back into a
+       * drafting ground of working modules, and host-owned surfaces for the
+       * live composer, the conversation and an editable CADrs part.
+       *
+       * Colour grammar: gallery white is the environment; dark stone carries
+       * type and structure; iris is agent activity and emerging ideas; gold is
+       * discovery and what was selected; blue is geometry and editable
+       * parameters (drawn by the host's part); moss is an established
+       * relationship; oxblood is a warning. One accent leads each composition.
        */
       :root {
         color-scheme: light;
-        --bg: #efe6d6;
-        --ink: #2a2622;
-        --muted: #6c6256;
-        --clay: #9a4a3a;
-        --gold: #b8923f;
-        --paper: #f7f0e3;
-        --line: color-mix(in oklab, var(--ink) 18%, transparent);
+        --bg: #f8f7f4;
+        --ink: #2f2c27;
+        --muted: #635c54;
+        --graphite: #787872;
+        --paper: #efede8;
+        --card: #fcfbfb;
+        --line: #e2deda;
+        --iris: #6e629f;
+        --gold: #ad873c;
+        --gold-ink: #795917;
+        --blue: #3379b3;
+        --blue-ink: #286394;
+        --moss-ink: #55793f;
         --display: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
         --text: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
         --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
       }
-      :root[data-atmosphere='dusk'],
       :root[data-atmosphere='night'] {
         color-scheme: dark;
       }
@@ -61,7 +73,6 @@
       button {
         font: inherit;
         color: inherit;
-        min-height: 40px;
         touch-action: manipulation;
         cursor: pointer;
       }
@@ -69,71 +80,82 @@
         outline: none;
       }
       :focus-visible {
-        outline: 2px solid var(--clay);
+        outline: 2px solid var(--blue);
         outline-offset: 3px;
       }
       .chip {
+        min-height: 32px;
         border: 1px solid var(--line);
-        background: color-mix(in oklab, var(--paper) 78%, transparent);
+        background: var(--card);
         border-radius: 999px;
-        padding: 6px 14px;
-        font-size: 14px;
-        backdrop-filter: blur(6px);
+        padding: 4px 12px;
+        font-size: 13px;
       }
       .chip[aria-pressed='true'] {
-        border-color: var(--clay);
-        background: color-mix(in oklab, var(--clay) 16%, var(--paper));
+        border-color: var(--ink);
+        box-shadow: inset 0 0 0 1px var(--ink);
       }
       /* ------------------------------------------------------------------ */
-      /* Beat 0: brand, promise, the code band                               */
+      /* Chrome: kept small, so the world and the work lead                  */
       /* ------------------------------------------------------------------ */
       #brand {
         position: fixed;
         z-index: 2;
-        top: 18px;
-        left: 22px;
-        max-width: min(440px, 70vw);
+        top: 16px;
+        left: 20px;
         pointer-events: none;
       }
       #brand h1 {
         margin: 0;
-        font: 600 22px/1.1 var(--display);
+        font: 600 15px/1.2 var(--display);
         letter-spacing: 0.01em;
       }
       #brand p {
-        margin: 4px 0 0;
-        font-size: 14px;
+        margin: 2px 0 0;
+        font-size: 12px;
         color: var(--muted);
       }
-      #brand .actions {
-        pointer-events: auto;
+      #actions {
+        position: fixed;
+        z-index: 2;
+        top: 54px;
+        left: 12px;
         display: flex;
-        gap: 8px;
-        margin-top: 12px;
-        flex-wrap: wrap;
+        gap: 2px;
+      }
+      #actions button {
+        min-height: 32px;
+        border: 0;
+        background: transparent;
+        padding: 4px 8px;
+        font-size: 12px;
+        color: var(--muted);
+        border-radius: 6px;
+      }
+      #actions button:hover {
+        color: var(--ink);
+        text-decoration: underline;
+        text-underline-offset: 3px;
       }
       #codeband {
         position: fixed;
         z-index: 2;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        padding: 10px 22px 14px;
+        left: 20px;
+        bottom: 16px;
+        width: min(640px, calc(100vw - 40px));
         font: 12px/1.6 var(--mono);
         color: var(--muted);
-        background: linear-gradient(to top, var(--bg) 55%, transparent);
         pointer-events: none;
       }
       #codeband .status {
         display: flex;
-        gap: 18px;
+        gap: 16px;
         flex-wrap: wrap;
-        color: var(--ink);
-        margin-bottom: 4px;
+        margin-bottom: 6px;
       }
       #codeband .status b {
         font-weight: 600;
-        color: var(--clay);
+        color: var(--ink);
       }
       #codeband ol {
         list-style: none;
@@ -146,15 +168,79 @@
         white-space: pre;
         overflow: hidden;
         text-overflow: ellipsis;
+        border-left: 2px solid transparent;
+        padding-left: 8px;
       }
       #codeband li[data-active='true'] {
         color: var(--ink);
-        background: color-mix(in oklab, var(--gold) 22%, transparent);
+        border-left-color: var(--gold);
       }
       #codeband li span.n {
         display: inline-block;
-        width: 3.2em;
-        opacity: 0.55;
+        width: 2.6em;
+        opacity: 0.6;
+      }
+      /* ------------------------------------------------------------------ */
+      /* Pinned captions: thin-ruled labels tied to the thing they name      */
+      /* ------------------------------------------------------------------ */
+      .tag {
+        position: fixed;
+        z-index: 1;
+        left: 0;
+        top: 0;
+        width: 228px;
+        padding: 8px 10px 9px;
+        background: var(--card);
+        border: 1px solid color-mix(in oklab, var(--ink) 78%, transparent);
+        font-size: 12.5px;
+        line-height: 1.4;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .tag[data-shown='true'] {
+        visibility: visible;
+      }
+      .tag .kicker {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font: 600 10px/1.3 var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+        margin-bottom: 4px;
+      }
+      .tag .kicker::before {
+        content: '';
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+        flex: none;
+      }
+      .tag p {
+        margin: 0;
+        text-wrap: pretty;
+      }
+      .tag button {
+        pointer-events: auto;
+        margin-top: 6px;
+        min-height: 28px;
+        padding: 2px 10px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--bg);
+        font-size: 12px;
+      }
+      #tag-flange {
+        --accent: var(--blue);
+      }
+      #tag-data {
+        --accent: var(--gold);
+      }
+      #tag-world {
+        --accent: var(--iris);
       }
       /* ------------------------------------------------------------------ */
       /* The beats: invisible spacers with sticky captions                   */
@@ -162,6 +248,10 @@
       main {
         position: relative;
         z-index: 1;
+        pointer-events: none;
+      }
+      main :is(button, a, input, [tabindex]) {
+        pointer-events: auto;
       }
       .beat {
         position: relative;
@@ -171,17 +261,16 @@
         top: 14vh;
         margin-left: auto;
         margin-right: 5vw;
-        width: min(420px, 38vw);
-        padding: 18px 20px;
-        border-radius: 14px;
-        background: color-mix(in oklab, var(--paper) 86%, transparent);
-        border: 1px solid var(--line);
-        box-shadow: 0 10px 30px -18px rgb(0 0 0 / 0.35);
-        backdrop-filter: blur(8px);
+        width: min(400px, 36vw);
+        padding: 16px 18px;
+        background: color-mix(in oklab, var(--card) 94%, transparent);
+        border: 1px solid color-mix(in oklab, var(--ink) 78%, transparent);
+        backdrop-filter: blur(6px);
+        pointer-events: auto;
       }
       .caption h2 {
         margin: 0 0 6px;
-        font: 600 26px/1.15 var(--display);
+        font: 600 24px/1.18 var(--display);
         text-wrap: balance;
       }
       .caption p {
@@ -189,21 +278,30 @@
         text-wrap: pretty;
       }
       .caption .kicker {
-        font: 600 11px/1 var(--mono);
-        letter-spacing: 0.12em;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font: 600 10.5px/1 var(--mono);
+        letter-spacing: 0.1em;
         text-transform: uppercase;
-        color: var(--clay);
+        color: var(--muted);
         margin-bottom: 10px;
+      }
+      .caption .kicker::before {
+        content: '';
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent, var(--ink));
       }
       .caption .honest {
         font-size: 13px;
         color: var(--muted);
       }
       .caption.panel {
-        /* A comic panel: one framed moment, inked edge, offset shadow. */
-        border: 2px solid var(--ink);
-        box-shadow: 6px 6px 0 var(--ink);
-        border-radius: 4px;
+        /* A framed moment: an inked edge and a hard offset shadow. */
+        border: 1.5px solid var(--ink);
+        box-shadow: 5px 5px 0 var(--ink);
       }
       @media (prefers-reduced-motion: no-preference) {
         @supports ((animation-timeline: view()) and (animation-range: entry)) {
@@ -220,21 +318,18 @@
           }
         }
       }
-      .beat[data-beat='arrival'] .caption,
-      .beat[data-beat='reveal'] .caption {
-        display: none;
-      }
       #reveal-line {
         position: sticky;
-        top: 66vh;
+        top: 9vh;
         text-align: center;
-        font: 500 clamp(22px, 3.2vw, 38px) / 1.2 var(--display);
+        font: 500 clamp(22px, 2.6vw, 32px) / 1.25 var(--display);
         margin: 0 auto;
-        width: min(640px, 90vw);
+        width: min(620px, 90vw);
         text-wrap: balance;
+        opacity: 0;
       }
       /* ------------------------------------------------------------------ */
-      /* The workspace and Expand here: the host draws over these             */
+      /* Where the host draws: placeholders until it does                    */
       /* ------------------------------------------------------------------ */
       .slot {
         position: fixed;
@@ -243,31 +338,36 @@
         place-items: center;
         text-align: center;
         padding: 18px;
-        border-radius: 16px;
-        border: 1.5px dashed color-mix(in oklab, var(--ink) 35%, transparent);
+        border: 1px dashed color-mix(in oklab, var(--ink) 40%, transparent);
+        background: color-mix(in oklab, var(--card) 80%, transparent);
         color: var(--muted);
-        font-size: 14px;
+        font-size: 13px;
         visibility: hidden;
       }
       .slot[data-shown='true'] {
         visibility: visible;
       }
+      #slot-part {
+        background: transparent;
+        border-color: color-mix(in oklab, var(--blue) 55%, transparent);
+        align-items: end;
+      }
       #slot-expand {
-        border-color: color-mix(in oklab, var(--gold) 70%, transparent);
-        background: color-mix(in oklab, var(--gold) 7%, transparent);
+        border-color: color-mix(in oklab, var(--iris) 60%, transparent);
+        background: color-mix(in oklab, var(--iris) 5%, var(--bg));
       }
       #slot-expand strong {
         display: block;
-        font: 600 22px/1.2 var(--display);
+        font: 600 21px/1.2 var(--display);
         color: var(--ink);
       }
       /* ------------------------------------------------------------------ */
-      /* Inspect, atmosphere and the ending                                  */
+      /* Inspect, light and the ending                                       */
       /* ------------------------------------------------------------------ */
       .presets {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
+        gap: 6px;
         margin: 10px 0 6px;
       }
       #inspect-panel {
@@ -289,17 +389,15 @@
       }
       #ending {
         position: sticky;
-        top: 50vh;
+        top: 14vh;
         text-align: center;
         width: min(680px, 92vw);
         margin: 0 auto;
-        padding: 18px 24px 22px;
-        border-radius: 24px;
-        background: radial-gradient(closest-side, var(--bg) 70%, color-mix(in oklab, var(--bg) 0%, transparent));
+        padding: 12px 24px;
       }
       #ending h2 {
         margin: 0;
-        font: 600 clamp(34px, 5vw, 60px) / 1.05 var(--display);
+        font: 600 clamp(34px, 4.6vw, 56px) / 1.05 var(--display);
         text-wrap: balance;
       }
       #ending p {
@@ -313,8 +411,8 @@
         z-index: 2;
         right: 4vw;
         bottom: 5vh;
-        width: 220px;
-        height: 170px;
+        width: 230px;
+        height: 180px;
         opacity: 0;
         pointer-events: none;
       }
@@ -333,60 +431,62 @@
           translate: 0 0;
         }
       }
+      /* Cut paper with a white edge, laid by hand. */
       .cut {
         position: absolute;
         background: var(--c);
-        box-shadow: 2px 3px 0 rgb(0 0 0 / 0.18);
+        box-shadow:
+          0 0 0 4px #fff,
+          0 10px 18px -10px rgb(0 0 0 / 0.4);
       }
       .cut.a {
-        --c: color-mix(in oklab, var(--clay) 85%, var(--bg));
-        inset: 18px 36px 40px 10px;
-        rotate: -4deg;
+        --c: color-mix(in oklab, var(--iris) 42%, #fff);
+        inset: 16px 40px 46px 8px;
+        rotate: -5deg;
         clip-path: polygon(2% 6%, 97% 0, 100% 88%, 6% 100%, 0 52%);
       }
       .cut.b {
-        --c: color-mix(in oklab, var(--gold) 80%, var(--bg));
-        inset: 46px 6px 18px 70px;
-        rotate: 5deg;
+        --c: color-mix(in oklab, var(--gold) 48%, #fff);
+        inset: 44px 4px 16px 74px;
+        rotate: 6deg;
         clip-path: polygon(0 10%, 92% 0, 100% 94%, 8% 100%);
       }
       .cut.c {
-        --c: var(--paper);
-        inset: 58px 30px 26px 26px;
+        --c: #fcfbfb;
+        inset: 58px 30px 26px 24px;
         rotate: -1.5deg;
         display: grid;
         place-content: center;
         text-align: center;
-        clip-path: polygon(1% 3%, 99% 0, 98% 97%, 0 100%);
       }
       .cut.c small {
         display: block;
         font: 600 10px/1 var(--mono);
         letter-spacing: 0.14em;
         text-transform: uppercase;
-        color: var(--muted);
+        color: #635c54;
       }
       .cut.c span {
         display: block;
         margin-top: 6px;
         font: 600 20px/1.1 var(--display);
-        color: #2a2622;
+        color: #2f2c27;
       }
       .cut.c em {
         display: block;
         margin-top: 6px;
         font: 11px/1.3 var(--text);
-        color: #6c6256;
+        color: #635c54;
         font-style: normal;
       }
       #chapters {
         position: fixed;
         z-index: 2;
-        left: 14px;
+        left: 12px;
         top: 50%;
         translate: 0 -50%;
         display: grid;
-        gap: 6px;
+        gap: 2px;
         list-style: none;
         margin: 0;
         padding: 0;
@@ -394,20 +494,26 @@
       #chapters button {
         all: unset;
         cursor: pointer;
-        display: block;
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        border: 1.5px solid var(--ink);
-        opacity: 0.45;
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
       }
-      #chapters button[aria-current='step'] {
+      #chapters button::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        border: 1px solid var(--graphite);
+      }
+      #chapters button[aria-current='step']::before {
         background: var(--ink);
-        opacity: 1;
+        border-color: var(--ink);
       }
       #chapters button:focus-visible {
-        outline: 2px solid var(--clay);
-        outline-offset: 3px;
+        outline: 2px solid var(--blue);
+        outline-offset: 0;
+        border-radius: 50%;
       }
       .sr-only {
         position: absolute;
@@ -420,6 +526,10 @@
         white-space: nowrap;
       }
       @media (max-width: 899px) {
+        /* Pinned to the lower edge, a caption shows only in its own chapter. */
+        .beat:not([data-current]) .caption {
+          visibility: hidden;
+        }
         .caption {
           width: auto;
           margin: 0 4vw;
@@ -427,10 +537,16 @@
           bottom: 3vh;
           position: sticky;
         }
-        #brand {
-          max-width: 64vw;
+        #brand p,
+        #brand .tagline {
+          display: none;
         }
-        #chapters {
+        #actions {
+          top: 40px;
+        }
+        #chapters,
+        #tag-data,
+        #tag-world {
           display: none;
         }
         #collage {
@@ -449,21 +565,21 @@
     <noscript>
       <p>
         Theorem. The user agent. Explore an idea, build something, keep going.
-        This page is an interactive Theorem publication: a live workspace, a
-        drawn world and a short tour. It needs JavaScript; the text version of
-        the page is shown below it.
+        This page is an interactive Theorem publication: a live composer, a
+        drawn world with a part you can edit, and a short tour. It needs
+        JavaScript; the text version of the page is shown below it.
       </p>
     </noscript>
     <canvas id="world" aria-hidden="true"></canvas>
 
     <header id="brand">
-      <h1>Theorem. The user agent.</h1>
+      <h1>Theorem.<span class="tagline"> The user agent.</span></h1>
       <p>Explore an idea. Build something. Keep going.</p>
-      <div class="actions">
-        <button id="skip" class="chip" type="button">Skip to the workspace</button>
-        <button id="motion" class="chip" type="button">Pause motion</button>
-      </div>
     </header>
+    <div id="actions">
+      <button id="skip" type="button">Skip to the work</button>
+      <button id="motion" type="button">Pause motion</button>
+    </div>
 
     <ol id="chapters" aria-label="Chapters"></ol>
 
@@ -477,8 +593,31 @@
       <ol id="code-lines"></ol>
     </aside>
 
+    <div id="tag-flange" class="tag" role="note">
+      <div class="kicker">Design something · Parametric CAD</div>
+      <p id="tag-flange-text"></p>
+    </div>
+    <div id="tag-data" class="tag" role="note">
+      <div class="kicker">Investigate data</div>
+      <p>
+        This page's own program: its objective at each step it took to draw
+        the words. Gold: where it settled.
+      </p>
+    </div>
+    <div id="tag-world" class="tag" role="note">
+      <div class="kicker">Create a world · Procedural</div>
+      <p id="tag-world-text"></p>
+      <button id="reseed" type="button">Grow another</button>
+    </div>
+
     <div id="slot-workspace" class="slot" aria-hidden="true">
-      The live Theorem workspace appears here when this page is shown by Theorem.
+      The conversation appears here when this page is shown by Theorem.
+    </div>
+    <div id="slot-composer" class="slot" aria-hidden="true">
+      The Theorem composer appears here when this page is shown by Theorem.
+    </div>
+    <div id="slot-part" class="slot" aria-hidden="true">
+      A live CADrs part is drawn here when this page is shown by Theorem.
     </div>
     <div id="slot-expand" class="slot" aria-hidden="true">
       <div>
@@ -492,29 +631,28 @@
       <section class="beat" data-beat="arrival" aria-labelledby="t-arrival">
         <h2 id="t-arrival" class="sr-only" tabindex="-1">Hello, world.</h2>
         <p class="sr-only">
-          A program is drawing the words "Hello, world." out of a thousand
-          points of ink. The program and its live values are shown at the
-          bottom of the page.
+          A program is drawing the words "Hello, world." out of two thousand
+          points of ink. Points still finding their place are violet, points
+          arriving flash gold, and points at rest are dark. The program and its
+          live values are shown at the bottom of the page.
         </p>
       </section>
       <section class="beat" data-beat="reveal" aria-labelledby="t-reveal">
-        <h2 id="t-reveal" class="sr-only" tabindex="-1">Where it lives</h2>
-        <p id="reveal-line">That was made here. This is a working place, not a film.</p>
+        <h2 id="t-reveal" class="sr-only" tabindex="-1">Pull back</h2>
+        <p id="reveal-line">That was made here, by a program you can read. This is a working place, not a film.</p>
       </section>
       <section class="beat" data-beat="work" aria-labelledby="t-work">
-        <div class="caption">
-          <div class="kicker">Try an idea</div>
-          <h2 id="t-work" tabindex="-1">A real first prompt</h2>
-          <p>
-            The workspace is Theorem itself: the same conversation, composer and
-            branches you would use every day. Type your own idea or start from a
-            suggestion. Nothing is sent until you send it.
-          </p>
-          <p class="honest" id="work-note"></p>
-        </div>
+        <h2 id="t-work" class="sr-only" tabindex="-1">Somewhere to start</h2>
+        <p class="sr-only">
+          Ask Theorem anything in the composer, or start from a suggestion; a
+          suggestion fills the composer and nothing is sent until you send it.
+          On the ground: a flange you can edit, a plot of this page's own
+          program, and a town grown from a seed.
+        </p>
+        <p class="sr-only" id="work-note"></p>
       </section>
       <section class="beat" data-beat="expand" aria-labelledby="t-expand">
-        <div class="caption panel">
+        <div class="caption panel" style="--accent: var(--iris)">
           <div class="kicker">Xanadu</div>
           <h2 id="t-expand" tabindex="-1">Pull this idea out to explore it.</h2>
           <p>
@@ -529,7 +667,7 @@
         </div>
       </section>
       <section class="beat" data-beat="follow" aria-labelledby="t-follow">
-        <div class="caption">
+        <div class="caption" style="--accent: var(--gold)">
           <div class="kicker">1 · Follow an idea</div>
           <h2 id="t-follow" tabindex="-1">Every branch remembers its source.</h2>
           <p>
@@ -540,7 +678,7 @@
         </div>
       </section>
       <section class="beat" data-beat="understand" aria-labelledby="t-understand">
-        <div class="caption">
+        <div class="caption" style="--accent: var(--gold)">
           <div class="kicker">2 · Understand the world</div>
           <h2 id="t-understand" tabindex="-1">Sources stay attached to claims.</h2>
           <p>
@@ -549,23 +687,24 @@
           </p>
           <p class="honest">
             Authored example: this chapter describes the product. Research on
-            this page runs only through the live workspace above.
+            this page runs only through the live composer.
           </p>
         </div>
       </section>
       <section class="beat" data-beat="make" aria-labelledby="t-make">
-        <div class="caption">
+        <div class="caption" style="--accent: var(--blue)">
           <div class="kicker">3 · Make something</div>
           <h2 id="t-make" tabindex="-1">Programs you can see run.</h2>
           <p>
-            The words you saw at the top are a small App, drawn live by a GPU
-            program. This whole page is an App too, published as a Theorem
-            artifact that anyone can inspect.
+            The words at the top, the plot and the town are small programs
+            running in this page, and the flange is solved by the CADrs kernel.
+            The whole page is an App, published as a Theorem artifact that
+            anyone can inspect.
           </p>
         </div>
       </section>
       <section class="beat" data-beat="keep" aria-labelledby="t-keep">
-        <div class="caption">
+        <div class="caption" style="--accent: var(--moss-ink)">
           <div class="kicker">4 · Keep going</div>
           <h2 id="t-keep" tabindex="-1">Work stays together.</h2>
           <p>
@@ -576,17 +715,17 @@
         </div>
       </section>
       <section class="beat" data-beat="inspect" aria-labelledby="t-inspect">
-        <div class="caption">
+        <div class="caption" style="--accent: var(--blue)">
           <div class="kicker">Look closer</div>
           <h2 id="t-inspect" tabindex="-1">See how it is made, then change it.</h2>
           <p>
             Choose a light for the scene, or open the inspector to read the
             program's live stage, objective, compute kernel and surface state.
           </p>
-          <div class="presets" role="group" aria-label="Atmosphere">
-            <button class="chip" type="button" data-atmosphere="dawn">Dawn</button>
+          <div class="presets" role="group" aria-label="Light">
+            <button class="chip" type="button" data-atmosphere="dawn">Morning</button>
             <button class="chip" type="button" data-atmosphere="noon">Noon</button>
-            <button class="chip" type="button" data-atmosphere="dusk">Dusk</button>
+            <button class="chip" type="button" data-atmosphere="dusk">Evening</button>
             <button class="chip" type="button" data-atmosphere="night">Night</button>
           </div>
           <p class="honest" id="atmosphere-note"></p>
@@ -615,6 +754,70 @@
       </div>
     </figure>
 
+    <!--
+      The part on this page: a FeatureScript program and its parameters. The
+      host solves it on the CADrs kernel and draws it in the "cad-part"
+      surface; visitors' changes stay in their own browser.
+    -->
+    <script type="model/x-featurescript" data-part="flange">
+      {
+        "script": "function(context is Context, definition) {\n  var sketch = newSketchOnPlane(context, makeId(\"profile\"), { \"sketchPlane\" : plane(vector(0, 0, 0) * meter, vector(0, -1, 0), vector(1, 0, 0)) });\n  var r0 = definition.bore / 2;\n  var r1 = definition.hub / 2;\n  var r2 = definition.diameter / 2;\n  var t = definition.thickness;\n  var h = t + definition.hubHeight;\n  var corners = [vector(r0, 0 * meter), vector(r2, 0 * meter), vector(r2, t), vector(r1, t), vector(r1, h), vector(r0, h)];\n  for (var i = 0; i < 6; i += 1) {\n    skLineSegment(sketch, \"edge\" ~ i, { \"start\" : corners[i], \"end\" : corners[(i + 1) % 6] });\n  }\n  skSolve(sketch);\n  opRevolve(context, makeId(\"flange\"), {\n    \"entities\" : qSketchRegion(makeId(\"profile\")),\n    \"axis\" : line(vector(0, 0, 0) * meter, vector(0, 0, 1)),\n    \"angleForward\" : 360 * degree\n  });\n  var pitch = (r1 + r2) / 2;\n  for (var i = 0; i < definition.bolts; i += 1) {\n    var a = i * 360 / definition.bolts * degree;\n    fCylinder(context, makeId(\"bolt\" ~ i), {\n      \"bottomCenter\" : vector(pitch * cos(a), pitch * sin(a), -1 * millimeter),\n      \"topCenter\" : vector(pitch * cos(a), pitch * sin(a), t + 1 * millimeter),\n      \"radius\" : definition.boltHole / 2\n    });\n    opBoolean(context, makeId(\"cut\" ~ i), {\n      \"tools\" : qCreatedBy(makeId(\"bolt\" ~ i), EntityType.BODY),\n      \"targets\" : qCreatedBy(makeId(\"flange\"), EntityType.BODY),\n      \"operationType\" : BooleanOperationType.SUBTRACTION\n    });\n  }\n}",
+        "parameters": [
+          {
+            "name": "diameter",
+            "kind": "length",
+            "value": 120,
+            "min": 60,
+            "max": 300
+          },
+          {
+            "name": "thickness",
+            "kind": "length",
+            "value": 12,
+            "min": 4,
+            "max": 40
+          },
+          {
+            "name": "hub",
+            "kind": "length",
+            "value": 56,
+            "min": 30,
+            "max": 160
+          },
+          {
+            "name": "hubHeight",
+            "label": "Hub height",
+            "kind": "length",
+            "value": 18,
+            "min": 0,
+            "max": 80
+          },
+          {
+            "name": "bore",
+            "kind": "length",
+            "value": 34,
+            "min": 6,
+            "max": 120
+          },
+          {
+            "name": "bolts",
+            "kind": "count",
+            "value": 6,
+            "min": 3,
+            "max": 16
+          },
+          {
+            "name": "boltHole",
+            "label": "Bolt hole",
+            "kind": "length",
+            "value": 11,
+            "min": 3,
+            "max": 30
+          }
+        ]
+      }
+    </script>
+
     <script type="text/theorem-source" data-path="main.ts">
       import {
         EMPTY_VISITOR_WORK, IMMERSIVE_LIBRARY_PIN, beatAt, createVisitorWorkProjector, decodeSceneState,
@@ -629,20 +832,22 @@
       const clamp01 = (value: number) => Math.min(1, Math.max(0, value))
       const smooth = (value: number) => { const t = clamp01(value); return t * t * (3 - 2 * t) }
       const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+      /** A rise from `a` to `b`, held, then a fall from `c` to `d`, over a beat's progress. */
+      const bump = (t: number, a: number, b: number, c: number, d: number) => smooth((t - a) / (b - a)) * (1 - smooth((t - c) / (d - c)))
 
       // ------------------------------------------------------------------
       // Authored narrative: ten beats over normalized scroll (C5 timeline).
       // ------------------------------------------------------------------
       const BEATS: Array<[string, number, number]> = [
-        ['arrival', 0, 0.07], ['reveal', 0.07, 0.17], ['work', 0.17, 0.31], ['expand', 0.31, 0.43],
-        ['follow', 0.43, 0.51], ['understand', 0.51, 0.59], ['make', 0.59, 0.67], ['keep', 0.67, 0.75],
-        ['inspect', 0.75, 0.89], ['ending', 0.89, 1],
+        ['arrival', 0, 0.06], ['reveal', 0.06, 0.2], ['work', 0.2, 0.36], ['expand', 0.36, 0.46],
+        ['follow', 0.46, 0.53], ['understand', 0.53, 0.6], ['make', 0.6, 0.67], ['keep', 0.67, 0.74],
+        ['inspect', 0.74, 0.88], ['ending', 0.88, 1],
       ]
       const scene = parseTimeline({ v: 1, chapters: [{ id: 'landing', beats: BEATS.map(([id, a, b]) => ({ id, span: [a, b], layers: {} })) }] })
       if (!scene.ok) throw new Error(scene.issues.join('; '))
       const timeline = scene.timeline
       const BEAT_LABEL: Record<string, string> = {
-        arrival: 'Hello, world', reveal: 'Where it lives', work: 'A first prompt', expand: 'Expand an idea',
+        arrival: 'Hello, world', reveal: 'Pull back', work: 'Somewhere to start', expand: 'Expand an idea',
         follow: 'Follow an idea', understand: 'Understand the world', make: 'Make something', keep: 'Keep going',
         inspect: 'Look closer', ending: 'Keep what you started',
       }
@@ -665,15 +870,22 @@
       const progress = () => clamp01(scrollY / maxScroll())
 
       // ------------------------------------------------------------------
-      // Presentation kept by the page: beat and the visitor's atmosphere.
+      // Presentation kept by the page: beat, light and the visitor's town.
       // ------------------------------------------------------------------
       const kept = await theorem.state('landing')
-      type Atmosphere = { bg: string; ink: string; muted: string; clay: string; gold: string; paper: string; sun: string; ramp: string; label: string }
+      type Atmosphere = {
+        bg: string; edge: string; ink: string; muted: string; graphite: string; paper: string; card: string; line: string
+        iris: string; gold: string; goldInk: string; blue: string; haze: string; ramp: string; label: string
+      }
+      const DAY = { ink: '#2f2c27', muted: '#635c54', graphite: '#787872', paper: '#efede8', card: '#fcfbfb', line: '#e2deda', iris: '#6e629f', goldInk: '#795917', blue: '#3379b3', ramp: ' .:-=+*#%@' }
       const ATMOSPHERES: Record<string, Atmosphere> = {
-        dawn: { bg: '#efe6d6', ink: '#2a2622', muted: '#6c6256', clay: '#9a4a3a', gold: '#b8923f', paper: '#f7f0e3', sun: '#e8b57c', ramp: ' .,:-=+*#%', label: 'dawn' },
-        noon: { bg: '#f5eedf', ink: '#1d1a17', muted: '#5f574c', clay: '#7e3b2e', gold: '#a8842f', paper: '#fbf6ec', sun: '#f0cf8a', ramp: ' .:-=+*#%@', label: 'noon' },
-        dusk: { bg: '#2c2331', ink: '#ece1cf', muted: '#b8a99a', clay: '#d98262', gold: '#d9b36c', paper: '#3a2f40', sun: '#e07a52', ramp: ' .:;=+x%#@', label: 'dusk' },
-        night: { bg: '#141319', ink: '#dcd3c3', muted: '#9a9184', clay: '#c46d55', gold: '#c9a35a', paper: '#201e27', sun: '#c9c2b0', ramp: ' .\'`:;=*#@', label: 'night' },
+        dawn: { ...DAY, bg: '#f8f7f4', edge: '#f0efeb', gold: '#ad873c', haze: '120 120 114', label: 'morning' },
+        noon: { ...DAY, bg: '#fafaf8', edge: '#f3f3f0', gold: '#b39448', haze: '128 128 124', label: 'noon' },
+        dusk: { ...DAY, bg: '#f6f3ef', edge: '#ece6df', gold: '#a8763a', haze: '126 112 104', label: 'evening' },
+        night: {
+          bg: '#1b1a18', edge: '#121110', ink: '#ecebe6', muted: '#b5b0a6', graphite: '#8a8a83', paper: '#24221f', card: '#24221f',
+          line: '#3a3833', iris: '#a99dd4', gold: '#d0ad62', goldInk: '#d0ad62', blue: '#7fb3dc', haze: '200 196 186', ramp: " .'`:;=*#@", label: 'night',
+        },
       }
       let atmosphereId = typeof kept.get('atmosphere') === 'string' && ATMOSPHERES[kept.get('atmosphere') as string] ? (kept.get('atmosphere') as string) : 'dawn'
       let atmosphereChosen = kept.get('atmosphere') !== undefined
@@ -682,12 +894,15 @@
         const a = atmosphere()
         const root = document.documentElement
         root.dataset.atmosphere = atmosphereId
-        for (const [name, value] of Object.entries({ bg: a.bg, ink: a.ink, muted: a.muted, clay: a.clay, gold: a.gold, paper: a.paper }))
+        for (const [name, value] of Object.entries({
+          bg: a.bg, ink: a.ink, muted: a.muted, graphite: a.graphite, paper: a.paper, card: a.card, line: a.line,
+          iris: a.iris, gold: a.gold, 'gold-ink': a.goldInk, blue: a.blue,
+        }))
           root.style.setProperty(`--${name}`, value)
         for (const button of document.querySelectorAll<HTMLButtonElement>('[data-atmosphere]'))
           button.setAttribute('aria-pressed', String(button.dataset.atmosphere === atmosphereId))
         $('atmosphere-note').textContent = atmosphereChosen
-          ? `You chose ${a.label}. It is kept for this page in this browser, and the ending is drawn in it.`
+          ? `You chose ${a.label} light. It is kept for this page in this browser, and the ending is drawn in it.`
           : 'Choose a light. The choice is kept for this page and changes the ending.'
         requestDraw()
       }
@@ -699,8 +914,22 @@
           applyAtmosphere()
           render()
         })
+      /** `rgb(... / alpha)` for a hex colour or an "r g b" triple. */
+      function tint(color: string, alpha: number) {
+        if (!color.startsWith('#')) return `rgb(${color} / ${alpha})`
+        const n = parseInt(color.slice(1), 16)
+        return `rgb(${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255} / ${alpha})`
+      }
+      /** Two hex colours mixed: 0 is the first, 1 the second. */
+      function mix(from: string, to: string, t: number) {
+        const a = parseInt(from.slice(1), 16), b = parseInt(to.slice(1), 16)
+        const channel = (shift: number) => Math.round(lerp((a >> shift) & 255, (b >> shift) & 255, t))
+        return `rgb(${channel(16)} ${channel(8)} ${channel(0)})`
+      }
 
       // #hero-program-begin
+      /** Residuals, in half-widths of the message: arriving within this, at rest within the next. */
+      const ARRIVING = 0.06, AT_REST = 0.008
       /** Stage 1, sample: the letterforms of the message become target points. */
       function sampleLetterforms(text: string, count: number, seed: number): Float32Array {
         const raster = document.createElement('canvas')
@@ -738,17 +967,20 @@
       async function relax(engine: LumaGradientDescentEngine | CpuRelaxer, steps: number) {
         return engine.step(steps)
       }
-      /** Stage 4, deposit: points fall into the glyph grid; a cell's ink picks its glyph. */
-      function deposit(points: Float32Array, grid: Float32Array, columns: number, rows: number, toCell: (x: number, y: number) => [number, number]) {
+      /** Stage 4, deposit: points fall into the glyph grid, inking one of three channels by how far each still has to go. */
+      function deposit(points: Float32Array, targets: Float32Array, ink: Array<Float32Array>, columns: number, rows: number, toCell: (x: number, y: number) => [number, number]) {
         for (let i = 0; i < points.length; i += 2) {
+          const residual = Math.hypot(points[i]! - targets[i]!, points[i + 1]! - targets[i + 1]!)
+          const grid = ink[residual > ARRIVING ? 0 : residual > AT_REST ? 1 : 2]!
           const [cx, cy] = toCell(points[i]!, points[i + 1]!)
           const gx = Math.round(cx), gy = Math.round(cy)
           if (gx < 0 || gy < 0 || gx >= columns || gy >= rows) continue
-          grid[gy * columns + gx] += 1
-          if (gx > 0) grid[gy * columns + gx - 1] += 0.35
-          if (gx < columns - 1) grid[gy * columns + gx + 1] += 0.35
-          if (gy > 0) grid[(gy - 1) * columns + gx] += 0.25
-          if (gy < rows - 1) grid[(gy + 1) * columns + gx] += 0.25
+          const at = gy * columns + gx
+          grid[at] += 1
+          if (gx > 0) grid[at - 1] += 0.35
+          if (gx < columns - 1) grid[at + 1] += 0.35
+          if (gy > 0) grid[at - columns] += 0.25
+          if (gy < rows - 1) grid[at + columns] += 0.25
         }
       }
       // #hero-program-end
@@ -785,8 +1017,8 @@
       }
 
       // ------------------------------------------------------------------
-      // The hero program, run: two words, 512 points each (the kernel's 1024
-      // dimensions per engine), relaxed on the GPU when WebGPU is present.
+      // The hero program, run: two words, 512 points per engine (the
+      // kernel's 1024 dimensions), relaxed on the GPU when WebGPU is present.
       // ------------------------------------------------------------------
       const HERO_TEXT = 'Hello,\nworld.'
       const POINTS_PER_ENGINE = 512
@@ -807,6 +1039,9 @@
       let positions = Float32Array.from(starts)
       let objective: number | null = null
       let stepCount = 0
+      let settledAt: number | null = null
+      /** The program's objective at each step it took: drawn as the data module on the ground. */
+      const history: Array<[number, number]> = []
       let backend = 'starting'
       let gpuReason = ''
       let shaderSha = ''
@@ -846,7 +1081,9 @@
           })
           objective = total
           stepCount = results[0]!.step
-          if (total < SETTLED || motionPaused) stage = 'settle'
+          history.push([stepCount, total])
+          if (history.length > 1600) history.splice(0, history.length, ...history.filter((_, i) => i % 2 === 0))
+          if (total < SETTLED || motionPaused) { stage = 'settle'; settledAt = stepCount }
         } catch (error) {
           // A lost device keeps the last positions and finishes on the CPU, labelled.
           gpuReason = reason(error)
@@ -892,12 +1129,57 @@
       showStage()
 
       // ------------------------------------------------------------------
+      // The town: grown from a seed by three rules, kept per visitor.
+      // ------------------------------------------------------------------
+      const TOWN = 5
+      let townSeed = typeof kept.get('town') === 'number' ? (kept.get('town') as number) : 7
+      /** Rule 1, terrain: smooth noise from the seed sets each lot's height (0-3).
+       *  Rule 2, streets: the middle row and column stay open.
+       *  Rule 3, towers: a lot taller than all four neighbours grows two more floors. */
+      function growTown(seed: number): Array<number> {
+        const random = mulberry32(seed)
+        const lattice = Array.from({ length: 9 }, () => random())
+        const noise = (i: number, j: number) => {
+          const u = (i / (TOWN - 1)) * 2, v = (j / (TOWN - 1)) * 2
+          const i0 = Math.min(1, Math.floor(u)), j0 = Math.min(1, Math.floor(v))
+          const fu = smooth(u - i0), fv = smooth(v - j0)
+          const at = (a: number, b: number) => lattice[(j0 + b) * 3 + i0 + a]!
+          return lerp(lerp(at(0, 0), at(1, 0), fu), lerp(at(0, 1), at(1, 1), fu), fv)
+        }
+        const heights = Array.from({ length: TOWN * TOWN }, (_, k) => {
+          const i = k % TOWN, j = Math.floor(k / TOWN)
+          if (i === 2 || j === 2) return 0
+          return Math.floor(noise(i, j) * 3.99)
+        })
+        const height = (i: number, j: number) => (i < 0 || j < 0 || i >= TOWN || j >= TOWN ? 0 : heights[j * TOWN + i]!)
+        return heights.map((h, k) => {
+          const i = k % TOWN, j = Math.floor(k / TOWN)
+          return h > 0 && [height(i - 1, j), height(i + 1, j), height(i, j - 1), height(i, j + 1)].every((n) => n < h) ? h + 2 : h
+        })
+      }
+      let town = growTown(townSeed)
+      const showTown = () => {
+        const lots = town.filter((h) => h > 0).length, towers = town.filter((h) => h > 3).length
+        $('tag-world-text').textContent = `Grown from seed ${townSeed} by three rules: ${lots} lots, ${towers === 1 ? 'one tower' : `${towers} towers`}.`
+      }
+      $('reseed').addEventListener('click', () => {
+        townSeed += 1
+        town = growTown(townSeed)
+        quietly(kept.set('town', townSeed))
+        showTown()
+        requestDraw()
+        render()
+      })
+      showTown()
+
+      // ------------------------------------------------------------------
       // Visitor work: projected from the host's scene events (C5), never from prose.
       // ------------------------------------------------------------------
       let projector: ReturnType<typeof createVisitorWorkProjector> | null = null
       theorem.immersive.onEvent((event) => {
         projector ??= createVisitorWorkProjector({ workspace: event.workspace })
         projector.apply(event)
+        placeSlots()
         render()
         requestDraw()
       })
@@ -905,55 +1187,117 @@
       const metrics = () => workMetrics(work())
 
       // ------------------------------------------------------------------
-      // Host surfaces: the live workspace and Expand here, laid out per beat.
+      // The camera: one continuous shot, read from the scroll position.
       // ------------------------------------------------------------------
       type Rect = { x: number; y: number; width: number; height: number }
       const NONE: Rect = { x: 0, y: 0, width: 0, height: 0 }
       const wide = () => innerWidth >= 900
-      function workspaceRect(beat: string, t: number): Rect {
-        const W = innerWidth, H = innerHeight
-        if (beat === 'arrival' || (beat === 'reveal' && t < 0.75)) return NONE
-        if (!wide()) {
-          if (beat === 'ending') return { x: W * 0.04, y: H * 0.05, width: W * 0.92, height: H * 0.4 }
-          return { x: W * 0.04, y: H * 0.11, width: W * 0.92, height: H * (beat === 'expand' || beat === 'follow' ? 0.5 : 0.62) }
-        }
-        const resting = { x: Math.max(64, W * 0.06), y: H * 0.13, width: Math.min(600, W * 0.44), height: H * 0.8 }
-        // The move to the upper third happens at the end of Look closer, so the
-        // ending opens already composed.
-        const k = beat === 'ending' ? 1 : beat === 'inspect' ? smooth((t - 0.8) / 0.2) : 0
-        if (k <= 0) return resting
-        const width = Math.min(760, W * 0.84)
-        const top = { x: (W - width) / 2, y: H * 0.05, width, height: H * 0.38 }
-        return { x: lerp(resting.x, top.x, k), y: lerp(resting.y, top.y, k), width: lerp(resting.width, top.width, k), height: lerp(resting.height, top.height, k) }
+      type Shot = { beat: string; t: number; order: number; pull: number; land: number; modules: number; pan: number; horizon: number; gap: number; groundTop: number }
+      function shotAt(): Shot {
+        const at = beatAt(timeline, progress())
+        const beat = at?.beat ?? 'arrival', t = at?.t ?? 0
+        const H = innerHeight
+        const order = BEATS.findIndex(([id]) => id === beat)
+        // Pull back: the message recedes into the sun while the dunes rise.
+        const pull = beat === 'arrival' ? 0 : beat === 'reveal' ? smooth(t / 0.85) : 1
+        // Then the camera tilts down onto the drafting ground.
+        const land = beat === 'arrival' ? 0 : beat === 'reveal' ? smooth((t - 0.42) / 0.5) : 1
+        const rise = beat === 'arrival' ? 0 : beat === 'reveal' ? smooth(t / 0.5) : 1
+        // After the landscape the modules step back, and the ground drifts as the chapters pass.
+        const modules = order <= 2 ? 1 : beat === 'expand' ? 1 - smooth(t / 0.35) : 0
+        const pan = order <= 2 ? 0 : Math.min(order - 3 + t, 6) * innerWidth * 0.045
+        const horizon = lerp(lerp(H * 1.14, H * 0.56, rise), H * 0.235, land)
+        const gap = lerp(H * 0.075, H * 0.021, land)
+        const groundTop = lerp(H * 1.08, horizon + gap * 4 + 14, land)
+        return { beat, t, order, pull, land, modules, pan, horizon, gap, groundTop }
       }
-      function expandRect(beat: string, t = 0): Rect {
+
+      // ------------------------------------------------------------------
+      // Host surfaces: the composer, the conversation, Expand here and the part.
+      // ------------------------------------------------------------------
+      const COMPOSER_WIDTH = 640
+      /** The composer's height before anything is sent: heading, field and three starting points. */
+      const COMPOSER_OPEN = 348
+      const COMPOSER_OPEN_NARROW = 410
+      const COMPOSER_STARTED = 176
+      function composerRect(s: Shot): Rect {
         const W = innerWidth, H = innerHeight
-        const shown = ['expand', 'follow', 'understand', 'make', 'keep'].includes(beat) || (beat === 'inspect' && t < 0.8 && metrics().branches > 0)
+        if (s.beat === 'arrival' || (s.beat === 'reveal' && s.land < 0.3)) return NONE
+        const height = metrics().admitted ? COMPOSER_STARTED : wide() ? COMPOSER_OPEN : COMPOSER_OPEN_NARROW
+        // During the tilt it rides on the ground with everything else.
+        const drop = (1 - s.land) * H * 0.9
+        if (!wide()) return { x: 10, y: H - height - 10 + drop, width: W - 20, height }
+        const width = Math.min(COMPOSER_WIDTH, W - 48)
+        if (s.beat === 'reveal' || s.beat === 'work') return { x: (W - width) / 2, y: H - height - 24 + drop, width, height }
+        if (s.beat === 'ending') return { x: (W - width) / 2, y: H * 0.46, width, height: Math.min(height, H * 0.5) }
+        const side = Math.min(560, W * 0.42)
+        return { x: Math.max(56, W * 0.05), y: H - height - 24, width: side, height }
+      }
+      function threadRect(s: Shot): Rect {
+        const W = innerWidth, H = innerHeight
+        if (!metrics().admitted || s.order < 2 || s.beat === 'ending') return NONE
+        const composer = composerRect(s)
+        if (!wide()) return { x: W * 0.03, y: H * 0.06, width: W * 0.94, height: Math.max(0, composer.y - H * 0.06 - 10) }
+        if (s.beat === 'work') {
+          const top = H * 0.11
+          return { x: Math.max(40, W * 0.035), y: top, width: Math.min(500, W * 0.33), height: Math.max(180, composer.y - top - 20) }
+        }
+        const top = H * 0.08
+        return { x: Math.max(56, W * 0.05), y: top, width: Math.min(560, W * 0.42), height: Math.max(180, composer.y - top - 16) }
+      }
+      function expandRect(s: Shot): Rect {
+        const W = innerWidth, H = innerHeight
+        const shown = ['expand', 'follow', 'understand', 'make', 'keep'].includes(s.beat) || (s.beat === 'inspect' && s.t < 0.8 && metrics().branches > 0)
         if (!shown) return NONE
         if (!wide()) return { x: W * 0.04, y: H * 0.64, width: W * 0.92, height: H * 0.3 }
-        return { x: W * 0.56, y: H * 0.48, width: Math.min(540, W * 0.39), height: H * 0.47 }
+        return { x: W * 0.56, y: H * 0.5, width: Math.min(520, W * 0.38), height: H * 0.44 }
+      }
+      /** The part's slot and the plinth under it. The plinth sits where the host's
+       *  fit puts the part's base: 80% of the slot's width, 78% of its drawing
+       *  height, a 44 px caption below, for a 120 mm flange 30 mm tall. */
+      function flangeLayout(s: Shot) {
+        const W = innerWidth, H = innerHeight
+        let slot: Rect
+        if (!wide()) {
+          const top = 88, composerTop = H - COMPOSER_OPEN_NARROW - 10
+          slot = { x: W * 0.04, y: top, width: W * 0.92, height: Math.max(200, Math.min(340, composerTop - 12 - top)) }
+        }
+        else {
+          const composerTop = H - COMPOSER_OPEN - 24
+          const height = Math.max(240, Math.min(380, composerTop - 16 - H * 0.1))
+          const width = Math.min(460, W * 0.32)
+          slot = { x: W * 0.75 - width / 2, y: composerTop - 16 - height, width, height }
+        }
+        const drawing = slot.height - 44
+        const scale = Math.min((slot.width * 0.8) / 147, (drawing * 0.78) / 115)
+        const drop = (1 - s.land) * H * 0.9
+        slot.y += drop
+        const pad = { cx: slot.x + slot.width / 2 - s.pan, cy: slot.y + drawing / 2 + 15 * scale, size: 100 * scale }
+        const shown = (s.beat === 'work' || (s.beat === 'reveal' && s.land > 0.35)) && s.modules > 0
+        return { slot: shown ? slot : NONE, pad }
       }
       const round = (r: Rect) => ({ x: Math.max(0, Math.round(r.x)), y: Math.max(0, Math.round(r.y)), width: Math.max(0, Math.round(r.width)), height: Math.max(0, Math.round(r.height)), unit: 'px' as const })
-      const SLOTS = [
-        { name: 'workspace', kind: 'thread' as const, element: $('slot-workspace') },
-        { name: 'expand-here', kind: 'xanadu-branch' as const, element: $('slot-expand'), requires: ['xanadu.expand'] },
+      const SLOTS: Array<{ name: string; kind: 'thread' | 'composer' | 'xanadu-branch' | 'cad-part'; element: HTMLElement; requires?: Array<string>; part?: string }> = [
+        { name: 'workspace', kind: 'thread', element: $('slot-workspace') },
+        { name: 'composer', kind: 'composer', element: $('slot-composer') },
+        { name: 'expand-here', kind: 'xanadu-branch', element: $('slot-expand'), requires: ['xanadu.expand'] },
+        { name: 'flange', kind: 'cad-part', element: $('slot-part'), part: 'flange' },
       ]
       let surfaces: { epoch: number; slots: ReadonlyArray<{ name: string; status: string; reason?: string }> } | null = null
       let surfacesRefusal: string | null = null
       const lastBounds = new Map<string, string>()
+      const mounted = (name: string) => surfaces?.slots.some((one) => one.name === name && one.status === 'mounted') ?? false
       const rects = () => {
-        const at = beatAt(timeline, progress())
-        const beat = at?.beat ?? 'arrival', t = at?.t ?? 0
-        return { workspace: workspaceRect(beat, t), 'expand-here': expandRect(beat, t) } as Record<string, Rect>
+        const s = shotAt()
+        return { workspace: threadRect(s), composer: composerRect(s), 'expand-here': expandRect(s), flange: flangeLayout(s).slot } as Record<string, Rect>
       }
       function placeSlots() {
         const now = rects()
         for (const slot of SLOTS) {
           const r = now[slot.name]!
           Object.assign(slot.element.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` })
-          const mounted = surfaces?.slots.some((one) => one.name === slot.name && one.status === 'mounted')
-          slot.element.dataset.shown = String(r.width > 0 && !mounted)
-          if (!surfaces || !mounted) continue
+          slot.element.dataset.shown = String(r.width > 0 && !mounted(slot.name))
+          if (!surfaces || !mounted(slot.name)) continue
           const bounds = round(r)
           const key = JSON.stringify(bounds)
           if (lastBounds.get(slot.name) === key) continue
@@ -964,8 +1308,8 @@
       async function declare() {
         const now = rects()
         lastBounds.clear()
-        const outcome = await theorem.surfaces.declare({ version: 1, slots: SLOTS.map(({ name, kind, requires }) => ({
-          name, kind, bounds: round(now[name]!), ...(requires && { requires }),
+        const outcome = await theorem.surfaces.declare({ version: 1, slots: SLOTS.map(({ name, kind, requires, part }) => ({
+          name, kind, bounds: round(now[name]!), ...(requires && { requires }), ...(part && { part }),
         })) })
         surfacesRefusal = outcome.ok ? null : outcome.code
         placeSlots()
@@ -1013,32 +1357,32 @@
       showMotion()
 
       function onBeat() {
-        const at = beatAt(timeline, progress())
-        const now = at?.beat ?? 'arrival'
+        const s = shotAt()
         for (const button of chapters.querySelectorAll<HTMLButtonElement>('button'))
-          if (button.dataset.beat === now) button.setAttribute('aria-current', 'step')
+          if (button.dataset.beat === s.beat) button.setAttribute('aria-current', 'step')
           else button.removeAttribute('aria-current')
-        const t = at?.t ?? 0
-        const arrival = now === 'arrival' || (now === 'reveal' && t < 0.4)
-        $('codeband').style.opacity = String(now === 'arrival' ? 1 : now === 'reveal' ? clamp01(1 - t * 2.5) : 0)
-        $('collage').dataset.shown = String(now === 'ending' && t > 0.25)
-        $('brand').style.opacity = String(arrival || now === 'ending' ? 1 : 0.85)
+        for (const section of document.querySelectorAll<HTMLElement>('.beat'))
+          section.toggleAttribute('data-current', section.dataset.beat === s.beat)
+        $('codeband').style.opacity = String(s.beat === 'arrival' ? 1 : s.beat === 'reveal' ? clamp01(1 - s.t * 3) : 0)
+        $('reveal-line').style.opacity = String(s.beat === 'reveal' ? bump(s.t, 0.08, 0.18, 0.36, 0.46) : 0)
+        $('collage').dataset.shown = String(s.beat === 'ending' && s.t > 0.25)
         placeSlots()
-        if (now === beat) return
-        beat = now
+        if (s.beat === beat) return
+        beat = s.beat
         const encoded = encodeSceneState(initialSceneState(beat))
         if (encoded.ok) quietly(kept.set('scene', encoded.text))
         render()
       }
 
       // ------------------------------------------------------------------
-      // The world: one canvas of glyphs. Camera, terrain, landmarks, X-ray.
+      // The world: one canvas. Glyphs for the message, the sun and the dune
+      // texture; ruled lines for the drafting ground and what stands on it.
       // ------------------------------------------------------------------
       const canvas = $<HTMLCanvasElement>('world')
       const context = canvas.getContext('2d')!
       let CW = 9, CH = 16, columns = 0, rows = 0, ratio = 1
       const monoFont = () => getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace'
-      let grid = new Float32Array(0)
+      let ink: Array<Float32Array> = []
       function resize() {
         ratio = Math.min(2, devicePixelRatio || 1)
         canvas.width = Math.round(innerWidth * ratio)
@@ -1048,94 +1392,157 @@
         CW = context.measureText('M').width
         columns = Math.ceil(innerWidth / CW)
         rows = Math.ceil(innerHeight / CH)
-        grid = new Float32Array(columns * rows)
+        ink = [0, 1, 2].map(() => new Float32Array(columns * rows))
         requestDraw()
       }
 
-      /** Where the hero stands in this beat: a large title, then a sign above the horizon, then setting. */
-      function camera(beat: string, t: number) {
-        const W = innerWidth, H = innerHeight
-        const full = { cx: W / 2, cy: H * 0.45, s: Math.min(W * 0.3, H * 0.52) }
-        const sign = { cx: wide() ? W * 0.585 : W * 0.5, cy: wide() ? H * 0.27 : H * 0.06, s: wide() ? Math.min(W * 0.05, 90) : 60 }
-        const set = { cx: wide() ? W * 0.16 : W * 0.5, cy: wide() ? H * 0.6 : H * 0.5, s: wide() ? 80 : 60 }
-        if (beat === 'arrival') return { ...full, reveal: 0 }
-        if (beat === 'reveal') { const k = smooth(t); return { cx: lerp(full.cx, sign.cx, k), cy: lerp(full.cy, sign.cy, k), s: lerp(full.s, sign.s, k), reveal: k } }
-        if (beat === 'ending') { const k = smooth(t / 0.3); return { cx: lerp(sign.cx, set.cx, k), cy: lerp(sign.cy, set.cy, k), s: lerp(sign.s, set.s, k), reveal: 1 } }
-        return { ...sign, reveal: 1 }
+      /** Where the message stands: a title filling the frame, then receding into the sun. */
+      function sunAt(s: Shot) {
+        const W = innerWidth, H = innerHeight, short = Math.min(W, H)
+        const r = lerp(short * 0.46, short * 0.085, s.pull)
+        return { x: W / 2, y: lerp(H * 0.45, s.horizon - r * 0.2, s.pull), r }
       }
-      const horizon = () => innerHeight * 0.46
+      function heroAt(s: Shot) {
+        const W = innerWidth, H = innerHeight
+        const sun = sunAt(s)
+        const full = { cx: W / 2, cy: H * 0.45, s: Math.min(W * 0.3, H * 0.52) }
+        return { cx: lerp(full.cx, sun.x, s.pull), cy: lerp(full.cy, sun.y, s.pull), s: lerp(full.s, sun.r * 0.82, s.pull) }
+      }
 
-      type Layer = { color: string; cells: Array<string> }
-      function blankLayer(color: string): Layer { return { color, cells: Array.from({ length: rows }, () => ' '.repeat(columns)) } }
+      type Layer = { color: string; alpha: number; cells: Array<string> }
+      function blankLayer(color: string, alpha = 1): Layer { return { color, alpha, cells: Array.from({ length: rows }, () => ' '.repeat(columns)) } }
       function put(layer: Layer, gx: number, gy: number, glyph: string) {
         if (gx < 0 || gy < 0 || gx >= columns || gy >= rows) return
         const row = layer.cells[gy]!
         layer.cells[gy] = row.slice(0, gx) + glyph + row.slice(gx + 1)
       }
+      function paint(layer: Layer) {
+        context.globalAlpha = layer.alpha
+        context.fillStyle = layer.color
+        for (let gy = 0; gy < rows; gy++) if (layer.cells[gy]!.trim()) context.fillText(layer.cells[gy]!, 0, gy * CH)
+        context.globalAlpha = 1
+      }
+
+      // Isometric ground: x runs down-right, y down-left, z up, as the part's own projection.
+      const C30 = Math.cos(Math.PI / 6)
+      type Point = [number, number]
+      const iso = (cx: number, cy: number, x: number, y: number, z = 0): Point => [cx + (x - y) * C30, cy + (x + y) * 0.5 - z]
+      function polygon(points: Array<Point>) {
+        context.beginPath()
+        points.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)))
+        context.closePath()
+      }
+      /** A face: card-coloured, shaded toward ink, ruled in stone. */
+      function face(points: Array<Point>, shade: number, alpha: number) {
+        const a = atmosphere()
+        polygon(points)
+        context.globalAlpha = alpha
+        context.fillStyle = a.card
+        context.fill()
+        if (shade > 0) { context.fillStyle = tint(a.ink, shade); context.fill() }
+        context.strokeStyle = tint(a.ink, 0.62)
+        context.lineWidth = 1
+        context.stroke()
+        context.globalAlpha = 1
+      }
+      /** A box standing on the ground at (x, y), `w` by `d`, `h` tall. */
+      function box(cx: number, cy: number, x: number, y: number, w: number, d: number, h: number, alpha: number) {
+        const p = (dx: number, dy: number, z: number) => iso(cx, cy, x + dx, y + dy, z)
+        face([p(0, d, 0), p(w, d, 0), p(w, d, h), p(0, d, h)], 0.05, alpha)
+        face([p(w, 0, 0), p(w, d, 0), p(w, d, h), p(w, 0, h)], 0.12, alpha)
+        face([p(0, 0, h), p(w, 0, h), p(w, d, h), p(0, d, h)], 0, alpha)
+      }
+      function plinth(cx: number, cy: number, size: number, alpha: number, depth = 12) {
+        box(cx, cy + depth, -size / 2, -size / 2, size, size, depth, alpha)
+      }
 
       let drawQueued = false
       function requestDraw() { if (!drawQueued) { drawQueued = true; requestAnimationFrame(draw) } }
-      let frameTime = 0
       function draw(time: number) {
         drawQueued = false
-        frameTime = time
         const a = atmosphere()
-        const at = beatAt(timeline, progress())
-        const now = at?.beat ?? 'arrival', t = at?.t ?? 0
-        const cam = camera(now, t)
+        const s = shotAt()
         const W = innerWidth, H = innerHeight
         context.setTransform(ratio, 0, 0, ratio, 0, 0)
-        context.fillStyle = a.bg
-        context.fillRect(0, 0, W, H)
         context.font = `${CH - 2}px ${monoFont()}`
         context.textBaseline = 'top'
 
-        const terrain = blankLayer(a.muted)
-        const accents = blankLayer(a.clay)
-        const gold = blankLayer(a.gold)
-        const hero = blankLayer(a.ink)
-        const ramp = a.ramp
-
-        // The sun behind the sign: a dithered disc that grows as the camera pulls back.
-        if (cam.reveal > 0) {
-          const radius = cam.s * 0.62 * cam.reveal
-          const cgx = cam.cx / CW, cgy = cam.cy / CH
-          for (let gy = Math.max(0, Math.floor(cgy - radius / CH)); gy <= Math.min(rows - 1, Math.ceil(cgy + radius / CH)); gy++)
-            for (let gx = Math.max(0, Math.floor(cgx - radius / CW)); gx <= Math.min(columns - 1, Math.ceil(cgx + radius / CW)); gx++) {
-              const d = Math.hypot((gx - cgx) * CW, (gy - cgy) * CH) / radius
-              if (d < 1 && ((gx * 7 + gy * 13) % (d < 0.7 ? 2 : 4) === 0)) put(gold, gx, gy, d < 0.55 ? '·' : '.')
-            }
+        // The environment: gallery white, a little deeper at the edges until the pull-back lifts it.
+        context.fillStyle = a.bg
+        context.fillRect(0, 0, W, H)
+        const edge = (1 - s.pull) * 0.8
+        if (edge > 0.01) {
+          const g = context.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.3, W / 2, H * 0.45, Math.hypot(W, H) * 0.62)
+          g.addColorStop(0, tint(a.edge, 0))
+          g.addColorStop(1, tint(a.edge, edge))
+          context.fillStyle = g
+          context.fillRect(0, 0, W, H)
         }
 
-        // Terrain: four dune lines, far to near, rising into view with the reveal.
-        const flyover = ['follow', 'understand', 'make', 'keep'].indexOf(now)
-        const pan = (flyover >= 0 ? flyover + t : now === 'inspect' || now === 'ending' ? 4 : 0) * 0.9 + scrollY * 0.0004
-        if (cam.reveal > 0) {
-          const rise = (1 - cam.reveal) * H * 0.7
-          const glyphs = ['.', '-', '~', '=']
-          for (let k = 0; k < 4; k++) {
-            const base = horizon() + k * H * 0.085 + rise
-            for (let gx = 0; gx < columns; gx++) {
-              const x = gx * CW
-              const ridge = base + Math.sin(x * (0.004 + k * 0.0021) + pan * (0.6 + k * 0.5) + k * 1.7) * (14 + k * 9) + Math.sin(x * 0.0113 + k * 4.1 + pan) * (5 + k * 3)
-              const top = Math.round(ridge / CH)
-              for (let gy = Math.max(0, top); gy < rows; gy++) {
-                const depth = gy - top
-                if (depth === 0) put(terrain, gx, gy, glyphs[k]!)
-                else if ((gx * (5 + k) + gy * 11) % (12 - k * 2) === 0) put(terrain, gx, gy, k > 2 ? ':' : '.')
-              }
-            }
+        // The sun: a soft warm glow and a dithered disc of gold glyphs.
+        const sun = sunAt(s)
+        const glow = context.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, sun.r * 1.9)
+        glow.addColorStop(0, tint(a.gold, 0.09))
+        glow.addColorStop(1, tint(a.gold, 0))
+        context.fillStyle = glow
+        context.fillRect(0, 0, W, H)
+        const solar = blankLayer(a.gold, 0.5)
+        const sgx = sun.x / CW, sgy = sun.y / CH
+        for (let gy = Math.max(0, Math.floor(sgy - sun.r / CH)); gy <= Math.min(rows - 1, Math.ceil(sgy + sun.r / CH)); gy++)
+          for (let gx = Math.max(0, Math.floor(sgx - sun.r / CW)); gx <= Math.min(columns - 1, Math.ceil(sgx + sun.r / CW)); gx++) {
+            const d = Math.hypot((gx - sgx) * CW, (gy - sgy) * CH) / sun.r
+            if (d < 1 && (gx * 7 + gy * 13) % (d < 0.6 ? 2 : d < 0.85 ? 3 : 5) === 0) put(solar, gx, gy, d < 0.5 ? '·' : '.')
+          }
+        paint(solar)
+
+        // The message, deposited by its program. Drawn before the dunes, so the sun and the words set together.
+        drawHero(s, time)
+
+        // Dunes: five hazy bands, far to near, each a little denser, rising from the lower edge.
+        const ridges = blankLayer(a.graphite, 0.42 * (1 - 0.6 * s.land))
+        for (let k = 0; k < 5; k++) {
+          const base = s.horizon + k * s.gap
+          if (base > H + 40) continue
+          const amp = (7 + k * 6) * (1 - 0.55 * s.land), drift = s.pan * 0.002 * (1 + k)
+          const ridge = (x: number) => base + Math.sin(x * (0.0029 + k * 0.0016) + k * 1.7 + drift) * amp + Math.sin(x * 0.0091 + k * 4.1 + drift) * amp * 0.35
+          context.beginPath()
+          context.moveTo(0, H)
+          for (let x = 0; x <= W + 8; x += 8) context.lineTo(x, ridge(x))
+          context.lineTo(W, H)
+          context.closePath()
+          context.fillStyle = `rgb(${a.haze} / ${(0.016 + k * 0.011) * (1 - 0.45 * s.land)})`
+          context.fill()
+          for (let gx = 0; gx < columns; gx++) {
+            const top = Math.round(ridge(gx * CW) / CH)
+            if ((gx + k) % 2 === 0) put(ridges, gx, top, k < 2 ? '.' : k < 4 ? '-' : '~')
+            if (k >= 2) for (let gy = top + 1; gy < Math.min(rows, top + 4); gy++) if ((gx * (5 + k) + gy * 11) % (13 - k * 2) === 0) put(ridges, gx, gy, '.')
           }
         }
+        paint(ridges)
 
-        // Flyover landmarks: features rise on the right as the camera passes.
-        if (cam.reveal >= 1 && now !== 'arrival') drawLandmarks(accents, terrain, gold, flyover, t, now)
+        // The drafting ground: it slides up as the camera tilts, and covers the near dunes.
+        if (s.land > 0) {
+          const fade = 46
+          const ground = context.createLinearGradient(0, s.groundTop - fade, 0, s.groundTop + fade)
+          ground.addColorStop(0, tint(a.bg, 0))
+          ground.addColorStop(1, tint(a.bg, 1))
+          context.fillStyle = ground
+          context.fillRect(0, s.groundTop - fade, W, H)
+          drawGrid(s)
+          drawModules(s, time)
+        }
+        drawWork(s)
 
-        // The visitor's own work, from scene events: an anchor per idea, a platform per branch.
-        drawWork(gold, accents)
+        if (stage !== 'settle') void relaxFrame()
+        // The message keeps a living edge; nothing else animates on its own.
+        if (!motionPaused && !document.hidden && (s.order <= 1 || stage !== 'settle'))
+          setTimeout(requestDraw, 33)
+      }
 
-        // The hero: positions from the program, deposited into the grid.
-        grid.fill(0)
+      function drawHero(s: Shot, time: number) {
+        const a = atmosphere()
+        const cam = heroAt(s)
+        for (const grid of ink) grid.fill(0)
         const jitter = motionPaused ? 0 : 1
         const toCell = (x: number, y: number): [number, number] => [(cam.cx + x * cam.s) / CW, (cam.cy + y * cam.s) / CH]
         let shown = positions
@@ -1147,99 +1554,169 @@
             shown[i + 1] += Math.cos(time * 0.0009 + i * 78.233) * 0.0035 * edge
           }
         }
-        deposit(shown, grid, columns, rows, toCell)
-        for (let gy = 0; gy < rows; gy++)
-          for (let gx = 0; gx < columns; gx++) {
-            const ink = grid[gy * columns + gx]!
-            if (ink <= 0) continue
-            put(hero, gx, gy, ramp[Math.min(ramp.length - 1, 1 + Math.floor(ink * 1.6))]!)
-          }
-
-        for (const layer of [terrain, gold, accents, hero]) {
-          context.fillStyle = layer.color
-          for (let gy = 0; gy < rows; gy++) if (layer.cells[gy]!.trim()) context.fillText(layer.cells[gy]!, 0, gy * CH)
+        deposit(shown, targets, ink, columns, rows, toCell)
+        // A cell takes the glyph of all its ink and the colour of its strongest channel.
+        // Receding, the same points crowd fewer cells, so ink is scaled by area; at rest
+        // in the sun the words take the sun's colour.
+        const fading = lerp(1, 0.7, s.pull)
+        const density = Math.min(1, (cam.s / heroAt({ ...s, pull: 0 }).s) ** 2 * 1.6)
+        const layers = [blankLayer(a.iris, fading), blankLayer(a.gold, fading), blankLayer(mix(a.ink, a.gold, smooth(s.pull * 1.4 - 0.3)), fading)]
+        const ramp = a.ramp
+        for (let at = 0; at < columns * rows; at++) {
+          const travelling = ink[0]![at]!, arriving = ink[1]![at]!, resting = ink[2]![at]!
+          const total = travelling + arriving + resting
+          if (total <= 0) continue
+          const channel = resting >= arriving && resting >= travelling ? 2 : arriving >= travelling ? 1 : 0
+          put(layers[channel]!, at % columns, Math.floor(at / columns), ramp[Math.min(ramp.length - 1, 1 + Math.floor(total * 1.6 * density))]!)
         }
-
-        if (stage !== 'settle') void relaxFrame()
-        // The hero keeps a living edge; nothing else animates on its own.
-        if (!motionPaused && !document.hidden && (now === 'arrival' || now === 'reveal' || stage !== 'settle'))
-          setTimeout(requestDraw, 33)
+        for (const layer of layers) paint(layer)
       }
 
-      function drawLandmarks(accents: Layer, terrain: Layer, gold: Layer, flyover: number, t: number, now: string) {
+      function drawGrid(s: Shot) {
+        const a = atmosphere()
         const W = innerWidth, H = innerHeight
-        const ground = horizon() + H * 0.2
-        const travel = flyover >= 0 ? flyover + t : now === 'inspect' || now === 'ending' ? 4 : -1
-        const features = [
-          { id: 'follow', at: 0, draw: (x: number, h: number) => paths(accents, x, ground, h) },
-          { id: 'understand', at: 1, draw: (x: number, h: number) => slabs(terrain, x, ground, h) },
-          { id: 'make', at: 2, draw: (x: number, h: number) => pillar(accents, gold, x, ground, h) },
-          { id: 'keep', at: 3, draw: (x: number, h: number) => { paths(accents, x - 60, ground, h * 0.6); pillar(accents, gold, x + 40, ground, h * 0.6) } },
-        ]
-        for (const feature of features) {
-          const offset = feature.at - travel
-          if (offset < -1.6 || offset > 1.4) continue
-          const x = (wide() ? W * 0.8 : W * 0.7) + offset * W * 0.36
-          const rise = smooth(1 - Math.abs(offset) * 0.9)
-          feature.draw(x, rise)
+        const step = 46
+        const ox = W / 2 - (s.pan % (step * 2 * C30)), oy = s.groundTop + step * 3
+        context.save()
+        context.beginPath()
+        context.rect(0, s.groundTop, W, H - s.groundTop)
+        context.clip()
+        const reach = Math.ceil((W + H * 2) / step)
+        for (let i = -reach; i <= reach; i++) {
+          context.strokeStyle = tint(a.graphite, (i % 5 === 0 ? 0.26 : 0.13) * s.land)
+          context.lineWidth = 1
+          context.beginPath()
+          let p = iso(ox, oy, i * step, -reach * step), q = iso(ox, oy, i * step, reach * step)
+          context.moveTo(p[0], p[1]); context.lineTo(q[0], q[1])
+          p = iso(ox, oy, -reach * step, i * step); q = iso(ox, oy, reach * step, i * step)
+          context.moveTo(p[0], p[1]); context.lineTo(q[0], q[1])
+          context.stroke()
         }
+        // The far ground dissolves into the haze.
+        const haze = context.createLinearGradient(0, s.groundTop, 0, s.groundTop + 120)
+        haze.addColorStop(0, tint(a.bg, 1))
+        haze.addColorStop(1, tint(a.bg, 0))
+        context.fillStyle = haze
+        context.fillRect(0, s.groundTop, W, 120)
+        context.restore()
       }
-      function paths(layer: Layer, x: number, ground: number, h: number) {
-        if (h <= 0.02) return
-        const gx = Math.round(x / CW), gy = Math.round(ground / CH)
-        const length = Math.round(10 * h)
-        for (let i = 0; i < length; i++) {
-          put(layer, gx + i, gy - i, '/')
-          if (i > length / 3) put(layer, gx + i + Math.round((i - length / 3) * 1.4), gy - i, '\\')
-          if (i > length / 2) put(layer, gx + i - Math.round((i - length / 2) * 1.2), gy - i, '|')
+
+      /** Pin a caption to a point: a ruled leader and a dot, and the label placed by its corner. */
+      function pin(tag: HTMLElement, at: Point, corner: Point, alpha: number) {
+        const a = atmosphere()
+        tag.style.transform = `translate(${Math.round(corner[0])}px, ${Math.round(corner[1])}px)`
+        tag.style.opacity = String(alpha)
+        tag.dataset.shown = String(alpha > 0.02)
+        if (alpha <= 0.02) return
+        const height = tag.offsetHeight
+        context.globalAlpha = alpha
+        context.strokeStyle = tint(a.ink, 0.7)
+        context.lineWidth = 1
+        context.beginPath()
+        const from: Point = [corner[0] + 18, corner[1] + height]
+        context.moveTo(from[0], from[1])
+        context.lineTo(at[0], at[1])
+        context.stroke()
+        context.fillStyle = a.ink
+        context.beginPath()
+        context.arc(at[0], at[1], 2.5, 0, Math.PI * 2)
+        context.fill()
+        context.globalAlpha = 1
+      }
+
+      // Once a conversation opens on the left, the landscape gives it room: the
+      // board under it and the introductions fade, and the town moves into the gap.
+      let room = 0
+      function drawModules(s: Shot, time: number) {
+        const a = atmosphere()
+        const W = innerWidth, H = innerHeight
+        const alpha = s.land * s.modules
+        const tagAlpha = (s.beat === 'work' ? 1 : s.beat === 'reveal' ? smooth((s.land - 0.75) / 0.25) : 0) * s.modules
+        const thread = threadRect(s)
+        const wanted = wide() && thread.width > 0 ? 1 : 0
+        room = motionPaused ? wanted : room + (wanted - room) * 0.12
+        if (Math.abs(wanted - room) < 0.005) room = wanted
+        else requestDraw()
+        const r = smooth(room)
+        const drop = (1 - s.land) * H * 0.9
+        const flange = flangeLayout(s)
+        if (alpha > 0.01) plinth(flange.pad.cx, flange.pad.cy, flange.pad.size, alpha)
+        const slot = flange.slot.width ? flange.slot : null
+        const flangeTag = $('tag-flange')
+        const flangeTop = (slot?.y ?? flange.pad.cy - 200) - flangeTag.offsetHeight - 10
+        pin(flangeTag, iso(flange.pad.cx, flange.pad.cy, flange.pad.size * 0.46, -flange.pad.size * 0.3),
+          [Math.min(W - 240, (slot ? slot.x + slot.width : flange.pad.cx + 230) - 228), Math.max(64, flangeTop)], wide() ? tagAlpha : 0)
+        if (!wide()) { pin($('tag-data'), [0, 0], [0, 0], 0); pin($('tag-world'), [0, 0], [0, 0], 0); return }
+
+        // Data: the hero program's objective per step, on a board standing on its plinth.
+        const data = { cx: W * 0.165 - s.pan, cy: H * 0.5 + drop, size: Math.min(130, W * 0.1) }
+        const dataAlpha = alpha * (1 - r)
+        if (dataAlpha > 0.01) {
+          const alpha = dataAlpha
+          plinth(data.cx, data.cy, data.size, alpha)
+          const half = data.size * 0.46, tall = data.size * 0.86
+          const board = (u: number, v: number) => iso(data.cx, data.cy, lerp(-half, half, u), 0, 6 + v * tall)
+          face([board(0, 0), board(1, 0), board(1, 1), board(0, 1)], 0, alpha)
+          context.globalAlpha = alpha
+          context.strokeStyle = tint(a.graphite, 0.22)
+          for (let k = 1; k < 4; k++) { const [x0, y0] = board(0, k / 4), [x1, y1] = board(1, k / 4); context.beginPath(); context.moveTo(x0, y0); context.lineTo(x1, y1); context.stroke() }
+          if (history.length > 1) {
+            const last = history[history.length - 1]![0]
+            const logs = history.map(([, o]) => Math.log10(Math.max(o, 1e-9)))
+            const hi = Math.max(...logs), lo = Math.min(Math.log10(SETTLED) - 0.3, ...logs)
+            const at = (step: number, o: number) => board(0.04 + 0.92 * (step / last), 0.08 + 0.84 * ((Math.log10(Math.max(o, 1e-9)) - lo) / (hi - lo || 1)))
+            context.strokeStyle = a.ink
+            context.lineWidth = 1.25
+            context.beginPath()
+            history.forEach(([step, o], i) => { const [x, y] = at(step, o); i ? context.lineTo(x, y) : context.moveTo(x, y) })
+            context.stroke()
+            const final = history[history.length - 1]!
+            const [fx, fy] = at(final[0], final[1])
+            context.fillStyle = settledAt !== null ? a.gold : a.ink
+            context.beginPath()
+            context.arc(fx, fy, settledAt !== null ? 3.5 : 2.5, 0, Math.PI * 2)
+            context.fill()
+          }
+          context.globalAlpha = 1
         }
-        put(layer, gx + length, gy - length, '*')
-      }
-      function slabs(layer: Layer, x: number, ground: number, h: number) {
-        if (h <= 0.02) return
-        const gx = Math.round(x / CW), gy = Math.round(ground / CH)
-        const count = Math.max(1, Math.round(5 * h))
-        for (let s = 0; s < count; s++) {
-          const y = gy - s * 2
-          for (let i = 0; i < 16; i++) put(layer, gx + i + s, y, i === 0 || i === 15 ? '|' : s % 2 ? '=' : '-')
-          for (let i = 1; i < 15; i += 3) put(layer, gx + i + s, y - 1, '_')
+        const dataTag = $('tag-data'), boardTop = iso(data.cx, data.cy, -data.size * 0.46, 0, data.size * 0.86 + 6)
+        pin(dataTag, boardTop, [Math.max(12, data.cx - 130), boardTop[1] - dataTag.offsetHeight - 22], tagAlpha * (1 - r))
+
+        // The town: lots in painter's order, far to near.
+        const size = Math.min(150, W * 0.11)
+        const between = thread.width ? (thread.x + thread.width + (flange.slot.width ? flange.slot.x : W * 0.62)) / 2 : W * 0.43
+        const world = { cx: lerp(W * 0.43, between, r) - s.pan, cy: H * 0.39 + drop + r * H * 0.08, size }
+        if (alpha > 0.01) {
+          plinth(world.cx, world.cy, world.size, alpha)
+          const lot = (world.size * 0.88) / TOWN, start = -world.size * 0.44, floor = lot * 0.42
+          const order = town.map((h, k) => ({ h, i: k % TOWN, j: Math.floor(k / TOWN) })).sort((p, q) => p.i + p.j - (q.i + q.j))
+          for (const { h, i, j } of order) if (h > 0) box(world.cx, world.cy, start + i * lot + lot * 0.1, start + j * lot + lot * 0.1, lot * 0.8, lot * 0.8, h * floor, alpha)
         }
+        const worldTag = $('tag-world')
+        pin(worldTag, iso(world.cx, world.cy, -world.size * 0.5, world.size * 0.5), [world.cx - 260, world.cy - world.size * 0.5 - 70 - worldTag.offsetHeight], tagAlpha * (1 - r))
+        void time
       }
-      function pillar(layer: Layer, glow: Layer, x: number, ground: number, h: number) {
-        if (h <= 0.02) return
-        const gx = Math.round(x / CW), gy = Math.round(ground / CH)
-        const height = Math.round(14 * h)
-        for (let j = 0; j < height; j++) {
-          put(layer, gx, gy - j, '/')
-          for (let i = 1; i < 6; i++) put(layer, gx + i, gy - j, j % 3 === 0 ? '#' : ':')
-          put(layer, gx + 6, gy - j, '|')
-        }
-        for (let i = 0; i < 7; i++) put(glow, gx + i, gy - height, '=')
-      }
-      function drawWork(gold: Layer, accents: Layer) {
+
+      /** The visitor's own work, from scene events: an idea is a gold mark, a branch an iris path toward Expand here. */
+      function drawWork(s: Shot) {
+        const a = atmosphere()
         const m = metrics()
-        if (!m.admitted && !m.branches) return
-        const W = innerWidth, H = innerHeight
-        const at = beatAt(timeline, progress())
-        if ((at?.beat ?? 'arrival') === 'arrival') return
-        const ws = workspaceRect(at?.beat ?? 'work', at?.t ?? 0)
-        const ex = expandRect(at?.beat ?? 'work', at?.t ?? 0)
-        // One anchor per idea, standing at the workspace's foot.
-        const baseX = ws.width > 0 ? ws.x + ws.width + 18 : W * 0.5
-        const baseY = ws.width > 0 ? ws.y + ws.height * 0.18 : H * 0.6
-        for (let i = 0; i < Math.min(m.admitted, 12); i++) put(gold, Math.round(baseX / CW), Math.round((baseY + i * CH * 1.4) / CH), '◆')
-        // One platform per branch, joined to the ideas by a dotted path.
+        if ((!m.admitted && !m.branches) || s.order < 2) return
+        const thread = threadRect(s), expand = expandRect(s)
+        if (!thread.width) return
+        const marks = blankLayer(a.gold), paths = blankLayer(a.iris, 0.85)
+        const baseX = thread.x + thread.width + 16, baseY = thread.y + 28
+        for (let i = 0; i < Math.min(m.admitted, 12); i++) put(marks, Math.round(baseX / CW), Math.round((baseY + i * CH * 1.4) / CH), '◆')
         for (let b = 0; b < Math.min(m.branches, 6); b++) {
-          const tx = ex.width > 0 ? ex.x + 12 + b * 26 : W * 0.78 + b * 26
-          const ty = ex.width > 0 ? ex.y - 14 : H * 0.36
-          const steps = 18
-          for (let s = 1; s < steps; s++) {
-            const k = s / steps
-            const px = lerp(baseX, tx, k), py = lerp(baseY, ty, k) - Math.sin(k * Math.PI) * 40
-            if (s % 2 === 0) put(accents, Math.round(px / CW), Math.round(py / CH), '·')
+          const tx = expand.width ? expand.x + 14 + b * 26 : innerWidth * 0.78 + b * 26
+          const ty = expand.width ? expand.y - 14 : innerHeight * 0.36
+          for (let k = 1; k < 18; k++) {
+            const f = k / 18
+            if (k % 2 === 0) put(paths, Math.round(lerp(baseX, tx, f) / CW), Math.round((lerp(baseY, ty, f) - Math.sin(f * Math.PI) * 40) / CH), '·')
           }
-          for (let i = -2; i <= 2; i++) put(accents, Math.round(tx / CW) + i, Math.round(ty / CH), '=')
         }
+        paint(paths)
+        paint(marks)
       }
 
       // ------------------------------------------------------------------
@@ -1256,33 +1733,37 @@
         const m = metrics()
         const view = projector?.read()
         const ending = selectEnding(work(), endingTable)
-        const live = surfaces?.slots.some((one) => one.name === 'workspace' && one.status === 'mounted') ?? false
+        const live = mounted('composer')
         $('work-note').textContent = !live
-          ? 'The live workspace is not available where this page is shown now, so this chapter is a description.'
+          ? 'The live composer is not available where this page is shown now, so this chapter is a description.'
           : m.admitted
             ? `You have asked ${m.admitted === 1 ? 'one question' : `${m.admitted} questions`} here. The page will remember them as you go.`
-            : 'The live workspace is open. Sending is up to you.'
+            : 'The live composer is open. Sending is up to you.'
+        $('tag-flange-text').textContent = mounted('flange')
+          ? 'A live CADrs flange. Drag a blue handle; the solid and its numbers are solved again.'
+          : 'A CADrs flange is solved and drawn here when this page is shown by Theorem.'
         $('follow-note').textContent = m.branches
           ? `You have ${m.branches === 1 ? 'a branch' : `${m.branches} branches`} on the ground to the right, each joined to its source.`
           : 'You have not expanded anything yet, so this ground is empty. That is fine.'
         $('keep-note').textContent = m.admitted
           ? 'What you made on this page is already part of this workspace.'
-          : 'Nothing of yours is on this page yet: the drawing above is the authored example.'
+          : 'Nothing of yours is on this page yet: what you see is the authored example.'
         const name = ending?.ending ?? 'quiet'
         const hasWork = name !== 'quiet'
         $('t-ending').textContent = hasWork ? 'Keep what you started.' : 'Make it yours.'
         const light = atmosphereChosen ? ` Your ${atmosphere().label} light stays with it.` : ''
         $('ending-text').textContent = hasWork
           ? `${m.branches ? `Your idea and ${m.branches === 1 ? 'its branch' : `its ${m.branches} branches`} are` : m.settled ? 'Your question and its answer are' : 'Your question is'} in your Theorem workspace now, linked as you left them.${light}`
-          : `Nothing was sent from this page yet. Ask a question in the workspace above to try Theorem right now, or create an account to keep a permanent workspace.${light}`
+          : `Nothing was sent from this page yet. Ask something below to try Theorem right now, or create an account to keep a permanent workspace.${light}`
         if ($('inspect-panel').hidden) return
         const rows: Array<[string, string]> = [
           ['Program', `${HERO_TEXT.replace('\n', ' ')} · ${POINTS_PER_ENGINE * ENGINES} points · seed ${SEED} · alpha ${ALPHA}`],
-          ['Stage', `${stage}, step ${stepCount}`],
+          ['Stage', `${stage}, step ${stepCount}${settledAt === null ? '' : `, settled at ${settledAt}`}`],
           ['Objective', objective === null ? 'not computed yet' : objective.toExponential(3)],
           ['Compute', backend],
           ['Kernel', shaderSha ? `sha256 ${shaderSha.slice(0, 16)}…` : 'CPU arithmetic, same update'],
-          ['Atmosphere', `${atmosphere().label}${atmosphereChosen ? ' (your choice, kept)' : ' (default)'}`],
+          ['Town', `seed ${townSeed}, ${town.filter((h) => h > 0).length} lots`],
+          ['Light', `${atmosphere().label}${atmosphereChosen ? ' (your choice, kept)' : ' (default)'}`],
           ['Beat', beat ?? 'before the first'],
           ['Contracts', `${IMMERSIVE_LIBRARY_PIN.events}, ${IMMERSIVE_LIBRARY_PIN.scene}`],
           ['Surfaces', surfacesRefusal ?? surfaces?.slots.map((one) => `${one.name}: ${one.reason ?? one.status}`).join('; ') ?? 'none'],

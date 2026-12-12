@@ -211,7 +211,7 @@ const args = [
   '--fallback',
   FALLBACK,
   '--surfaces',
-  'thread,xanadu-branch,artifact-inspect',
+  'thread,composer,xanadu-branch,artifact-inspect,cad-part',
   '--operations',
   'xanadu.expand',
 ]

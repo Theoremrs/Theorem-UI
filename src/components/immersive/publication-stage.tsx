@@ -20,6 +20,8 @@ import {
   useRef,
   useState,
 } from 'react'
+import { createPortal } from 'react-dom'
+import type { Part } from '@/lib/patch/part'
 import { useHostedPage } from '@/components/artifacts/hosted-page'
 import {
   BlockFrame,
@@ -46,6 +48,70 @@ import { FALLBACK_ID } from './publication-fallback'
 
 // The thread, composer and Xanadu workspace load only on a page that shows them.
 const PublicationWorkspace = lazy(() => import('./publication-workspace'))
+const PublicationCadPart = lazy(() =>
+  import('./publication-cad-part').then((module) => ({
+    default: module.PublicationCadPart,
+  })),
+)
+
+/** One part the publication's own page carries, by name, on the host's kernel. */
+function PublicationPart({
+  source,
+  name,
+  storageKey,
+}: {
+  source: string
+  name: string
+  storageKey: string
+}) {
+  const [part, setPart] = useState<Part | null | undefined>(undefined)
+  useEffect(() => {
+    let current = true
+    void import('./publication-cad-part').then(({ readPublicationPart }) => {
+      if (current) setPart(readPublicationPart(source, name) ?? null)
+    })
+    return () => {
+      current = false
+    }
+  }, [source, name])
+  if (part === undefined) return null
+  if (part === null)
+    return (
+      <p role="note" className="p-3 text-xs text-ink-muted">
+        This page asked for a part named “{name}” that it does not carry.
+      </p>
+    )
+  return (
+    <Suspense fallback={null}>
+      <PublicationCadPart
+        part={part}
+        storageKey={storageKey}
+        title={`The ${name}: a CADrs part you can change`}
+      />
+    </Suspense>
+  )
+}
+
+/**
+ * The publication's art direction, while it is shown: Theorem's light warm
+ * neutral palette (ember), which the landing's gallery white is drawn to. The
+ * palette's tokens resolve at the root, so it is set there, and the visitor's
+ * own palette and mode come back when the page goes.
+ */
+function usePublicationPalette() {
+  useEffect(() => {
+    const root = document.documentElement
+    const palette = root.dataset.palette
+    const dark = root.classList.contains('dark')
+    root.dataset.palette = 'ember'
+    root.classList.remove('dark')
+    return () => {
+      if (palette === undefined) delete root.dataset.palette
+      else root.dataset.palette = palette
+      if (dark) root.classList.add('dark')
+    }
+  }, [])
+}
 
 /** App state for one revision: the presentation checkpoint this browser keeps for it. */
 function useFrameState(slug: string, revision: string) {
@@ -97,7 +163,7 @@ function usePointerHeldOnHost() {
 }
 
 const NAV_ACTION =
-  'rounded-md border border-border bg-background/90 px-3 py-1.5 text-sm shadow-sm motion-safe:transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+  'rounded-full px-2.5 py-1 text-xs text-ink-muted motion-safe:transition-colors hover:bg-[var(--surface-composer)]/90 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 /** The publication's App, full page, with the host's surfaces over it. */
 export function PublicationStage({
@@ -108,6 +174,7 @@ export function PublicationStage({
   const [room, setRoom] = useState<HTMLElement | null>(null)
   const frameBox = useRef<HTMLDivElement>(null)
   const source = projection.artifact.source
+  usePublicationPalette()
   // Bytes that are not the ones Theorem recorded for this revision never run:
   // the page checks the source's digest before it builds anything.
   const page = useHostedPage(source, projection.artifact.sourceDigest)
@@ -233,6 +300,7 @@ export function PublicationStage({
           <PublicationWorkspace
             slug={projection.slug}
             threadElement={elementOf('thread')}
+            composerElement={elementOf('composer')}
             branchElement={elementOf('xanadu-branch')}
             adapter={scene.adapter}
             log={scene.log}
@@ -240,6 +308,22 @@ export function PublicationStage({
           />
         </Suspense>
       )}
+      {/* Each part the App placed, run on the host's CADrs kernel. */}
+      {surfaces.slots.map((slot) => {
+        const element = slotElements[slot.name]
+        if (slot.kind !== 'cad-part' || !slot.part || !element?.isConnected)
+          return null
+        return createPortal(
+          <PublicationPart
+            key={slot.name}
+            source={source}
+            name={slot.part}
+            storageKey={`theorem:publication-part:${projection.slug}:${slot.part}`}
+          />,
+          element,
+          slot.name,
+        )
+      })}
       <nav
         aria-label="Publication"
         data-runtime-exclusion=""

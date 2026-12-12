@@ -230,12 +230,12 @@ if (guestsEnabled) {
   // Verify mouse-following circle is removed in Look closer while Inspect button works.
   await verifyInspectWithoutMouseFollower(page, frame, '02-anonymous')
 
-  // Move to Work beat: anonymous visitor gets a live guest composer!
+  // Move to Work beat: anonymous visitor gets a live guest composer, floating
+  // in its own composer surface over the landscape.
   await goToBeat(frame, 'work')
   await page.waitForTimeout(1200)
-  const passiveTextarea = page.locator(
-    '[data-surface-kind="thread"] textarea[name="prompt"]',
-  )
+  const composer = page.locator('[data-surface-kind="composer"]')
+  const passiveTextarea = composer.locator('textarea[name="prompt"]')
   await passiveTextarea.waitFor({ timeout: 30_000 })
   await page.screenshot({ path: join(shots, '03-anonymous-guest-composer.png') })
   check(
@@ -243,9 +243,9 @@ if (guestsEnabled) {
     await passiveTextarea.isVisible(),
   )
 
-  // Clicking a suggestion fills the draft without starting a workspace.
-  const firstSuggestion = page
-    .locator('[data-surface-kind="thread"] ul[aria-label="Suggestions"] button')
+  // Clicking a starting point fills the draft without starting a workspace.
+  const firstSuggestion = composer
+    .locator('ul[aria-label="Starting points"] button')
     .first()
   await firstSuggestion.click()
   const draftAfterSuggestion = await passiveTextarea.inputValue()
@@ -259,9 +259,7 @@ if (guestsEnabled) {
 
   // Deliberate first submit admits the guest workspace and dispatches the prompt!
   await passiveTextarea.fill(PROMPT)
-  await page
-    .locator('[data-surface-kind="thread"] button[type="submit"]')
-    .click()
+  await composer.locator('button[type="submit"]').click()
 
   const thread = page.locator('[data-surface-kind="thread"]')
   const userMessages = thread.locator('[data-role="user"]')
@@ -301,11 +299,12 @@ if (guestsEnabled) {
   await page.waitForTimeout(1500)
   await page.screenshot({ path: join(shots, '04-guest-replied.png') })
 
-  const bannerText = await thread.locator('[role="status"]').first().innerText()
+  // The guest's standing (allowance, expiry, keep) rides under the floating composer.
+  const bannerText = await composer.locator('[role="status"]').first().innerText()
   check(
     'guest banner: displays Guest workspace allowance and Keep what you started CTA',
     bannerText.includes('Guest workspace') &&
-      bannerText.includes('of $10.00 demo allowance left') &&
+      /of \$10\.00 left/.test(bannerText) &&
       bannerText.includes('Keep what you started'),
     bannerText,
   )
@@ -502,9 +501,14 @@ if (guestsEnabled) {
     'claim: guest prompt is retained inside the authenticated account workspace',
     claimedText.includes(PROMPT.slice(0, 40)),
   )
+  const claimedComposerText = await page
+    .locator('[data-surface-kind="composer"]')
+    .innerText()
   check(
     'claim: guest banner disappears after account continuation',
-    !claimedText.includes('Guest workspace'),
+    claimedComposerText.length > 0 &&
+      !claimedComposerText.includes('Guest workspace'),
+    claimedComposerText.slice(0, 160),
   )
   await page.screenshot({ path: join(shots, '07-claimed-account-workspace.png') })
 

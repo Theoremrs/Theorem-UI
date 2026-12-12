@@ -110,6 +110,7 @@ const SURFACE_NAMES: Record<SurfaceKind, string> = {
   composer: 'Message composer',
   'xanadu-branch': 'Xanadu branch',
   'artifact-inspect': 'About this publication',
+  'cad-part': 'A part you can edit',
 }
 
 const CONVERSATION_KINDS: ReadonlyArray<SurfaceKind> = [
@@ -161,6 +162,8 @@ function SlotContent({
   /** The live workspace draws this conversation surface into the slot. */
   live: boolean
 }) {
+  // The part's own drawing fills its slot (publication-stage portals it in).
+  if (kind === 'cad-part') return null
   if (needsConversation(kind))
     return live ? null : (
       <p className="text-sm">
@@ -199,7 +202,12 @@ export function SurfaceOverlay({
     <div className="pointer-events-none absolute inset-0">
       {slots.map((slot) => {
         const conversation = needsConversation(slot.kind)
-        const bare = live && slot.kind === 'xanadu-branch'
+        // "Expand here" is the App's own drawing until a branch or a drag
+        // fills it; the floating composer and a part bring their own edges.
+        const bare =
+          (live &&
+            (slot.kind === 'xanadu-branch' || slot.kind === 'composer')) ||
+          slot.kind === 'cad-part'
         return (
           <section
             key={slot.name}
@@ -214,17 +222,20 @@ export function SurfaceOverlay({
             }}
             className={
               bare
-                ? // "Expand here" is the App's own drawing until a branch or a
-                  // drag fills it: the host region stays clear over it.
-                  'absolute flex flex-col overflow-hidden [&>*]:pointer-events-auto'
-                : live && conversation
-                  ? 'pointer-events-auto absolute flex flex-col overflow-hidden rounded-2xl border border-border/60 bg-background/90 text-foreground shadow-lg backdrop-blur-md'
-                  : 'pointer-events-auto absolute flex flex-col gap-2 overflow-auto rounded-lg border border-border bg-background/95 p-3 text-foreground shadow-sm'
+                ? // A floating composer rests on its slot's lower edge, so it
+                  // stays put when its heading and starting points go away.
+                  `absolute flex flex-col [&>*]:pointer-events-auto ${slot.kind === 'composer' ? 'justify-end' : ''}`
+                : live && slot.kind === 'thread'
+                  ? // The conversation as one paper panel in the scene, no chat chrome.
+                    'pointer-events-auto absolute flex flex-col overflow-hidden rounded-[18px] border border-border/80 bg-[var(--surface-composer)]/94 text-foreground shadow-[0_24px_60px_-32px_rgb(47_44_39/0.5)] backdrop-blur-md'
+                  : live && conversation
+                    ? 'pointer-events-auto absolute flex flex-col overflow-hidden rounded-2xl border border-border/60 bg-background/90 text-foreground shadow-lg backdrop-blur-md'
+                    : 'pointer-events-auto absolute flex flex-col gap-2 overflow-auto rounded-lg border border-border bg-background/95 p-3 text-foreground shadow-sm'
             }
           >
             <h2
               className={
-                live && conversation
+                (live && conversation) || slot.kind === 'cad-part'
                   ? 'sr-only'
                   : 'text-xs font-semibold tracking-wide text-muted-foreground uppercase'
               }

@@ -213,6 +213,12 @@ export type ThreadProps = {
   concealed?: boolean | undefined
   /** Context tools move above the shared editor when space is dedicated to another view. */
   composerLayout?: ComposerLayout
+  /**
+   * The transcript alone: a host that places the composer somewhere else (an
+   * immersive publication's floating composer) mounts `Composer` itself, under
+   * the same runtime, and the thread draws no second one.
+   */
+  withoutComposer?: boolean | undefined
 }
 
 const EMPTY_COMPONENTS: ThreadComponents = {}
@@ -315,6 +321,7 @@ export const Thread: FC<ThreadProps> = ({
   covered = false,
   concealed = false,
   composerLayout = composerDocked ? 'sidecar' : undefined,
+  withoutComposer = false,
 }) => {
   const isEmpty = useAuiState(isNewChatView)
 
@@ -327,6 +334,7 @@ export const Thread: FC<ThreadProps> = ({
         concealed={concealed}
         composerLayout={composerLayout}
         composerSlots={composerSlots}
+        withoutComposer={withoutComposer}
       />
     </ThreadComponentsContext.Provider>
   )
@@ -340,6 +348,7 @@ const ThreadRoot: FC<{
   concealed: boolean
   composerLayout?: ComposerLayout | undefined
   composerSlots?: ComposerSlots | undefined
+  withoutComposer: boolean
 }> = ({
   isEmpty,
   autoFocus,
@@ -347,6 +356,7 @@ const ThreadRoot: FC<{
   concealed,
   composerLayout,
   composerSlots,
+  withoutComposer,
 }) => {
   const footerRef = useRef<HTMLDivElement>(null)
   const unseen = useUnseenFrom(covered)
@@ -431,12 +441,14 @@ const ThreadRoot: FC<{
             )}
           >
             <ThreadScrollToBottom />
-            <ComposerSlot
-              autoFocus={autoFocus}
-              layout={composerLayout}
-              slots={composerSlots}
-              floating={concealed}
-            />
+            {!withoutComposer && (
+              <ComposerSlot
+                autoFocus={autoFocus}
+                layout={composerLayout}
+                slots={composerSlots}
+                floating={concealed}
+              />
+            )}
           </ThreadPrimitive.ViewportFooter>
           {isEmpty && <RecentArtifacts />}
         </div>

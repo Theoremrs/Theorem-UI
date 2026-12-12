@@ -1351,12 +1351,15 @@ export function TheoremRuntimeProvider({
   threadId,
   onThreadIdChange,
   refreshVisible = true,
+  figures = true,
   children,
 }: {
   projectId: string
   threadId: string | undefined
   onThreadIdChange: (threadId: string | undefined) => void
   refreshVisible?: boolean
+  /** Kit and Theo loose in the shell; a published page's own composition leaves them out. */
+  figures?: boolean
   children: ReactNode
 }) {
   const project = useRef(projectId)
@@ -1432,7 +1435,7 @@ export function TheoremRuntimeProvider({
     <AssistantRuntimeProvider runtime={runtime}>
       <TheoremPartRenderers />
       {children}
-      <Figures />
+      {figures && <Figures />}
     </AssistantRuntimeProvider>
   )
 }

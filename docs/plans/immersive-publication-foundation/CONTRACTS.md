@@ -230,6 +230,15 @@ outside a publication) answers every `surfaces.*` call with `surface_unavailable
 re-parsed and dropped when they name another workspace. A publication's frame runs with
 `LIMITED_SANDBOX` (scripts only, no `allow` features, popups, forms or top navigation).
 
+**Amendment 2 (working demo 1.1, 2026-12-12).** A fifth kind, `cad-part`, shows an editable
+part that the publication carries in its own source: `SlotDeclaration` gains `part?: /^[a-z][a-z0-9-]{0,31}$/`,
+required on a `cad-part` slot and refused (`surface_message_invalid`) on any other kind. The host
+reads `<script type="model/x-featurescript" data-part="<part>">` from the digest-verified App
+source, solves it on the CADrs kernel (`cadrs_featurescript` in `spatial/`, a wasm worker) and draws
+it in the slot; the frame never receives the kernel or the mesh. A visitor's edits stay in their
+browser (`localStorage`, keyed by slug and part). The server's grant list
+(`theorem_publish_immersive.rs` `SURFACE_KINDS`) accepts `cad-part` and orders it last.
+
 Each call answers an outcome, not a bare result: `{ ok: true, result }` or
 `{ ok: false, code, message }`, where `code` is one of the refusals above or `surface_unavailable`.
 `declare`'s `result` is the `{ epoch, slots }` shown in the table. For `update` it is

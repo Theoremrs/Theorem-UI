@@ -36,6 +36,7 @@ const SURFACE_KINDS = [
   'composer',
   'xanadu-branch',
   'artifact-inspect',
+  'cad-part',
 ]
 const OPERATIONS = ['xanadu.expand']
 const SLUG = /^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/

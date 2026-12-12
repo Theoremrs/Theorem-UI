@@ -92,6 +92,51 @@ Theorem candidate in pooled slot 2 (`/Users/travisgilbert/.theorem/cargo-slots/s
    - *Note:* Runs with `E2E_SCRIPTED_MODEL=1` prove full local multi-service integration, not
      live-provider (`OPENROUTER_API_KEY`) acceptance.
 
+## Redesign: opening, landscape and floating composer (2026-12-12)
+
+The landing App was rewritten on a near-white ground (`--bg #f8f7f4`, dark stone
+ink, graphite structure) with one accent per composition: iris and gold arrive
+in the hero glyphs as they settle; technical blue belongs only to the part's
+handles and parameters. Beige/parchment surfaces are gone.
+
+- **Opening → landscape.** The message settles by gradient descent (WebGPU,
+  per-step objective kept), recedes into the sun, and the camera tilts onto an
+  isometric drafting ground carrying three working things: the page's own
+  objective history (data board), a town grown from a seed by three rules
+  ("Grow another"), and a live CADrs flange.
+- **`cad-part` surface kind.** The App declares a `cad-part` slot naming its
+  part; the host solves the embedded FeatureScript in the spatial wasm worker
+  and mounts an editable part (drag the diameter handle, −/+ bolts; volume,
+  area and mass re-solve). Server grant list, contract (Amendment 2), the
+  publish scripts and the story list the new kind.
+- **Composer, not chat window.** Before anything is asked the page shows one
+  floating composer: "What are you curious about?", "Ask Theorem anything…",
+  and three starting points (Design something / Investigate data / Create a
+  world) that fill the composer and never submit. Kit and Theo are left out of
+  published pages (`figures={false}`). Once a conversation opens, the data
+  board and introductions fade and the town moves into the gap.
+
+Evidence (live stack, real OpenRouter model `thinkingmachines/inkling`):
+
+- `bun test` landing/immersive/publication suites pass (214 + the new
+  surfaces test; 33 in `surfaces.test.ts`, which fails with the `cad-part`
+  rule removed).
+- `rustyred-thg-server` `theorem_publish::immersive`: 13 passed; removing
+  `cad-part` from `SURFACE_KINDS` fails the staging test.
+- Published `join`, `theorem`, `theorem-landing`; a guest browser journey
+  (`.tmp-cad`, not committed) dragged the diameter 120 → 163 mm (V 146.0 →
+  260.7 cm³), chose a starting point (draft filled, no guest created), sent it,
+  and received a real model answer; the guest allowance read $9.97 of $10.00.
+- Limitation: with tools, a guest run has `MAX_GUEST_STEPS_WITH_TOOLS` = 4.
+  The model can spend steps on tools a guest cannot use (`codemode` without
+  `language`; filesystem refused), and the reply is then labelled "Did not
+  finish" (`stopReason: run_budget`) though a full answer arrived.
+- Limitation: "Ask Theorem about it" fills the composer; no agent operation
+  yet applies changes to the part. The CADrs crate and `lib/patch` come from
+  the unmerged `claude/unified-spatial-graph` branch; build `src/spatial-wasm`
+  with `spatial/build.sh`.
+- Remaining choreography (after the work beat) is unchanged pending review.
+
 ## Running it
 
 ```sh
@@ -103,7 +148,11 @@ CARGO_TARGET_DIR=/Users/travisgilbert/.theorem/cargo-slots/slot-2 \
 # Theorem-UI: isolated stack with Django guest control plane on port 8415
 cd /Users/travisgilbert/.t3/worktrees/Code/theorem-working-demo-1.1/Theorem-UI
 source .demo-stack.env
-E2E_SCRIPTED_MODEL=1 node scripts/e2e/stack.mjs
+E2E_SCRIPTED_MODEL=1 node scripts/e2e/stack.mjs   # scripted replies ("ok")
+# or, for real inference: leave E2E_SCRIPTED_MODEL unset. The stack reads the
+# existing OPENROUTER_API_KEY from ~/.theorem/provider-keys.env (it overrides
+# the process environment); no new key is needed.
+node scripts/e2e/stack.mjs
 bun scripts/immersive/publish-landing.ts
 open http://localhost:3122/p/theorem-landing   # or /p/join, /p/theorem
 E2E_SLUG=theorem-landing E2E_SCRIPTED_MODEL=1 node scripts/e2e/immersive-publication.mjs

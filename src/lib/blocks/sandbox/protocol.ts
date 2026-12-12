@@ -267,7 +267,11 @@ export interface SurfaceRefusal {
 
 /** The host-owned surfaces a publication may place (`theorem.immersive-surfaces/1`). */
 export type SurfaceKind =
-  'thread' | 'composer' | 'xanadu-branch' | 'artifact-inspect'
+  | 'thread'
+  | 'composer'
+  | 'xanadu-branch'
+  | 'artifact-inspect'
+  | 'cad-part'
 
 /** Where a slot sits: viewport fractions or CSS px from the frame's top-left. */
 export interface SurfaceBounds {
@@ -290,6 +294,12 @@ export interface SlotDeclaration {
   anchor?: { mode: 'pinned' | 'scene'; worldPoint?: [number, number, number] }
   /** Operations the slot needs, such as `xanadu.expand`; one not granted refuses it. */
   requires?: Array<string>
+  /**
+   * For a `cad-part` slot, and only for one: the part it shows, by the
+   * `data-part` name of a `<script type="model/x-featurescript">` in the
+   * publication's own page. The host runs it on its CADrs kernel.
+   */
+  part?: string
 }
 
 /** A declared slot as the host answered it; `handle` is opaque and epoch-scoped. */

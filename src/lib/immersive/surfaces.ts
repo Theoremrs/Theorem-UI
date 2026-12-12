@@ -26,6 +26,9 @@ export const SURFACE_KINDS = [
   'composer',
   'xanadu-branch',
   'artifact-inspect',
+  // A part the publication carries (a `model/x-featurescript` script element
+  // named by the slot's `part`), run and drawn by the host's own CADrs kernel.
+  'cad-part',
 ] as const
 export type SurfaceKind = (typeof SURFACE_KINDS)[number]
 export const MAX_SURFACE_SLOTS = 16
@@ -64,6 +67,8 @@ const slotFields = {
   bounds: SurfaceBoundsSchema,
   anchor: SurfaceAnchorSchema.optional(),
   requires: z.array(z.string().regex(OPERATION_NAME)).max(8).optional(),
+  /** For a `cad-part` slot: which part of the publication's own source it shows. */
+  part: z.string().regex(SLOT_NAME).optional(),
 }
 
 /** A slot as an author declares it. */
@@ -124,6 +129,7 @@ export interface SurfaceSlot {
   bounds: SurfaceBounds
   anchor?: Readonly<z.infer<typeof SurfaceAnchorSchema>>
   requires?: ReadonlyArray<string>
+  part?: string
 }
 
 export interface SurfaceGrants {
@@ -228,6 +234,9 @@ export function createSurfaceBroker(
     if (!granted.has(slot.kind as SurfaceKind)) return 'surface_not_granted'
     if (slot.requires?.some((operation) => !grantedOperations.has(operation)))
       return 'surface_not_granted'
+    // A part slot names the part it shows; any other kind names none.
+    if ((slot.kind === 'cad-part') !== (slot.part !== undefined))
+      return 'surface_message_invalid'
     return null
   }
 
@@ -275,6 +284,7 @@ export function createSurfaceBroker(
         bounds: slot.bounds,
         ...(slot.anchor ? { anchor: slot.anchor } : {}),
         ...(slot.requires ? { requires: slot.requires } : {}),
+        ...(slot.part ? { part: slot.part } : {}),
       })
       nextSlots.set(slot.name, record)
       declared.push({

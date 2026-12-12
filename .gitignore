@@ -37,3 +37,7 @@ nushell/target
 !packages/cables-runtime/dist/**
 !packages/luma-v10/dist/
 !packages/luma-v10/dist/**
+
+# CADrs spatial kernel: built by spatial/build.sh, never committed
+/src/spatial-wasm/
+/spatial/target/

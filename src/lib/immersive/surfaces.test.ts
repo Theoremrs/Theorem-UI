@@ -103,6 +103,29 @@ describe('surfaces.declare', () => {
     })
   })
 
+  test('a part slot names its part, and only a part slot does', () => {
+    const host = broker(['thread', 'cad-part'])
+    const result = mounted(
+      host.declare({
+        version: 1,
+        slots: [
+          slot('flange', 'cad-part', { part: 'flange' }),
+          slot('nameless', 'cad-part'),
+          slot('main', 'thread', { part: 'flange' }),
+        ],
+      }),
+    )
+    expect(result.slots).toEqual([
+      { name: 'flange', handle: 'handle-1', status: 'mounted' },
+      { name: 'nameless', status: 'refused', reason: 'surface_message_invalid' },
+      { name: 'main', status: 'refused', reason: 'surface_message_invalid' },
+    ])
+    expect(host.resolve('handle-1')).toMatchObject({
+      kind: 'cad-part',
+      part: 'flange',
+    })
+  })
+
   test('an unknown kind refuses that slot and mounts the rest', () => {
     const result = mounted(
       broker().declare({

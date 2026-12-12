@@ -217,6 +217,13 @@ void theorem.surfaces.release({ epoch, name: 'thread' })
 publication" there. The fixture also renders its own text inspector, as the accessible alternative to
 a visual X-ray (`#inspect-panel`, a `<dl>`, toggled with `aria-expanded`).
 
+**Editable part.** Put a FeatureScript part in the App's own HTML, as
+`<script type="model/x-featurescript" data-part="flange">{ "script": "…", "parameters": [ … ] }</script>`,
+grant `cad-part`, and declare `{ name, kind: 'cad-part', part: 'flange', bounds }`. The host solves
+and draws it there, with handles for its length parameters, steppers for counts, its volume, area
+and mass, and "Ask Theorem about it", which fills the composer and never sends. The slot's ground
+is transparent: the App draws what the part stands on. The landing publication is the example.
+
 **Expand.** `xanadu-branch` requires `xanadu.expand` in both `grants.operations` and the slot's
 `requires`. The server still owns the operation:
 

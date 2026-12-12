@@ -30,7 +30,13 @@ export function LandingPublicationStory() {
           surfaces: 'theorem.immersive-surfaces/1',
         },
         grants: {
-          surfaces: ['thread', 'xanadu-branch', 'artifact-inspect'],
+          surfaces: [
+            'thread',
+            'composer',
+            'xanadu-branch',
+            'artifact-inspect',
+            'cad-part',
+          ],
           operations: ['xanadu.expand'],
         },
         fallback: { text: 'Preview.' },

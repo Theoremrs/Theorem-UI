@@ -86,7 +86,9 @@ export const Composer: FC<{
   autoFocus: boolean
   layout?: ComposerLayout | undefined
   slots?: ComposerSlots | undefined
-}> = ({ autoFocus, layout, slots }) => {
+  /** What the empty field says; a page that frames the composer can ask its own question. */
+  placeholder?: string | undefined
+}> = ({ autoFocus, layout, slots, placeholder = 'Write a message…' }) => {
   const aui = useAui()
   const recovery = useSavedSendStatus()
   // While the mic listens the editor stays mounted (its draft, undo history,
@@ -218,7 +220,7 @@ export const Composer: FC<{
             <ComposerEditor
               key={recipient?.draftKey}
               label="Message input"
-              placeholder="Write a message…"
+              placeholder={placeholder}
               className={cn('aui-composer-input w-full', dictating && 'hidden')}
               autoFocus={autoFocus}
               onFocus={() => attendKit(true)}

@@ -29,11 +29,12 @@ import {
 } from 'react'
 import type { FC, FormEvent, KeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Thread } from '@/components/assistant-ui/elements/thread.aui'
+import { Composer, Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { ArtifactRuntimeHost } from '@/components/artifacts/artifact-runtime-host'
 import { extractAllBlocks } from '@/components/chat/response-blocks'
 import { XanaduThreadWorkspaceView } from '@/components/chat/xanadu-workspace'
 import { useActiveProject } from '@/components/shell/projects'
+import { useDraftOffers } from '@/components/immersive/publication-draft'
 import type { HostEventAdapter } from '@/lib/immersive/host-events'
 import type { ImmersiveEventLog } from '@/lib/immersive/event-log'
 import {
@@ -50,12 +51,38 @@ import {
   type ExpansionOutcome,
 } from '@/lib/theorem/xanadu-expansion'
 
-/** Editable invitations: choosing one fills the draft, and only the person sends. */
-export const PROMPT_SUGGESTIONS = [
-  'I want to design a small garden that attracts fireflies.',
-  'How could I make an interactive map of a neighborhood?',
-  'What would a different way of organizing my research look like?',
+/**
+ * Starting points: each fills the draft with a prompt that starts real work,
+ * and only the person sends it (D8). The accent is the kind of work it is, in
+ * the landing's colour grammar: blue for computation and editable geometry,
+ * gold for discoveries, iris for creative work.
+ */
+export const ENTRY_POINTS = [
+  {
+    title: 'Design something',
+    kind: 'Parametric CAD',
+    accent: '#3379b3',
+    prompt:
+      'Help me design a flange for a 50 mm pipe at 10 bar: choose the bolt circle, the number of bolts and the thickness, and tell me what each choice trades off.',
+  },
+  {
+    title: 'Investigate data',
+    kind: 'Creative intelligence',
+    accent: '#ad873c',
+    prompt:
+      'Do neighborhoods with more trees have cooler summers? Plan how you would find out: what data would convince you, and what could fool us.',
+  },
+  {
+    title: 'Create a world',
+    kind: 'Procedural artifacts',
+    accent: '#74658b',
+    prompt:
+      'Invent a small desert town that grows from a few simple rules. Give me the rules, then draw a first map of it in text.',
+  },
 ] as const
+
+/** The same starting points' prompts, for callers that only need the text. */
+export const PROMPT_SUGGESTIONS = ENTRY_POINTS.map((entry) => entry.prompt)
 
 const THREAD_KEY = 'theorem:publication-thread:'
 const GUEST_SESSION_KEY = ['theorem', 'guest-session'] as const
@@ -182,8 +209,13 @@ function useKeptLayer(target: HTMLElement | null) {
 
 export type PublicationWorkspaceProps = {
   slug: string
-  /** The host's region for the `thread` slot (with its composer), when mounted. */
+  /** The host's region for the `thread` slot (with its composer, unless the App placed one), when mounted. */
   threadElement: HTMLElement | null
+  /**
+   * The host's region for a `composer` slot, when the App placed one: the
+   * composer floats there on its own, and the thread slot holds the transcript.
+   */
+  composerElement?: HTMLElement | null
   /** The host's region for the `xanadu-branch` slot ("Expand here"), when mounted. */
   branchElement: HTMLElement | null
   adapter: HostEventAdapter
@@ -194,7 +226,10 @@ export type PublicationWorkspaceProps = {
 
 export default function PublicationWorkspace(props: PublicationWorkspaceProps) {
   const queryClient = useQueryClient()
-  const layer = useKeptLayer(props.threadElement)
+  const threadLayer = useKeptLayer(props.threadElement)
+  const composerLayer = useKeptLayer(props.composerElement ?? null)
+  const separate = Boolean(props.composerElement)
+  const layer = separate ? composerLayer : threadLayer
   const [pendingFirstPrompt, setPendingFirstPrompt] = useState<
     string | undefined
   >(undefined)
@@ -203,6 +238,14 @@ export default function PublicationWorkspace(props: PublicationWorkspaceProps) {
     queryKey: GUEST_SESSION_KEY,
     queryFn: fetchGuestSession,
     staleTime: 15_000,
+    // A run's reservation is released after the reply settles on screen, so
+    // while one is held the allowance is read again until it is spent or freed.
+    refetchInterval: (query) => {
+      const data = query.state.data
+      return data?.available && (data.guest?.budget.heldMicros ?? 0) > 0
+        ? 2_000
+        : false
+    },
   })
 
   const snapshot = guestQuery.data
@@ -233,6 +276,7 @@ export default function PublicationWorkspace(props: PublicationWorkspaceProps) {
     content = (
       <PassiveGuestComposer
         returnTo={props.returnTo}
+        floating={separate}
         ended={snapshot.ended === true}
         onAdmitted={async (firstPrompt, guest) => {
           try {
@@ -258,6 +302,7 @@ export default function PublicationWorkspace(props: PublicationWorkspaceProps) {
     content = (
       <ActivePublicationWorkspace
         {...props}
+        threadLayer={separate ? threadLayer : null}
         guest={snapshot.available ? snapshot.guest : null}
         claimed={snapshot.available ? snapshot.claimed : undefined}
         guestsAvailable={snapshot.available}
@@ -284,6 +329,7 @@ function ActivePublicationWorkspace({
   onRefreshGuest,
   ...props
 }: PublicationWorkspaceProps & {
+  threadLayer: HTMLElement | null
   guest: GuestWorkspaceView | null
   claimed?: ClaimedWorkspaceView
   guestsAvailable: boolean
@@ -336,16 +382,92 @@ function ActivePublicationWorkspace({
 }
 
 /**
+ * The floating composer's frame: the question, the composer itself, the
+ * starting points before anything is sent, and one quiet line of truth about
+ * the workspace. Both composers stand in it: the passive one before admission
+ * and the shipped one after, so the place does not change when a visitor sends.
+ */
+function FloatingComposerFrame({
+  heading,
+  children,
+  entries,
+  footer,
+}: {
+  heading: boolean
+  children: ReactNode
+  entries?: ReactNode
+  footer: ReactNode
+}) {
+  return (
+    <div className="flex w-full flex-col gap-3 text-ink">
+      {heading && (
+        <p className="text-center font-heading text-[clamp(22px,2.1vw,30px)] leading-tight font-medium tracking-[-0.01em] text-balance">
+          What are you curious about?
+        </p>
+      )}
+      {children}
+      {entries}
+      <div className="px-1 text-center text-[11px] leading-4 text-ink-muted">
+        {footer}
+      </div>
+    </div>
+  )
+}
+
+/** The starting points: each fills the draft; nothing is sent until the person sends it. */
+function EntryPoints({ onChoose }: { onChoose: (prompt: string) => void }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-center text-xs text-ink-muted">
+        Or start somewhere interesting
+      </p>
+      <ul
+        aria-label="Starting points"
+        className="grid grid-cols-3 gap-2 max-sm:gap-1.5"
+      >
+        {ENTRY_POINTS.map((entry) => (
+          <li key={entry.title}>
+            <button
+              type="button"
+              onClick={() => onChoose(entry.prompt)}
+              className="group flex h-full w-full flex-col items-start gap-0.5 rounded-xl border border-border bg-[var(--surface-composer)]/80 px-3 py-2.5 text-left max-sm:px-2 max-sm:py-2 backdrop-blur-sm motion-safe:transition-[border-color,background-color] hover:border-[color-mix(in_oklab,var(--ink)_28%,transparent)] hover:bg-[var(--surface-composer)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-full"
+                  style={{ background: entry.accent }}
+                />
+                {entry.title}
+              </span>
+              <span className="pl-3 text-xs text-ink-muted max-sm:sr-only">
+                {entry.kind}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+const DISCLOSURE =
+  'Messages run on a live model in a temporary guest workspace with a $10 allowance. Unclaimed work is deleted 72 hours after you start; create an account to keep it. Please don’t share anything sensitive.'
+
+/**
  * Passive anonymous composer: allocates zero server state until the visitor
  * deliberately submits their first prompt.
  */
 function PassiveGuestComposer({
   returnTo,
   ended,
+  floating,
   onAdmitted,
 }: {
   returnTo: string
   ended: boolean
+  /** In the App's own composer slot: the composer floats, with no thread around it. */
+  floating: boolean
   onAdmitted: (firstPrompt: string, guest: GuestWorkspaceView) => Promise<void>
 }) {
   const inputId = useId()
@@ -354,7 +476,24 @@ function PassiveGuestComposer({
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const formRef = useRef<HTMLFormElement | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const signInHref = `/login?${new URLSearchParams({ returnTo })}`
+
+  const fill = useCallback(
+    (text: string) => {
+      setDraft(text)
+      setErrorMessage(null)
+      // The person edits it from the end, as they would have typed it.
+      requestAnimationFrame(() => {
+        const input = inputRef.current
+        if (!input) return
+        input.focus({ preventScroll: true })
+        input.setSelectionRange(text.length, text.length)
+      })
+    },
+    [],
+  )
+  useDraftOffers((offer) => fill(offer.text))
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -405,110 +544,107 @@ function PassiveGuestComposer({
     }
   }
 
-  return (
-    <div className="flex h-full min-h-0 flex-col justify-between gap-3 p-4 text-sm">
-      <div className="flex flex-col gap-2.5 overflow-y-auto">
-        <div className="flex items-baseline justify-between gap-2">
-          <p className="font-heading text-lg font-medium text-ink">
-            Try an idea.
-          </p>
+  const form = (
+    <form
+      ref={formRef}
+      method="POST"
+      action="/api/guest/v1/session"
+      onSubmit={handleSubmit}
+      className="flex shrink-0 flex-col gap-2"
+    >
+      {ended && (
+        <p
+          role="status"
+          className="rounded-lg border border-border bg-[var(--surface-composer)]/80 px-3 py-2 text-xs text-ink-muted"
+        >
+          Your earlier guest workspace has ended. Send a message to start a
+          fresh one, or sign in to your account.
+        </p>
+      )}
+      {errorMessage && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[color-mix(in_oklab,var(--error-ink)_35%,transparent)] bg-[var(--surface-composer)] px-3 py-2 text-xs text-ink"
+        >
+          <span>{errorMessage}</span>
           <a
             href={signInHref}
-            className="text-xs font-medium text-ink-muted underline underline-offset-4 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="rounded-md border border-border px-2.5 py-1 font-medium hover:bg-muted"
           >
-            Sign in
+            Sign in to continue
           </a>
         </div>
-        {ended && (
-          <p
-            role="status"
-            className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-ink-muted"
-          >
-            Your earlier guest workspace has ended. Send a message below to
-            start a fresh demo workspace, or sign in to your account.
-          </p>
-        )}
-        <ul className="flex flex-wrap gap-2" aria-label="Suggestions">
-          {PROMPT_SUGGESTIONS.map((text) => (
-            <li key={text}>
-              <button
-                type="button"
-                className="rounded-full border border-border bg-background/80 px-3 py-1.5 text-left text-xs text-ink hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                onClick={() => {
-                  setDraft(text)
-                  if (errorMessage) setErrorMessage(null)
-                }}
-              >
-                {text}
-              </button>
-            </li>
-          ))}
-        </ul>
-        <p className="text-[11px] text-ink-muted">
-          A suggestion only fills the draft. Edit it, then send it yourself.
-        </p>
+      )}
+      <div className="flex items-end gap-2 rounded-[20px] border border-border bg-[var(--surface-composer)] py-2.5 pr-2.5 pl-4 shadow-[0_18px_50px_-28px_rgb(47_44_39/0.55),0_1px_0_rgb(255_255_255/0.8)_inset] focus-within:border-[color-mix(in_oklab,var(--ink)_30%,transparent)]">
+        <label htmlFor={inputId} className="sr-only">
+          Message Theorem
+        </label>
+        <textarea
+          ref={inputRef}
+          id={inputId}
+          name="prompt"
+          rows={floating ? 2 : 3}
+          value={draft}
+          disabled={submitting}
+          aria-describedby={hintId}
+          placeholder="Ask Theorem anything…"
+          onChange={(event) => {
+            setDraft(event.target.value)
+            if (errorMessage) setErrorMessage(null)
+          }}
+          onKeyDown={handleKeyDown}
+          className="field-sizing-content max-h-40 min-h-12 w-full resize-none bg-transparent py-1 text-base leading-6 text-ink placeholder:text-ink-muted focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={submitting || draft.trim().length === 0}
+          aria-label={submitting ? 'Starting your workspace' : 'Send'}
+          className="grid size-9 shrink-0 place-items-center rounded-full bg-ink text-[var(--surface-composer)] motion-safe:transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          {submitting ? (
+            <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />
+          ) : (
+            <svg viewBox="0 0 16 16" aria-hidden="true" className="size-4">
+              <path
+                d="M8 13V3M3.5 7.5 8 3l4.5 4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )}
+        </button>
       </div>
+    </form>
+  )
 
-      <form
-        ref={formRef}
-        method="POST"
-        action="/api/guest/v1/session"
-        onSubmit={handleSubmit}
-        className="flex shrink-0 flex-col gap-2"
-      >
-        {errorMessage && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-ink"
-          >
-            <span>{errorMessage}</span>
+  return (
+    <div
+      className={
+        floating
+          ? 'w-full'
+          : 'flex h-full min-h-0 flex-col justify-end gap-3 p-4 text-sm'
+      }
+    >
+      <FloatingComposerFrame
+        heading
+        entries={<EntryPoints onChoose={fill} />}
+        footer={
+          <>
+            <span id={hintId}>{DISCLOSURE}</span>{' '}
             <a
               href={signInHref}
-              className="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-muted"
+              className="font-medium text-ink underline-offset-4 hover:underline"
             >
-              Sign in to continue
+              Sign in
             </a>
-          </div>
-        )}
-        <p id={hintId} className="text-[11px] leading-4 text-ink-muted">
-          This is a live Theorem workspace. Your messages and the work you
-          create are used to run this demo. Unclaimed work expires 72 hours
-          after you start — create an account to keep it. Demo usage limits
-          apply ($10 allowance; Theorem tells you before another action runs).
-        </p>
-        <div className="flex flex-col gap-2 rounded-xl border border-border bg-background/90 p-2.5 shadow-sm backdrop-blur-md focus-within:ring-2 focus-within:ring-ring/40">
-          <label htmlFor={inputId} className="sr-only">
-            Message Theorem
-          </label>
-          <textarea
-            id={inputId}
-            name="prompt"
-            rows={3}
-            value={draft}
-            disabled={submitting}
-            aria-describedby={hintId}
-            placeholder="Ask Theorem anything — no account needed to try it…"
-            onChange={(event) => {
-              setDraft(event.target.value)
-              if (errorMessage) setErrorMessage(null)
-            }}
-            onKeyDown={handleKeyDown}
-            className="w-full resize-y bg-transparent text-base text-ink placeholder:text-ink-muted focus:outline-none sm:text-sm"
-          />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-ink-muted">
-              Guest preview · no sign-in required
-            </span>
-            <button
-              type="submit"
-              disabled={submitting || draft.trim().length === 0}
-              className="rounded-lg bg-foreground px-3.5 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            >
-              {submitting ? 'Starting workspace…' : 'Send'}
-            </button>
-          </div>
-        </div>
-      </form>
+          </>
+        }
+      >
+        {form}
+      </FloatingComposerFrame>
     </div>
   )
 }
@@ -540,6 +676,7 @@ function SignedOutInvitation({ returnTo }: { returnTo: string }) {
 function LiveWorkspace({
   slug,
   projectId,
+  threadLayer,
   branchElement,
   adapter,
   log,
@@ -551,6 +688,7 @@ function LiveWorkspace({
   onRefreshGuest,
 }: PublicationWorkspaceProps & {
   projectId: string
+  threadLayer: HTMLElement | null
   guest: GuestWorkspaceView | null
   claimed?: ClaimedWorkspaceView
   pendingFirstPrompt?: string
@@ -582,6 +720,7 @@ function LiveWorkspace({
       projectId={projectId}
       threadId={resolvedThreadId}
       onThreadIdChange={setThreadId}
+      figures={false}
     >
       <ConversationRecipientProvider>
         {pendingFirstPrompt && (
@@ -593,6 +732,7 @@ function LiveWorkspace({
         <LiveConversation
           threadId={resolvedThreadId}
           projectId={projectId}
+          threadLayer={threadLayer}
           branchElement={branchElement}
           adapter={adapter}
           log={log}
@@ -727,6 +867,8 @@ function useConversationEvents(
 const LiveConversation: FC<{
   threadId: string | undefined
   projectId: string
+  /** The App's thread slot, when the composer floats in its own: the transcript goes there. */
+  threadLayer: HTMLElement | null
   branchElement: HTMLElement | null
   adapter: HostEventAdapter
   log: ImmersiveEventLog
@@ -736,6 +878,7 @@ const LiveConversation: FC<{
 }> = ({
   threadId,
   projectId,
+  threadLayer,
   branchElement,
   adapter,
   log,
@@ -786,7 +929,7 @@ const LiveConversation: FC<{
     },
     [adapter, log, guest, onRefreshGuest],
   )
-  return (
+  const workspace = (transcript: ReactNode) => (
     <XanaduThreadWorkspaceView
       threadId={threadId}
       projectId={projectId}
@@ -795,14 +938,82 @@ const LiveConversation: FC<{
       onExpansion={onExpansion}
       onNavigateThread={(id) => window.open(`/c/${id}`, '_blank', 'noopener')}
     >
+      {transcript}
+    </XanaduThreadWorkspaceView>
+  )
+  if (threadLayer)
+    return (
+      <>
+        {createPortal(
+          workspace(
+            <div className="flex h-full min-h-0 flex-col">
+              <Thread autoFocus={false} composerDocked withoutComposer />
+            </div>,
+          ),
+          threadLayer,
+        )}
+        <FloatingLiveComposer
+          guest={guest}
+          returnTo={returnTo}
+          started={messages.length > 0}
+        />
+      </>
+    )
+  return workspace(
       <div className="flex h-full min-h-0 flex-col">
         {guest && <GuestWorkspaceBanner guest={guest} returnTo={returnTo} />}
         {messages.length === 0 && <Suggestions />}
         <div className="min-h-0 flex-1">
           <Thread autoFocus={false} composerDocked />
         </div>
+      </div>,
+  )
+}
+
+/**
+ * The shipped composer, floating in the App's composer slot, under the same
+ * runtime as the transcript in the thread slot: one draft, one send path.
+ */
+const FloatingLiveComposer: FC<{
+  guest: GuestWorkspaceView | null
+  returnTo: string
+  started: boolean
+}> = ({ guest, returnTo, started }) => {
+  const aui = useAui()
+  useDraftOffers((offer) => aui.composer.setText(offer.text))
+  const claimHref = `/login?${new URLSearchParams({ returnTo })}`
+  return (
+    <FloatingComposerFrame
+      heading={!started}
+      entries={
+        started ? undefined : (
+          <EntryPoints onChoose={(prompt) => aui.composer.setText(prompt)} />
+        )
+      }
+      footer={
+        guest ? (
+          <span role="status" aria-live="polite">
+            Guest workspace ·{' '}
+            {guest.budget.remainingMicros <= 0
+              ? 'demo allowance used'
+              : `${formatMicrosUsd(guest.budget.remainingMicros)} of ${formatMicrosUsd(guest.budget.limitMicros)} left`}{' '}
+            · kept until {formatExpiry(guest.expiresAt)} ·{' '}
+            <a
+              href={claimHref}
+              className="font-medium text-ink underline-offset-4 hover:underline"
+            >
+              Keep what you started
+            </a>
+          </span>
+        ) : (
+          <span>Your Theorem workspace.</span>
+        )
+      }
+    >
+      <div className="publication-floating-composer">
+        <Composer autoFocus={false} placeholder="Ask Theorem anything…" />
       </div>
-    </XanaduThreadWorkspaceView>
+    </FloatingComposerFrame>
   )
 }
 
