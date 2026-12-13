@@ -666,11 +666,14 @@
 .theorem-composer.theorem-note .milkdown .crepe-placeholder::before {
   color: color-mix(in oklab, var(--ink-faint) 88%, transparent);
 }
-[data-stage-tone='dark']
+/* Over a stage the ground is the scene through the glass, not the composer's
+   own surface, so the faint ink has nothing fixed to recede against: the hint
+   takes the theme's muted ink for glass, which is made to be read there. */
+[data-stage-tone]
   .theorem-composer.theorem-note
   .milkdown
   .crepe-placeholder::before {
-  color: var(--ink-faint);
+  color: var(--glass-ink-muted);
 }
 .theorem-composer.theorem-note .milkdown {
   --crepe-color-surface: var(--popover);
@@ -1748,14 +1751,14 @@
   :is(button, [role='button']):not([aria-pressed='true']) {
   color: var(--ink-muted);
 }
-[data-stage-tone='dark']
+[data-stage-tone]
   .appearance-composer-toolbar
   .appearance-composer-tools
   :is(button, [role='button']):not([aria-pressed='true']) {
   color: var(--glass-ink-muted);
 }
 @media (hover: hover) {
-  [data-stage-tone='dark']
+  [data-stage-tone]
     .appearance-composer-toolbar
     .appearance-composer-tools
     :is(button, [role='button']):not([aria-pressed='true']):hover {

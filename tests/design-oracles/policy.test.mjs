@@ -58,6 +58,11 @@ describe('independent color predicates', () => {
       ".dark[data-palette='vitesse']",
       ":root:where(:not([data-appearance-preset]), [data-appearance-preset='calm']):where(:not([data-palette]), [data-palette='github-sharp'])",
       ".dark:where(:not([data-appearance-preset]), [data-appearance-preset='calm']):where(:not([data-palette]), [data-palette='github-sharp'])",
+      // A light stage scope inside a dark page reads the default palette's
+      // light colours, expressive and calm, from blocks of its own; both are
+      // audited like any other mode.
+      "[data-theme-scope='light']:where(:not([data-palette]), [data-palette='github-sharp'])",
+      "[data-theme-scope='light']:where(:not([data-appearance-preset]), [data-appearance-preset='calm']):where(:not([data-palette]), [data-palette='github-sharp'])",
     ]
     expect([...REQUIRED_PALETTE_MODES].sort()).toEqual([...expectedModes].sort())
     expect(modes.map((result) => result.evidence.mode).sort()).toEqual(expectedModes.sort())

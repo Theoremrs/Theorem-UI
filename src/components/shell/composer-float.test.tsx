@@ -4,10 +4,12 @@
 // layer from, and the frame's overlay list that keeps what floats over the same
 // picture clear of it.
 import { afterEach, expect, spyOn, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { observeSizes } from '../../../test/layout'
 import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
+import { useAppearance } from '@/lib/appearance'
 import { keepClearRegions, onKeepClearChange } from '@/lib/blocks/ui/obstacles'
 import {
   ComposerFloatHost,
@@ -373,7 +375,23 @@ test('artifact composer slot applies dark stage tone, bottom inset lift, drag of
     })
     expect(float!.host.getAttribute('data-stage-tone')).toBe('dark')
     expect(float!.host.classList.contains('dark')).toBe(true)
+    // The tone picks one of the theme's own ink schemes and nothing else: the
+    // host is a scope of the root's palette and preset, so the palette's dark
+    // blocks match it as they match the page.
+    const { palette, preset } = useAppearance.getState().appearance
+    expect(float.host.getAttribute('data-theme-scope')).toBe('dark')
+    expect(float.host.getAttribute('data-palette')).toBe(palette)
+    expect(float.host.getAttribute('data-appearance-preset')).toBe(preset)
     expect(float!.track.style.transform).toBe('translate3d(0px, -240px, 0)')
+
+    // A light stage on any page: the theme's light scheme, without the class.
+    act(() => {
+      useArtifactComposerSlot.getState().setArtifactSlot({ stageTone: 'light' })
+    })
+    expect(float.host.getAttribute('data-stage-tone')).toBe('light')
+    expect(float.host.getAttribute('data-theme-scope')).toBe('light')
+    expect(float.host.classList.contains('dark')).toBe(false)
+    expect(float.host.getAttribute('data-palette')).toBe(palette)
 
     act(() => {
       useArtifactComposerSlot.getState().setDragOffset({ x: 32, y: -48 })
@@ -389,9 +407,45 @@ test('artifact composer slot applies dark stage tone, bottom inset lift, drag of
     })
     expect(float!.host.getAttribute('data-stage-tone')).toBeNull()
     expect(float!.host.classList.contains('dark')).toBe(false)
+    // With no stage the host carries no scope: the composer is the page's own.
+    expect(float.host.getAttribute('data-theme-scope')).toBeNull()
+    expect(float.host.getAttribute('data-palette')).toBeNull()
+    expect(float.host.getAttribute('data-appearance-preset')).toBeNull()
     expect(float!.host.getAttribute('data-composer-moved')).toBeNull()
     expect(float!.track.style.transform).toBe('')
   } finally {
     useArtifactComposerSlot.getState().clearArtifactSlot()
   }
+})
+
+// The composer over a stage is the theme's glass: the stage gives it its
+// colour and the theme its ink. A fixed palette for it (a navy slab over every
+// stage, in every theme) is the mistake this guards against, so no rule that
+// dresses a stage scope or a floated surface may write a colour of its own.
+test('no stage-scope or floated-surface rule writes a literal colour', () => {
+  const literal = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab)\(\s*[\d.]/
+  // The check itself: it must see the literals it is there to refuse.
+  expect(literal.test('--surface-composer: #0f1726;')).toBe(true)
+  expect(literal.test('--liquid-fallback: rgb(15 23 38 / 0.88);')).toBe(true)
+  expect(literal.test('--lg-tone: var(--composer-glass-tone);')).toBe(false)
+  expect(literal.test('box-shadow: 0 1px 2px rgb(var(--shadow-tint) / 0.1);')).toBe(false)
+
+  const css = ['src/styles.css', 'src/appearance.css']
+    .map((path) => readFileSync(path, 'utf8'))
+    .join('\n')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map((match) => ({ selector: match[1]!.trim(), body: match[2]! }))
+    .filter(
+      ({ selector }) =>
+        /data-theme-scope|data-composer-float|data-navigation-float|data-stage-tone|data-stage-pill/.test(
+          selector,
+        ) &&
+        // The root's own blocks, which a scope shares, hold the theme's values.
+        !selector.includes(':root'),
+    )
+  // The scope, the two floated surfaces and the stage inks are all found.
+  expect(rules.length).toBeGreaterThanOrEqual(6)
+  expect(rules.some(({ selector }) => selector.includes('data-composer-float'))).toBe(true)
+  expect(rules.filter(({ body }) => literal.test(body)).map(({ selector }) => selector)).toEqual([])
 })

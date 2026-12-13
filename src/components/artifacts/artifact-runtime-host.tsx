@@ -60,7 +60,7 @@ import {
 } from './artifact-runtime-revisions'
 import type { RevisionStatus, SourceDraft } from './artifact-runtime-revisions'
 import { SavedReceipts } from './saved-receipts'
-import { useArtifactComposerSlot } from './artifact-composer-slot'
+import { useArtifactComposerSlot, useStageScope } from './artifact-composer-slot'
 
 /**
  * What the composer is made of while a construction owns the workspace: glass,
@@ -796,16 +796,22 @@ export function ArtifactRuntimeHost() {
     : provisionalWorkspaceOpen && activeDraft
       ? resolveDraftStageTone(activeDraft)
       : null
+  // The stage's own chrome is read over the scene in the theme's ink for that
+  // tone (styles.css, "A stage scope"), as the composer floating over it is.
+  const chromeTone = workspaceActive ? effectiveStageTone : null
+  const stageScope = useStageScope(chromeTone)
   return createPortal(
     <dialog
       ref={stage}
       data-runtime-stage=""
       data-appearance-part="runtime-stage"
-      data-stage-tone={
-        workspaceActive && effectiveStageTone === 'dark' ? 'dark' : undefined
-      }
+      data-stage-tone={chromeTone ?? undefined}
+      {...stageScope?.attributes}
       aria-label="Running artifacts"
-      className="pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink"
+      className={cn(
+        'pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink',
+        stageScope?.className,
+      )}
     >
       <div ref={layer} data-slot="artifact-runtime-layer" />
       {provisionalWorkspaceOpen && activeDraft && workspace && (

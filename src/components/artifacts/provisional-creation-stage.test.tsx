@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, test } from 'bun:test'
 import { act } from 'react'
 import {
@@ -8,6 +9,7 @@ import {
   waitFor,
 } from '../../../test/blocks/render'
 import { WorkspaceSurface } from '@/components/shell/workspace-surface'
+import { useAppearance } from '@/lib/appearance'
 import { useArtifactComposerSlot } from './artifact-composer-slot'
 import type { TheoremArtifact } from './artifact-model'
 import {
@@ -101,6 +103,10 @@ test('Layer 1 streaming write_app opens full-bleed ProvisionalCreationStage, tin
     ),
   )
   expect(stageEl.dataset.stageTone).toBe('dark')
+  const { palette, preset } = useAppearance.getState().appearance
+  expect(stageEl.getAttribute('data-theme-scope')).toBe('dark')
+  expect(stageEl.getAttribute('data-palette')).toBe(palette)
+  expect(stageEl.getAttribute('data-appearance-preset')).toBe(preset)
   expect(stageEl.textContent).toContain('Tidal Kelp Reef')
   expect(stageEl.textContent).toContain('PlayCanvas 3D · Procedural')
   expect(stageEl.textContent).toContain('4.0 KB')
@@ -235,6 +241,7 @@ test('Layer 1 streaming write_app opens full-bleed ProvisionalCreationStage, tin
         toolName: 'patch_app',
         streaming: true,
         documentId: 'doc-kelp-1',
+        stageTone: 'dark',
         bytesStreamed: 3072,
         linesStreamed: 84,
         modules: [{ path: 'main.tsx', status: 'streaming', bytes: 3072, lines: 84 }],
@@ -245,4 +252,44 @@ test('Layer 1 streaming write_app opens full-bleed ProvisionalCreationStage, tin
   })
   expect(hud.textContent).toContain('Refining live stage')
   expect(hud.textContent).toContain('3.0 KB')
+  expect(hud.getAttribute('data-theme-scope')).toBe('dark')
+  expect(hud.getAttribute('data-palette')).toBe(palette)
+  expect(hud.getAttribute('data-appearance-preset')).toBe(preset)
+})
+
+test('stage chrome, provisional creation stage, and PlayCanvas composer tools use theme tokens with zero hardcoded colours', () => {
+  const forbidden =
+    /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab)\(\s*[\d.]|\b(?:slate|sky|emerald|amber|zinc|neutral|gray)-\d|\b(?:white|black)\/\d|\b(?:text|bg|border)-(?:white|black)\b/
+  expect(forbidden.test('bg-slate-950/62 text-sky-200')).toBe(true)
+  expect(forbidden.test('background: #090e18')).toBe(true)
+  expect(
+    forbidden.test(
+      'border-(color:--glass-edge) bg-(--liquid-fallback) text-ink bg-teal-container text-teal-ink',
+    ),
+  ).toBe(false)
+
+  for (const path of [
+    'src/components/artifacts/provisional-creation-stage.tsx',
+    'src/components/blocks/document-app.tsx',
+  ]) {
+    const source = readFileSync(path, 'utf8')
+    const offending = source
+      .split('\n')
+      .map((line, idx) => ({ line: idx + 1, text: line.trim() }))
+      .filter(({ text }) => !text.startsWith('//') && forbidden.test(text))
+    expect(offending).toEqual([])
+  }
+
+  const workbench = readFileSync(
+    'src/stories/fixtures/playcanvas-pipeline-workbench.tsx',
+    'utf8',
+  )
+  const uiStart = workbench.indexOf('const composerToolsNode =')
+  expect(uiStart).toBeGreaterThan(0)
+  const uiSlice = workbench.slice(uiStart)
+  const workbenchOffending = uiSlice
+    .split('\n')
+    .map((line, idx) => ({ line: idx + 1, text: line.trim() }))
+    .filter(({ text }) => !text.startsWith('//') && forbidden.test(text))
+  expect(workbenchOffending).toEqual([])
 })

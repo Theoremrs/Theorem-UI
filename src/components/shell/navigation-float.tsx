@@ -11,7 +11,10 @@
 // docked navigation card reparents into this fixed host at z-[31] (matching
 // ComposerFloatHost), keeping one DOM element for its whole life.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
-import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
+import {
+  useArtifactComposerSlot,
+  useStageScope,
+} from '@/components/artifacts/artifact-composer-slot'
 import { refreshLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { keepClear } from '@/lib/blocks/ui/obstacles'
 import { FLOATING_CARD_VARS } from './floating-card'
@@ -185,10 +188,13 @@ export function useNavigationFloat(): NavigationFloat | null {
 export function NavigationFloatHost() {
   const cardRef = useRef<HTMLElement | null>(null)
   const stageTone = useArtifactComposerSlot((s) => s.stageTone)
+  // The panel wears the composer's glass, so it takes the same stage scope:
+  // the theme's own ink scheme for the stage's tone, and no colour of its own.
+  const scope = useStageScope(stageTone)
 
   useEffect(() => {
     refreshLiquidGlass()
-  }, [stageTone])
+  }, [scope])
 
   const attach = useCallback((element: HTMLDivElement | null) => {
     const card = element?.querySelector<HTMLElement>(
@@ -239,9 +245,10 @@ export function NavigationFloatHost() {
       ref={attach}
       data-navigation-float=""
       data-stage-tone={stageTone ?? undefined}
+      {...scope?.attributes}
       style={{ visibility: 'hidden' }}
       className={`pointer-events-none fixed z-[31] ${FLOATING_CARD_VARS}${
-        stageTone === 'dark' ? ' dark' : ''
+        scope?.className ? ` ${scope.className}` : ''
       }`}
     >
       <div

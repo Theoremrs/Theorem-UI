@@ -1,6 +1,6 @@
 # Composable appearance
 
-Open **Appearance** from the chat rail or narrow header. The dialog changes the active conversation in place. Presets supply defaults; deliberate overrides survive a preset switch. **Reset appearance** clears those overrides and returns mode to the system preference.
+Open **Appearance** from the chat rail or narrow header. The dialog changes the active conversation in place. Presets supply defaults; deliberate overrides survive a preset switch. A new installation starts on Calm with a glass composer and navigation panel (2026-12-10): glass is the default material for those two surfaces, and Calm's flat ones remain a choice. **Reset appearance** returns to that starting selection in the current preset and returns mode to the system preference.
 
 ## Personal themes
 

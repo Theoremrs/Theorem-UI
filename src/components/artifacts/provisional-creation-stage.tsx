@@ -14,7 +14,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { refreshLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { Icon } from '@/components/icons'
 import { cn } from '@/lib/utils'
-import { useArtifactComposerSlot } from './artifact-composer-slot'
+import { useArtifactComposerSlot, useStageScope } from './artifact-composer-slot'
 import type { StreamingArtifactDraft } from './artifact-runtime'
 
 const STACK_LABELS: Record<string, string> = {
@@ -91,7 +91,7 @@ export function ProvisionalCreationStage({
   workspace: HTMLElement
 }) {
   const tone = useMemo(() => resolveDraftStageTone(draft), [draft])
-  const isDark = tone === 'dark'
+  const stageScope = useStageScope(tone)
   const [sourceOpen, setSourceOpen] = useState(false)
   const [stageBox, setStageBox] = useState<{
     left: number
@@ -140,13 +140,12 @@ export function ProvisionalCreationStage({
     }
   }, [workspace])
 
-  const backdropColor =
-    draft.backgroundColor || (isDark ? '#09131f' : '#eef2f6')
+  const backdropColor = draft.backgroundColor || 'var(--surface-artifact)'
 
   useEffect(() => {
     useArtifactComposerSlot.getState().setArtifactSlot({
       active: true,
-      stageTone: isDark ? 'dark' : 'light',
+      stageTone: tone,
     })
     refreshLiquidGlass()
     return () => {
@@ -156,7 +155,7 @@ export function ProvisionalCreationStage({
         current.clearArtifactSlot()
       }
     }
-  }, [isDark, backdropColor])
+  }, [tone, backdropColor])
 
   const reached = useMemo(
     () => new Set(draft.milestones),
@@ -198,9 +197,10 @@ export function ProvisionalCreationStage({
       data-stage-tone={tone}
       data-streaming={draft.streaming ? 'true' : 'false'}
       data-stack={draft.stack ?? 'unknown'}
+      {...stageScope?.attributes}
       className={cn(
-        'pointer-events-auto fixed flex min-h-0 flex-col justify-center overflow-y-auto transition-colors duration-300',
-        isDark ? 'text-slate-100' : 'text-slate-900',
+        'pointer-events-auto fixed flex min-h-0 flex-col justify-center overflow-y-auto text-ink transition-colors duration-300',
+        stageScope?.className,
       )}
       style={{
         left: stageBox ? `${stageBox.left}px` : 0,
@@ -209,9 +209,8 @@ export function ProvisionalCreationStage({
         height: stageBox && stageBox.height > 0 ? `${stageBox.height}px` : '100%',
         borderRadius: stageBox?.borderRadius || undefined,
         backgroundColor: backdropColor,
-        backgroundImage: isDark
-          ? 'radial-gradient(110% 85% at 58% 38%, rgba(56, 189, 248, 0.12) 0%, rgba(15, 23, 42, 0.22) 52%, rgba(2, 6, 23, 0.56) 100%)'
-          : 'radial-gradient(110% 85% at 58% 38%, rgba(255, 255, 255, 0.62) 0%, rgba(226, 232, 240, 0.24) 56%, rgba(148, 163, 184, 0.22) 100%)',
+        backgroundImage:
+          'radial-gradient(110% 85% at 58% 38%, color-mix(in oklab, var(--redwood) 14%, transparent) 0%, transparent 56%, color-mix(in oklab, var(--surface-frame) 46%, transparent) 100%)',
         paddingTop: '56px',
         paddingBottom: '132px',
         paddingLeft: 'max(24px, calc(var(--artifact-sidebar-inline-size, 0px) + 28px))',
@@ -225,40 +224,20 @@ export function ProvisionalCreationStage({
 
       <div
         data-slot="artifact-provisional-card"
-        className={cn(
-          'mx-auto flex w-full max-w-xl flex-col gap-4 rounded-2xl border p-5 shadow-2xl backdrop-blur-md forced-colors:border-[CanvasText]',
-          isDark
-            ? 'border-white/14 bg-slate-950/62 text-slate-100 shadow-black/50'
-            : 'border-slate-900/12 bg-white/76 text-slate-900 shadow-slate-900/10',
-        )}
+        className="mx-auto flex w-full max-w-xl flex-col gap-4 rounded-2xl border border-(color:--glass-edge) bg-(--liquid-fallback) p-5 text-ink [box-shadow:var(--liquid-elevation),var(--liquid-contact)] backdrop-blur-md forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span
             data-slot="artifact-provisional-badge"
-            className={cn(
-              'inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-medium',
-              isDark
-                ? 'border-sky-300/25 bg-sky-400/12 text-sky-200'
-                : 'border-sky-700/20 bg-sky-600/10 text-sky-900',
-            )}
+            className="inline-flex items-center gap-2 rounded-full border border-separator bg-redwood-container px-2.5 py-1 text-xs font-medium text-redwood-ink"
           >
             <span
               aria-hidden="true"
-              className={cn(
-                'size-2 rounded-full motion-safe:animate-pulse',
-                isDark ? 'bg-sky-300' : 'bg-sky-600',
-              )}
+              className="size-2 rounded-full bg-redwood motion-safe:animate-pulse"
             />
             {phaseText}
           </span>
-          <span
-            className={cn(
-              'rounded-md border px-2 py-0.5 text-[11px] font-medium',
-              isDark
-                ? 'border-white/12 bg-white/6 text-slate-300'
-                : 'border-slate-900/10 bg-slate-900/5 text-slate-600',
-            )}
-          >
+          <span className="rounded-md border border-separator bg-hover px-2 py-0.5 text-[11px] font-medium text-ink-muted">
             {stackLabel}
           </span>
         </div>
@@ -267,12 +246,7 @@ export function ProvisionalCreationStage({
           <h2 className="truncate font-heading text-lg font-semibold tracking-tight">
             {title}
           </h2>
-          <p
-            className={cn(
-              'text-xs',
-              isDark ? 'text-slate-300/85' : 'text-slate-600',
-            )}
-          >
+          <p className="text-xs text-ink-muted">
             {draft.streaming
               ? 'Assembling live scene modules and verifying runtime contracts before mounting.'
               : 'Source received — running build, type, and visual checks.'}
@@ -302,12 +276,8 @@ export function ProvisionalCreationStage({
                 className={cn(
                   'flex items-start gap-2.5 rounded-xl border px-3 py-2 text-xs transition-colors duration-200',
                   activeOrReached
-                    ? isDark
-                      ? 'border-white/16 bg-white/[0.06]'
-                      : 'border-slate-900/14 bg-slate-900/[0.04]'
-                    : isDark
-                      ? 'border-white/7 bg-white/[0.02] opacity-60'
-                      : 'border-slate-900/7 bg-slate-900/[0.015] opacity-60',
+                    ? 'border-separator bg-raised/75 text-ink'
+                    : 'border-separator/60 bg-raised/35 text-ink-muted opacity-65',
                 )}
               >
                 <span
@@ -315,28 +285,17 @@ export function ProvisionalCreationStage({
                   className={cn(
                     'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold',
                     done
-                      ? isDark
-                        ? 'border-emerald-300/40 bg-emerald-400/20 text-emerald-200'
-                        : 'border-emerald-700/30 bg-emerald-600/15 text-emerald-800'
+                      ? 'border-teal/40 bg-teal-container text-teal-ink'
                       : current
-                        ? isDark
-                          ? 'border-sky-300/50 bg-sky-400/20 text-sky-200'
-                          : 'border-sky-700/40 bg-sky-600/15 text-sky-900'
-                        : isDark
-                          ? 'border-white/15 text-slate-400'
-                          : 'border-slate-900/20 text-slate-500',
+                        ? 'border-redwood/45 bg-redwood-container text-redwood-ink'
+                        : 'border-separator text-ink-muted',
                   )}
                 >
                   {done ? '✓' : index + 1}
                 </span>
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="truncate font-medium">{step.label}</span>
-                  <span
-                    className={cn(
-                      'line-clamp-1 text-[11px]',
-                      isDark ? 'text-slate-400' : 'text-slate-500',
-                    )}
-                  >
+                  <span className="line-clamp-1 text-[11px] text-ink-muted">
                     {step.detail}
                   </span>
                 </span>
@@ -349,41 +308,24 @@ export function ProvisionalCreationStage({
         <div className="flex flex-col gap-2">
           <progress
             aria-label={`${title} construction progress`}
-            className="h-1.5 w-full overflow-hidden rounded-full accent-sky-400 motion-reduce:animate-none"
+            className="h-1.5 w-full overflow-hidden rounded-full accent-redwood motion-reduce:animate-none"
           />
-          <div
-            className={cn(
-              'flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums',
-              isDark ? 'text-slate-300' : 'text-slate-600',
-            )}
-          >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-ink-muted">
             <div className="flex flex-wrap items-center gap-1.5">
               {draft.modules.map((mod) => (
                 <span
                   key={mod.path}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px]',
-                    isDark
-                      ? 'border-white/12 bg-white/5 text-slate-200'
-                      : 'border-slate-900/12 bg-slate-900/5 text-slate-700',
-                  )}
+                  className="inline-flex items-center gap-1 rounded-md border border-separator bg-code px-1.5 py-0.5 font-mono text-[11px] text-ink"
                 >
                   <Icon.Code aria-hidden className="size-3 opacity-75" />
                   {mod.path}
                 </span>
               ))}
               {draft.backgroundColor && (
-                <span
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 font-mono text-[11px]',
-                    isDark
-                      ? 'border-white/12 bg-white/5 text-slate-300'
-                      : 'border-slate-900/12 bg-slate-900/5 text-slate-700',
-                  )}
-                >
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-separator bg-code px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
                   <span
                     aria-hidden="true"
-                    className="size-2.5 rounded-full border border-white/30"
+                    className="size-2.5 rounded-full border border-control"
                     style={{ backgroundColor: draft.backgroundColor }}
                   />
                   {draft.backgroundColor}
@@ -402,39 +344,17 @@ export function ProvisionalCreationStage({
           <details
             open={sourceOpen}
             onToggle={(e) => setSourceOpen(e.currentTarget.open)}
-            className={cn(
-              'overflow-hidden rounded-xl border text-xs',
-              isDark
-                ? 'border-white/10 bg-black/35'
-                : 'border-slate-900/10 bg-slate-950/[0.04]',
-            )}
+            className="overflow-hidden rounded-xl border border-separator bg-code text-xs"
           >
-            <summary
-              className={cn(
-                'flex cursor-pointer select-none items-center justify-between gap-2 px-3 py-2 font-medium outline-none focus-visible:ring-2 focus-visible:ring-sky-400',
-                isDark
-                  ? 'text-slate-300 hover:text-white'
-                  : 'text-slate-700 hover:text-slate-950',
-              )}
-            >
+            <summary className="flex cursor-pointer select-none items-center justify-between gap-2 bg-code-gutter px-3 py-2 font-medium text-ink-muted transition-colors outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-focus">
               <span>Live source stream</span>
-              <span
-                className={cn(
-                  'font-mono text-[11px]',
-                  isDark ? 'text-slate-400' : 'text-slate-500',
-                )}
-              >
+              <span className="font-mono text-[11px] text-ink-muted">
                 {sourceOpen ? 'Hide' : 'Inspect'}
               </span>
             </summary>
             <pre
               data-slot="artifact-provisional-source"
-              className={cn(
-                'max-h-44 overflow-auto border-t px-3 py-2.5 font-mono text-[11px] leading-relaxed',
-                isDark
-                  ? 'border-white/10 text-slate-200'
-                  : 'border-slate-900/10 text-slate-800',
-              )}
+              className="max-h-44 overflow-auto border-t border-separator px-3 py-2.5 font-mono text-[11px] leading-relaxed text-ink"
             >
               <code>{draft.sourcePreview}</code>
             </pre>
@@ -460,9 +380,13 @@ export function LiveStageRefinementHud({
   provisionalStage: boolean
   stageTone: 'dark' | 'light' | null
 }) {
+  const effectiveTone =
+    stageTone ??
+    (draft?.stageTone === 'dark' || draft?.stageTone === 'light'
+      ? draft.stageTone
+      : null)
+  const stageScope = useStageScope(effectiveTone)
   if (!draft && !provisionalStage) return null
-  const isDark =
-    stageTone === 'dark' || (stageTone === null && draft?.stageTone === 'dark')
   const latestMilestone = draft?.milestones.at(-1)
   const milestoneText = latestMilestone
     ? MILESTONE_STEPS.find((m) => m.id === latestMilestone)?.label
@@ -477,21 +401,18 @@ export function LiveStageRefinementHud({
     <div
       data-slot="artifact-live-refinement-hud"
       data-runtime-exclusion=""
+      data-stage-pill=""
       role="status"
       aria-live="polite"
+      {...stageScope?.attributes}
       className={cn(
-        'pointer-events-auto inline-flex h-8 items-center gap-2 rounded-full border px-3 text-xs font-medium shadow-lg backdrop-blur-md forced-colors:border-[CanvasText]',
-        isDark
-          ? 'border-sky-300/25 bg-slate-950/78 text-sky-100 shadow-black/45'
-          : 'border-slate-900/14 bg-white/86 text-slate-800 shadow-slate-900/10',
+        'pointer-events-auto inline-flex h-8 items-center gap-2 rounded-full border border-(color:--glass-edge) bg-(--liquid-fallback) px-3 text-xs font-medium text-(--glass-ink) [box-shadow:var(--liquid-contact)] backdrop-blur-md forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]',
+        stageScope?.className,
       )}
     >
       <span
         aria-hidden="true"
-        className={cn(
-          'size-2 rounded-full motion-safe:animate-pulse',
-          isDark ? 'bg-sky-300' : 'bg-sky-600',
-        )}
+        className="size-2 rounded-full bg-redwood motion-safe:animate-pulse"
       />
       <span className="tabular-nums">{label}</span>
     </div>

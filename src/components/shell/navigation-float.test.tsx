@@ -3,6 +3,7 @@ import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { observeSizes } from '../../../test/layout'
 import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
+import { useAppearance } from '@/lib/appearance'
 import { keepClearRegions } from '@/lib/blocks/ui/obstacles'
 import {
   NavigationFloatHost,
@@ -159,6 +160,28 @@ test('NavigationFloatHost mirrors dark stageTone and follows slot resizes', asyn
     })
     expect(float.host.dataset.stageTone).toBe('dark')
     expect(float.host.classList.contains('dark')).toBe(true)
+    // The panel over a stage is a scope of the page's own theme: the tone picks
+    // the theme's dark or light ink scheme, the palette and preset stay the
+    // person's, and no colour belongs to the stage chrome.
+    const { palette, preset } = useAppearance.getState().appearance
+    expect(float.host.dataset.themeScope).toBe('dark')
+    expect(float.host.dataset.palette).toBe(palette)
+    expect(float.host.dataset.appearancePreset).toBe(preset)
+
+    await act(() => {
+      useArtifactComposerSlot.getState().setArtifactSlot({ stageTone: 'light' })
+    })
+    expect(float.host.dataset.stageTone).toBe('light')
+    expect(float.host.dataset.themeScope).toBe('light')
+    expect(float.host.classList.contains('dark')).toBe(false)
+
+    await act(() => {
+      useArtifactComposerSlot.getState().setArtifactSlot({ stageTone: null })
+    })
+    expect(float.host.dataset.themeScope).toBeUndefined()
+    expect(float.host.dataset.palette).toBeUndefined()
+    expect(float.host.dataset.appearancePreset).toBeUndefined()
+    expect(float.host.classList.contains('dark')).toBe(false)
 
     const placement = { floating: true, layer, slot, float }
     placeNavigation(placement)

@@ -17,7 +17,10 @@
 // appearance variables — so the composer keeps the size and inset it has in the
 // thread, and the glass's backdrop-filter sees the scene behind it.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
-import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
+import {
+  useArtifactComposerSlot,
+  useStageScope,
+} from '@/components/artifacts/artifact-composer-slot'
 import { refreshLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { keepClear } from '@/lib/blocks/ui/obstacles'
 
@@ -238,13 +241,17 @@ export function ComposerFloatHost() {
   const track = useRef<HTMLElement | null>(null)
   const draggable = useArtifactComposerSlot((s) => s.draggable)
   const stageTone = useArtifactComposerSlot((s) => s.stageTone)
+  // The composer is glass over the scene, so the scene gives it its colour;
+  // the stage's tone only picks which of the theme's ink schemes is read
+  // over it (styles.css, "A stage scope").
+  const scope = useStageScope(stageTone)
   const dragOffset = useArtifactComposerSlot((s) => s.dragOffset)
   const dragging = useArtifactComposerSlot((s) => s.dragging)
   const bottomInsetPx = useArtifactComposerSlot((s) => s.bottomInsetPx)
   const announcement = useArtifactComposerSlot((s) => s.announcement)
   useEffect(() => {
     refreshLiquidGlass()
-  }, [stageTone])
+  }, [scope])
   const attach = useCallback((element: HTMLDivElement | null) => {
     const box = element?.querySelector<HTMLElement>(
       '[data-composer-float-track]',
@@ -286,8 +293,9 @@ export function ComposerFloatHost() {
       data-composer-float=""
       data-composer-moved={dragOffset ? 'true' : undefined}
       data-stage-tone={stageTone ?? undefined}
+      {...scope?.attributes}
       className={`appearance-conversation-track pointer-events-none fixed z-[31] flex flex-col${
-        stageTone === 'dark' ? ' dark' : ''
+        scope?.className ? ` ${scope.className}` : ''
       }`}
     >
       {draggable && (

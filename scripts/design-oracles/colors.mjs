@@ -15,6 +15,11 @@ export const REQUIRED_PALETTE_MODES = Object.freeze([
   ".dark[data-palette='vitesse']",
   ":root:where(:not([data-appearance-preset]), [data-appearance-preset='calm']):where(:not([data-palette]), [data-palette='github-sharp'])",
   ".dark:where(:not([data-appearance-preset]), [data-appearance-preset='calm']):where(:not([data-palette]), [data-palette='github-sharp'])",
+  // The default palette's light colours again, for a light stage scope inside
+  // a dark page (styles.css, "A stage scope"): :root cannot match there. Every
+  // other mode's selector already matches a scope, so only these two repeat.
+  "[data-theme-scope='light']:where(:not([data-palette]), [data-palette='github-sharp'])",
+  "[data-theme-scope='light']:where(:not([data-appearance-preset]), [data-appearance-preset='calm']):where(:not([data-palette]), [data-palette='github-sharp'])",
 ])
 const READING_SURFACES = Object.freeze({
   canvas: 'surface-neutral', navigation: 'surface-sidebar', composer: 'surface-composer',

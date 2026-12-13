@@ -1692,7 +1692,7 @@ export function PlayCanvasPipelineWorkbench() {
         aria-label="Artifact stage controls"
         className="flex min-w-0 flex-nowrap items-center gap-1 pl-0.5"
       >
-        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-white/20" />
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-separator" />
         {(
           [
             ['shaded', 'Shaded'],
@@ -1707,8 +1707,8 @@ export function PlayCanvasPipelineWorkbench() {
             aria-pressed={viewMode === mode}
             className={`min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 ${
               viewMode === mode
-                ? 'bg-sky-400/22 text-sky-100 ring-1 ring-sky-300/35'
-                : 'text-slate-200 hover:bg-white/12 hover:text-white'
+                ? 'bg-selected/70 font-semibold ring-1 ring-separator'
+                : 'hover:bg-hover'
             }`}
           >
             {label}
@@ -1717,7 +1717,7 @@ export function PlayCanvasPipelineWorkbench() {
         <button
           type="button"
           onClick={() => setPlaying((p) => !p)}
-          className="min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-slate-200 transition hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+          className="min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
         >
           {playing ? 'Pause' : 'Play'}
         </button>
@@ -1732,7 +1732,7 @@ export function PlayCanvasPipelineWorkbench() {
               setSelectedId('organism:bell')
             }
           }}
-          className="hidden min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-slate-200 transition hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-focus sm:inline-flex sm:items-center"
+          className="hidden min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus sm:inline-flex sm:items-center"
           title="Switch artifact domain"
         >
           {domain === 'organism' ? 'Flow' : 'Organism'}
@@ -1743,8 +1743,8 @@ export function PlayCanvasPipelineWorkbench() {
           aria-expanded={appearanceExpanded}
           className={`hidden min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:inline-flex sm:items-center ${
             appearanceExpanded
-              ? 'bg-sky-400/22 text-sky-100 ring-1 ring-sky-300/35'
-              : 'text-slate-200 hover:bg-white/12 hover:text-white'
+              ? 'bg-selected text-ink ring-1 ring-separator'
+              : 'hover:bg-hover'
           }`}
         >
           Style
@@ -1757,8 +1757,8 @@ export function PlayCanvasPipelineWorkbench() {
           aria-controls="pap-execution-terminal"
           className={`hidden min-w-0! min-h-8 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:inline-flex sm:items-center ${
             terminalOpen
-              ? 'bg-sky-400/22 text-sky-100 ring-1 ring-sky-300/35'
-              : 'text-slate-200 hover:bg-white/12 hover:text-white'
+              ? 'bg-selected text-ink ring-1 ring-separator'
+              : 'hover:bg-hover'
           }`}
         >
           Terminal
@@ -1769,14 +1769,14 @@ export function PlayCanvasPipelineWorkbench() {
           aria-label="More artifact controls"
           title="More artifact controls"
           popoverTarget={mobileOverflowPopoverId}
-          className="inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-lg px-1.5 text-sm font-semibold text-slate-100 hover:bg-white/14 focus-visible:outline-2 focus-visible:outline-focus sm:hidden pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          className="inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-lg px-1.5 text-sm font-semibold hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus sm:hidden pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         >
           ⋮
         </button>
         <div
           id={mobileOverflowPopoverId}
           popover="auto"
-          className="m-auto w-56 rounded-2xl border border-white/18 bg-[#0b1220]/96 p-2 text-slate-100 shadow-2xl backdrop-blur-md"
+          className="m-auto w-56 rounded-2xl border border-(color:--glass-edge) bg-(--liquid-fallback-solid) p-2 text-ink [box-shadow:var(--liquid-elevation)] backdrop-blur-md"
         >
           <div className="flex flex-col gap-1">
             <button
@@ -1791,10 +1791,10 @@ export function PlayCanvasPipelineWorkbench() {
                 }
                 document.getElementById(mobileOverflowPopoverId)?.hidePopover?.()
               }}
-              className="flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-slate-100 hover:bg-white/12"
+              className="flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-ink hover:bg-hover"
             >
               <span>Switch subject</span>
-              <span className="text-sky-200">{domain === 'organism' ? 'Flow' : 'Organism'}</span>
+              <span className="text-link">{domain === 'organism' ? 'Flow' : 'Organism'}</span>
             </button>
             <button
               type="button"
@@ -1802,10 +1802,10 @@ export function PlayCanvasPipelineWorkbench() {
                 setAppearanceExpanded((v) => !v)
                 document.getElementById(mobileOverflowPopoverId)?.hidePopover?.()
               }}
-              className="flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-slate-100 hover:bg-white/12"
+              className="flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-ink hover:bg-hover"
             >
               <span>Glyph &amp; ramp style</span>
-              <span className="text-sky-200">{appearanceExpanded ? 'On' : 'Off'}</span>
+              <span className="text-link">{appearanceExpanded ? 'On' : 'Off'}</span>
             </button>
             <button
               type="button"
@@ -1813,10 +1813,10 @@ export function PlayCanvasPipelineWorkbench() {
                 setTerminalOpen((o) => !o)
                 document.getElementById(mobileOverflowPopoverId)?.hidePopover?.()
               }}
-              className="flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-slate-100 hover:bg-white/12"
+              className="flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-ink hover:bg-hover"
             >
               <span>Source &amp; trace terminal</span>
-              <span className="text-sky-200">{terminalOpen ? 'Open' : 'Closed'}</span>
+              <span className="text-link">{terminalOpen ? 'Open' : 'Closed'}</span>
             </button>
           </div>
         </div>
@@ -1833,15 +1833,15 @@ export function PlayCanvasPipelineWorkbench() {
         data-pap-semantic-inspector=""
         role="region"
         aria-label="Selected object controls"
-        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/18 bg-[#0b1220]/90 px-3.5 py-2 text-slate-100 shadow-[0_8px_24px_-10px_rgba(0,0,0,0.72)] backdrop-blur-md"
+        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-(color:--glass-edge) bg-(--liquid-fallback) px-3.5 py-2 text-ink [box-shadow:var(--liquid-contact)] backdrop-blur-md"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-          <span className="truncate font-semibold text-white">{activeEntity.label}</span>
-          <span className="rounded-md bg-emerald-400/18 px-2 py-0.5 font-mono text-xs tabular-nums text-emerald-200">
+          <span className="truncate font-semibold text-ink">{activeEntity.label}</span>
+          <span className="rounded-md bg-teal-container px-2 py-0.5 font-mono text-xs tabular-nums text-teal-ink">
             {activeEntity.reading}
           </span>
           {viewMode === 'semantic-glyphs' && (
-            <span className="hidden rounded-md bg-amber-400/18 px-1.5 py-0.5 font-mono text-xs tabular-nums text-amber-200 sm:inline">
+            <span className="hidden rounded-md bg-ochre-container px-1.5 py-0.5 font-mono text-xs tabular-nums text-ochre-ink sm:inline">
               {pickedGlyph && pickedGlyph.id === activeEntity.id
                 ? `'${pickedGlyph.glyph}' (${pickedGlyph.col},${pickedGlyph.row})`
                 : `${asciiGridSize.cols}×${asciiGridSize.rows}`}
@@ -1857,26 +1857,26 @@ export function PlayCanvasPipelineWorkbench() {
               aria-pressed={showDelaunay}
               className={`min-h-8 rounded-lg px-2.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus ${
                 showDelaunay
-                  ? 'bg-sky-400/22 text-sky-100 ring-1 ring-sky-300/35'
-                  : 'text-slate-200 hover:bg-white/12 hover:text-white'
+                  ? 'bg-selected text-link ring-1 ring-separator'
+                  : 'text-ink-muted hover:bg-hover hover:text-ink'
               }`}
             >
               Delaunay
             </button>
           )}
           {appearanceExpanded && (
-            <div className="mr-1 flex items-center gap-1 border-r border-white/15 pr-2 text-xs">
+            <div className="mr-1 flex items-center gap-1 border-r border-separator pr-2 text-xs">
               <button
                 type="button"
                 onClick={() => setAsciiRampMode((m) => (m === 'default' ? 'alt' : 'default'))}
-                className="min-h-8 rounded-lg px-2 text-slate-200 hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
+                className="min-h-8 rounded-lg px-2 text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
               >
                 {asciiRampMode === 'default' ? 'Std ramp' : 'Dense ramp'}
               </button>
               <button
                 type="button"
                 onClick={() => setAsciiColorMode((m) => (m === 'sampled' ? 'fixed' : 'sampled'))}
-                className="min-h-8 rounded-lg px-2 text-slate-200 hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
+                className="min-h-8 rounded-lg px-2 text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
               >
                 {asciiColorMode === 'sampled' ? 'Sampled' : 'Mono'}
               </button>
@@ -1886,7 +1886,7 @@ export function PlayCanvasPipelineWorkbench() {
             type="button"
             aria-label={`Decrease ${activeEntity.paramLabel}`}
             onClick={() => adjustActiveParam(activeEntity.value - activeEntity.step)}
-            className="flex min-h-8 min-w-8 items-center justify-center rounded-lg bg-white/14 text-sm font-semibold text-white hover:bg-white/22 focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            className="flex min-h-8 min-w-8 items-center justify-center rounded-lg border border-separator bg-raised text-sm font-semibold text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
             −
           </button>
@@ -1906,13 +1906,13 @@ export function PlayCanvasPipelineWorkbench() {
               const n = Number(e.target.value)
               if (Number.isFinite(n)) adjustActiveParam(n)
             }}
-            className="min-h-8 w-16 rounded-lg border border-white/22 bg-[#070c17]/95 px-1.5 text-center font-mono text-xs tabular-nums text-sky-100 focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+            className="min-h-8 w-16 rounded-lg border border-control bg-code px-1.5 text-center font-mono text-xs tabular-nums text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
           />
           <button
             type="button"
             aria-label={`Increase ${activeEntity.paramLabel}`}
             onClick={() => adjustActiveParam(activeEntity.value + activeEntity.step)}
-            className="flex min-h-8 min-w-8 items-center justify-center rounded-lg bg-white/14 text-sm font-semibold text-white hover:bg-white/22 focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            className="flex min-h-8 min-w-8 items-center justify-center rounded-lg border border-separator bg-raised text-sm font-semibold text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
             +
           </button>
@@ -1998,7 +1998,7 @@ export function PlayCanvasPipelineWorkbench() {
       data-selected-id={selectedId ?? ''}
       data-appearance-expanded={String(appearanceExpanded)}
       data-terminal-open={String(terminalOpen)}
-      className="relative flex h-full w-full flex-col overflow-hidden bg-[#04070e] text-slate-100"
+      className="relative flex h-full w-full flex-col overflow-hidden bg-term-canvas text-term-ink"
     >
       {/* Upper viewport: LIVE running stage (dynamically reframes above the bottom terminal) */}
       <div
@@ -2043,13 +2043,13 @@ export function PlayCanvasPipelineWorkbench() {
           role="region"
           aria-label="Artifact execution terminal"
           style={{ height: `${terminalHeightPx}px` }}
-          className={`relative z-20 flex shrink-0 flex-col border-t border-white/12 bg-[#070b13] ${
+          className={`relative z-20 flex shrink-0 flex-col border-t border-term-line bg-term-canvas ${
             isResizingTerminal
               ? ''
               : 'transition-[height] duration-300 ease-out motion-reduce:transition-none'
           }`}
         >
-          <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#0b101b] px-3">
+          <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-term-line bg-term px-3">
             <div className="flex items-center gap-1" role="tablist" aria-label="Terminal view">
               {(
                 [
@@ -2064,10 +2064,10 @@ export function PlayCanvasPipelineWorkbench() {
                   role="tab"
                   aria-selected={terminalTab === id}
                   onClick={() => setTerminalTab(id)}
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition focus-visible:outline-2 focus-visible:outline-sky-300 ${
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition focus-visible:outline-2 focus-visible:outline-focus ${
                     terminalTab === id
-                      ? 'bg-white/12 text-slate-50'
-                      : 'text-slate-400 hover:bg-white/6 hover:text-slate-200'
+                      ? 'bg-term-raised text-term-bright'
+                      : 'text-term-muted hover:bg-term-raised/60 hover:text-term-ink'
                   }`}
                 >
                   {label}
@@ -2086,16 +2086,16 @@ export function PlayCanvasPipelineWorkbench() {
               onPointerMove={onTerminalResizeMove}
               onLostPointerCapture={onTerminalResizeEnd}
               onKeyDown={onTerminalResizeKeyDown}
-              className="flex h-6 min-w-[72px] cursor-row-resize touch-none items-center justify-center rounded-md px-3 hover:bg-white/6 focus-visible:outline-2 focus-visible:outline-sky-300"
+              className="flex h-6 min-w-[72px] cursor-row-resize touch-none items-center justify-center rounded-md px-3 hover:bg-term-raised/60 focus-visible:outline-2 focus-visible:outline-focus"
             >
-              <span aria-hidden="true" className="h-1 w-10 rounded-full bg-slate-500/70" />
+              <span aria-hidden="true" className="h-1 w-10 rounded-full bg-term-muted/70" />
             </div>
 
             <button
               type="button"
               aria-label="Collapse terminal"
               onClick={() => setTerminalOpen(false)}
-              className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-300"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-term-muted hover:bg-term-raised hover:text-term-bright focus-visible:outline-2 focus-visible:outline-focus"
             >
               ×
             </button>

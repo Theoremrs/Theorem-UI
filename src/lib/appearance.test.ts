@@ -41,8 +41,27 @@ const customPalette = () => ({
 })
 
 describe('appearance selection', () => {
-  test('the Calm manifest keeps reading surfaces flat, the chart glass, Life off', () => {
+  test('with no saved choice the composer and navigation are glass, on Calm', () => {
     const appearance = resolveAppearance(DEFAULT_APPEARANCE)
+    // Glass is the default material for the two surfaces that have one; the
+    // rest of the default is Calm, so nothing else a person sees changes.
+    expect(DEFAULT_APPEARANCE.preset).toBe('calm')
+    expect(appearance.palette).toBe('github-sharp')
+    expect(appearance.life).toBe(false)
+    for (const role of SURFACE_ROLES)
+      expect(appearance.materials[role]).toBe(
+        role === 'composer' || role === 'navigation' || role === 'chart'
+          ? 'glass'
+          : 'flat',
+      )
+    // A saved Calm selection with no overrides is kept exactly: still flat.
+    const saved = resolveAppearance({ preset: 'calm', overrides: {} })
+    expect(saved.materials.composer).toBe('flat')
+    expect(saved.materials.navigation).toBe('flat')
+  })
+
+  test('the Calm manifest keeps reading surfaces flat, the chart glass, Life off', () => {
+    const appearance = resolveAppearance({ preset: 'calm', overrides: {} })
     expect(appearance.palette).toBe('github-sharp')
     for (const role of SURFACE_ROLES)
       expect(appearance.materials[role]).toBe(

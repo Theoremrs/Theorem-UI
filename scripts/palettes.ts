@@ -748,12 +748,26 @@ export function modeEditor(mode: Mode) {
 }
 
 export function palettesCss() {
+  const DEFAULT_PALETTE = ":where(:not([data-palette]), [data-palette='github-sharp'])"
+  const CALM = ":where(:not([data-appearance-preset]), [data-appearance-preset='calm'])"
   const calmModes = modes.slice(0, 2).map((mode) => ({
     ...mode,
-    selector: `${mode.dark ? '.dark' : ':root'}:where(:not([data-appearance-preset]), [data-appearance-preset='calm']):where(:not([data-palette]), [data-palette='github-sharp'])`,
+    selector: `${mode.dark ? '.dark' : ':root'}${CALM}${DEFAULT_PALETTE}`,
   }))
-  const blocks = [...modes, ...calmModes].map((mode, index) => {
-    const tokens = appearanceTokens(mode, index >= modes.length)
+  // The default palette's light colours sit on :root, which nothing inside a
+  // dark page can match. A light stage scope is such an element (styles.css,
+  // "A stage scope": glass over a light artifact stage is read in the theme's
+  // light ink whatever the page's mode), so it is given the same two blocks
+  // under its own name. Every other mode's selector already matches a scope
+  // that carries the root's data-palette and, for dark, the class.
+  const LIGHT_SCOPE = "[data-theme-scope='light']"
+  const scopeModes = [
+    { ...modes[0]!, selector: `${LIGHT_SCOPE}${DEFAULT_PALETTE}` },
+    { ...calmModes[0]!, selector: `${LIGHT_SCOPE}${CALM}${DEFAULT_PALETTE}` },
+  ]
+  const calm = new Set<Mode>([...calmModes, scopeModes[1]!])
+  const blocks = [...modes, ...calmModes, ...scopeModes].map((mode) => {
+    const tokens = appearanceTokens(mode, calm.has(mode))
     const lines = Object.entries(tokens).map(
       ([name, value]) => `  --${name}: ${value};`,
     )

@@ -710,7 +710,7 @@ async function typeAndSendComposer(page, text, { clearFirst = true } = {}) {
 async function waitForAssistantTurnComplete(page, expectedSubstring, timeoutMs = 60_000) {
   await page.waitForFunction(
     (substr) => {
-      const body = document.body.innerText || ''
+      const body = document.body?.innerText || ''
       const running = Boolean(document.querySelector('button.aui-composer-cancel'))
       return !running && body.includes(substr)
     },
@@ -895,7 +895,7 @@ async function main() {
       (n) => n.method === 'POST' && n.path.includes('/commands') && n.status < 300,
     )
 
-    // Capture Frame 1 (Mounted desktop, light surrounding shell, dark obsidian composer)
+    // Capture Frame 1 (Mounted desktop, light surrounding shell, live-backdrop glass composer in the theme's dark stage scope)
     const seq1Path = join(EVIDENCE_DIR, 'seq-1-turn1-arrival-light-shell.png')
     await page1.screenshot({ path: seq1Path })
     report.screenshots.push({ id: 'seq-1-turn1-arrival-light-shell', path: seq1Path, at: new Date().toISOString() })

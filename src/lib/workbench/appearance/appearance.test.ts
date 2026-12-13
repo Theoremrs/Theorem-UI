@@ -16,13 +16,21 @@ describe('telling the core the appearance', () => {
   test('is sent at start and on every change, as the selection and nothing else', () => {
     const told: string[] = []
     const stop = tellAppearance(useAppearance, (text) => told.push(text))
-    expect(told).toEqual([JSON.stringify({ preset: 'calm', overrides: {} })])
+    // The starting selection is the one a new installation has: Calm, with a
+    // glass composer and navigation panel. It is told whole, like any other.
+    const materials = { composer: 'glass', navigation: 'glass' }
+    expect(told).toEqual([
+      JSON.stringify({ preset: 'calm', overrides: { materials } }),
+    ])
     useAppearance.getState().selectPreset('expressive')
     useAppearance.getState().setOverrides({ palette: 'github-sharp' })
     expect(told.map((text) => JSON.parse(text))).toEqual([
-      { preset: 'calm', overrides: {} },
-      { preset: 'expressive', overrides: {} },
-      { preset: 'expressive', overrides: { palette: 'github-sharp' } },
+      { preset: 'calm', overrides: { materials } },
+      { preset: 'expressive', overrides: { materials } },
+      {
+        preset: 'expressive',
+        overrides: { materials, palette: 'github-sharp' },
+      },
     ])
     stop()
   })

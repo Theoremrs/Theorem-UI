@@ -392,9 +392,19 @@ const presetDefaults = {
   },
 } as const
 
+/**
+ * What a person with no saved choice sees. Glass is the default material for
+ * the two surfaces that float over the sheet, the composer and the navigation
+ * panel (owner, 2026-12-10); everything else is Calm's: its flat canvas and
+ * messages, its colours, and no Life field. It is written as Calm with those
+ * two materials chosen, rather than as Calm's own defaults, so a saved Calm
+ * selection keeps the flat surfaces it was saved with, and rather than as
+ * Expressive, which also turns on the Life field, the paper canvas and
+ * messages and the deeper sheet.
+ */
 export const DEFAULT_APPEARANCE: AppearanceSelection = {
   preset: 'calm',
-  overrides: {},
+  overrides: { materials: { composer: 'glass', navigation: 'glass' } },
 }
 
 export function resolveAppearance({ preset, overrides }: AppearanceSelection) {
@@ -595,8 +605,12 @@ export const useAppearance = create<AppearanceState>()(
           })
           return withResolved({ preset: state.preset, overrides })
         }),
+      // Back to what a person with no saved choice sees, in the preset they
+      // are on: the default's own choices, not none at all.
       resetOverrides: () =>
-        set(({ preset }) => withResolved({ preset, overrides: {} })),
+        set(({ preset }) =>
+          withResolved({ preset, overrides: DEFAULT_APPEARANCE.overrides }),
+        ),
       loadSelection: (selection) =>
         set(withResolved(appearanceSelectionSchema.parse(selection))),
     }),

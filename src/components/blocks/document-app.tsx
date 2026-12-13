@@ -1128,9 +1128,9 @@ function MountedAppInspectorDrawer({
       data-runtime-exclusion=""
       aria-label="Artifact source and execution inspector"
       style={{ insetInlineStart: 'var(--artifact-sidebar-inline-size, 0px)' }}
-      className="pointer-events-auto fixed right-0 bottom-0 z-[32] flex max-h-[34vh] flex-col border-t border-white/15 bg-[#090e18]/96 text-slate-100 shadow-[0_-16px_40px_-12px_rgba(0,0,0,0.8)] backdrop-blur-md"
+      className="pointer-events-auto fixed right-0 bottom-0 z-[32] flex max-h-[34vh] flex-col border-t border-(color:--glass-edge) bg-(--liquid-fallback-solid) text-ink [box-shadow:var(--liquid-elevation)] backdrop-blur-md forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5">
+      <div className="flex items-center justify-between gap-2 border-b border-separator bg-code-gutter/60 px-3 py-1.5">
         <div role="tablist" aria-label="Inspector views" className="flex items-center gap-1">
           {(['source', 'execution', 'output'] as const).map((t) => (
             <button
@@ -1140,16 +1140,16 @@ function MountedAppInspectorDrawer({
               aria-selected={tab === t}
               onClick={() => onTab(t)}
               className={cn(
-                'min-h-8 rounded-md px-2.5 text-xs font-medium capitalize transition focus-visible:outline-2 focus-visible:outline-sky-300',
+                'min-h-8 rounded-md px-2.5 text-xs font-medium capitalize transition focus-visible:outline-2 focus-visible:outline-focus',
                 tab === t
-                  ? 'bg-sky-400/20 text-sky-100 ring-1 ring-sky-300/30'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white',
+                  ? 'bg-selected text-ink ring-1 ring-separator'
+                  : 'text-ink-muted hover:bg-hover hover:text-ink',
               )}
             >
               {t}
             </button>
           ))}
-          <span className="ml-2 font-mono text-[11px] tabular-nums text-slate-400">
+          <span className="ml-2 font-mono text-[11px] tabular-nums text-ink-muted">
             rev {String(snapshot.revision.position)} · {snapshot.revision.contentDigest.slice(0, 10)}
           </span>
         </div>
@@ -1158,7 +1158,7 @@ function MountedAppInspectorDrawer({
             <button
               type="button"
               onClick={onEditSource}
-              className="min-h-8 rounded-md bg-white/10 px-2.5 text-xs font-medium text-slate-100 hover:bg-white/18 focus-visible:outline-2 focus-visible:outline-sky-300"
+              className="min-h-8 rounded-md border border-separator bg-raised px-2.5 text-xs font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
             >
               Edit source
             </button>
@@ -1167,7 +1167,7 @@ function MountedAppInspectorDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close source and execution inspector"
-            className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-slate-300 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300"
+            className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
           >
             ✕
           </button>
@@ -1178,33 +1178,33 @@ function MountedAppInspectorDrawer({
           <div className="space-y-3">
             {sourceEntries.length > 0 ? (
               sourceEntries.map(([path, source]) => (
-                <div key={path} className="rounded-lg border border-white/10 bg-[#0d1424]/90 p-2.5">
-                  <div className="mb-1.5 text-[11px] font-semibold text-sky-200">{path}</div>
-                  <pre className="overflow-x-auto whitespace-pre-wrap text-[11px] text-slate-200">
+                <div key={path} className="rounded-lg border border-separator bg-code p-2.5">
+                  <div className="mb-1.5 text-[11px] font-semibold text-link">{path}</div>
+                  <pre className="overflow-x-auto whitespace-pre-wrap text-[11px] text-ink">
                     {source}
                   </pre>
                 </div>
               ))
             ) : (
-              <pre className="overflow-x-auto whitespace-pre-wrap text-[11px] text-slate-200">
+              <pre className="overflow-x-auto whitespace-pre-wrap rounded-lg border border-separator bg-code p-2.5 text-[11px] text-ink">
                 {snapshot.html}
               </pre>
             )}
           </div>
         )}
         {tab === 'execution' && (
-          <div className="space-y-2.5 text-slate-200">
-            <div className="flex flex-wrap gap-3 text-[11px] text-slate-300">
+          <div className="space-y-2.5 text-ink">
+            <div className="flex flex-wrap gap-3 text-[11px] text-ink-muted">
               <span>
                 Backend:{' '}
-                <strong className="text-sky-200">
+                <strong className="text-link">
                   {String(rendererInfo?.backend ?? stageInfo?.presentationMode ?? 'sandbox-iframe')}
                 </strong>
               </span>
               {rendererInfo?.effectivePresentationMode !== undefined && (
                 <span>
                   Presentation:{' '}
-                  <strong className="text-emerald-200">
+                  <strong className="text-teal-ink">
                     {String(rendererInfo.effectivePresentationMode)}
                   </strong>
                 </span>
@@ -1212,7 +1212,7 @@ function MountedAppInspectorDrawer({
               {activationReceipt && (
                 <span>
                   Activation:{' '}
-                  <strong className="text-emerald-200">
+                  <strong className="text-teal-ink">
                     rev {activationReceipt.sourceRevision} ·{' '}
                     {activationReceipt.subjectRendered ? 'subject rendered' : 'pending'} ·{' '}
                     {activationReceipt.visibleActive ? 'visible' : 'hidden'}
@@ -1220,7 +1220,7 @@ function MountedAppInspectorDrawer({
                 </span>
               )}
               {(rendererInfo?.degradedReason || stageInfo?.degradedReason) && (
-                <span className="text-amber-300">
+                <span className="text-ochre-ink">
                   Fallback: {String(rendererInfo?.degradedReason ?? stageInfo?.degradedReason)}
                 </span>
               )}
@@ -1230,44 +1230,44 @@ function MountedAppInspectorDrawer({
                 {traces.map((tr, i) => (
                   <div
                     key={`${tr.nodeId ?? i}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-white/8 bg-white/[0.03] px-2 py-1 text-[11px]"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-separator bg-code px-2 py-1 text-[11px]"
                   >
                     <span>
-                      <span className="text-sky-300">{tr.nodeId}</span>{' '}
-                      <span className="text-slate-400">({tr.opType})</span>{' '}
-                      <span className="text-slate-200">{tr.summary}</span>
+                      <span className="text-link">{tr.nodeId}</span>{' '}
+                      <span className="text-ink-muted">({tr.opType})</span>{' '}
+                      <span className="text-ink">{tr.summary}</span>
                     </span>
-                    <span className="tabular-nums text-slate-400">
+                    <span className="tabular-nums text-ink-muted">
                       {tr.cached ? 'cached' : `${tr.durationMs ?? 0} ms`}
                     </span>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-slate-400">
+              <p className="text-ink-muted">
                 {inspectError ?? 'No live procedural execution traces reported by this App.'}
               </p>
             )}
           </div>
         )}
         {tab === 'output' && (
-          <div className="space-y-2 text-slate-200">
+          <div className="space-y-2 text-ink">
             {semanticGraph?.nodes && semanticGraph.nodes.length > 0 ? (
               <div className="grid gap-1.5 sm:grid-cols-2">
                 {semanticGraph.nodes.map((node) => (
                   <div
                     key={node.id}
-                    className="rounded border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[11px]"
+                    className="rounded border border-separator bg-code px-2.5 py-1.5 text-[11px]"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-100">{node.label ?? node.id}</span>
-                      <span className="tabular-nums text-emerald-300">
+                      <span className="font-semibold text-ink">{node.label ?? node.id}</span>
+                      <span className="tabular-nums text-teal-ink">
                         {node.value}
                         {node.unit ? ` ${node.unit}` : ''}
                       </span>
                     </div>
                     {(node.uncertainty !== undefined || node.provenance) && (
-                      <div className="mt-0.5 text-[10.5px] text-slate-400">
+                      <div className="mt-0.5 text-[10.5px] text-ink-muted">
                         {node.uncertainty !== undefined ? `±${node.uncertainty} · ` : ''}
                         {node.provenance ?? ''}
                       </div>
@@ -1276,7 +1276,7 @@ function MountedAppInspectorDrawer({
                 ))}
               </div>
             ) : (
-              <p className="text-slate-400">
+              <p className="text-ink-muted">
                 {worldReport
                   ? `Active selection: ${JSON.stringify(worldReport.selection ?? null)}`
                   : 'No semantic output records reported by this App.'}
@@ -1383,11 +1383,16 @@ export function DocumentAppView({
   // What was pointed at, while it is still this revision that is on screen.
   const pointed = snapshot && selectionForSource(snapshot, selection)
   const isExpanded = presentation?.mode === 'expanded' && running && Boolean(snapshot)
-  const effectiveStageTone: 'dark' | null =
+  // A stage that says it is light is passed on as light, so glass over it on a
+  // dark page is read in the theme's light ink; one that says nothing, and is
+  // not a known dark renderer, follows the page (null).
+  const effectiveStageTone: 'dark' | 'light' | null =
     stageInfo?.tone === 'dark' ||
     (stageInfo?.tone !== 'light' && Boolean(snapshot && detectDarkStageFromHtml(snapshot.html)))
       ? 'dark'
-      : null
+      : stageInfo?.tone === 'light'
+        ? 'light'
+        : null
 
   const askAboutSelection = useCallback(() => {
     if (elsewhere) return
@@ -1423,22 +1428,20 @@ export function DocumentAppView({
         data-pap-controls=""
         role="region"
         aria-label="Selected artifact object"
-        className={cn(
-          'mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3 py-1.5 shadow-[0_8px_24px_-10px_rgba(0,0,0,0.62)] backdrop-blur-md',
-          effectiveStageTone === 'dark'
-            ? 'border-white/18 bg-[#0b1220]/90 text-slate-100'
-            : 'border-line bg-surface-raised/95 text-ink',
-        )}
+        // The composer's own frost and ink, from the stage scope it stands in
+        // (styles.css, "A stage scope"): the theme's tokens for the stage's
+        // tone, so it needs no colours of its own for a dark or a light stage.
+        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-(color:--glass-edge) bg-(--liquid-fallback) px-3 py-1.5 text-ink [box-shadow:var(--liquid-contact)] backdrop-blur-md"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
           <span className="truncate font-semibold">{name}</span>
           {reading && (
-            <span className="rounded-md bg-emerald-400/15 px-1.5 py-0.5 font-mono text-xs tabular-nums text-emerald-200">
+            <span className="rounded-md bg-teal-container px-1.5 py-0.5 font-mono text-xs tabular-nums text-teal-ink">
               {reading}
             </span>
           )}
           {provenance && (
-            <span className="hidden truncate text-[11px] text-slate-300 md:inline">
+            <span className="hidden truncate text-[11px] text-ink-muted md:inline">
               {provenance}
             </span>
           )}
@@ -1449,7 +1452,7 @@ export function DocumentAppView({
             data-ask-selection-btn=""
             disabled={Boolean(snapshot?.pendingState)}
             onClick={askAboutSelection}
-            className="min-h-8 rounded-lg bg-sky-500/25 px-2.5 text-xs font-medium text-sky-100 ring-1 ring-sky-300/35 transition hover:bg-sky-500/35 focus-visible:outline-2 focus-visible:outline-sky-300 pointer-coarse:min-h-11"
+            className="min-h-8 rounded-lg bg-action-container px-2.5 text-xs font-medium text-action-ink ring-1 ring-(color:--line-separator) transition hover:bg-surface-selected hover:text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
           >
             Ask about {name.length > 22 ? `${name.slice(0, 21)}…` : name}
           </button>
@@ -1457,7 +1460,7 @@ export function DocumentAppView({
             type="button"
             aria-label="Clear selection"
             onClick={() => setSelection(undefined)}
-            className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
             ✕
           </button>
@@ -1470,7 +1473,6 @@ export function DocumentAppView({
     elsewhere,
     snapshot?.title,
     snapshot?.pendingState,
-    effectiveStageTone,
     askAboutSelection,
     setSelection,
   ])

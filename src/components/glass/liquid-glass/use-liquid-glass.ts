@@ -329,6 +329,7 @@ class Glass {
           'style',
           'hidden',
           'data-stage-tone',
+          'data-theme-scope',
           'data-navigation-floating',
           'data-composer-float',
         ],
