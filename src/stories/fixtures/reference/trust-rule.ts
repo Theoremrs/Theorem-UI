@@ -431,7 +431,7 @@ export interface ChainSeat {
  */
 export function chainOf(
   construction: Construction,
-  seats = TRUST_PARTICIPANTS,
+  _seats = TRUST_PARTICIPANTS,
 ): Array<ChainSeat> {
   const wires = construction.connections()
   return construction

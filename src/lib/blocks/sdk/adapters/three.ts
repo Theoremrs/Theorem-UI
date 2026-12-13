@@ -19,7 +19,6 @@ import type { ObjectRef } from '../types'
 import { ADAPTER_SCHEMA, RENDER_LIMITS, objectAnchor, requireCapability } from './contract'
 export { RENDER_LIMITS }
 import type {
-  AdapterLimits,
   ModelView,
   RendererAdapter,
   RendererHealth,
