@@ -17,7 +17,6 @@ import type { MassState, Point } from '../mass'
 import { refuse, refusalReason } from '../refusal'
 import type { ObjectRef } from '../types'
 import { ADAPTER_SCHEMA, RENDER_LIMITS, objectAnchor, requireCapability } from './contract'
-export { RENDER_LIMITS }
 import type {
   ModelView,
   RendererAdapter,
@@ -25,6 +24,8 @@ import type {
   RendererRecovery,
   Shape,
 } from './contract'
+
+export { RENDER_LIMITS }
 
 /** What a three renderer draws one object as. */
 export type ThreeShape = Shape<THREE.Object3D>

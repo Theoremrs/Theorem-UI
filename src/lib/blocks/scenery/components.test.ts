@@ -337,7 +337,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
     }
 
     const construction = new Construction({
-      definitions: [GRID_DEF as never],
+      definitions: [GRID_DEF],
       source: TEST_SOURCE,
     })
     construction.define(gridPaint as never)
@@ -485,7 +485,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
     ])
 
     const construction = new Construction({
-      definitions: [SRC_DEF as never, GOOD_DEF as never, BAD_DEF as never],
+      definitions: [SRC_DEF, GOOD_DEF, BAD_DEF],
       source: TEST_SOURCE,
     })
     defineConstructionOperations(construction)
@@ -966,7 +966,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
     }
 
     const construction = new Construction({
-      definitions: [MASS_DEFINITION, GRID_DEF as never],
+      definitions: [MASS_DEFINITION, GRID_DEF],
       source: TEST_SOURCE,
     })
     construction.define(massMove)

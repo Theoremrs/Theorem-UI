@@ -64,10 +64,10 @@ const FACE_OPERATIONS = new Set(['face.read', 'face.perform', 'face.define'])
 function withoutFaceOperations(operations: TurnPayload['clientOperations']) {
   if (!Array.isArray(operations) || operations.length <= LEGACY_OPERATION_LIMIT)
     return undefined
-  const names = new Set(operations.map((operation) => operation?.name))
+  const names = new Set(operations.map((operation) => operation.name))
   if ([...FACE_OPERATIONS].some((name) => !names.has(name))) return undefined
   const remaining = operations.filter(
-    (operation) => !FACE_OPERATIONS.has(operation?.name),
+    (operation) => !FACE_OPERATIONS.has(operation.name),
   )
   if (
     remaining.length <= LEGACY_OPERATION_LIMIT &&
