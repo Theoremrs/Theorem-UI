@@ -44,19 +44,15 @@ const PICK_LIT = 1200
 const REFRAME_ABOVE = 1.15
 const REFRAME_BELOW = 0.45
 
-/** The radius a solid spans, mm, from its bounds. */
+/** The radius a solid spans, mm, from the bounds of all its bodies together. */
 function spanOf(solid: { bodies: Array<{ min: number[]; max: number[] }> }): number {
-  let span = 0
-  for (const body of solid.bodies)
-    span = Math.max(
-      span,
-      Math.hypot(
-        body.max[0]! - body.min[0]!,
-        body.max[1]! - body.min[1]!,
-        body.max[2]! - body.min[2]!,
-      ) / 2,
-    )
-  return span
+  if (!solid.bodies.length) return 0
+  const reach = [0, 1, 2].map(
+    (axis) =>
+      Math.max(...solid.bodies.map((body) => body.max[axis]!)) -
+      Math.min(...solid.bodies.map((body) => body.min[axis]!)),
+  )
+  return Math.hypot(...reach) / 2
 }
 
 /** The square a solid stands in: a radius that holds still while the part changes a little. */
