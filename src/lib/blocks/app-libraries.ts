@@ -98,12 +98,8 @@ const phaserAdapter: AppLibrary = {
 
 /** Optional luma.gl 10.0.0 WebGPU compute & Slice D library (LC-AC-02, LC-D-04). */
 const lumaCompute: AppLibrary = {
-  dependencies: {
-    '@luma.gl/core': '10.0.0',
-    '@luma.gl/engine': '10.0.0',
-    '@luma.gl/graph': '10.0.0',
-    '@luma.gl/shaders': '10.0.0',
-  },
+  // The luma.gl 10.0.0 closure is served with the library (luma-v10.mjs).
+  dependencies: {},
   types: [],
 }
 

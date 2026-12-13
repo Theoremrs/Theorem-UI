@@ -44,10 +44,10 @@ afterAll(() => {
 })
 
 const TEST_SOURCE = {
-  schema: 'theorem.artifact-runtime/1' as const,
-  artifactId: 'art:components-test',
-  revision: '1',
-  digest:
+  kind: 'document' as const,
+  documentId: 'art:components-test',
+  position: '1',
+  contentDigest:
     'sha256:0000000000000000000000000000000000000000000000000000000000000000' as const,
 }
 
@@ -337,7 +337,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
     }
 
     const construction = new Construction({
-      definitions: [GRID_DEF as never],
+      definitions: [GRID_DEF],
       source: TEST_SOURCE,
     })
     construction.define(gridPaint as never)
@@ -485,7 +485,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
     ])
 
     const construction = new Construction({
-      definitions: [SRC_DEF as never, GOOD_DEF as never, BAD_DEF as never],
+      definitions: [SRC_DEF, GOOD_DEF, BAD_DEF],
       source: TEST_SOURCE,
     })
     defineConstructionOperations(construction)
@@ -594,7 +594,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
           time: '0.1',
           stateDigest: 'sha256:s1',
         },
-        state: { objects: [{ id: bob.id, state: { position: { x: 1.25, y: 0 } } }] },
+        state: { objects: [{ id: bob.id, definition: bob.definition, state: { position: { x: 1.25, y: 0 } } }] },
       },
     ]
     const site = { run: { observations: () => samples }, construction }
@@ -645,7 +645,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
         time: '0.2',
         stateDigest: 'sha256:s2',
       },
-      state: { objects: [{ id: bob.id, state: { position: { x: 3.75, y: 0 } } }] },
+      state: { objects: [{ id: bob.id, definition: bob.definition, state: { position: { x: 3.75, y: 0 } } }] },
     })
     gate.sync()
     expect(gate.look().latest?.value).toBe(1.25)
@@ -697,7 +697,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
           time: '1.0',
           stateDigest: 'sha256:r1',
         },
-        state: { objects: [{ id: bob.id, state: { position: { x: 2, y: 0 } } }] },
+        state: { objects: [{ id: bob.id, definition: bob.definition, state: { position: { x: 2, y: 0 } } }] },
       },
     ]
     const inst = instrument({
@@ -753,7 +753,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
           time: '1.0',
           stateDigest: 'sha256:r2' as const,
         },
-        state: { objects: [{ id: bob.id, state: { position: { x: 3.5, y: 0 } } }] },
+        state: { objects: [{ id: bob.id, definition: bob.definition, state: { position: { x: 3.5, y: 0 } } }] },
       },
     ]
 
@@ -966,7 +966,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
     }
 
     const construction = new Construction({
-      definitions: [MASS_DEFINITION, GRID_DEF as never],
+      definitions: [MASS_DEFINITION, GRID_DEF],
       source: TEST_SOURCE,
     })
     construction.define(massMove)
@@ -1000,7 +1000,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
           time: '0.5',
           stateDigest: 'sha256:p1',
         },
-        state: { objects: [{ id: m1.id, state: { position: { x: 0, y: 0 } } }] },
+        state: { objects: [{ id: m1.id, definition: m1.definition, state: { position: { x: 0, y: 0 } } }] },
       },
     ]
     const probeInst = instrument({
@@ -1304,7 +1304,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
           time: '0.1',
           stateDigest: 'sha256:pd1',
         },
-        state: { objects: [{ id: bob.id, state: { position: { x: 1.5, y: 0 } } }] },
+        state: { objects: [{ id: bob.id, definition: bob.definition, state: { position: { x: 1.5, y: 0 } } }] },
       },
     ]
     const probeInst = instrument({
@@ -1393,7 +1393,7 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
           time: '0.2',
           stateDigest: 'sha256:pd2',
         },
-        state: { objects: [{ id: bob.id, state: { position: { x: 2.75, y: 0 } } }] },
+        state: { objects: [{ id: bob.id, definition: bob.definition, state: { position: { x: 2.75, y: 0 } } }] },
       },
     ]
     compare.compareCurrent()

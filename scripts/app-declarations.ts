@@ -17,7 +17,7 @@
 // Run it after changing what `window.theorem` or a library offers. A test
 // (src/lib/blocks/app-check.test.ts) fails while the written file differs
 // from what this would write.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import ts from 'typescript'
@@ -146,13 +146,19 @@ export function libraryDeclarations(): Record<string, Record<string, string>> {
     const rapier = write('@theorem/rapier', libraryFiles('@theorem/rapier', 'rapier', { ...written }))
     const three = write('@theorem/three', libraryFiles('@theorem/three', 'three', { ...written }))
     const phaser = write('@theorem/phaser', libraryFiles('@theorem/phaser', 'phaser', { ...written }))
+    const lumaDts = path.join(ROOT, 'packages/luma-v10/dist/luma-v10.d.ts')
+    const cablesDts = path.join(ROOT, 'packages/cables-runtime/dist/cables-core.d.ts')
     const closurePaths = {
       ...written,
-      '@theorem/luma-v10-closure': [path.join(ROOT, 'packages/luma-v10/dist/luma-v10.d.ts')],
-      '@theorem/cables-runtime-closure': [path.join(ROOT, 'packages/cables-runtime/dist/cables-core.d.ts')],
+      '@theorem/luma-v10-closure': [lumaDts],
+      '@theorem/cables-runtime-closure': [cablesDts],
     }
-    const luma = write('@theorem/luma', libraryFiles('@theorem/luma', 'luma', closurePaths))
-    const cables = write('@theorem/cables', libraryFiles('@theorem/cables', 'cables', closurePaths))
+    const lumaFiles = libraryFiles('@theorem/luma', 'luma', closurePaths)
+    lumaFiles['v10.d.ts'] = readFileSync(lumaDts, 'utf8')
+    const luma = write('@theorem/luma', sorted(lumaFiles))
+    const cablesFiles = libraryFiles('@theorem/cables', 'cables', closurePaths)
+    cablesFiles['runtime.d.ts'] = readFileSync(cablesDts, 'utf8')
+    const cables = write('@theorem/cables', sorted(cablesFiles))
     const procedural = write('@theorem/procedural', libraryFiles('@theorem/procedural', 'procedural', { ...written }))
     return {
       '@theorem/annotate': annotate,
