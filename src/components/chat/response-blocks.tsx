@@ -316,15 +316,13 @@ export const ReplyText: FC<{
             className={blockClass}
           >
             {xanadu.enabled && (
-              <div
-                role="button"
-                tabIndex={0}
+              <button
+                type="button"
                 draggable
                 data-drag-handle="response-block"
                 data-block-drag-handle={block.blockId}
                 aria-label="Drag block to side"
                 aria-pressed={isSelected || undefined}
-                title="Move to margin with Enter. Select for a discussion with Shift+Enter."
                 onClick={(event) => {
                   event.stopPropagation()
                   if (event.shiftKey) {
@@ -372,7 +370,7 @@ export const ReplyText: FC<{
                     }
                   }
                 }}
-                className="absolute -left-7 top-0.5 flex h-6 w-6 cursor-grab select-none touch-none items-center justify-center rounded text-ink-muted opacity-0 transition-opacity hover:bg-surface-hover hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing [@media(pointer:coarse)]:-left-11 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:opacity-70"
+                className="absolute -start-7 top-0.5 flex min-h-6 min-w-6 cursor-grab select-none touch-none items-center justify-center rounded border-0 bg-transparent p-0 text-ink-muted opacity-0 transition-opacity hover:bg-surface-hover hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus active:cursor-grabbing [@media(pointer:coarse)]:-start-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 [@media(pointer:coarse)]:opacity-70"
               >
                 <svg
                   width="10"
@@ -388,7 +386,7 @@ export const ReplyText: FC<{
                   <circle cx="2.5" cy="11.5" r="1.25" />
                   <circle cx="7.5" cy="11.5" r="1.25" />
                 </svg>
-              </div>
+              </button>
             )}
             {xanadu.enabled && xanadu.onPlaceInSpatial && (
               <button

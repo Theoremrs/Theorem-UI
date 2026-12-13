@@ -221,6 +221,11 @@ try {
   assert.equal(shadeBoxShadow, 'none', 'selected/focused passage must have no left-hand side rail')
   const shadeBorderLeft = await shade.evaluate((el) => getComputedStyle(el).borderLeftWidth)
   assert.equal(shadeBorderLeft, '0px', 'selected/focused passage must have no left border rail')
+  assert.equal(
+    await page.getByText('@Peer (revoked)').count(),
+    0,
+    'revoked historical invitee hidden from resting participant bar',
+  )
   const evapColor = await block('Evaporation cools').evaluate((el) => getComputedStyle(el.querySelector('.aui-md') ?? el).color)
   const breezeColor = await breeze.evaluate((el) => getComputedStyle(el.querySelector('.aui-md') ?? el).color)
   assert.notEqual(breezeColor, evapColor, 'moved passage renders as muted gray trace')
@@ -899,6 +904,22 @@ try {
   await marginTerm.waitFor({ timeout: 15000 })
   const termBoxShadow = await marginTerm.evaluate((el) => getComputedStyle(el).boxShadow)
   assert.equal(termBoxShadow, 'none', 'terminal card must have no left-hand inset side rail')
+  assert.equal(
+    await marginTerm.getByText('agent:worker-e2e').count(),
+    0,
+    'terminal card hides raw agent: namespace prefix',
+  )
+  const activityOverlay = page.locator('[data-appearance-part="activity-compact"]')
+  if (await activityOverlay.isVisible()) {
+    const actBox = await activityOverlay.boundingBox()
+    const railBox = await rail.boundingBox()
+    if (actBox && railBox) {
+      assert.ok(
+        actBox.x + actBox.width <= railBox.x + 2,
+        `activity-compact (${actBox.x + actBox.width}) must not overlap xanadu-side-rail (${railBox.x})`,
+      )
+    }
+  }
   await shot('terminal-live')
   await page.emulateMedia({ colorScheme: 'light' })
   await page.evaluate(() => {

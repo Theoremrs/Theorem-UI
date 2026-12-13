@@ -11,8 +11,10 @@ import type { Theorem } from '@/lib/theorem/client'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from './theorem-parts'
 import {
+  conciseModelLabel,
   curvilinearTracePath,
   ExpressiveTerminalCard,
+  humanizePrincipalLabel,
   XanaduMarginPanel,
   XanaduParticipantBar,
   XanaduSurfaceProvider,
@@ -249,6 +251,7 @@ test('X18/X19: moving a settled block to margin leaves a legible gray trace, rev
     '[data-drag-handle="response-block"]',
   )
   expect(dragHandles).toHaveLength(2)
+  expect(dragHandles[0]!.tagName).toBe('BUTTON')
   await act(async () => {
     dragHandles[0]!.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
@@ -575,8 +578,18 @@ test('X19/X25/X34: multi-destination previews omit nested rules, active lanes su
     '[data-slot="xanadu-destination-preview"]',
   )
   expect(previews).toHaveLength(2)
+  expect(previews[0]!.tagName).toBe('ARTICLE')
+  expect(
+    container.querySelector('[data-slot="expressive-terminal"]')?.tagName,
+  ).toBe('ARTICLE')
   expect(container.querySelector('hr')).toBeNull()
   expect(container.textContent).not.toContain('Derived conversation')
+
+  expect(humanizePrincipalLabel('agent:courtyard-peer')).toBe('courtyard-peer')
+  expect(humanizePrincipalLabel('CourtyardPeer')).toBe('CourtyardPeer')
+  expect(
+    conciseModelLabel('openrouter/deepseek/deepseek-v4-flash-0731'),
+  ).toBe('deepseek-v4-flash-0731')
 
   await click(
     container.querySelector<HTMLButtonElement>(
@@ -591,4 +604,32 @@ test('X19/X25/X34: multi-destination previews omit nested rules, active lanes su
     )!,
   )
   expect(relocatedTo).toBe('margin')
+})
+
+test('XanaduParticipantBar hides departed left and revoked historical records at rest', async () => {
+  const { container } = await render(
+    <XanaduParticipantBar
+      participants={[
+        {
+          membershipId: 'mem-revoked',
+          participantId: 'agent:peer',
+          displayName: 'Peer',
+          modelFamily: 'DeepSeek',
+          modelId: 'deepseek-v4',
+          state: 'revoked',
+          audience: 'margin_only',
+        },
+        {
+          membershipId: 'mem-left',
+          participantId: 'agent:gone',
+          displayName: 'Gone',
+          modelFamily: 'Claude',
+          modelId: 'claude-sonnet',
+          state: 'left',
+          audience: 'whole_activity',
+        },
+      ]}
+    />,
+  )
+  expect(container.querySelector('[data-slot="xanadu-participants"]')).toBeNull()
 })

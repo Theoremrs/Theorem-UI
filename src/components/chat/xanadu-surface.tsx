@@ -207,6 +207,26 @@ export const XANADU_DRAG_MIME = 'application/x-theorem-response-block+json'
 export const XANADU_TERMINAL_DRAG_MIME = 'application/x-theorem-terminal+json'
 
 /**
+ * Strip internal namespace prefixes (`agent:`, `human:`, `peer:`, `user:`) from
+ * principal identifiers when a human-authored display name was not supplied, so
+ * resting chrome never leaks raw principal slugs (`CALIBRATION.md` Invariant #2).
+ */
+export function humanizePrincipalLabel(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(/^(?:agent|human|peer|user):/i, '') || trimmed
+}
+
+/**
+ * Format a provider/router model identifier to its concise leaf model name
+ * (e.g. `openrouter/deepseek/deepseek-v4-flash-0731` -> `deepseek-v4-flash-0731`).
+ */
+export function conciseModelLabel(modelId: string): string {
+  const trimmed = modelId.trim()
+  const leaf = trimmed.split('/').pop()
+  return leaf && leaf.length > 0 ? leaf : trimmed
+}
+
+/**
  * Pure helper computing a smooth curvilinear SVG highlight line between two
  * points. When origin and target sit nearly level, blends in a shallow arch so
  * the connector stays curvilinear instead of collapsing to a flat straight bar.
@@ -413,7 +433,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
             data-slot="xanadu-start-discussion"
             data-appearance-recipe="ui.label"
             onClick={onStartDiscussionFromSeeds}
-            className="inline-flex items-center gap-1.5 rounded px-1.5 py-1 text-xs font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+            className="inline-flex min-h-6 min-w-6 items-center gap-1.5 rounded px-1.5 py-1 text-xs font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
           >
             <span>
               {selectedSeedCount === 1
@@ -437,14 +457,14 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
           >
             {sideThread.title}
           </span>
-          <span className="flex shrink-0 items-center gap-3">
+          <span className="flex shrink-0 items-center gap-2">
             {onPromoteSideThread && (
               <button
                 type="button"
                 data-slot="xanadu-promote-side-thread"
                 data-appearance-recipe="ui.label"
                 onClick={() => onPromoteSideThread(sideThread.threadId)}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
               >
                 <span>Open</span>
                 <span aria-hidden="true">↗</span>
@@ -456,9 +476,9 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                 aria-label="Close adjacent thread"
                 data-slot="xanadu-close-side-thread"
                 onClick={onCloseSideThread}
-                className="rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
               >
-                ×
+                <span aria-hidden="true">×</span>
               </button>
             )}
           </span>
@@ -494,7 +514,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
         <div className="flex flex-col gap-3">
           {activePreviews.map((preview) => (
             <div key={preview.placementId} className="flex flex-col gap-1.5">
-              <div
+              <article
                 data-slot="xanadu-destination-preview"
                 data-destination-thread={preview.destinationThreadId}
                 className="px-3.5 py-3 text-sm"
@@ -514,15 +534,18 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                     {preview.previewExcerpt}
                   </p>
                 )}
-              </div>
-              <div className="flex items-center gap-3 px-1 text-xs text-ink-muted">
+              </article>
+              <div
+                data-slot="xanadu-action-row"
+                className="items-center gap-2.5 px-1 text-xs text-ink-muted"
+              >
                 {onOpenAlongside && (
                   <button
                     type="button"
                     data-slot="xanadu-open-alongside"
                     data-appearance-recipe="ui.label"
                     onClick={() => onOpenAlongside(preview)}
-                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                    className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1.5 py-0.5 text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                   >
                     <span>Open alongside</span>
                     <span aria-hidden="true">↗</span>
@@ -536,7 +559,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                     onClick={() =>
                       onPromoteSideThread(preview.destinationThreadId)
                     }
-                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                    className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                   >
                     <span>Open thread</span>
                   </button>
@@ -580,14 +603,17 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                 <TextMessagePartProvider text={placement.markdown}>
                   <MarkdownText />
                 </TextMessagePartProvider>
-                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-ink-muted">
+                <div
+                  data-slot="xanadu-action-row"
+                  className="mt-1.5 items-center gap-x-2 gap-y-1 text-xs text-ink-muted"
+                >
                   {!sideThread && onContinuePlacement && (
                     <button
                       type="button"
                       data-slot="xanadu-continue-placement"
-                      data-appearance-recipe="ui.label"
+                      data-appearance-recipe="metadata"
                       onClick={() => onContinuePlacement(placement)}
-                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ochre-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ochre-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       <span>Continue thread</span>
                       <span aria-hidden="true">↗</span>
@@ -597,9 +623,9 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                     <button
                       type="button"
                       data-slot="xanadu-reintroduce-placement"
-                      data-appearance-recipe="ui.label"
+                      data-appearance-recipe="metadata"
                       onClick={() => onReintroducePlacement(placement)}
-                      className="rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       Cite in reply
                     </button>
@@ -607,9 +633,9 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                   {onOpenSource && (
                     <button
                       type="button"
-                      data-appearance-recipe="ui.label"
+                      data-appearance-recipe="metadata"
                       onClick={() => onOpenSource(placement)}
-                      className="rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       View source
                     </button>
@@ -618,10 +644,10 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                     <button
                       type="button"
                       data-slot="xanadu-undo-placement"
-                      data-appearance-recipe="ui.label"
+                      data-appearance-recipe="metadata"
                       aria-label="Undo placement"
                       onClick={() => onUndoPlacement(placement)}
-                      className="rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-focus-within/margin:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/margin:opacity-100 [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus group-focus-within/margin:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/margin:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       Undo
                     </button>
@@ -631,9 +657,9 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       type="button"
                       aria-label="Move passage up"
                       onClick={() => onReorderPlacement(placement, 'up')}
-                      className="rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-focus-within/margin:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/margin:opacity-100 [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus group-focus-within/margin:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/margin:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
-                      ↑
+                      <span aria-hidden="true">↑</span>
                     </button>
                   )}
                   {onReorderPlacement && idx < placements.length - 1 && (
@@ -641,9 +667,9 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       type="button"
                       aria-label="Move passage down"
                       onClick={() => onReorderPlacement(placement, 'down')}
-                      className="rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-focus-within/margin:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/margin:opacity-100 [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus group-focus-within/margin:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/margin:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
-                      ↓
+                      <span aria-hidden="true">↓</span>
                     </button>
                   )}
                 </div>
@@ -654,7 +680,17 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
         </ul>
       )}
 
-      {discussion}
+      {discussion && (
+        <div
+          className={
+            placements.length > 0
+              ? 'border-t border-separator pt-4'
+              : undefined
+          }
+        >
+          {discussion}
+        </div>
+      )}
 
       {(ancestors.length > 0 || descendants.length > 0) && (
         <nav
@@ -678,7 +714,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       data-slot="xanadu-lineage-ancestor"
                       data-thread-id={item.threadId}
                       onClick={() => onNavigateLineage?.(item)}
-                      className="rounded px-1 py-0.5 text-left text-ink/85 underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-start text-ink/85 underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       {item.title}
                     </button>
@@ -703,7 +739,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       data-slot="xanadu-lineage-descendant"
                       data-thread-id={item.threadId}
                       onClick={() => onNavigateLineage?.(item)}
-                      className="rounded px-1 py-0.5 text-left text-ink/85 underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-start text-ink/85 underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       {item.title}
                     </button>
@@ -741,17 +777,31 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
   onLeaveParticipant,
   onCancelLane,
 }) => {
+  const visibleParticipants = useMemo(
+    () =>
+      participants.filter(
+        (p) =>
+          p.state === 'active' ||
+          p.state === 'muted' ||
+          p.state === 'paused' ||
+          runningLanes.some(
+            (l) => l.participantId === p.participantId && l.state === 'running',
+          ),
+      ),
+    [participants, runningLanes],
+  )
+
   const familyCounts = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const p of participants) {
+    for (const p of visibleParticipants) {
       if (p.state === 'active') {
         counts.set(p.modelFamily, (counts.get(p.modelFamily) ?? 0) + 1)
       }
     }
     return Array.from(counts.entries()).sort(([a], [b]) => a.localeCompare(b))
-  }, [participants])
+  }, [visibleParticipants])
 
-  if (participants.length === 0 && runningLanes.length === 0) return null
+  if (visibleParticipants.length === 0 && runningLanes.length === 0) return null
 
   return (
     <div
@@ -759,24 +809,26 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
       aria-label="Conversation participants"
       className="flex flex-wrap items-center gap-3 text-xs text-ink-muted"
     >
-      <div
-        className="flex items-center gap-1.5"
-        data-slot="xanadu-family-summary"
-        data-appearance-recipe="metadata"
-      >
-        {familyCounts.map(([family, count]) => (
-          <span
-            key={family}
-            data-model-family={family}
-            data-family-count={count}
-            className="font-medium text-ink/85"
-          >
-            {count > 1 ? `${family} ×${count}` : family}
-          </span>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-2.5">
-        {participants.map((p) => {
+      {familyCounts.length > 0 && (
+        <div
+          className="flex items-center gap-1.5"
+          data-slot="xanadu-family-summary"
+          data-appearance-recipe="metadata"
+        >
+          {familyCounts.map(([family, count]) => (
+            <span
+              key={family}
+              data-model-family={family}
+              data-family-count={count}
+              className="font-medium text-ink/85"
+            >
+              {count > 1 ? `${family} ×${count}` : family}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {visibleParticipants.map((p) => {
           const addressed = addressedParticipantId === p.participantId
           const activeLane = runningLanes.find(
             (l) => l.participantId === p.participantId && l.state === 'running',
@@ -793,21 +845,16 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
                 type="button"
                 aria-pressed={addressed}
                 disabled={p.state !== 'active' || !onAddressParticipant}
-                title={
-                  onAddressParticipant
-                    ? undefined
-                    : 'Direct requests are unavailable for this participant'
-                }
                 onClick={() =>
                   onAddressParticipant?.(addressed ? null : p.participantId)
                 }
                 className={
                   addressed
-                    ? 'rounded px-1 py-0.5 font-medium text-ochre-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11'
-                    : 'rounded px-1 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11'
+                    ? 'inline-flex min-h-6 min-w-6 items-center rounded px-1.5 py-0.5 font-medium text-ochre-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11'
+                    : 'inline-flex min-h-6 min-w-6 items-center rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:text-ink-muted disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11'
                 }
               >
-                @{p.displayName}
+                @{humanizePrincipalLabel(p.displayName)}
                 {p.state !== 'active' ? ` (${p.state})` : ''}
               </button>
               {activeLane && (
@@ -824,7 +871,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
                       data-slot="xanadu-cancel-lane"
                       aria-label={`Stop ${p.displayName}`}
                       onClick={() => onCancelLane(activeLane.laneId)}
-                      className="rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       Stop
                     </button>
@@ -836,7 +883,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
                   type="button"
                   aria-label={`Mute ${p.displayName}`}
                   onClick={() => onMuteParticipant(p.membershipId)}
-                  className="rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-focus-within/participant:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/participant:opacity-100 [@media(pointer:coarse)]:min-h-11"
+                  className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus group-focus-within/participant:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/participant:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                 >
                   mute
                 </button>
@@ -846,7 +893,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
                   type="button"
                   aria-label={`Remove ${p.displayName}`}
                   onClick={() => onLeaveParticipant(p.membershipId)}
-                  className="rounded px-1 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-focus-within/participant:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/participant:opacity-100 [@media(pointer:coarse)]:min-h-11"
+                  className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus group-focus-within/participant:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/participant:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                 >
                   leave
                 </button>
@@ -939,9 +986,10 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
 }) => {
   const isController = terminal.activeController === terminal.currentPrincipal
   const pulse = terminal.shouldPulse && !reducedMotion
+  const controllerLabel = humanizePrincipalLabel(terminal.activeController)
 
   return (
-    <section
+    <article
       draggable
       onDragStart={(event) => {
         event.dataTransfer.setData(
@@ -962,34 +1010,38 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
       aria-label={terminal.accessibleLabel}
       className="flex flex-col gap-2 px-3.5 py-3 text-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span
-          data-slot="terminal-runtime-badge"
-          data-appearance-recipe="ui.label"
-          data-icon={terminal.runtimeIcon}
-          className="inline-flex items-center gap-1.5 font-medium text-ink"
-        >
-          <TerminalToneSvg
-            tone={terminal.tone}
-            runtimeIcon={terminal.runtimeIcon}
-          />
-          <span>{terminal.runtimeLabel}</span>
-        </span>
-        <span
-          data-appearance-recipe="code"
-          className="truncate font-mono text-[11px] text-ink-muted"
-        >
-          {terminal.cwd}
-        </span>
-        <span
-          data-slot="terminal-control-state"
-          data-appearance-recipe="metadata"
-          className="text-ink-muted"
-        >
-          {isController
-            ? 'Controlling input'
-            : `Read-only (${terminal.activeController})`}
-        </span>
+      <div className="flex flex-col gap-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span
+            data-slot="terminal-runtime-badge"
+            data-appearance-recipe="ui.label"
+            data-icon={terminal.runtimeIcon}
+            className="inline-flex items-center gap-1.5 font-medium text-ink"
+          >
+            <TerminalToneSvg
+              tone={terminal.tone}
+              runtimeIcon={terminal.runtimeIcon}
+            />
+            <span>{terminal.runtimeLabel}</span>
+          </span>
+          <span
+            data-slot="terminal-control-state"
+            data-appearance-recipe="metadata"
+            className="text-ink-muted"
+          >
+            {isController
+              ? 'Controlling input'
+              : `Read-only · ${controllerLabel}`}
+          </span>
+        </div>
+        {terminal.cwd && (
+          <span
+            data-appearance-recipe="code"
+            className="min-w-0 truncate font-mono text-xs text-ink-muted"
+          >
+            {terminal.cwd}
+          </span>
+        )}
       </div>
 
       {terminal.signalLabel && (
@@ -999,14 +1051,14 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
           data-icon={terminal.signalIcon}
           className="flex flex-wrap items-center justify-between gap-2 text-ink"
         >
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
             <svg
               width="9"
               height="9"
               viewBox="0 0 10 10"
               fill="currentColor"
               aria-hidden="true"
-              className="text-ochre-ink"
+              className="shrink-0 text-ochre-ink"
             >
               <path d="M5 0.5L9.5 5L5 9.5L0.5 5L5 0.5Z" />
             </svg>
@@ -1020,7 +1072,7 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
                 onClick={() =>
                   onAcknowledgeSignal(terminal.presenceId, terminal.signalId!)
                 }
-                className="rounded bg-surface-hover/65 px-2 py-0.5 text-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                className="inline-flex min-h-6 min-w-6 items-center justify-center rounded bg-surface-hover/65 px-2 py-0.5 text-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
               >
                 Acknowledge
               </button>
@@ -1032,7 +1084,7 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
                 onClick={() =>
                   onResolveSignal(terminal.presenceId, terminal.signalId!)
                 }
-                className="rounded bg-surface-hover/65 px-2 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                className="inline-flex min-h-6 min-w-6 items-center justify-center rounded bg-surface-hover/65 px-2 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
               >
                 Resolve
               </button>
@@ -1045,21 +1097,27 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
         <pre
           data-slot="terminal-output-tail"
           data-appearance-recipe="code"
-          className="max-h-24 overflow-auto px-2.5 py-2 font-mono text-[11px] text-ink"
+          tabIndex={0}
+          role="region"
+          aria-label="Terminal recent output"
+          className="max-h-24 overflow-auto px-2.5 py-2 font-mono text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
-          {terminal.outputTail}
+          <code>{terminal.outputTail}</code>
         </pre>
       )}
 
       {(!isController && onRequestHandoff) || onRelocateSurface ? (
-        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-ink-muted">
+        <div
+          data-slot="xanadu-action-row"
+          className="items-center gap-1.5 pt-0.5 text-ink-muted"
+        >
           {!isController && onRequestHandoff && (
             <button
               type="button"
               data-slot="terminal-request-handoff"
               data-appearance-recipe="ui.label"
               onClick={() => onRequestHandoff(terminal.presenceId)}
-              className="rounded bg-surface-hover/65 px-2 py-0.5 text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded bg-surface-hover/65 px-2 py-0.5 text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             >
               Request input handoff
             </button>
@@ -1070,7 +1128,7 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
               data-slot="terminal-relocate-margin"
               data-appearance-recipe="ui.label"
               onClick={() => onRelocateSurface(terminal.presenceId, 'margin')}
-              className="rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             >
               Move to margin
             </button>
@@ -1083,7 +1141,7 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
               onClick={() =>
                 onRelocateSurface(terminal.presenceId, 'main_thread')
               }
-              className="rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             >
               Move to main
             </button>
@@ -1098,7 +1156,7 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
                 onClick={() =>
                   onRelocateSurface(terminal.presenceId, 'discussion')
                 }
-                className="rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
               >
                 Move to side thread
               </button>
@@ -1111,13 +1169,13 @@ export const ExpressiveTerminalCard: FC<ExpressiveTerminalCardProps> = ({
               onClick={() =>
                 onRelocateSurface(terminal.presenceId, 'workspace')
               }
-              className="rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             >
               Open in workspace
             </button>
           )}
         </div>
       ) : null}
-    </section>
+    </article>
   )
 }

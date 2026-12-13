@@ -7,7 +7,14 @@ import {
 } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useAui, useAuiState } from '@assistant-ui/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { DragEvent, FC, PropsWithChildren } from 'react'
 import { useShell } from '@/components/shell/shell-state'
 import { toastManager } from '@/components/coss/toast'
@@ -182,6 +189,8 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   }>({ threadId, participantId: null })
   const [directDraft, setDirectDraft] = useState('')
   const [directNotice, setDirectNotice] = useState<string | null>(null)
+  const [liveAnnouncement, setLiveAnnouncement] = useState('')
+  const directInputId = useId()
   const [sideThreadState, setSideThreadState] = useState<{
     parentThreadId?: string
     sideThreadId: string | null
@@ -502,6 +511,11 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     },
     onSuccess: (result, vars) => {
       setIsDraggingBlock(false)
+      setLiveAnnouncement(
+        result.openedThreadId
+          ? 'Passage added to side discussion.'
+          : 'Passage placed in margin.',
+      )
       if (result.openedThreadId) {
         setOpenSideThreadId(result.openedThreadId)
       }
@@ -525,6 +539,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         newOrdinal,
       }),
     onSuccess: (_data, vars) => {
+      setLiveAnnouncement('Passage order updated in margin.')
       if (
         vars.placement.destinationThreadId &&
         vars.placement.destinationThreadId !== threadId
@@ -541,6 +556,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     mutationFn: (placement: MarginPlacement) =>
       undoChatBlockPlacement(placement.placementId, placement.revision),
     onSuccess: (_data, vars) => {
+      setLiveAnnouncement('Placement removed from margin.')
       void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
       invalidateThreadXanadu(vars.blockId)
     },
@@ -680,7 +696,18 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         surface,
       )
     },
-    onSuccess: () => invalidateThreadXanadu(),
+    onSuccess: (_data, vars) => {
+      const destLabel =
+        vars.destination === 'main_thread'
+          ? 'main thread'
+          : vars.destination === 'discussion'
+            ? 'side thread'
+            : vars.destination === 'workspace'
+              ? 'workspace'
+              : 'margin'
+      setLiveAnnouncement(`Terminal moved to ${destLabel}.`)
+      invalidateThreadXanadu()
+    },
   })
 
   const handoffTerminalMutation = useMutation({
@@ -690,7 +717,10 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         item.presence.revision,
         currentPrincipal,
       ),
-    onSuccess: () => invalidateThreadXanadu(),
+    onSuccess: () => {
+      setLiveAnnouncement('Terminal input control transferred.')
+      invalidateThreadXanadu()
+    },
   })
 
   const signalAttentionMutation = useMutation({
@@ -1189,7 +1219,11 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     focusedTracePreviews.length > 0 ||
     sideRailTerminals.length > 0
 
-  const showParticipants = participants.length > 0 || runningLanes.length > 0
+  const showParticipants =
+    participants.some(
+      (p) =>
+        p.state === 'active' || p.state === 'muted' || p.state === 'paused',
+    ) || runningLanes.length > 0
 
   const focusedTracePlacementId = focusedTracePreview?.placementId ?? null
   const placementCount = placements.length
@@ -1393,6 +1427,14 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         data-cdf-profile-revision={cdfProfile.profileRevision}
         className="relative flex h-full min-h-0 w-full flex-col"
       >
+        <div
+          data-slot="xanadu-live-announcer"
+          aria-live="polite"
+          aria-atomic="true"
+          className="sr-only"
+        >
+          {liveAnnouncement}
+        </div>
         {showParticipants && (
           <div className="shrink-0 px-4 pt-2 pb-1">
             <XanaduParticipantBar
@@ -1450,21 +1492,34 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                     }}
                     className="mt-2 flex flex-wrap items-center gap-2 text-xs"
                   >
+                    <label htmlFor={directInputId} className="sr-only">
+                      Direct request to {target.displayName}
+                    </label>
                     <input
+                      id={directInputId}
+                      name="directRequest"
                       type="text"
-                      aria-label={`Direct request to ${target.displayName}`}
-                      placeholder={`Ask @${target.displayName} (${target.modelId}) directly…`}
+                      placeholder={`Ask @${target.displayName} directly…`}
                       value={directDraft}
                       disabled={busy}
                       onChange={(e) => setDirectDraft(e.target.value)}
-                      className="min-w-[14rem] flex-1 rounded-md border border-separator bg-surface-raised/60 px-2.5 py-1 text-xs text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === 'Enter' &&
+                          (event.nativeEvent.isComposing ||
+                            event.keyCode === 229)
+                        ) {
+                          event.preventDefault()
+                        }
+                      }}
+                      className="min-h-6 min-w-[14rem] flex-1 rounded-md border border-separator bg-surface-raised/60 px-2.5 py-1 text-xs text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                     />
                     <button
                       type="submit"
                       data-slot="xanadu-send-direct-request"
                       data-appearance-recipe="ui.label"
                       disabled={!directDraft.trim() || busy}
-                      className="rounded px-2 py-1 font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-1 font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:font-normal disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       Ask @{target.displayName}
                     </button>
@@ -1481,7 +1536,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                           participantId: target.participantId,
                         })
                       }}
-                      className="rounded px-2 py-1 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40 [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-1 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       Post note
                     </button>
@@ -1489,15 +1544,16 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                       type="button"
                       aria-label="Clear direct recipient"
                       onClick={() => setAddressedParticipantId(null)}
-                      className="rounded px-1.5 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
-                      ×
+                      <span aria-hidden="true">×</span>
                     </button>
                     {directNotice && (
                       <span
                         role="status"
                         data-slot="xanadu-direct-status"
-                        className="w-full text-[11px] text-ink-muted"
+                        data-appearance-recipe="metadata"
+                        className="w-full text-xs text-ink-muted"
                       >
                         {directNotice}
                       </span>
@@ -1556,7 +1612,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             <div
               ref={sideRailRef}
               data-slot="xanadu-side-rail"
-              className="flex max-h-[45%] w-full shrink-0 flex-col gap-5 overflow-y-auto border-t border-separator px-4 py-3 md:max-h-none md:w-80 md:border-0 md:px-5 md:pt-14 md:pb-8"
+              className="flex max-h-[38dvh] w-full shrink-0 flex-col gap-5 overflow-y-auto border-t border-separator px-4 py-3 md:max-h-none md:w-80 md:border-0 md:px-5 md:pt-14 md:pb-10"
             >
               <XanaduMarginPanel
                 placements={placements}
@@ -1682,8 +1738,8 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               onDrop={handleOverlayDrop}
               className={
                 overlayDragOver || draggingBlock?.overDropZone
-                  ? 'absolute inset-y-4 right-4 z-30 flex w-72 flex-col items-center justify-center rounded-2xl border border-dashed border-ochre/75 bg-ochre-container/25 px-6 text-center backdrop-blur-[2px] transition-colors'
-                  : 'absolute inset-y-4 right-4 z-30 flex w-72 flex-col items-center justify-center rounded-2xl border border-dashed border-ochre/40 bg-sheet/50 px-6 text-center backdrop-blur-[1px] transition-colors'
+                  ? 'absolute inset-y-4 end-4 z-30 flex w-72 flex-col items-center justify-center rounded-2xl border border-dashed border-ochre/75 bg-ochre-container/25 px-6 text-center backdrop-blur-[2px] transition-colors'
+                  : 'absolute inset-y-4 end-4 z-30 flex w-72 flex-col items-center justify-center rounded-2xl border border-dashed border-ochre/40 bg-sheet/50 px-6 text-center backdrop-blur-[1px] transition-colors'
               }
             >
               <p
@@ -1755,7 +1811,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             </p>
             <p
               data-appearance-recipe="metadata"
-              className="mt-1 text-[11px] text-ochre-ink"
+              className="mt-1 text-xs text-ochre-ink"
             >
               {draggingBlock.overDropZone
                 ? openSideThreadId

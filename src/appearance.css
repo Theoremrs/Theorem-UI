@@ -2167,6 +2167,39 @@
   }
 }
 
+/* Xanadu side-rail layout stability, auto-growing form fields, and activity-overlay clearance
+   (Modern Web Guidance css-layout, form-factor-adaptation, form-fields-automatically-fit-contents, motion). */
+[data-slot='xanadu-side-rail'] {
+  container: xanadu-rail / inline-size;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block-end: 4rem;
+}
+[data-slot='xanadu-note-annotations'] {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block-end: 4rem;
+}
+[data-slot='xanadu-action-row'] {
+  display: flex;
+  flex-wrap: wrap;
+  flex-wrap: balance;
+}
+[data-slot='xanadu-auto-textarea'] {
+  field-sizing: content;
+  inline-size: 100%;
+  block-size: auto;
+  min-block-size: 2.75lh;
+  max-block-size: 8lh;
+}
+@media (min-width: 768px) {
+  [data-appearance-part='sheet-frame']:has([data-slot='xanadu-side-rail'])
+    [data-appearance-part='activity-compact'] {
+    inset-inline-end: calc(20rem + var(--sheet-inset, 1rem));
+    max-inline-size: calc(100% - 20rem - 2 * var(--sheet-inset, 1rem));
+  }
+}
+
 /* Xanadu destination preview & expressive terminal cards
    (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 S-01..S-04, G-01..G-03, A-01..A-04):
    Single depth-1 enclosing surface, perceptual OKLab hairline, concentric inner
@@ -2247,18 +2280,11 @@
     );
   }
 }
-[data-slot='expressive-terminal'][data-pulse='true'] {
-  animation: xanadu-terminal-attention-pulse 2.2s ease-in-out 2;
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-slot='xanadu-destination-preview'],
-  [data-slot='expressive-terminal'] {
-    transition: none;
-    animation: none;
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-appearance-motion='reduced'])
+    [data-slot='expressive-terminal'][data-pulse='true'] {
+    animation: xanadu-terminal-attention-pulse 2.2s ease-in-out 2;
   }
-}
-:root[data-appearance-motion='reduced'] [data-slot='expressive-terminal'] {
-  animation: none !important;
 }
 @media (forced-colors: active) {
   [data-slot='xanadu-destination-preview'],

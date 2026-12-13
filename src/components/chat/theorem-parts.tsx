@@ -98,6 +98,10 @@ import type {
 } from '@/lib/theorem/approval'
 import { StoredAttachment } from '@/components/chat/stored-attachment'
 import { RESPONSE_BLOCKS_PART } from '@/components/chat/response-blocks'
+import {
+  conciseModelLabel,
+  humanizePrincipalLabel,
+} from '@/components/chat/xanadu-surface'
 import { DRAFT_PLAN } from '@/lib/theorem/plans'
 import { cn, humanize } from '@/lib/utils'
 import { appearancePair } from '@/lib/appearance-policy'
@@ -1258,33 +1262,37 @@ const ReviewAnswerPart: DataMessagePartComponent = ({ data }) => {
 
 const XanaduParticipantPart: DataMessagePartComponent = ({ data }) => {
   const payload = object(data)
-  const displayName = str(payload.displayName) ?? str(payload.participantId)
+  const rawName = str(payload.displayName) ?? str(payload.participantId)
   const modelId = str(payload.modelId)
-  if (!displayName) return null
+  if (!rawName) return null
+  const displayName = humanizePrincipalLabel(rawName)
   return (
     <div
       data-slot="xanadu-message-attribution"
       data-appearance-recipe="metadata"
       data-participant-id={str(payload.participantId)}
       data-lane-id={str(payload.laneId)}
-      className="mt-1.5 flex items-center gap-1.5 text-[11px] text-ink-muted"
+      className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted"
     >
       <span className="font-medium text-ochre-ink">@{displayName}</span>
-      {modelId && <span className="text-ink-muted">· {modelId}</span>}
+      {modelId && (
+        <span className="text-ink-muted">· {conciseModelLabel(modelId)}</span>
+      )}
     </div>
   )
 }
 
 const XanaduAddressPart: DataMessagePartComponent = ({ data }) => {
   const payload = object(data)
-  const displayName = str(payload.displayName) ?? str(payload.participantId)
-  if (!displayName) return null
+  const rawName = str(payload.displayName) ?? str(payload.participantId)
+  if (!rawName) return null
+  const displayName = humanizePrincipalLabel(rawName)
   return (
     <div
       data-slot="xanadu-message-address"
       data-appearance-recipe="metadata"
       data-participant-id={str(payload.participantId)}
-      className="mt-1 text-[11px] text-ochre-ink"
+      className="mt-1 text-xs text-ochre-ink"
     >
       Addressed to @{displayName}
     </div>
@@ -1294,18 +1302,19 @@ const XanaduAddressPart: DataMessagePartComponent = ({ data }) => {
 const XanaduContributionPart: DataMessagePartComponent = ({ data }) => {
   const payload = object(data)
   if (payload.nonInvoking !== true) return null
-  const addressed = str(payload.addressedParticipantId)
+  const addressed =
+    str(payload.addressedDisplayName) ?? str(payload.addressedParticipantId)
   const displayName = str(payload.displayName)
   return (
     <div
       data-slot="xanadu-contribution-badge"
       data-appearance-recipe="metadata"
-      className="mt-1 text-[11px] text-ink-muted"
+      className="mt-1 text-xs text-ink-muted"
     >
       {addressed
-        ? `Note for @${addressed}`
+        ? `Note for @${humanizePrincipalLabel(addressed)}`
         : displayName
-          ? `Observation · @${displayName}`
+          ? `Observation · @${humanizePrincipalLabel(displayName)}`
           : 'Note'}
     </div>
   )

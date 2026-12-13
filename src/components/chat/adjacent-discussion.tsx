@@ -58,15 +58,25 @@ function DiscussionRuntime({ model }: { model: SideChatModel }) {
             <ComposerPrimitive.Input
               aria-label="Reply to side discussion"
               placeholder="Reply here…"
-              className="min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-0.5 text-sm text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+              onKeyDown={(event) => {
+                if (
+                  event.key === 'Enter' &&
+                  !event.shiftKey &&
+                  (event.nativeEvent.isComposing || event.keyCode === 229)
+                ) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                }
+              }}
+              className="min-h-6 min-w-0 flex-1 resize-none rounded bg-transparent px-1.5 py-1 text-sm text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             />
             <AuiIf condition={(s) => !s.thread.isRunning}>
-              <ComposerPrimitive.Send className="rounded px-2 py-1 text-xs font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11">
+              <ComposerPrimitive.Send className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2.5 py-1 text-xs font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11">
                 Send
               </ComposerPrimitive.Send>
             </AuiIf>
             <AuiIf condition={(s) => s.thread.isRunning}>
-              <ComposerPrimitive.Cancel className="rounded px-2 py-1 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11">
+              <ComposerPrimitive.Cancel className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2.5 py-1 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11">
                 Stop
               </ComposerPrimitive.Cancel>
             </AuiIf>

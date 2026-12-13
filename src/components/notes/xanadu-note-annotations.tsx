@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { bootstrap } from '@/lib/theorem/client'
 import {
   amendXanaduAnnotation,
@@ -21,6 +21,8 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
   const [draft, setDraft] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState('')
+  const createInputId = useId()
+  const editInputId = useId()
   const queryClient = useQueryClient()
 
   const sessionQuery = useQuery({
@@ -95,7 +97,7 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
     <div
       data-slot="xanadu-note-annotations"
       data-document-id={subject.key}
-      className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3 text-xs"
+      className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3 pb-14 text-xs"
     >
       <div
         data-appearance-recipe="ui.section"
@@ -133,7 +135,7 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
                       ? 'You'
                       : note.author.displayName || note.author.principalId}
                   </span>
-                  <span className="flex items-center gap-2 text-ink-muted">
+                  <span className="flex items-center gap-1.5 text-ink-muted">
                     {!isEditing && (
                       <button
                         type="button"
@@ -142,7 +144,7 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
                           setEditingId(note.annotationId)
                           setEditDraft(textBody)
                         }}
-                        className="rounded px-1 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                        className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                       >
                         Edit
                       </button>
@@ -157,7 +159,7 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
                           revision,
                         })
                       }
-                      className="rounded px-1 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       Retract
                     </button>
@@ -176,24 +178,49 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
                       })
                     }}
                   >
+                    <label htmlFor={editInputId} className="sr-only">
+                      Edit document annotation
+                    </label>
                     <textarea
-                      aria-label="Edit document annotation"
+                      id={editInputId}
+                      name="editAnnotation"
+                      data-slot="xanadu-auto-textarea"
                       value={editDraft}
                       onChange={(e) => setEditDraft(e.target.value)}
-                      className="w-full resize-y rounded-md border border-separator bg-surface-raised/60 p-2 text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === 'Enter' &&
+                          (event.metaKey || event.ctrlKey) &&
+                          !(
+                            event.nativeEvent.isComposing ||
+                            event.keyCode === 229
+                          )
+                        ) {
+                          event.preventDefault()
+                          if (!editDraft.trim() || amendMutation.isPending) {
+                            return
+                          }
+                          amendMutation.mutate({
+                            annotationId: note.annotationId,
+                            revision,
+                            text: editDraft.trim(),
+                          })
+                        }
+                      }}
+                      className="w-full resize-y rounded-md border border-separator bg-surface-raised/60 p-2 text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                     />
                     <div className="flex items-center gap-2">
                       <button
                         type="submit"
                         disabled={!editDraft.trim() || amendMutation.isPending}
-                        className="rounded px-2 py-0.5 font-medium text-ochre-ink hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                        className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-0.5 font-medium text-ochre-ink hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:font-normal disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                       >
                         Save
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="rounded px-2 py-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                        className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                       >
                         Cancel
                       </button>
@@ -214,7 +241,7 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
         <button
           type="button"
           onClick={() => void annotationsQuery.fetchNextPage()}
-          className="self-start rounded px-2 py-1 text-ink-muted hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+          className="inline-flex min-h-6 min-w-6 items-center self-start rounded px-2 py-1 text-ink-muted hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
         >
           More annotations
         </button>
@@ -230,19 +257,36 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
           }
         }}
       >
+        <label htmlFor={createInputId} className="sr-only">
+          Annotate this document
+        </label>
         <textarea
-          aria-label="Annotate this document"
+          id={createInputId}
+          name="annotation"
+          data-slot="xanadu-auto-textarea"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key === 'Enter' &&
+              (event.metaKey || event.ctrlKey) &&
+              !(event.nativeEvent.isComposing || event.keyCode === 229)
+            ) {
+              event.preventDefault()
+              if (draft.trim() && !createMutation.isPending) {
+                createMutation.mutate(draft.trim())
+              }
+            }
+          }}
           disabled={createMutation.isPending}
           placeholder="Add an annotation to this document…"
-          className="w-full resize-y rounded-md border border-separator bg-surface-raised/60 p-2 text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+          className="w-full resize-y rounded-md border border-separator bg-surface-raised/60 p-2 text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         />
         <button
           type="submit"
           data-slot="xanadu-post-note-annotation"
           disabled={!draft.trim() || createMutation.isPending}
-          className="rounded px-2.5 py-1 font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50 [@media(pointer:coarse)]:min-h-11"
+          className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2.5 py-1 font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:font-normal disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
         >
           Post annotation
         </button>
