@@ -66,12 +66,18 @@ import { sheetShown } from '@/components/workbench/placement'
 import { useWorkbenchPlacement } from '@/components/workbench/use-workbench-placement'
 
 import { DelegationPanel } from '@/components/chat/delegation-panel'
+import { XanaduDiscussionPanel } from '@/components/chat/xanadu-discussion-panel'
 import { ComparePane } from '@/components/review/compare-pane'
 import {
   useDelegationDock,
   useThreadDelegation,
 } from '@/lib/theorem/delegations'
 import { useReview, useReviewDock } from '@/lib/theorem/reviews'
+import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
+import type {
+  WorkspaceAttentionMode,
+  XanaduDiscussionDockRequest,
+} from '@/lib/theorem/xanadu-dock'
 import { WORKBENCH_LABEL } from '@/components/workbench/label'
 
 const ARTIFACT = 'artifact:'
@@ -90,12 +96,22 @@ const isDelegationPanel = (panelId: string) => panelId.startsWith(DELEGATION)
 const REVIEW = 'review:'
 const reviewPanelId = (reviewId: string) => `${REVIEW}${reviewId}`
 const isReviewPanel = (panelId: string) => panelId.startsWith(REVIEW)
+const XANADU_DISCUSSION = 'xanadu-discussion:'
+const xanaduDiscussionPanelId = (discussionThreadId: string) =>
+  `${XANADU_DISCUSSION}${discussionThreadId}`
+const xanaduDiscussionThreadIdOf = (panelId: string) =>
+  panelId.startsWith(XANADU_DISCUSSION)
+    ? panelId.slice(XANADU_DISCUSSION.length)
+    : undefined
+const isXanaduDiscussionPanel = (panelId: string) =>
+  panelId.startsWith(XANADU_DISCUSSION)
 
 /** Panels that open beside the conversation and share its side group. */
 const isSidePanel = (panelId: string) =>
   Boolean(artifactViewIdOf(panelId)) ||
   isFilePanel(panelId) ||
-  isDelegationPanel(panelId)
+  isDelegationPanel(panelId) ||
+  isXanaduDiscussionPanel(panelId)
 /** Colours come from the palette tokens, which already switch per palette and mode. */
 const theme: DockviewTheme = {
   name: 'theorem',
@@ -282,6 +298,31 @@ function DelegationDockPanel({
   return <DelegationPanel delegationId={params.delegationId} />
 }
 
+function XanaduDiscussionDockPanel({
+  api,
+  params,
+}: IDockviewPanelProps<{
+  discussionThreadId: string
+  parentThreadId?: string
+  projectId: string
+  title?: string
+  seedBlockId?: string
+}>) {
+  useEffect(() => {
+    if (params.title) api.setTitle(params.title)
+  }, [api, params.title])
+  return (
+    <XanaduDiscussionPanel
+      discussionThreadId={params.discussionThreadId}
+      parentThreadId={params.parentThreadId}
+      projectId={params.projectId}
+      title={params.title}
+      seedBlockId={params.seedBlockId}
+      onClose={() => api.close()}
+    />
+  )
+}
+
 /**
  * Compare draws its own header: a way to fill the workspace with every option
  * side by side, and a way out of the window and back. Wherever the
@@ -379,6 +420,7 @@ const components = {
   file: FileDockPanel,
   delegation: DelegationDockPanel,
   review: ReviewDockPanel,
+  'xanadu-discussion': XanaduDiscussionDockPanel,
   // The outputs were a side panel until 2026-11-14; a layout saved then still
   // names it, so it restores and is removed (restoreLayout).
   [RETIRED_OUTPUTS_PANEL]: () => null,
@@ -577,6 +619,88 @@ function openDelegation(api: DockviewApi, delegationId: string, title: string) {
     title,
   })
 }
+
+function applyAttentionMode(
+  api: DockviewApi,
+  mode: WorkspaceAttentionMode,
+  activeViewId?: string,
+  refresh?: () => void,
+) {
+  refresh?.()
+  const thread = api.getPanel(THREAD)
+  if (!thread) return
+  const artifactPanels = api.panels.filter((panel) =>
+    Boolean(artifactViewIdOf(panel.id)),
+  )
+  const targetPanel =
+    (activeViewId ? api.getPanel(artifactPanelId(activeViewId)) : undefined) ??
+    artifactPanels[0] ??
+    api.panels.find((panel) => isSidePanel(panel.id))
+
+  if (mode === 'compare') {
+    if (api.hasMaximizedGroup()) {
+      api.exitMaximizedGroup()
+    }
+    const distinctGroups = new Set(artifactPanels.map((p) => p.group.id))
+    if (distinctGroups.size < 2 && targetPanel) {
+      const viewId = artifactViewIdOf(targetPanel.id)
+      if (viewId) {
+        useArtifactView.getState().openBeside(viewId)
+      }
+    }
+    refresh?.()
+    return
+  }
+
+  if (!targetPanel || targetPanel.group === thread.group || api.width <= 0) {
+    return
+  }
+  if (api.hasMaximizedGroup()) {
+    api.exitMaximizedGroup()
+  }
+  const sideRatio =
+    mode === 'instrument_led'
+      ? 0.72
+      : mode === 'conversation_led'
+        ? 0.38
+        : 0.5
+  const sideWidth = Math.round(api.width * sideRatio)
+  targetPanel.group.api.setSize({ width: sideWidth })
+  api.layout(api.width, api.height, true)
+  refresh?.()
+}
+
+function openXanaduDiscussion(
+  api: DockviewApi,
+  projectId: string,
+  request: XanaduDiscussionDockRequest,
+) {
+  const id = xanaduDiscussionPanelId(request.discussionThreadId)
+  const existing = api.getPanel(id)
+  if (existing) {
+    existing.api.setActive()
+    return
+  }
+  const options = {
+    id,
+    component: 'xanadu-discussion',
+    params: {
+      discussionThreadId: request.discussionThreadId,
+      projectId: request.projectId ?? projectId,
+      ...(request.parentThreadId && { parentThreadId: request.parentThreadId }),
+      ...(request.title && { title: request.title }),
+      ...(request.seedBlockId && { seedBlockId: request.seedBlockId }),
+    },
+    title: request.title || 'Side discussion',
+    minimumWidth: 400,
+  }
+  const sibling = api.panels.find((panel) => isSidePanel(panel.id))
+  if (sibling) {
+    api.addPanel({ ...options, position: { referenceGroup: sibling.group } })
+    return
+  }
+  openBeside(api, options, THREAD, 0.48)
+}
 /** Compare's column opens this wide, or at 40% of a dock too narrow for that. */
 const COMPARE_WIDTH = 380
 /** The conversation keeps this much beside Compare, which otherwise opens over it. */
@@ -712,7 +836,9 @@ export function DockShell({
   const adaptation = useRef<ReturnType<typeof adaptDock> | null>(null)
   useEffect(() => {
     if (!dock || !host.current) return
-    const adapter = adaptDock(dock, host.current)
+    const adapter = adaptDock(dock, host.current, {
+      getAttentionMode: () => useXanaduDock.getState().attentionMode,
+    })
     adaptation.current = adapter
     return () => {
       adapter.dispose()
@@ -758,14 +884,33 @@ export function DockShell({
     if (active) useArtifactView.getState().focused(active)
     // A restored layout brings each artifact panel's own record of where it came from.
     const restored: Record<string, ArtifactViewState> = {}
+    const restoredDiscussions: Record<string, XanaduDiscussionDockRequest> = {}
     for (const panel of dock.panels) {
       const viewId = artifactViewIdOf(panel.id)
       if (viewId)
         restored[viewId] = panelView(panel.params as ArtifactPanelParams, viewId)
+      const discussionId = xanaduDiscussionThreadIdOf(panel.id)
+      if (discussionId) {
+        const p = panel.params as {
+          discussionThreadId?: string
+          parentThreadId?: string
+          projectId?: string
+          title?: string
+          seedBlockId?: string
+        }
+        restoredDiscussions[discussionId] = {
+          discussionThreadId: p.discussionThreadId ?? discussionId,
+          parentThreadId: p.parentThreadId,
+          projectId: p.projectId ?? projectId,
+          title: p.title,
+          seedBlockId: p.seedBlockId,
+        }
+      }
     }
     // The layout is the record of this dock's views: views left in memory from another project or
     // an earlier mount do not shadow it.
     useArtifactView.setState({ views: restored })
+    useXanaduDock.setState({ openDiscussions: restoredDiscussions })
     // Following and the chosen revision are saved on each panel, so a reload restores them.
     const unsubscribe = useArtifactView.subscribe((state, previous) => {
       if (state.views === previous.views) return
@@ -811,6 +956,25 @@ export function DockShell({
     useDelegationDock.setState({
       open: (delegationId, title) => openDelegation(dock, delegationId, title),
     })
+    useXanaduDock.setState({
+      dock: {
+        openDiscussionBeside: (request) =>
+          openXanaduDiscussion(dock, projectId, request),
+        closeDiscussion: (discussionThreadId) => {
+          const panel = dock.getPanel(
+            xanaduDiscussionPanelId(discussionThreadId),
+          )
+          if (panel) dock.removePanel(panel)
+        },
+        setAttentionMode: (mode, activeViewId) =>
+          applyAttentionMode(
+            dock,
+            mode,
+            activeViewId,
+            () => adaptation.current?.refresh(),
+          ),
+      },
+    })
     useReviewDock.setState({
       open: (reviewId, options) => {
         // A quiet open is the dock noticing a new review, not someone asking.
@@ -830,6 +994,8 @@ export function DockShell({
       dock.onDidRemovePanel((panel) => {
         const viewId = artifactViewIdOf(panel.id)
         if (viewId) useArtifactView.getState().closed(viewId)
+        const discussionId = xanaduDiscussionThreadIdOf(panel.id)
+        if (discussionId) useXanaduDock.getState().recordClosed(discussionId)
       }),
       dock.onDidLayoutChange(save),
       { dispose: followFront(dock) },
@@ -843,6 +1009,7 @@ export function DockShell({
       useWorkspaceFileView.setState({ dock: undefined })
       useFileDock.setState({ open: undefined })
       useDelegationDock.setState({ open: undefined })
+      useXanaduDock.setState({ dock: undefined })
       useReviewDock.setState({ open: undefined, close: undefined })
     }
   }, [dock, projectId])

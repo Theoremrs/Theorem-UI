@@ -72,7 +72,10 @@ import type {
   AppSelection,
   CellStatus,
   FrameError,
+  SandboxExperimentInput,
+  SandboxExperimentRecord,
   SandboxMethods,
+  SandboxObservation,
 } from '@/lib/blocks/sandbox/protocol'
 import { resolvedTheme } from '@/lib/blocks/sandbox/theme'
 import type { ThemeState } from '@/lib/blocks/sandbox/theme'
@@ -151,6 +154,15 @@ export function notebookHost(
   onError?: (error: FrameError) => void,
   onStatus?: (status: CellStatus) => void,
   lent: NotebookLoan = {},
+  onObservation?: (
+    observation: SandboxObservation,
+  ) => boolean | void | Promise<boolean | void>,
+  onRecordExperiments?: (
+    entries: Array<SandboxExperimentInput>,
+  ) => number | Promise<number>,
+  onListExperiments?: () =>
+    | Array<SandboxExperimentRecord>
+    | Promise<Array<SandboxExperimentRecord>>,
 ): BridgeHost {
   return {
     state: lent.state ?? NO_STATE,
@@ -162,6 +174,9 @@ export function notebookHost(
     },
     run: denied('starts no agents'),
     onSelection,
+    onObservation,
+    onRecordExperiments,
+    onListExperiments,
     onError,
     onStatus,
   }
@@ -226,6 +241,9 @@ export function NotebookFrame({
   title,
   loading,
   onSelection,
+  onObservation,
+  onRecordExperiments,
+  onListExperiments,
   onError,
   onStatus,
   onBuildError,
@@ -242,6 +260,15 @@ export function NotebookFrame({
   title: string
   loading: string
   onSelection: (selection: AppSelection) => void
+  onObservation?: (
+    observation: SandboxObservation,
+  ) => boolean | void | Promise<boolean | void>
+  onRecordExperiments?: (
+    entries: Array<SandboxExperimentInput>,
+  ) => number | Promise<number>
+  onListExperiments?: () =>
+    | Array<SandboxExperimentRecord>
+    | Promise<Array<SandboxExperimentRecord>>
   onError?: (error: FrameError) => void
   onStatus?: (status: CellStatus) => void
   onBuildError?: (message: string) => void
@@ -259,8 +286,25 @@ export function NotebookFrame({
     if (built) onBuilt?.(buildKey)
   }, [built, buildKey, onBuilt])
   const host = useMemo(
-    () => notebookHost(onSelection, onError, onStatus, lend),
-    [onSelection, onError, onStatus, lend],
+    () =>
+      notebookHost(
+        onSelection,
+        onError,
+        onStatus,
+        lend,
+        onObservation,
+        onRecordExperiments,
+        onListExperiments,
+      ),
+    [
+      onSelection,
+      onError,
+      onStatus,
+      lend,
+      onObservation,
+      onRecordExperiments,
+      onListExperiments,
+    ],
   )
   useEffect(() => {
     if (!page.error) return

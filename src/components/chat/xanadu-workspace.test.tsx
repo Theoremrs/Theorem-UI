@@ -3,6 +3,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, useEffect } from 'react'
 import { render, waitFor } from '../../../test/blocks/render'
 import { installFakeTheorem } from '@/stories/fake-theorem'
+import { useArtifactView } from '@/components/artifacts/artifact-view'
+import { useComposerReferences } from './composer-references'
+import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
+import { useXanaduInstrumentLinks } from '@/lib/theorem/xanadu-instruments'
 import type { ResponseBlock } from './response-blocks'
 import { useXanaduSurface } from './xanadu-surface'
 import { XanaduThreadWorkspaceView } from './xanadu-workspace'
@@ -867,6 +871,542 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       await waitFor(() => requests.length === 1)
       expect(requests).toEqual(['Direct question to peer'])
     } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  test('Xanadu 1.1: Cite in reply attaches structured askAbout ref, Explore interactively records pending provenance, Open in split delegates to Dockview, observations render, and cross-pane trace connects to docked instruments', async () => {
+    useComposerReferences.setState({ references: [] })
+    useXanaduInstrumentLinks.getState().reset()
+    useXanaduDock.getState().reset()
+
+    const dockedRequests: Array<{ discussionThreadId: string; seedBlockId?: string }> = []
+    useXanaduDock.setState({
+      dock: {
+        openDiscussionBeside: (req) => {
+          dockedRequests.push({
+            discussionThreadId: req.discussionThreadId,
+            seedBlockId: req.seedBlockId,
+          })
+        },
+        closeDiscussion: () => {},
+      },
+    })
+
+    const explored: string[] = []
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+        placements: [
+          {
+            schema: 'theorem.chat/1',
+            placementId: 'place_thermal',
+            tenantId: 't1',
+            threadId: 'thread_a',
+            surface: { kind: 'margin' },
+            blockId: SAMPLE_BLOCK.blockId,
+            revisionId: SAMPLE_BLOCK.revisionId,
+            sourceThreadId: 'thread_a',
+            sourceMessageId: SAMPLE_BLOCK.messageId,
+            ordinal: 0,
+            state: { status: 'active' },
+            revision: 3,
+            createdAtMs: 100,
+            updatedAtMs: 100,
+          },
+          {
+            schema: 'theorem.chat/1',
+            placementId: 'place_resource',
+            tenantId: 't1',
+            threadId: 'thread_a',
+            surface: { kind: 'margin' },
+            blockId: '',
+            revisionId: '',
+            sourceThreadId: 'thread_a',
+            sourceMessageId: '',
+            ordinal: 1,
+            state: { status: 'active' },
+            revision: 1,
+            createdAtMs: 101,
+            updatedAtMs: 101,
+            resourceLocation: {
+              resource: {
+                kind: 'graph-object',
+                objectId: 'app_thermal_1',
+                objectType: 'theorem.app',
+              },
+              revision: '2',
+            },
+            selectionSnapshot: {
+              title: 'Thermal model',
+              excerpt: 'Pinned thermal response curve',
+              state: { wallThicknessMm: 240 },
+            },
+          },
+        ],
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/observations': () => ({
+        observations: [
+          {
+            observationId: 'obs_1',
+            threadId: 'thread_a',
+            source: {
+              resource: {
+                kind: 'graph-object',
+                objectId: 'app_thermal_1',
+                objectType: 'theorem.app',
+              },
+              revision: '2',
+            },
+            kind: 'finding_preserved',
+            summary: 'Concrete 240 mm attenuates peak to 26.1 C',
+            state: { wallThicknessMm: 240, peakIndoorC: 26.1 },
+            delivery: 'context_only',
+            createdAtMs: 500,
+          },
+        ],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_a',
+        participants: [],
+        activeFamilyCounts: {},
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+      'POST /api/xanadu/v1/discussions/from-seeds': () => ({
+        record: {
+          thread: {
+            threadId: 'thread_split_1',
+            title: 'Split Thermal Investigation',
+            revision: 1,
+          },
+          branch: { branchId: 'b_split' },
+          placements: [],
+          lineage: [],
+          parentThreadIds: ['thread_a'],
+        },
+      }),
+    })
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <QueryClientProvider client={qc}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_a"
+          threadTitle="Alpha thread"
+          projectId="proj_1"
+          settledBlocks={[SAMPLE_BLOCK]}
+          onExploreIdea={(placement) => explored.push(placement.placementId)}
+        >
+          <ProbeThread />
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+
+    try {
+      await waitFor(() =>
+        Boolean(
+          mounted.container.querySelector('[data-placement-id="place_thermal"]') &&
+            mounted.container.querySelector('[data-placement-id="place_resource"]') &&
+            mounted.container.querySelector('[data-observation-id="obs_1"]'),
+        ),
+      )
+
+      // Generalized resource placement renders its selectionSnapshot excerpt.
+      const resCard = mounted.container.querySelector<HTMLElement>(
+        '[data-placement-id="place_resource"]',
+      )!
+      expect(resCard.textContent).toContain('Pinned thermal response curve')
+
+      // Preserved finding observation renders cleanly inside xanadu-observations.
+      const obsEl = mounted.container.querySelector<HTMLElement>(
+        '[data-observation-id="obs_1"]',
+      )!
+      expect(obsEl.textContent).toContain('Concrete 240 mm attenuates peak')
+
+      // Cite in reply attaches structured revision-pinned TheoremContextReference.
+      const citeBtn = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-placement-id="place_thermal"] [data-slot="xanadu-reintroduce-placement"]',
+      )!
+      await act(async () => {
+        citeBtn.click()
+      })
+      const refsAfterCite = useComposerReferences.getState().references
+      expect(refsAfterCite).toHaveLength(1)
+      expect(refsAfterCite[0]!.location).toEqual({
+        resource: {
+          kind: 'message',
+          threadId: 'thread_a',
+          messageId: SAMPLE_BLOCK.messageId,
+        },
+        revision: SAMPLE_BLOCK.revisionId,
+      })
+
+      // Explore interactively registers pending provenance and triggers callback.
+      const exploreBtn = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-placement-id="place_thermal"] [data-action="explore-interactively"]',
+      )!
+      await act(async () => {
+        exploreBtn.click()
+      })
+      expect(explored).toEqual(['place_thermal'])
+      const pending = useXanaduInstrumentLinks
+        .getState()
+        .getPendingProvenance('thread_a')
+      expect(pending?.blockId).toBe(SAMPLE_BLOCK.blockId)
+      expect(pending?.placementId).toBe('place_thermal')
+      expect(pending?.placementRevision).toBe(3)
+
+      // Open in split calls startDiscussionFromSeeds and opens via useXanaduDock.
+      const splitBtn = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-placement-id="place_thermal"] [data-action="open-discussion-split"]',
+      )!
+      await act(async () => {
+        splitBtn.click()
+      })
+      await waitFor(() => dockedRequests.length === 1)
+      expect(dockedRequests[0]).toEqual({
+        discussionThreadId: 'thread_split_1',
+        seedBlockId: SAMPLE_BLOCK.blockId,
+      })
+    } finally {
+      useComposerReferences.setState({ references: [] })
+      useXanaduInstrumentLinks.getState().reset()
+      useXanaduDock.getState().reset()
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  test('Xanadu 1.1: cross-pane curvilinear connector resolves a docked sibling instrument panel outside the workspace', async () => {
+    useXanaduInstrumentLinks.getState().reset()
+    useXanaduInstrumentLinks.getState().bindInstrument('thread_a', 'app_thermal_1', {
+      blockId: SAMPLE_BLOCK.blockId,
+      placementId: 'place_thermal',
+    })
+
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+        placements: [],
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/observations': () => ({
+        observations: [],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_a',
+        participants: [],
+        activeFamilyCounts: {},
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+    })
+
+    function CrossPaneProbe() {
+      const surface = useXanaduSurface()
+      return (
+        <div
+          data-block-id={SAMPLE_BLOCK.blockId}
+          data-block-state="settled"
+          onMouseEnter={() => surface.setActiveTraceBlockId(SAMPLE_BLOCK.blockId)}
+        >
+          Thermal mass delays peak.
+        </div>
+      )
+    }
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <div className="flex">
+        <QueryClientProvider client={qc}>
+          <XanaduThreadWorkspaceView
+            threadId="thread_a"
+            threadTitle="Alpha thread"
+            projectId="proj_1"
+            settledBlocks={[SAMPLE_BLOCK]}
+          >
+            <CrossPaneProbe />
+          </XanaduThreadWorkspaceView>
+        </QueryClientProvider>
+        <div data-xanadu-instrument-for={SAMPLE_BLOCK.blockId}>
+          Docked thermal instrument
+        </div>
+      </div>,
+    )
+
+    try {
+      const originEl = mounted.container.querySelector<HTMLElement>(
+        `[data-block-id="${SAMPLE_BLOCK.blockId}"][data-block-state="settled"]`,
+      )!
+      const dockedEl = mounted.container.querySelector<HTMLElement>(
+        `[data-xanadu-instrument-for="${SAMPLE_BLOCK.blockId}"]`,
+      )!
+      originEl.getBoundingClientRect = () => ({
+        left: 80,
+        top: 120,
+        right: 320,
+        bottom: 160,
+        width: 240,
+        height: 40,
+        x: 80,
+        y: 120,
+        toJSON: () => ({}),
+      })
+      dockedEl.getBoundingClientRect = () => ({
+        left: 640,
+        top: 100,
+        right: 1040,
+        bottom: 600,
+        width: 400,
+        height: 500,
+        x: 640,
+        y: 100,
+        toJSON: () => ({}),
+      })
+
+      await act(async () => {
+        originEl.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+
+      const svg = await waitFor(() =>
+        mounted.container.querySelector<SVGSVGElement>(
+          'svg[data-slot="xanadu-trace-leader"][data-cross-pane="true"]',
+        ),
+      )
+      expect(svg.getAttribute('data-for-block')).toBe(SAMPLE_BLOCK.blockId)
+      expect(svg.getAttribute('class')).toContain('fixed')
+      expect(svg.querySelector('path')?.getAttribute('d')).toMatch(/^M.*C/)
+    } finally {
+      useXanaduInstrumentLinks.getState().reset()
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  test('renders addressable hypotheses, experiment ledger, epistemic warrant badges, and non-committal layout proposal chip (Xanadu 1.1 Amended)', async () => {
+    const acceptedProposals: string[] = []
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+        placements: [],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        seed: { resource: { kind: 'conversation', threadId: 'thread_x' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_x',
+        participants: [],
+        activeFamilyCounts: {},
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/observations': () => ({
+        observations: [
+          {
+            observationId: 'obs_app',
+            threadId: 'thread_x',
+            source: {
+              resource: {
+                kind: 'graph-object',
+                objectId: 'app_thermal',
+                objectType: 'theorem.app',
+              },
+              revision: '2',
+            },
+            kind: 'finding_preserved',
+            stratum: 'computational_result',
+            warrant: 'app_reported',
+            summary: 'Diminishing lag returns beyond 260 mm concrete',
+            evidence: {
+              inputSnapshot: { wallMm: 300 },
+              units: { wallMm: 'mm' },
+              assumptions: ['1D Fourier harmonic model'],
+              hypothesisEvaluation: {
+                hypothesisId: 'xanhyp_linear',
+                stance: 'challenges',
+              },
+            },
+            delivery: 'context_only',
+            createdAtMs: 500,
+          },
+          {
+            observationId: 'obs_verified',
+            threadId: 'thread_x',
+            source: {
+              resource: {
+                kind: 'graph-object',
+                objectId: 'app_thermal',
+                objectType: 'theorem.app',
+              },
+              revision: '2',
+            },
+            kind: 'finding_preserved',
+            stratum: 'computational_result',
+            warrant: 'authoritative_execution',
+            summary: 'Server solver confirmed peak delay = 4.8 h',
+            delivery: 'context_only',
+            createdAtMs: 600,
+          },
+        ],
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/hypotheses': () => ({
+        hypotheses: [
+          {
+            hypothesisId: 'xanhyp_linear',
+            threadId: 'thread_x',
+            claim: 'Thermal mass delays indoor peak linearly with wall thickness',
+            status: 'challenged',
+            instrumentLocations: [
+              {
+                resource: {
+                  kind: 'graph-object',
+                  objectId: 'app_thermal',
+                  objectType: 'theorem.app',
+                },
+              },
+            ],
+            supportingFindingIds: ['obs_verified'],
+            challengingFindingIds: ['obs_app'],
+            revision: 2,
+          },
+        ],
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/experiments': () => ({
+        experiments: [
+          {
+            experimentId: 'exp_brick_240',
+            threadId: 'thread_x',
+            instrumentId: 'app_thermal',
+            label: 'Brick 240mm',
+            inputs: { wallMm: 240 },
+            outputs: { lagHours: 4.8 },
+            units: { wallMm: 'mm', lagHours: 'h' },
+            executorKind: 'deterministic_program',
+            createdAtMs: 400,
+          },
+        ],
+      }),
+    })
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <QueryClientProvider client={qc}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_x"
+          threadTitle="Thermal mass"
+          projectId="proj_1"
+          settledBlocks={[]}
+          layoutProposal={{
+            artifactId: 'art_thermal',
+            documentId: 'app_thermal',
+            title: 'Thermal Response Explorer',
+          }}
+          onAcceptLayoutProposal={(p) => acceptedProposals.push(p.artifactId)}
+        >
+          <div>Thread body</div>
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+
+    try {
+      const hypSection = await waitFor(() =>
+        mounted.container.querySelector('[data-slot="xanadu-hypotheses"]'),
+      )
+      const hypItem = hypSection.querySelector(
+        '[data-hypothesis-id="xanhyp_linear"][data-hypothesis-status="challenged"]',
+      )
+      expect(hypItem).not.toBeNull()
+      expect(hypItem!.textContent).toContain('1 instrument')
+      expect(hypItem!.textContent).toContain('1 supporting')
+      expect(hypItem!.textContent).toContain('1 challenging')
+
+      const expSection = await waitFor(() =>
+        mounted.container.querySelector('[data-slot="xanadu-experiments"]'),
+      )
+      expect(expSection.textContent).toContain('Experiments (1)')
+      expect(expSection.textContent).toContain('Brick 240mm')
+
+      // Epistemic warrant badges clearly distinguish App-reported from Verified run.
+      const appBadge = mounted.container.querySelector(
+        '[data-slot="xanadu-warrant-badge"][data-warrant="app_reported"]',
+      )
+      const verifiedBadge = mounted.container.querySelector(
+        '[data-slot="xanadu-warrant-badge"][data-warrant="authoritative_execution"]',
+      )
+      expect(appBadge?.textContent).toBe('App-reported')
+      expect(verifiedBadge?.textContent).toBe('Verified run')
+
+      // Non-committal layout proposal chip lets the user accept without hijacking layout.
+      const proposal = mounted.container.querySelector(
+        '[data-slot="xanadu-layout-proposal"]',
+      )
+      expect(proposal).not.toBeNull()
+      const acceptBtn = proposal!.querySelector<HTMLButtonElement>(
+        '[data-action="accept-layout-proposal"]',
+      )!
+      await act(async () => {
+        acceptBtn.click()
+      })
+      expect(acceptedProposals).toEqual(['art_thermal'])
+
+      // Opening a docked ArtifactPanel collapses the inline md:w-80 rail into a drawer toggle
+      // so the main conversation column is never double-squeezed alongside a Dockview split.
+      await act(async () => {
+        useArtifactView.getState().open('art_thermal')
+      })
+      const drawerToggle = await waitFor(() =>
+        mounted.container.querySelector<HTMLButtonElement>(
+          '[data-slot="xanadu-margin-drawer-toggle"]',
+        ),
+      )
+      expect(drawerToggle.getAttribute('aria-expanded')).toBe('false')
+      expect(
+        mounted.container.querySelector('[data-slot="xanadu-side-rail"]'),
+      ).toBeNull()
+
+      await act(async () => {
+        drawerToggle.click()
+      })
+      const overlayRail = await waitFor(() =>
+        mounted.container.querySelector<HTMLElement>(
+          '[data-slot="xanadu-side-rail"][data-rail-presentation="drawer"]',
+        ),
+      )
+      expect(overlayRail.className).toContain('absolute')
+      expect(drawerToggle.getAttribute('aria-expanded')).toBe('true')
+    } finally {
+      useArtifactView.getState().reset()
       await mounted.unmount()
       restore()
     }

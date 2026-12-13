@@ -4,11 +4,17 @@ import { afterEach, expect, test } from 'bun:test'
 import { act } from 'react'
 import type { BridgeHost } from '@/lib/blocks/bridge'
 import { inlineFillHeight } from '@/lib/blocks/presentation'
-import { call } from '@/lib/blocks/sandbox/protocol'
-import type { PageMethods } from '@/lib/blocks/sandbox/protocol'
+import { call, rpcOver, serve } from '@/lib/blocks/sandbox/protocol'
+import type {
+  FrameHandoffSnapshot,
+  PageMethods,
+  SandboxMethods,
+} from '@/lib/blocks/sandbox/protocol'
+import type { FrameConnection } from '@/lib/blocks/executor'
 import { StateReplica } from '@/lib/blocks/state'
-import type { FrameRoom } from './block-frame'
-import { BlockFrame } from './block-frame'
+import type { FrameRoom, StandbyFailure } from './block-frame'
+import { BlockFrame, handoffStandbyState } from './block-frame'
+import { StandbySwapController } from './standby-swap-controller'
 import { connectAppFrame } from '../../../test/blocks/app-frame'
 import { memoryWorkspace } from '../../../test/blocks/memory-workspace'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
@@ -147,4 +153,224 @@ test('a holder that publishes after the frame has loaded still decides its recta
   )
   await waitFor(() => iframeOf(container).style.height === '520px')
   frame.close()
+})
+
+test('revision-fenced state handoff succeeds when active stateGeneration matches after adoption (Spec §3.2)', async () => {
+  const activeCh = new MessageChannel()
+  const standbyCh = new MessageChannel()
+  const activeHostRpc = rpcOver(activeCh.port1)
+  const activeFrameRpc = rpcOver(activeCh.port2)
+  const standbyHostRpc = rpcOver(standbyCh.port1)
+  const standbyFrameRpc = rpcOver(standbyCh.port2)
+
+  let adoptedSnapshot: FrameHandoffSnapshot | undefined
+  serve<SandboxMethods, 'frame.export_state'>(
+    activeFrameRpc,
+    'frame.export_state',
+    () => ({
+      hasExporter: true,
+      stateGeneration: 4,
+      schemaVersion: 2,
+      state: {
+        schema: 'thermal-sim/2',
+        schemaVersion: 2,
+        stateGeneration: 4,
+        payload: { wallThicknessMm: 240 },
+      },
+    }),
+  )
+  serve<SandboxMethods, 'frame.state_generation'>(
+    activeFrameRpc,
+    'frame.state_generation',
+    () => ({ stateGeneration: 4 }),
+  )
+  serve<SandboxMethods, 'frame.adopt_state'>(
+    standbyFrameRpc,
+    'frame.adopt_state',
+    ({ snapshot }) => {
+      adoptedSnapshot = snapshot
+      return { adopted: true, migrated: false }
+    },
+  )
+
+  try {
+    const outcome = await handoffStandbyState(
+      { connected: Promise.resolve(standbyHostRpc) } as unknown as FrameConnection,
+      { connected: Promise.resolve(activeHostRpc) } as unknown as FrameConnection,
+    )
+    expect(outcome).toEqual({ ok: true })
+    expect(adoptedSnapshot?.payload).toEqual({ wallThicknessMm: 240 })
+  } finally {
+    activeCh.port1.close()
+    activeCh.port2.close()
+    standbyCh.port1.close()
+    standbyCh.port2.close()
+  }
+})
+
+test('concurrent mutation during adoption retries with fresh stateGeneration so no user edit is lost (Spec §3.2)', async () => {
+  const activeCh = new MessageChannel()
+  const standbyCh = new MessageChannel()
+  const activeHostRpc = rpcOver(activeCh.port1)
+  const activeFrameRpc = rpcOver(activeCh.port2)
+  const standbyHostRpc = rpcOver(standbyCh.port1)
+  const standbyFrameRpc = rpcOver(standbyCh.port2)
+
+  let generation = 1
+  let wallThicknessMm = 180
+  let exportCount = 0
+  const adoptedPayloads: Array<Record<string, unknown>> = []
+
+  serve<SandboxMethods, 'frame.export_state'>(
+    activeFrameRpc,
+    'frame.export_state',
+    () => {
+      exportCount += 1
+      return {
+        hasExporter: true,
+        stateGeneration: generation,
+        state: {
+          schema: 'thermal-sim/1',
+          stateGeneration: generation,
+          payload: { wallThicknessMm },
+        },
+      }
+    },
+  )
+  serve<SandboxMethods, 'frame.state_generation'>(
+    activeFrameRpc,
+    'frame.state_generation',
+    () => ({ stateGeneration: generation }),
+  )
+  serve<SandboxMethods, 'frame.adopt_state'>(
+    standbyFrameRpc,
+    'frame.adopt_state',
+    ({ snapshot }) => {
+      adoptedPayloads.push(snapshot.payload)
+      // Simulate user dragging the wall handle during the first adoption!
+      if (adoptedPayloads.length === 1) {
+        generation = 2
+        wallThicknessMm = 260
+      }
+      return { adopted: true }
+    },
+  )
+
+  try {
+    const outcome = await handoffStandbyState(
+      { connected: Promise.resolve(standbyHostRpc) } as unknown as FrameConnection,
+      { connected: Promise.resolve(activeHostRpc) } as unknown as FrameConnection,
+    )
+    expect(outcome).toEqual({ ok: true })
+    expect(exportCount).toBe(2)
+    expect(adoptedPayloads).toEqual([
+      { wallThicknessMm: 180 },
+      { wallThicknessMm: 260 },
+    ])
+  } finally {
+    activeCh.port1.close()
+    activeCh.port2.close()
+    standbyCh.port1.close()
+    standbyCh.port2.close()
+  }
+})
+
+test('failed or incompatible adopt_state (adopted: false) aborts swap and keeps active frame alive (Spec §3.2)', async () => {
+  const activeCh = new MessageChannel()
+  const standbyCh = new MessageChannel()
+  const activeHostRpc = rpcOver(activeCh.port1)
+  const activeFrameRpc = rpcOver(activeCh.port2)
+  const standbyHostRpc = rpcOver(standbyCh.port1)
+  const standbyFrameRpc = rpcOver(standbyCh.port2)
+
+  serve<SandboxMethods, 'frame.export_state'>(
+    activeFrameRpc,
+    'frame.export_state',
+    () => ({
+      hasExporter: true,
+      stateGeneration: 7,
+      schemaVersion: 1,
+      state: {
+        schema: 'thermal-sim/1',
+        schemaVersion: 1,
+        stateGeneration: 7,
+        payload: { wallThicknessMm: 220 },
+      },
+    }),
+  )
+  serve<SandboxMethods, 'frame.adopt_state'>(
+    standbyFrameRpc,
+    'frame.adopt_state',
+    () => ({
+      adopted: false,
+      conflictReason: 'Incompatible state schema v2 cannot migrate v1',
+    }),
+  )
+
+  const disposed: string[] = []
+  const aborted: StandbyFailure[] = []
+  let resolveAborted!: () => void
+  const abortedPromise = new Promise<void>((resolve) => {
+    resolveAborted = resolve
+  })
+
+  const controller = new StandbySwapController<{ connection: FrameConnection }>({
+    documentId: 'doc-thermal',
+    isVisible: () => true,
+    isHidden: () => false,
+    onPromote: () => {},
+    onSwapAborted: (failure) => {
+      aborted.push(failure)
+      resolveAborted()
+    },
+  })
+
+  try {
+    const activeConn = {
+      connected: Promise.resolve(activeHostRpc),
+    } as unknown as FrameConnection
+    const standbyConn = {
+      connected: Promise.resolve(standbyHostRpc),
+    } as unknown as FrameConnection
+
+    const r1 = controller.beginCandidate(
+      {
+        src: 'blob:rev1',
+        revision: 1,
+        handle: { connection: activeConn },
+        dispose: () => disposed.push('rev1'),
+      },
+      { initialActive: true },
+    )!
+    controller.markConnected(r1.slotId)
+    controller.markLayoutReady(r1.slotId)
+
+    const r2 = controller.beginCandidate({
+      src: 'blob:rev2',
+      revision: 2,
+      handle: { connection: standbyConn },
+      dispose: () => disposed.push('rev2'),
+      verifyReady: (_signal, active) =>
+        handoffStandbyState(standbyConn, active?.handle.connection),
+    })!
+    controller.markConnected(r2.slotId)
+    controller.markReadySignal(r2.slotId, {
+      hydrated: true,
+      subjectRendered: true,
+      interactionReady: true,
+    })
+
+    await abortedPromise
+    expect(aborted).toHaveLength(1)
+    expect(aborted[0]!.reason).toContain('Incompatible state schema v2')
+    expect(disposed).toEqual(['rev2'])
+    expect(controller.active?.src).toBe('blob:rev1')
+    expect(controller.standby).toBeUndefined()
+  } finally {
+    controller.dispose()
+    activeCh.port1.close()
+    activeCh.port2.close()
+    standbyCh.port1.close()
+    standbyCh.port2.close()
+  }
 })

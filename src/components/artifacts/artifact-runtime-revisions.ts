@@ -26,6 +26,8 @@ export type RuntimeRevisions = {
   building?: boolean
   /** The committed revision could not be prepared; the running one stays. */
   failed?: boolean
+  /** Standby revision handoff aborted due to conflict or incompatible state; active stays live. */
+  handoffConflict?: string
   /** Nothing runs: the person stopped it. */
   stopped?: boolean
   /** A source edit open in the runtime's editor, not saved. */
@@ -105,6 +107,13 @@ export function revisionStatus(
       tone: failed ? 'negative' : 'quiet',
       restartNeeded: false,
     }
+  if (revisions.handoffConflict) {
+    return {
+      text: `Handoff conflict for ${committedName} · restart to apply${still}`,
+      tone: 'attention',
+      restartNeeded: true,
+    }
+  }
   if (
     committed !== undefined &&
     committed !== running &&

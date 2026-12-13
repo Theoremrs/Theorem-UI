@@ -5,16 +5,20 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
 import { useId, useState } from 'react'
+import { useShell } from '@/components/shell/shell-state'
 import { bootstrap } from '@/lib/theorem/client'
 import {
   amendXanaduAnnotation,
   commentOnPin,
   pinnedComments,
   retractXanaduAnnotation,
+  startActivityFromResource,
   xanaduKeys,
 } from '@/lib/theorem/xanadu'
 import type { PinnedComment } from '@/lib/theorem/xanadu'
+import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
 import type { ToolSubject } from './notes-tools'
 
 export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
@@ -24,6 +28,10 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
   const createInputId = useId()
   const editInputId = useId()
   const queryClient = useQueryClient()
+  const projectId = useShell((s) => s.projectId)
+  const router = useRouter({ warn: false }) as
+    | ReturnType<typeof useRouter>
+    | undefined
 
   const sessionQuery = useQuery({
     queryKey: ['xanadu', 'principal'] as const,
@@ -90,6 +98,32 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
     },
   })
 
+  const startInvestigationMutation = useMutation({
+    mutationFn: () =>
+      startActivityFromResource({
+        ...(projectId ? { projectId } : {}),
+        originResource: location,
+        ...(draft.trim()
+          ? { selectionSnapshot: { excerpt: draft.trim() } }
+          : {}),
+      }),
+    onSuccess: (envelope) => {
+      void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
+      const created = envelope.record.discussion.thread
+      const docked = useXanaduDock.getState().openDiscussionBeside({
+        discussionThreadId: created.threadId,
+        ...(projectId ? { projectId } : {}),
+        title: created.title ?? 'Document investigation',
+      })
+      if (!docked) {
+        void router?.navigate({
+          to: '/c/$threadId',
+          params: { threadId: created.threadId },
+        })
+      }
+    },
+  })
+
   const items: PinnedComment[] =
     annotationsQuery.data?.pages.flatMap((p) => p.items) ?? []
 
@@ -99,11 +133,24 @@ export function NoteAnnotationsPane({ subject }: { subject: ToolSubject }) {
       data-document-id={subject.key}
       className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3 pb-14 text-xs"
     >
-      <div
-        data-appearance-recipe="ui.section"
-        className="font-medium text-ink-muted"
-      >
-        Annotations
+      <div className="flex items-center justify-between gap-2">
+        <div
+          data-appearance-recipe="ui.section"
+          className="font-medium text-ink-muted"
+        >
+          Annotations
+        </div>
+        <button
+          type="button"
+          data-action="start-investigation-from-resource"
+          disabled={startInvestigationMutation.isPending}
+          onClick={() => startInvestigationMutation.mutate()}
+          className="inline-flex min-h-6 items-center gap-1 rounded px-2 py-0.5 text-xs font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11"
+        >
+          {startInvestigationMutation.isPending
+            ? 'Starting…'
+            : 'Start investigation'}
+        </button>
       </div>
 
       {items.length === 0 && !annotationsQuery.isLoading && (

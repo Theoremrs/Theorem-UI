@@ -4,6 +4,16 @@ import { TextMessagePartProvider } from '@assistant-ui/react'
 import { MarkdownText } from '../assistant-ui/elements/markdown-text'
 import type { Box } from '@/lib/blocks/annotate/anchors'
 import type { Point } from '@/lib/blocks/annotate/paths'
+import type {
+  EnvironmentObservationKind,
+  EpistemicWarrant,
+  ExecutableHypothesisRecord,
+  ExperimentRunRecord,
+  ObservationStratum,
+  QuantitativeEvidenceEnvelope,
+  ResourceLocationRecord,
+  SelectionSnapshotRecord,
+} from '@/lib/theorem/xanadu'
 import type { ResponseBlock } from './response-blocks'
 
 /**
@@ -31,6 +41,22 @@ export type MarginPlacement = {
   kind: ResponseBlock['kind']
   ordinal: number
   revision: number
+  resourceLocation?: ResourceLocationRecord
+  selectionSnapshot?: SelectionSnapshotRecord
+  linkedInstrument?: ResourceLocationRecord
+}
+
+export type XanaduObservationItem = {
+  observationId: string
+  kind: EnvironmentObservationKind
+  summary: string
+  state?: Record<string, unknown>
+  stratum?: ObservationStratum
+  warrant?: EpistemicWarrant
+  evidence?: QuantitativeEvidenceEnvelope
+  instrumentObjectId?: string
+  source: ResourceLocationRecord
+  createdAtMs: number
 }
 
 export type BlockTraceLink = {
@@ -265,6 +291,9 @@ export function traceConnectorSvgPath(originBox: Box, targetBox: Box): string {
 
 export type XanaduMarginPanelProps = {
   placements: readonly MarginPlacement[]
+  observations?: readonly XanaduObservationItem[]
+  hypotheses?: readonly ExecutableHypothesisRecord[]
+  experiments?: readonly ExperimentRunRecord[]
   sideThread?: SideThreadView | null
   isDraggingBlock?: boolean
   pointerDragOver?: boolean
@@ -283,10 +312,15 @@ export type XanaduMarginPanelProps = {
   onDropTerminal?: (presenceId: string) => void
   onUndoPlacement?: (placement: MarginPlacement) => void
   onContinuePlacement?: (placement: MarginPlacement) => void
+  onOpenPlacementInSplit?: (placement: MarginPlacement) => void
+  onExplorePlacement?: (placement: MarginPlacement) => void
+  onOpenLinkedInstrument?: (objectId: string, placement?: MarginPlacement) => void
   onReintroducePlacement?: (placement: MarginPlacement) => void
+  onCiteObservation?: (observation: XanaduObservationItem) => void
   onOpenSource?: (placement: MarginPlacement) => void
   discussion?: React.ReactNode
   commentsForPlacement?: (placement: MarginPlacement) => React.ReactNode
+  onOpenSideThreadInSplit?: (threadId: string) => void
   onPromoteSideThread?: (threadId: string) => void
   onCloseSideThread?: () => void
   onReorderPlacement?: (
@@ -301,8 +335,113 @@ export type XanaduMarginPanelProps = {
   destinationBox?: Box
 }
 
+function linkedInstrumentObjectId(
+  location?: ResourceLocationRecord,
+): string | undefined {
+  if (!location || location.resource.kind !== 'graph-object') return undefined
+  const objectId = location.resource.objectId
+  return typeof objectId === 'string' && objectId.length > 0
+    ? objectId
+    : undefined
+}
+
+export function formatEpistemicWarrant(
+  warrant?: EpistemicWarrant,
+): string | undefined {
+  switch (warrant) {
+    case 'authoritative_execution':
+      return 'Verified run'
+    case 'deterministic_program':
+      return 'Deterministic program'
+    case 'owner_committed_state':
+      return 'Committed state'
+    case 'app_reported':
+      return 'App-reported'
+    case 'human_asserted':
+      return 'Human note'
+    case 'model_interpretation':
+      return 'Model interpretation'
+    default:
+      return undefined
+  }
+}
+
+function formatHypothesisStatus(
+  status: ExecutableHypothesisRecord['status'],
+): string {
+  switch (status) {
+    case 'proposed':
+      return 'proposed'
+    case 'supported':
+      return 'supported'
+    case 'challenged':
+      return 'challenged'
+    case 'refined':
+      return 'refined'
+    case 'retracted':
+      return 'retracted'
+  }
+}
+
+function formatCompactRecord(
+  values: Record<string, unknown>,
+  units?: Record<string, string>,
+): string {
+  return Object.entries(values)
+    .slice(0, 4)
+    .map(([k, v]) => {
+      const unit = units?.[k] ? ` ${units[k]}` : ''
+      const formatted =
+        typeof v === 'number'
+          ? Number.isInteger(v)
+            ? String(v)
+            : v.toFixed(2)
+          : String(v)
+      return `${k}=${formatted}${unit}`
+    })
+    .join(', ')
+}
+
+function formatObservationKind(kind: EnvironmentObservationKind): string {
+  switch (kind) {
+    case 'finding_preserved':
+      return 'Finding'
+    case 'parameter_change':
+      return 'Parameter'
+    case 'constraint_violation':
+      return 'Constraint'
+    case 'instrument_linked':
+      return 'Instrument'
+    case 'peer_evidence':
+      return 'Peer note'
+    case 'selection':
+      return 'Selection'
+  }
+}
+
+function stateEntries(
+  state?: Record<string, unknown>,
+): Array<[string, string]> {
+  if (!state) return []
+  const out: Array<[string, string]> = []
+  for (const [key, value] of Object.entries(state)) {
+    if (
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean'
+    ) {
+      out.push([key, String(value)])
+      if (out.length >= 4) break
+    }
+  }
+  return out
+}
+
 export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   placements,
+  observations = [],
+  hypotheses = [],
+  experiments = [],
   sideThread = null,
   isDraggingBlock = false,
   pointerDragOver = false,
@@ -317,10 +456,15 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   onDropTerminal,
   onUndoPlacement,
   onContinuePlacement,
+  onOpenPlacementInSplit,
+  onExplorePlacement,
+  onOpenLinkedInstrument,
   onReintroducePlacement,
+  onCiteObservation,
   onOpenSource,
   discussion,
   commentsForPlacement,
+  onOpenSideThreadInSplit,
   onPromoteSideThread,
   onCloseSideThread,
   onReorderPlacement,
@@ -458,6 +602,17 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
             {sideThread.title}
           </span>
           <span className="flex shrink-0 items-center gap-2">
+            {onOpenSideThreadInSplit && (
+              <button
+                type="button"
+                data-action="open-discussion-split"
+                data-appearance-recipe="ui.label"
+                onClick={() => onOpenSideThreadInSplit(sideThread.threadId)}
+                className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1.5 py-0.5 text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+              >
+                <span>Open in split</span>
+              </button>
+            )}
             {onPromoteSideThread && (
               <button
                 type="button"
@@ -510,70 +665,16 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
         </svg>
       )}
 
-      {!mountedMatch && activePreviews.length > 0 && (
-        <div className="flex flex-col gap-3">
-          {activePreviews.map((preview) => (
-            <div key={preview.placementId} className="flex flex-col gap-1.5">
-              <article
-                data-slot="xanadu-destination-preview"
-                data-destination-thread={preview.destinationThreadId}
-                className="px-3.5 py-3 text-sm"
-              >
-                <div
-                  data-appearance-recipe="source.title"
-                  className="font-medium text-ink"
-                >
-                  {preview.destinationTitle}
-                </div>
-                {preview.previewExcerpt && (
-                  <p
-                    data-slot="xanadu-destination-excerpt"
-                    data-appearance-recipe="source.description"
-                    className="mt-1.5 line-clamp-3 text-[0.8125rem] leading-relaxed text-ink-muted"
-                  >
-                    {preview.previewExcerpt}
-                  </p>
-                )}
-              </article>
-              <div
-                data-slot="xanadu-action-row"
-                className="items-center gap-2.5 px-1 text-xs text-ink-muted"
-              >
-                {onOpenAlongside && (
-                  <button
-                    type="button"
-                    data-slot="xanadu-open-alongside"
-                    data-appearance-recipe="ui.label"
-                    onClick={() => onOpenAlongside(preview)}
-                    className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1.5 py-0.5 text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-                  >
-                    <span>Open alongside</span>
-                    <span aria-hidden="true">↗</span>
-                  </button>
-                )}
-                {onPromoteSideThread && (
-                  <button
-                    type="button"
-                    data-slot="xanadu-open-destination-thread"
-                    data-appearance-recipe="ui.label"
-                    onClick={() =>
-                      onPromoteSideThread(preview.destinationThreadId)
-                    }
-                    className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-                  >
-                    <span>Open thread</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
       {placements.length > 0 && (
         <ul className="flex flex-col gap-5">
           {placements.map((placement, idx) => {
             const highlighted = activeTraceBlockId === placement.blockId
+            const linkedInstrumentId = linkedInstrumentObjectId(
+              placement.linkedInstrument,
+            )
+            const snapshotChips = stateEntries(
+              placement.selectionSnapshot?.state,
+            )
             return (
               <li
                 key={placement.placementId}
@@ -603,6 +704,18 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                 <TextMessagePartProvider text={placement.markdown}>
                   <MarkdownText />
                 </TextMessagePartProvider>
+                {snapshotChips.length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1.5 text-[0.6875rem] text-ink-muted">
+                    {snapshotChips.map(([key, val]) => (
+                      <span
+                        key={key}
+                        className="rounded bg-surface-raised/70 px-1.5 py-0.5 font-mono"
+                      >
+                        {key}: {val}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div
                   data-slot="xanadu-action-row"
                   className="mt-1.5 items-center gap-x-2 gap-y-1 text-xs text-ink-muted"
@@ -617,6 +730,42 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                     >
                       <span>Continue thread</span>
                       <span aria-hidden="true">↗</span>
+                    </button>
+                  )}
+                  {!sideThread && onOpenPlacementInSplit && (
+                    <button
+                      type="button"
+                      data-action="open-discussion-split"
+                      data-appearance-recipe="metadata"
+                      onClick={() => onOpenPlacementInSplit(placement)}
+                      className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                    >
+                      Open in split
+                    </button>
+                  )}
+                  {onExplorePlacement && (
+                    <button
+                      type="button"
+                      data-action="explore-interactively"
+                      data-appearance-recipe="metadata"
+                      onClick={() => onExplorePlacement(placement)}
+                      className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ochre-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                    >
+                      Explore interactively
+                    </button>
+                  )}
+                  {linkedInstrumentId && onOpenLinkedInstrument && (
+                    <button
+                      type="button"
+                      data-action="open-linked-instrument"
+                      data-instrument-id={linkedInstrumentId}
+                      data-appearance-recipe="metadata"
+                      onClick={() =>
+                        onOpenLinkedInstrument(linkedInstrumentId, placement)
+                      }
+                      className="inline-flex min-h-6 min-w-6 items-center rounded bg-ochre-container/30 px-1.5 py-0.5 font-medium text-ochre-ink transition-colors hover:bg-ochre-container/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                    >
+                      Open instrument
                     </button>
                   )}
                   {onReintroducePlacement && (
@@ -680,6 +829,66 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
         </ul>
       )}
 
+      {!mountedMatch && activePreviews.length > 0 && (
+        <div className="flex flex-col gap-3">
+          {activePreviews.map((preview) => (
+            <div key={preview.placementId} className="flex flex-col gap-1.5">
+              <article
+                data-slot="xanadu-destination-preview"
+                data-destination-thread={preview.destinationThreadId}
+                className="px-3.5 py-3 text-sm"
+              >
+                <div
+                  data-appearance-recipe="source.title"
+                  className="font-medium text-ink"
+                >
+                  {preview.destinationTitle}
+                </div>
+                {preview.previewExcerpt && (
+                  <p
+                    data-slot="xanadu-destination-excerpt"
+                    data-appearance-recipe="source.description"
+                    className="mt-1.5 line-clamp-3 text-[0.8125rem] leading-relaxed text-ink-muted"
+                  >
+                    {preview.previewExcerpt}
+                  </p>
+                )}
+              </article>
+              <div
+                data-slot="xanadu-action-row"
+                className="items-center gap-2.5 px-1 text-xs text-ink-muted"
+              >
+                {onOpenAlongside && (
+                  <button
+                    type="button"
+                    data-slot="xanadu-open-alongside"
+                    data-appearance-recipe="ui.label"
+                    onClick={() => onOpenAlongside(preview)}
+                    className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1.5 py-0.5 text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                  >
+                    <span>Open alongside</span>
+                    <span aria-hidden="true">↗</span>
+                  </button>
+                )}
+                {onPromoteSideThread && (
+                  <button
+                    type="button"
+                    data-slot="xanadu-open-destination-thread"
+                    data-appearance-recipe="ui.label"
+                    onClick={() =>
+                      onPromoteSideThread(preview.destinationThreadId)
+                    }
+                    className="inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                  >
+                    <span>Open thread</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {discussion && (
         <div
           className={
@@ -690,6 +899,251 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
         >
           {discussion}
         </div>
+      )}
+
+      {hypotheses.length > 0 && (
+        <section
+          data-slot="xanadu-hypotheses"
+          aria-label="Executable hypotheses"
+          className="flex flex-col gap-2.5 border-t border-separator pt-3 text-xs"
+        >
+          <div
+            data-appearance-recipe="ui.section"
+            className="font-medium text-ink-muted"
+          >
+            Hypotheses ({hypotheses.length})
+          </div>
+          <ul className="flex flex-col gap-2.5">
+            {hypotheses.map((hyp) => {
+              const instrumentsCount = hyp.instrumentLocations?.length ?? 0
+              const supportingCount = hyp.supportingFindingIds?.length ?? 0
+              const challengingCount = hyp.challengingFindingIds?.length ?? 0
+              const refiningCount = hyp.refiningFindingIds?.length ?? 0
+              const statusTone =
+                hyp.status === 'supported'
+                  ? 'bg-surface-raised text-ink'
+                  : hyp.status === 'challenged'
+                    ? 'bg-ochre-container/40 text-ochre-ink'
+                    : hyp.status === 'refined'
+                      ? 'bg-surface-raised text-ochre-ink'
+                      : 'bg-surface-raised/70 text-ink-muted'
+              return (
+                <li
+                  key={hyp.hypothesisId}
+                  data-hypothesis-id={hyp.hypothesisId}
+                  data-hypothesis-status={hyp.status}
+                  className="flex flex-col gap-1 text-ink/90"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5 text-[0.6875rem]">
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-medium ${statusTone}`}
+                    >
+                      {formatHypothesisStatus(hyp.status)}
+                    </span>
+                    {instrumentsCount > 0 && (
+                      <span className="text-ink-muted">
+                        {instrumentsCount}{' '}
+                        {instrumentsCount === 1 ? 'instrument' : 'instruments'}
+                      </span>
+                    )}
+                    {supportingCount > 0 && (
+                      <span className="text-ink-muted">
+                        {supportingCount} supporting
+                      </span>
+                    )}
+                    {challengingCount > 0 && (
+                      <span className="text-ochre-ink">
+                        {challengingCount} challenging
+                      </span>
+                    )}
+                    {refiningCount > 0 && (
+                      <span className="text-ink-muted">
+                        {refiningCount} refining
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[0.8125rem] leading-relaxed text-ink">
+                    {hyp.claim}
+                  </p>
+                  {hyp.assumptions && hyp.assumptions.length > 0 && (
+                    <p className="text-[0.6875rem] text-ink-muted">
+                      Assumptions: {hyp.assumptions.join('; ')}
+                    </p>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+
+      {experiments.length > 0 && (
+        <details
+          data-slot="xanadu-experiments"
+          className="border-t border-separator pt-3 text-xs"
+        >
+          <summary
+            data-appearance-recipe="ui.section"
+            className="cursor-pointer font-medium text-ink-muted transition-colors hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            Experiments ({experiments.length})
+          </summary>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full border-collapse text-left text-[0.6875rem]">
+              <thead>
+                <tr className="border-b border-separator text-ink-muted">
+                  <th className="py-1 pe-2 font-medium">Run</th>
+                  <th className="py-1 pe-2 font-medium">Inputs</th>
+                  <th className="py-1 font-medium">Outputs</th>
+                </tr>
+              </thead>
+              <tbody>
+                {experiments.map((exp) => (
+                  <tr
+                    key={exp.experimentId}
+                    data-experiment-id={exp.experimentId}
+                    className="border-b border-separator/50 align-top text-ink/90"
+                  >
+                    <td className="py-1 pe-2 font-medium">
+                      <div>{exp.label || exp.executorKind || 'Trial'}</div>
+                      {exp.constraintViolated && (
+                        <div className="text-ochre-ink">
+                          Violation: {exp.constraintViolated}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-1 pe-2 font-mono text-ink-muted">
+                      {formatCompactRecord(exp.inputs, exp.units)}
+                    </td>
+                    <td className="py-1 font-mono text-ink">
+                      {formatCompactRecord(exp.outputs, exp.units)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+
+      {observations.length > 0 && (
+        <details
+          open={observations.some((obs) => obs.kind === 'finding_preserved')}
+          data-slot="xanadu-observations"
+          className="border-t border-separator pt-3 text-xs"
+        >
+          <summary
+            data-appearance-recipe="ui.section"
+            className="cursor-pointer text-ink-muted transition-colors hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            Findings & observations ({observations.length})
+          </summary>
+          <ul className="mt-2.5 flex flex-col gap-3">
+            {[...observations]
+              .sort((a, b) => {
+                const aFinding = a.kind === 'finding_preserved' ? 0 : 1
+                const bFinding = b.kind === 'finding_preserved' ? 0 : 1
+                if (aFinding !== bFinding) return aFinding - bFinding
+                return b.createdAtMs - a.createdAtMs
+              })
+              .map((obs) => {
+                const chips = stateEntries(
+                  obs.state ?? obs.evidence?.inputSnapshot,
+                )
+                const warrantLabel = formatEpistemicWarrant(obs.warrant)
+                const units = obs.evidence?.units
+                return (
+                  <li
+                    key={obs.observationId}
+                    data-slot="xanadu-observation-item"
+                    data-observation-id={obs.observationId}
+                    data-observation-kind={obs.kind}
+                    data-observation-stratum={obs.stratum}
+                    data-epistemic-warrant={obs.warrant}
+                    className="flex flex-col gap-1 text-ink/90"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5 text-[0.6875rem] text-ink-muted">
+                      <span
+                        className={
+                          obs.kind === 'finding_preserved'
+                            ? 'font-medium text-ochre-ink'
+                            : 'font-medium text-ink-muted'
+                        }
+                      >
+                        {formatObservationKind(obs.kind)}
+                      </span>
+                      {warrantLabel && (
+                        <span
+                          data-slot="xanadu-warrant-badge"
+                          data-warrant={obs.warrant}
+                          className="rounded bg-surface-raised/80 px-1.5 py-0.5 text-[0.625rem] font-medium text-ink-muted"
+                        >
+                          {warrantLabel}
+                        </span>
+                      )}
+                      {obs.evidence?.hypothesisEvaluation && (
+                        <span className="rounded bg-ochre-container/30 px-1.5 py-0.5 text-[0.625rem] font-medium text-ochre-ink">
+                          {obs.evidence.hypothesisEvaluation.stance} hypothesis
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[0.8125rem] leading-relaxed text-ink">
+                      {obs.summary}
+                    </p>
+                    {chips.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 text-[0.6875rem] text-ink-muted">
+                        {chips.map(([key, val]) => (
+                          <span
+                            key={key}
+                            className="rounded bg-surface-raised/70 px-1.5 py-0.5 font-mono"
+                          >
+                            {key}: {val}
+                            {units?.[key] ? ` ${units[key]}` : ''}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {obs.evidence?.assumptions &&
+                      obs.evidence.assumptions.length > 0 && (
+                        <p className="text-[0.6875rem] text-ink-muted">
+                          Assumptions: {obs.evidence.assumptions.join('; ')}
+                        </p>
+                      )}
+                    <div
+                      data-slot="xanadu-action-row"
+                      className="mt-0.5 items-center gap-2 text-xs text-ink-muted"
+                    >
+                      {onCiteObservation && (
+                        <button
+                          type="button"
+                          data-action="cite-observation"
+                          data-appearance-recipe="metadata"
+                          onClick={() => onCiteObservation(obs)}
+                          className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                        >
+                          Cite in reply
+                        </button>
+                      )}
+                      {obs.instrumentObjectId && onOpenLinkedInstrument && (
+                        <button
+                          type="button"
+                          data-action="open-observation-instrument"
+                          data-instrument-id={obs.instrumentObjectId}
+                          data-appearance-recipe="metadata"
+                          onClick={() =>
+                            onOpenLinkedInstrument(obs.instrumentObjectId!)
+                          }
+                          className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                        >
+                          Open instrument
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+          </ul>
+        </details>
       )}
 
       {(ancestors.length > 0 || descendants.length > 0) && (

@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useAui, useAuiState } from '@assistant-ui/react'
+import type { TheoremContextReference } from '@theoremharness/sdk'
 import {
   useCallback,
   useEffect,
@@ -16,6 +17,10 @@ import {
   useState,
 } from 'react'
 import type { DragEvent, FC, PropsWithChildren } from 'react'
+import { useThreadArtifacts } from '@/components/artifacts/artifact-model'
+import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
+import { useArtifactView } from '@/components/artifacts/artifact-view'
+import { askAbout } from '@/components/chat/composer-references'
 import { useShell } from '@/components/shell/shell-state'
 import { toastManager } from '@/components/coss/toast'
 import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
@@ -37,9 +42,13 @@ import {
   cancelExecutionLane,
   getThreadRoster,
   handoffTerminal,
+  linkPlacementInstrument,
   listActivityEvents,
   listBlockTraces,
+  listThreadExperiments,
+  listThreadHypotheses,
   listThreadLanes,
+  listThreadObservations,
   listThreadPlacements,
   listThreadTerminals,
   moveChatBlockPlacement,
@@ -64,10 +73,16 @@ import {
 import type {
   ActivityParticipantRecord,
   ChatBlockPlacementRecord,
+  EnvironmentObservationRecord,
+  ExecutableHypothesisRecord,
   ExecutionLaneRecord,
+  ExperimentRunRecord,
+  ResourceLocationRecord,
   TerminalSurfaceRecord,
   ThreadTerminalItem,
 } from '@/lib/theorem/xanadu'
+import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
+import { useXanaduInstrumentLinks } from '@/lib/theorem/xanadu-instruments'
 import { AdjacentDiscussion } from './adjacent-discussion'
 import { PinnedComments } from './pinned-comments'
 import { extractAllBlocks, parseSettledBlocksPayload } from './response-blocks'
@@ -86,6 +101,7 @@ import type {
   DraggingBlockState,
   LineageNavItem,
   MarginPlacement,
+  XanaduObservationItem,
 } from './xanadu-surface'
 
 const DRAG_ACTIVATION_PX = 6
@@ -110,9 +126,145 @@ type SelectedSeed = {
 }
 const EMPTY_SEEDS: ReadonlyMap<string, SelectedSeed> = new Map()
 const EMPTY_PLACEMENTS: readonly ChatBlockPlacementRecord[] = []
+const EMPTY_OBSERVATIONS: readonly EnvironmentObservationRecord[] = []
+const EMPTY_HYPOTHESES: readonly ExecutableHypothesisRecord[] = []
+const EMPTY_EXPERIMENTS: readonly ExperimentRunRecord[] = []
 const EMPTY_PARTICIPANTS: readonly ActivityParticipantRecord[] = []
 const EMPTY_LANES: readonly ExecutionLaneRecord[] = []
 const EMPTY_TERMINALS: readonly ThreadTerminalItem[] = []
+
+export type XanaduLayoutProposal = {
+  artifactId: string
+  documentId?: string
+  title: string
+}
+
+function instrumentObjectId(
+  location?: ResourceLocationRecord,
+): string | undefined {
+  if (!location || location.resource.kind !== 'graph-object') return undefined
+  const objectId = location.resource.objectId
+  return typeof objectId === 'string' && objectId.length > 0
+    ? objectId
+    : undefined
+}
+
+function placementContextReference(
+  placement: MarginPlacement,
+): TheoremContextReference {
+  const resLoc = placement.resourceLocation
+  if (
+    resLoc &&
+    resLoc.resource.kind === 'graph-object' &&
+    typeof resLoc.resource.objectId === 'string'
+  ) {
+    return {
+      label:
+        placement.selectionSnapshot?.label ||
+        placement.selectionSnapshot?.title ||
+        'Pinned instrument',
+      location: {
+        resource: {
+          kind: 'graph-object',
+          objectId: resLoc.resource.objectId,
+          objectType:
+            typeof resLoc.resource.objectType === 'string'
+              ? resLoc.resource.objectType
+              : 'theorem.app',
+        },
+        ...(resLoc.revision !== undefined
+          ? { revision: String(resLoc.revision) }
+          : {}),
+      },
+      excerpt: JSON.stringify({
+        placementId: placement.placementId,
+        ...(placement.selectionSnapshot
+          ? { selection: placement.selectionSnapshot }
+          : { excerpt: placement.markdown.slice(0, 1500) }),
+      }),
+    }
+  }
+  const snippet = dragGhostExcerpt(placement.markdown).slice(0, 48)
+  return {
+    label: snippet ? `Passage: ${snippet}` : `Passage (${placement.blockId})`,
+    location: {
+      resource: {
+        kind: 'message',
+        threadId: placement.sourceThreadId,
+        messageId: placement.sourceMessageId,
+      },
+      revision: placement.revisionId,
+    },
+    excerpt: JSON.stringify({
+      xanaduBlock: {
+        blockId: placement.blockId,
+        revisionId: placement.revisionId,
+        placementId: placement.placementId,
+      },
+      markdown: placement.markdown.slice(0, 2000),
+    }),
+  }
+}
+
+function observationContextReference(
+  obs: XanaduObservationItem,
+  threadId: string,
+): TheoremContextReference {
+  const res = obs.source.resource
+  if (res.kind === 'graph-object' && typeof res.objectId === 'string') {
+    return {
+      label:
+        obs.kind === 'finding_preserved'
+          ? `Finding: ${obs.summary.slice(0, 48)}`
+          : `Observation: ${obs.summary.slice(0, 48)}`,
+      location: {
+        resource: {
+          kind: 'graph-object',
+          objectId: res.objectId,
+          objectType:
+            typeof res.objectType === 'string' ? res.objectType : 'theorem.app',
+        },
+        ...(obs.source.revision !== undefined
+          ? { revision: String(obs.source.revision) }
+          : {}),
+      },
+      excerpt: JSON.stringify({
+        observationId: obs.observationId,
+        kind: obs.kind,
+        summary: obs.summary,
+        ...(obs.state ? { state: obs.state } : {}),
+      }),
+    }
+  }
+  return {
+    label:
+      obs.kind === 'finding_preserved'
+        ? `Finding: ${obs.summary.slice(0, 48)}`
+        : `Observation: ${obs.summary.slice(0, 48)}`,
+    location: {
+      resource: {
+        kind: 'message',
+        threadId:
+          res.kind === 'message' && typeof res.threadId === 'string'
+            ? res.threadId
+            : threadId,
+        messageId:
+          res.kind === 'message' && typeof res.messageId === 'string'
+            ? res.messageId
+            : obs.observationId,
+      },
+      ...(obs.source.revision !== undefined
+        ? { revision: String(obs.source.revision) }
+        : {}),
+    },
+    excerpt: JSON.stringify({
+      observationId: obs.observationId,
+      kind: obs.kind,
+      summary: obs.summary,
+      ...(obs.state ? { state: obs.state } : {}),
+    }),
+  }
+}
 
 function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() =>
@@ -145,6 +297,11 @@ export type XanaduThreadWorkspaceViewProps = PropsWithChildren<{
   onNavigateThread?: (threadId: string) => void
   onActivityTranscriptChange?: () => void
   onReintroduceIdea?: (markdown: string, blockId: string, revisionId: string) => void
+  onExploreIdea?: (placement: MarginPlacement) => void
+  onOpenInstrument?: (objectId: string) => void
+  layoutProposal?: XanaduLayoutProposal | null
+  onAcceptLayoutProposal?: (proposal: XanaduLayoutProposal) => void
+  onDismissLayoutProposal?: () => void
 }>
 
 /**
@@ -164,6 +321,11 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   onNavigateThread,
   onActivityTranscriptChange,
   onReintroduceIdea,
+  onExploreIdea,
+  onOpenInstrument,
+  layoutProposal = null,
+  onAcceptLayoutProposal,
+  onDismissLayoutProposal,
   children,
 }) => {
   const queryClient = useQueryClient()
@@ -195,6 +357,10 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     parentThreadId?: string
     sideThreadId: string | null
   }>({ parentThreadId: threadId, sideThreadId: null })
+  const [dockedDrawerState, setDockedDrawerState] = useState<{
+    threadId?: string
+    open: boolean
+  }>({ threadId, open: false })
   const [isDraggingBlock, setIsDraggingBlock] = useState(false)
   const [draggingBlock, setDraggingBlock] = useState<DraggingBlockState | null>(
     null,
@@ -215,6 +381,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   })
   const [traceCurve, setTraceCurve] = useState<{
     blockId: string
+    crossPane: boolean
     d: string
     fromX: number
     fromY: number
@@ -402,6 +569,30 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     staleTime: 5_000,
   })
 
+  const observationsQuery = useQuery({
+    queryKey: xanaduKeys.observations(threadId ?? ''),
+    queryFn: () => listThreadObservations(threadId!),
+    enabled: Boolean(threadId),
+    retry: false,
+    staleTime: 5_000,
+  })
+
+  const hypothesesQuery = useQuery({
+    queryKey: xanaduKeys.hypotheses(threadId ?? ''),
+    queryFn: () => listThreadHypotheses(threadId!),
+    enabled: Boolean(threadId),
+    retry: false,
+    staleTime: 5_000,
+  })
+
+  const experimentsQuery = useQuery({
+    queryKey: xanaduKeys.experiments(threadId ?? ''),
+    queryFn: () => listThreadExperiments(threadId!),
+    enabled: Boolean(threadId),
+    retry: false,
+    staleTime: 5_000,
+  })
+
   const invalidateThreadXanadu = useCallback(
     (affectedBlockId?: string) => {
       if (threadId) {
@@ -422,6 +613,15 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         })
         void queryClient.invalidateQueries({
           queryKey: xanaduKeys.events(threadId),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.observations(threadId),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.hypotheses(threadId),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.experiments(threadId),
         })
         void queryClient.invalidateQueries({
           queryKey: xanaduKeys.terminals(threadId),
@@ -556,6 +756,9 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     mutationFn: (placement: MarginPlacement) =>
       undoChatBlockPlacement(placement.placementId, placement.revision),
     onSuccess: (_data, vars) => {
+      setTraceState((prev) =>
+        prev.blockId === vars.blockId ? { threadId, blockId: null } : prev,
+      )
       setLiveAnnouncement('Placement removed from margin.')
       void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
       invalidateThreadXanadu(vars.blockId)
@@ -570,19 +773,67 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       return startDiscussionFromSeeds({
         projectId,
         seeds: [
-          {
-            kind: 'chat_block' as const,
-            threadId: placement.sourceThreadId,
-            messageId: placement.sourceMessageId,
-            blockId: placement.blockId,
-            revisionId: placement.revisionId,
-          },
+          placement.resourceLocation
+            ? {
+                kind: 'resource' as const,
+                location: placement.resourceLocation,
+              }
+            : {
+                kind: 'chat_block' as const,
+                threadId: placement.sourceThreadId,
+                messageId: placement.sourceMessageId,
+                blockId: placement.blockId,
+                revisionId: placement.revisionId,
+              },
         ],
       })
     },
     onSuccess: (envelope) => {
       void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
       setOpenSideThreadId(envelope.record.thread.threadId)
+    },
+  })
+
+  const openSplitPlacementMutation = useMutation({
+    mutationFn: async (placement: MarginPlacement) => {
+      if (!projectId) {
+        throw new Error('No active project to open split discussion')
+      }
+      const envelope = await startDiscussionFromSeeds({
+        projectId,
+        seeds: [
+          placement.resourceLocation
+            ? {
+                kind: 'resource' as const,
+                location: placement.resourceLocation,
+              }
+            : {
+                kind: 'chat_block' as const,
+                threadId: placement.sourceThreadId,
+                messageId: placement.sourceMessageId,
+                blockId: placement.blockId,
+                revisionId: placement.revisionId,
+              },
+        ],
+      })
+      return { envelope, placement }
+    },
+    onSuccess: ({ envelope, placement }) => {
+      void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
+      const createdId = envelope.record.thread.threadId
+      const docked = useXanaduDock.getState().openDiscussionBeside({
+        discussionThreadId: createdId,
+        parentThreadId: threadId,
+        projectId,
+        title:
+          envelope.record.thread.title ??
+          titleLookup?.(createdId) ??
+          'Side discussion',
+        seedBlockId: placement.blockId,
+      })
+      if (!docked) {
+        setOpenSideThreadId(createdId)
+      }
     },
   })
 
@@ -750,17 +1001,91 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     [activeSidePlacementsRaw],
   )
 
+  const instrumentLinks = useXanaduInstrumentLinks((s) => s.links)
+  const openDockDiscussions = useXanaduDock((s) => s.openDiscussions)
+  const hasOpenArtifact = useArtifactView((s) =>
+    Boolean(s.openId || Object.keys(s.views).length > 0),
+  )
+
+  // Hydrate durable placement -> instrument provenance links across reloads (TE-07).
+  useEffect(() => {
+    if (!threadId) return
+    const store = useXanaduInstrumentLinks.getState()
+    for (const record of activePlacementRecords) {
+      const appId = instrumentObjectId(record.linkedInstrument)
+      if (!appId) continue
+      const existing = store.getLink(threadId, appId)
+      if (existing?.placementId === record.placementId && existing.blockId === record.blockId) {
+        continue
+      }
+      store.bindInstrument(threadId, appId, {
+        blockId: record.blockId,
+        placementId: record.placementId,
+        derivedFrom: record.resourceLocation ?? {
+          resource: {
+            kind: 'message',
+            threadId: record.sourceThreadId,
+            messageId: record.sourceMessageId,
+          },
+          revision: record.revisionId,
+          anchor: { kind: 'block', id: record.blockId },
+        },
+      })
+    }
+  }, [activePlacementRecords, threadId])
+
   const placements = useMemo<MarginPlacement[]>(
     () =>
-      activePlacementRecords.map((record) =>
-        toMarginPlacement(
+      activePlacementRecords.map((record) => {
+        const base = toMarginPlacement(
           record,
           blocksById,
           titleLookup?.(record.threadId) ?? threadTitle ?? 'Thread',
-        ),
-      ),
-    [activePlacementRecords, blocksById, threadTitle, titleLookup],
+        )
+        if (!base.linkedInstrument && threadId) {
+          const liveLink = Object.values(instrumentLinks).find(
+            (entry) =>
+              entry.threadId === threadId &&
+              (entry.placementId === record.placementId ||
+                (record.blockId && entry.blockId === record.blockId)),
+          )
+          if (liveLink) {
+            return {
+              ...base,
+              linkedInstrument: {
+                resource: {
+                  kind: 'graph-object',
+                  objectId: liveLink.appDocumentId,
+                  objectType: 'theorem.app',
+                },
+              },
+            }
+          }
+        }
+        return base
+      }),
+    [activePlacementRecords, blocksById, instrumentLinks, threadId, threadTitle, titleLookup],
   )
+
+  const observations = useMemo<XanaduObservationItem[]>(
+    () =>
+      (observationsQuery.data ?? EMPTY_OBSERVATIONS).map((record) => ({
+        observationId: record.observationId,
+        kind: record.kind,
+        summary: record.summary,
+        ...(record.state ? { state: record.state } : {}),
+        ...(record.stratum ? { stratum: record.stratum } : {}),
+        ...(record.warrant ? { warrant: record.warrant } : {}),
+        ...(record.evidence ? { evidence: record.evidence } : {}),
+        instrumentObjectId: instrumentObjectId(record.source),
+        source: record.source,
+        createdAtMs: record.createdAtMs,
+      })),
+    [observationsQuery.data],
+  )
+
+  const hypotheses = hypothesesQuery.data ?? EMPTY_HYPOTHESES
+  const experiments = experimentsQuery.data ?? EMPTY_EXPERIMENTS
 
   const tracesByBlockId = useMemo(() => {
     const map = new Map<string, BlockTraceLink[]>()
@@ -774,15 +1099,55 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         )
       }
     })
+    for (const link of Object.values(instrumentLinks)) {
+      if (link.threadId !== threadId || !link.blockId) continue
+      if (!map.has(link.blockId)) {
+        map.set(link.blockId, [
+          {
+            placementId: link.placementId ?? `instrument:${link.appDocumentId}`,
+            destinationThreadId: threadId,
+            destinationTitle: 'Interactive instrument',
+            blockId: link.blockId,
+            revisionId: blocksById.get(link.blockId)?.revisionId ?? '',
+            mountedInMargin: true,
+          },
+        ])
+      }
+    }
+    for (const disc of Object.values(openDockDiscussions)) {
+      if (!disc.seedBlockId) continue
+      if (!map.has(disc.seedBlockId)) {
+        map.set(disc.seedBlockId, [
+          {
+            placementId: `dock:${disc.discussionThreadId}`,
+            destinationThreadId: disc.discussionThreadId,
+            destinationTitle: disc.title ?? 'Side discussion',
+            blockId: disc.seedBlockId,
+            revisionId: blocksById.get(disc.seedBlockId)?.revisionId ?? '',
+            mountedInMargin: true,
+          },
+        ])
+      }
+    }
     return map
-  }, [blockIds, blocksById, threadId, traceQueries])
+  }, [
+    blockIds,
+    blocksById,
+    instrumentLinks,
+    openDockDiscussions,
+    threadId,
+    traceQueries,
+  ])
 
   const focusedTracePreviews = useMemo<BlockTraceLink[]>(() => {
     if (!activeTraceBlockId) return []
     const traces = tracesByBlockId.get(activeTraceBlockId)
     if (!traces || traces.length === 0) return []
-    return traces.filter((t) => !t.mountedInMargin)
-  }, [activeTraceBlockId, tracesByBlockId])
+    return traces.filter(
+      (t) =>
+        !t.mountedInMargin && !(t.destinationThreadId in openDockDiscussions),
+    )
+  }, [activeTraceBlockId, openDockDiscussions, tracesByBlockId])
 
   const focusedTracePreview = focusedTracePreviews[0] ?? null
 
@@ -974,6 +1339,81 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       }
     },
     [setOpenSideThreadId, threadId],
+  )
+
+  const handleOpenSideThreadInSplit = useCallback(
+    (targetSideThreadId: string) => {
+      const docked = useXanaduDock.getState().openDiscussionBeside({
+        discussionThreadId: targetSideThreadId,
+        parentThreadId: threadId,
+        projectId,
+        title: titleLookup?.(targetSideThreadId) ?? 'Side discussion',
+        seedBlockId: placements[0]?.blockId,
+      })
+      if (docked) {
+        setOpenSideThreadId(null)
+      }
+    },
+    [placements, projectId, setOpenSideThreadId, threadId, titleLookup],
+  )
+
+  const handleReintroducePlacement = useCallback(
+    (placement: MarginPlacement) => {
+      askAbout(placementContextReference(placement))
+      onReintroduceIdea?.(
+        placement.markdown,
+        placement.blockId,
+        placement.revisionId,
+      )
+    },
+    [onReintroduceIdea],
+  )
+
+  const handleExplorePlacement = useCallback(
+    (placement: MarginPlacement) => {
+      askAbout(placementContextReference(placement))
+      if (threadId) {
+        useXanaduInstrumentLinks.getState().setPendingProvenance(threadId, {
+          threadId,
+          blockId: placement.blockId,
+          revisionId: placement.revisionId,
+          messageId: placement.sourceMessageId,
+          placementId: placement.placementId,
+          placementRevision: placement.revision,
+          derivedFrom: placement.resourceLocation ?? {
+            resource: {
+              kind: 'message',
+              threadId: placement.sourceThreadId,
+              messageId: placement.sourceMessageId,
+            },
+            revision: placement.revisionId,
+            anchor: { kind: 'block', id: placement.blockId },
+          },
+        })
+      }
+      onExploreIdea?.(placement)
+    },
+    [onExploreIdea, threadId],
+  )
+
+  const handleOpenLinkedInstrument = useCallback(
+    (objectId: string) => {
+      if (onOpenInstrument) {
+        onOpenInstrument(objectId)
+        return
+      }
+      useArtifactView.getState().open(objectId)
+    },
+    [onOpenInstrument],
+  )
+
+  const handleCiteObservation = useCallback(
+    (obs: XanaduObservationItem) => {
+      if (!threadId) return
+      askAbout(observationContextReference(obs, threadId))
+      onReintroduceIdea?.(obs.summary, obs.observationId, '')
+    },
+    [onReintroduceIdea, threadId],
   )
 
   const originKey = useMemo(
@@ -1213,6 +1653,9 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     lineageRailPinned ||
     openSideThreadId !== null ||
     placements.length > 0 ||
+    observations.length > 0 ||
+    hypotheses.length > 0 ||
+    experiments.length > 0 ||
     ancestors.length > 0 ||
     descendants.length > 0 ||
     selectedSeeds.size > 0 ||
@@ -1227,12 +1670,31 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   const focusedTracePlacementId = focusedTracePreview?.placementId ?? null
   const placementCount = placements.length
+  const instrumentLinkCount = Object.keys(instrumentLinks).length
+  const dockDiscussionCount = Object.keys(openDockDiscussions).length
+  const collapseInlineRailForDock = hasOpenArtifact || dockDiscussionCount > 0
+  const manualDockedDrawerOpen =
+    dockedDrawerState.threadId === threadId && dockedDrawerState.open
+  const dockedMarginDrawerOpen =
+    manualDockedDrawerOpen ||
+    openSideThreadId !== null ||
+    selectedSeeds.size > 0
+  const showInlineSideRail = showSideRail && !collapseInlineRailForDock
+  const showDockedMarginDrawer =
+    showSideRail && collapseInlineRailForDock && dockedMarginDrawerOpen
+  const marginSummaryCount =
+    placements.length +
+    hypotheses.length +
+    experiments.length +
+    observations.length +
+    sideRailTerminals.length
 
   // Measure live DOM rects of the hovered/focused source block and its
-  // destination block/preview on the right, and draw a real curved SVG line
-  // connecting them across the workspace canvas.
+  // destination block, docked instrument, docked side discussion, or preview
+  // on the right, and draw a curved SVG line connecting them across either the
+  // workspace or sibling Dockview panes.
   useEffect(() => {
-    if (!activeTraceBlockId || !showSideRail) {
+    if (!activeTraceBlockId) {
       return
     }
     const ws = workspaceRef.current
@@ -1240,15 +1702,26 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       return
     }
 
+    const escaped = CSS.escape(activeTraceBlockId)
     let rafId = 0
+    let observedTarget: HTMLElement | null = null
+    let targetRo: ResizeObserver | null = null
+
     const measure = () => {
       const originEl = ws.querySelector<HTMLElement>(
-        `[data-block-id="${CSS.escape(activeTraceBlockId)}"][data-block-state="settled"]`,
+        `[data-block-id="${escaped}"][data-block-state="settled"]`,
+      )
+      const dockedTargetEl = document.querySelector<HTMLElement>(
+        `[data-xanadu-instrument-for="${escaped}"], [data-xanadu-discussion-seed-block="${escaped}"]`,
       )
       const targetEl =
+        (dockedTargetEl && dockedTargetEl.getBoundingClientRect().width > 0
+          ? dockedTargetEl
+          : null) ??
         ws.querySelector<HTMLElement>(
-          `[data-slot="xanadu-margin-item"][data-block-id="${CSS.escape(activeTraceBlockId)}"]`,
+          `[data-slot="xanadu-margin-item"][data-block-id="${escaped}"]`,
         ) ??
+        dockedTargetEl ??
         ws.querySelector<HTMLElement>(
           '[data-slot="xanadu-destination-preview"]',
         )
@@ -1257,6 +1730,13 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         setTraceCurve((prev) => (prev === null ? prev : null))
         return
       }
+      if (targetEl !== observedTarget && typeof ResizeObserver !== 'undefined') {
+        targetRo?.disconnect()
+        observedTarget = targetEl
+        targetRo = new ResizeObserver(scheduleMeasure)
+        targetRo.observe(targetEl)
+      }
+      const crossPane = !ws.contains(targetEl)
       const wsRect = ws.getBoundingClientRect()
       const oRect = originEl.getBoundingClientRect()
       const tRect = targetEl.getBoundingClientRect()
@@ -1264,15 +1744,17 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         setTraceCurve((prev) => (prev === null ? prev : null))
         return
       }
+      const offsetX = crossPane ? 0 : wsRect.left
+      const offsetY = crossPane ? 0 : wsRect.top
       const originBox = {
-        x: oRect.left - wsRect.left,
-        y: oRect.top - wsRect.top,
+        x: oRect.left - offsetX,
+        y: oRect.top - offsetY,
         width: oRect.width,
         height: oRect.height,
       }
       const targetBox = {
-        x: tRect.left - wsRect.left,
-        y: tRect.top - wsRect.top,
+        x: tRect.left - offsetX,
+        y: tRect.top - offsetY,
         width: tRect.width,
         height: tRect.height,
       }
@@ -1317,16 +1799,18 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
           oRect.right,
           Math.max(...originTextRects.map((r) => r.right)),
         )
-        fromX = maxRight - wsRect.left + 12
-        fromY = (firstRect.top + lastRect.bottom) / 2 - wsRect.top
+        fromX = maxRight - offsetX + 12
+        fromY = (firstRect.top + lastRect.bottom) / 2 - offsetY
       }
-      let toY = targetBox.y + Math.min(20, targetBox.height / 2)
-      const targetProse =
-        targetEl.querySelector<HTMLElement>('.aui-md') ?? targetEl
-      const targetTextRects = collectTextRects(targetProse)
-      if (targetTextRects.length > 0) {
-        const firstRect = targetTextRects[0]!
-        toY = (firstRect.top + firstRect.bottom) / 2 - wsRect.top
+      let toY = targetBox.y + Math.min(28, targetBox.height / 2)
+      if (!crossPane) {
+        const targetProse =
+          targetEl.querySelector<HTMLElement>('.aui-md') ?? targetEl
+        const targetTextRects = collectTextRects(targetProse)
+        if (targetTextRects.length > 0) {
+          const firstRect = targetTextRects[0]!
+          toY = (firstRect.top + firstRect.bottom) / 2 - offsetY
+        }
       }
       const from: [number, number] = [fromX, fromY]
       const to: [number, number] = [targetBox.x - 10, toY]
@@ -1334,6 +1818,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       setTraceCurve((prev) =>
         prev &&
         prev.blockId === activeTraceBlockId &&
+        prev.crossPane === crossPane &&
         prev.d === d &&
         prev.fromX === from[0] &&
         prev.fromY === from[1] &&
@@ -1342,6 +1827,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
           ? prev
           : {
               blockId: activeTraceBlockId,
+              crossPane,
               d,
               fromX: from[0],
               fromY: from[1],
@@ -1358,6 +1844,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
     scheduleMeasure()
     ws.addEventListener('scroll', scheduleMeasure, true)
+    window.addEventListener('scroll', scheduleMeasure, true)
     window.addEventListener('resize', scheduleMeasure)
     const sideRailEl = ws.querySelector<HTMLElement>(
       '[data-slot="xanadu-side-rail"]',
@@ -1367,6 +1854,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       ro = new ResizeObserver(scheduleMeasure)
       ro.observe(ws)
       if (sideRailEl) ro.observe(sideRailEl)
+      ro.observe(document.body)
     }
     let mo: MutationObserver | null = null
     if (typeof MutationObserver !== 'undefined' && sideRailEl) {
@@ -1379,13 +1867,19 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     return () => {
       cancelAnimationFrame(rafId)
       ws.removeEventListener('scroll', scheduleMeasure, true)
+      window.removeEventListener('scroll', scheduleMeasure, true)
       window.removeEventListener('resize', scheduleMeasure)
       ro?.disconnect()
+      targetRo?.disconnect()
       mo?.disconnect()
     }
   }, [
     activeTraceBlockId,
+    collapseInlineRailForDock,
+    dockDiscussionCount,
+    dockedMarginDrawerOpen,
     focusedTracePlacementId,
+    instrumentLinkCount,
     openSideThreadId,
     placementCount,
     selectedSeeds.size,
@@ -1393,9 +1887,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   ])
 
   const visibleTraceCurve =
-    activeTraceBlockId &&
-    showSideRail &&
-    traceCurve?.blockId === activeTraceBlockId
+    activeTraceBlockId && traceCurve?.blockId === activeTraceBlockId
       ? traceCurve
       : null
 
@@ -1435,6 +1927,38 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         >
           {liveAnnouncement}
         </div>
+        {layoutProposal && (
+          <div
+            role="status"
+            data-slot="xanadu-layout-proposal"
+            data-artifact-id={layoutProposal.artifactId}
+            className="mx-4 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-raised/85 px-3 py-1.5 text-xs text-ink-muted"
+          >
+            <span className="min-w-0 flex-1 truncate text-ink">
+              Instrument ready: {layoutProposal.title}
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                data-action="accept-layout-proposal"
+                onClick={() => onAcceptLayoutProposal?.(layoutProposal)}
+                className="inline-flex min-h-6 items-center rounded px-2 py-0.5 font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              >
+                Open instrument beside
+              </button>
+              {onDismissLayoutProposal && (
+                <button
+                  type="button"
+                  aria-label="Dismiss layout proposal"
+                  onClick={onDismissLayoutProposal}
+                  className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          </div>
+        )}
         {showParticipants && (
           <div className="shrink-0 px-4 pt-2 pb-1">
             <XanaduParticipantBar
@@ -1563,6 +2087,32 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               })()}
           </div>
         )}
+        {showSideRail && collapseInlineRailForDock && (
+          <div className="mx-4 mt-2 flex shrink-0 items-center justify-end">
+            <button
+              type="button"
+              data-slot="xanadu-margin-drawer-toggle"
+              aria-expanded={dockedMarginDrawerOpen}
+              onClick={() => {
+                if (dockedMarginDrawerOpen) {
+                  setDockedDrawerState({ threadId, open: false })
+                  if (openSideThreadId) setOpenSideThreadId(null)
+                } else {
+                  setDockedDrawerState({ threadId, open: true })
+                }
+              }}
+              className="inline-flex min-h-6 items-center gap-1.5 rounded-md bg-surface-raised/70 px-2.5 py-1 text-xs text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
+              <span>
+                {dockedMarginDrawerOpen
+                  ? 'Hide margin'
+                  : marginSummaryCount > 0
+                    ? `Margin (${marginSummaryCount})`
+                    : 'Margin'}
+              </span>
+            </button>
+          </div>
+        )}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="min-h-0 min-w-0 flex-1">{children}</div>
@@ -1608,14 +2158,24 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               </div>
             )}
           </div>
-          {showSideRail && (
+          {(showInlineSideRail || showDockedMarginDrawer) && (
             <div
               ref={sideRailRef}
               data-slot="xanadu-side-rail"
-              className="flex max-h-[38dvh] w-full shrink-0 flex-col gap-5 overflow-y-auto border-t border-separator px-4 py-3 md:max-h-none md:w-80 md:border-0 md:px-5 md:pt-14 md:pb-10"
+              data-rail-presentation={
+                showDockedMarginDrawer ? 'drawer' : 'inline'
+              }
+              className={
+                showDockedMarginDrawer
+                  ? 'absolute inset-y-0 end-0 z-20 flex w-80 max-w-[90%] shrink-0 flex-col gap-5 overflow-y-auto rounded-s-2xl bg-sheet/95 px-5 pt-4 pb-10 shadow-xl ring-1 ring-separator/60 backdrop-blur-md'
+                  : 'flex max-h-[38dvh] w-full shrink-0 flex-col gap-5 overflow-y-auto border-t border-separator px-4 py-3 md:max-h-none md:w-80 md:border-0 md:px-5 md:pt-14 md:pb-10'
+              }
             >
               <XanaduMarginPanel
                 placements={placements}
+                observations={observations}
+                hypotheses={hypotheses}
+                experiments={experiments}
                 commentsForPlacement={(placement) => (
                   <PinnedComments
                     placement={placement}
@@ -1654,21 +2214,22 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                 onDropTerminal={handleDropTerminal}
                 onUndoPlacement={(placement) => undoMutation.mutate(placement)}
                 onOpenSource={openSource}
-                onReintroducePlacement={
-                  onReintroduceIdea
-                    ? (placement) =>
-                        onReintroduceIdea(
-                          placement.markdown,
-                          placement.blockId,
-                          placement.revisionId,
-                        )
-                    : undefined
-                }
+                onReintroducePlacement={handleReintroducePlacement}
+                onExplorePlacement={handleExplorePlacement}
+                onOpenLinkedInstrument={handleOpenLinkedInstrument}
+                onCiteObservation={handleCiteObservation}
                 onContinuePlacement={
                   projectId
                     ? (placement) => continuePlacementMutation.mutate(placement)
                     : undefined
                 }
+                onOpenPlacementInSplit={
+                  projectId
+                    ? (placement) =>
+                        openSplitPlacementMutation.mutate(placement)
+                    : undefined
+                }
+                onOpenSideThreadInSplit={handleOpenSideThreadInSplit}
                 onPromoteSideThread={
                   onNavigateThread
                     ? (targetId) => {
@@ -1724,7 +2285,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               ))}
             </div>
           )}
-          {!showSideRail && isDraggingAny && (
+          {!showInlineSideRail && !showDockedMarginDrawer && isDraggingAny && (
             <div
               ref={dropOverlayRef}
               data-slot="xanadu-drop-overlay"
@@ -1762,8 +2323,13 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
           <svg
             data-slot="xanadu-trace-leader"
             data-for-block={visibleTraceCurve.blockId}
+            data-cross-pane={visibleTraceCurve.crossPane ? 'true' : undefined}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-20 hidden h-full w-full overflow-visible text-ochre md:block"
+            className={
+              visibleTraceCurve.crossPane
+                ? 'pointer-events-none fixed inset-0 z-30 hidden h-screen w-screen overflow-visible text-ochre md:block'
+                : 'pointer-events-none absolute inset-0 z-20 hidden h-full w-full overflow-visible text-ochre md:block'
+            }
           >
             <path
               d={visibleTraceCurve.d}
@@ -1835,11 +2401,22 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
   const shellProjectId = useShell((s) => s.projectId)
   const navigate = useNavigate()
   const aui = useAui()
+  const queryClient = useQueryClient()
   const { data: organization } = useOrganization()
   const views = useOrganizedViews()
   const messages = useAuiState((s) => s.thread.messages)
   const isThreadRunning = useAuiState((s) => s.thread.isRunning)
+  const artifacts = useThreadArtifacts()
   const pendingTranscriptRefreshRef = useRef(false)
+  const seenAppDocsRef = useRef<{
+    threadId?: string
+    hadLiveRun: boolean
+    docs: Set<string>
+  }>({
+    threadId: undefined,
+    hadLiveRun: false,
+    docs: new Set(),
+  })
 
   useEffect(() => {
     if (!isThreadRunning && pendingTranscriptRefreshRef.current) {
@@ -1870,7 +2447,155 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
     [aui],
   )
 
+  const handleExploreIdea = useCallback(
+    (placement: MarginPlacement) => {
+      const quote = placement.markdown
+        .trim()
+        .split('\n')
+        .map((line) => `> ${line}`)
+        .join('\n')
+      const prompt = `Build an interactive model to explore this idea and let me manipulate its key parameters directly:\n\n${quote}\n`
+      aui.thread().composer().setText(prompt)
+    },
+    [aui],
+  )
+
+  const focusDockedRuntime = useCallback((targetArtifactId: string) => {
+    useArtifactView.getState().open(targetArtifactId)
+    const transfer = () => {
+      const state = useArtifactRuntimes.getState()
+      for (const runtime of Object.values(state.runtimes)) {
+        if (
+          runtime.primary &&
+          (runtime.artifactId === targetArtifactId ||
+            runtime.documentId === targetArtifactId)
+        ) {
+          const docked = runtime.attachments.find((a) => a.surface === 'docked')
+          if (docked) {
+            state.moveHere(docked.viewId)
+            return true
+          }
+        }
+      }
+      return false
+    }
+    if (!transfer() && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (!transfer()) {
+          requestAnimationFrame(() => {
+            transfer()
+          })
+        }
+      })
+    }
+  }, [])
+
+  const handleOpenInstrument = useCallback(
+    (objectId: string) => {
+      for (const [artifactId, versions] of artifacts.entries()) {
+        if (
+          artifactId === objectId ||
+          versions.some((entry) => entry.documentId === objectId)
+        ) {
+          focusDockedRuntime(artifactId)
+          return
+        }
+      }
+      focusDockedRuntime(objectId)
+    },
+    [artifacts, focusDockedRuntime],
+  )
+
   const threadId = routeThreadId ?? shellThreadId
+  const layoutProposal = useXanaduInstrumentLinks((s) =>
+    threadId ? (s.layoutProposalByThread[threadId] ?? null) : null,
+  )
+
+  // Auto-bind and auto-dock newly authored `theorem.app` instruments ONLY when
+  // an explicit user "Explore interactively" click created pending provenance;
+  // otherwise surface a calm non-committal layout proposal chip (Spec §3.3).
+  useEffect(() => {
+    if (!threadId) return
+    const store = useXanaduInstrumentLinks.getState()
+    if (seenAppDocsRef.current.threadId !== threadId) {
+      const initial = new Set<string>()
+      for (const versions of artifacts.values()) {
+        for (const entry of versions) {
+          if (entry.documentId) initial.add(entry.documentId)
+        }
+      }
+      seenAppDocsRef.current = {
+        threadId,
+        hadLiveRun: isThreadRunning,
+        docs: initial,
+      }
+      store.clearLayoutProposal(threadId)
+      return
+    }
+    if (isThreadRunning) {
+      seenAppDocsRef.current.hadLiveRun = true
+    }
+    const pending = store.getPendingProvenance(threadId)
+    if (!seenAppDocsRef.current.hadLiveRun && !pending) {
+      for (const versions of artifacts.values()) {
+        for (const entry of versions) {
+          if (entry.documentId) seenAppDocsRef.current.docs.add(entry.documentId)
+        }
+      }
+      return
+    }
+    const openViews = useArtifactView.getState()
+    for (const [artifactId, versions] of artifacts.entries()) {
+      const newest = versions.at(-1)
+      const docId = newest?.documentId
+      if (!docId || seenAppDocsRef.current.docs.has(docId)) continue
+      seenAppDocsRef.current.docs.add(docId)
+      if (!pending) {
+        const alreadyOpen =
+          openViews.openId === artifactId || Boolean(openViews.views[artifactId])
+        if (!alreadyOpen) {
+          store.setLayoutProposal(threadId, {
+            artifactId,
+            documentId: docId,
+            title: newest.title || 'Interactive instrument',
+          })
+        }
+        continue
+      }
+      store.bindInstrument(threadId, docId, {
+        artifactId,
+        blockId: pending.blockId,
+        placementId: pending.placementId,
+        derivedFrom: pending.derivedFrom,
+      })
+      store.clearPendingProvenance(threadId)
+      if (pending.placementId && pending.placementRevision !== undefined) {
+        const linkedInstrument: ResourceLocationRecord = {
+          resource: {
+            kind: 'graph-object',
+            objectId: docId,
+            objectType: 'theorem.app',
+          },
+          ...(newest.documentPosition !== undefined
+            ? { revision: String(newest.documentPosition) }
+            : {}),
+        }
+        void linkPlacementInstrument(
+          pending.placementId,
+          pending.placementRevision,
+          linkedInstrument,
+        )
+          .then(() =>
+            queryClient.invalidateQueries({
+              queryKey: xanaduKeys.placements(threadId),
+            }),
+          )
+          .catch(() => {})
+      }
+      store.clearLayoutProposal(threadId)
+      useArtifactView.getState().open(artifactId)
+    }
+  }, [artifacts, isThreadRunning, queryClient, threadId])
   const threadEntry = threadId ? views.byId.get(threadId) : undefined
   const projectId =
     (threadEntry && primaryProjectId(threadEntry)) ??
@@ -1922,6 +2647,20 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
       onNavigateThread={handleNavigateThread}
       onActivityTranscriptChange={handleActivityTranscriptChange}
       onReintroduceIdea={handleReintroduceIdea}
+      onExploreIdea={handleExploreIdea}
+      onOpenInstrument={handleOpenInstrument}
+      layoutProposal={layoutProposal}
+      onAcceptLayoutProposal={(proposal) => {
+        if (threadId) {
+          useXanaduInstrumentLinks.getState().clearLayoutProposal(threadId)
+        }
+        focusDockedRuntime(proposal.artifactId)
+      }}
+      onDismissLayoutProposal={() => {
+        if (threadId) {
+          useXanaduInstrumentLinks.getState().clearLayoutProposal(threadId)
+        }
+      }}
     >
       {children}
     </XanaduThreadWorkspaceView>

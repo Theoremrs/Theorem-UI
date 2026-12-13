@@ -18,6 +18,16 @@ export type PlacementSurfaceRecord =
 export type PlacementStateRecord =
   { status: 'active' } | { status: 'undone'; undoneAtMs: number }
 
+export type SelectionSnapshotRecord = {
+  label?: string
+  excerpt?: string
+  title?: string
+  entityId?: string
+  rowId?: string
+  ids?: string[]
+  state?: Record<string, unknown>
+}
+
 export type ChatBlockPlacementRecord = {
   schema: string
   placementId: string
@@ -33,6 +43,9 @@ export type ChatBlockPlacementRecord = {
   revision: number
   createdAtMs: number
   updatedAtMs: number
+  resourceLocation?: ResourceLocationRecord
+  selectionSnapshot?: SelectionSnapshotRecord
+  linkedInstrument?: ResourceLocationRecord
 }
 
 export type BlockTraceDestinationRecord = {
@@ -234,6 +247,207 @@ export type MutationEnvelope<T> = {
   replayed?: boolean
 }
 
+export type EnvironmentObservationKind =
+  | 'parameter_change'
+  | 'selection'
+  | 'constraint_violation'
+  | 'finding_preserved'
+  | 'instrument_linked'
+  | 'peer_evidence'
+
+export type EnvironmentObservationDelivery =
+  | 'context_only'
+  | 'safe_checkpoint'
+  | 'proactive_turn'
+
+export type ObservationStratum =
+  | 'human_interaction'
+  | 'committed_state_change'
+  | 'computational_result'
+  | 'intellectual_interpretation'
+
+export type EpistemicWarrant =
+  | 'authoritative_execution'
+  | 'deterministic_program'
+  | 'owner_committed_state'
+  | 'app_reported'
+  | 'human_asserted'
+  | 'model_interpretation'
+
+export type ObservationActorKind =
+  | 'human'
+  | 'agent'
+  | 'deterministic_program'
+  | 'sandbox_app'
+
+export type HypothesisStance = 'supports' | 'challenges' | 'refines'
+
+export type QuantitativeEvidenceEnvelope = {
+  programRevision?: { location: ResourceLocationRecord; sourceDigest: string }
+  inputSnapshot?: Record<string, unknown>
+  runReference?: string
+  units?: Record<string, string>
+  assumptions?: string[]
+  result?: unknown
+  hypothesisEvaluation?: {
+    hypothesisId: string
+    stance: HypothesisStance
+    note?: string
+  }
+}
+
+export type RecordEnvironmentObservationInput = {
+  source: ResourceLocationRecord
+  kind: EnvironmentObservationKind
+  summary: string
+  state?: Record<string, unknown>
+  coalescingKey?: string
+  delivery: EnvironmentObservationDelivery
+  derivedFrom?: ResourceLocationRecord
+  placementId?: string
+  stratum?: ObservationStratum
+  warrant?: EpistemicWarrant
+  evidence?: QuantitativeEvidenceEnvelope
+  deliverySeq?: number
+  actorKind?: ObservationActorKind
+  untrustedSandboxOrigin?: boolean
+  ownerProactiveWatch?: boolean
+}
+
+export type EnvironmentObservationRecord = {
+  schema?: string
+  observationId: string
+  tenantId?: string
+  threadId: string
+  source: ResourceLocationRecord
+  kind: EnvironmentObservationKind
+  summary: string
+  state?: Record<string, unknown>
+  coalescingKey?: string
+  delivery: EnvironmentObservationDelivery
+  derivedFrom?: ResourceLocationRecord
+  placementId?: string
+  authorPrincipal?: string
+  stratum?: ObservationStratum
+  warrant?: EpistemicWarrant
+  evidence?: QuantitativeEvidenceEnvelope
+  deliverySeq?: number
+  actorKind?: ObservationActorKind
+  untrustedSandboxOrigin?: boolean
+  ownerProactiveWatch?: boolean
+  createdAtMs: number
+  updatedAtMs?: number
+}
+
+export type ExecutableHypothesisStatus =
+  | 'proposed'
+  | 'supported'
+  | 'challenged'
+  | 'refined'
+  | 'retracted'
+
+export type ExecutableHypothesisRecord = {
+  schema?: string
+  hypothesisId: string
+  tenantId?: string
+  threadId: string
+  claim: string
+  operationalization?: Record<string, unknown>
+  assumptions?: string[]
+  status: ExecutableHypothesisStatus
+  originLocations?: ResourceLocationRecord[]
+  instrumentLocations?: ResourceLocationRecord[]
+  supportingFindingIds?: string[]
+  challengingFindingIds?: string[]
+  refiningFindingIds?: string[]
+  revision: number
+  createdAtMs?: number
+  updatedAtMs?: number
+}
+
+export type CreateHypothesisInput = {
+  claim: string
+  operationalization?: Record<string, unknown>
+  assumptions?: string[]
+  originLocations?: ResourceLocationRecord[]
+  instrumentLocations?: ResourceLocationRecord[]
+}
+
+export type UpdateHypothesisInput = {
+  status?: ExecutableHypothesisStatus
+  claim?: string
+  addInstrument?: ResourceLocationRecord
+  evaluateFinding?: {
+    findingId: string
+    stance: HypothesisStance
+    note?: string
+  }
+}
+
+export type StartActivityFromResourceInput = {
+  projectId?: string
+  title?: string
+  originResource: ResourceLocationRecord
+  selectionSnapshot?: Record<string, unknown>
+  initialHypothesis?: {
+    claim: string
+    operationalization?: Record<string, unknown>
+    assumptions?: string[]
+  }
+}
+
+export type ResourceOriginatedActivityRecord = {
+  discussion: SeededDiscussionRecord
+  originResource: ResourceLocationRecord
+  initialHypothesis?: ExecutableHypothesisRecord
+}
+
+export type ExperimentExecutorKind =
+  | 'human_manipulation'
+  | 'deterministic_program'
+  | 'solver'
+  | 'background_sweep'
+  | 'agent_control'
+
+export type ExperimentRunInput = {
+  instrument?: ResourceLocationRecord
+  instrumentLocation?: ResourceLocationRecord
+  instrumentId?: string
+  label?: string
+  inputs: Record<string, unknown>
+  outputs: Record<string, unknown>
+  units?: Record<string, string>
+  assumptions?: string[]
+  constraintViolated?: string
+  hypothesisId?: string
+  executorKind?: ExperimentExecutorKind
+  warrant?: EpistemicWarrant
+  programDigest?: string
+  runReference?: string
+}
+
+export type ExperimentRunRecord = {
+  schema?: string
+  experimentId: string
+  tenantId?: string
+  threadId: string
+  instrument?: ResourceLocationRecord
+  instrumentId?: string
+  instrumentLocation?: ResourceLocationRecord
+  label?: string
+  inputs: Record<string, unknown>
+  outputs: Record<string, unknown>
+  units?: Record<string, string>
+  assumptions?: string[]
+  constraintViolated?: string
+  hypothesisId?: string
+  executorKind?: ExperimentExecutorKind
+  warrant?: EpistemicWarrant
+  programDigest?: string
+  runReference?: string
+  createdAtMs: number
+}
+
 export const xanaduKeys = {
   all: ['xanadu'] as const,
   placements: (threadId: string) =>
@@ -247,6 +461,14 @@ export const xanaduKeys = {
     [...xanaduKeys.all, 'lanes', threadId] as const,
   events: (threadId: string) =>
     [...xanaduKeys.all, 'events', threadId] as const,
+  observations: (threadId: string) =>
+    [...xanaduKeys.all, 'observations', threadId] as const,
+  hypotheses: (threadId: string) =>
+    [...xanaduKeys.all, 'hypotheses', threadId] as const,
+  experiments: (threadId: string, instrumentId?: string) =>
+    instrumentId
+      ? ([...xanaduKeys.all, 'experiments', threadId, instrumentId] as const)
+      : ([...xanaduKeys.all, 'experiments', threadId] as const),
   terminals: (threadId: string) =>
     [...xanaduKeys.all, 'terminals', threadId] as const,
   annotations: (key: string) =>
@@ -374,6 +596,7 @@ export function placeChatBlock(input: {
   blockId: string
   expectedRevisionId: string
   ordinal?: number
+  linkedInstrument?: ResourceLocationRecord
 }): Promise<MutationEnvelope<ChatBlockPlacementRecord>> {
   return mutate((headers) =>
     theoremJson<MutationEnvelope<ChatBlockPlacementRecord>>(
@@ -391,10 +614,37 @@ export function placeChatBlock(input: {
   )
 }
 
+export function placeResourceOnThread(input: {
+  targetThreadId: string
+  surface: PlacementSurfaceRecord
+  resourceLocation: ResourceLocationRecord
+  selectionSnapshot?: SelectionSnapshotRecord
+  linkedInstrument?: ResourceLocationRecord
+  ordinal?: number
+}): Promise<MutationEnvelope<ChatBlockPlacementRecord>> {
+  return mutate((headers) =>
+    theoremJson<MutationEnvelope<ChatBlockPlacementRecord>>(
+      `${BASE}/placements`,
+      {
+        method: 'POST',
+        headers,
+        body: {
+          ownerPrincipal: '',
+          ...input,
+        },
+      },
+    ),
+  )
+}
+
 export function moveChatBlockPlacement(
   placementId: string,
   expectedRevision: number,
-  input: { newOrdinal: number; newSurface?: PlacementSurfaceRecord },
+  input: {
+    newOrdinal?: number
+    newSurface?: PlacementSurfaceRecord
+    linkedInstrument?: ResourceLocationRecord
+  },
 ): Promise<MutationEnvelope<ChatBlockPlacementRecord>> {
   return mutate((headers) =>
     theoremJson<MutationEnvelope<ChatBlockPlacementRecord>>(
@@ -406,6 +656,51 @@ export function moveChatBlockPlacement(
       },
     ),
   )
+}
+
+export function linkPlacementInstrument(
+  placementId: string,
+  expectedRevision: number,
+  linkedInstrument: ResourceLocationRecord,
+): Promise<MutationEnvelope<ChatBlockPlacementRecord>> {
+  return moveChatBlockPlacement(placementId, expectedRevision, {
+    linkedInstrument,
+  })
+}
+
+export function recordEnvironmentObservation(
+  threadId: string,
+  input: RecordEnvironmentObservationInput,
+): Promise<{
+  record: EnvironmentObservationRecord
+  replayed?: boolean
+  event?: unknown
+}> {
+  return mutate((headers) =>
+    theoremJson<{
+      record: EnvironmentObservationRecord
+      replayed?: boolean
+      event?: unknown
+    }>(`${BASE}/threads/${enc(threadId)}/observations`, {
+      method: 'POST',
+      headers,
+      body: input,
+    }),
+  )
+}
+
+export async function listThreadObservations(
+  threadId: string,
+): Promise<EnvironmentObservationRecord[]> {
+  try {
+    const res = await theoremJson<{
+      observations?: EnvironmentObservationRecord[]
+    }>(`${BASE}/threads/${enc(threadId)}/observations`)
+    return res.observations ?? []
+  } catch (error) {
+    if (isNotServed(error)) return []
+    throw error
+  }
 }
 
 export function undoChatBlockPlacement(
@@ -438,6 +733,105 @@ export function startDiscussionFromSeeds(input: {
       },
     ),
   )
+}
+
+export function startActivityFromResource(
+  input: StartActivityFromResourceInput,
+): Promise<MutationEnvelope<ResourceOriginatedActivityRecord>> {
+  return mutate((headers) =>
+    theoremJson<MutationEnvelope<ResourceOriginatedActivityRecord>>(
+      `${BASE}/activities/from-resource`,
+      {
+        method: 'POST',
+        headers,
+        body: input,
+      },
+    ),
+  )
+}
+
+export function createThreadHypothesis(
+  threadId: string,
+  input: CreateHypothesisInput,
+): Promise<MutationEnvelope<ExecutableHypothesisRecord>> {
+  return mutate((headers) =>
+    theoremJson<MutationEnvelope<ExecutableHypothesisRecord>>(
+      `${BASE}/threads/${enc(threadId)}/hypotheses`,
+      {
+        method: 'POST',
+        headers,
+        body: input,
+      },
+    ),
+  )
+}
+
+export async function listThreadHypotheses(
+  threadId: string,
+): Promise<ExecutableHypothesisRecord[]> {
+  try {
+    const res = await theoremJson<{
+      hypotheses?: ExecutableHypothesisRecord[]
+    }>(`${BASE}/threads/${enc(threadId)}/hypotheses`)
+    return res.hypotheses ?? []
+  } catch (error) {
+    if (isNotServed(error)) return []
+    throw error
+  }
+}
+
+export function updateHypothesis(
+  hypothesisId: string,
+  expectedRevision: number,
+  input: UpdateHypothesisInput,
+): Promise<MutationEnvelope<ExecutableHypothesisRecord>> {
+  return mutate((headers) =>
+    theoremJson<MutationEnvelope<ExecutableHypothesisRecord>>(
+      `${BASE}/hypotheses/${enc(hypothesisId)}`,
+      {
+        method: 'PATCH',
+        headers: { ...headers, 'If-Match': String(expectedRevision) },
+        body: input,
+      },
+    ),
+  )
+}
+
+export function recordThreadExperiments(
+  threadId: string,
+  input: {
+    experiment?: ExperimentRunInput
+    experiments?: ExperimentRunInput[]
+  },
+): Promise<{ records: ExperimentRunRecord[]; replayed?: boolean }> {
+  return mutate((headers) =>
+    theoremJson<{ records: ExperimentRunRecord[]; replayed?: boolean }>(
+      `${BASE}/threads/${enc(threadId)}/experiments`,
+      {
+        method: 'POST',
+        headers,
+        body: input,
+      },
+    ),
+  )
+}
+
+export async function listThreadExperiments(
+  threadId: string,
+  instrumentId?: string,
+): Promise<ExperimentRunRecord[]> {
+  try {
+    const query = instrumentId
+      ? `?instrumentId=${encodeURIComponent(instrumentId)}`
+      : ''
+    const res = await theoremJson<{ experiments?: ExperimentRunRecord[] }>(
+      `${BASE}/threads/${enc(threadId)}/experiments${query}`,
+    )
+    return res.experiments ?? []
+  } catch (error) {
+    if (isNotServed(error)) return []
+    throw error
+  }
 }
 
 export async function traverseLineage(
@@ -850,7 +1244,16 @@ export function toMarginPlacement(
   destinationTitle: string,
 ): MarginPlacement {
   const found = blocksById.get(record.blockId)
-  const block = found?.revisionId === record.revisionId && found.messageId === record.sourceMessageId ? found : undefined
+  const block =
+    found?.revisionId === record.revisionId &&
+    found.messageId === record.sourceMessageId
+      ? found
+      : undefined
+  const resourceFallback =
+    record.selectionSnapshot?.excerpt ||
+    record.selectionSnapshot?.title ||
+    record.selectionSnapshot?.label ||
+    (record.resourceLocation ? 'Pinned resource' : undefined)
   return {
     placementId: record.placementId,
     blockId: record.blockId,
@@ -859,10 +1262,19 @@ export function toMarginPlacement(
     sourceMessageId: record.sourceMessageId,
     destinationThreadId: record.threadId,
     destinationTitle,
-    markdown: block?.markdown ?? 'Pinned passage unavailable',
+    markdown: block?.markdown ?? resourceFallback ?? 'Pinned passage unavailable',
     kind: block?.kind ?? 'other',
     ordinal: record.ordinal,
     revision: record.revision,
+    ...(record.resourceLocation
+      ? { resourceLocation: record.resourceLocation }
+      : {}),
+    ...(record.selectionSnapshot
+      ? { selectionSnapshot: record.selectionSnapshot }
+      : {}),
+    ...(record.linkedInstrument
+      ? { linkedInstrument: record.linkedInstrument }
+      : {}),
   }
 }
 

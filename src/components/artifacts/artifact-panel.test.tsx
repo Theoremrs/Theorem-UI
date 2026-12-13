@@ -17,10 +17,12 @@ import {
 import { ArtifactPanel } from './artifact-panel'
 import { ArtifactRuntimeHost } from './artifact-runtime-host'
 import { useArtifactView } from './artifact-view'
+import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
 
 afterEach(async () => {
   await cleanup()
   useArtifactView.getState().reset()
+  useXanaduDock.getState().reset()
 })
 
 function draft(revision: number, running = false): ThreadMessageLike {
@@ -175,3 +177,51 @@ test('a hosted notebook fills the panel, as a hosted App does (D7, AP-11)', asyn
   expect(view.className).toContain('flex-1')
   expect(view.dataset.viewId?.startsWith('docked:')).toBe(true)
 }, 20_000)
+
+test('docked ArtifactPanel renders workspace attention mode switcher and forwards mode changes to useXanaduDock (Spec §3.3)', async () => {
+  const modeCalls: Array<{ mode: string; viewId?: string }> = []
+  useXanaduDock.setState({
+    dock: {
+      openDiscussionBeside: () => {},
+      closeDiscussion: () => {},
+      setAttentionMode: (mode, viewId) => {
+        modeCalls.push({ mode, viewId })
+      },
+    },
+  })
+  function DockedPanel() {
+    const runtime = useExternalStoreRuntime({
+      messages: [draft(1)],
+      isRunning: false,
+      onNew: async () => {},
+      convertMessage: (item: ThreadMessageLike) => item,
+    })
+    return (
+      <AssistantRuntimeProvider runtime={runtime}>
+        <ArtifactPanel artifactId="notes" viewId="view-notes" keepable onClose={() => {}} />
+      </AssistantRuntimeProvider>
+    )
+  }
+  const { container } = await render(<DockedPanel />)
+  const switcher = await waitFor(() =>
+    container.querySelector('[data-slot="workspace-attention-mode"]'),
+  )
+  for (const mode of [
+    'conversation_led',
+    'balanced',
+    'instrument_led',
+    'compare',
+  ]) {
+    expect(
+      switcher.querySelector(`[data-attention-mode="${mode}"]`),
+    ).not.toBeNull()
+  }
+  const instrumentBtn = switcher.querySelector<HTMLButtonElement>(
+    '[data-attention-mode="instrument_led"]',
+  )!
+  await act(async () => {
+    instrumentBtn.click()
+  })
+  expect(useXanaduDock.getState().attentionMode).toBe('instrument_led')
+  expect(modeCalls).toEqual([{ mode: 'instrument_led', viewId: 'view-notes' }])
+})

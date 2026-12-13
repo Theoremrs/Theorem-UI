@@ -40,6 +40,19 @@ import {
 } from './artifact-view'
 import { isDraftLifecycle } from './artifact-runtime-revisions'
 import { thingProps } from '@/lib/face/things'
+import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
+import type { WorkspaceAttentionMode } from '@/lib/theorem/xanadu-dock'
+import { useXanaduInstrumentLinks } from '@/lib/theorem/xanadu-instruments'
+
+const ATTENTION_MODES: ReadonlyArray<{
+  mode: WorkspaceAttentionMode
+  label: string
+}> = [
+  { mode: 'conversation_led', label: 'Chat' },
+  { mode: 'balanced', label: 'Split' },
+  { mode: 'instrument_led', label: 'Instrument' },
+  { mode: 'compare', label: 'Compare' },
+]
 
 export { download } from './artifact-actions'
 
@@ -97,6 +110,7 @@ export function ArtifactPanel({
   const revision = shownRevision(view)
   const select = useArtifactView((s) => s.select)
   const keep = useArtifactView((s) => s.keep)
+  const onScreenThreadId = useArtifactView((s) => s.threadId)
   const [comparison, setComparison] = useState<{
     artifactId: string
     base: string
@@ -104,6 +118,26 @@ export function ArtifactPanel({
   }>()
   const sectionRef = useRef<HTMLDivElement>(null)
   const newestRevision = (given ?? artifacts.get(artifactId))?.at(-1)?.revision
+  const versions = given ?? artifacts.get(artifactId) ?? []
+  const index =
+    revision === undefined
+      ? versions.length - 1
+      : versions.findIndex((entry) => entry.revision === revision)
+  const newest = versions.at(-1)
+  const artifact = index >= 0 ? versions[index] : undefined
+  const linkedBlockId = useXanaduInstrumentLinks((s) => {
+    const docId = artifact?.documentId ?? artifactId
+    const targetThreadId = threadId ?? onScreenThreadId
+    if (targetThreadId) {
+      const exact = s.links[`${targetThreadId}::${docId}`]
+      if (exact?.blockId) return exact.blockId
+    }
+    return Object.values(s.links).find(
+      (entry) =>
+        (entry.appDocumentId === docId || entry.artifactId === artifactId) &&
+        Boolean(entry.blockId),
+    )?.blockId
+  })
   // The turn is still writing the newest revision while the reply that
   // carries it runs; only the last reply can be running.
   const writing = useAuiState((s) => {
@@ -129,12 +163,6 @@ export function ArtifactPanel({
     })
     return () => cancelAnimationFrame(frame)
   }, [artifactId])
-
-  const versions = given ?? artifacts.get(artifactId) ?? []
-  const index =
-    revision === undefined
-      ? versions.length - 1
-      : versions.findIndex((entry) => entry.revision === revision)
 
   if (revision !== undefined && index < 0) {
     return (
@@ -166,8 +194,6 @@ export function ArtifactPanel({
     )
   }
 
-  const newest = versions.at(-1)
-  const artifact = versions[index]
   if (!artifact || !newest) return null
   const showingCurrent = view.follow
   const editing = writing && showingCurrent
@@ -185,9 +211,9 @@ export function ArtifactPanel({
     isHostedRenderer(representationOf(newest, 'interactive').renderer)
   const fills =
     fillsPanel(artifact, 'interactive') || (showingCurrent && hostedNewest)
-  const show = (revision: string | undefined) => {
+  const show = (nextRevision: string | undefined) => {
     setComparison(undefined)
-    select(viewId, revision)
+    select(viewId, nextRevision)
   }
   const stepTo = (position: number) => {
     const entry = versions[position]
@@ -227,6 +253,7 @@ export function ArtifactPanel({
       {...appearancePair('primary', 'artifact')}
       aria-label={`Artifact: ${artifact.title}`}
       data-artifact-panel-view={viewId}
+      data-xanadu-instrument-for={linkedBlockId}
       // The whole of what the conversation's card shows an excerpt of: Theo
       // points here while it is open.
       {...thingProps('artifact', artifactId, {
@@ -237,6 +264,7 @@ export function ArtifactPanel({
     >
       <ArtifactPanelHeader
         artifact={artifact}
+        viewId={viewId}
         following={showingCurrent}
         index={index}
         versionCount={versions.length}
@@ -402,6 +430,7 @@ export function ArtifactPanel({
 }
 function ArtifactPanelHeader({
   artifact,
+  viewId,
   following,
   index,
   versionCount,
@@ -415,6 +444,7 @@ function ArtifactPanelHeader({
   onClose,
 }: {
   artifact: TheoremArtifact
+  viewId: string
   following: boolean
   index: number
   versionCount: number
@@ -428,6 +458,8 @@ function ArtifactPanelHeader({
   onExpandedChange?: (expanded: boolean) => void
   onClose: () => void
 }) {
+  const attentionMode = useXanaduDock((s) => s.attentionMode)
+  const setAttentionMode = useXanaduDock((s) => s.setAttentionMode)
   return (
     <CanvasSplitHeader
       title={artifact.title}
@@ -442,6 +474,32 @@ function ArtifactPanelHeader({
       }
       onClose={onClose}
     >
+      {kept !== undefined && (
+        <div
+          data-slot="workspace-attention-mode"
+          role="group"
+          aria-label="Workspace attention mode"
+          className="inline-flex items-center gap-0.5 rounded-md bg-surface-raised/60 p-0.5 text-[0.6875rem]"
+        >
+          {ATTENTION_MODES.map(({ mode, label }) => (
+            <button
+              key={mode}
+              type="button"
+              data-attention-mode={mode}
+              aria-pressed={attentionMode === mode}
+              onClick={() => setAttentionMode(mode, viewId)}
+              className={cn(
+                'rounded px-1.5 py-0.5 transition-colors',
+                attentionMode === mode
+                  ? 'bg-selected font-medium text-ink'
+                  : 'text-ink-muted hover:bg-surface-hover hover:text-ink',
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       {versionCount > 1 && (
         <div className="flex items-center">
           <Button

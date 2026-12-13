@@ -3,26 +3,37 @@ import { installFakeTheorem } from '@/stories/fake-theorem'
 import {
   amendXanaduAnnotation,
   cancelExecutionLane,
+  createThreadHypothesis,
   getThreadRoster,
   handoffTerminal,
+  linkPlacementInstrument,
   listActivityEvents,
   listBlockTraces,
+  listThreadExperiments,
+  listThreadHypotheses,
+  listThreadObservations,
   listThreadPlacements,
   listThreadTerminals,
   moveChatBlockPlacement,
   placeChatBlock,
+  placeResourceOnThread,
   postActivityContribution,
   queryRlmGraph,
+  recordEnvironmentObservation,
+  recordThreadExperiments,
   registerTerminalPresence,
   requestParticipantReply,
   retractXanaduAnnotation,
+  startActivityFromResource,
   startDiscussionFromSeeds,
   traverseLineage,
   undoChatBlockPlacement,
+  updateHypothesis,
   updateParticipantState,
   updateTerminalSignalAttention,
   XanaduActivityGap,
   XanaduActivityProjector,
+  xanaduKeys,
 } from './xanadu'
 
 const page = (
@@ -505,6 +516,354 @@ describe('lib/theorem/xanadu native HTTP client', () => {
       expect(amended.record.revision).toBe(3)
       const retracted = await retractXanaduAnnotation('ann_1', 3, 'obsolete')
       expect(retracted.record.revision).toBe(4)
+    } finally {
+      restore()
+    }
+  })
+
+  test('supports environment observations, generalized resource placements, instrument linking, and 404 observation fallback', async () => {
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'POST /api/xanadu/v1/threads/:threadId/observations': async (
+        { threadId },
+        request,
+      ) => {
+        expect(threadId).toBe('t1')
+        expect(request.headers.get('x-csrf-token')).toBeTruthy()
+        expect(request.headers.get('idempotency-key')).toBeTruthy()
+        const body = await request.json()
+        expect(body.kind).toBe('finding_preserved')
+        expect(body.delivery).toBe('context_only')
+        return {
+          record: {
+            observationId: 'obs_1',
+            threadId: 't1',
+            ...body,
+            createdAtMs: 12345,
+          },
+        }
+      },
+      'GET /api/xanadu/v1/threads/:threadId/observations': ({ threadId }) => {
+        if (threadId === 'missing') return new Response('Not Found', { status: 404 })
+        return {
+          observations: [
+            {
+              observationId: 'obs_1',
+              threadId,
+              source: {
+                resource: {
+                  kind: 'graph-object',
+                  objectId: 'app_1',
+                  objectType: 'theorem.app',
+                },
+                revision: '2',
+              },
+              kind: 'finding_preserved',
+              summary: 'Peak delayed by 4.8 h',
+              state: { wallThicknessMm: 240 },
+              delivery: 'context_only',
+              createdAtMs: 12345,
+            },
+          ],
+        }
+      },
+      'POST /api/xanadu/v1/placements': async (_params, request) => {
+        const body = await request.json()
+        expect(body.resourceLocation.resource.objectId).toBe('app_1')
+        return {
+          record: {
+            schema: 'theorem.chat/1',
+            placementId: 'place_res_1',
+            tenantId: 't1',
+            threadId: body.targetThreadId,
+            surface: body.surface,
+            blockId: '',
+            revisionId: '',
+            sourceThreadId: body.targetThreadId,
+            sourceMessageId: '',
+            ordinal: 0,
+            state: { status: 'active' },
+            revision: 1,
+            createdAtMs: 100,
+            updatedAtMs: 100,
+            resourceLocation: body.resourceLocation,
+            selectionSnapshot: body.selectionSnapshot,
+            linkedInstrument: body.linkedInstrument,
+          },
+        }
+      },
+      'PATCH /api/xanadu/v1/placements/:placementId': async (
+        { placementId },
+        request,
+      ) => {
+        expect(placementId).toBe('place_res_1')
+        expect(request.headers.get('if-match')).toBe('1')
+        const body = await request.json()
+        expect(body.linkedInstrument.resource.objectId).toBe('app_2')
+        return {
+          record: {
+            placementId: 'place_res_1',
+            revision: 2,
+            linkedInstrument: body.linkedInstrument,
+            state: { status: 'active' },
+          },
+        }
+      },
+    })
+
+    try {
+      const obs = await recordEnvironmentObservation('t1', {
+        source: {
+          resource: {
+            kind: 'graph-object',
+            objectId: 'app_1',
+            objectType: 'theorem.app',
+          },
+          revision: '2',
+        },
+        kind: 'finding_preserved',
+        summary: 'Peak delayed by 4.8 h',
+        state: { wallThicknessMm: 240 },
+        delivery: 'context_only',
+      })
+      expect(obs.record.observationId).toBe('obs_1')
+
+      const list = await listThreadObservations('t1')
+      expect(list).toHaveLength(1)
+      expect(list[0]!.summary).toBe('Peak delayed by 4.8 h')
+      expect(await listThreadObservations('missing')).toEqual([])
+
+      const placed = await placeResourceOnThread({
+        targetThreadId: 't1',
+        surface: { kind: 'margin' },
+        resourceLocation: {
+          resource: {
+            kind: 'graph-object',
+            objectId: 'app_1',
+            objectType: 'theorem.app',
+          },
+          revision: '2',
+        },
+        selectionSnapshot: {
+          title: 'Thermal model',
+          excerpt: 'Peak delayed by 4.8 h',
+          state: { wallThicknessMm: 240 },
+        },
+      })
+      expect(placed.record.placementId).toBe('place_res_1')
+
+      const linked = await linkPlacementInstrument('place_res_1', 1, {
+        resource: {
+          kind: 'graph-object',
+          objectId: 'app_2',
+          objectType: 'theorem.app',
+        },
+        revision: '3',
+      })
+      expect(linked.record.revision).toBe(2)
+    } finally {
+      restore()
+    }
+  })
+
+  test('supports resource-originated activities, addressable hypotheses, experiment ledger, and 404 fallbacks (Xanadu 1.1 Amended)', async () => {
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'POST /api/xanadu/v1/activities/from-resource': async (_p, request) => {
+        const body = (await request.json()) as {
+          title?: string
+          originResource: { resource: { kind: string; objectId: string } }
+          initialHypothesis?: { claim: string }
+        }
+        expect(body.originResource.resource.objectId).toBe('doc_courtyard')
+        expect(request.headers.get('x-csrf-token')).toBeTruthy()
+        return {
+          record: {
+            discussion: {
+              thread: {
+                threadId: 'thread_origin_1',
+                title: body.title ?? 'Courtyard study',
+                revision: 1,
+              },
+              branch: { branchId: 'branch_1' },
+              placements: [],
+              lineage: [],
+              parentThreadIds: [],
+            },
+            originResource: body.originResource,
+            initialHypothesis: body.initialHypothesis
+              ? {
+                  hypothesisId: 'xanhyp_1',
+                  threadId: 'thread_origin_1',
+                  claim: body.initialHypothesis.claim,
+                  status: 'proposed',
+                  revision: 1,
+                }
+              : undefined,
+          },
+        }
+      },
+      'POST /api/xanadu/v1/threads/:threadId/hypotheses': async (
+        { threadId },
+        request,
+      ) => {
+        const body = (await request.json()) as { claim: string }
+        return {
+          record: {
+            hypothesisId: 'xanhyp_2',
+            threadId,
+            claim: body.claim,
+            status: 'proposed',
+            revision: 1,
+          },
+        }
+      },
+      'GET /api/xanadu/v1/threads/:threadId/hypotheses': ({ threadId }) => {
+        if (threadId === 'missing') return new Response('Not Found', { status: 404 })
+        return {
+          hypotheses: [
+            {
+              hypothesisId: 'xanhyp_2',
+              threadId,
+              claim: 'Thermal mass delays peak linearly',
+              status: 'challenged',
+              instrumentLocations: [
+                {
+                  resource: {
+                    kind: 'graph-object',
+                    objectId: 'app_thermal',
+                    objectType: 'theorem.app',
+                  },
+                },
+              ],
+              challengingFindingIds: ['obs_diminishing'],
+              revision: 2,
+            },
+          ],
+        }
+      },
+      'PATCH /api/xanadu/v1/hypotheses/:hypothesisId': async (
+        { hypothesisId },
+        request,
+      ) => {
+        expect(request.headers.get('if-match')).toBe('1')
+        const body = (await request.json()) as {
+          status?: string
+          evaluateFinding?: { findingId: string; stance: string }
+        }
+        return {
+          record: {
+            hypothesisId,
+            threadId: 'thread_origin_1',
+            claim: 'Thermal mass delays peak linearly',
+            status: body.status ?? 'challenged',
+            challengingFindingIds: body.evaluateFinding
+              ? [body.evaluateFinding.findingId]
+              : [],
+            revision: 2,
+          },
+        }
+      },
+      'POST /api/xanadu/v1/threads/:threadId/experiments': async (
+        { threadId },
+        request,
+      ) => {
+        const body = (await request.json()) as {
+          experiments?: Array<{ label?: string; inputs: Record<string, unknown>; outputs: Record<string, unknown> }>
+        }
+        return {
+          records: (body.experiments ?? []).map((entry, idx) => ({
+            ...entry,
+            experimentId: `exp_${idx + 1}`,
+            threadId,
+            createdAtMs: 1000 + idx,
+          })),
+        }
+      },
+      'GET /api/xanadu/v1/threads/:threadId/experiments': (
+        { threadId },
+        request,
+      ) => {
+        if (threadId === 'missing') return new Response('Not Found', { status: 404 })
+        const instrumentId = new URL(request.url).searchParams.get('instrumentId')
+        return {
+          experiments: [
+            {
+              experimentId: 'exp_1',
+              threadId,
+              instrumentId: instrumentId ?? 'app_thermal',
+              label: 'Concrete 240mm',
+              inputs: { wallMm: 240 },
+              outputs: { lagHours: 4.8 },
+              units: { wallMm: 'mm', lagHours: 'h' },
+              createdAtMs: 1000,
+            },
+          ],
+        }
+      },
+    })
+
+    try {
+      const originated = await startActivityFromResource({
+        projectId: 'proj_1',
+        title: 'Courtyard study',
+        originResource: {
+          resource: {
+            kind: 'graph-object',
+            objectType: 'document',
+            objectId: 'doc_courtyard',
+          },
+          revision: 1,
+        },
+        initialHypothesis: {
+          claim: 'Courtyard H/W ratio >= 1.2 keeps afternoon floor shade >= 70%',
+        },
+      })
+      expect(originated.record.discussion.thread.threadId).toBe('thread_origin_1')
+      expect(originated.record.initialHypothesis?.hypothesisId).toBe('xanhyp_1')
+
+      const createdHyp = await createThreadHypothesis('thread_origin_1', {
+        claim: 'Thermal mass delays peak linearly',
+        assumptions: ['1D sinusoidal ambient'],
+      })
+      expect(createdHyp.record.hypothesisId).toBe('xanhyp_2')
+
+      const patchedHyp = await updateHypothesis('xanhyp_2', 1, {
+        status: 'challenged',
+        evaluateFinding: { findingId: 'obs_diminishing', stance: 'challenges' },
+      })
+      expect(patchedHyp.record.status).toBe('challenged')
+      expect(patchedHyp.record.revision).toBe(2)
+
+      const hyps = await listThreadHypotheses('thread_origin_1')
+      expect(hyps).toHaveLength(1)
+      expect(await listThreadHypotheses('missing')).toEqual([])
+
+      const expRes = await recordThreadExperiments('thread_origin_1', {
+        experiments: [
+          {
+            label: 'Concrete 240mm',
+            inputs: { wallMm: 240 },
+            outputs: { lagHours: 4.8 },
+            units: { wallMm: 'mm', lagHours: 'h' },
+            executorKind: 'deterministic_program',
+          },
+        ],
+      })
+      expect(expRes.records).toHaveLength(1)
+
+      const exps = await listThreadExperiments('thread_origin_1', 'app_thermal')
+      expect(exps).toHaveLength(1)
+      expect(exps[0]!.instrumentId).toBe('app_thermal')
+      expect(await listThreadExperiments('missing')).toEqual([])
+
+      expect(xanaduKeys.hypotheses('t1')).toEqual(['xanadu', 'hypotheses', 't1'])
+      expect(xanaduKeys.experiments('t1', 'app_1')).toEqual([
+        'xanadu',
+        'experiments',
+        't1',
+        'app_1',
+      ])
     } finally {
       restore()
     }

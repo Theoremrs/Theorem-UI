@@ -633,3 +633,127 @@ test('XanaduParticipantBar hides departed left and revoked historical records at
   )
   expect(container.querySelector('[data-slot="xanadu-participants"]')).toBeNull()
 })
+
+test('Xanadu 1.1: margin panel exposes Explore interactively, Open in split, Open instrument, and collapsible Findings & observations without left-hand side rails', async () => {
+  let exploredId = ''
+  let splitPlacementId = ''
+  let openedInstrumentId = ''
+  let citedObsId = ''
+
+  const { container } = await render(
+    <XanaduMarginPanel
+      placements={[
+        {
+          placementId: 'place_thermal',
+          blockId: 'blk_thermal',
+          revisionId: 'rev_thermal',
+          sourceThreadId: 'thread-a',
+          sourceMessageId: 'msg-1',
+          destinationThreadId: 'thread-a',
+          destinationTitle: 'Thermal inquiry',
+          markdown: 'Thermal mass delays the indoor temperature peak.',
+          kind: 'paragraph',
+          ordinal: 0,
+          revision: 1,
+          linkedInstrument: {
+            resource: {
+              kind: 'graph-object',
+              objectId: 'app_thermal_1',
+              objectType: 'theorem.app',
+            },
+            revision: '2',
+          },
+          selectionSnapshot: {
+            title: 'Thermal model',
+            state: { wallThicknessMm: 240 },
+          },
+        },
+      ]}
+      observations={[
+        {
+          observationId: 'obs_param',
+          kind: 'parameter_change',
+          summary: 'Moved slider to 180 mm',
+          state: { wallThicknessMm: 180 },
+          instrumentObjectId: 'app_thermal_1',
+          source: {
+            resource: {
+              kind: 'graph-object',
+              objectId: 'app_thermal_1',
+              objectType: 'theorem.app',
+            },
+            revision: '2',
+          },
+          createdAtMs: 200,
+        },
+        {
+          observationId: 'obs_finding',
+          kind: 'finding_preserved',
+          summary: '240 mm concrete delays peak by 4.8 h',
+          state: { wallThicknessMm: 240, peakDelayHours: 4.8 },
+          instrumentObjectId: 'app_thermal_1',
+          source: {
+            resource: {
+              kind: 'graph-object',
+              objectId: 'app_thermal_1',
+              objectType: 'theorem.app',
+            },
+            revision: '2',
+          },
+          createdAtMs: 100,
+        },
+      ]}
+      onExplorePlacement={(p) => {
+        exploredId = p.placementId
+      }}
+      onOpenPlacementInSplit={(p) => {
+        splitPlacementId = p.placementId
+      }}
+      onOpenLinkedInstrument={(objectId) => {
+        openedInstrumentId = objectId
+      }}
+      onCiteObservation={(obs) => {
+        citedObsId = obs.observationId
+      }}
+    />,
+  )
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-action="explore-interactively"]',
+    )!,
+  )
+  expect(exploredId).toBe('place_thermal')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-action="open-discussion-split"]',
+    )!,
+  )
+  expect(splitPlacementId).toBe('place_thermal')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-action="open-linked-instrument"]',
+    )!,
+  )
+  expect(openedInstrumentId).toBe('app_thermal_1')
+
+  // Findings & observations renders preserved findings first and supports Cite in reply.
+  const obsItems = container.querySelectorAll<HTMLElement>(
+    '[data-slot="xanadu-observation-item"]',
+  )
+  expect(obsItems).toHaveLength(2)
+  expect(obsItems[0]!.dataset.observationId).toBe('obs_finding')
+  expect(obsItems[0]!.textContent).toContain('240 mm concrete delays peak')
+
+  await click(
+    obsItems[0]!.querySelector<HTMLButtonElement>(
+      '[data-action="cite-observation"]',
+    )!,
+  )
+  expect(citedObsId).toBe('obs_finding')
+
+  // Guard against forbidden left-hand side rail classes (`border-l`).
+  expect(container.innerHTML).not.toContain('border-l')
+})
