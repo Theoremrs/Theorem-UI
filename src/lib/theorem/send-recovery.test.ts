@@ -830,3 +830,35 @@ test('a run_owner_mismatch inside a run start failure keeps the send saved', asy
   await replayed(ended)
   expect(ended.has('thread-1')).toBe(false)
 })
+
+test('non-string JSON error fields do not throw or wedge session storage', async () => {
+  const storage = storageFixture()
+  let payload: unknown = { code: 422, detail: [{ msg: 'invalid field' }] }
+  const recovery = createSendRecovery(
+    storage,
+    Object.assign(async () => Response.json(payload, { status: 422 }), {
+      preconnect: fetch.preconnect,
+    }),
+  )
+
+  const initial = await sendHello(recovery)
+  expect(initial.status).toBe(422)
+  expect(recovery.has('thread-1')).toBe(false)
+
+  // On replay, a non-string code from an intermediary is not treated as a Theorem refusal.
+  const saved = await savedSend(() =>
+    Response.json(
+      { code: 404, detail: [{ msg: 'upstream proxy error' }] },
+      { status: 404 },
+    ),
+  )
+  const error = await replayed(saved)
+  expect(error).toBeInstanceOf(TheoremError)
+  expect(error).not.toBeInstanceOf(RefusedSend)
+  expect(saved.pendingKey('thread-1')).toBe('stable-key')
+
+  payload = null
+  const nullBody = await sendHello(recovery)
+  expect(nullBody.status).toBe(422)
+  expect(recovery.has('thread-1')).toBe(false)
+})

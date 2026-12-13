@@ -185,6 +185,70 @@ test('selected request explains the recorded transport and backend revision', as
   expect(container.textContent).toContain('Output cap limited by provider (8192 tokens)')
 })
 
+test('explicit null optional fields and clamped output without a numeric limit parse cleanly', async () => {
+  const nullOptional = {
+    ...request,
+    toolRouting: null,
+    backendBuildRevision: null,
+  }
+  const clampedWithoutLimit = {
+    ...request,
+    requestId: 'request-2',
+    sequence: 28,
+    toolRouting: {
+      transport: 'compatibility_text',
+      reason: 'catalog_does_not_declare_native_tools',
+      capabilityRow: {
+        provider: 'openrouter',
+        modelId: 'example/model',
+        requestShape: 'openai_chat_completions',
+        nativeTools: false,
+        catalogEvidence: {
+          source: 'release_bootstrap',
+          refreshedAtUnixSeconds: null,
+          nativeToolsAdvertised: false,
+          nativeToolsOverride: null,
+          providerOutputLimit: null,
+          localOutputCap: 4096,
+          outputCapClamped: true,
+        },
+      },
+    },
+    backendBuildRevision: null,
+  }
+  serve((path) => {
+    if (path.endsWith('/request-1')) {
+      return {
+        schema: 'theorem.chat.model-request/v1',
+        runId: 'run-1',
+        request: nullOptional,
+        body: {},
+      }
+    }
+    if (path.endsWith('/request-2')) {
+      return {
+        schema: 'theorem.chat.model-request/v1',
+        runId: 'run-1',
+        request: clampedWithoutLimit,
+        body: {},
+      }
+    }
+    return { ...list, requests: [nullOptional, clampedWithoutLimit] }
+  })
+  const { container } = await harness()
+  const second = await waitFor(() =>
+    [...container.querySelectorAll('button')].find((item) =>
+      item.textContent.includes('Request 2'),
+    ),
+  )
+  await click(second)
+  await waitFor(() =>
+    container.textContent.includes('Bundled provider snapshot'),
+  )
+  expect(container.textContent).toContain('Output cap limited by provider')
+  expect(container.textContent).not.toContain('null tokens')
+})
+
 test('an older run says capture was not recorded without inventing requests', async () => {
   serve(() => ({
     ...list,

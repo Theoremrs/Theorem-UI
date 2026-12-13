@@ -223,7 +223,11 @@ function RequestRouting({ request }: { request: ModelRequestSummary }) {
             <> · {new Date(evidence.refreshedAtUnixSeconds * 1000).toLocaleString()}</>
           )}
           {evidence.outputCapClamped && (
-            <> · Output cap limited by provider ({evidence.providerOutputLimit} tokens)</>
+            <>
+              {' · Output cap limited by provider'}
+              {evidence.providerOutputLimit != null &&
+                ` (${evidence.providerOutputLimit} tokens)`}
+            </>
           )}
         </dd>
       </>}

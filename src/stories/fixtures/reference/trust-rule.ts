@@ -429,10 +429,7 @@ export interface ChainSeat {
  * it. A link the act removed leaves the seat with no writer, which is the
  * pool's to pay — never the link that used to be there.
  */
-export function chainOf(
-  construction: Construction,
-  _seats = TRUST_PARTICIPANTS,
-): Array<ChainSeat> {
+export function chainOf(construction: Construction): Array<ChainSeat> {
   const wires = construction.connections()
   return construction
     .objects()
@@ -466,10 +463,7 @@ const rateBetween = (
 ) => band.least + (band.most - band.least) * random()
 
 /** The trust rule, as the engine runs it: one round over the seats it is given. */
-export function participantRules(
-  construction: Construction,
-  seats = TRUST_PARTICIPANTS,
-): GameRules {
+export function participantRules(construction: Construction): GameRules {
   return {
     input: (input) => {
       const read = (input ?? {}) as { entrust?: unknown }
@@ -482,7 +476,7 @@ export function participantRules(
       return { entrust: amount('entrust', read.entrust) }
     },
     tick: ({ entries, input, random }): Record<string, unknown> => {
-      const chain = chainOf(construction, seats)
+      const chain = chainOf(construction)
       const byId = new Map(entries.map((entry) => [entry.id, entry]))
       const handed = new Map<string, number>()
       for (const seat of chain) {

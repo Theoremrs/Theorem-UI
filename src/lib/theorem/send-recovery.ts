@@ -46,11 +46,10 @@ type PendingSend = {
   originalBody?: string
   owner?: SendOwner
 }
-type Answer = {
-  code?: string
-  detail?: string
-  run?: { runId?: unknown }
-}
+type Answer = Record<string, unknown>
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 type TurnPayload = {
   role?: unknown
   clientSurface?: Record<string, unknown>
@@ -179,11 +178,13 @@ function legacyTurnBody(
   return undefined
 }
 
-const turnAnswer = async (response: Response): Promise<Answer | undefined> =>
-  response
+const turnAnswer = async (response: Response): Promise<Answer | undefined> => {
+  const body: unknown = await response
     .clone()
     .json()
     .catch(() => undefined)
+  return isRecord(body) ? body : undefined
+}
 
 /** Theorem refused a saved send for good, so its message never went in. */
 export class RefusedSend extends TheoremError {
@@ -216,7 +217,12 @@ export function modelCannotStart(
  * failure as `cause: detail`, so the cause may arrive as the detail's prefix.
  */
 function outcomeUnresolved(answer: Answer | undefined) {
-  return [answer?.code, answer?.detail?.split(':', 1)[0]].some(
+  const code = typeof answer?.code === 'string' ? answer.code : undefined
+  const prefix =
+    typeof answer?.detail === 'string'
+      ? answer.detail.split(':', 1)[0]
+      : undefined
+  return [code, prefix].some(
     (name) => name !== undefined && OUTCOME_UNRESOLVED.has(name),
   )
 }
@@ -238,13 +244,17 @@ function settles(
   answer: Answer | undefined,
   replay: boolean,
 ) {
-  if (response.ok) return typeof answer?.run?.runId === 'string'
+  if (response.ok)
+    return isRecord(answer?.run) && typeof answer.run.runId === 'string'
   if (outcomeUnresolved(answer)) return false
   if (isModelSetupFailure(answer)) return true
   if (response.status < 400 || response.status >= 500) return false
   if (answer?.code === 'chat_run_start_pending') return false
   return (
-    !replay || (answer?.code !== undefined && !NO_VERDICT.has(response.status))
+    !replay ||
+    (typeof answer?.code === 'string' &&
+      answer.code.length > 0 &&
+      !NO_VERDICT.has(response.status))
   )
 }
 

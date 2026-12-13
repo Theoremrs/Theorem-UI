@@ -25,15 +25,23 @@ const toolRouting = z.object({
       modelId: z.string(),
       requestShape: z.string(),
       nativeTools: z.boolean(),
-      catalogEvidence: z.object({
-        source: z.enum(['live_directory', 'last_known_good', 'release_bootstrap']),
-        refreshedAtUnixSeconds: count.nullable(),
-        nativeToolsAdvertised: z.boolean().nullable(),
-        nativeToolsOverride: z.enum(['inherit', 'enable', 'disable']).nullable(),
-        providerOutputLimit: count.nullable(),
-        localOutputCap: count.nullable(),
-        outputCapClamped: z.boolean(),
-      }).optional(),
+      catalogEvidence: z
+        .object({
+          source: z.enum([
+            'live_directory',
+            'last_known_good',
+            'release_bootstrap',
+          ]),
+          refreshedAtUnixSeconds: count.nullable(),
+          nativeToolsAdvertised: z.boolean().nullable(),
+          nativeToolsOverride: z
+            .enum(['inherit', 'enable', 'disable'])
+            .nullable(),
+          providerOutputLimit: count.nullable(),
+          localOutputCap: count.nullable(),
+          outputCapClamped: z.boolean(),
+        })
+        .nullish(),
     })
     .nullable(),
 })
@@ -52,8 +60,8 @@ export const modelRequestSummaryShape = z.object({
   exclusions: z.array(exclusion),
   messageCount: count,
   toolCount: count,
-  toolRouting: toolRouting.optional(),
-  backendBuildRevision: z.string().optional(),
+  toolRouting: toolRouting.nullish(),
+  backendBuildRevision: z.string().nullish(),
 })
 
 const requestListShape = z.object({

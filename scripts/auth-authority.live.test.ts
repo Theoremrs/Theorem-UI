@@ -1,6 +1,6 @@
 // SOURCING: oauth4webapi discovery rules (RFC 8414, OpenID Connect Discovery 1.0) and this app's
 // own sign-in (src/server/theorem-auth.ts), run against the real authority the Worker is
-// configured with in vite.config.ts.
+// configured with in theorem-vars.ts (wired into the Worker by vite.config.ts).
 //
 // The predeploy authority gate. It signs in the way the deployed Worker would, with the
 // deployment's own settings and a throwaway session secret, against the live authority:
@@ -20,7 +20,9 @@
 import { expect, mock, test } from 'bun:test'
 import { theoremAuthority, theoremVars } from '../theorem-vars'
 
-const live = process.env.THEOREM_AUTH_LIVE === '1'
+const live =
+  process.env.THEOREM_AUTH_LIVE === '1' &&
+  process.env.THEOREM_AUTH_GATE !== 'skip'
 const APP_ORIGIN = process.env.THEOREM_APP_ORIGIN ?? 'https://theorem.rs'
 
 // Where each discovery kind (THEOREM_OAUTH_DISCOVERY) reads the issuer's document.
@@ -44,6 +46,8 @@ test.skipIf(!live)(
     }))
     for (const [name, value] of Object.entries(theoremVars))
       process.env[name] = value
+    delete process.env.THEOREM_OAUTH_SCOPE
+    delete process.env.THEOREM_OAUTH_CLIENT_SECRET
     process.env.THEOREM_SESSION_SECRET =
       crypto.randomUUID() + crypto.randomUUID()
     const issuer = theoremVars.THEOREM_OAUTH_ISSUER
@@ -93,6 +97,9 @@ test.skipIf(!live)(
     const asked = authorize.searchParams
     expect(asked.get('client_id')).toBe(theoremVars.THEOREM_OAUTH_CLIENT_ID)
     expect(asked.get('redirect_uri')).toBe(`${APP_ORIGIN}/auth/callback`)
+    expect(asked.get('scope')).toBe(
+      'run:read run:write models:invoke graph:read graph:write agency:approve',
+    )
     expect(asked.get('resource')).toBe(theoremVars.THEOREM_OAUTH_RESOURCE)
     expect(asked.get('code_challenge_method')).toBe('S256')
 

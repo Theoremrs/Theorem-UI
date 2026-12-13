@@ -378,6 +378,7 @@ const LOADERS: Record<string, Esbuild.Loader> = {
   ts: 'ts',
   jsx: 'jsx',
   js: 'js',
+  mjs: 'js',
   css: 'css',
   json: 'json',
 }

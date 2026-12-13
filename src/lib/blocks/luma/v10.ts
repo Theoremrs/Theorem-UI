@@ -1,9 +1,9 @@
 // SOURCING: isolated luma.gl 10.0.0 closure (packages/luma-v10).
 // Host Vite/Bun builds resolve `@theorem/luma-v10-closure` to
 // `packages/luma-v10/dist/luma-v10.mjs` (exact 10.0.0, zero overlap with host
-// `@luma.gl/*@9.3.6`). Generated Apps receive an equivalent `v10.ts` importing
-// `@luma.gl/core@10.0.0`, `@luma.gl/core/webgpu`, `@luma.gl/engine@10.0.0`, and
-// `@luma.gl/graph@10.0.0` via `app-library-sources.ts` and `app-libraries.ts`.
+// `@luma.gl/*@9.3.6`). Generated Apps receive the self-contained `./luma-v10.mjs`
+// closure alongside `v10.ts` via `app-library-sources.ts` and `app-libraries.ts`,
+// so `@theorem/luma` bundles and checks completely offline.
 export {
   luma,
   Buffer,
