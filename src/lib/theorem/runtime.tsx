@@ -40,6 +40,7 @@ import type { ReactNode } from 'react'
 import { toastManager } from '@/components/coss/toast'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { codingTurnOptions, planningTurnOptions, useCodeMode, usePlanning, webTurnOptions } from '@/components/chat/composer-tools'
+import { acpTurnOptions, chosenRuntime, useChosenRuntime } from './agent-runtime'
 import { skillTurnOptions } from './skill-selection'
 import { connectionTurnOptions } from './tool-selection'
 import { DRAFT_PLAN } from './plans'
@@ -1107,6 +1108,8 @@ function useTheoremThreadRuntime() {
           const given = options.runConfig.custom?.theoremContextReferences as TheoremContextReference[] | undefined
           const { id: localId, remoteId: existingId } = aui.threadListItem.getState()
           const recipient = agentTurnOptions(existingId ?? localId, localId)
+          // Which runtime the turn runs on is read here too, before any await.
+          const runtime = chosenRuntime(useChosenRuntime.getState(), existingId ?? localId, localId)
           const draft = recipientDraftKey(localId, recipient.agent ?? null)
           const references = given ?? (options.runConfig.custom?.theoremRunInput === true
             ? [] : useComposerReferences.getState().forDraft(draft))
@@ -1117,6 +1120,8 @@ function useTheoremThreadRuntime() {
           // The override belongs on the thread; what is not there yet goes with the turn below.
           await saveThreadGeneration(remoteId)
           await conversationStyleSettled(remoteId)
+          // Theorem adds nothing; an agent runtime names the exact session this turn goes to.
+          const acp = runtime === 'theorem' ? {} : await acpTurnOptions(remoteId, runtime, queryClient)
           const style = styleTurnOptions(remoteId)
           // The composer's model pick; read at each send, so switching mid-thread takes effect.
           const custom = options.runConfig.custom ?? {}
@@ -1124,7 +1129,7 @@ function useTheoremThreadRuntime() {
           // The composer's context, Web, Plan and Code mode toggles, client surface and connection choice, read at each send like the model pick.
           // The skills picked in the draft ride as structured ids, so the harness loads them.
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
-          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...style}
+          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...acp,...style}
           const composed = Object.keys(added).length ? {
             ...options,
             runConfig:{...options.runConfig,custom:{...custom,theoremTurnOptions:{...configured,...added}}},
@@ -1167,6 +1172,7 @@ function useTheoremThreadRuntime() {
       const { id, remoteId } = aui.threadListItem.getState()
       if (remoteId && remoteId !== id) {
         useChosenAgent.getState().adopt(id, remoteId)
+        useChosenRuntime.getState().adopt(id, remoteId)
         usePlanning.getState().adopt(id, remoteId)
         useCodeMode.getState().adopt(id, remoteId)
       }

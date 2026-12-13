@@ -22,6 +22,7 @@ import { cleanup, render, waitFor } from '../../../test/workspace'
 import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
 import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
+import { acpTurnOptions, ensureAcpBinding, useChosenRuntime } from './agent-runtime'
 import {
   bootstrap,
   mutateThread,
@@ -53,6 +54,9 @@ type Send = {
   executionMode?: string
   responseStyle?: string
   uploadIds?: string[]
+  acpBinding?: { agentId: string; sessionId: string }
+  regime?: string
+  workspaceId?: string
   responseDetail?: string
   effort?: string
   maxOutputTokens?: number
@@ -60,6 +64,12 @@ type Send = {
 }
 
 let sends: Send[] = []
+/** What GET /api/chat/v1/acp/agents answers, the sessions it lists, and the starts it received. */
+let acpAgents: Array<{ agentId: string; label: string; available: boolean; unavailableReason?: string }> = []
+let acpSessions: Array<Record<string, unknown>> = []
+let acpStarts: Array<Record<string, unknown>> = []
+let acpRequests: string[] = []
+let acpStartDelay = 0
 let bootstrapFailures = 0
 let bootstrapRequests = 0
 let bootstrapTokens: string[] = []
@@ -221,6 +231,20 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
     }
     return Response.json({ csrfToken: bootstrapTokens.shift() ?? 'csrf', tenantId: 't', principalId: bootstrapPrincipal })
   }
+  if (path.includes('/api/chat/v1/acp/')) {
+    acpRequests.push(`${request.method} ${path.split('/api/chat/v1')[1]}`)
+    if (path.endsWith('/acp/agents')) return Response.json({ agents: acpAgents })
+    if (path.endsWith('/acp/sessions') && request.method === 'GET') return Response.json({ sessions: acpSessions })
+    if (path.endsWith('/acp/sessions') && request.method === 'POST') {
+      const body = (await request.json()) as Record<string, unknown>
+      acpStarts.push(body)
+      if (acpStartDelay) await Bun.sleep(acpStartDelay)
+      return Response.json({
+        agentId: body.agentId, sessionId: `acp-session-${acpStarts.length}`, available: true,
+        projectId: body.projectId, workspaceId: `ws-${acpStarts.length}`,
+      })
+    }
+  }
   if (path.endsWith('/events')) {
     const match = /\/runs\/([^/]+)\/events$/.exec(path)
     eventRequests.push({
@@ -266,10 +290,11 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
       ...(planning !== undefined ? { planning } : {}),
       ...(toolSelection ? { toolSelection } : {}),
       ...(skills ? { skills } : {}),
+      ...(limits.acpBinding ? { acpBinding: limits.acpBinding } : {}),
       ...(model ? { model } : {}),
       ...(executionMode ? { executionMode } : {}),
       ...Object.fromEntries(
-        ['responseStyle', 'uploadIds', 'responseDetail', 'effort', 'maxOutputTokens', 'runBudget'].flatMap((field) =>
+        ['responseStyle', 'uploadIds', 'responseDetail', 'effort', 'maxOutputTokens', 'runBudget', 'regime', 'workspaceId'].flatMap((field) =>
           field in limits ? [[field, (limits as Record<string, unknown>)[field]]] : [],
         ),
       ),
@@ -360,6 +385,15 @@ afterAll(() => {
 })
 beforeEach(() => {
   sends = []
+  acpAgents = [
+    { agentId: 'claude', label: 'Claude Code', available: false, unavailableReason: 'provider_login_unavailable_on_host' },
+    { agentId: 'codex', label: 'Codex', available: true },
+  ]
+  acpSessions = []
+  acpStarts = []
+  acpRequests = []
+  acpStartDelay = 0
+  useChosenRuntime.setState({ chosen: {} })
   bootstrapFailures = 0
   bootstrapRequests = 0
   bootstrapTokens = []
@@ -1904,4 +1938,106 @@ test('a model setup error is definitive even when reported as 503', async () => 
   await expect(drain(runTurn('missing-model-credential', options('Explain this')))).rejects.toThrow()
   expect(sends).toHaveLength(1)
   expect(eventRequests).toEqual([])
+})
+
+// ── agent runtimes (Claude Code, Codex) ─────────────────────────────────────
+
+/** A mounted conversation whose composer can be driven; the runtime is the one the conversation chose. */
+async function mountedConversation(threadId: string) {
+  let aui: ReturnType<typeof useAui>
+  const queryClient = new QueryClient()
+  function Probe() {
+    aui = useAui()
+    return null
+  }
+  await render(
+    createElement(QueryClientProvider, { client: queryClient },
+      createElement(TheoremRuntimeProvider, {
+        projectId: 'project', threadId, onThreadIdChange: () => {},
+        children: createElement(Probe),
+      }),
+    ),
+  )
+  await waitFor(() => aui?.threadListItem().getState().remoteId === threadId)
+  return {
+    queryClient,
+    send: async (text: string) => {
+      await act(async () => {
+        aui.composer().setText(text)
+        aui.composer().send()
+      })
+    },
+  }
+}
+
+test('a Codex send starts one session for the conversation and carries its exact binding', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  const chat = await mountedConversation(threadId)
+  await chat.send('First')
+  await waitFor(() => sends.length === 1)
+  expect(acpStarts).toEqual([{ agentId: 'codex', projectId: 'project' }])
+  // The server runs an ACP turn only in the ACP regime and in the workspace
+  // the session was admitted to (live: chat_acp_workspace_required).
+  expect(sends[0]).toMatchObject({
+    text: 'First',
+    regime: 'acp',
+    workspaceId: 'ws-1',
+    acpBinding: { agentId: 'codex', sessionId: 'acp-session-1' },
+  })
+  expect(useChosenRuntime.getState().chosen[threadId]?.sessions.codex).toEqual({ sessionId: 'acp-session-1', workspaceId: 'ws-1' })
+  chat.queryClient.clear()
+})
+
+test('the second send reuses the conversation session instead of starting another', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  const chat = await mountedConversation(threadId)
+  await chat.send('First')
+  await waitFor(() => sends.length === 1)
+  await chat.send('Second')
+  await waitFor(() => sends.length === 2)
+  expect(acpStarts).toHaveLength(1)
+  expect(sends.map((send) => send.acpBinding?.sessionId)).toEqual(['acp-session-1', 'acp-session-1'])
+  expect(sends.map((send) => send.workspaceId)).toEqual(['ws-1', 'ws-1'])
+  chat.queryClient.clear()
+})
+
+test('a session already listed for the thread is adopted, not duplicated', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  acpSessions = [
+    { agentId: 'codex', sessionId: 'other-thread', available: true, threadId: 'someone-else', workspaceId: 'ws-x' },
+    { agentId: 'codex', sessionId: 'listed-session', available: true, threadId, workspaceId: 'ws-listed' },
+  ]
+  const target = await ensureAcpBinding(threadId, 'codex', undefined)
+  expect(target).toEqual({ acpBinding: { agentId: 'codex', sessionId: 'listed-session' }, workspaceId: 'ws-listed' })
+  expect(acpStarts).toHaveLength(0)
+})
+
+test('a double submit shares one session start', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  acpStartDelay = 30
+  const [first, second] = await Promise.all([
+    acpTurnOptions(threadId, 'codex', undefined),
+    acpTurnOptions(threadId, 'codex', undefined),
+  ])
+  expect(acpStarts).toHaveLength(1)
+  expect(first.acpBinding).toEqual(second.acpBinding)
+})
+
+test('a runtime the host cannot run starts no session and says why', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  await expect(acpTurnOptions(threadId, 'claude', undefined)).rejects.toThrow("Sign-in isn't available on this host")
+  expect(acpStarts).toHaveLength(0)
+})
+
+test('a Theorem send is unchanged: no acp request and no binding', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  const chat = await mountedConversation(threadId)
+  await chat.send('Plain')
+  await waitFor(() => sends.length === 1)
+  expect(sends[0]).toEqual({ key: sends[0]!.key, text: 'Plain' })
+  expect(acpRequests).toEqual([])
+  expect(await acpTurnOptions(threadId, 'theorem', undefined)).toEqual({})
+  chat.queryClient.clear()
 })

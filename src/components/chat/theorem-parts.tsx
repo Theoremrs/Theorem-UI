@@ -49,6 +49,7 @@ import {
 import { ArtifactMessage } from '@/components/artifacts/artifact-message'
 import { DELEGATION_RENDERERS } from '@/components/chat/delegation-parts'
 import { ContextManifestPart } from '@/components/crm/context-manifest-part'
+import { AcpPlanPart } from './acp-plan-part'
 import { SkillLoadPart } from '@/components/chat/skill-load-part'
 import {
   RecordChangeOutcomePart,
@@ -1254,6 +1255,8 @@ const RENDERERS = (
     ['theorem-context_manifest', ContextManifestPart],
     ['theorem-tool_progress', ToolProgressPart],
     ['theorem-skill_load', SkillLoadPart],
+    // The steps an agent runtime (Claude Code, Codex) plans; each emission replaces the last.
+    ['theorem-plan', AcpPlanPart],
     // A change the assistant proposes to a saved record: nothing is saved until the person approves.
     ['theorem-record_change_proposal', RecordChangeProposalPart],
     ['theorem-record_change_outcome', RecordChangeOutcomePart],
