@@ -1,7 +1,9 @@
-// The native Files owner supplies the selection, preview and GitHub state.
+// SOURCING: the settings frame's SettingsSection and SettingsBox, the CRM
+// record search for Goals, and the personal-context-* parts for status, history,
+// conflicts and GitHub. The native Files owner supplies every state shown.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useDeferredValue, useMemo, useState } from 'react'
-import type { Dispatch, SetStateAction } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import type { Dispatch, RefObject, SetStateAction } from 'react'
 import { Input } from '@/components/coss/input'
 import { crmTypes, isPrivate } from '@/components/crm/model'
 import { useCrmRecordSearch } from '@/components/crm/record-search'
@@ -12,75 +14,55 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { Button } from '@/components/ui/button'
-import { describeError, mutate } from '@/lib/theorem/client'
-import { isNotServed, theoremJson } from '@/lib/theorem/passthrough'
+import { describeError } from '@/lib/theorem/client'
+import { theoremJson } from '@/lib/theorem/passthrough'
 import { useOpenFolder } from '@/lib/workspace/workspaces'
+import {
+  change,
+  isMissing,
+  isUnserved,
+  listConflicts,
+  listNotes,
+  PERSONAL_ROOT as root,
+  PERSONAL_SCHEMA as schema,
+  personalKeys,
+  readNote,
+  statusOf,
+} from './personal-context-api'
+import type { Profile } from './personal-context-api'
+import { HeldConflicts } from './personal-context-conflicts'
+import { History } from './personal-context-history'
+import { Compare, ConfirmAction, Panel } from './personal-context-parts'
+import { Remote, useGithub } from './personal-context-remote'
+import { StatusLine, summarize } from './personal-context-status'
+import type { PanelId } from './personal-context-status'
 
-const schema = 'theorem-personal-context/1'
-const root = '/api/files/v1/personal-context/profiles/personal'
-const profileKey = ['personal-context', 'personal'] as const
-
-type Profile = {
-  revision: number
-  documentIds: string[]
-  goalIds: string[]
-  spaceIds: string[]
-  parent?: { profileId: string; revision: number }
-}
-type Note = {
-  path: string
-  document: { documentId: string; documentKind: string }
-}
 type Preview = {
   documents: Array<{ path: string; revision: { position: number } }>
   goals?: Array<{ recordId: string; value: string }>
   spaces?: Array<{ spaceId: string; title?: string }>
   partial?: boolean
 }
-type RemoteOperation =
-  | { type: 'create'; repository: string }
-  | { type: 'preview'; repository: string; branch: string }
-  | {
-      type: 'connect'
-      repository: string
-      branch: string
-      repositoryId: number
-      previewDigest: string
-    }
-  | { type: 'status' | 'sync' | 'pull' | 'disconnect' }
-  | { type: 'accept_remote_base'; expectedHead: string }
-type Destination = {
-  fullName: string
-  repositoryId: number
-  branch: string
-  head: string
-}
-type RemoteResult = {
-  status: string
-  head?: string
-  destination?: Destination
-  previewDigest?: string
-  retention?: string
-  files?: Record<string, string>
-  changes?: Array<{ path: string; markdown: string }>
-}
 
-const change = <T,>(path: string, method: string, body: unknown) =>
-  mutate((headers) => theoremJson<T>(path, { method, body, headers }))
+type Panels = Partial<Record<PanelId, boolean>>
 
 export function PersonalContextSection() {
   const profile = useQuery({
-    queryKey: profileKey,
+    queryKey: personalKeys.profile,
     retry: false,
     queryFn: async () => {
       try {
         return await theoremJson<Profile>(root)
       } catch (error) {
-        if (isNotServed(error)) return null
+        if (isMissing(error)) return null
         throw error
       }
     },
   })
+  // Held here so saving a selection, which remounts the journey, keeps the
+  // person where they were.
+  const [panels, setPanels] = useState<Panels>({})
+  const justSavedRef = useRef(false)
   return (
     <SettingsSection
       title="Personal context repository"
@@ -88,19 +70,42 @@ export function PersonalContextSection() {
     >
       {profile.isPending ? (
         <p role="status">Checking your selection…</p>
+      ) : profile.error && isUnserved(profile.error) ? (
+        <p role="status">
+          This Theorem does not offer personal context repositories yet. Nothing
+          has been selected or shared.
+        </p>
       ) : profile.error ? (
-        <p role="alert">{describeError(profile.error)}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert">{describeError(profile.error, 'Files')}</p>
+          <Button size="sm" variant="outline" onClick={() => profile.refetch()}>
+            Retry
+          </Button>
+        </div>
       ) : (
-        <Selection
+        <Journey
           key={profile.data?.revision ?? 'new'}
           profile={profile.data ?? null}
+          panels={panels}
+          setPanels={setPanels}
+          justSavedRef={justSavedRef}
         />
       )}
     </SettingsSection>
   )
 }
 
-function Selection({ profile }: { profile: Profile | null }) {
+function Journey({
+  profile,
+  panels,
+  setPanels,
+  justSavedRef,
+}: {
+  profile: Profile | null
+  panels: Panels
+  setPanels: Dispatch<SetStateAction<Panels>>
+  justSavedRef: RefObject<boolean>
+}) {
   const client = useQueryClient()
   const [selected, setSelected] = useState(
     () => new Set(profile?.documentIds ?? []),
@@ -116,17 +121,17 @@ function Selection({ profile }: { profile: Profile | null }) {
   )
   const openFolder = useOpenFolder()
   const notes = useQuery({
-    queryKey: ['personal-context', 'selectable-notes'],
+    queryKey: personalKeys.notes,
     enabled: showNotes,
-    queryFn: async () => {
-      const result = await theoremJson<{
-        entries: Array<Note | { path: string; document?: undefined }>
-      }>('/api/files/v1/entries?schema=theorem-files%2F1')
-      return result.entries.filter(
-        (entry): entry is Note => entry.document?.documentKind === 'authored',
-      )
-    },
+    retry: false,
+    queryFn: listNotes,
   })
+  const conflicts = useQuery({
+    queryKey: personalKeys.conflicts,
+    retry: false,
+    queryFn: listConflicts,
+  })
+  const remote = useGithub(profile?.revision)
   const selection = useMutation({
     mutationFn: () =>
       change<Profile>(root, 'PUT', {
@@ -136,8 +141,19 @@ function Selection({ profile }: { profile: Profile | null }) {
         goalIds: [...selectedGoals],
         spaceIds: [...selectedSpaces],
       }),
-    onSuccess: (saved) => client.setQueryData(profileKey, saved),
+    onSuccess: (saved) => {
+      justSavedRef.current = true
+      client.setQueryData(personalKeys.profile, saved)
+    },
   })
+  // Saving replaces this journey, which would drop keyboard focus on the page.
+  useEffect(() => {
+    if (!justSavedRef.current) return
+    justSavedRef.current = false
+    document
+      .querySelector<HTMLElement>('#personal-context-selection > summary')
+      ?.focus()
+  }, [justSavedRef])
   const preview = useMutation({
     mutationFn: () =>
       change<Preview>(root + '/previews', 'POST', {
@@ -148,25 +164,66 @@ function Selection({ profile }: { profile: Profile | null }) {
   const differs = (choice: Set<string>, saved: string[] = []) =>
     choice.size !== saved.length || saved.some((id) => !choice.has(id))
   const dirty =
-    differs(selected, profile?.documentIds) ||
-    differs(selectedGoals, profile?.goalIds) ||
-    differs(selectedSpaces, profile?.spaceIds)
+    !!profile &&
+    (differs(selected, profile.documentIds) ||
+      differs(selectedGoals, profile.goalIds) ||
+      differs(selectedSpaces, profile.spaceIds))
+  const unsaved =
+    dirty ||
+    (!profile && !!(selected.size || selectedGoals.size || selectedSpaces.size))
+  const chosen = selected.size + selectedGoals.size + selectedSpaces.size
+  // A conflict list this Theorem does not serve counts as none.
+  const conflictCount = conflicts.data?.length ?? 0
+
+  const isOpen = (panel: PanelId) =>
+    panels[panel] ?? (panel === 'selection' && !profile)
+  const setOpen = (panel: PanelId) => (open: boolean) =>
+    setPanels((previous) => ({ ...previous, [panel]: open }))
+  const show = (panel: PanelId) => {
+    setOpen(panel)(true)
+    document
+      .querySelector<HTMLElement>(`#personal-context-${panel} > summary`)
+      ?.focus()
+  }
+  const panel = (id: PanelId) => ({
+    id: `personal-context-${id}`,
+    open: isOpen(id),
+    onOpenChange: setOpen(id),
+  })
+  const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
   return (
     <SettingsBox>
-      <div className="flex flex-col gap-3 p-3">
+      <StatusLine
+        summary={summarize({
+          saved: !!profile,
+          dirty: unsaved,
+          selectedCount: chosen,
+          conflictCount,
+          remote,
+        })}
+        onShow={show}
+      />
+      <Panel
+        {...panel('selection')}
+        title="What’s included"
+        hint={chosen ? counted(chosen, 'item') : 'Nothing'}
+      >
         <p>
           {selected.size
-            ? `${selected.size} note${selected.size === 1 ? '' : 's'} selected`
+            ? `${counted(selected.size, 'note')} selected`
             : 'No notes selected.'}
         </p>
         <p className="text-sm text-ink-muted">
-          {selectedGoals.size} Goals and {selectedSpaces.size} Spaces selected.
-          Nothing is shared by default.
+          {counted(selectedGoals.size, 'Goal')} and{' '}
+          {counted(selectedSpaces.size, 'Space')} selected. Nothing is shared by
+          default.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant="outline"
+            aria-expanded={showNotes}
             onClick={() => setShowNotes(!showNotes)}
           >
             {showNotes ? 'Hide notes' : 'Choose notes'}
@@ -174,6 +231,7 @@ function Selection({ profile }: { profile: Profile | null }) {
           <Button
             size="sm"
             variant="outline"
+            aria-expanded={showGoals}
             onClick={() => setShowGoals(!showGoals)}
           >
             {showGoals ? 'Hide Goals' : 'Choose Goals'}
@@ -181,59 +239,29 @@ function Selection({ profile }: { profile: Profile | null }) {
           <Button
             size="sm"
             variant="outline"
+            aria-expanded={showSpaces}
             onClick={() => setShowSpaces(!showSpaces)}
           >
             {showSpaces ? 'Hide Spaces' : 'Choose Spaces'}
           </Button>
-          <Button
-            size="sm"
-            disabled={selection.isPending || (!!profile && !dirty)}
-            onClick={() => selection.mutate()}
-          >
-            Save selection
-          </Button>
-          {profile && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!!dirty || preview.isPending}
-              onClick={() => preview.mutate()}
-            >
-              Preview selection
-            </Button>
-          )}
         </div>
         {showNotes && (
           <fieldset className="max-h-48 overflow-auto">
             <legend className="sr-only">Notes to include</legend>
-            {notes.isPending && <p role="status">Loading notes…</p>}
-            {notes.data?.map(({ path, document }) => (
-              <label
-                className="flex items-center gap-2 py-1"
-                key={document.documentId}
-              >
-                <input
-                  type="checkbox"
-                  checked={selected.has(document.documentId)}
-                  onChange={(event) => {
-                    const checked = event.currentTarget.checked
-                    setSelected((previous) => {
-                      const next = new Set(previous)
-                      if (checked) next.add(document.documentId)
-                      else next.delete(document.documentId)
-                      return next
-                    })
-                  }}
-                />
-                <span className="break-all">{path}</span>
-              </label>
+            {notes.isLoading && <p role="status">Loading notes…</p>}
+            {notes.data && !notes.data.length && (
+              <p>There are no notes of your own to include yet.</p>
+            )}
+            {notes.data?.map(({ path, document: note }) => (
+              <Choice
+                key={note.documentId}
+                id={note.documentId}
+                label={path}
+                selected={selected}
+                onChange={setSelected}
+              />
             ))}
           </fieldset>
-        )}
-        {(selection.error || preview.error || notes.error) && (
-          <p role="alert">
-            {describeError(selection.error ?? preview.error ?? notes.error)}
-          </p>
         )}
         {showGoals && (
           <GoalChoices selected={selectedGoals} onChange={setSelectedGoals} />
@@ -244,6 +272,49 @@ function Selection({ profile }: { profile: Profile | null }) {
             onChange={setSelectedSpaces}
           />
         )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={selection.isPending || (!!profile && !dirty)}
+            onClick={() => {
+              setOpen('selection')(true)
+              selection.mutate()
+            }}
+          >
+            Save selection
+          </Button>
+          {profile && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={dirty || preview.isPending}
+              onClick={() => preview.mutate()}
+            >
+              Preview selection
+            </Button>
+          )}
+          {openFolder && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={openFolder.isPending}
+              onClick={() => openFolder.mutate()}
+            >
+              Open existing folder
+            </Button>
+          )}
+        </div>
+        {(selection.error || preview.error || notes.error) && (
+          <p role="alert">
+            {statusOf(selection.error) === 412
+              ? 'The selection was changed somewhere else. Reload this page, then choose again.'
+              : describeError(
+                  selection.error ?? preview.error ?? notes.error,
+                  'Files',
+                )}
+          </p>
+        )}
+        {preview.isPending && <p role="status">Preparing the preview…</p>}
         {!dirty && preview.data && (
           <div className="flex flex-col gap-2">
             <p>
@@ -251,7 +322,7 @@ function Selection({ profile }: { profile: Profile | null }) {
                 ? 'Only these notes can be included. Some selected notes have sources outside the allowed scope.'
                 : 'Only these notes are included in the saved selection.'}
             </p>
-            <ul className="max-h-40 overflow-auto text-sm">
+            <ul className="max-h-40 overflow-auto text-sm wrap-anywhere">
               {preview.data.documents.map(({ path, revision }) => (
                 <li key={path}>
                   {path} · revision {revision.position}
@@ -279,27 +350,56 @@ function Selection({ profile }: { profile: Profile | null }) {
               To create the local Git folder, run this in a terminal with
               Theorem signed in. Choose your own folder path.
             </p>
-            <code className="break-all">
+            <code className="wrap-anywhere">
               theorem vault personal project personal --revision{' '}
               {profile?.revision} ./personal-context
             </code>
           </div>
         )}
-        {openFolder && (
-          <div>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={openFolder.isPending}
-              onClick={() => openFolder.mutate()}
-            >
-              Open existing folder
-            </Button>
-          </div>
+      </Panel>
+      <Panel
+        {...panel('review')}
+        title="Review changes"
+        hint={conflictCount ? `${conflictCount} held` : undefined}
+      >
+        {profile && <ReviewFile profile={profile} />}
+        <h3 className="font-medium">Held conflicts</h3>
+        {conflicts.error && isUnserved(conflicts.error) ? (
+          <p>This Theorem does not keep a list of held conflicts.</p>
+        ) : (
+          <HeldConflicts
+            conflicts={conflicts}
+            documentIds={profile?.documentIds ?? []}
+          />
         )}
-      </div>
-      {profile && <ReviewFile profile={profile} />}
-      {profile && <Remote profile={profile} dirty={!!dirty} />}
+      </Panel>
+      <Panel {...panel('history')} title="History">
+        <History
+          active={isOpen('history')}
+          documentIds={profile?.documentIds ?? []}
+          typedCount={
+            (profile?.goalIds.length ?? 0) + (profile?.spaceIds.length ?? 0)
+          }
+          destination={remote.status.data?.destination}
+        />
+      </Panel>
+      {profile && (
+        <Panel
+          {...panel('sync')}
+          title="Private GitHub sync"
+          hint={
+            remote.status.data?.destination
+              ? remote.status.data.status === 'ready'
+                ? 'On'
+                : 'Paused or waiting'
+              : remote.status.data
+                ? 'Off'
+                : 'Optional'
+          }
+        >
+          <Remote profile={profile} dirty={dirty} remote={remote} />
+        </Panel>
+      )}
     </SettingsBox>
   )
 }
@@ -330,7 +430,7 @@ function Choice({
           })
         }}
       />
-      <span className="break-all">{label}</span>
+      <span className="wrap-anywhere">{label}</span>
     </label>
   )
 }
@@ -356,7 +456,7 @@ function GoalChoices(props: ChoiceProps) {
         onChange={(event) => setQuery(event.target.value)}
       />
       {model.isPending && <p role="status">Loading Goal types…</p>}
-      {model.error && <p role="alert">{describeError(model.error)}</p>}
+      {!!model.error && <p role="alert">{describeError(model.error)}</p>}
       {model.data && !types.length && (
         <p>No Goal type is available in Records.</p>
       )}
@@ -443,194 +543,6 @@ function SpaceChoices(props: ChoiceProps) {
   )
 }
 
-function Remote({ profile, dirty }: { profile: Profile; dirty: boolean }) {
-  const [repository, setRepository] = useState('')
-  const [branch, setBranch] = useState('main')
-  const action = useMutation({
-    mutationFn: (operation: RemoteOperation) =>
-      change<RemoteResult>(root + '/github', 'POST', {
-        schema,
-        profileRevision: profile.revision,
-        operation,
-      }),
-  })
-  const remote = action.data
-  const destination = remote?.destination
-  const previewDigest = remote?.previewDigest
-  const reviewedHead = remote?.status === 'needs_review' ? remote.head : null
-  const canEdit = !dirty && !action.isPending
-  const canPreview =
-    canEdit && repository.trim().includes('/') && !!branch.trim()
-  return (
-    <div className="flex flex-col gap-3 border-t border-separator p-3">
-      <p className="font-medium">Optional private GitHub sync</p>
-      <p className="text-sm text-ink-muted">
-        Use the GitHub account connected above. New destinations get only
-        selected current files, without local Git history. Stopping sync leaves
-        existing commits and copies in place.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label="GitHub repository"
-          placeholder="owner/repository"
-          size="sm"
-          className="w-48"
-          value={repository}
-          onChange={(event) => {
-            setRepository(event.target.value)
-            action.reset()
-          }}
-        />
-        <Input
-          aria-label="Git branch"
-          size="sm"
-          className="w-24"
-          value={branch}
-          onChange={(event) => {
-            setBranch(event.target.value)
-            action.reset()
-          }}
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!canPreview}
-          onClick={() =>
-            action.mutate({
-              type: 'preview',
-              repository: repository.trim(),
-              branch: branch.trim(),
-            })
-          }
-        >
-          Preview destination
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!canPreview}
-          onClick={() =>
-            action.mutate({
-              type: 'create',
-              repository: repository.trim(),
-            })
-          }
-        >
-          Create private repository
-        </Button>
-      </div>
-      {remote?.status === 'preview' && destination && previewDigest && (
-        <div className="flex flex-col gap-2">
-          <p>
-            Private {destination.fullName}, branch {destination.branch}
-          </p>
-          <ul className="max-h-40 overflow-auto text-sm">
-            {Object.keys(remote.files ?? {}).map((path) => (
-              <li key={path}>{path}</li>
-            ))}
-          </ul>
-          <div>
-            <Button
-              size="sm"
-              disabled={!canEdit}
-              onClick={() =>
-                action.mutate({
-                  type: 'connect',
-                  repository: destination.fullName,
-                  branch: destination.branch,
-                  repositoryId: destination.repositoryId,
-                  previewDigest,
-                })
-              }
-            >
-              Enable sync
-            </Button>
-          </div>
-        </div>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={action.isPending}
-          onClick={() => action.mutate({ type: 'status' })}
-        >
-          Check status
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!canEdit}
-          onClick={() => action.mutate({ type: 'sync' })}
-        >
-          Sync now
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!canEdit}
-          onClick={() => action.mutate({ type: 'pull' })}
-        >
-          Review remote changes
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={action.isPending}
-          onClick={() => action.mutate({ type: 'disconnect' })}
-        >
-          Disconnect
-        </Button>
-      </div>
-      {action.isPending && <p role="status">Checking GitHub…</p>}
-      {action.error && <p role="alert">{describeError(action.error)}</p>}
-      {remote && (
-        <p role="status">
-          {remote.status.replaceAll('_', ' ')}
-          {destination && ` · ${destination.fullName}`}
-        </p>
-      )}
-      {!!remote?.changes?.length && (
-        <div>
-          <p>
-            These changes have not been applied. Review and accept supported
-            edits through the local vault.
-          </p>
-          {remote.changes.map(({ path, markdown }) => (
-            <details key={path}>
-              <summary>{path}</summary>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap">
-                {markdown}
-              </pre>
-            </details>
-          ))}
-        </div>
-      )}
-      {reviewedHead && (
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-sm text-ink-muted">
-            After you have accepted the edits, verify that this GitHub revision
-            matches the current selection before resuming sync.
-          </p>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canEdit}
-            onClick={() =>
-              action.mutate({
-                type: 'accept_remote_base',
-                expectedHead: reviewedHead,
-              })
-            }
-          >
-            Verify reviewed revision
-          </Button>
-        </div>
-      )}
-    </div>
-  )
-}
-
 type Candidate = {
   schema: string
   profileRevision: number
@@ -658,6 +570,8 @@ type NoteReview = {
 }
 
 function ReviewFile({ profile }: { profile: Profile }) {
+  const client = useQueryClient()
+  const picker = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File>()
   const reviewed = useMutation({
     mutationFn: async (input: File) => {
@@ -726,22 +640,36 @@ function ReviewFile({ profile }: { profile: Profile }) {
         ...checked,
         reviewedDigest: answer.digest,
       }),
+    // A refusal can follow a partial effect, so the lists are read again
+    // either way.
+    onSettled: () =>
+      Promise.all(
+        ['conflicts', 'revisions', 'content'].map((list) =>
+          client.invalidateQueries({ queryKey: ['personal-context', list] }),
+        ),
+      ),
   })
   const review = reviewed.data
   const plan = review?.answer.plan
-  const canApply =
-    !!plan &&
-    !!review.answer.preview?.length &&
-    !plan.conflicts.length &&
-    !!(
-      plan.edits.length +
+  const changes = plan
+    ? plan.edits.length +
       plan.creations.length +
       plan.deletions.length +
       Object.keys(plan.renames).length
-    )
+    : 0
+  const held = plan?.conflicts.length ?? 0
+  // Nothing is applied unless every change it would apply could be shown.
+  const complete = !changes || !!review?.answer.preview?.length
+  const busy = reviewed.isPending || approved.isPending
+  const discard = () => {
+    setFile(undefined)
+    if (picker.current) picker.current.value = ''
+    reviewed.reset()
+    approved.reset()
+  }
   return (
-    <div className="flex flex-col gap-3 border-t border-separator p-3">
-      <p className="font-medium">Review an edit</p>
+    <div className="flex min-w-0 flex-col gap-3 border-b border-separator pb-3">
+      <h3 className="font-medium">Review an edit</h3>
       <p className="text-sm text-ink-muted">
         Save a proposal with <code>theorem vault personal prepare</code>. It can
         be prepared offline without credentials. Preview the file here before
@@ -749,10 +677,12 @@ function ReviewFile({ profile }: { profile: Profile }) {
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
+          ref={picker}
+          className="max-w-full min-w-0 text-sm"
           type="file"
           aria-label="Personal context review file"
           accept=".json,application/json"
-          disabled={reviewed.isPending || approved.isPending}
+          disabled={busy}
           onChange={(event) => {
             setFile(event.currentTarget.files?.[0])
             reviewed.reset()
@@ -762,16 +692,24 @@ function ReviewFile({ profile }: { profile: Profile }) {
         <Button
           size="sm"
           variant="outline"
-          disabled={!file || reviewed.isPending || approved.isPending}
+          disabled={!file || busy}
           onClick={() => file && reviewed.mutate(file)}
         >
           Preview edit
         </Button>
       </div>
+      {reviewed.isPending && <p role="status">Checking the edit…</p>}
       {(reviewed.error || approved.error) && (
-        <p role="alert">{describeError(reviewed.error ?? approved.error)}</p>
+        <p role="alert">
+          {[409, 412].includes(
+            statusOf(reviewed.error ?? approved.error) ?? 0,
+          ) &&
+            'The selection or a note changed since this file was prepared. Export again, redo the edit and preview it. '}
+          {describeError(reviewed.error ?? approved.error, 'Files')}
+        </p>
       )}
-      {plan && (
+      {/* Once applied or held, the result below and the lists replace the plan. */}
+      {plan && !approved.data && (
         <ul className="text-sm">
           {plan.edits.map((path) => (
             <li key={`edit/${path}`}>Edit {path}</li>
@@ -791,35 +729,36 @@ function ReviewFile({ profile }: { profile: Profile }) {
           ))}
           {plan.conflicts.map(({ path, detail }) => (
             <li key={`conflict/${path}`} role="alert">
-              {path} · {detail}
+              Conflict: {path} · {detail}
             </li>
           ))}
         </ul>
       )}
-      {!!plan?.conflicts.length && (
+      {!!held && !approved.data && (
         <p>
           Keep your local note, compare it with the current source in Files,
-          then produce a new review.
+          then produce a new review. You can also hold the conflicting text here
+          and compare it below.
         </p>
       )}
+      {!approved.data &&
+        plan?.conflicts.map(({ path }) => (
+          <CurrentNote key={path} path={path} />
+        ))}
       {review?.answer.preview?.map((edit) => (
-        <details key={edit.newPath ?? edit.oldPath}>
-          <summary>
+        <details key={edit.newPath ?? edit.oldPath} open={changes === 1}>
+          <summary className="cursor-pointer wrap-anywhere focus-visible:outline-2 focus-visible:outline-focus">
             {edit.newPath ?? edit.oldPath}
             {edit.basePosition !== null && ` · revision ${edit.basePosition}`}
           </summary>
-          <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-            {[
-              ['Before', edit.before],
-              ['Proposed', edit.after],
-            ].map(([label, markdown]) => (
-              <div className="min-w-0" key={label}>
-                <p className="text-sm text-ink-muted">{label}</p>
-                <pre className="max-h-48 overflow-auto whitespace-pre-wrap">
-                  {markdown ?? 'No file'}
-                </pre>
-              </div>
-            ))}
+          <div className="pt-2">
+            <Compare
+              name={edit.newPath ?? edit.oldPath ?? undefined}
+              beforeLabel="Before"
+              afterLabel="Proposed"
+              before={edit.before}
+              after={edit.after}
+            />
           </div>
         </details>
       ))}
@@ -829,24 +768,95 @@ function ReviewFile({ profile }: { profile: Profile }) {
           with its original revision and review it with Theorem Vault.
         </p>
       )}
-      {review && canApply && !approved.data && (
-        <div>
+      {review && !approved.data && (
+        <div className="flex flex-wrap items-start gap-2">
+          {!held && !!changes && complete && (
+            <Button
+              size="sm"
+              disabled={approved.isPending}
+              onClick={() => approved.mutate(review)}
+            >
+              Apply reviewed changes
+            </Button>
+          )}
+          {!!held && complete && (
+            <ConfirmAction
+              label={
+                changes
+                  ? `Apply ${changes} and hold ${held}`
+                  : `Hold ${held} for later`
+              }
+              confirmLabel={changes ? 'Apply and hold' : 'Hold for review'}
+              explanation={
+                changes
+                  ? 'The changes shown above are applied. The conflicting edits are not; Theorem keeps their text for you to compare.'
+                  : 'No note changes. Theorem keeps the conflicting text for you to compare.'
+              }
+              disabled={approved.isPending}
+              onConfirm={() => approved.mutate(review)}
+            />
+          )}
           <Button
             size="sm"
+            variant="ghost"
             disabled={approved.isPending}
-            onClick={() => approved.mutate(review)}
+            onClick={discard}
           >
-            Apply reviewed changes
+            Discard review
           </Button>
         </div>
       )}
-      {approved.data && (
-        <p role="status">
-          {approved.data.conflicts.length
-            ? 'The owner recorded conflicts. Your local files were not changed.'
-            : 'Theorem applied the reviewed changes. Refresh the local folder when ready.'}
-        </p>
-      )}
+      {approved.data && <p role="status">{outcome(approved.data)}</p>}
     </div>
+  )
+}
+
+function outcome(result: {
+  changed: number
+  created: number
+  renamed: number
+  quarantined: unknown[]
+  conflicts: unknown[]
+}) {
+  const held = result.conflicts.length
+  if (!held)
+    return 'Theorem applied the reviewed changes. Refresh the local folder when ready.'
+  const applied =
+    result.changed + result.created + result.renamed + result.quarantined.length
+  return `${
+    applied
+      ? `Theorem applied ${counted(applied)} and held ${held}`
+      : `Theorem held ${counted(held)}`
+  } for review below. Your local files were not changed.`
+}
+
+const counted = (n: number) => `${n} ${n === 1 ? 'change' : 'changes'}`
+
+/** What Theorem holds at a conflicting path, before anything is held. */
+function CurrentNote({ path }: { path: string }) {
+  const current = useQuery({
+    queryKey: personalKeys.content(path),
+    retry: false,
+    queryFn: () => readNote(path),
+  })
+  return (
+    <details>
+      <summary className="cursor-pointer text-sm wrap-anywhere focus-visible:outline-2 focus-visible:outline-focus">
+        Current text in Theorem: {path}
+      </summary>
+      {current.isLoading && <p role="status">Reading the current note…</p>}
+      {current.error && (
+        <p role="alert">{describeError(current.error, 'Files')}</p>
+      )}
+      {current.data !== undefined && (
+        <pre
+          tabIndex={0}
+          aria-label={`${path}, current text`}
+          className="mt-2 max-h-48 overflow-auto rounded-md border border-separator p-2 text-xs wrap-break-word whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          {current.data?.text ?? 'Nothing is at this path now.'}
+        </pre>
+      )}
+    </details>
   )
 }

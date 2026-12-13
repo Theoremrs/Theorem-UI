@@ -1,0 +1,176 @@
+// SOURCING: native <details> for disclosure (keyboard and screen reader support
+// without script), ui/text-diff for the change view, ui/button for actions.
+import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Icon } from '@/components/icons'
+import { Button } from '@/components/ui/button'
+import { TextDiff } from '@/components/ui/text-diff'
+
+export function Panel({
+  id,
+  title,
+  hint,
+  open,
+  onOpenChange,
+  children,
+}: {
+  id: string
+  title: string
+  hint?: ReactNode
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  children: ReactNode
+}) {
+  return (
+    <details
+      id={id}
+      open={open}
+      className="group"
+      onToggle={(event) => {
+        if (event.currentTarget.open !== open)
+          onOpenChange(event.currentTarget.open)
+      }}
+    >
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-0.5 p-3 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
+        <Icon.ChevronRight
+          aria-hidden="true"
+          className="size-4 shrink-0 text-ink-muted transition-transform group-open:rotate-90 motion-reduce:transition-none"
+        />
+        <span className="font-medium">{title}</span>
+        {hint && (
+          <span className="ms-auto min-w-0 text-sm text-ink-muted">{hint}</span>
+        )}
+      </summary>
+      <div className="flex min-w-0 flex-col gap-3 px-3 pb-3">{children}</div>
+    </details>
+  )
+}
+
+function Exact({ label, text }: { label: string; text: string | null }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-sm text-ink-muted">{label}</p>
+      <pre
+        tabIndex={0}
+        aria-label={`${label}, exact text`}
+        className="max-h-48 overflow-auto rounded-md border border-separator p-2 text-xs wrap-break-word whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
+      >
+        {text ?? 'No file'}
+      </pre>
+    </div>
+  )
+}
+
+/** Both texts exactly as the owner gave them, then what differs between them. */
+export function Compare({
+  before,
+  after,
+  beforeLabel,
+  afterLabel,
+  name,
+}: {
+  before: string | null
+  after: string | null
+  beforeLabel: string
+  afterLabel: string
+  name?: string
+}) {
+  const [showDiff, setShowDiff] = useState(false)
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+        <Exact label={beforeLabel} text={before} />
+        <Exact label={afterLabel} text={after} />
+      </div>
+      {before !== null && after !== null && before !== after && (
+        <>
+          <div>
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-expanded={showDiff}
+              onClick={() => setShowDiff(!showDiff)}
+            >
+              {showDiff ? 'Hide line changes' : 'Show line changes'}
+            </Button>
+          </div>
+          {showDiff && <TextDiff before={before} after={after} name={name} />}
+        </>
+      )}
+    </div>
+  )
+}
+
+/**
+ * An action that takes a second, explicit step. The explanation is read where
+ * the second button appears, and focus moves to it, so a keyboard lands there.
+ */
+export function ConfirmAction({
+  label,
+  confirmLabel,
+  explanation,
+  disabled,
+  onConfirm,
+}: {
+  label: string
+  confirmLabel: string
+  explanation: ReactNode
+  disabled?: boolean
+  onConfirm: () => void
+}) {
+  const [asking, setAsking] = useState(false)
+  const confirm = useRef<HTMLButtonElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const returning = useRef(false)
+  useEffect(() => {
+    if (asking) confirm.current?.focus()
+    else if (returning.current) trigger.current?.focus()
+    returning.current = false
+  }, [asking])
+  const close = () => {
+    returning.current = true
+    setAsking(false)
+  }
+  if (!asking)
+    return (
+      <Button
+        ref={trigger}
+        size="sm"
+        variant="outline"
+        disabled={disabled}
+        onClick={() => setAsking(true)}
+      >
+        {label}
+      </Button>
+    )
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex basis-full flex-col gap-2 rounded-md border border-separator p-2"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.stopPropagation()
+        close()
+      }}
+    >
+      <p className="text-sm">{explanation}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          ref={confirm}
+          size="sm"
+          disabled={disabled}
+          onClick={() => {
+            close()
+            onConfirm()
+          }}
+        >
+          {confirmLabel}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={close}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  )
+}

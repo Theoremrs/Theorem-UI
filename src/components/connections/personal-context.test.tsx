@@ -79,6 +79,11 @@ test('a scoped offline file is previewed before any native application', async (
       })
     if (pathname.endsWith('/bootstrap'))
       return Response.json({ csrfToken: 'test-csrf' })
+    // The status line and the held conflicts are read on arrival.
+    if (pathname.endsWith('/github'))
+      return Response.json({ status: 'local_only' })
+    if (pathname === '/api/files/v1/archive/conflicts')
+      return Response.json({ conflicts: [] })
     operations.push({ path: pathname, body: await request.json() })
     if (pathname === `${scoped}/reviews`)
       return Response.json({
