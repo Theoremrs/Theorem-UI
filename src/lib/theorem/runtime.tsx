@@ -1134,7 +1134,8 @@ function useTheoremThreadRuntime() {
             ...options,
             runConfig:{...options.runConfig,custom:{...custom,theoremTurnOptions:{...configured,...added}}},
           } : options
-          const turn = runTurn(remoteId,composed,modelTurnOptions,()=>{
+          // An agent runtime's model belongs to its session; the server refuses a turn that names one.
+          const turn = runTurn(remoteId,composed,runtime === 'theorem' ? modelTurnOptions : undefined,()=>{
             // Recovery replays its saved request; only a newly accepted send consumes these references.
             if (!given) useComposerReferences.getState().consumeForDraft(draft, references)
             consumePendingStyle(remoteId, style.responseStyle, queryClient)

@@ -23,6 +23,7 @@ import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
 import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
 import { acpTurnOptions, ensureAcpBinding, useChosenRuntime } from './agent-runtime'
+import { usePickedModels } from './models'
 import {
   bootstrap,
   mutateThread,
@@ -1958,7 +1959,7 @@ async function mountedConversation(threadId: string) {
       }),
     ),
   )
-  await waitFor(() => aui?.threadListItem().getState().remoteId === threadId)
+  await waitFor(() => aui.threadListItem().getState().remoteId === threadId)
   return {
     queryClient,
     send: async (text: string) => {
@@ -1987,6 +1988,27 @@ test('a Codex send starts one session for the conversation and carries its exact
   })
   expect(useChosenRuntime.getState().chosen[threadId]?.sessions.codex).toEqual({ sessionId: 'acp-session-1', workspaceId: 'ws-1' })
   chat.queryClient.clear()
+})
+
+test('a Codex send leaves out the picked model, which the bound session owns', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  usePickedModels.setState({ selected: 'openrouter/deepseek/picked' })
+  try {
+    useChosenRuntime.getState().choose(threadId, 'codex')
+    const chat = await mountedConversation(threadId)
+    await chat.send('First')
+    await waitFor(() => sends.length === 1)
+    // live: chat_acp_selection_mismatch when an ACP run names a model
+    expect(sends[0]?.regime).toBe('acp')
+    expect(sends[0]?.model).toBeUndefined()
+    useChosenRuntime.getState().choose(threadId, 'theorem')
+    await chat.send('Second')
+    await waitFor(() => sends.length === 2)
+    expect(sends[1]?.model).toEqual({ provider: 'openrouter', model: 'deepseek/picked' })
+    chat.queryClient.clear()
+  } finally {
+    usePickedModels.setState({ selected: undefined })
+  }
 })
 
 test('the second send reuses the conversation session instead of starting another', async () => {
@@ -2023,6 +2045,36 @@ test('a double submit shares one session start', async () => {
   ])
   expect(acpStarts).toHaveLength(1)
   expect(first.acpBinding).toEqual(second.acpBinding)
+})
+
+test('a folder chosen before the first send is where the session runs', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  useChosenRuntime.getState().setFolder(threadId, '  /Users/me/Code/repo  ')
+  await acpTurnOptions(threadId, 'codex', undefined)
+  expect(acpStarts).toEqual([{ agentId: 'codex', projectId: 'project', cwd: '/Users/me/Code/repo' }])
+})
+
+test('a blank folder sends no cwd, so the server picks the workspace', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  useChosenRuntime.getState().setFolder(threadId, '   ')
+  expect(useChosenRuntime.getState().chosen[threadId]?.folder).toBeUndefined()
+  await acpTurnOptions(threadId, 'codex', undefined)
+  expect(acpStarts).toEqual([{ agentId: 'codex', projectId: 'project' }])
+})
+
+test('the folder is fixed once the conversation has a session, so every runtime shares it', async () => {
+  const threadId = `thread-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(threadId, 'codex')
+  useChosenRuntime.getState().setFolder(threadId, '/repo/a')
+  await acpTurnOptions(threadId, 'codex', undefined)
+  useChosenRuntime.getState().setFolder(threadId, '/repo/b')
+  expect(useChosenRuntime.getState().chosen[threadId]?.folder).toBe('/repo/a')
+  acpAgents = acpAgents.map((agent) => ({ ...agent, available: true, unavailableReason: undefined }))
+  useChosenRuntime.getState().choose(threadId, 'claude')
+  await acpTurnOptions(threadId, 'claude', undefined)
+  expect(acpStarts.map((start) => start.cwd)).toEqual(['/repo/a', '/repo/a'])
 })
 
 test('a runtime the host cannot run starts no session and says why', async () => {

@@ -33,6 +33,12 @@ type Chosen = {
   /** The session this conversation uses for each runtime, once one exists. */
   sessions: Partial<Record<AgentRuntimeId, AcpSessionRef>>
   settings?: RuntimeSettings
+  /**
+   * The absolute folder its sessions run in (sent as `cwd`). Only a local host
+   * accepts one, and the server refuses a path outside its allowed roots.
+   * Unset: the server's own workspace for the conversation.
+   */
+  folder?: string
 }
 
 interface ChosenRuntimeState {
@@ -40,6 +46,8 @@ interface ChosenRuntimeState {
   /** `null` or `'theorem'` returns the conversation to Theorem. */
   choose: (conversation: string, runtime: RuntimeChoice | null) => void
   setSettings: (conversation: string, settings: RuntimeSettings | undefined) => void
+  /** Ignored once the conversation has a session: a session's folder never changes. */
+  setFolder: (conversation: string, folder: string) => void
   bindSession: (conversation: string, runtime: AgentRuntimeId, session: AcpSessionRef) => void
   adopt: (local: string, durable: string) => void
 }
@@ -69,6 +77,14 @@ export const useChosenRuntime = create<ChosenRuntimeState>()(
           const current = state.chosen[conversation]
           if (!current) return state
           return { chosen: { ...state.chosen, [conversation]: { ...current, settings } } }
+        }),
+      setFolder: (conversation, folder) =>
+        set((state) => {
+          const current = state.chosen[conversation]
+          if (!current || hasSessions(current)) return state
+          const next = { ...current, folder: folder.trim() || undefined }
+          if (!next.folder) delete next.folder
+          return { chosen: { ...state.chosen, [conversation]: next } }
         }),
       bindSession: (conversation, runtime, session) =>
         set((state) => {
@@ -210,13 +226,14 @@ export function ensureAcpBinding(
 
 async function startSession(conversation: string, runtime: AgentRuntimeId) {
   const { thread } = await theorem().chat.threads.get({ threadId: conversation })
-  const settings = useChosenRuntime.getState().chosen[conversation]?.settings
+  const { settings, folder } = useChosenRuntime.getState().chosen[conversation] ?? {}
   const has = settings && (settings.model || settings.effort)
   return mutate((headers) =>
     theorem().acp.start({
       ...headers,
       agentId: runtime,
       projectId: thread.projectId,
+      ...(folder ? { cwd: folder } : {}),
       ...(has ? { settings } : {}),
     }),
   )

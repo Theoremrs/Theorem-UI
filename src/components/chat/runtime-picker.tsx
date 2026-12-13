@@ -1,7 +1,7 @@
-// SOURCING: coss ui Menu over Base UI Menu (MenuRadioGroup / MenuRadioItem for the one choice, as the effort menu beside it; opening it changes nothing until an item is chosen), lib/theorem/agent-runtime (the runtime each conversation chose and what this host can run, from GET /api/chat/v1/acp/agents)
+// SOURCING: coss ui Menu over Base UI Menu and coss Popover + Input (the folder a runtime's sessions run in, sent as the session's cwd) (MenuRadioGroup / MenuRadioItem for the one choice, as the effort menu beside it; opening it changes nothing until an item is chosen), lib/theorem/agent-runtime (the runtime each conversation chose and what this host can run, from GET /api/chat/v1/acp/agents)
 import { useAuiState } from '@assistant-ui/react'
 import { useState } from 'react'
-import type { FC } from 'react'
+import type { FC, FormEvent } from 'react'
 import {
   Menu,
   MenuGroup,
@@ -11,6 +11,9 @@ import {
   MenuRadioItem,
   MenuTrigger,
 } from '@/components/coss/menu'
+import { Input } from '@/components/coss/input'
+import { Popover, PopoverPopup, PopoverTrigger } from '@/components/coss/popover'
+import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/icons'
 import {
   RUNTIME_CHOICES,
@@ -86,5 +89,77 @@ export const RuntimePicker: FC = () => {
         </MenuGroup>
       </MenuPopup>
     </Menu>
+  )
+}
+
+const lastSegment = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
+
+/**
+ * The folder Claude Code or Codex works in for this conversation, sent as the
+ * session's `cwd` when its first session starts. Only a local host accepts a
+ * folder, and only inside the roots it allows; the server says so when it
+ * refuses. Once a session exists its folder is fixed, so it is shown, not edited.
+ */
+export const RuntimeFolder: FC = () => {
+  const { local, conversation } = useRuntimeKeys()
+  const runtime = useChosenRuntime((s) => (s.chosen[conversation] ?? s.chosen[local])?.runtime ?? 'theorem')
+  const chosen = useChosenRuntime((s) => s.chosen[conversation])
+  const setFolder = useChosenRuntime((s) => s.setFolder)
+  const [open, setOpen] = useState(false)
+  if (runtime === 'theorem') return null
+  const folder = chosen?.folder
+  const fixed = Object.keys(chosen?.sessions ?? {}).length > 0
+  const save = (value: string) => {
+    setFolder(conversation, value)
+    setOpen(false)
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        aria-label={folder ? `Folder: ${folder}` : 'Folder: default'}
+        data-runtime-folder-trigger=""
+        className="flex h-8 max-w-40 shrink-0 items-center gap-1 rounded-md px-2 text-sm text-ink-muted transition-colors duration-100 outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink"
+      >
+        <span className="truncate">{folder ? lastSegment(folder) : 'Default folder'}</span>
+      </PopoverTrigger>
+      <PopoverPopup side="bottom" align="end" className="w-80">
+        <FolderForm key={String(open)} runtime={runtime} folder={folder} fixed={fixed} onSave={save} />
+      </PopoverPopup>
+    </Popover>
+  )
+}
+
+function FolderForm(props: { runtime: RuntimeChoice; folder: string | undefined; fixed: boolean; onSave: (value: string) => void }) {
+  const [draft, setDraft] = useState(props.folder ?? '')
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    props.onSave(draft)
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-2">
+      <label htmlFor="runtime-folder" className="text-sm text-ink">
+        Folder {runtimeLabel(props.runtime)} works in
+      </label>
+      <Input
+        id="runtime-folder"
+        name="runtime-folder"
+        value={draft}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        placeholder="/absolute/path/on/this/host"
+        readOnly={props.fixed}
+        autoComplete="off"
+        spellCheck={false}
+      />
+      <p className="text-xs text-ink-muted">
+        {props.fixed
+          ? 'This conversation already has a session, and a session keeps its folder.'
+          : 'Leave it empty to use Theorem’s workspace. Only a local host accepts a folder.'}
+      </p>
+      {!props.fixed && (
+        <Button type="submit" size="sm" className="self-end">
+          Save
+        </Button>
+      )}
+    </form>
   )
 }

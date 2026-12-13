@@ -150,3 +150,46 @@ test('a ready runtime does not block the send', async () => {
   await waitFor(() => sent.length)
   expect(sent).toHaveLength(1)
 })
+
+const folderTrigger = (container: HTMLElement) =>
+  container.querySelector<HTMLElement>('[data-runtime-folder-trigger]')
+const folderInput = () => document.querySelector<HTMLInputElement>('input[name="runtime-folder"]')
+
+function typeInto(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  setter.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+test('a Theorem conversation shows no folder control', async () => {
+  const { container } = await mount(<Harness sent={[]} />)
+  expect(folderTrigger(container)).toBeNull()
+})
+
+test('an agent runtime takes a folder for its sessions, and saving it starts nothing', async () => {
+  const { container } = await mount(<Harness sent={[]} runtime="codex" />)
+  await waitFor(() => folderTrigger(container))
+  expect(folderTrigger(container)!.textContent).toContain('Default folder')
+  await click(folderTrigger(container)!)
+  await waitFor(() => folderInput())
+  await act(async () => typeInto(folderInput()!, '/Users/me/Code/repo'))
+  await act(async () => {
+    folderInput()!.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  await waitFor(() => folderTrigger(container)!.textContent.includes('repo'))
+  expect(useChosenRuntime.getState().chosen[conversation]?.folder).toBe('/Users/me/Code/repo')
+  expect(requests.some(({ method }) => method !== 'GET')).toBe(false)
+})
+
+test('once the conversation has a session its folder is shown and cannot be changed', async () => {
+  const { container } = await mount(<Harness sent={[]} runtime="codex" />)
+  await waitFor(() => folderTrigger(container))
+  await act(async () => {
+    useChosenRuntime.getState().setFolder(conversation, '/repo/a')
+    useChosenRuntime.getState().bindSession(conversation, 'codex', { sessionId: 's', workspaceId: 'w' })
+  })
+  await click(folderTrigger(container)!)
+  await waitFor(() => folderInput())
+  expect(folderInput()!.value).toBe('/repo/a')
+  expect(folderInput()!.readOnly).toBe(true)
+})
