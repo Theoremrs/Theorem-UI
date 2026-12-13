@@ -19,7 +19,7 @@ const partItem = (part: Part, name: string): Item =>
   withPart({ kind: PART_KIND, body: { at: 'inline', value: '' }, meta: { name } }, part)
 
 /** An empty part: no script and no features yet. */
-export const newPartItem = (): Item => partItem({ script: '', parameters: [] }, 'Part')
+export const newPartItem = (): Item => partItem({ script: '', parameters: [] }, 'Object')
 
 /** A part whose CADrs document imports `file`. */
 export async function partItemFrom(file: File): Promise<Item> {

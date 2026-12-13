@@ -133,7 +133,7 @@ function solid(geometry: BufferGeometry): Object3D {
 /** A part's solid from the kernel's triangles and edges, turned from Z up to Y up. */
 function partObject(url: string): Object3D {
   const bodies = partMesh(url)
-  if (!bodies?.length) throw new Error('The part has no solid')
+  if (!bodies?.length) throw new Error('The object has no solid')
   const group = new Group()
   for (const body of bodies) {
     const geometry = new BufferGeometry()

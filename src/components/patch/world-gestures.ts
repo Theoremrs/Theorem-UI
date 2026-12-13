@@ -156,7 +156,6 @@ export function useWorldGestures<TNode extends FlowNode>({
         }
       | { kind: 'wire'; start: Point; from: WireFrom; origin: Point; pointer: number }
       | undefined
-    let swallowMenu = false
 
     const local = (event: { clientX: number; clientY: number }): Point => {
       const rect = element.getBoundingClientRect()
@@ -167,7 +166,12 @@ export function useWorldGestures<TNode extends FlowNode>({
       y: event.clientY,
     })
 
+    /** The button a gesture is held with: the secondary one orbits. */
+    const held = (kind: NonNullable<typeof gesture>['kind']) => (kind === 'orbit' ? 2 : 1)
+
     const onPointerDown = (event: PointerEvent) => {
+      // A gesture whose button is no longer down ended out of earshot; this press is new.
+      if (gesture && (event.buttons & held(gesture.kind)) === 0) finish(event, false)
       if (gesture) return
       const target = event.target as HTMLElement | null
       if (!target || isEditableFocusTarget(target)) return
@@ -247,6 +251,12 @@ export function useWorldGestures<TNode extends FlowNode>({
 
     const onPointerMove = (event: PointerEvent) => {
       if (!gesture || event.pointerId !== gesture.pointer) return
+      // The button came up where this surface never heard it (a menu, another window):
+      // the gesture ends there rather than following a pointer nobody is holding.
+      if ((event.buttons & held(gesture.kind)) === 0) {
+        finish(event, false)
+        return
+      }
       const dx = event.clientX - gesture.start.x
       const dy = event.clientY - gesture.start.y
       const far = Math.hypot(dx, dy) >= MOVED
@@ -314,10 +324,7 @@ export function useWorldGestures<TNode extends FlowNode>({
         element.releasePointerCapture(event.pointerId)
       switch (ended.kind) {
         case 'orbit':
-          if (ended.moved) {
-            swallowMenu = true
-            if (cancelled) setCamera(ended.camera)
-          }
+          if (ended.moved && cancelled) setCamera(ended.camera)
           return
         case 'pan':
           return
@@ -374,10 +381,23 @@ export function useWorldGestures<TNode extends FlowNode>({
         true,
       )
     }
+    // The secondary button orbits, so the browser's menu never opens over the canvas.
+    // On macOS it opens as the button goes down, before any drag could start, and then
+    // the button's release never arrives. Text fields keep it, for copy and paste.
     const onContextMenu = (event: MouseEvent) => {
-      if (!swallowMenu) return
-      swallowMenu = false
+      if (isEditableFocusTarget(event.target as HTMLElement | null)) return
       event.preventDefault()
+    }
+    const onBlur = () => {
+      if (!gesture) return
+      finish(
+        new PointerEvent('pointercancel', {
+          pointerId: gesture.pointer,
+          clientX: gesture.start.x,
+          clientY: gesture.start.y,
+        }),
+        true,
+      )
     }
     const onWheel = (event: WheelEvent) => {
       if (!live.current.tilted) return
@@ -415,7 +435,9 @@ export function useWorldGestures<TNode extends FlowNode>({
     element.addEventListener('contextmenu', onContextMenu, true)
     element.addEventListener('wheel', onWheel, { passive: false, capture: true })
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('blur', onBlur)
     return () => {
+      window.removeEventListener('blur', onBlur)
       element.removeEventListener('pointerdown', onPointerDown, true)
       element.removeEventListener('pointermove', onPointerMove)
       element.removeEventListener('pointerup', onPointerUp)
@@ -509,7 +531,11 @@ export function useWorldGestures<TNode extends FlowNode>({
     draft,
     showView,
     viewKey,
-    /** React Flow's own gestures, off while the canvas is tilted. */
+    /**
+     * React Flow's own gestures, off while the canvas is tilted. The plan view names
+     * them on again: React Flow skips a prop that becomes undefined, so leaving them
+     * out kept the tilted view's `false` and a wire could not be drawn after a tilt.
+     */
     flowProps: tilted
       ? {
           panOnDrag: false,
@@ -520,6 +546,12 @@ export function useWorldGestures<TNode extends FlowNode>({
           nodesConnectable: false,
           selectionKeyCode: null,
         }
-      : {},
+      : {
+          panOnDrag: true,
+          zoomOnScroll: true,
+          zoomOnPinch: true,
+          nodesDraggable: true,
+          nodesConnectable: true,
+        },
   }
 }

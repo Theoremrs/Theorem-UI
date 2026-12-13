@@ -765,14 +765,14 @@ function Canvas({
     [edit, store],
   )
 
-  // A part made from nothing: an input holding an empty part, opened on its features.
+  // An object made from nothing: an input holding an empty part, opened on its features.
   const partStarts = (place: PaletteState) => {
     const input = catalog.find((spec) => spec.id === INPUT_OPERATOR)
     if (!input) return []
     return [
       {
         key: 'part',
-        title: 'New part',
+        title: 'New object',
         spec: input,
         onPick: () => {
           addHeld([newPartItem()], place.flow, { open: true })

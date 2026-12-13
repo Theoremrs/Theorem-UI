@@ -101,7 +101,7 @@ export function MadePart({
   const problem = problemOf(run)
   const nothingMade = solid !== undefined && solid.bodies.length === 0
   const scripted = part.script.trim() !== ''
-  const empty = scripted ? 'The script made nothing' : 'Empty part'
+  const empty = scripted ? 'The script made nothing' : 'Empty object'
   return (
     <ModelStand
       node={owner}
@@ -374,7 +374,7 @@ export function PartStand({
   const problem = problemOf(run)
   const nothingMade = solid !== undefined && solid.bodies.length === 0
   const scripted = part.script.trim() !== ''
-  const empty = scripted ? 'The script made nothing' : 'Empty part'
+  const empty = scripted ? 'The script made nothing' : 'Empty object'
 
   return (
     <>

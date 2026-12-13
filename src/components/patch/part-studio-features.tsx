@@ -66,7 +66,7 @@ export function StudioFeatures({
   return (
     <ul
       role="list"
-      aria-label="Part Studio features"
+      aria-label="Features"
       className="col-span-2 m-0 flex list-none flex-col p-0"
     >
       {features.map((feature) => {
