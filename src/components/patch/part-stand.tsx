@@ -4,15 +4,14 @@
 // on the canvas is an input like any other: at rest its solid stands on the ground and
 // nothing else; chosen, its dossier opens flat on the ground under it with its first few
 // parameters, and the faces its lengths move carry a handle to drag. Double-clicking a face
-// of the solid brings that face's parameters onto the dossier. Nothing here knows a shape.
+// of the solid brings that face's parameters onto the dossier. The features a person adds
+// are CADrs's (part-studio-features.tsx): one waiting for a face or an edge takes the next
+// press on the solid. Nothing here knows a shape.
 import { useStoreApi } from '@xyflow/react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { openInCadrs, useCadrsSaves } from '@/lib/patch/cadrs-session'
-import { itemName } from '@/lib/patch/kinds'
 import { pickPart, useModelSpots } from '@/lib/patch/models'
-import { usePatch } from '@/lib/patch/store'
 import type { ModelMark, ShownMark } from '@/lib/patch/models'
 import { humanName, parameterLabel, partWithValue, unitOf, withPart } from '@/lib/patch/part'
 import type { Part } from '@/lib/patch/part'
@@ -20,7 +19,10 @@ import { faceKey } from '@/lib/patch/part-compute'
 import type { PartHandle } from '@/lib/patch/part-compute'
 import type { FeatureList as Features } from '@/lib/patch/part-features'
 import { withNewSketch, withSketch } from '@/lib/patch/part-sketch'
-import { usePartSolid } from '@/lib/patch/part-run'
+import { editPartStudio, studioAddable, usePartSolid } from '@/lib/patch/part-run'
+import { pickedRef } from '@/lib/patch/studio-form'
+import { SCRIPT_FILE } from '@/lib/patch/studio'
+import type { StudioAddable, StudioBody, StudioEdit, StudioFeature } from '@/lib/patch/studio'
 import type { Item, JsonValue, Node } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
 import { ModelStand } from './model-stand'
@@ -29,6 +31,9 @@ import type { Live, Panel } from './part-dossier'
 import { FeatureList } from './part-feature-list'
 import { PartScript } from './part-script'
 import { PartSketchEditor } from './part-sketch-editor'
+import { openAsked } from './canvas-actions'
+import { StudioFeatures } from './part-studio-features'
+import type { Arming } from './part-studio-features'
 
 /** The parameters a part's dossier opens with: the first ones its script names. */
 const FIRST_SHOWN = 3
@@ -99,6 +104,8 @@ export function MadePart({
   const frame = useFrame(solid)
   const problem = problemOf(run)
   const nothingMade = solid !== undefined && solid.bodies.length === 0
+  const scripted = part.script.trim() !== ''
+  const empty = scripted ? 'The script made nothing' : 'Empty part'
   return (
     <ModelStand
       node={owner}
@@ -109,10 +116,11 @@ export function MadePart({
       spotKey={spotKey}
       frame={frame}
       problem={
-        nothingMade || (run.state === 'failed' && !solid)
-          ? (problem ?? 'The script made nothing')
+        (nothingMade && scripted) || (run.state === 'failed' && !solid)
+          ? (problem ?? empty)
           : undefined
       }
+      empty={nothingMade && !scripted && !problem ? empty : undefined}
     />
   )
 }
@@ -155,6 +163,22 @@ export function PartStand({
   // The drawn sketch open in the dossier, and the sketch while a point of it is dragged.
   const [sketchName, setSketchName] = useState<string | null>(null)
   const [liveSketch, setLiveSketch] = useState<JsonValue | null>(null)
+  // The Part Studio feature whose form is open, and a pick waiting for a press on the solid.
+  const [openStudio, setOpenStudio] = useState<string | null>(null)
+  const [arming, setArming] = useState<Arming>(null)
+  // Made from the node list, the part opens chosen, on its features.
+  const flow = useStoreApi()
+  const opening = useRef(false)
+  useEffect(() => {
+    if (!openAsked(node.id)) return
+    opening.current = true
+    flow.getState().addSelectedNodes([node.id])
+  }, [flow, node.id])
+  useEffect(() => {
+    if (!selected || !opening.current) return
+    opening.current = false
+    setPanel('features')
+  }, [selected])
   useEffect(() => {
     if (selected) return
     setClosed(false)
@@ -165,6 +189,8 @@ export function PartStand({
     setLiveScript(null)
     setSketchName(null)
     setLiveSketch(null)
+    setOpenStudio(null)
+    setArming(null)
   }, [selected])
   // Pressed anywhere on its node while the dossier is closed, the part opens it again.
   useEffect(() => {
@@ -196,7 +222,6 @@ export function PartStand({
 
   // Double-clicking a face of the solid, anywhere it is drawn on this canvas, chooses the
   // part and brings that face's parameters onto its dossier.
-  const flow = useStoreApi()
   const firstShown = part.parameters.slice(0, FIRST_SHOWN).map((p) => p.name)
   const latest = useRef({ solid, selected, firstShown })
   latest.current = { solid, selected, firstShown }
@@ -265,19 +290,69 @@ export function PartStand({
     const held = withPart(item, next)
     onChange(items.map((was) => (was === item ? held : was)))
   }
-  // The CADrs app's saves land on the part as the canvas holds it when they arrive.
+  // An edit of the Part Studio lands on the part as the canvas holds it when it is done.
   const held = useRef({ item, items, part, onChange })
   useEffect(() => {
     held.current = { item, items, part, onChange }
   })
-  // A canvas's node ids are its own: the CADrs window belongs to this canvas's node.
-  const patchId = usePatch((state) => state.patchId)
-  const cadrsKey = `${patchId ?? ''}/${node.id}`
-  useCadrsSaves(cadrsKey, part, (cadrs) => {
+  const editStudio = async (edit: StudioEdit) => {
+    const { cadrs, added } = await editPartStudio(held.current.part, edit)
     const now = held.current
     const next = withPart(now.item, { ...now.part, cadrs })
     now.onChange(now.items.map((was) => (was === now.item ? next : was)))
-  })
+    if (added) setOpenStudio(added)
+  }
+  const editRef = useRef(editStudio)
+  editRef.current = editStudio
+  const [addable, setAddable] = useState<Array<StudioAddable>>([])
+  useEffect(() => {
+    if (panel !== 'features' || addable.length) return
+    let gone = false
+    studioAddable().then(
+      (list) => {
+        if (!gone) setAddable(list)
+      },
+      () => {},
+    )
+    return () => {
+      gone = true
+    }
+  }, [addable.length, panel])
+  // A pick waiting: the next press on the solid gives the feature the face or edge under it.
+  useEffect(() => {
+    if (!arming) return
+    const press = (event: MouseEvent) => {
+      const now = latest.current.solid
+      const target = event.target as Element | null
+      if (!now?.bodies.length || !target || target.closest('.td-part, button, input')) return
+      const hit = pickPart(spotKey, event.clientX, event.clientY)
+      const body = hit && (now.bodies[hit.body] as StudioBody | undefined)
+      const face = hit && body?.triangleFaces[hit.triangle]
+      if (!hit || !body?.part || face === undefined) return
+      const value = pickedRef(body, face, hit.point, arming.pick.takes)
+      if (!value) return
+      event.preventDefault()
+      event.stopPropagation()
+      const { id, pick } = arming
+      if (pick.single) setArming(null)
+      void editRef.current(
+        pick.single
+          ? { op: 'set', id, sets: [[pick.path, value]] }
+          : { op: 'push', id, path: pick.path, value },
+      ).catch(() => {})
+    }
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setArming(null)
+    }
+    document.addEventListener('click', press, true)
+    document.addEventListener('keydown', escape, true)
+    return () => {
+      document.removeEventListener('click', press, true)
+      document.removeEventListener('keydown', escape, true)
+    }
+  }, [arming, spotKey])
   const commitSketch = (name: string, sketch: JsonValue) => {
     setLiveSketch(null)
     commitPart(withSketch(part, name, sketch))
@@ -302,6 +377,8 @@ export function PartStand({
 
   const problem = problemOf(run)
   const nothingMade = solid !== undefined && solid.bodies.length === 0
+  const scripted = part.script.trim() !== ''
+  const empty = scripted ? 'The script made nothing' : 'Empty part'
 
   return (
     <>
@@ -315,10 +392,11 @@ export function PartStand({
         frame={frame}
         marks={marks}
         problem={
-          nothingMade || (run.state === 'failed' && !solid)
-            ? (problem ?? 'The script made nothing')
+          (nothingMade && scripted) || (run.state === 'failed' && !solid)
+            ? (problem ?? empty)
             : undefined
         }
+        empty={nothingMade && !scripted && !problem ? empty : undefined}
       />
       {selected && !closed && (
         <PartDossier
@@ -336,17 +414,10 @@ export function PartStand({
           onClose={() => setClosed(true)}
           panel={panel}
           onPanel={setPanel}
-          onCadrs={() =>
-            openInCadrs(
-              cadrsKey,
-              part,
-              typeof item.meta?.name === 'string' || !node.label ? itemName(item) : node.label,
-            )
-          }
         >
-          {panel === 'features' && readFeatures && (
+          {panel === 'features' && (readFeatures || !scripted) && (
             <FeatureList
-              features={readFeatures.features}
+              features={readFeatures?.features ?? []}
               script={part.script}
               labelOf={labelOf}
               open={openFeature}
@@ -360,6 +431,18 @@ export function PartStand({
                 setPanel('sketch')
               }}
               onAddSketch={addSketch}
+            />
+          )}
+          {panel === 'features' && (
+            <StudioFeatures
+              // A part's script is its first feature, listed above: its import is not listed again.
+              features={(solid?.studio ?? []).filter((f) => !isScriptImport(f))}
+              addable={addable}
+              open={openStudio}
+              onOpen={setOpenStudio}
+              arming={arming}
+              onArm={setArming}
+              onEdit={editStudio}
             />
           )}
           {panel === 'sketch' && sketchName && (
@@ -396,6 +479,12 @@ export function PartStand({
     </>
   )
 }
+
+/** The import that holds what the part's script makes: the script is listed above it. */
+const isScriptImport = (f: StudioFeature) =>
+  f.kind === 'Import' &&
+  typeof f.params === 'object' && f.params !== null && !Array.isArray(f.params) &&
+  f.params.file_name === SCRIPT_FILE
 
 /** A handle is hidden when its face points at the eye: there is no way to drag it. */
 const LEAST_PIXELS_PER_MM = 0.15

@@ -37,6 +37,7 @@ import {
   useScopedCanvasViews,
 } from '@/lib/canvas/scoped-views'
 import { upload } from '@/lib/patch/assets'
+import { isCadFile, newPartItem, partItemFrom } from '@/lib/patch/part-item'
 import { combineInputs } from '@/lib/patch/combine'
 import {
   outHandle,
@@ -81,7 +82,7 @@ import type {
   Wire,
 } from '@/lib/patch/types'
 import { useStore } from 'zustand'
-import { CanvasActionsContext, askFocus } from './canvas-actions'
+import { CanvasActionsContext, askFocus, askOpen } from './canvas-actions'
 import type { CanvasActions } from './canvas-actions'
 import { keyAction } from './keyboard'
 import { doesWork } from './node-state'
@@ -764,6 +765,23 @@ function Canvas({
     [edit, store],
   )
 
+  // A part made from nothing: an input holding an empty part, opened on its features.
+  const partStarts = (place: PaletteState) => {
+    const input = catalog.find((spec) => spec.id === INPUT_OPERATOR)
+    if (!input) return []
+    return [
+      {
+        key: 'part',
+        title: 'New part',
+        spec: input,
+        onPick: () => {
+          addHeld([newPartItem()], place.flow, { open: true })
+          setPalette(undefined)
+        },
+      },
+    ]
+  }
+
   const openPaletteAt = useCallback(
     (clientX: number, clientY: number) => {
       setPalette({
@@ -806,13 +824,14 @@ function Canvas({
   )
 
   const addHeld = useCallback(
-    (items: Array<Item>, at: Point, options: { focus?: boolean } = {}) => {
+    (items: Array<Item>, at: Point, options: { focus?: boolean; open?: boolean } = {}) => {
       const current = store.getState().view?.patch
       if (!current || (items.length === 0 && !options.focus)) return
       const id = freshId('n', (candidate) =>
         current.nodes.some((node) => node.id === candidate),
       )
       if (options.focus) askFocus(id)
+      if (options.open) askOpen(id)
       edit([
         {
           edit: 'add_node',
@@ -835,7 +854,8 @@ function Canvas({
       const items: Array<Item> = []
       for (const file of files) {
         try {
-          items.push(await upload(file))
+          // A CAD file becomes a part: CADrs's Part Studio imports it, and it is edited as one.
+          items.push(isCadFile(file.name) ? await partItemFrom(file) : await upload(file))
         } catch (failure) {
           store.setState({
             error:
@@ -1236,6 +1256,7 @@ function Canvas({
                   operators={catalog}
                   at={palette.at}
                   takes={palette.takes}
+                  starts={partStarts(palette)}
                   onPick={(spec) => addNode(spec, palette)}
                   onClose={() => setPalette(undefined)}
                 />

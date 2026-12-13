@@ -2,19 +2,22 @@
 // Runs parts for the page: one worker for all of them, the newest request for a part
 // replacing one that has not started, a run that takes too long stopped with its
 // worker, and the solids of recent parts kept so going back to one is immediate. Where
-// there is no worker (tests), parts run in-process on the same kernel.
+// there is no worker (tests), parts run in-process on the same kernel. The same worker
+// edits parts' CADrs documents and makes parts from CAD files (lib/patch/studio).
 import { useEffect, useState } from 'react'
 import { holdPartMesh } from './models'
 import { partKey } from './part'
 import type { Part } from './part'
 import { solidWith } from './part-compute'
 import type { PartSolid } from './part-compute'
+import type { PartCadrs } from './part'
+import type { StudioAddable, StudioEdit } from './studio'
 
 /** A script that runs longer than this is stopped. */
 const LONGEST_RUN_MS = 15_000
 /**
- * A part opened in CADrs may load the app's document code first and rebuild its document
- * after the script (part-cadrs).
+ * A part with a CADrs document may load CADrs's Part Studio first and rebuild its document
+ * after the script (lib/patch/studio).
  */
 const LONGEST_CADRS_RUN_MS = 60_000
 const KEPT = 48
@@ -104,9 +107,15 @@ let running:
 /** Waiting requests by lane: a newer request in a lane replaces one not yet started. */
 const queue = new Map<string, Waiting>()
 
+/** Edits and imports asked of the worker, by id: they wait for no lane. */
+const calls = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
+
 function stopWorker() {
   worker?.terminate()
   worker = undefined
+  const error = new Error('The kernel stopped')
+  for (const { reject } of calls.values()) reject(error)
+  calls.clear()
 }
 
 function startWorker(): Worker {
@@ -114,8 +123,22 @@ function startWorker(): Worker {
     type: 'module',
   })
   made.onmessage = (
-    event: MessageEvent<{ id: number; solid?: PartSolid; error?: string }>,
+    event: MessageEvent<{
+      id: number
+      solid?: PartSolid
+      edited?: StudioEdited
+      imported?: Part
+      addable?: Array<StudioAddable>
+      error?: string
+    }>,
   ) => {
+    const asked = calls.get(event.data.id)
+    if (asked) {
+      calls.delete(event.data.id)
+      if (event.data.error !== undefined) asked.reject(new Error(event.data.error))
+      else asked.resolve(event.data.edited ?? event.data.imported ?? event.data.addable)
+      return
+    }
     const done = running
     if (!done || done.id !== event.data.id) return
     clearTimeout(done.timer)
@@ -180,15 +203,53 @@ async function runInProcess(part: Part): Promise<PartSolid> {
   const { ensureCadrsWasm } = await import('@/lib/spatial-xanadu/cadrs-wasm')
   if (!(await ensureCadrsWasm())) throw new Error('The CAD kernel did not load')
   const wasm = await import('@/spatial-wasm/theorem_spatial_cadrs')
-  if (part.cadrs) {
-    const { cadrsSolidWith } = await import('./part-cadrs')
-    return cadrsSolidWith(
-      { step: wasm.cadrs_featurescript_step, read: wasm.cadrs_read_step_json },
-      { ...part, cadrs: part.cadrs },
-      wasm.cadrs_read_features_json,
-    )
+  if (part.cadrs || !part.script.trim()) {
+    const { loadStudio, studioSolidWith } = await import('./studio')
+    return studioSolidWith(await loadStudio(), wasm.cadrs_featurescript_step, part)
   }
   return solidWith(wasm.cadrs_run_featurescript_json, part, wasm.cadrs_read_features_json)
+}
+
+/** What an edit of a part's document gives: the document, and the feature it added. */
+export type StudioEdited = { cadrs: PartCadrs; added: string | null }
+
+function askWorker<T>(message: Record<string, unknown>): Promise<T> {
+  worker ??= startWorker()
+  const id = nextId++
+  return new Promise<T>((resolve, reject) => {
+    calls.set(id, { resolve: resolve as (value: unknown) => void, reject })
+    worker!.postMessage({ id, ...message })
+  })
+}
+
+/** The part with an edit of its CADrs document (made first when it has none). */
+export async function editPartStudio(part: Part, edit: StudioEdit): Promise<StudioEdited> {
+  if (typeof Worker !== 'undefined') return askWorker<StudioEdited>({ edit: { part, edit } })
+  const wasm = await import('@/spatial-wasm/theorem_spatial_cadrs')
+  const { loadStudio, studioEditWith } = await import('./studio')
+  return studioEditWith(await loadStudio(), wasm.cadrs_featurescript_step, part, edit)
+}
+
+let addable: Promise<Array<StudioAddable>> | undefined
+
+/** The features CADrs's Part Studio can add, as studio/ lists them. */
+export function studioAddable(): Promise<Array<StudioAddable>> {
+  addable ??= (async () => {
+    if (typeof Worker !== 'undefined') return askWorker<Array<StudioAddable>>({ addable: true })
+    const { loadStudio } = await import('./studio')
+    return JSON.parse((await loadStudio()).addable()) as Array<StudioAddable>
+  })()
+  addable.catch(() => {
+    addable = undefined
+  })
+  return addable
+}
+
+/** A part made from a CAD file: its CADrs document imports the file. */
+export async function partFromFile(fileName: string, bytes: Uint8Array): Promise<Part> {
+  if (typeof Worker !== 'undefined') return askWorker<Part>({ import: { fileName, bytes } })
+  const { importedPartWith, loadStudio } = await import('./studio')
+  return importedPartWith(await loadStudio(), fileName, bytes)
 }
 
 /**

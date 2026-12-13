@@ -25,8 +25,8 @@ terminal/target
 src/spatial-wasm
 spatial/target
 
-# The CADrs app's browser build and its source checkout (cadrs-app/build.sh).
-.cadrs-app
+# CADrs's Part Studio's browser build and its source checkout (studio/build.sh).
+.studio
 
 # The browser Q8 producer's staged same-origin assets (scripts/semantic-q8).
 .semantic-q8

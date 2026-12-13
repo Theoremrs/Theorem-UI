@@ -11,6 +11,7 @@ import type { Part } from './part'
 import { runRequest } from './part'
 import { readFeaturesWith } from './part-features'
 import type { FeatureList, FeatureReader } from './part-features'
+import type { StudioFeature } from './studio'
 
 export type Vec3 = [number, number, number]
 
@@ -76,6 +77,8 @@ export type PartSolid = PartRun & {
   owners: Record<string, Array<string>>
   /** The script's features, when the kernel was given its reader. */
   features?: FeatureList
+  /** The features of the part's CADrs document, when it has one (lib/patch/studio). */
+  studio?: Array<StudioFeature>
 }
 
 /** A face's name across the bodies of one run. */

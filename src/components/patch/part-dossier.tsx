@@ -23,7 +23,7 @@ const PIXELS_PER_STEP = 3
 
 export type Live = { name: string; value: number } | null
 
-/** What opens below the rows: the script's features, the script, or a drawn sketch. */
+/** What opens below the rows: the part's features, the script, or a drawn sketch. */
 export type Panel = 'features' | 'script' | 'sketch' | null
 
 const PANELS: Array<[Exclude<Panel, null>, string]> = [
@@ -73,7 +73,6 @@ export function PartDossier({
   onClose,
   panel,
   onPanel,
-  onCadrs,
   children,
 }: {
   /** The parameters given a row, in the part's order. */
@@ -92,8 +91,6 @@ export function PartDossier({
   onClose: () => void
   panel: Panel
   onPanel: (next: Panel) => void
-  /** Opens the part in the CADrs app. */
-  onCadrs: () => void
   /** The open panel. */
   children?: ReactNode
 }) {
@@ -156,15 +153,6 @@ export function PartDossier({
               <Text size="xsm" color="inherit">{label}</Text>
             </button>
           ))}
-          <button
-            type="button"
-            data-slot="part-cadrs"
-            aria-label="Open in CADrs"
-            className={quiet}
-            onClick={onCadrs}
-          >
-            <Text size="xsm" color="inherit">CADrs</Text>
-          </button>
         </span>
       </div>
       {children}

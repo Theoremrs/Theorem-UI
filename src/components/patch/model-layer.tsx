@@ -399,7 +399,9 @@ class Stage {
       const body = hit.object.userData.body
       if (!(hit.object instanceof Mesh) || typeof body !== 'number') continue
       if (hit.faceIndex === undefined || hit.faceIndex === null) continue
-      return { body, triangle: hit.faceIndex }
+      // The point in the part's own millimetres: its triangles are drawn as the kernel gave them.
+      const at = hit.object.worldToLocal(hit.point.clone())
+      return { body, triangle: hit.faceIndex, point: [at.x, at.y, at.z] }
     }
     return undefined
   }

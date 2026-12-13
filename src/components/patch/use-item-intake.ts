@@ -2,6 +2,7 @@
 // person gives a node become items: files are uploaded, an address becomes a
 // reference, anything else is text. Shared by the input surface and by any other
 // parameter that holds items.
+import { isCadFile, partItemFrom } from '@/lib/patch/part-item'
 import { useEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, DragEvent } from 'react'
 import { upload } from '@/lib/patch/assets'
@@ -47,7 +48,7 @@ export function useItemIntake(
     setBusy((count) => count + files.length)
     for (const file of files) {
       try {
-        add([await upload(file)])
+        add([isCadFile(file.name) ? await partItemFrom(file) : await upload(file)])
       } catch (error) {
         setProblem(
           error instanceof Error ? error.message : `Could not add ${file.name}`,

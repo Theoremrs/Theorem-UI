@@ -38,3 +38,17 @@ export const isAskedToFocus = (nodeId: string) => wantsFocus === nodeId
 export function focusTaken(nodeId: string) {
   if (wantsFocus === nodeId) wantsFocus = undefined
 }
+
+// A part made from the node list opens chosen, its dossier on its features, when it appears.
+let wantsOpen: string | undefined
+
+export function askOpen(nodeId: string) {
+  wantsOpen = nodeId
+}
+
+/** Whether the node was asked to open; asking once is answered once. */
+export function openAsked(nodeId: string): boolean {
+  if (wantsOpen !== nodeId) return false
+  wantsOpen = undefined
+  return true
+}

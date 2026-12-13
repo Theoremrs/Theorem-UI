@@ -2,7 +2,9 @@
 // parameters it reads; the program is run by `cadrs_featurescript` on cadrs's B-rep kernel
 // (spatial/src/featurescript.rs, through lib/patch/part-run). Anyone can write one: the
 // agent through the patch tool's input items, a person by editing the parameters, the
-// script, or both. Nothing here lists shapes.
+// script, or both. Nothing here lists shapes. A part can also carry a CADrs document
+// (lib/patch/studio): the features a person added in the dossier after the script, or
+// the whole part when it was made from a CAD file or by hand.
 import { widgetFor } from './schema'
 import type { ParamField } from './schema'
 import type { Item, JsonObject, JsonSchema, JsonValue } from './types'
@@ -31,20 +33,16 @@ export type PartParameter = {
 export type PartSketch = { name: string; sketch: JsonValue }
 
 /**
- * The part as the CADrs app last saved it, when a person opened it there: the app's own
- * document, whose first Part Studio imports what the script makes and goes on from there with
- * the features they added (cadrs-app/bridge), and that document's parts.
+ * The part's CADrs document (lib/patch/studio): a Part Studio with the features a person
+ * added in the dossier. When the part has a script, its first feature imports what the script
+ * makes; a part made from a CAD file imports that file; a new part's starts empty.
  */
 export type PartCadrs = {
-  /** The document as the app stores it (`document.ron`). */
+  /** The document as CADrs stores it (`document.ron`). */
   document: string
-  /** The files it imports, by the names the app stores them under (`<hash>.<ext>`), base64. */
+  /** The files it imports, by the names CADrs stores them under (`<hash>.<ext>`), base64. */
   blobs: Array<{ name: string; data: string }>
-  /** Its parts, one STEP file, base64: absent when it had none. */
-  step?: string
-  /** Why it has no parts, as the app's rebuild said. */
-  problem?: string
-  /** `scriptKey` of the run whose output the document imports. */
+  /** `scriptKey` of the run whose output the document imports; empty when it imports none. */
   base: string
 }
 
@@ -86,9 +84,9 @@ function readParameter(value: JsonValue): PartParameter | undefined {
 
 function readCadrs(value: JsonValue | undefined): PartCadrs | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const { document, blobs, step, problem, base } = value
+  const { document, blobs, base } = value
   if (typeof document !== 'string' || typeof base !== 'string') return undefined
-  const cadrs: PartCadrs = {
+  return {
     document,
     blobs: Array.isArray(blobs)
       ? blobs.flatMap((blob) =>
@@ -100,9 +98,6 @@ function readCadrs(value: JsonValue | undefined): PartCadrs | undefined {
       : [],
     base,
   }
-  if (typeof step === 'string' && step) cadrs.step = step
-  if (typeof problem === 'string' && problem) cadrs.problem = problem
-  return cadrs
 }
 
 /** The part an item holds, or undefined when it holds none. */
@@ -151,8 +146,6 @@ function partValue(part: Part): JsonObject {
           cadrs: {
             document: part.cadrs.document,
             blobs: part.cadrs.blobs.map(({ name, data }) => ({ name, data })),
-            ...(part.cadrs.step ? { step: part.cadrs.step } : {}),
-            ...(part.cadrs.problem ? { problem: part.cadrs.problem } : {}),
             base: part.cadrs.base,
           },
         }
@@ -270,6 +263,6 @@ export function scriptKey(part: Part): string {
 export function partKey(part: Part): string {
   const scripted = scriptKey(part)
   if (!part.cadrs) return scripted
-  const { document, step, problem, base } = part.cadrs
-  return `${scripted}|cadrs:${fingerprint(`${base}\n${document}\n${step ?? problem ?? ''}`)}`
+  const { document, base } = part.cadrs
+  return `${scripted}|cadrs:${fingerprint(`${base}\n${document}`)}`
 }

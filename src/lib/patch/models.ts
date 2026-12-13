@@ -184,7 +184,8 @@ const sameMarks = (a: ReadonlyArray<ShownMark> | undefined, b: ReadonlyArray<Sho
   )
 
 /** What of a part is under a point on the screen: which of its bodies, which triangle. */
-export type PartHit = { body: number; triangle: number }
+/** A pick on a part: its body, the triangle, and the point hit in the part's millimetres. */
+export type PartHit = { body: number; triangle: number; point: [number, number, number] }
 
 type Picker = (key: string, x: number, y: number) => PartHit | undefined
 const pickers = new Set<Picker>()

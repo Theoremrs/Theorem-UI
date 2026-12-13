@@ -139,9 +139,10 @@ export function sketchBlock(name: string, depth = '10 * millimeter'): string {
 export function withNewSketch(part: Part, name = freshSketchName(part)): Part {
   const close = part.script.lastIndexOf('}')
   const block = sketchBlock(name)
+  // A part started empty has no script yet: the sketch begins one.
   const script =
     close < 0
-      ? part.script
+      ? `function(context is Context, definition) {\n${block}\n}`
       : `${part.script.slice(0, close).replace(/\s*$/, '')}\n${block}\n${part.script.slice(close)}`
   const empty: PartSketch = { name, sketch: EMPTY_SKETCH }
   return { ...part, script, sketches: [...(part.sketches ?? []), empty] }

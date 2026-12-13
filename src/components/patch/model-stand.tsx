@@ -41,6 +41,7 @@ export function ModelStand({
   frame,
   marks,
   problem: shownProblem,
+  empty,
   flowId = node.id,
 }: {
   /** The node whose `ui` keeps how the model is turned. */
@@ -58,6 +59,8 @@ export function ModelStand({
   marks?: ReadonlyArray<ModelMark>
   /** Said where the model would be when there is none to show (a part's script failed). */
   problem?: string
+  /** Said where the model would be when there is nothing yet to show (a part not yet made). */
+  empty?: string
   /** The canvas node the model stands in, when it is not `node` (a transformer's result card). */
   flowId?: string
 }) {
@@ -188,12 +191,16 @@ export function ModelStand({
         <span role="alert" className="td-stand-note text-destructive">
           {shownProblem}
         </span>
+      ) : empty ? (
+        <span role="status" className="td-stand-note text-ink-muted">
+          {empty}
+        </span>
       ) : shown === undefined && (
         <span role="status" className="td-stand-note">
           {busy > 0 ? 'Adding…' : 'Loading…'}
         </span>
       )}
-      {shown === 'failed' && (
+      {shown === 'failed' && !shownProblem && !empty && (
         <div className="td-stand-note flex-col gap-1">
           <ItemPreview item={item} compact />
           <span role="alert">This 3D model could not be shown here</span>

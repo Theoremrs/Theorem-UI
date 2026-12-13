@@ -34,9 +34,8 @@ it came under. Packages installed from a registry carry their own licences in
   `StandardView`, and `step_for` from `cadrs_app/src/{camera.rs,ground_grid.rs}`
   are adapted without Bevy ECS dependencies onto `glam`, and `ground_grid.wesl`
   is adapted to GLSL/WGSL with Theorem's CDF semantic colour tokens.
-- The CADrs app itself (`crates/cadrs`, unchanged) is built for the browser by
-  `cadrs-app/build.sh` at the same commit and served at `/cadrs`, with its page
-  scripts `tools/web/files.js` and `tools/web/keyboard.js` unchanged and
-  `tools/web/index.html` adapted as `cadrs-app/web/index.html`.
-  `cadrs-app/bridge` is built inside that workspace against `cadrs_core`.
+- CADrs's Part Studio (`crates/cadrs_core`: its document, feature commands and
+  rebuild, unchanged) is linked into `studio/` (`theorem_studio`), built for the
+  browser by `studio/build.sh` inside the CADrs workspace at the same commit and
+  served at `/studio`. Its features are edited in the canvas's part dossier.
 - Full licence text: `spatial/LICENSE-cadrs.md`
