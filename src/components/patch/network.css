@@ -308,7 +308,8 @@
   justify-content: center;
   padding: 12px;
   color: var(--td-ink-faint);
-  font: 500 10.5px / 14px var(--font-mono);
+  font: 500 10.5px / 14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
 /* Settings opened under a model are a tile of their own. */
@@ -459,7 +460,8 @@
   align-items: baseline;
   gap: 6px;
   margin-top: 4px;
-  font: 500 10.5px / 14px var(--font-mono);
+  font: 500 10.5px / 14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .patch-network .td-under[data-inside] {
@@ -549,11 +551,11 @@
 
 /* ---- Settings rows -------------------------------------------------------- */
 
-/* A value a person types is read as a value: set in the mono face, in the blue a
+/* A value a person types is read as a value: figures that line up, in the blue a
    TouchDesigner readout is. */
 .patch-network .td-value {
   color: var(--td-value);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 

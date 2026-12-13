@@ -142,7 +142,7 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
           {ports.map(([port, items]) => (
             <div key={port} className="flex flex-col gap-1">
               {ports.length > 1 && (
-                <span className="font-mono text-[10.5px] text-ink-faint">
+                <span className="text-[10.5px] text-ink-faint tabular-nums">
                   {titleOf(port)}
                 </span>
               )}

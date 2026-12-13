@@ -70,7 +70,7 @@ export function FeatureList({
               onClick={() => onOpen(isOpen ? null : index)}
             >
               <Text size="sm" color={isOpen ? 'primary' : 'secondary'}>{names[index]}</Text>
-              <span className="truncate font-mono text-[11px] text-ink-faint">
+              <span className="truncate text-[11px] text-ink-faint tabular-nums">
                 {shownId(feature.id)}
               </span>
             </button>

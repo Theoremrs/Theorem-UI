@@ -1,5 +1,5 @@
-// SOURCING: none beyond React and lucide-react; styled like the earlier canvas palette
-// (raised panel, separator rules, hover rows). Built only from catalog data: every
+// SOURCING: React, lucide-react, and glass/menu-glass, so it wears the composer's glass as
+// the composer's own menus do (raised panel, separator rules and hover rows otherwise). Built only from catalog data: every
 // entry, group and label comes from an OperatorSpec. Opened with nothing typed it is a
 // short list: what makes something new, then one line per group to open. Typing
 // searches everything. A wire dropped on empty canvas narrows it to what could take
@@ -7,6 +7,7 @@
 // one) is a single line that opens to its groups, so the first thing seen stays short.
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMenuGlass } from '@/components/glass/menu-glass'
 import { couldTake } from '@/lib/patch/connect'
 import { familyOfSpec } from '@/lib/patch/look'
 import { heldField } from '@/lib/patch/role'
@@ -182,6 +183,7 @@ export function Palette({
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const glass = useMenuGlass('composer')
   const searching = query.trim() !== ''
 
   const rows = useMemo<Array<Row>>(() => {
@@ -268,7 +270,11 @@ export function Palette({
       role="dialog"
       aria-label="Add a node"
       data-slot="patch-palette"
-      className="nodrag nowheel absolute z-50 w-72 overflow-hidden rounded-[2px] border border-separator bg-raised text-ink shadow-xl"
+      ref={glass.attach}
+      className={cn(
+        'nodrag nowheel absolute z-50 w-72 overflow-hidden rounded-[2px] border border-separator bg-raised text-ink shadow-xl',
+        glass.className,
+      )}
       style={{ left: at.x, top: at.y }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -301,7 +307,10 @@ export function Palette({
         }}
         placeholder={takes ? 'What should happen to this?' : 'Add a node'}
         aria-label="Search nodes"
-        className="h-8 w-full border-b border-separator bg-sheet px-2.5 font-mono text-xs outline-none placeholder:text-ink-faint"
+        className={cn(
+          'h-8 w-full border-b border-separator px-2.5 text-xs outline-none placeholder:text-ink-faint',
+          glass.className ? 'bg-transparent' : 'bg-sheet',
+        )}
       />
       <div
         ref={list}

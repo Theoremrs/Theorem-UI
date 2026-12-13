@@ -483,7 +483,7 @@ export function PartSketchEditor({
                   textAnchor="middle"
                   stroke="none"
                   fill={d.expr ? 'var(--color-focus)' : 'var(--color-ink)'}
-                  className="cursor-text select-none font-mono text-[11px]"
+                  className="cursor-text select-none text-[11px] tabular-nums"
                   onPointerDown={(event) => {
                     event.stopPropagation()
                     event.preventDefault()
@@ -551,7 +551,7 @@ export function PartSketchEditor({
           }
           return (
             <div
-              className="absolute w-36 -translate-x-1/2 -translate-y-1/2 font-mono"
+              className="absolute w-36 -translate-x-1/2 -translate-y-1/2 tabular-nums"
               style={{ left: `${(at.x / WIDTH) * 100}%`, top: `${(at.y / HEIGHT) * 100}%` }}
               onBlur={set}
               onKeyDown={(event) => {

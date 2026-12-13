@@ -171,7 +171,7 @@ export function EdgeSockets({
           <span
             data-slot="socket-name"
             className={cn(
-              'pointer-events-none absolute top-0 -translate-y-1/2 rounded-sm bg-raised/95 px-1 font-mono text-[10.5px] leading-4 whitespace-nowrap text-ink-muted transition-opacity',
+              'pointer-events-none absolute top-0 -translate-y-1/2 rounded-sm bg-raised/95 px-1 text-[10.5px] leading-4 tabular-nums whitespace-nowrap text-ink-muted transition-opacity',
               side === 'in' ? 'end-2.5' : 'start-2.5',
               named ? 'opacity-100' : 'opacity-0 group-hover/node:opacity-100',
             )}
