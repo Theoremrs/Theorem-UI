@@ -71,6 +71,12 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1024, height: 900 },
   },
   {
+    id: 'response-sources-semantic',
+    title: 'Semantic preview: full-card sources, pane-aware collection, approved media, and Evidence inspection',
+    lane: 'translation',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
     id: 'response-coding',
     title: 'Interactive responses: a coding answer keeping the failed step beside the fix',
     lane: 'original',

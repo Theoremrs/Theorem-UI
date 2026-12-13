@@ -504,7 +504,7 @@ function useAppearanceScrollAnchor(ref: { current: HTMLDivElement | null }) {
   }, [ref])
 }
 
-const ThreadMessage: FC = () => {
+export const ThreadMessage: FC = () => {
   const { AssistantMessage: AssistantMessageComponent = AssistantMessage } =
     useContext(ThreadComponentsContext)
   const role = useAuiState((s) => s.message.role)

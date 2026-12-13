@@ -18,6 +18,9 @@
   --recipe-ui-section: 500 0.875rem / 1.4285714286 var(--font-sans);
   --recipe-ui-group: 600 0.9375rem / 1.3333333333 var(--font-sans);
   --recipe-metadata: 400 0.75rem / 1.5 var(--font-sans);
+  --recipe-source-site: 500 calc(0.71875rem * var(--appearance-scale-content)) / 1.3043478261 var(--font-sans);
+  --recipe-source-title: 600 calc(0.84375rem * var(--appearance-scale-content)) / 1.2222222222 var(--font-sans);
+  --recipe-source-description: 450 calc(0.75rem * var(--appearance-scale-content)) / 1.2916666667 var(--font-sans);
   --recipe-code: 400 0.875rem / 1.5 var(--font-mono);
   --recipe-heading-small: 600 1.1875rem / 1.3684210526 var(--font-sans);
   --recipe-heading-medium: 600 1.375rem / 1.3636363636 var(--font-sans);
@@ -32,10 +35,21 @@
   --appearance-editor-toolbar-gap: 0.5rem;
   --appearance-radius-control: 0.375rem;
   --appearance-radius-field: 0.5rem;
-  /* A bounded response block (chart, preview, file tree, terminal output):
+  /* A bounded response block (chart, file tree, terminal output):
      tighter than a message, wider than a control (interactive-responses
      plan §5, ~6px). */
   --appearance-radius-response: 0.375rem;
+  /* Source preview cards: mathematically concentric curvature family
+     (R_inner = max(4px, R_outer - padding)) with progressive G2 squircle
+     superellipse corners calibrated for superellipse(2) diagonal clearance
+     ((1 - 2^-0.25) * 22px = 3.5px, proportional to the 15px composer curve). */
+  --appearance-radius-card: 0.875rem;
+  --appearance-radius-card-squircle: 1.375rem;
+  --appearance-padding-card: 0.625rem;
+  --appearance-radius-card-inner: max(
+    0.25rem,
+    calc(var(--appearance-radius-card) - var(--appearance-padding-card))
+  );
   /* Messages, artifacts, code blocks and the composer share one wider corner
      (15px, owner's choice 2026-11-17). */
   --appearance-radius-message: 0.9375rem;
@@ -201,6 +215,23 @@
   letter-spacing: 0.01em;
   /* Counts and times line up from row to row. */
   font-variant-numeric: tabular-nums;
+}
+[data-appearance-recipe='source.site'] {
+  font: var(--recipe-source-site);
+  letter-spacing: -0.006em;
+  font-kerning: normal;
+}
+[data-appearance-recipe='source.title'] {
+  font: var(--recipe-source-title);
+  letter-spacing: -0.018em;
+  font-kerning: normal;
+  text-wrap: pretty;
+}
+[data-appearance-recipe='source.description'] {
+  font: var(--recipe-source-description);
+  letter-spacing: -0.01em;
+  font-kerning: normal;
+  text-wrap: pretty;
 }
 [data-appearance-recipe='code'] {
   font: var(--recipe-code);
@@ -379,13 +410,13 @@
 }
 .appearance-surface[data-surface-role='composer']:is(
     [data-material='glass'],
-    [data-material='liquid']
+    [data-material='liquid']:not([data-liquid='live'])
   ) {
   border-color: var(--glass-edge);
 }
 .appearance-surface[data-surface-role='composer']:is(
     [data-material='glass'],
-    [data-material='liquid']
+    [data-material='liquid']:not([data-liquid='live'])
   ):focus-within {
   border-color: var(--glass-edge-focus);
 }
@@ -1087,23 +1118,63 @@
 .aui-response-blocks > :has(> .aui-md > :is(h3, h4, h5, h6):first-child) + * {
   margin-block-start: var(--appearance-subheading-gap);
 }
-/* Moved settled blocks stay in normal prose flow, gently dimmed in grayscale with no box chrome (XR-013, X18). */
+/* Moved settled blocks stay in normal prose flow, gently dimmed in grayscale with no box or side-rail chrome (XR-013, X18). */
+.aui-response-blocks > [data-block-id]:focus,
+.aui-response-blocks > [data-block-id]:focus-visible {
+  outline: none;
+}
+@media (forced-colors: active) {
+  .aui-response-blocks > [data-block-id]:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
 .aui-response-block-trace {
   filter: grayscale(1);
   color: var(--ink-muted);
-  opacity: 0.65;
   transition:
-    opacity 150ms ease,
-    color 150ms ease;
+    filter 160ms ease,
+    color 160ms ease;
 }
-.aui-response-block-trace:is(:hover, :focus-within) {
-  opacity: 0.92;
-  color: color-mix(in oklab, var(--ink) 80%, transparent);
+.appearance-assistant-prose .aui-response-block-trace .aui-md,
+.appearance-assistant-prose
+  .aui-response-block-trace
+  .aui-md
+  :is(h1, h2, h3, h4, h5, h6, .aui-md-strong) {
+  color: var(--ink-muted);
 }
-.aui-response-block-selected {
-  outline: 1px dashed color-mix(in oklab, #b89b6a 65%, transparent);
-  outline-offset: 4px;
-  border-radius: 0.375rem;
+/* Active trace highlight (hover, keyboard focus, or active margin counterpart):
+   no box around the original passage; lift the ink gently and underline softly
+   where the curvilinear highlight line connects. */
+.aui-response-block-trace:is(:hover, :focus-visible, [data-trace-active='true']) {
+  filter: none;
+}
+.appearance-assistant-prose
+  .aui-response-block-trace:is(:hover, :focus-visible, [data-trace-active='true'])
+  .aui-md {
+  color: color-mix(in oklab, var(--ink) 82%, var(--ochre-ink) 18%);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in oklab, var(--ochre) 52%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+}
+[data-slot='xanadu-margin-item'][data-highlighted='true'] {
+  color: color-mix(in oklab, var(--ink) 84%, var(--ochre-ink) 16%);
+}
+.appearance-assistant-prose .aui-response-block-selected .aui-md {
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in oklab, var(--ochre) 62%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.25em;
+}
+.appearance-assistant-prose
+  .aui-response-blocks
+  > [data-block-id]:focus-visible
+  .aui-md {
+  color: color-mix(in oklab, var(--ink) 86%, var(--ochre-ink) 14%);
+  text-decoration-line: underline;
+  text-decoration-color: var(--ochre-ink);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.25em;
 }
 /* Simple items sit a quarter line apart; a list of paragraphs keeps the
    paragraph gap between them, once. A nested list hangs a quarter line
@@ -1912,5 +1983,192 @@
   .evidence-chart-grid,
   .evidence-chart-axis {
     stroke: CanvasText;
+  }
+}
+
+/* Source preview cards (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 S-01..S-04, T-01..T-04):
+   Single enclosing surface (zero nested card borders or internal dividers),
+   perceptual OKLab hairline, concentric inner radii, and G2 squircle progressive
+   enhancement. */
+[data-slot='link-preview'] {
+  background-color: var(--surface-raised);
+  border: var(--appearance-border) solid
+    color-mix(in oklab, var(--line-separator) 78%, transparent);
+  border-radius: var(--appearance-radius-card);
+  overflow: clip;
+  transition:
+    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    translate 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+@supports (corner-shape: squircle) {
+  [data-slot='link-preview'] {
+    border-radius: var(--appearance-radius-card-squircle);
+    corner-shape: squircle;
+  }
+  [data-slot='link-preview-favicon'],
+  [data-slot='link-preview-site-initial'] {
+    corner-shape: squircle;
+  }
+}
+[data-slot='link-preview-favicon'],
+[data-slot='link-preview-site-initial'] {
+  border-radius: var(--appearance-radius-card-inner);
+}
+[data-slot='link-preview']:has([data-slot='link-preview-title']:hover) {
+  border-color: color-mix(
+    in oklab,
+    var(--line-control) 34%,
+    var(--line-separator)
+  );
+  background-color: color-mix(
+    in oklab,
+    var(--surface-hover) 45%,
+    var(--surface-raised)
+  );
+  translate: 0 -1px;
+}
+[data-slot='link-preview']:has([data-slot='link-preview-title']:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='link-preview'] {
+    transition: none;
+  }
+  [data-slot='link-preview']:has([data-slot='link-preview-title']:hover) {
+    translate: none;
+  }
+}
+@media (forced-colors: active) {
+  [data-slot='link-preview'],
+  .glass-menu,
+  .appearance-surface:is(
+      [data-surface-role='composer'],
+      [data-surface-role='navigation']
+    ) {
+    background-color: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* T-02 / T-04: Relax multi-line clamps when keyboard focus lands inside a card
+   so truncated titles/descriptions remain readable without navigating away. */
+[data-slot='link-preview']:focus-within
+  :is([data-slot='link-preview-title'], [data-slot='link-preview-description']),
+[data-slot='xanadu-destination-preview']:focus-within
+  [data-slot='xanadu-destination-excerpt'] {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+
+/* Xanadu destination preview & expressive terminal cards
+   (SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 S-01..S-04, G-01..G-03, A-01..A-04):
+   Single depth-1 enclosing surface, perceptual OKLab hairline, concentric inner
+   radii, G2 squircle progressive enhancement, semantic tone accents, and
+   reduced-motion / forced-colors parity. */
+[data-slot='xanadu-destination-preview'],
+[data-slot='expressive-terminal'] {
+  background-color: var(--surface-raised);
+  border: var(--appearance-border) solid
+    color-mix(in oklab, var(--line-separator) 78%, transparent);
+  border-radius: var(--appearance-radius-card);
+  overflow: clip;
+  transition:
+    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+[data-slot='xanadu-destination-preview']:hover {
+  border-color: color-mix(
+    in oklab,
+    var(--ochre) 42%,
+    var(--line-separator)
+  );
+  background-color: color-mix(
+    in oklab,
+    var(--surface-hover) 40%,
+    var(--surface-raised)
+  );
+}
+[data-slot='expressive-terminal'] {
+  --xanadu-term-accent: var(--ink-muted);
+}
+[data-slot='expressive-terminal'] [data-slot='terminal-runtime-badge'] > svg {
+  color: var(--xanadu-term-accent);
+}
+[data-slot='expressive-terminal'][data-signal-tone='discovery'] {
+  --xanadu-term-accent: var(--redwood-ink);
+}
+[data-slot='expressive-terminal']:is(
+    [data-signal-tone='warning'],
+    [data-signal-tone='usage_limit']
+  ) {
+  --xanadu-term-accent: var(--ochre-ink);
+}
+[data-slot='expressive-terminal'][data-signal-tone='critical'] {
+  --xanadu-term-accent: var(--error-ink);
+}
+[data-slot='expressive-terminal'][data-signal-tone='completed'] {
+  --xanadu-term-accent: var(--teal-ink);
+}
+[data-slot='terminal-output-tail'] {
+  border-radius: var(--appearance-radius-card-inner);
+  background-color: color-mix(
+    in oklab,
+    var(--surface-neutral) 72%,
+    var(--surface-raised)
+  );
+}
+@supports (corner-shape: squircle) {
+  [data-slot='xanadu-destination-preview'],
+  [data-slot='expressive-terminal'] {
+    border-radius: var(--appearance-radius-card-squircle);
+    corner-shape: squircle;
+  }
+  [data-slot='terminal-output-tail'] {
+    corner-shape: squircle;
+  }
+}
+@keyframes xanadu-terminal-attention-pulse {
+  0%,
+  100% {
+    border-color: color-mix(in oklab, var(--line-separator) 78%, transparent);
+  }
+  50% {
+    border-color: color-mix(
+      in oklab,
+      var(--xanadu-term-accent) 56%,
+      var(--line-separator)
+    );
+  }
+}
+[data-slot='expressive-terminal'][data-pulse='true'] {
+  animation: xanadu-terminal-attention-pulse 2.2s ease-in-out 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='xanadu-destination-preview'],
+  [data-slot='expressive-terminal'] {
+    transition: none;
+    animation: none;
+  }
+}
+:root[data-appearance-motion='reduced'] [data-slot='expressive-terminal'] {
+  animation: none !important;
+}
+@media (forced-colors: active) {
+  [data-slot='xanadu-destination-preview'],
+  [data-slot='expressive-terminal'] {
+    background-color: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    box-shadow: none;
+    animation: none;
+  }
+  [data-slot='xanadu-trace-leader'] {
+    color: Highlight;
   }
 }

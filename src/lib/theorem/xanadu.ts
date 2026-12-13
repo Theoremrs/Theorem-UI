@@ -52,7 +52,7 @@ export type ResourceRefRecord =
 
 export type ResourceLocationRecord = {
   resource: ResourceRefRecord
-  revision?: { kind: string; [key: string]: unknown }
+  revision?: number | string
   anchor?: { kind: string; id: string }
 }
 
@@ -144,7 +144,7 @@ export type ActivityParticipantRecord = {
   budgetLimitMicros: number
   budgetSpentMicros: number
   invitedBy: string
-  state: 'active' | 'muted' | 'left' | 'revoked'
+  state: 'active' | 'muted' | 'paused' | 'left' | 'revoked'
   revision: number
   createdAtMs: number
   updatedAtMs: number
@@ -207,6 +207,7 @@ export type TerminalSessionPresenceRecord = {
 }
 
 export type TerminalSemanticPresentationRecord = {
+  signalId?: string
   runtimeLabel: string
   runtimeIcon: string
   signalLabel?: string | null
@@ -242,11 +243,100 @@ export const xanaduKeys = {
     [...xanaduKeys.all, 'lineage', threadId, direction] as const,
   roster: (threadId: string) =>
     [...xanaduKeys.all, 'roster', threadId] as const,
+  lanes: (threadId: string) =>
+    [...xanaduKeys.all, 'lanes', threadId] as const,
+  events: (threadId: string) =>
+    [...xanaduKeys.all, 'events', threadId] as const,
   terminals: (threadId: string) =>
     [...xanaduKeys.all, 'terminals', threadId] as const,
+  annotations: (key: string) =>
+    [...xanaduKeys.all, 'annotations', key] as const,
 }
 
 const enc = encodeURIComponent
+
+export type PinnedComment = {
+  annotationId: string
+  revision?: number
+  lifecycle?: { status: 'active' | 'retracted'; reason?: string }
+  author: { principalId: string; displayName?: string }
+  bodies: { kind: string; text?: string }[]
+  targets: { location: ResourceLocationRecord }[]
+  createdAtMs?: number
+  updatedAtMs?: number
+}
+
+export function pinnedComments(
+  location: ResourceLocationRecord,
+  cursor?: string,
+) {
+  return theoremJson<{ items: PinnedComment[]; nextCursor?: string }>(
+    `${BASE}/annotations/inbound`,
+    { method: 'POST', body: { location, cursor, limit: 25 } },
+  )
+}
+
+export function commentOnPin(location: ResourceLocationRecord, text: string) {
+  return mutate((headers) =>
+    theoremJson<MutationEnvelope<PinnedComment>>(`${BASE}/annotations`, {
+      method: 'POST',
+      headers,
+      body: {
+        author: { kind: 'human', principalId: '' },
+        motivation: 'commenting',
+        bodies: [{ kind: 'textual', text }],
+        targets: [
+          {
+            location,
+            ...(location.revision !== undefined
+              ? { sourceState: { pinnedRevision: location.revision } }
+              : {}),
+          },
+        ],
+        visibility: { kind: 'tenant' },
+      },
+    }),
+  )
+}
+
+export function amendXanaduAnnotation(
+  annotationId: string,
+  expectedRevision: number,
+  text: string,
+) {
+  return mutate((headers) =>
+    theoremJson<MutationEnvelope<PinnedComment>>(
+      `${BASE}/annotations/${enc(annotationId)}`,
+      {
+        method: 'PATCH',
+        headers: { ...headers, 'If-Match': String(expectedRevision) },
+        body: {
+          annotationId,
+          expectedRevision,
+          actor: { kind: 'human', principalId: 'bound-by-server' },
+          bodies: [{ kind: 'textual', text }],
+        },
+      },
+    ),
+  )
+}
+
+export function retractXanaduAnnotation(
+  annotationId: string,
+  expectedRevision: number,
+  reason?: string,
+) {
+  return mutate((headers) =>
+    theoremJson<MutationEnvelope<PinnedComment>>(
+      `${BASE}/annotations/${enc(annotationId)}/retract`,
+      {
+        method: 'POST',
+        headers: { ...headers, 'If-Match': String(expectedRevision) },
+        body: reason ? { reason } : {},
+      },
+    ),
+  )
+}
 
 export async function listThreadPlacements(
   threadId: string,
@@ -399,7 +489,7 @@ export async function getThreadRoster(
 export function updateParticipantState(
   membershipId: string,
   expectedRevision: number,
-  state: 'active' | 'muted' | 'left' | 'revoked',
+  state: 'active' | 'muted' | 'paused' | 'left' | 'revoked',
 ): Promise<MutationEnvelope<ActivityParticipantRecord>> {
   return mutate((headers) =>
     theoremJson<MutationEnvelope<ActivityParticipantRecord>>(
@@ -479,6 +569,260 @@ export function updateTerminalSignalAttention(
   )
 }
 
+export type ExecutionLaneRecord = {
+  schema?: string
+  laneId: string
+  tenantId?: string
+  threadId: string
+  participantId: string
+  runId: string
+  modelId: string
+  provider: string
+  state: 'running' | 'paused' | 'settled' | 'cancelled' | 'failed'
+  cursor: number
+  settledMessageId?: string | null
+  revision: number
+  startedAtMs?: number
+  updatedAtMs?: number
+}
+
+export async function listThreadLanes(
+  threadId: string,
+): Promise<ExecutionLaneRecord[]> {
+  try {
+    const res = await theoremJson<{ lanes?: ExecutionLaneRecord[] }>(
+      `${BASE}/threads/${enc(threadId)}/lanes`,
+    )
+    return res.lanes ?? []
+  } catch (error) {
+    if (isNotServed(error)) return []
+    throw error
+  }
+}
+
+export type ActivityEventRecord = {
+  schema?: string
+  eventId: string
+  tenantId?: string
+  threadId: string
+  seq: number
+  activitySeq?: number
+  laneId?: string | null
+  laneSeq?: number | null
+  participantId?: string | null
+  kind: string
+  causalKey?: string | null
+  payload?: Record<string, unknown>
+  createdAtMs?: number
+}
+
+export type ActivityEventPage = {
+  threadId: string
+  events: ActivityEventRecord[]
+  latestSeq: number
+  hasMore?: boolean
+  truncated?: boolean
+}
+
+export class XanaduActivityGap extends Error {
+  constructor(
+    public readonly expected: number,
+    public readonly received: number,
+  ) {
+    super(`Expected activity seq ${expected}, received ${received}`)
+  }
+}
+
+export type ProjectedLaneSummary = {
+  laneId: string
+  participantId: string
+  runId: string
+  modelId: string
+  provider: string
+  state: 'running' | 'paused' | 'settled' | 'cancelled' | 'failed'
+  settledMessageId?: string
+}
+
+export class XanaduActivityProjector {
+  cursor = 0
+  private readonly seenCausalKeys = new Set<string>()
+  private readonly seenSeqs = new Set<number>()
+  readonly lanes = new Map<string, ProjectedLaneSummary>()
+  transcriptTouches = 0
+
+  constructor(public readonly threadId: string) {}
+
+  apply(event: ActivityEventRecord): void {
+    if (event.threadId !== this.threadId) return
+    const seq =
+      typeof event.seq === 'number' ? event.seq : (event.activitySeq ?? 0)
+    if (!Number.isSafeInteger(seq) || seq < 1) return
+    if (this.seenSeqs.has(seq) || seq <= this.cursor) return
+    if (seq !== this.cursor + 1) {
+      throw new XanaduActivityGap(this.cursor + 1, seq)
+    }
+    this.seenSeqs.add(seq)
+    this.cursor = seq
+    if (event.causalKey) {
+      if (this.seenCausalKeys.has(event.causalKey)) return
+      this.seenCausalKeys.add(event.causalKey)
+    }
+    const p = event.payload ?? {}
+    if (event.kind === 'LANE.STARTED' && event.laneId) {
+      this.lanes.set(event.laneId, {
+        laneId: event.laneId,
+        participantId: event.participantId ?? '',
+        runId: typeof p.runId === 'string' ? p.runId : '',
+        modelId: typeof p.modelId === 'string' ? p.modelId : '',
+        provider: typeof p.provider === 'string' ? p.provider : '',
+        state: 'running',
+      })
+    } else if (
+      (event.kind === 'LANE.SETTLED' ||
+        event.kind === 'LANE.CANCELLED' ||
+        event.kind === 'LANE.FAILED') &&
+      event.laneId
+    ) {
+      const prev = this.lanes.get(event.laneId)
+      const state =
+        event.kind === 'LANE.SETTLED'
+          ? 'settled'
+          : event.kind === 'LANE.CANCELLED'
+            ? 'cancelled'
+            : 'failed'
+      const settledMessageId =
+        typeof p.settledMessageId === 'string'
+          ? p.settledMessageId
+          : prev?.settledMessageId
+      this.lanes.set(event.laneId, {
+        laneId: event.laneId,
+        participantId: event.participantId ?? prev?.participantId ?? '',
+        runId: typeof p.runId === 'string' ? p.runId : (prev?.runId ?? ''),
+        modelId: prev?.modelId ?? '',
+        provider: prev?.provider ?? '',
+        state,
+        ...(settledMessageId ? { settledMessageId } : {}),
+      })
+      if (event.kind === 'LANE.SETTLED') {
+        this.transcriptTouches += 1
+      }
+    } else if (event.kind === 'CONTRIBUTION.COMMITTED') {
+      this.transcriptTouches += 1
+    }
+  }
+
+  applyBatch(events: readonly ActivityEventRecord[]): void {
+    for (const event of events) {
+      this.apply(event)
+    }
+  }
+
+  resnapshot(events: readonly ActivityEventRecord[]): void {
+    this.cursor = 0
+    this.seenCausalKeys.clear()
+    this.seenSeqs.clear()
+    this.lanes.clear()
+    this.applyBatch(events)
+  }
+}
+
+export type XanaduMutationReceipt = {
+  receiptId: string
+  operation: string
+  resourceId: string
+  revision: number
+  reused?: boolean
+}
+
+export function postActivityContribution(
+  threadId: string,
+  text: string,
+  addressedParticipantId?: string,
+): Promise<{
+  record: Record<string, unknown>
+  receipt: XanaduMutationReceipt
+  event?: ActivityEventRecord
+}> {
+  return mutate((headers) =>
+    theoremJson(`${BASE}/threads/${enc(threadId)}/contributions`, {
+      method: 'POST',
+      headers,
+      body: {
+        text,
+        ...(addressedParticipantId ? { addressedParticipantId } : {}),
+      },
+    }),
+  )
+}
+
+export function requestParticipantReply(
+  threadId: string,
+  membershipId: string,
+  text: string,
+): Promise<{
+  lane: Record<string, unknown>
+  message: Record<string, unknown>
+  receipt: XanaduMutationReceipt
+  run: { runId?: string; [key: string]: unknown }
+}> {
+  return mutate((headers) =>
+    theoremJson(
+      `${BASE}/threads/${enc(threadId)}/participants/${enc(membershipId)}/request`,
+      {
+        method: 'POST',
+        headers,
+        body: { text },
+      },
+    ),
+  )
+}
+
+export function cancelExecutionLane(
+  laneId: string,
+  reason?: string,
+): Promise<{
+  record: Record<string, unknown>
+  receipt?: XanaduMutationReceipt
+}> {
+  return mutate((headers) =>
+    theoremJson(`${BASE}/lanes/${enc(laneId)}/cancel`, {
+      method: 'POST',
+      headers,
+      body: reason ? { reason } : {},
+    }),
+  )
+}
+
+export function listActivityEvents(
+  threadId: string,
+  afterSeq = 0,
+  limit = 50,
+): Promise<ActivityEventPage> {
+  return theoremJson<ActivityEventPage>(
+    `${BASE}/threads/${enc(threadId)}/events?afterSeq=${encodeURIComponent(String(afterSeq))}&limit=${encodeURIComponent(String(limit))}`,
+  )
+}
+
+export function registerTerminalPresence(input: {
+  sessionId: string
+  ptyId: string
+  runId?: string
+  cwd: string
+  initialController?: string
+  surface: TerminalSurfaceRecord
+}): Promise<MutationEnvelope<TerminalSessionPresenceRecord>> {
+  return mutate((headers) =>
+    theoremJson<MutationEnvelope<TerminalSessionPresenceRecord>>(
+      `${BASE}/terminals/register`,
+      {
+        method: 'POST',
+        headers,
+        body: input,
+      },
+    ),
+  )
+}
+
 export function queryRlmGraph<T = unknown>(
   operation: Record<string, unknown>,
   bounds?: {
@@ -505,7 +849,8 @@ export function toMarginPlacement(
   blocksById: ReadonlyMap<string, ResponseBlock>,
   destinationTitle: string,
 ): MarginPlacement {
-  const block = blocksById.get(record.blockId)
+  const found = blocksById.get(record.blockId)
+  const block = found?.revisionId === record.revisionId && found.messageId === record.sourceMessageId ? found : undefined
   return {
     placementId: record.placementId,
     blockId: record.blockId,
@@ -514,17 +859,34 @@ export function toMarginPlacement(
     sourceMessageId: record.sourceMessageId,
     destinationThreadId: record.threadId,
     destinationTitle,
-    markdown: block?.markdown ?? `Block \`${record.blockId}\``,
+    markdown: block?.markdown ?? 'Pinned passage unavailable',
     kind: block?.kind ?? 'other',
     ordinal: record.ordinal,
     revision: record.revision,
   }
 }
 
+function summarizePreviewMarkdown(markdown: string): string {
+  const plain = markdown
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^[-*+]\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return plain.length > 160 ? `${plain.slice(0, 157).trimEnd()}…` : plain
+}
+
 export function toBlockTraceLink(
   record: BlockTraceDestinationRecord,
   currentThreadId: string,
+  blocksById?: ReadonlyMap<string, ResponseBlock>,
 ): BlockTraceLink {
+  const block = blocksById?.get(record.blockId)
+  const previewExcerpt =
+    block && block.revisionId === record.revisionId
+      ? summarizePreviewMarkdown(block.markdown)
+      : undefined
   return {
     placementId: record.placementId,
     destinationThreadId: record.destinationThreadId,
@@ -534,6 +896,7 @@ export function toBlockTraceLink(
     mountedInMargin:
       record.destinationThreadId === currentThreadId &&
       record.surface.kind === 'margin',
+    ...(previewExcerpt ? { previewExcerpt } : {}),
   }
 }
 
@@ -545,10 +908,11 @@ export function toLineageNavItem(
   const res = step.location.resource
   const threadId = typeof res.threadId === 'string' ? res.threadId : undefined
   if (!threadId) return undefined
-  const firstAssertionId = step.paths[0]?.[0]
+  const firstAssertionId = step.paths[0]?.at(-1)
   const matchingEdge = firstAssertionId
     ? edges.find((edge) => edge.assertion.assertionId === firstAssertionId)
     : undefined
+  if (!matchingEdge) return undefined
   return {
     nodeKey: step.nodeKey,
     threadId,
@@ -557,7 +921,11 @@ export function toLineageNavItem(
       step.location.anchor?.kind === 'block'
         ? step.location.anchor.id
         : undefined,
-    relation: matchingEdge?.assertion.relation ?? 'recorded_derivation',
+    revisionId:
+      typeof step.location.revision === 'string'
+        ? step.location.revision
+        : undefined,
+    relation: matchingEdge.assertion.relation,
     depth: step.minDepth,
   }
 }
@@ -581,9 +949,6 @@ export function toExpressiveTerminalView(
   currentPrincipal: string,
 ): ExpressiveTerminalView {
   const { presence, presentation } = item
-  const latestOpenSignal = [...presence.signals]
-    .reverse()
-    .find((s) => s.attention.status !== 'resolved')
   return {
     presenceId: presence.presenceId,
     sessionId: presence.sessionId,
@@ -596,7 +961,7 @@ export function toExpressiveTerminalView(
     runtimeIcon: presentation.runtimeIcon,
     signalLabel: presentation.signalLabel ?? undefined,
     signalIcon: presentation.signalIcon ?? undefined,
-    signalId: latestOpenSignal?.signalId,
+    signalId: presentation.signalId,
     tone: presentation.tone,
     persistentAttention: presentation.persistentAttention,
     shouldPulse: presentation.shouldPulse,

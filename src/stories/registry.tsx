@@ -33,6 +33,7 @@ import {
 import {
   codingMessages,
   evidenceMessages,
+  semanticSourcesMessages,
   writingMessages,
 } from './fixtures/responses'
 import { ActivityView } from '@/components/activity/activity-view'
@@ -1753,6 +1754,10 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'assistant-math': MathStory,
   'assistant-present': PresentStory,
   'response-evidence': responseStory(evidenceMessages, 'story-response-evidence'),
+  'response-sources-semantic': responseStory(
+    semanticSourcesMessages,
+    'story-response-sources-semantic',
+  ),
   'response-coding': responseStory(codingMessages, 'story-response-coding'),
   'response-writing': responseStory(writingMessages, 'story-response-writing'),
   'assistant-context-usage': ContextUsageStory,
