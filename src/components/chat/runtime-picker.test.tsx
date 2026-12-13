@@ -193,3 +193,14 @@ test('once the conversation has a session its folder is shown and cannot be chan
   expect(folderInput()!.value).toBe('/repo/a')
   expect(folderInput()!.readOnly).toBe(true)
 })
+
+test('the model choice is offered on Theorem and not on an agent runtime, whose session owns its model', async () => {
+  const modelTrigger = (container: HTMLElement) => container.querySelector('[data-model-picker-trigger]')
+  const { container } = await mount(<Harness sent={[]} />)
+  await waitFor(() => modelTrigger(container))
+  await act(async () => useChosenRuntime.getState().choose(conversation, 'codex'))
+  await waitFor(() => folderTrigger(container))
+  expect(modelTrigger(container)).toBeNull()
+  await act(async () => useChosenRuntime.getState().choose(conversation, 'theorem'))
+  await waitFor(() => modelTrigger(container))
+})

@@ -27,7 +27,7 @@ import {
 import { ComposerPlus } from '@/components/chat/composer-plus'
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
 import { ModelPicker } from '@/components/chat/model-picker'
-import { RuntimeFolder, RuntimePicker, useRuntimeKeys } from '@/components/chat/runtime-picker'
+import { OnlyOnTheorem, RuntimeFolder, RuntimePicker, useRuntimeKeys } from '@/components/chat/runtime-picker'
 import {
   RunInputStatus,
   useBusyComposerInput,
@@ -305,7 +305,9 @@ export const ComposerSettings: FC = () => (
   <>
     <RuntimePicker />
     <RuntimeFolder />
-    <ModelPicker />
+    <OnlyOnTheorem>
+      <ModelPicker />
+    </OnlyOnTheorem>
     <AuiIf condition={(s) => s.thread.capabilities.dictation}>
       <AuiIf condition={(s) => s.composer.dictation == null}>
         <ComposerPrimitive.Dictate

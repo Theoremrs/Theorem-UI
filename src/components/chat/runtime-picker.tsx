@@ -1,7 +1,7 @@
 // SOURCING: coss ui Menu over Base UI Menu and coss Popover + Input (the folder a runtime's sessions run in, sent as the session's cwd) (MenuRadioGroup / MenuRadioItem for the one choice, as the effort menu beside it; opening it changes nothing until an item is chosen), lib/theorem/agent-runtime (the runtime each conversation chose and what this host can run, from GET /api/chat/v1/acp/agents)
 import { useAuiState } from '@assistant-ui/react'
 import { useState } from 'react'
-import type { FC, FormEvent } from 'react'
+import type { FC, FormEvent, ReactNode } from 'react'
 import {
   Menu,
   MenuGroup,
@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/icons'
 import {
   RUNTIME_CHOICES,
+  chosenRuntime,
   runtimeLabel,
   runtimeReadiness,
   useChosenRuntime,
@@ -102,7 +103,7 @@ const lastSegment = (path: string) => path.replace(/\/+$/, '').split('/').pop() 
  */
 export const RuntimeFolder: FC = () => {
   const { local, conversation } = useRuntimeKeys()
-  const runtime = useChosenRuntime((s) => (s.chosen[conversation] ?? s.chosen[local])?.runtime ?? 'theorem')
+  const runtime = useChosenRuntime((s) => chosenRuntime(s, conversation, local))
   const chosen = useChosenRuntime((s) => s.chosen[conversation])
   const setFolder = useChosenRuntime((s) => s.setFolder)
   const [open, setOpen] = useState(false)
@@ -162,4 +163,14 @@ function FolderForm(props: { runtime: RuntimeChoice; folder: string | undefined;
       )}
     </form>
   )
+}
+
+/**
+ * Shows its children only while the conversation runs on Theorem: an agent
+ * runtime's session owns its model, and the server refuses a turn that names one.
+ */
+export const OnlyOnTheorem: FC<{ children: ReactNode }> = ({ children }) => {
+  const { local, conversation } = useRuntimeKeys()
+  const runtime = useChosenRuntime((s) => chosenRuntime(s, conversation, local))
+  return runtime === 'theorem' ? children : null
 }
