@@ -99,6 +99,13 @@ describe('Canvas start UX & ProposalReview resilience', () => {
           headers: { 'Content-Type': 'application/json' },
         })
       }
+      // Only the program tools answer with programs; anything else (the
+      // organization, for one) is not in this test.
+      if (!url.includes('/api/environment/v1/tools/'))
+        return new Response(JSON.stringify({ error: 'not_in_this_test' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        })
       return new Response(
         JSON.stringify({
           ok: true,
