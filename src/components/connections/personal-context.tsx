@@ -356,7 +356,7 @@ function GoalChoices(props: ChoiceProps) {
         onChange={(event) => setQuery(event.target.value)}
       />
       {model.isPending && <p role="status">Loading Goal types…</p>}
-      {model.error && <p role="alert">{describeError(model.error)}</p>}
+      {Boolean(model.error) && <p role="alert">{describeError(model.error)}</p>}
       {model.data && !types.length && (
         <p>No Goal type is available in Records.</p>
       )}
