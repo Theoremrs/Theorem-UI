@@ -20,12 +20,19 @@ const program = {
   nodes: [
     {
       id: 'fetch',
+      block_id: 'theorem.monitor.fetch',
       inputs: [],
       outputs: [port('snapshot')],
       kind: 'source',
       selector: { plane: 'scenario' },
     },
-    { id: 'notify', inputs: [port('noticed')], outputs: [], kind: 'sink' },
+    {
+      id: 'notify',
+      block_id: 'theorem.monitor.notify',
+      inputs: [port('noticed')],
+      outputs: [],
+      kind: 'sink',
+    },
   ],
   edges: [
     {
@@ -139,7 +146,13 @@ describe('placing nodes with no saved place', () => {
       ...program,
       nodes: [
         ...program.nodes,
-        { id: 'extra', inputs: [], outputs: [], kind: 'sink' },
+        {
+          id: 'extra',
+          block_id: 'theorem.monitor.extra',
+          inputs: [],
+          outputs: [],
+          kind: 'sink',
+        },
       ],
     } as unknown as ProgramDefinition
     const placed = await layoutProgram(lone, {
@@ -154,7 +167,13 @@ describe('placing nodes with no saved place', () => {
       ...program,
       nodes: [
         ...program.nodes,
-        { id: 'extra', inputs: [port('in')], outputs: [], kind: 'sink' },
+        {
+          id: 'extra',
+          block_id: 'theorem.monitor.extra',
+          inputs: [port('in')],
+          outputs: [],
+          kind: 'sink',
+        },
       ],
     } as unknown as ProgramDefinition
     // notify is inside a group lower down; its own place is relative to it.

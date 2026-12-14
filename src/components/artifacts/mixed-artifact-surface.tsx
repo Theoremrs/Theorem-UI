@@ -281,9 +281,16 @@ export function MixedArtifactSurface({
                   className="max-h-40 w-full rounded-md bg-artifact object-contain"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="min-w-0 truncate text-[10px] opacity-70" title={slot.generationId}>
+                  <span
+                    className="min-w-0 truncate text-[10px] opacity-70"
+                    title={
+                      slot.originAssetId
+                        ? `${slot.generationId} · edited from ${slot.originAssetId}`
+                        : slot.generationId
+                    }
+                  >
                     gen: {slot.generationId}
-                    {slot.originAssetId ? ` · edited` : ''}
+                    {slot.originAssetId ? ` · edited from ${slot.originAssetId}` : ''}
                   </span>
                   <ImageActions
                     part={{

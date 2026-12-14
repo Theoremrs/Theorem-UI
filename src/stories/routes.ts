@@ -148,6 +148,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
     review = { ...review, ...next, revision: review.revision + 1 }
     return review
   }
+  const sessionGraph = sessionGraphRoutes(now)
   return {
     ...(options.projectInventory
       ? {
@@ -210,7 +211,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       // Formal's shipped text moved after the settings story's edit of it.
       updatesAvailable: ['theorem.style.formal'],
     }),
-    ...sessionGraphRoutes(now),
+    ...sessionGraph,
     // Link-preview metadata for the response stories' fixture sources: the
     // first resolves (a full preview), the second fails (the Sources row).
     'GET /api/link-preview/v1/*': (_params, request) => {
@@ -573,8 +574,35 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
         ? outputsAnswer(document.sourceRevision, document.runs, request)
         : missing()
     },
-    'POST /api/environment/v1/tools/:name/call': async ({ name = '' }, request) => {
-      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+    'POST /api/environment/v1/tools/:name/call': async (params, request) => {
+      const { name = '' } = params
+      const body = (await request.clone().json().catch(() => ({}))) as Record<string, unknown>
+      // Saved session graphs keep their own fixture: this route replaces the
+      // one sessionGraphRoutes declares, so it hands their actions back.
+      const sessionGraphs = sessionGraph['POST /api/environment/v1/tools/:name/call']!
+      if (
+        (name === 'programmable_graph' || name === 'programmable_graph_apply') &&
+        typeof body.action === 'string' &&
+        body.action.endsWith('_session_graph')
+      )
+        return sessionGraphs(params, request)
+      if (name === 'programmable_graph' && body.action === 'list') {
+        const listed = (await sessionGraphs(params, request)) as {
+          result?: { session_graphs?: unknown }
+        }
+        return {
+          ok: true,
+          result: {
+            catalog: { entries: [] },
+            entries: [],
+            programs: [],
+            proposals: [],
+            tables: [],
+            versions: [],
+            session_graphs: listed.result?.session_graphs ?? [],
+          },
+        }
+      }
       if (name === 'programmable_graph') {
         if (body.action === 'validate_edge') {
           return { ok: true, result: { status: 'compatible' } }
