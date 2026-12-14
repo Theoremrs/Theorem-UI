@@ -82,7 +82,7 @@ const waitingWords: Record<WaitingFor, string> = {
 
 /** Which quiet mark a row carries. The status text always says the same. */
 const COMPOSERS =
-  '[data-appearance-part="sheet-frame"] [data-appearance-part="composer"]'
+  '[data-appearance-part="sheet-frame"] [data-appearance-part="composer"], [data-composer-float] [data-appearance-part="composer"]'
 
 /**
  * Measures where the visible composer starts, so the view ends above it however tall it grows.
@@ -98,7 +98,7 @@ function useComposerClearance(frame: HTMLElement | null) {
       frameId = 0
       const box = frame.getBoundingClientRect()
       let top = box.bottom
-      for (const composer of frame.querySelectorAll<HTMLElement>(COMPOSERS))
+      for (const composer of document.querySelectorAll<HTMLElement>(COMPOSERS))
         if (composer.checkVisibility({ visibilityProperty: true }))
           top = Math.min(top, composer.getBoundingClientRect().top)
       setClearance(Math.max(GAP, Math.round(box.bottom - top + GAP)))
@@ -108,7 +108,7 @@ function useComposerClearance(frame: HTMLElement | null) {
     }
     const observer = new ResizeObserver(schedule)
     const follow = () => {
-      for (const composer of frame.querySelectorAll(COMPOSERS))
+      for (const composer of document.querySelectorAll(COMPOSERS))
         observer.observe(composer)
     }
     observer.observe(frame)

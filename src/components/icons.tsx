@@ -398,12 +398,15 @@ export const ProgramKindMark = {
   view: ViewEye,
 } as const
 
-/** The five port shape classes, each paired with a low-chroma color at the node. */
+/** Semantic port shape classes, each paired with a distinct socket color and glyph. */
 export const PortClassMark = {
   table: Table2,
   graph: Graph,
   value: Hash,
   record: FileText,
+  media: ViewEye,
+  artifact: Compound,
+  text: MessageCircleQuestion,
   other: Circle,
 } as const
 
@@ -477,6 +480,14 @@ const Microphone = painted(CONTROL_LAYERS.microphone, 0, true)
 const Refresh = painted(CONTROL_LAYERS.refresh, 180, true)
 /** A tool call or request the person allowed; a menu's tick stays Check. */
 const Approved = painted(CONTROL_LAYERS.approved, 135, true, true)
+
+/* The owner's 2026-12-10 set for the sidebar. The three along its foot rest in
+   grey as the other controls' marks do and take their colour when chosen; the
+   canvas's mark is an identity, so it keeps its colours. */
+const Library = painted(CONTROL_LAYERS.library, 45, true)
+const SettingsWheel = painted(CONTROL_LAYERS.settingsWheel, 180, true)
+const FolderSearch = painted(CONTROL_LAYERS.folderSearch, 45, true)
+const Network = painted(CONTROL_LAYERS.network, 315, true, true)
 
 export const Icon = {
   Group: SquareDashed,
@@ -555,6 +566,10 @@ export const Icon = {
   Last,
   Layout,
   Librarian,
+  Library,
+  SettingsWheel,
+  FolderSearch,
+  Network,
   Link,
   Mail,
   Menu,

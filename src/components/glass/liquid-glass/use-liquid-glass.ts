@@ -118,29 +118,40 @@ function readMaterial(element: Element) {
   }
 }
 
-/** WebGL, and a person who has not asked for less transparency. */
+/** WebGL, and a person who has not asked for less transparency or forced system colors. */
 function available() {
   if (typeof window === 'undefined') return false
   if (window.matchMedia('(prefers-reduced-transparency: reduce)').matches)
     return false
+  if (window.matchMedia('(forced-colors: active)').matches) return false
   return true
 }
 
-/** Whether the person currently asks for less transparency, live: a change
- *  while a pane is mounted must take effect, not only at activation. */
+/** Whether the person currently asks for less transparency or forced colors, live:
+ *  a change while a pane is mounted must take effect immediately, tearing down the
+ *  WebGL canvas and falling back to solid/system CSS without remounting the editor. */
 function useReducedTransparency(): boolean {
   const [reduced, setReduced] = useState(
     () =>
       typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-transparency: reduce)').matches,
+      (window.matchMedia('(prefers-reduced-transparency: reduce)').matches ||
+        window.matchMedia('(forced-colors: active)').matches),
   )
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const query = window.matchMedia('(prefers-reduced-transparency: reduce)')
-    const onChange = () => setReduced(query.matches)
+    const reducedQuery = window.matchMedia(
+      '(prefers-reduced-transparency: reduce)',
+    )
+    const forcedQuery = window.matchMedia('(forced-colors: active)')
+    const onChange = () =>
+      setReduced(reducedQuery.matches || forcedQuery.matches)
     onChange()
-    query.addEventListener('change', onChange)
-    return () => query.removeEventListener('change', onChange)
+    reducedQuery.addEventListener('change', onChange)
+    forcedQuery.addEventListener('change', onChange)
+    return () => {
+      reducedQuery.removeEventListener('change', onChange)
+      forcedQuery.removeEventListener('change', onChange)
+    }
   }, [])
   return reduced
 }

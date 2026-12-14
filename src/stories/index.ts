@@ -71,6 +71,12 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1024, height: 900 },
   },
   {
+    id: 'response-sources-semantic',
+    title: 'Semantic preview: full-card sources, pane-aware collection, approved media, and Evidence inspection',
+    lane: 'translation',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
     id: 'response-coding',
     title: 'Interactive responses: a coding answer keeping the failed step beside the fix',
     lane: 'original',
@@ -281,12 +287,10 @@ export const STORIES: readonly StoryMeta[] = [
   { id: 'project-home', title: 'Project home: composer, sessions and context on one page', lane: 'original', viewport: { width: 1440, height: 900 } },
   { id: 'session-graph', title: 'Session graph on the canvas: forks from the main, connections, outputs, Make main chat and saved views', lane: 'original', viewport: { width: 1440, height: 900 } },
   {
-    id: 'librarian-footer',
-    title: 'Librarian footer',
+    id: 'librarian-panel',
+    title: 'Librarian panel: what opens from its button at the sidebar foot',
     lane: 'original',
-    reference: SIDEBAR_REF,
-    viewport: { width: 354, height: 110 },
-    region: [59, 855, 354, 110],
+    viewport: { width: 344, height: 420 },
   },
   {
     id: 'compare-pane',
@@ -824,6 +828,49 @@ export const STORIES: readonly StoryMeta[] = [
       '/api/media/v1',
       '/api/chat/v1/bootstrap',
     ],
+  },
+  {
+    id: 'patch-canvas',
+    title: 'Canvas: creative engine over the reference host (input, text, picture; fan-in; stale; waiting)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'programmable-canvas-stack',
+    title: 'Programmable Canvas 1.0: Node component stack, sealed fields, Graph Lisp source map, and shared canvas host',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'programmable-canvas-tracker',
+    title: 'Programmable Canvas 1.0: Zero-program tracker, dual assessment bars, shared metric views, and handoff panel',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'programmable-canvas-artifacts',
+    title: 'Programmable Canvas 1.0: Mixed editable artifact with live generated/edited images and isolated app installations',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'programmable-canvas-studio',
+    title: 'Programmable Canvas Studio: Real ProgramCanvas + NodeInspector + Registry Palette on SharedCanvasHost (4-pathway heterogeneous graph)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'programmable-canvas-chat-mixed',
+    title: 'Programmable Canvas Mixed Artifact: Live Chat part and Canvas EmbedBlock sharing one canonical server record',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'cdf12-ssx10-harness',
+    title:
+      'CDF 1.2 & SSX 1.0 Live Acceptance Probe Harness (CDF12-A01..A06, SSX10-A01..A06)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
   },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,

@@ -88,6 +88,22 @@
     transparent
   );
 }
+@media (prefers-reduced-transparency: reduce) {
+  .tu-dock-bar,
+  .tu-dock-panel {
+    backdrop-filter: none;
+    background: var(--theorem-surface, Canvas);
+  }
+}
+@media (forced-colors: active) {
+  .tu-dock-bar,
+  .tu-dock-panel {
+    backdrop-filter: none;
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+}
 /* The panel opens away from the edge the dock took: under a bar at the top of
    the stage, over one at the bottom. */
 .tu-dock[data-corner^='top'] .tu-dock-panel {

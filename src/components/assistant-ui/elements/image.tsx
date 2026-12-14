@@ -553,6 +553,13 @@ export type ImageActionsProps = {
    * renders only when this is set and the part carries a `prompt`.
    */
   onRegenerate?: () => void | Promise<void>;
+  /** Reuse this durable image as a reference input in chat/canvas/program (I-06). */
+  onUseAsInput?: () => void;
+  /** Open durable provenance/receipt inspection for this asset (I-06). */
+  onInspectProvenance?: () => void;
+  /** Explicit provider capability flag: when false, no misleading edit control is mounted (I-07). */
+  editingAvailable?: boolean;
+  onEdit?: () => void;
   className?: string;
 };
 
@@ -574,45 +581,109 @@ function RegenerateButton({
           setIsRegenerating(false);
         }
       }}
-      disabled={isRegenerating}
+      aria-disabled={isRegenerating ? "true" : undefined}
       data-slot="image-regenerate"
       aria-label="Regenerate image"
-      className="hover:bg-muted inline-flex size-7 items-center justify-center rounded disabled:opacity-50"
+      title="Regenerate image"
+      className="hover:bg-muted inline-flex min-h-7 min-w-7 items-center justify-center rounded aria-disabled:opacity-50"
     >
       <RefreshCwIcon
+        aria-hidden="true"
         className={cn("size-4", isRegenerating && "animate-spin")}
       />
     </button>
   );
 }
 
-function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
+function ImageActions({
+  part,
+  onRegenerate,
+  onUseAsInput,
+  onInspectProvenance,
+  editingAvailable,
+  onEdit,
+  className,
+}: ImageActionsProps) {
+  const [statusText, setStatusText] = useState("");
   return (
-    <div
-      data-slot="image-actions"
-      className={cn("flex items-center gap-1 p-1", className)}
-    >
-      <button
-        type="button"
-        onClick={() => downloadImagePart(part)}
-        data-slot="image-download"
-        aria-label="Download image"
-        className="hover:bg-muted inline-flex size-7 items-center justify-center rounded"
+    <div className={cn("flex items-center justify-between gap-1 px-1.5 py-1", className)}>
+      <div
+        role="toolbar"
+        {...({ focusgroup: "toolbar wrap" } as Record<string, string>)}
+        aria-label="Image actions"
+        data-slot="image-actions"
+        className="flex items-center gap-1"
       >
-        <DownloadIcon className="size-4" />
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          copyImagePart(part).catch(() => {});
-        }}
-        data-slot="image-copy"
-        aria-label="Copy image"
-        className="hover:bg-muted inline-flex size-7 items-center justify-center rounded"
-      >
-        <CopyIcon className="size-4" />
-      </button>
-      {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} />}
+        <button
+          type="button"
+          onClick={() => {
+            downloadImagePart(part);
+            setStatusText("Image download started");
+          }}
+          data-slot="image-download"
+          aria-label="Download image"
+          title="Download image"
+          className="hover:bg-muted inline-flex min-h-7 min-w-7 items-center justify-center rounded"
+        >
+          <DownloadIcon aria-hidden="true" className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            copyImagePart(part)
+              .then(() => setStatusText("Image copied to clipboard"))
+              .catch(() => setStatusText("Copy image failed"));
+          }}
+          data-slot="image-copy"
+          aria-label="Copy image"
+          title="Copy image"
+          className="hover:bg-muted inline-flex min-h-7 min-w-7 items-center justify-center rounded"
+        >
+          <CopyIcon aria-hidden="true" className="size-4" />
+        </button>
+        {onUseAsInput && (
+          <button
+            type="button"
+            onClick={() => {
+              onUseAsInput();
+              setStatusText("Image attached as input");
+            }}
+            data-slot="image-use-as-input"
+            className="hover:bg-muted inline-flex min-h-7 items-center rounded px-1.5 text-xs"
+          >
+            Use as input
+          </button>
+        )}
+        {onInspectProvenance && (
+          <button
+            type="button"
+            onClick={onInspectProvenance}
+            data-slot="image-provenance"
+            className="hover:bg-muted inline-flex min-h-7 items-center rounded px-1.5 text-xs"
+          >
+            Provenance
+          </button>
+        )}
+        {editingAvailable && onEdit && (
+          <button
+            type="button"
+            onClick={onEdit}
+            data-slot="image-edit"
+            className="hover:bg-muted inline-flex min-h-7 items-center rounded px-1.5 text-xs"
+          >
+            Edit
+          </button>
+        )}
+        {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} />}
+      </div>
+      {editingAvailable === false && (
+        <span data-slot="image-edit-unavailable" className="text-muted-foreground text-[11px]">
+          Editing unavailable for provider
+        </span>
+      )}
+      <p role="status" className="sr-only">
+        {statusText}
+      </p>
     </div>
   );
 }
@@ -642,7 +713,10 @@ const ImageImpl: ImageMessagePartComponent = (props) => {
       <ImageZoom src={image} alt={filename || "Image content"}>
         <ImagePreview src={image} alt={filename || "Image content"} />
       </ImageZoom>
-      <ImageFilename>{filename}</ImageFilename>
+      <div className="flex items-center justify-between gap-2 border-t">
+        <ImageFilename>{filename}</ImageFilename>
+        <ImageActions part={props} />
+      </div>
     </ImageRoot>
   );
 };

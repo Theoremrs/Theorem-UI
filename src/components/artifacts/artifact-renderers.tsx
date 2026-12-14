@@ -33,6 +33,7 @@ import { DocumentCard } from './document-card'
 import { AppRevision } from './app-history'
 import { NotebookArtifact, NotebookRuntime } from './notebook-artifact'
 import { OpenUIArtifact } from './openui/renderer'
+import { LiveMixedArtifact } from './live-mixed-artifact'
 import {
   SceneFromElsewhere,
   SceneInConversation,
@@ -308,6 +309,15 @@ const SceneArtifact: FC<RendererProps> = ({ artifact }) => {
   )
 }
 
+const LiveMixedArtifactRenderer: FC<RendererProps> = ({ artifact }) => (
+  <LiveMixedArtifact
+    artifactId={artifact.artifactId}
+    initialWire={artifact.mixedArtifact}
+    title={artifact.title}
+    inPanel
+  />
+)
+
 mountRenderers(
   {
     'theorem-document.reply': DocumentCard,
@@ -324,6 +334,7 @@ mountRenderers(
     'theorem-openui': OpenUIArtifact,
     'theorem-scene.reply': SceneReplyArtifact,
     'theorem-scene': SceneArtifact,
+    'theorem-mixed-artifact': LiveMixedArtifactRenderer,
   },
   {
     // A notebook carries its own line of status, Ask and Open, so the reply
@@ -334,6 +345,7 @@ mountRenderers(
       'theorem-graph',
       'theorem-observable',
       'theorem-marimo',
+      'theorem-mixed-artifact',
     ],
     cards: ['theorem-document.reply'],
     fills: ['theorem-scene'],

@@ -172,6 +172,20 @@ export const UI_CONTRIBUTIONS: ReadonlyArray<ArtifactContribution> = [
     locators: ['entity'],
     followsTheme: true,
   }),
+  contribution('theorem.mixed_artifact', 'Mixed Artifact', {
+    provider: 'theorem-ui',
+    kinds: ['mixed_artifact'],
+    schemas: ['theorem-mixed-artifact/1'],
+    presentations: [
+      presentation('artifact_native', 'theorem-mixed-artifact', [
+        'preview',
+        'thing',
+        'interactive',
+      ]),
+    ],
+    locators: ['entity'],
+    followsTheme: true,
+  }),
 ]
 
 const invalid = validateAll(UI_CONTRIBUTIONS)
@@ -394,6 +408,12 @@ const SOURCES: Record<
             return (await appDocumentFor(artifact.documentId).load()).html
           }
         : inline(artifact),
+  }),
+  'theorem.mixed_artifact': (artifact) => ({
+    noun: 'Artifact source',
+    mediaType: 'text/plain',
+    load: async () =>
+      artifact.mixedArtifact?.proceduralSource ?? artifact.content,
   }),
 }
 

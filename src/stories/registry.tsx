@@ -1,4 +1,12 @@
 // SOURCING: the real components, wrapped only in the providers the app itself gives them. Loaded lazily by the story route so none of this reaches production. Artifact stories hand a committed OpenUI program to the thread's own part renderers inside an assistant-ui external-store message; the activity and composer stories hand committed messages to the thread itself the same way, converted by the SDK's toAssistantMessages.
+import {
+  ProgrammableCanvasArtifactsStory,
+  ProgrammableCanvasChatMixedStory,
+  ProgrammableCanvasStackStory,
+  ProgrammableCanvasStudioStory,
+  ProgrammableCanvasTrackerStory,
+} from './programmable-canvas-stories'
+import { PatchCanvasStory } from './patch-canvas-story'
 import { RuntimeAppStory } from './fixtures/runtime-app'
 import { TERMINAL_READABILITY_CONVERSATION } from './fixtures/terminal-readability'
 import { AppearanceControls } from './appearance-controls'
@@ -33,6 +41,7 @@ import {
 import {
   codingMessages,
   evidenceMessages,
+  semanticSourcesMessages,
   writingMessages,
 } from './fixtures/responses'
 import { ActivityView } from '@/components/activity/activity-view'
@@ -59,12 +68,13 @@ import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
 import type { Theorem } from '@/lib/theorem/client'
 import { ComparePane } from '@/components/review/compare-pane'
 import { ReviewCard } from '@/components/review/review-card'
-import { LibrarianFooter } from '@/components/organize/librarian-footer'
+import { LibrarianPanel } from '@/components/organize/librarian-panel'
 import { ContextPanel } from '@/components/shell/sidebar'
 import { CommandPalette } from '@/components/shell/command-palette'
 import { ChatShell } from '@/components/shell/chat-shell'
 import { LifeBackdrop } from '@/components/life/life-backdrop'
 import { GlassCompareStory } from './glass-compare'
+import { Cdf12Ssx10ProbeHarnessStory } from './spatial-xanadu-story'
 import {
   WorkbenchBranchesStory,
   WorkbenchChangesStory,
@@ -228,12 +238,12 @@ function OrganizedSidebarStory() {
   )
 }
 
-function LibrarianFooterStory() {
+function LibrarianPanelStory() {
   const { data } = useOrganization()
   if (!data) return null
   return (
-    <div className="w-[354px] bg-sidebar">
-      <LibrarianFooter librarian={data.librarian} />
+    <div className="w-80 bg-sidebar p-3">
+      <LibrarianPanel librarian={data.librarian} />
     </div>
   )
 }
@@ -1753,6 +1763,10 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'assistant-math': MathStory,
   'assistant-present': PresentStory,
   'response-evidence': responseStory(evidenceMessages, 'story-response-evidence'),
+  'response-sources-semantic': responseStory(
+    semanticSourcesMessages,
+    'story-response-sources-semantic',
+  ),
   'response-coding': responseStory(codingMessages, 'story-response-coding'),
   'response-writing': responseStory(writingMessages, 'story-response-writing'),
   'assistant-context-usage': ContextUsageStory,
@@ -1872,7 +1886,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'face-listen': FaceListenStory,
   'theo-face-inverse': TheoFaceInverse,
   'organized-sidebar': OrganizedSidebarStory,
-  'librarian-footer': LibrarianFooterStory,
+  'librarian-panel': LibrarianPanelStory,
   'compare-pane': ComparePaneStory,
   'compare-pane-standalone': () => <ComparePaneStory standalone />,
   'review-card': ReviewCardStory,
@@ -1905,10 +1919,17 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'note-kinds': NoteKindsStory,
   'canvas-note-types': CanvasNoteTypesStory,
   'program-note': ProgramNoteStory,
+  'patch-canvas': PatchCanvasStory,
+  'programmable-canvas-stack': ProgrammableCanvasStackStory,
+  'programmable-canvas-tracker': ProgrammableCanvasTrackerStory,
+  'programmable-canvas-artifacts': ProgrammableCanvasArtifactsStory,
+  'programmable-canvas-studio': ProgrammableCanvasStudioStory,
+  'programmable-canvas-chat-mixed': ProgrammableCanvasChatMixedStory,
   'response-details': ResponseDetailsStory,
   'response-styles-settings': ResponseStylesSettingsStory,
   'cpu-gpu-tradeoff': () => <NotebookStory id="cpu-gpu-tradeoff" />,
   'cpu-gpu-measured': () => <NotebookStory id="cpu-gpu-measured" />,
   'cpu-gpu-awaiting-gpu': () => <NotebookStory id="cpu-gpu-awaiting-gpu" />,
   'cpu-gpu-model': () => <NotebookStory id="cpu-gpu-model" />,
+  'cdf12-ssx10-harness': Cdf12Ssx10ProbeHarnessStory,
 }

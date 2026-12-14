@@ -1249,7 +1249,7 @@ function SessionGraph({
       setNaming(undefined)
       if (!saved)
         void navigate({
-          to: '/canvas',
+          to: '/spaces',
           search: { view: view.node_id },
           replace: true,
         })
@@ -1259,7 +1259,7 @@ function SessionGraph({
     mutationFn: () => deleteSessionGraph(saved!.node_id),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: programKeys.sessionGraphs() })
-      void navigate({ to: '/canvas', search: {}, replace: true })
+      void navigate({ to: '/spaces', search: {}, replace: true })
     },
     onError: refused('Could not delete this graph'),
   })

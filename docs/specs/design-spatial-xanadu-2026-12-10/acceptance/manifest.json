@@ -1,0 +1,555 @@
+{
+  "schema": "theorem.acceptance.manifest/1",
+  "id": "cdf12-ssx10-adapter-acceptance",
+  "revision": 1,
+  "authoring_status": "authored",
+  "authority_grade": "reported/diagnostic",
+  "feature_acceptance": "human-not-assessed",
+  "profile": {
+    "id": "cdf12-fixture-v1",
+    "purpose": "Acceptance specimen only; this does not replace migrated product appearance defaults.",
+    "unit_css_px": 4,
+    "main_min_css_px": 320,
+    "inspector_min_css_px": 160,
+    "inspector_max_css_px": 320,
+    "inspector_fraction": 0.25,
+    "densities": {
+      "compact": {
+        "track_gap": 12,
+        "group_gap": 8
+      },
+      "comfortable": {
+        "track_gap": 16,
+        "group_gap": 12
+      }
+    },
+    "section_to_group_ratio": 2,
+    "body_css_px": 16,
+    "code_css_px": 14,
+    "type_ratio": 1.25,
+    "line_height_ratio": 1.5,
+    "fonts": {
+      "body": {
+        "family": "Inter",
+        "weight": 400,
+        "tracking_em": 0
+      },
+      "title": {
+        "family": "Inter",
+        "weight": 700,
+        "tracking_em": -0.015
+      },
+      "code": {
+        "family": "JetBrains Mono",
+        "weight": 400,
+        "tracking_em": 0
+      }
+    },
+    "colors": {
+      "light": {
+        "surface": [
+          1,
+          1,
+          1
+        ],
+        "body": [
+          0.05,
+          0.05,
+          0.05
+        ]
+      },
+      "dark": {
+        "surface": [
+          0.06,
+          0.06,
+          0.06
+        ],
+        "body": [
+          0.96,
+          0.96,
+          0.96
+        ]
+      }
+    },
+    "glass_alpha": 0.88,
+    "material_edge_spread_css_px": [
+      8,
+      80
+    ],
+    "contrast_body_min": 4.5,
+    "contrast_focus_min": 3,
+    "geometry_tolerance_css_px": 0.5,
+    "color_tolerance_8bit": 2,
+    "coordinates": {
+      "screen_tolerance_css_px": 0.25,
+      "scene_absolute_tolerance": 1e-08,
+      "world_relative_tolerance": 1e-06
+    },
+    "draft": "Keep this unsent: λ, café, 👩🏽‍💻\nSecond paragraph.",
+    "alpha_compositing": "encoded-srgb-straight-alpha"
+  },
+  "scenarios": [
+    {
+      "id": "CDF12-A01",
+      "name": "Constructive proportions and layout",
+      "oracle": "layout",
+      "requirements": [
+        "CDF12-R03",
+        "CDF12-R04",
+        "CDF12-R05",
+        "CDF12-R09",
+        "CDF12-R10",
+        "CDF12-R11"
+      ],
+      "evidence": [
+        "measurement",
+        "screenshot"
+      ],
+      "fault": "Ignored relationship, double-counted gap, or wrong fallback.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Expression-language invalid-input/cycle corpus",
+          "status": "not-run"
+        },
+        {
+          "name": "Resize stability and repeated reconciliation",
+          "status": "not-run"
+        },
+        {
+          "name": "Changed authored proportional coefficients beyond this fixed specimen",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "CDF12-A02",
+      "name": "Complete typography and actual font",
+      "oracle": "typography",
+      "requirements": [
+        "CDF12-R13",
+        "CDF12-R14",
+        "CDF12-R15"
+      ],
+      "evidence": [
+        "measurement",
+        "screenshot",
+        "font-run",
+        "font-asset"
+      ],
+      "fault": "Fallback face masquerading as requested face, clipped ink, or partial type recipe.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Variable-font axes and wrapping",
+          "status": "not-run"
+        },
+        {
+          "name": "Declared missing-font fallback",
+          "status": "not-run"
+        },
+        {
+          "name": "Multilingual and bidirectional shaping",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "CDF12-A03",
+      "name": "Enlargement, reflow and usable region",
+      "oracle": "usable_region",
+      "requirements": [
+        "CDF12-R16",
+        "CDF12-R22",
+        "CDF12-R27",
+        "CDF12-R29"
+      ],
+      "evidence": [
+        "measurement",
+        "screenshot",
+        "event-trace"
+      ],
+      "fault": "Visual-only scaling, essential controls outside safe area, or composer occlusion.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Text-spacing overrides and all named viewport profiles",
+          "status": "not-run"
+        },
+        {
+          "name": "Real pointer/assistive-technology/IME procedures",
+          "status": "not-run"
+        },
+        {
+          "name": "Native platform metrics",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "CDF12-A04",
+      "name": "Resolved color and material evidence",
+      "oracle": "material",
+      "requirements": [
+        "CDF12-R17",
+        "CDF12-R18",
+        "CDF12-R19",
+        "CDF12-R20",
+        "CDF12-R23",
+        "CDF12-R24",
+        "CDF12-R25"
+      ],
+      "evidence": [
+        "measurement",
+        "screenshot"
+      ],
+      "fault": "Token-only color check, opaque glass, lost contrast, or unresolved backdrop.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "OKLCH/gamut/interpolation reference vectors",
+          "status": "not-run"
+        },
+        {
+          "name": "Refractive displacement and moving-backdrop optical mechanism",
+          "status": "not-run"
+        },
+        {
+          "name": "Human glass character and full supported color gamut",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "CDF12-A05",
+      "name": "Independent profile and density controls",
+      "oracle": "profile_independence",
+      "requirements": [
+        "CDF12-R06",
+        "CDF12-R07",
+        "CDF12-R08",
+        "CDF12-R26"
+      ],
+      "evidence": [
+        "measurement",
+        "owner-readback",
+        "event-trace",
+        "screenshot"
+      ],
+      "fault": "Density changes prose size, ignores layout, resets draft or changes canonical content.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Full inheritance/reset/failed-commit corpus",
+          "status": "not-run"
+        },
+        {
+          "name": "Scoped portals and semantic-role completeness",
+          "status": "not-run"
+        },
+        {
+          "name": "All profile dimensions beyond density/text scale",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "CDF12-A06",
+      "name": "Semantic role coverage and component behavior",
+      "oracle": "role_coverage",
+      "requirements": [
+        "CDF12-R02",
+        "CDF12-R30",
+        "CDF12-R31",
+        "CDF12-R33"
+      ],
+      "evidence": [
+        "measurement",
+        "event-trace",
+        "screenshot"
+      ],
+      "fault": "Unused tokens, missing real surface, no-op keyboard/agent control, or second action owner.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Full interface route/component/portal census",
+          "status": "not-run"
+        },
+        {
+          "name": "Complete approved component anatomy",
+          "status": "not-run"
+        },
+        {
+          "name": "Native parity and source-adoption fidelity",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "SSX10-A01",
+      "name": "Coordinate projection and roundtrip",
+      "oracle": "coordinates",
+      "requirements": [
+        "SSX10-R05",
+        "SSX10-R10"
+      ],
+      "evidence": [
+        "measurement",
+        "event-trace",
+        "screenshot"
+      ],
+      "fault": "Mixed CSS/device/scene units, inverted axis, double DPR or incorrect depth conversion.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Independent analytic ray/plane intersection",
+          "status": "not-run"
+        },
+        {
+          "name": "Resize and changed internal raster-scale sweeps",
+          "status": "not-run"
+        },
+        {
+          "name": "Offscreen/occluded picking corpus",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "SSX10-A02",
+      "name": "Orbit and placement versus domain edits",
+      "oracle": "orbit_invariance",
+      "requirements": [
+        "SSX10-R03",
+        "SSX10-R06"
+      ],
+      "evidence": [
+        "measurement",
+        "owner-readback",
+        "event-trace",
+        "screenshot"
+      ],
+      "fault": "Orbit mutates geometry, graph drag mutates model transform, or all edits are denied.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Captured grid/object parallax and occlusion",
+          "status": "not-run"
+        },
+        {
+          "name": "Projection switch and presentation-local rotation",
+          "status": "not-run"
+        },
+        {
+          "name": "Picking feedback during orbit",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "SSX10-A03",
+      "name": "Multiple views and persistence",
+      "oracle": "view_isolation",
+      "requirements": [
+        "SSX10-R12",
+        "SSX10-R13"
+      ],
+      "evidence": [
+        "measurement",
+        "owner-readback",
+        "event-trace",
+        "screenshot"
+      ],
+      "fault": "View-state leakage, copied objects, unstable placement identity or lost saved camera.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Third flow view, reconnect and placement removal",
+          "status": "not-run"
+        },
+        {
+          "name": "Live runtime/session-owner preservation beyond recorded execution IDs",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "SSX10-A04",
+      "name": "Chat-to-canvas pinned source and draft",
+      "oracle": "chat_transfer",
+      "requirements": [
+        "SSX10-R14",
+        "SSX10-R15",
+        "SSX10-R20"
+      ],
+      "evidence": [
+        "measurement",
+        "owner-readback",
+        "event-trace",
+        "screenshot"
+      ],
+      "fault": "Transfer uses latest head instead of settled seed, reruns output or loses unsent draft.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Multi-parent continuation",
+          "status": "not-run"
+        },
+        {
+          "name": "Space-to-flow return",
+          "status": "not-run"
+        },
+        {
+          "name": "Live terminal identity, keyboard and IME continuity",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "SSX10-A05",
+      "name": "Exact stale selections and explicit execution",
+      "oracle": "selection_fence",
+      "requirements": [
+        "SSX10-R09",
+        "SSX10-R10",
+        "SSX10-R11"
+      ],
+      "evidence": [
+        "measurement",
+        "owner-readback",
+        "event-trace",
+        "screenshot"
+      ],
+      "fault": "Nearest-geometry retarget, missing revision fence, deny-all or execution inferred from placement.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Camera-stale delayed action corpus",
+          "status": "not-run"
+        },
+        {
+          "name": "Distinct ambiguous-anchor recovery cases",
+          "status": "not-run"
+        },
+        {
+          "name": "Lost-acknowledgment replay and transactional guarantees",
+          "status": "not-run"
+        }
+      ]
+    },
+    {
+      "id": "SSX10-A06",
+      "name": "GPU loss and usable fallback",
+      "oracle": "gpu_fallback",
+      "requirements": [
+        "SSX10-R21",
+        "SSX10-R24",
+        "SSX10-R26"
+      ],
+      "evidence": [
+        "measurement",
+        "owner-readback",
+        "event-trace",
+        "screenshot"
+      ],
+      "fault": "Blank fallback, lost text/draft, orphan renderer resources or duplicate execution on recovery.",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "criterion_status": "not-run",
+      "residual_subgates": [
+        {
+          "name": "Initially unavailable GPU backend qualification",
+          "status": "not-run"
+        },
+        {
+          "name": "Stale asynchronous completion after disposal",
+          "status": "not-run"
+        },
+        {
+          "name": "Each claimed native platform/backend qualification",
+          "status": "not-run"
+        }
+      ]
+    }
+  ],
+  "residual_procedures": {
+    "CDF12": {
+      "ids": [
+        "CDF12-A07",
+        "CDF12-A08",
+        "CDF12-A09",
+        "CDF12-A10",
+        "CDF12-A11",
+        "CDF12-A12",
+        "CDF12-A13",
+        "CDF12-A14",
+        "CDF12-A15",
+        "CDF12-A16",
+        "CDF12-A17",
+        "CDF12-A18",
+        "CDF12-A19",
+        "CDF12-A20",
+        "CDF12-A21",
+        "CDF12-A22",
+        "CDF12-A23",
+        "CDF12-A24",
+        "CDF12-A25",
+        "CDF12-A26",
+        "CDF12-A27",
+        "CDF12-A28",
+        "CDF12-A29",
+        "CDF12-A30"
+      ],
+      "status": "not-run",
+      "procedure_owner": "CDF 1.2 specification acceptance matrix"
+    },
+    "SSX10": {
+      "ids": [
+        "SSX10-A07",
+        "SSX10-A08",
+        "SSX10-A09",
+        "SSX10-A10",
+        "SSX10-A11",
+        "SSX10-A12",
+        "SSX10-A13",
+        "SSX10-A14"
+      ],
+      "status": "not-run",
+      "procedure_owner": "SSX 1.0 specification acceptance matrix"
+    }
+  },
+  "human_gates": [
+    {
+      "id": "CDF12-HUMAN",
+      "status": "human-not-assessed",
+      "procedure": "Review proportion, typographic hierarchy, optical alignment, material readability, multi-script and fallback specimens in the real interface."
+    },
+    {
+      "id": "SSX10-HUMAN",
+      "status": "human-not-assessed",
+      "procedure": "Perform the CAD-to-graph and conversation-to-canvas tasks; judge object presence, navigation, focus, learnability and useful continuity."
+    }
+  ],
+  "specifications": [
+    {
+      "id": "CDF12",
+      "path": "../SPEC-THEOREM-COMPOSABLE-DESIGN-FRAMEWORK-1.2.md",
+      "version": "1.2"
+    },
+    {
+      "id": "SSX10",
+      "path": "../SPEC-THEOREM-SPATIAL-SURFACE-AND-XANADU-1.0.md",
+      "version": "1.0"
+    }
+  ]
+}

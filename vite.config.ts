@@ -190,6 +190,11 @@ const semanticQ8Dir = fileURLToPath(
 )
 const semanticQ8Staged = existsSync(`${semanticQ8Dir}/manifest.json`)
 
+// CADrs's Part Studio built for the browser (studio/build.sh): a part's worker loads it from
+// /studio when the part has a CADrs document. Without the build there is no /studio.
+const studioDir = fileURLToPath(new URL('./.studio/public', import.meta.url))
+const studioStaged = existsSync(`${studioDir}/theorem_studio.js`)
+
 const config = defineConfig({
   // Oracle harnesses and their captured DOM are not application sources.
   // Their writes must not hot-reload another concurrent browser check.
@@ -304,6 +309,9 @@ const config = defineConfig({
         },
       },
       publicAssets: [
+        ...(studioStaged
+          ? [{ baseURL: '/studio', dir: studioDir, maxAge: 0 }]
+          : []),
         ...(semanticQ8Staged
           ? [
               ...['producer', 'transformers', 'runtime'].map((name) => ({

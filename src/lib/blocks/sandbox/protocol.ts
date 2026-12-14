@@ -493,6 +493,22 @@ export interface PresentationExclusion {
   height: number
 }
 
+/** Rectangular convenience safe-area insets derived from host overlays, in CSS px (N-07). */
+export interface PresentationSafeArea {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+/** Primary unobstructed rectangular interaction region within the frame, in CSS px (N-07). */
+export interface PresentationClearBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 /** A frame's presentation: where it is shown and the CSS pixels it has to fill. */
 export interface Presentation {
   mode: PresentationMode
@@ -503,6 +519,10 @@ export interface Presentation {
   dpr?: number
   /** Host overlays to keep clear of, in CSS px from the frame's top-left. */
   exclusions?: Array<PresentationExclusion>
+  /** Rectangular convenience safe-area insets derived from host exclusions (N-07). */
+  safeArea?: PresentationSafeArea
+  /** Primary unobstructed usable interaction bounds within the frame (N-07). */
+  clearBounds?: PresentationClearBounds
   /** Whether the frame is on screen; a hidden frame should pause drawing. */
   visible?: boolean
 }
