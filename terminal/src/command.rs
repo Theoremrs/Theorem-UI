@@ -22,14 +22,12 @@ use ratatui::{
 };
 use serde::Deserialize;
 use theorem_workbench_core::caret::escaped;
+use theorem_workbench_host::ansi_of;
 use theorem_workbench_vt::{Palette as VtPalette, Screen as VtScreen, TerminalView};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use wasm_bindgen::prelude::*;
 
-use crate::{
-    Drawn, FrameLoop, PROMPT, Palette, Screen, now, palette, run_frames, spinner,
-    workbench::ansi_of,
-};
+use crate::{Drawn, FrameLoop, PROMPT, Palette, Screen, now, palette, run_frames, spinner};
 
 /// Output rows shown before the older ones scroll back; the newest stay in view.
 const FOLD: u16 = 6;

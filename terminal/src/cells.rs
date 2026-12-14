@@ -27,6 +27,7 @@ use ratzilla::web_sys::KeyboardEvent;
 use serde::Deserialize;
 use theorem_workbench_core::{Button, PanelPointer, PointerKind, keys::Platform};
 use theorem_workbench_editor::{Clipboard, EditorStyles, Mark, Paint, SourceView};
+use theorem_workbench_host::{is_bare_printable, theme_of};
 use theorem_workbench_text::{EditSession, SessionConfig, layout::line_rows, render::Caret};
 use unicode_width::UnicodeWidthStr;
 use wasm_bindgen::prelude::*;
@@ -34,7 +35,7 @@ use wasm_bindgen::prelude::*;
 use crate::{
     BLINK_MS, CaretStyle, Drawn, FrameLoop, PROMPT, Palette, Screen, Token, clipboard_write, now,
     palette, run_frames, spinner,
-    workbench::{Modifiers, is_bare_printable, key_inputs, platform_of, theme_of},
+    workbench::{Modifiers, key_inputs, platform_of},
 };
 
 /// Rows of cells shown before the editor scrolls within them.
