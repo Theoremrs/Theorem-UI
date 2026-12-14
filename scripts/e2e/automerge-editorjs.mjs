@@ -50,6 +50,9 @@ const AGENT = `agent-${crypto.randomUUID()}`
 const scopes = `tenant:${TENANT}|tenant:read|tenant:write`
 
 const results = []
+const refusedResponses = []
+/** Each browser peer's counters, one per page load. */
+const browserLoads = []
 let currentRow
 function row(id, claim) {
   currentRow = { id, claim, steps: [] }
@@ -198,6 +201,26 @@ try {
   const page = await browser.newPage()
   const consoleLines = []
   page.on('console', (m) => consoleLines.push(`${m.type()}: ${m.text()}`))
+  // Every refused browser request, kept as evidence: a console "Failed to load resource" line says only
+  // the status, so the method, path, problem body and the row that was running are recorded here.
+  page.on('response', async (response) => {
+    if (response.status() < 400) return
+    const request = response.request()
+    let body
+    try {
+      body = await response.json()
+    } catch {
+      body = undefined
+    }
+    refusedResponses.push({
+      row: currentRow?.id ?? 'setup',
+      method: request.method(),
+      path: new URL(response.url()).pathname,
+      status: response.status(),
+      code: body?.code,
+      detail: body?.detail,
+    })
+  })
   const openBrowser = async () => {
     await page.goto(`http://127.0.0.1:${uiPort}/?document=${encodeURIComponent(documentId)}`)
     await page.waitForFunction(() => document.body.dataset.ready === 'true' || document.body.dataset.error, null, {
@@ -280,6 +303,8 @@ try {
     agent.session.insertText('A', 0, '» ')
     await agent.push()
     await converge()
+    // The reload starts a new browser peer with fresh counters; keep the first load's.
+    browserLoads.push(await human.status())
     await openBrowser() // reopen: a fresh bootstrap from the server
     const reopened = await human.summary()
     step('the adjacent paragraph holds both edits after reopen', reopened.blocks.A?.text === '» Alpha block edited', reopened.blocks.A)
@@ -389,8 +414,18 @@ try {
     step('second undo reverts "alpha" and still keeps " beta"', second === ' beta', second)
   }
 
-  console.log(`human peer: ${JSON.stringify(await human.status())}; agent peer: ${JSON.stringify(agent.status)}`)
+  browserLoads.push(await human.status())
+  console.log(`human peer (per page load): ${JSON.stringify(browserLoads)}; agent peer: ${JSON.stringify(agent.status)}`)
+  // Every refused browser request must be one the peers accounted for: a head conflict is optimistic
+  // concurrency (pull, fold, retry under a new key) and each one is counted; nothing else may be refused.
+  row('sync-hygiene', 'Every refused browser request is an accounted head-conflict retry')
+  const conflicts = refusedResponses.filter((r) => r.status === 409 && r.code === 'revision_conflict')
+  const counted = browserLoads.reduce((sum, load) => sum + load.conflicts, 0)
+  step('the only refused browser requests are revision_conflict transactions', conflicts.length === refusedResponses.length, refusedResponses)
+  step('the browser peers counted each of them as a conflict and retried', conflicts.length === counted, { refused: conflicts.length, counted })
+  step('no browser peer recorded a refusal', browserLoads.every((load) => load.refusals.length === 0), browserLoads)
   if (consoleLines.some((l) => l.startsWith('error'))) console.log(consoleLines.filter((l) => l.startsWith('error')).join('\n'))
+  for (const r of refusedResponses) console.log(`browser ${r.method} ${r.path} -> ${r.status} ${r.code ?? ''} (${r.row}): ${r.detail ?? ''}`)
   ui.stop(true)
 } catch (error) {
   console.error(error)
@@ -406,5 +441,5 @@ for (const r of results) {
   if (status !== 'PASS') failed += 1
   console.log(`${status} ${r.id}: ${r.claim}`)
 }
-if (reportPath) writeFileSync(reportPath, JSON.stringify({ server: serverBin, results }, null, 2))
+if (reportPath) writeFileSync(reportPath, JSON.stringify({ server: serverBin, results, refusedResponses }, null, 2))
 process.exit(failed === 0 && results.length > 0 ? 0 : 1)
