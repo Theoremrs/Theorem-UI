@@ -50,6 +50,12 @@ export interface DocumentTransportOptions {
   routes: DocumentRoutes
   /** A fresh CSRF token for one mutation: same-origin product routes require it. */
   csrf: () => Promise<string>
+  /**
+   * The cursor the server holds for a snapshot's own bytes. The routes are the same for both document
+   * formats; only what a cursor is differs: a Loro version vector (the default), or a page's heads
+   * (`../automerge`). One document has one format, so one transport never mixes them.
+   */
+  cursorOf?: (bytes: Uint8Array) => string
 }
 
 /** The wire half of the Loro adapter, plus the whole-state read a bootstrap is made of. */
@@ -111,6 +117,7 @@ export function createDocumentTransport(
   options: DocumentTransportOptions,
 ): DocumentTransport {
   const { documentId, schema, routes } = options
+  const cursorOf = options.cursorOf ?? snapshotCursor
 
   const revisionOf = (value: Theorem.DocumentRevision): SyncRevision => ({
     // Carried verbatim: the SDK answers a `number` while it is exact and a `bigint` past 2^53.
@@ -141,7 +148,7 @@ export function createDocumentTransport(
     const canonical = snapshot.canonical.bytesBase64
     const bytes = fromBase64(canonical)
     return {
-      cursor: snapshotCursor(bytes),
+      cursor: cursorOf(bytes),
       payload: canonical,
       revision: revisionOf(snapshot.summary.revision),
       remote: bytes,
