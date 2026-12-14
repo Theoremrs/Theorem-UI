@@ -1,7 +1,8 @@
 #!/bin/sh
-# Builds the theorem-ui Worker: the agent terminal's WebAssembly, the
-# browser-only Theia IDE served under /theia, the browser Q8 producer's code
-# assets, then the app with Nitro's cloudflare_module preset.
+# Builds the theorem-ui Worker: the prebuilt CAD releases (staged, never
+# compiled here), the agent terminal's WebAssembly, the browser-only Theia IDE
+# served under /theia, the browser Q8 producer's code assets, then the app with
+# Nitro's cloudflare_module preset.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -13,6 +14,16 @@ cd "$(dirname "$0")/.."
 if [ "${WORKERS_CI:-}" = 1 ] && [ "${THEOREM_AUTH_GATE:-}" != skip ]; then
   THEOREM_AUTH_LIVE=1 bun test scripts/auth-authority.live.test.ts
 fi
+
+# The CAD release preflight (scripts/cad/stage.mjs): the lock must select a
+# published spatial and Studio release for exactly these sources; both are read
+# whole from the private CAD bucket with the read-only build credential
+# (THEOREM_CAD_R2_BUCKET, THEOREM_CAD_R2_ENDPOINT,
+# THEOREM_CAD_R2_READ_ACCESS_KEY_ID, THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY) and
+# checked against the lock before spatial is staged into src/spatial-wasm. No
+# CAD crate is compiled in this build. Any refusal stops it here, before the
+# long build and before Wrangler, so the running version stays.
+bun scripts/cad/stage.mjs --deploy
 
 # Workers Builds starts from a clean checkout. Provision the Rust tools only
 # there; local developers keep their existing toolchain and credentials.
@@ -39,7 +50,6 @@ fi
 
 bun install --cwd ide --frozen-lockfile
 sh terminal/build.sh
-sh spatial/build.sh
 bun run --cwd ide build:extensions
 bun run --cwd ide/applications/browser build:prod
 # The browser Q8 producer's pinned code assets ship as Worker static assets;

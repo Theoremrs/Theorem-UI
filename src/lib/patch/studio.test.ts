@@ -1,9 +1,27 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { isCadFile } from './part-item'
 import { withNewSketch } from './part-sketch'
-import { currentDocument, editText } from './studio'
-import type { StudioBody, StudioFeature, StudioFiles, StudioModule } from './studio'
-import { choicesOf, nearestEdge, numberText, pickedRef, picksOf, switchesOf } from './studio-form'
+import {
+  StudioLoadError,
+  currentDocument,
+  editText,
+  loadStudio,
+  studioPath,
+} from './studio'
+import type {
+  StudioBody,
+  StudioFeature,
+  StudioFiles,
+  StudioModule,
+} from './studio'
+import {
+  choicesOf,
+  nearestEdge,
+  numberText,
+  pickedRef,
+  picksOf,
+  switchesOf,
+} from './studio-form'
 
 // A 10 mm cube's top face and two of its edges, as studio/ gives them. CADrs's names carry
 // 64-bit numbers, which must reach a reference exactly as written.
@@ -42,14 +60,33 @@ const fillet: StudioFeature = {
   name: 'Fillet 1',
   label: 'Fillet',
   kind: 'Fillet',
-  params: { entities: [], size: 1, tangent: true, shape: 'Circular', seed: { at: false } },
+  params: {
+    entities: [],
+    size: 1,
+    tangent: true,
+    shape: 'Circular',
+    seed: { at: false },
+  },
   error: null,
   warning: null,
   suppressed: false,
   rolledBack: false,
   hints: [
-    { type: 'pick', path: ['entities'], single: false, takes: [{ what: 'edge', wrap: 'Edge' }, { what: 'face', wrap: 'Face' }] },
-    { type: 'choice', path: ['shape'], current: 'Circular', options: ['Circular', 'Conic'] },
+    {
+      type: 'pick',
+      path: ['entities'],
+      single: false,
+      takes: [
+        { what: 'edge', wrap: 'Edge' },
+        { what: 'face', wrap: 'Face' },
+      ],
+    },
+    {
+      type: 'choice',
+      path: ['shape'],
+      current: 'Circular',
+      options: ['Circular', 'Conic'],
+    },
   ],
   numbers: [],
 }
@@ -59,10 +96,12 @@ describe('editing a Part Studio', () => {
     const value = `{"Edge":{"part":${cube.part},"edge":${cube.edgeList[0]!.name},"seed":[1,0,10]}}`
     const text = editText({ op: 'push', id: 'f1', path: ['entities'], value })
     expect(text).toContain(BIG)
-    expect(text).toBe(`{"op":"push","id":"f1","path":["entities"],"value":${value}}`)
-    expect(editText({ op: 'set', id: 'f1', sets: [[['shape'], '"Conic"']] })).toBe(
-      '{"op":"set","id":"f1","sets":[[["shape"],"Conic"]]}',
+    expect(text).toBe(
+      `{"op":"push","id":"f1","path":["entities"],"value":${value}}`,
     )
+    expect(
+      editText({ op: 'set', id: 'f1', sets: [[['shape'], '"Conic"']] }),
+    ).toBe('{"op":"set","id":"f1","sets":[[["shape"],"Conic"]]}')
   })
 
   test('a press near an edge picks the edge; in the middle of a face, the face', () => {
@@ -83,7 +122,10 @@ describe('editing a Part Studio', () => {
   })
 
   test("a feature's switches, choices and picks come from what it is", () => {
-    expect(switchesOf(fillet).map((s) => s.path)).toEqual([['tangent'], ['seed', 'at']])
+    expect(switchesOf(fillet).map((s) => s.path)).toEqual([
+      ['tangent'],
+      ['seed', 'at'],
+    ])
     expect(choicesOf(fillet)[0]!.options).toEqual(['Circular', 'Conic'])
     expect(picksOf(fillet)[0]!.single).toBe(false)
   })
@@ -98,11 +140,24 @@ describe('editing a Part Studio', () => {
 describe("a part's document", () => {
   const made: Array<string> = []
   const studio = {
-    new_document: (name: string) => (made.push(`new ${name}`), files('scripted')),
-    blank_document: (name: string) => (made.push(`blank ${name}`), files('blank')),
-    rebase: (document: string) => (made.push(`rebase ${document}`), files('rebased')),
+    new_document: (name: string) => (
+      made.push(`new ${name}`),
+      files('scripted')
+    ),
+    blank_document: (name: string) => (
+      made.push(`blank ${name}`),
+      files('blank')
+    ),
+    rebase: (document: string) => (
+      made.push(`rebase ${document}`),
+      files('rebased')
+    ),
   } as unknown as StudioModule
-  const files = (document: string): StudioFiles => ({ id: 'd', document, blobs: [] })
+  const files = (document: string): StudioFiles => ({
+    id: 'd',
+    document,
+    blobs: [],
+  })
   const step = () => new Uint8Array([1])
 
   test('starts empty for a part with no script, and imports the script once it has one', () => {
@@ -120,7 +175,10 @@ describe("a part's document", () => {
 
   test('is left alone while the script has not changed', () => {
     made.length = 0
-    const part = { script: 'function(context is Context, definition) {}', parameters: [] }
+    const part = {
+      script: 'function(context is Context, definition) {}',
+      parameters: [],
+    }
     const first = currentDocument(studio, step, part)
     const again = currentDocument(studio, step, {
       ...part,
@@ -136,4 +194,60 @@ test('CAD files become parts; meshes stay models', () => {
   expect(isCadFile('housing.x_t')).toBe(true)
   expect(isCadFile('mesh.stl')).toBe(false)
   expect(isCadFile('notes')).toBe(false)
+})
+
+describe('loading the Part Studio release', () => {
+  const realFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = realFetch
+  })
+  const RELEASE = '0123456789abcdef0123456789abcdef'
+  const failure = (load: Promise<unknown>) =>
+    load.then(
+      () => {
+        throw new Error('loaded')
+      },
+      (error: unknown) => error as StudioLoadError,
+    )
+
+  test('a build that selects no release refuses by name', async () => {
+    const error = await failure(loadStudio('https://theorem.test/', ''))
+    expect(error).toBeInstanceOf(StudioLoadError)
+    expect(error.code).toBe('studio_not_selected')
+  })
+
+  test('asks for the selected release by its path and passes on a typed refusal', async () => {
+    const asked: Array<string> = []
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      asked.push(String(input))
+      return Response.json(
+        { error: 'studio_release_missing', release: RELEASE },
+        { status: 404 },
+      )
+    }) as typeof fetch
+    const error = await failure(
+      loadStudio('https://theorem.test/spaces', RELEASE),
+    )
+    expect(error.code).toBe('studio_release_missing')
+    expect(asked).toEqual([
+      `https://theorem.test${studioPath(RELEASE)}theorem_studio.js`,
+    ])
+  })
+
+  test('an HTML answer or a network failure is unavailable, with its cause', async () => {
+    globalThis.fetch = (async () =>
+      new Response('<!doctype html>', {
+        status: 404,
+      })) as unknown as typeof fetch
+    expect(
+      (await failure(loadStudio('https://theorem.test/', RELEASE))).code,
+    ).toBe('studio_unavailable')
+    const offline = new TypeError('Failed to fetch')
+    globalThis.fetch = (async () => {
+      throw offline
+    }) as unknown as typeof fetch
+    const error = await failure(loadStudio('https://theorem.test/', RELEASE))
+    expect(error.code).toBe('studio_unavailable')
+    expect(error.cause).toBe(offline)
+  })
 })

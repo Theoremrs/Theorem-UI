@@ -1,5 +1,6 @@
-// SOURCING: CADrs's Part Studio (`cadrs_core`), through studio/ (built by studio/build.sh and
-// served at /studio), and spatial/ for a part script's STEP. Hand-rolled: only the plumbing
+// SOURCING: CADrs's Part Studio (`cadrs_core`), through studio/ (released by scripts/cad and
+// served at /studio/v1/<release-id>/ by src/server/cad-studio.ts), and spatial/ for a part
+// script's STEP. Hand-rolled: only the plumbing
 // between them and the part on the canvas.
 //
 // A part can carry a CADrs document (part.ts, `PartCadrs`): a Part Studio whose features a
@@ -15,8 +16,50 @@ import type { Part, PartCadrs } from './part'
 import type { PartBody, PartRun, PartSolid } from './part-compute'
 import type { JsonValue } from './types'
 
-/** Where the module is served (vite.config.ts mounts .studio/public). */
-export const STUDIO_PATH = '/studio/'
+/**
+ * The Studio release this build selected (vite.config.ts, from what scripts/cad/stage.mjs
+ * staged). The module's JS and WASM are one release: both come from its path, so an open tab
+ * keeps its own pair across a deploy.
+ */
+export const STUDIO_RELEASE: string | undefined = import.meta.env
+  .VITE_THEOREM_STUDIO_RELEASE
+
+/** Where the selected release is served (src/server/cad-studio.ts). */
+export const studioPath = (release: string) => `/studio/v1/${release}/`
+
+/** Why the Part Studio could not load, by a stable code. */
+export class StudioLoadError extends Error {
+  constructor(
+    readonly code:
+      | 'studio_not_selected'
+      | 'studio_unavailable'
+      | 'studio_release_missing'
+      | 'studio_file_missing'
+      | 'studio_file_mismatch'
+      | 'studio_load_failed',
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options)
+    this.name = 'StudioLoadError'
+  }
+}
+
+/** The handler's typed refusal, or `studio_unavailable` when it gave none. */
+async function refusal(response: Response): Promise<StudioLoadError> {
+  const code =
+    response.headers.get('x-theorem-refusal') ??
+    ((await response.json().catch(() => null)) as { error?: string } | null)
+      ?.error
+  const known =
+    code === 'studio_release_missing' ||
+    code === 'studio_file_missing' ||
+    code === 'studio_file_mismatch'
+  return new StudioLoadError(
+    known ? code : 'studio_unavailable',
+    `CADrs's Part Studio could not be fetched (${response.status}${code ? ` ${code}` : ''})`,
+  )
+}
 
 /** The file name of the import holding what a part's script makes (studio/src/lib.rs). */
 export const SCRIPT_FILE = 'Script.step'
@@ -32,9 +75,20 @@ export type StudioFiles = {
 export type StudioModule = {
   new_document: (name: string, step: Uint8Array) => StudioFiles
   blank_document: (name: string) => StudioFiles
-  import_document: (name: string, fileName: string, bytes: Uint8Array) => StudioFiles
-  rebase: (document: string, blobs: Array<[string, Uint8Array]>, step: Uint8Array) => StudioFiles
-  export_step: (document: string, blobs: Array<[string, Uint8Array]>) => Uint8Array
+  import_document: (
+    name: string,
+    fileName: string,
+    bytes: Uint8Array,
+  ) => StudioFiles
+  rebase: (
+    document: string,
+    blobs: Array<[string, Uint8Array]>,
+    step: Uint8Array,
+  ) => StudioFiles
+  export_step: (
+    document: string,
+    blobs: Array<[string, Uint8Array]>,
+  ) => Uint8Array
   rebuild: (document: string, blobs: Array<[string, Uint8Array]>) => string
   edit: (
     document: string,
@@ -60,7 +114,12 @@ export type StudioStep = string | number
 
 /** What a feature's parameter takes beyond its JSON (studio/src/formats.rs `Hint`). */
 export type StudioHint =
-  | { type: 'choice'; path: Array<StudioStep>; current: string; options: Array<string> }
+  | {
+      type: 'choice'
+      path: Array<StudioStep>
+      current: string
+      options: Array<string>
+    }
   | {
       type: 'pick'
       path: Array<StudioStep>
@@ -97,7 +156,10 @@ export type StudioFeature = {
   numbers: Array<StudioNumber>
 }
 
-export type StudioRun = PartRun & { bodies: Array<StudioBody>; features: Array<StudioFeature> }
+export type StudioRun = PartRun & {
+  bodies: Array<StudioBody>
+  features: Array<StudioFeature>
+}
 
 /**
  * An edit of a part's Part Studio (studio/src/lib.rs `Edit`). A `value` is JSON text, so that
@@ -118,7 +180,9 @@ export type StudioEdit =
 /** The edit as the module reads it: its values spliced in as JSON, not as strings. */
 export function editText(edit: StudioEdit): string {
   if (edit.op === 'set') {
-    const sets = edit.sets.map(([path, value]) => `[${JSON.stringify(path)},${value}]`)
+    const sets = edit.sets.map(
+      ([path, value]) => `[${JSON.stringify(path)},${value}]`,
+    )
     return `{"op":"set","id":${JSON.stringify(edit.id)},"sets":[${sets.join(',')}]}`
   }
   if (edit.op !== 'push') return JSON.stringify(edit)
@@ -128,29 +192,96 @@ export function editText(edit: StudioEdit): string {
 }
 
 /** A face picked on a part, as a feature refers to it (CADrs's `FaceRef`), JSON text. */
-export const faceRef = (body: StudioBody, face: number, seed: [number, number, number]) =>
+export const faceRef = (
+  body: StudioBody,
+  face: number,
+  seed: [number, number, number],
+) =>
   `{"part":${body.part},"face":${body.faces[face]!.name},"seed":${JSON.stringify(seed)}}`
 
 /** An edge picked on a part (CADrs's `EdgeRef`), JSON text. */
-export const edgeRef = (body: StudioBody, edge: number, seed: [number, number, number]) =>
+export const edgeRef = (
+  body: StudioBody,
+  edge: number,
+  seed: [number, number, number],
+) =>
   `{"part":${body.part},"edge":${body.edgeList[edge]!.name},"seed":${JSON.stringify(seed)}}`
 
 let loaded: Promise<StudioModule> | undefined
 
-/** The module, loaded once from where it is served, decompressed as it arrives. */
-export function loadStudio(base: string = globalThis.location.href): Promise<StudioModule> {
+/**
+ * The module, loaded once from the selected release, decompressed as it arrives. The WASM is
+ * served as raw gzip bytes (no Content-Encoding), so it is decompressed here exactly once.
+ */
+export function loadStudio(
+  base: string = globalThis.location.href,
+  release: string | undefined = STUDIO_RELEASE,
+): Promise<StudioModule> {
   loaded ??= (async () => {
-    const at = (file: string) => new URL(`${STUDIO_PATH}${file}`, base).href
-    const module = (await import(/* @vite-ignore */ at('theorem_studio.js'))) as StudioModule & {
+    if (!release)
+      throw new StudioLoadError(
+        'studio_not_selected',
+        'This build selects no CADrs Part Studio release (vendor/cad/releases.lock.json)',
+      )
+    const at = (file: string) =>
+      new URL(`${studioPath(release)}${file}`, base).href
+    // Ask first, so a missing or mismatched release is a typed refusal rather than an import
+    // error that cannot tell a 404 from a syntax error.
+    const head = await fetch(at('theorem_studio.js'), { method: 'HEAD' }).catch(
+      (error) => {
+        throw new StudioLoadError(
+          'studio_unavailable',
+          "CADrs's Part Studio could not be fetched",
+          {
+            cause: error,
+          },
+        )
+      },
+    )
+    if (!head.ok) throw await refusal(head)
+    let module: StudioModule & {
       default: (input: { module_or_path: Response }) => Promise<unknown>
     }
-    const response = await fetch(at('theorem_studio_bg.wasm.gz'))
-    if (!response.ok || !response.body)
-      throw new Error(`CADrs's Part Studio is not built here (${response.status}): sh studio/build.sh`)
+    try {
+      module = await import(/* @vite-ignore */ at('theorem_studio.js'))
+    } catch (error) {
+      throw new StudioLoadError(
+        'studio_load_failed',
+        "CADrs's Part Studio module did not load",
+        {
+          cause: error,
+        },
+      )
+    }
+    const response = await fetch(at('theorem_studio_bg.wasm.gz')).catch(
+      (error) => {
+        throw new StudioLoadError(
+          'studio_unavailable',
+          "CADrs's Part Studio could not be fetched",
+          {
+            cause: error,
+          },
+        )
+      },
+    )
+    if (!response.ok || !response.body) throw await refusal(response)
     const wasm = response.body.pipeThrough(new DecompressionStream('gzip'))
-    await module.default({
-      module_or_path: new Response(wasm, { headers: { 'content-type': 'application/wasm' } }),
-    })
+    try {
+      await module.default({
+        module_or_path: new Response(wasm, {
+          headers: { 'content-type': 'application/wasm' },
+        }),
+      })
+    } catch (error) {
+      // A truncated stream, a gzip or a WASM decode failure: the response had started.
+      throw new StudioLoadError(
+        'studio_load_failed',
+        "CADrs's Part Studio did not instantiate",
+        {
+          cause: error,
+        },
+      )
+    }
     return module
   })()
   loaded.catch(() => {
@@ -192,13 +323,20 @@ export function currentDocument(
   const cadrs = part.cadrs
   if (!cadrs) {
     const made = scripted
-      ? studio.new_document(DOCUMENT_NAME, step(JSON.stringify(runRequest(part))))
+      ? studio.new_document(
+          DOCUMENT_NAME,
+          step(JSON.stringify(runRequest(part))),
+        )
       : studio.blank_document(DOCUMENT_NAME)
     return { ...made, base }
   }
   const files = { id: '', document: cadrs.document, blobs: studioBlobs(cadrs) }
   if (!scripted || cadrs.base === base) return { ...files, base: cadrs.base }
-  const moved = studio.rebase(cadrs.document, files.blobs, step(JSON.stringify(runRequest(part))))
+  const moved = studio.rebase(
+    cadrs.document,
+    files.blobs,
+    step(JSON.stringify(runRequest(part))),
+  )
   return { ...moved, base }
 }
 

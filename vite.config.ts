@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
@@ -190,10 +190,47 @@ const semanticQ8Dir = fileURLToPath(
 )
 const semanticQ8Staged = existsSync(`${semanticQ8Dir}/manifest.json`)
 
-// CADrs's Part Studio built for the browser (studio/build.sh): a part's worker loads it from
-// /studio when the part has a CADrs document. Without the build there is no /studio.
-const studioDir = fileURLToPath(new URL('./.studio/public', import.meta.url))
-const studioStaged = existsSync(`${studioDir}/theorem_studio.js`)
+// CADrs's Part Studio, prebuilt and released by scripts/cad (vendor/cad/releases.lock.json
+// selects one release). A part's worker loads it from /studio/v1/<release-id>/, which
+// src/server/cad-studio.ts streams from the private CAD release bucket on the Worker and from
+// .studio/v1 on Bun. The loader is built against the release scripts/cad/stage.mjs staged
+// (its receipt, .cad-release.json). The Worker build accepts only the deploy preflight's
+// receipt for the locked release and a configured bucket: a deployment never goes out
+// without its Studio.
+const cadBucket = process.env.THEOREM_CAD_R2_BUCKET?.trim()
+const cadLock = JSON.parse(
+  readFileSync(
+    new URL('./vendor/cad/releases.lock.json', import.meta.url),
+    'utf8',
+  ),
+) as { units: { studio: { releaseId: string | null } } }
+const cadReceiptPath = fileURLToPath(
+  new URL('./.cad-release.json', import.meta.url),
+)
+const cadReceipt = existsSync(cadReceiptPath)
+  ? (JSON.parse(readFileSync(cadReceiptPath, 'utf8')) as {
+      mode: string
+      units: { studio?: { releaseId: string } }
+    })
+  : null
+const studioRelease =
+  cadReceipt?.units.studio?.releaseId ??
+  cadLock.units.studio.releaseId ??
+  undefined
+if (cloudflare) {
+  if (!cadBucket)
+    throw new Error(
+      'THEOREM_CAD_R2_BUCKET is not set: the Worker cannot serve CADrs Part Studio',
+    )
+  if (
+    cadReceipt?.mode !== 'deploy' ||
+    !cadLock.units.studio.releaseId ||
+    studioRelease !== cadLock.units.studio.releaseId
+  )
+    throw new Error(
+      'The CAD releases are not staged by the deploy preflight (bun scripts/cad/stage.mjs --deploy)',
+    )
+}
 
 const config = defineConfig({
   // Oracle harnesses and their captured DOM are not application sources.
@@ -211,6 +248,12 @@ const config = defineConfig({
   // cannot load a .node file, and trash's globby needs unicorn-magic's Node
   // build. The client never imports them, so they are left out.
   optimizeDeps: { exclude: serverOnlyPackages },
+  // The Studio release the loader fetches (src/lib/patch/studio.ts).
+  define: {
+    'import.meta.env.VITE_THEOREM_STUDIO_RELEASE': JSON.stringify(
+      studioRelease ?? '',
+    ),
+  },
   // The composer's language detector imports its model weights (a .bin) as
   // an inlined asset in the chunk it loads on first use (chat/code-language).
   assetsInclude: ['**/*.bin'],
@@ -298,9 +341,14 @@ const config = defineConfig({
           // Also reachable at theorem-ui.<account>.workers.dev.
           workers_dev: true,
           vars: theoremVars,
-          ...(q8Bucket && {
+          ...((q8Bucket || cadBucket) && {
             r2_buckets: [
-              { binding: 'THEOREM_Q8_MODELS', bucket_name: q8Bucket },
+              ...(q8Bucket
+                ? [{ binding: 'THEOREM_Q8_MODELS', bucket_name: q8Bucket }]
+                : []),
+              ...(cadBucket
+                ? [{ binding: 'THEOREM_CAD_RELEASES', bucket_name: cadBucket }]
+                : []),
             ],
           }),
           // Workers Builds deploys other branches with `wrangler preview`,
@@ -309,9 +357,6 @@ const config = defineConfig({
         },
       },
       publicAssets: [
-        ...(studioStaged
-          ? [{ baseURL: '/studio', dir: studioDir, maxAge: 0 }]
-          : []),
         ...(semanticQ8Staged
           ? [
               ...['producer', 'transformers', 'runtime'].map((name) => ({
@@ -354,6 +399,8 @@ const config = defineConfig({
         '/semantic/q8/v1/models/**': {
           handler: './src/server/semantic-q8.ts',
         },
+        // CADrs's Part Studio releases, by release ID (src/server/cad-studio.ts).
+        '/studio/v1/**': { handler: './src/server/cad-studio.ts' },
         ...(cloudflare && {
           '/api/files/v1/**': { handler: './src/server/files-proxy.ts' },
           '/api/project-files/v1/**': {

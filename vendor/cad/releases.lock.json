@@ -1,0 +1,21 @@
+{
+  "schema": "theorem-ui.cad-releases-lock/1",
+  "native": {
+    "operation": "patch",
+    "sdk": "0.6.0-alpha.18-de2-rc"
+  },
+  "units": {
+    "spatial": {
+      "inputId": "108bed3fb20fb41e4eac4f6095be9e06a5d4279c710d1617ec81bcac3c859225",
+      "qualificationId": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "abi": 1,
+      "releaseId": null
+    },
+    "studio": {
+      "inputId": "c9c8ede4d19e1468f6c9201130128d6b46cf1bd04a5e99b26021ded87fcd1115",
+      "qualificationId": "2f322a6c2b9893504bfc074b394752d7557e343bf89380db3ac7e7ef1b258121",
+      "abi": 1,
+      "releaseId": null
+    }
+  }
+}

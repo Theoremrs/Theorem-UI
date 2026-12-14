@@ -36,6 +36,13 @@ it came under. Packages installed from a registry carry their own licences in
   is adapted to GLSL/WGSL with Theorem's CDF semantic colour tokens.
 - CADrs's Part Studio (`crates/cadrs_core`: its document, feature commands and
   rebuild, unchanged) is linked into `studio/` (`theorem_studio`), built for the
-  browser by `studio/build.sh` inside the CADrs workspace at the same commit and
-  served at `/studio`. Its features are edited in the canvas's part dossier.
+  browser by `studio/build.sh` inside the CADrs workspace at the same commit,
+  released once per input (`docs/cad-releases.md`) and served at
+  `/studio/v1/<release-id>/`. Its features are edited in the canvas's part
+  dossier. Five crates linked into that module are MPL-2.0 and used unmodified:
+  `hpke-rs`, `hpke-rs-crypto`, `hpke-rs-libcrux` and `hpke-rs-rust-crypto`
+  0.7.0 (repository https://github.com/celabshq/libcrux) and `option-ext` 0.2.0
+  (repository https://github.com/soc/option-ext). Their exact published source
+  is at https://crates.io/crates/<name>/<version>; the MPL-2.0 text is at
+  https://mozilla.org/MPL/2.0/.
 - Full licence text: `spatial/LICENSE-cadrs.md`
