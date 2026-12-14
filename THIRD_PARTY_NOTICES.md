@@ -59,3 +59,25 @@ it came under. Packages installed from a registry carry their own licences in
   echo grace) at the same pinned commit onto Theorem's existing `AppDocument`,
   `ArtifactStore`, `WorkspaceClient`, and notebook runtime session owners (no
   Pages D1/DO backend or unauthenticated loopback blob server copied).
+
+## Loro fractional index (`loro_fractional_index`)
+
+- Source: https://github.com/loro-dev/loro, crate `loro_fractional_index`
+  1.18.0 (the version `theorem-doc-session` pins through Cargo.lock)
+- Licence: MIT. Copyright (c) 2024 Loro
+- Where: `packages/automerge-editorjs/src/fractional.ts`
+- What: a line-for-line TypeScript port of the unjittered key generation
+  (`FractionalIndex::new`), so a page block placed in the browser gets the
+  byte-identical `orderKey` the Rust page would give it. Checked against keys
+  the Rust page wrote (`packages/automerge-editorjs/test/fixtures/rust-order-keys.json`).
+
+## Automerge (`@automerge/automerge` 3.5.0-nteract.1)
+
+- Source: https://github.com/nteract/automerge, release
+  `js/automerge-3.5.0-nteract.1`, installed from its release tarball (not the
+  npm registry) and pinned by URL and sha512 integrity in `package.json` and
+  `bun.lock`
+- Licence: MIT. Copyright (c) 2019-present Automerge contributors
+- Where: the page model and binding in `packages/automerge-editorjs` and the
+  page sync adapter in `src/lib/sync/automerge`. Used as a dependency; no
+  source was copied.

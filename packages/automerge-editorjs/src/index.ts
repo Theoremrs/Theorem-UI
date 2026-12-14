@@ -1,0 +1,46 @@
+// SOURCING: none - the package's public surface.
+export { isOrderKey, orderKeyBetween } from './fractional.ts'
+export {
+  PAGE_FORMAT,
+  PAGE_SCHEMA_VERSION,
+  actorFor,
+  blockView,
+  createBlock,
+  createPage,
+  editText,
+  loadPage,
+  marksOf,
+  moveBlock,
+  outline,
+  restoreBlock,
+  scalar,
+  setMark,
+  sortedJson,
+  summary,
+  trashBlock,
+  type BlockView,
+  type MarkExpand,
+  type MarkSpan,
+  type NewBlock,
+  type PageBlockRecord,
+  type PageDocument,
+  type PageOutline,
+  type PageRoot,
+  type Placement,
+} from './page.ts'
+export {
+  PageSession,
+  decodeHeads,
+  encodeHeads,
+  type Origin,
+  type PageChange,
+} from './session.ts'
+export { fromElement, markEdits, normalize, textEdit, toHtml, type MarkEdit, type ParsedText } from './html.ts'
+export { HeadingTool, UnknownBlockTool, toolFor } from './tools.ts'
+export {
+  mountPage,
+  type EditorFactory,
+  type EditorLike,
+  type MountPageOptions,
+  type PageBinding,
+} from './binding.ts'

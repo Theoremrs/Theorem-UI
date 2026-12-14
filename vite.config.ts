@@ -348,6 +348,12 @@ const config = defineConfig({
         ),
       },
       {
+        find: /^@theorem\/automerge-editorjs$/,
+        replacement: fileURLToPath(
+          new URL('./packages/automerge-editorjs/src/index.ts', import.meta.url),
+        ),
+      },
+      {
         find: /^@nteract\/output-frame$/,
         replacement: fileURLToPath(
           new URL('./packages/output-frame/dist/host.js', import.meta.url),

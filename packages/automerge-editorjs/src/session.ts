@@ -1,0 +1,352 @@
+// SOURCING: `@automerge/automerge` 3.5.0-nteract.1 (`change`, `saveSince`, `loadIncremental`, `getHeads`,
+// `getCursor`/`getCursorPosition`), the Rust page's head cursor (`PageDoc::encode_heads`: sorted,
+// concatenated 32-byte change hashes) and the undo-by-origin rule of `TR-NC-009` / `AT-NC-08`: a person's
+// undo reverts only what that person did, never an agent's or another peer's commit.
+//
+// The session is the one place a page changes in the browser:
+// - Local edits go through the named operations below. Each records its own inverse, addressed by Automerge
+//   cursors (element identities), so undo still finds the person's characters after an agent typed around
+//   them or moved the block.
+// - Remote bytes go through `importRemote` only. They are never on the undo stack, and they close the open
+//   undo group, so a person's typing before and after an agent's commit undoes as two steps.
+//
+// Known limit: undoing a deletion restores the text but not marks that covered it.
+
+import * as A from '@automerge/automerge'
+import type {
+  MarkExpand,
+  NewBlock,
+  PageDocument,
+  PageRoot,
+  Placement,
+} from './page.ts'
+import {
+  blockView,
+  createBlock,
+  editText,
+  marksOf,
+  moveBlock,
+  restoreBlock,
+  scalar,
+  setMark,
+  trashBlock,
+} from './page.ts'
+
+export type Origin = 'local' | 'remote' | 'undo'
+
+export interface PageChange {
+  origin: Origin
+  /** Blocks whose text, marks, kind, attrs or place may differ. */
+  blocks: Set<string>
+  /** Whether reading order may differ (create, move, trash, restore). */
+  structure: boolean
+}
+
+type Inverse = (doc: PageDocument) => {
+  apply: (draft: PageRoot) => void
+  blocks: string[]
+  structure: boolean
+}
+
+const textPath = (id: string) => ['blocks', id, 'richText']
+
+/** Heads as the Rust page encodes them: sorted 32-byte hashes, concatenated. Empty means "from the start". */
+export function encodeHeads(heads: A.Heads): Uint8Array {
+  const sorted = [...heads].sort()
+  const out = new Uint8Array(sorted.length * 32)
+  sorted.forEach((hex, index) => {
+    for (let i = 0; i < 32; i += 1) {
+      out[index * 32 + i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+    }
+  })
+  return out
+}
+
+export function decodeHeads(bytes: Uint8Array): A.Heads {
+  if (bytes.length % 32 !== 0) throw new Error('a head cursor is a whole number of 32-byte hashes')
+  const heads: string[] = []
+  for (let offset = 0; offset < bytes.length; offset += 32) {
+    heads.push(
+      Array.from(bytes.subarray(offset, offset + 32), (byte) =>
+        byte.toString(16).padStart(2, '0'),
+      ).join(''),
+    )
+  }
+  return heads
+}
+
+export class PageSession {
+  private current: PageDocument
+  private readonly undoStack: Inverse[][] = []
+  private openGroup: Inverse[] | null = null
+  private readonly listeners = new Set<(change: PageChange) => void>()
+  private readonly now: () => string
+
+  constructor(doc: PageDocument, options: { now?: () => string } = {}) {
+    this.current = doc
+    this.now = options.now ?? (() => new Date().toISOString())
+  }
+
+  get doc(): PageDocument {
+    return this.current
+  }
+
+  heads(): A.Heads {
+    return A.getHeads(this.current)
+  }
+
+  /** The changes after `heads` (every change when absent): the bytes a transaction carries. */
+  exportSince(heads?: A.Heads): Uint8Array {
+    return heads === undefined ? A.save(this.current) : A.saveSince(this.current, heads)
+  }
+
+  save(): Uint8Array {
+    return A.save(this.current)
+  }
+
+  onChange(listener: (change: PageChange) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private emit(change: PageChange): void {
+    for (const listener of this.listeners) listener(change)
+  }
+
+  /**
+   * Bytes another owner made: a pull, a bootstrap, or a peer. Not an authored edit, so never on the undo
+   * stack; it closes the open undo group.
+   */
+  importRemote(bytes: Uint8Array): void {
+    if (bytes.length === 0) return
+    const before = A.getHeads(this.current)
+    this.current = A.loadIncremental(this.current, bytes)
+    // Bytes this page already held (an echo, a repeated pull) change nothing and end no undo step.
+    const after = A.getHeads(this.current)
+    if (after.length === before.length && after.every((head) => before.includes(head))) return
+    this.closeGroup()
+    const patches = A.diff(this.current, before, A.getHeads(this.current))
+    if (patches.length === 0) return
+    const blocks = new Set<string>()
+    let structure = false
+    for (const patch of patches) {
+      const [root, id, key] = patch.path
+      if (root !== 'blocks') continue
+      if (typeof id === 'string') blocks.add(id)
+      if (key === undefined || key === 'parentId' || key === 'orderKey' || key === 'trashedAt') {
+        structure = true
+      }
+    }
+    this.emit({ origin: 'remote', blocks, structure })
+  }
+
+  /** Ends the current undo step: the next local edit starts a new one. */
+  closeGroup(): void {
+    if (this.openGroup !== null && this.openGroup.length > 0) {
+      this.undoStack.push(this.openGroup)
+    }
+    this.openGroup = null
+  }
+
+  get canUndo(): boolean {
+    return (this.openGroup?.length ?? 0) > 0 || this.undoStack.length > 0
+  }
+
+  private local(
+    message: string,
+    fn: (draft: PageRoot) => void,
+    change: Omit<PageChange, 'origin'>,
+  ): void {
+    this.current = A.change(this.current, { message }, fn)
+    this.emit({ origin: 'local', ...change })
+  }
+
+  insertText(id: string, index: number, text: string): void {
+    if (text.length === 0) return
+    this.local('insert text', (d) => editText(d, id, index, 0, text), {
+      blocks: new Set([id]),
+      structure: false,
+    })
+    // One cursor per inserted code unit: undo removes exactly these elements, wherever they are now.
+    const cursors: string[] = []
+    for (let i = 0; i < text.length; i += 1) {
+      cursors.push(A.getCursor(this.current, textPath(id), index + i))
+    }
+    this.record((doc) => {
+      const view = blockView(doc, id)
+      const positions: number[] = []
+      for (const cursor of cursors) {
+        let at: number
+        try {
+          at = A.getCursorPosition(doc, textPath(id), cursor)
+        } catch {
+          continue
+        }
+        if (at < view.text.length && A.getCursor(doc, textPath(id), at) === cursor) {
+          positions.push(at)
+        }
+      }
+      positions.sort((a, b) => b - a)
+      return {
+        apply: (draft) => {
+          for (const at of positions) editText(draft, id, at, 1, '')
+        },
+        blocks: [id],
+        structure: false,
+      }
+    })
+  }
+
+  deleteText(id: string, index: number, length: number): void {
+    if (length <= 0) return
+    const before = blockView(this.current, id).text
+    const removed = before.slice(index, index + length)
+    // The restore goes back between the deleted run's neighbours: after the left one, or, when the run
+    // started the text, before the right one, so text another origin later put at the start stays first.
+    const left = index > 0 ? A.getCursor(this.current, textPath(id), index - 1) : null
+    const right = index + length < before.length ? A.getCursor(this.current, textPath(id), index + length) : null
+    this.local('delete text', (d) => editText(d, id, index, length, ''), {
+      blocks: new Set([id]),
+      structure: false,
+    })
+    this.record((doc) => {
+      const position = (cursor: string | null): number | null => {
+        if (cursor === null) return null
+        try {
+          return A.getCursorPosition(doc, textPath(id), cursor)
+        } catch {
+          return null
+        }
+      }
+      const size = blockView(doc, id).text.length
+      const afterLeft = position(left)
+      const beforeRight = position(right)
+      let at = afterLeft !== null ? afterLeft + 1 : (beforeRight ?? (left === null ? 0 : size))
+      at = Math.min(at, size)
+      return {
+        apply: (draft) => editText(draft, id, at, 0, removed),
+        blocks: [id],
+        structure: false,
+      }
+    })
+  }
+
+  /** Apply (`value`) or clear (`null`) a mark over UTF-16 range `start..end`. */
+  setMark(
+    id: string,
+    start: number,
+    end: number,
+    name: string,
+    value: string | true | null,
+    expand: MarkExpand,
+  ): void {
+    if (end <= start) return
+    const before = marksOf(this.current, id)
+      .filter((mark) => mark.name === name && mark.end > start && mark.start < end)
+      .map((mark) => ({
+        start: Math.max(mark.start, start),
+        end: Math.min(mark.end, end),
+        value: mark.value,
+      }))
+    const cursorAt = (at: number) => A.getCursor(this.current, textPath(id), at)
+    const span = { from: cursorAt(start), to: cursorAt(end - 1) }
+    const prior = before.map((mark) => ({
+      from: cursorAt(mark.start),
+      to: cursorAt(mark.end - 1),
+      value: mark.value,
+    }))
+    this.local('mark', (d) => setMark(d, id, start, end, name, value, expand), {
+      blocks: new Set([id]),
+      structure: false,
+    })
+    this.record((doc) => {
+      const position = (cursor: string) => A.getCursorPosition(doc, textPath(id), cursor)
+      return {
+        apply: (draft) => {
+          setMark(draft, id, position(span.from), position(span.to) + 1, name, null, expand)
+          for (const mark of prior) {
+            setMark(draft, id, position(mark.from), position(mark.to) + 1, name, mark.value, expand)
+          }
+        },
+        blocks: [id],
+        structure: false,
+      }
+    })
+  }
+
+  createBlock(id: string, block: NewBlock, parent: string | null, placement: Placement): void {
+    this.local('create block', (d) => createBlock(d, id, block, parent, placement), {
+      blocks: new Set([id]),
+      structure: true,
+    })
+    // A block is never removed (admission refuses it): undoing its creation parks it.
+    this.record(() => ({
+      apply: (draft) => trashBlock(draft, id, this.now()),
+      blocks: [id],
+      structure: true,
+    }))
+  }
+
+  moveBlock(id: string, parent: string | null, placement: Placement): void {
+    const was = blockView(this.current, id)
+    this.local('move block', (d) => moveBlock(d, id, parent, placement), {
+      blocks: new Set([id]),
+      structure: true,
+    })
+    const wrote = blockView(this.current, id)
+    this.record((doc) => {
+      const now = blockView(doc, id)
+      // Someone else moved it since: their move stands.
+      const untouched = now.parent === wrote.parent && now.orderKey === wrote.orderKey
+      return {
+        apply: (draft) => {
+          if (!untouched) return
+          const block = draft.blocks[id] as PageRoot['blocks'][string]
+          if (scalar(block.parentId) !== was.parent) {
+            block.parentId =
+              was.parent === null ? null : new A.ImmutableString(was.parent)
+          }
+          block.orderKey = new A.ImmutableString(was.orderKey)
+        },
+        blocks: [id],
+        structure: true,
+      }
+    })
+  }
+
+  trashBlock(id: string): void {
+    this.local('trash block', (d) => trashBlock(d, id, this.now()), {
+      blocks: new Set([id]),
+      structure: true,
+    })
+    this.record(() => ({
+      apply: (draft) => restoreBlock(draft, id),
+      blocks: [id],
+      structure: true,
+    }))
+  }
+
+  private record(inverse: Inverse): void {
+    this.openGroup ??= []
+    this.openGroup.push(inverse)
+  }
+
+  /** Revert this session's last undo step, and nothing another origin wrote. */
+  undo(): boolean {
+    this.closeGroup()
+    const group = this.undoStack.pop()
+    if (group === undefined) return false
+    const blocks = new Set<string>()
+    let structure = false
+    // Newest first, each resolved against the document as it is now (after any remote commits and after
+    // the steps already undone), so every cursor lands where its element is.
+    for (const step of [...group].reverse()) {
+      const resolved = step(this.current)
+      this.current = A.change(this.current, { message: 'undo' }, resolved.apply)
+      resolved.blocks.forEach((id) => blocks.add(id))
+      structure ||= resolved.structure
+    }
+    this.emit({ origin: 'undo', blocks, structure })
+    return true
+  }
+}

@@ -1,0 +1,103 @@
+// The binding mounted on a real Editor.js 2.31.7 in happy-dom: the page renders, a person's DOM edit lands
+// in the page as text and marks, a remote edit patches the view in place, and Ctrl+Z is the page's undo by
+// origin. The browser two-peer proof against a real server is scripts/e2e/automerge-editorjs.mjs.
+import { afterEach, describe, expect, test } from 'bun:test'
+import EditorJS from '@editorjs/editorjs'
+import { readFileSync } from 'node:fs'
+import { mountPage } from '../src/binding.ts'
+import type { EditorFactory, PageBinding } from '../src/binding.ts'
+import { blockView, loadPage, marksOf, outline } from '../src/page.ts'
+import { PageSession } from '../src/session.ts'
+
+const bytes = new Uint8Array(readFileSync(new URL('./fixtures/rust-page.am', import.meta.url)))
+let mounted: PageBinding | undefined
+afterEach(() => {
+  mounted?.destroy()
+  mounted = undefined
+  document.body.innerHTML = ''
+})
+
+async function mount(session: PageSession) {
+  const holder = document.createElement('div')
+  document.body.append(holder)
+  mounted = await mountPage({ session, holder, EditorJS: EditorJS as unknown as EditorFactory })
+  return { holder, binding: mounted }
+}
+
+const contentOf = (holder: HTMLElement, id: string) =>
+  holder.querySelector<HTMLElement>(`.ce-block[data-id="${id}"] [contenteditable="true"]`)
+
+describe('mounted binding', () => {
+  test('renders the page in reading order, nested blocks indented, unknown kinds kept read-only', async () => {
+    const session = new PageSession(loadPage(bytes, 'person'))
+    const { holder } = await mount(session)
+    const ids = [...holder.querySelectorAll<HTMLElement>('.ce-block')].map((el) => el.dataset.id)
+    expect(ids).toEqual(outline(session.doc).ordered.map(([id]) => id))
+    expect(holder.querySelector<HTMLElement>('.ce-block[data-id="c"]')?.dataset.depth).toBe('1')
+    expect(contentOf(holder, 'b')?.innerHTML).toContain('<b>world</b>')
+    expect(holder.querySelector('.ce-block[data-id="u"] .page-unknown-block')).not.toBeNull()
+    expect(holder.querySelector('.ce-block[data-id="h"] h2')).not.toBeNull()
+  })
+
+  test("a person's DOM edit becomes page text and marks", async () => {
+    const session = new PageSession(loadPage(bytes, 'person'))
+    const { holder, binding } = await mount(session)
+    const element = contentOf(holder, 'a') as HTMLElement
+    element.innerHTML = '<a href="https://example.test/a">alpha</a>! <i>more</i>'
+    binding.flush()
+    expect(blockView(session.doc, 'a').text).toBe('alpha! more')
+    expect(marksOf(session.doc, 'a').map((m) => [m.name, m.start, m.end])).toEqual([
+      ['italic', 7, 11],
+      ['link', 0, 5],
+    ])
+  })
+
+  test('a remote edit patches the block in place and keeps the caret on the same text', async () => {
+    const session = new PageSession(loadPage(bytes, 'person'))
+    const agent = new PageSession(loadPage(bytes, 'agent'))
+    const { holder } = await mount(session)
+    const element = contentOf(holder, 'c') as HTMLElement
+    // Caret after "chi".
+    const range = document.createRange()
+    range.setStart(element.firstChild as Node, 3)
+    range.collapse(true)
+    document.getSelection()?.removeAllRanges()
+    document.getSelection()?.addRange(range)
+    const since = agent.heads()
+    agent.insertText('c', 0, 'agent: ')
+    session.importRemote(agent.exportSince(since))
+    expect(contentOf(holder, 'c')).toBe(element)
+    expect(element.textContent).toBe('agent: child')
+    const caret = document.getSelection()?.getRangeAt(0)
+    expect(caret?.startContainer.nodeValue?.slice(0, caret.startOffset)).toBe('agent: chi')
+  })
+
+  test('remote structure: a block the agent creates appears, one it trashes leaves the view only', async () => {
+    const session = new PageSession(loadPage(bytes, 'person'))
+    const agent = new PageSession(loadPage(bytes, 'agent'))
+    const { holder } = await mount(session)
+    const since = agent.heads()
+    agent.createBlock('agent-1', { kind: 'paragraph', text: 'from the agent' }, null, { at: 'first' })
+    agent.trashBlock('a')
+    session.importRemote(agent.exportSince(since))
+    const ids = [...holder.querySelectorAll<HTMLElement>('.ce-block')].map((el) => el.dataset.id)
+    expect(ids[0]).toBe('agent-1')
+    expect(ids).not.toContain('a')
+    expect(session.doc.blocks.a).toBeDefined()
+  })
+
+  test("Ctrl+Z undoes the person's edit and not the agent's", async () => {
+    const session = new PageSession(loadPage(bytes, 'person'))
+    const agent = new PageSession(loadPage(bytes, 'agent'))
+    const { holder, binding } = await mount(session)
+    const element = contentOf(holder, 'c') as HTMLElement
+    element.textContent = 'child typed'
+    binding.flush()
+    const since = agent.heads()
+    agent.insertText('c', 0, '» ')
+    session.importRemote(agent.exportSince(since))
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+    expect(blockView(session.doc, 'c').text).toBe('» child')
+    expect(element.textContent).toBe('» child')
+  })
+})
