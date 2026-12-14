@@ -312,8 +312,20 @@ try {
   if (wants('AT-NC-07')) {
     row('AT-NC-07', 'Protected writes and foreign history are refused; the live peers keep syncing')
     const probe = await openPeer(agentClient, documentId, 'probe7')
+    // A registered projection kind declares an immutable `source` and a
+    // derived `body`. The batch that creates the block may place `source`.
+    probe.session.createBlock('R', { kind: 'record_table', attrs: { source: 'origin' } }, null, { at: 'last' })
+    const placed = await probe.push()
+    step(
+      'an immutable field placed by the creating batch is admitted',
+      placed === undefined,
+      placed ? `${placed.code ?? ''} ${placed.reason}: ${placed.detail ?? ''}` : 'admitted',
+    )
+    await probe.pull()
     const revision = probe.revision()
     const cases = [
+      ['an immutable field written after create', 'owner_authored_field', (d) => (d.blocks.R.attrs.source = new A.ImmutableString('forged'))],
+      ['a derived field written by a client', 'owner_authored_field', (d) => (d.blocks.R.attrs.body = new A.ImmutableString('computed'))],
       ['a replaced richText object', 'immutable_block_key', (d) => (d.blocks.C.richText = 'replaced')],
       ['a legacy alias write', 'legacy_alias', (d) => (d.legacyAliases['1@9'] = new A.ImmutableString('C'))],
       ['a hard delete', 'block_removed', (d) => delete d.blocks.C],
