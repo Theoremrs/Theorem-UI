@@ -38,8 +38,8 @@ export type Note = {
   /** The document's kind, as Theorem stores it. */
   documentKind: string
   /**
-   * False for read-only and retired documents, for saved artifacts and for
-   * agent-encoded notes: the rule Files applies to a write.
+   * False for read-only, retired and legacy read-only documents, for saved
+   * artifacts and for agent-encoded notes: the rule Files applies to a write.
    */
   editable: boolean
   /** Written by a person, or encoded by an agent (and perhaps already made editable). */
@@ -51,6 +51,13 @@ export type Note = {
 /** Theorem adds `retired` to the summary; a server without it has no Trash. */
 export const isRetired = (summary: Theorem.DocumentSummary) =>
   (summary as { retired?: boolean }).retired === true
+
+/**
+ * A Loro document whose kind the deployment has cut over to pages (TR-NC-013): Theorem refuses every
+ * write to it until it is converted (./page-conversion). A server without the cutover has none.
+ */
+export const isLegacyReadOnly = (summary: Theorem.DocumentSummary) =>
+  (summary as { legacyReadOnly?: boolean }).legacyReadOnly === true
 
 export const noteKey = (documentId: string) =>
   ['theorem', 'note', documentId] as const
@@ -89,6 +96,7 @@ function toNote(snapshot: Theorem.DocumentSnapshot): Note {
     editable:
       !isRetired(snapshot.summary) &&
       !snapshot.summary.readOnly &&
+      !isLegacyReadOnly(snapshot.summary) &&
       snapshot.summary.documentKind !== APP_KIND &&
       snapshot.summary.origin.kind !== 'agent_encoded',
   }

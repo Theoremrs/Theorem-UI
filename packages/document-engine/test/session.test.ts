@@ -66,6 +66,7 @@ function summary(
     updatedPosition: position,
     projectionDigest: 'sha256:projection',
     readOnly: false,
+    legacyReadOnly: false,
     retired: false,
     revision: revision(position, digest),
   }
