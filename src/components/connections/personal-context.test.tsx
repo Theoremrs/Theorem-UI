@@ -27,6 +27,8 @@ async function settings(
   client.setQueryData(
     ['personal-context', 'personal'],
     profile && {
+      schema: 'theorem-personal-context/1' as const,
+      profileId: 'personal',
       ...profile,
       goalIds: [],
       spaceIds: [],
@@ -157,6 +159,117 @@ test('a scoped offline file is previewed before any native application', async (
       body: { ...candidate, reviewedDigest: 'server-review' },
     })
   } finally {
+    fetch.mockRestore()
+    window.location.href = originalUrl
+  }
+})
+
+test('remote GitHub pull review renders edited, added, deleted, moved, and same-path unsupported entries via the typed SDK', async () => {
+  const originalUrl = window.location.href
+  window.location.href = 'https://theorem.test/'
+  const operations: Array<{ path: string; body: unknown }> = []
+  const githubPath = '/api/files/v1/personal-context/profiles/personal/github'
+  const consoleError = spyOn(console, 'error').mockImplementation(() => {})
+  const fetch = spyOn(window, 'fetch').mockImplementation((async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => {
+    const request = new Request(input, init)
+    const { pathname } = new URL(request.url)
+    if (pathname.endsWith('/bootstrap'))
+      return Response.json({ csrfToken: 'test-csrf' })
+    operations.push({ path: pathname, body: await request.json() })
+    if (pathname === githubPath)
+      return Response.json({
+        status: 'needs_review',
+        head: 'abc1234567890',
+        destination: {
+          fullName: 'owner/personal-notes',
+          repositoryId: 42,
+          branch: 'main',
+          head: 'abc1234567890',
+        },
+        changes: [
+          {
+            kind: 'edited',
+            path: 'context/notes/edited.md',
+            localPath: 'notes/edited.md',
+            markdown: '# Updated note body',
+          },
+          {
+            kind: 'added',
+            path: 'context/notes/new.md',
+            localPath: 'notes/new.md',
+            markdown: '# Added note body',
+          },
+          {
+            kind: 'moved',
+            from: 'context/notes/old.md',
+            localFrom: 'notes/old.md',
+            path: 'context/notes/renamed.md',
+            localPath: 'notes/renamed.md',
+          },
+          {
+            kind: 'unsupported',
+            path: 'context/notes/replaced-by-symlink.md',
+            reason: 'not a regular file; it was not read',
+          },
+          {
+            kind: 'deleted',
+            path: 'context/notes/replaced-by-symlink.md',
+            localPath: 'notes/replaced-by-symlink.md',
+          },
+        ],
+      })
+    return Response.json({}, { status: 404 })
+  }) as typeof window.fetch)
+  try {
+    const { container } = await settings({
+      revision: 3,
+      documentIds: ['selected-note'],
+    })
+    const pullButton = buttonNamed(container, 'Review remote changes')!
+    expect(pullButton.disabled).toBe(false)
+    await click(pullButton)
+    await waitFor(() => buttonNamed(container, 'Verify reviewed revision'))
+    expect(operations).toEqual([
+      {
+        path: githubPath,
+        body: {
+          schema: 'theorem-personal-context/1',
+          profileRevision: 3,
+          operation: { type: 'pull' },
+        },
+      },
+    ])
+    expect(container.textContent).toContain('Edit context/notes/edited.md')
+    expect(container.textContent).toContain('# Updated note body')
+    expect(container.textContent).toContain('Add context/notes/new.md')
+    expect(container.textContent).toContain('# Added note body')
+    expect(container.textContent).toContain(
+      'Move context/notes/old.md to context/notes/renamed.md',
+    )
+    expect(container.textContent).toContain(
+      'Remote branch moved notes/old.md to notes/renamed.md.',
+    )
+    expect(container.textContent).toContain(
+      'Unsupported context/notes/replaced-by-symlink.md',
+    )
+    expect(container.textContent).toContain(
+      'not a regular file; it was not read',
+    )
+    expect(container.textContent).toContain(
+      'Delete context/notes/replaced-by-symlink.md',
+    )
+    expect(container.textContent).toContain(
+      'Remote branch removed notes/replaced-by-symlink.md.',
+    )
+    const keyWarnings = consoleError.mock.calls.filter((args) =>
+      args.some((arg) => String(arg).includes('Encountered two children with the same key')),
+    )
+    expect(keyWarnings).toEqual([])
+  } finally {
+    consoleError.mockRestore()
     fetch.mockRestore()
     window.location.href = originalUrl
   }

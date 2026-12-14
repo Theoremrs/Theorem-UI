@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useMemo, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
+import type { Theorem } from '@theoremharness/sdk'
 import { Input } from '@/components/coss/input'
 import { crmTypes, isPrivate } from '@/components/crm/model'
 import { useCrmRecordSearch } from '@/components/crm/record-search'
@@ -12,61 +13,17 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { Button } from '@/components/ui/button'
-import { describeError, mutate } from '@/lib/theorem/client'
-import { isNotServed, theoremJson } from '@/lib/theorem/passthrough'
+import { describeError, mutate, theorem } from '@/lib/theorem/client'
+import { isNotServed } from '@/lib/theorem/passthrough'
 import { useOpenFolder } from '@/lib/workspace/workspaces'
 
-const schema = 'theorem-personal-context/1'
-const root = '/api/files/v1/personal-context/profiles/personal'
+const schema = 'theorem-personal-context/1' as const
 const profileKey = ['personal-context', 'personal'] as const
 
-type Profile = {
-  revision: number
-  documentIds: string[]
-  goalIds: string[]
-  spaceIds: string[]
-  parent?: { profileId: string; revision: number }
+type Profile = Theorem.PersonalContextProfile
+type SelectableNote = Theorem.FilesEntry & {
+  document: NonNullable<Theorem.FilesEntry['document']>
 }
-type Note = {
-  path: string
-  document: { documentId: string; documentKind: string }
-}
-type Preview = {
-  documents: Array<{ path: string; revision: { position: number } }>
-  goals?: Array<{ recordId: string; value: string }>
-  spaces?: Array<{ spaceId: string; title?: string }>
-  partial?: boolean
-}
-type RemoteOperation =
-  | { type: 'create'; repository: string }
-  | { type: 'preview'; repository: string; branch: string }
-  | {
-      type: 'connect'
-      repository: string
-      branch: string
-      repositoryId: number
-      previewDigest: string
-    }
-  | { type: 'status' | 'sync' | 'pull' | 'disconnect' }
-  | { type: 'accept_remote_base'; expectedHead: string }
-type Destination = {
-  fullName: string
-  repositoryId: number
-  branch: string
-  head: string
-}
-type RemoteResult = {
-  status: string
-  head?: string
-  destination?: Destination
-  previewDigest?: string
-  retention?: string
-  files?: Record<string, string>
-  changes?: Array<{ path: string; markdown: string }>
-}
-
-const change = <T,>(path: string, method: string, body: unknown) =>
-  mutate((headers) => theoremJson<T>(path, { method, body, headers }))
 
 export function PersonalContextSection() {
   const profile = useQuery({
@@ -74,7 +31,9 @@ export function PersonalContextSection() {
     retry: false,
     queryFn: async () => {
       try {
-        return await theoremJson<Profile>(root)
+        return await theorem().personalContext.getProfile({
+          profileId: 'personal',
+        })
       } catch (error) {
         if (isNotServed(error)) return null
         throw error
@@ -119,31 +78,42 @@ function Selection({ profile }: { profile: Profile | null }) {
     queryKey: ['personal-context', 'selectable-notes'],
     enabled: showNotes,
     queryFn: async () => {
-      const result = await theoremJson<{
-        entries: Array<Note | { path: string; document?: undefined }>
-      }>('/api/files/v1/entries?schema=theorem-files%2F1')
+      const result = await theorem().files.entries({ schema: 'theorem-files/1' })
       return result.entries.filter(
-        (entry): entry is Note => entry.document?.documentKind === 'authored',
+        (entry): entry is SelectableNote =>
+          entry.document?.documentKind === 'authored',
       )
     },
   })
   const selection = useMutation({
     mutationFn: () =>
-      change<Profile>(root, 'PUT', {
-        schema,
-        expectedRevision: profile?.revision ?? null,
-        documentIds: [...selected],
-        goalIds: [...selectedGoals],
-        spaceIds: [...selectedSpaces],
-      }),
+      mutate((headers) =>
+        theorem().personalContext.select({
+          ...headers,
+          profileId: 'personal',
+          schema,
+          expectedRevision: profile?.revision ?? null,
+          documentIds: [...selected],
+          goalIds: [...selectedGoals],
+          spaceIds: [...selectedSpaces],
+        }),
+      ),
     onSuccess: (saved) => client.setQueryData(profileKey, saved),
   })
   const preview = useMutation({
-    mutationFn: () =>
-      change<Preview>(root + '/previews', 'POST', {
-        schema,
-        profileRevision: profile?.revision,
-      }),
+    mutationFn: () => {
+      if (!profile) throw new Error('Save a selection before previewing it.')
+      return mutate((headers) =>
+        theorem().personalContext.preview({
+          ...headers,
+          profileId: 'personal',
+          body: {
+            schema,
+            profileRevision: profile.revision,
+          },
+        }),
+      )
+    },
   })
   const differs = (choice: Set<string>, saved: string[] = []) =>
     choice.size !== saved.length || saved.some((id) => !choice.has(id))
@@ -406,10 +376,7 @@ function GoalChoices(props: ChoiceProps) {
 function SpaceChoices(props: ChoiceProps) {
   const spaces = useQuery({
     queryKey: ['personal-context', 'selectable-spaces'],
-    queryFn: () =>
-      theoremJson<{ spaces: Array<{ space: { id: string; title: string } }> }>(
-        '/api/spaces/v1',
-      ),
+    queryFn: () => theorem().spaces.list(),
   })
   return (
     <fieldset className="flex flex-col gap-2">
@@ -443,16 +410,39 @@ function SpaceChoices(props: ChoiceProps) {
   )
 }
 
+function describeRemoteChange(
+  change: Theorem.PersonalGithubResult.Changes.Item,
+) {
+  switch (change.kind) {
+    case 'edited':
+      return `Edit ${change.path}`
+    case 'added':
+      return `Add ${change.path}`
+    case 'deleted':
+      return `Delete ${change.path}`
+    case 'moved':
+      return change.from
+        ? `Move ${change.from} to ${change.path}`
+        : `Move to ${change.path}`
+    case 'unsupported':
+      return `Unsupported ${change.path}`
+  }
+}
+
 function Remote({ profile, dirty }: { profile: Profile; dirty: boolean }) {
   const [repository, setRepository] = useState('')
   const [branch, setBranch] = useState('main')
   const action = useMutation({
-    mutationFn: (operation: RemoteOperation) =>
-      change<RemoteResult>(root + '/github', 'POST', {
-        schema,
-        profileRevision: profile.revision,
-        operation,
-      }),
+    mutationFn: (operation: Theorem.PersonalGithubRequestOperation) =>
+      mutate((headers) =>
+        theorem().personalContext.github({
+          ...headers,
+          profileId: 'personal',
+          schema,
+          profileRevision: profile.revision,
+          operation,
+        }),
+      ),
   })
   const remote = action.data
   const destination = remote?.destination
@@ -596,12 +586,25 @@ function Remote({ profile, dirty }: { profile: Profile; dirty: boolean }) {
             These changes have not been applied. Review and accept supported
             edits through the local vault.
           </p>
-          {remote.changes.map(({ path, markdown }) => (
-            <details key={path}>
-              <summary>{path}</summary>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap">
-                {markdown}
-              </pre>
+          {remote.changes.map((change) => (
+            <details key={`${change.kind}:${change.from ?? ''}:${change.path}`}>
+              <summary>{describeRemoteChange(change)}</summary>
+              {change.kind === 'unsupported' ? (
+                <p className="text-sm" role="alert">
+                  {change.reason ??
+                    'This remote entry is not supported by personal context sync.'}
+                </p>
+              ) : change.markdown !== undefined ? (
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap">
+                  {change.markdown}
+                </pre>
+              ) : (
+                <p className="text-sm text-ink-muted">
+                  {change.kind === 'deleted'
+                    ? `Remote branch removed ${change.localPath ?? change.path}.`
+                    : `Remote branch moved ${change.localFrom ?? change.from ?? 'this note'} to ${change.localPath ?? change.path}.`}
+                </p>
+              )}
             </details>
           ))}
         </div>
@@ -631,29 +634,47 @@ function Remote({ profile, dirty }: { profile: Profile; dirty: boolean }) {
   )
 }
 
-type Candidate = {
-  schema: string
-  profileRevision: number
-  reviewKey: string
-  archive: string
-  changes?: unknown
-}
-type NoteConflict = { path: string; detail: string }
-type NoteReview = {
-  digest: string
-  preview?: Array<{
-    oldPath: string | null
-    newPath: string | null
-    basePosition: number | null
-    before: string | null
-    after: string | null
-  }>
-  plan: {
-    edits: string[]
-    creations: string[]
-    deletions: string[]
-    renames: Record<string, string>
-    conflicts: NoteConflict[]
+function parseCandidateChanges(
+  raw: unknown,
+): Theorem.PersonalContextCandidate.Changes | undefined {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(
+      'This review file does not match your current personal selection.',
+    )
+  }
+  const value = raw as Record<string, unknown>
+  const stringList = (field: unknown) =>
+    field === undefined
+      ? undefined
+      : Array.isArray(field) && field.every((item) => typeof item === 'string')
+        ? field
+        : null
+  const newNotes = stringList(value.newNotes)
+  const deletions = stringList(value.deletions)
+  let renames: Record<string, string> | undefined
+  if (value.renames !== undefined) {
+    if (
+      !value.renames ||
+      typeof value.renames !== 'object' ||
+      Array.isArray(value.renames) ||
+      !Object.values(value.renames).every((item) => typeof item === 'string')
+    ) {
+      throw new Error(
+        'This review file does not match your current personal selection.',
+      )
+    }
+    renames = value.renames as Record<string, string>
+  }
+  if (newNotes === null || deletions === null) {
+    throw new Error(
+      'This review file does not match your current personal selection.',
+    )
+  }
+  return {
+    ...(newNotes !== undefined ? { newNotes } : {}),
+    ...(deletions !== undefined ? { deletions } : {}),
+    ...(renames !== undefined ? { renames } : {}),
   }
 }
 
@@ -667,7 +688,13 @@ function ReviewFile({ profile }: { profile: Profile }) {
         )
       const bundle = JSON.parse(await input.text()) as {
         profileId?: string
-        candidate?: Candidate
+        candidate?: {
+          schema?: unknown
+          profileRevision?: unknown
+          reviewKey?: unknown
+          archive?: unknown
+          changes?: unknown
+        }
       } | null
       const candidate = bundle?.candidate
       const profileId = bundle?.profileId
@@ -675,17 +702,18 @@ function ReviewFile({ profile }: { profile: Profile }) {
         typeof profileId !== 'string' ||
         !/^[a-zA-Z0-9_-]{1,96}$/.test(profileId) ||
         candidate?.schema !== schema ||
+        typeof candidate.profileRevision !== 'number' ||
         typeof candidate.reviewKey !== 'string' ||
         typeof candidate.archive !== 'string'
       )
         throw new Error(
           'This review file does not match your current personal selection.',
         )
-      const reviewRoot = root.replace(/personal$/, profileId)
+      const changes = parseCandidateChanges(candidate.changes)
       const source =
         profileId === 'personal'
           ? profile
-          : await theoremJson<Profile>(reviewRoot)
+          : await theorem().personalContext.getProfile({ profileId })
       if (
         candidate.profileRevision !== source.revision ||
         (profileId !== 'personal' &&
@@ -695,37 +723,39 @@ function ReviewFile({ profile }: { profile: Profile }) {
         throw new Error('The selection for this review has changed.')
       }
       // Do not trust a receipt or preview supplied with the uploaded file.
-      const checked = {
+      const checked: Theorem.PersonalContextCandidate = {
         schema,
         profileRevision: candidate.profileRevision,
         reviewKey: candidate.reviewKey,
         archive: candidate.archive,
-        changes: candidate.changes,
+        ...(changes !== undefined ? { changes } : {}),
       }
-      const answer = await change<NoteReview>(
-        reviewRoot + '/reviews',
-        'POST',
-        checked,
+      const answer = await mutate((headers) =>
+        theorem().personalContext.review({
+          ...headers,
+          profileId,
+          body: checked,
+        }),
       )
-      return { checked, answer, reviewRoot }
+      return { checked, answer, profileId }
     },
   })
   const approved = useMutation({
     mutationFn: ({
       checked,
       answer,
-      reviewRoot,
+      profileId,
     }: NonNullable<typeof reviewed.data>) =>
-      change<{
-        changed: number
-        created: number
-        renamed: number
-        quarantined: unknown[]
-        conflicts: NoteConflict[]
-      }>(reviewRoot + '/applications', 'POST', {
-        ...checked,
-        reviewedDigest: answer.digest,
-      }),
+      mutate((headers) =>
+        theorem().personalContext.apply({
+          ...headers,
+          profileId,
+          body: {
+            ...checked,
+            reviewedDigest: answer.digest,
+          },
+        }),
+      ),
   })
   const review = reviewed.data
   const plan = review?.answer.plan
