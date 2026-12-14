@@ -58,6 +58,20 @@ reopen the result to catch text that turns into unintended Markdown structure.
 - Editing a previous message preserves the intended attachments and branch
   target. Text-only edit coverage does not establish attachment-edit support.
 
+## One-response Huginn review
+
+In an idle chat, open **+ → Huginn → Allow for one response** to let a
+configured local Huginn model review bounded excerpts of this message,
+follow-ups during the run and code tool results. The chip removes permission
+before sending. The agent never waits for a review. The node can decline or
+skip it, and the choice grants no training or tool access.
+
+The choice starts off, belongs to this draft and clears on send or a change
+of chat or recipient. Only that admitted message includes
+`cognitionEvidence: true`. An exact transport retry preserves the same request
+and idempotency key. New messages, edits and regenerated responses do not
+inherit the grant.
+
 ## Evidence for a composer PR
 
 Use the version in `packageManager` (currently Bun 1.4.3) and install with
