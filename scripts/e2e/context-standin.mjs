@@ -27,6 +27,7 @@ const BRIEF_START = '{"brief_id"'
 const requests = []
 let releaseMain
 let releasePeer
+let releasePeer2
 let releaseObs
 
 const answer = (res, status, body) => {
@@ -160,6 +161,51 @@ function callFor(body) {
       },
     }
   }
+  const marginInviteMatch = /^Invite a margin-only peer on placement (\S+) and block (\S+) rev (\S+) msg (\S+)\.$/.exec(
+    text(asked?.content).trim(),
+  )
+  if (marginInviteMatch && results.length === 0 && offers(body, 'codemode')) {
+    const [, placementId, blockId, revId, msgId] = marginInviteMatch
+    return {
+      name: 'codemode',
+      arguments: {
+        language: 'python',
+        code: [
+          "hits = search_tools(query='xanadu')['hits']",
+          "inv_id = [h['canonical_id'] for h in hits if h['canonical_id'].endswith('xanadu_invite_peer')][0]",
+          "con_id = [h['canonical_id'] for h in hits if h['canonical_id'].endswith('xanadu_contribute')][0]",
+          "inv_b = describe_tool(target=inv_id)['binding_id']",
+          "con_b = describe_tool(target=con_id)['binding_id']",
+          `inv = invoke(binding=inv_b, arguments={'participant_id':'agent:margin-specialist', 'display_name':'MarginSpecialist', 'model_family':'DeepSeek', 'model_id':'deepseek/deepseek-v4-flash-0731', 'provider':'openrouter', 'placement_id':'${placementId}'})['result']`,
+          `con = invoke(binding=con_b, arguments={'text':'Agent anchored marginal observation.', 'placement_id':'${placementId}', 'target_block_id':'${blockId}', 'target_revision_id':'${revId}', 'target_message_id':'${msgId}'})['result']`,
+          "{'invited': inv, 'contributed': con}",
+        ].join('\n'),
+      },
+    }
+  }
+  const rlmCheckMatch = /^Run Code Mode RLM checks on (\S+) (\S+) (\S+) (\S+) and (\S+) (\S+) (\S+) (\S+)\.$/.exec(
+    text(asked?.content).trim(),
+  )
+  if (rlmCheckMatch && results.length === 0 && offers(body, 'codemode')) {
+    const [, t1, m1, b1, r1, t2, m2, b2, r2] = rlmCheckMatch
+    return {
+      name: 'codemode',
+      arguments: {
+        language: 'python',
+        code: [
+          "hits = search_tools(query='xanadu')['hits']",
+          "read_id = [h['canonical_id'] for h in hits if h['canonical_id'].endswith('xanadu_graph_read')][0]",
+          "read_b = describe_tool(target=read_id)['binding_id']",
+          `loc1 = {'thread_id':'${t1}','message_id':'${m1}','block_id':'${b1}','revision_id':'${r1}'}`,
+          `loc2 = {'thread_id':'${t2}','message_id':'${m2}','block_id':'${b2}','revision_id':'${r2}'}`,
+          "common = invoke(binding=read_b, arguments={'operation':'common_ancestors', 'locations':[loc1, loc2], 'max_depth':8})['result']",
+          `desc = invoke(binding=read_b, arguments={'operation':'descendants', 'thread_id':'${t1}', 'message_id':'${m1}', 'block_id':'${b1}', 'revision_id':'${r1}', 'max_depth':8})['result']`,
+          `stale = invoke(binding=read_b, arguments={'operation':'ancestors', 'thread_id':'${t1}', 'message_id':'${m1}', 'block_id':'${b1}', 'revision_id':'${r1}', 'expected_snapshot_marker':'redcore:stale-0'})['result']`,
+          "{'common': common, 'descendants': desc, 'stale': stale}",
+        ].join('\n'),
+      },
+    }
+  }
   const day = movedTo(body)
   if (day && offers(body, PROPOSE)) {
     if (results.length === 0)
@@ -243,6 +289,26 @@ function reply(body) {
   if (question.includes('[Addressed to @CourtyardPeer')) {
     return 'Peer finding: shade and thermal mass reduce peak indoor gain together.'
   }
+  if (question.includes('Stream split Unicode and structured corpus.')) {
+    return [
+      'First structured idea: Café e\u0301 thermal inertia 漢字 😀 𝔘.',
+      'Second equal-text passage: Shared words across distinct authors.',
+      '- Nested list item one\n  - Child item with [reference](https://example.org/courtyard)',
+      '```rust\npub fn phase_lag_hours(mm: f64) -> f64 {\n    mm * 0.02\n}\n```',
+    ].join('\n\n')
+  }
+  if (question.includes('Echo equal-text passage.')) {
+    return 'Second equal-text passage: Shared words across distinct authors.'
+  }
+  if (question.startsWith('Invite a margin-only peer on placement ')) {
+    return 'Invited @MarginSpecialist exclusively to the marginal placement and recorded an anchored observation.'
+  }
+  if (question.startsWith('Run Code Mode RLM checks on ')) {
+    return 'Completed Code Mode RLM common_ancestors, descendants, cycle termination, and stale-snapshot checks.'
+  }
+  if (question.includes('[Addressed to @')) {
+    return 'Addressed peer response: verified bounded scope and independent lane settlement.'
+  }
   if (question === 'Run a two-step check while waiting for peer observations.') {
     const systemText = (body?.messages ?? [])
       .filter((m) => m.role === 'system')
@@ -312,6 +378,12 @@ createServer(async (req, res) => {
     releasePeer?.()
     return answer(res, 200, { held: Boolean(releasePeer) })
   }
+  if (req.url === '/__xanadu_peer2_hold' && req.method === 'GET')
+    return answer(res, 200, { held: Boolean(releasePeer2) })
+  if (req.url === '/__xanadu_peer2_release' && req.method === 'POST') {
+    releasePeer2?.()
+    return answer(res, 200, { held: Boolean(releasePeer2) })
+  }
   if (req.url === '/__xanadu_obs_hold' && req.method === 'GET')
     return answer(res, 200, { held: Boolean(releaseObs) })
   if (req.url === '/__xanadu_obs_release' && req.method === 'POST') {
@@ -368,6 +440,20 @@ createServer(async (req, res) => {
     })
   }
   if (
+    latestAsked.endsWith('Hold second peer lane simultaneously.') &&
+    !latestAsked.startsWith('You are formulating')
+  ) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => releasePeer2?.(), 60000)
+      releasePeer2 = () => {
+        clearTimeout(timer)
+        releasePeer2 = undefined
+        resolve()
+      }
+      req.on('close', () => releasePeer2?.())
+    })
+  }
+  if (
     latestAsked === 'Run a two-step check while waiting for peer observations.' &&
     offers(body, 'codemode') &&
     sinceAsked(body).after.filter((m) => m.role === 'tool').length === 0
@@ -407,17 +493,34 @@ createServer(async (req, res) => {
   // catalog streams.
   res.writeHead(200, { 'content-type': 'text/event-stream' })
   const event = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`)
-  event({
-    choices: [
-      {
-        index: 0,
-        delta: call
-          ? { role: 'assistant', tool_calls: [{ index: 0, ...call }] }
-          : { role: 'assistant', content },
-        finish_reason: null,
-      },
-    ],
-  })
+  if (!call && content && latestAsked.includes('Stream split Unicode and structured corpus.')) {
+    // X03: Split SSE deltas across uneven character & markup boundaries!
+    const chars = Array.from(content)
+    for (let i = 0; i < chars.length; i += 5) {
+      const slice = chars.slice(i, i + 5).join('')
+      event({
+        choices: [
+          {
+            index: 0,
+            delta: i === 0 ? { role: 'assistant', content: slice } : { content: slice },
+            finish_reason: null,
+          },
+        ],
+      })
+    }
+  } else {
+    event({
+      choices: [
+        {
+          index: 0,
+          delta: call
+            ? { role: 'assistant', tool_calls: [{ index: 0, ...call }] }
+            : { role: 'assistant', content },
+          finish_reason: null,
+        },
+      ],
+    })
+  }
   event({ choices: [{ index: 0, delta: {}, finish_reason: finish }], usage })
   res.end('data: [DONE]\n\n')
 }).listen(PORT, '127.0.0.1')

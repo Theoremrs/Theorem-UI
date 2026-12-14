@@ -709,9 +709,9 @@ try {
     UI + '/api/xanadu/v1/threads/' + encodeURIComponent(origin) + '/placements'
   for (const passage of passages) {
     const id = await passage.getAttribute('data-block-id')
-    const item = rail
-      .locator('[data-slot="xanadu-margin-item"]')
-      .filter({ hasText: await passage.innerText() })
+    const item = rail.locator(
+      `[data-slot="xanadu-margin-item"][data-block-id="${id}"]`,
+    )
     await item.hover()
     const remove = page.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url().endsWith('/undo'),
