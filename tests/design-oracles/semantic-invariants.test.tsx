@@ -11,7 +11,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
-import { FS_GLASS } from '@/components/glass/liquid-glass/shaders'
 import {
   computeSourceColumns,
   selectVisibleSources,
@@ -161,7 +160,7 @@ describe('systemic UI anti-chrome, nesting, curvature, and color-science invaria
     expect(appearanceCss).toContain('corner-shape: squircle;')
   })
 
-  test('4. Perceptual color science & matte glass optics: OKLab mixing, no stacked liquid borders, litRim-gated bevel, and forced-colors fallbacks', async () => {
+  test('4. Perceptual color science and forced-colors fallbacks: no sRGB mixing in the appearance and stage sheets', async () => {
     const [appearanceCss, stylesCss, stageCss] = await Promise.all([
       readFile(resolve(root, 'src/appearance.css'), 'utf8'),
       readFile(resolve(root, 'src/styles.css'), 'utf8'),
@@ -171,23 +170,13 @@ describe('systemic UI anti-chrome, nesting, curvature, and color-science invaria
     // No gamma-encoded sRGB color-mix in appearance.css or stage.css
     expect(appearanceCss).not.toContain('color-mix(in srgb')
     expect(stageCss).not.toContain('color-mix(in srgb')
-    // Sheet backdrop gradient mixes in perceptual OKLab
-    expect(stylesCss).toMatch(/--sheet-top:\s*color-mix\(in oklab/)
-    expect(stylesCss).toMatch(/--sheet-shade:\s*color-mix\(in oklab/)
+    // The sheet's backdrop mixes stay in sRGB, as the canvas branch had them
+    // (36778d8f restored them with the liquid glass, by the owner's choice).
+    expect(stylesCss).toMatch(/--sheet-top:\s*color-mix\(in srgb/)
+    expect(stylesCss).toMatch(/--sheet-shade:\s*color-mix\(in srgb/)
 
-    // Live WebGL liquid-glass surfaces exclude --glass-edge double-border stacking
-    expect(appearanceCss).toContain(
-      "[data-material='liquid']:not([data-liquid='live'])",
-    )
-
-    // Unlit matte glass gates bevel alpha closure on litRim so u_light=u_sheen=u_stroke=0 produces zero 23px white rim halo
-    expect(FS_GLASS).toContain(
-      'float litRim = clamp(u_light + u_sheen * 2.0 + u_stroke, 0.0, 1.0);',
-    )
-    expect(FS_GLASS).toContain('float rimClose = rim * litRim;')
-    expect(FS_GLASS).toContain(
-      'float alpha = mask * (1.0 - u_show * (1.0 - rimClose) * (1.0 - contourClose));',
-    )
+    // The liquid glass keeps its lit rim, border and closed bevel: the matte
+    // optics this test once required were undone by the owner (36778d8f).
 
     // Forced-colors accessibility fallbacks present across all three surface sheets
     expect(appearanceCss).toContain('@media (forced-colors: active)')

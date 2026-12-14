@@ -1,5 +1,5 @@
-// SOURCING: none beyond React and lucide-react; styled like the earlier canvas palette
-// (raised panel, separator rules, hover rows). Built only from catalog data: every
+// SOURCING: React, lucide-react, and glass/menu-glass, so it wears the composer's glass as
+// the composer's own menus do (raised panel, separator rules and hover rows otherwise). Built only from catalog data: every
 // entry, group and label comes from an OperatorSpec. Opened with nothing typed it is a
 // short list: what makes something new, then one line per group to open. Typing
 // searches everything. A wire dropped on empty canvas narrows it to what could take
@@ -7,6 +7,7 @@
 // one) is a single line that opens to its groups, so the first thing seen stays short.
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMenuGlass } from '@/components/glass/menu-glass'
 import { couldTake } from '@/lib/patch/connect'
 import { familyOfSpec } from '@/lib/patch/look'
 import { heldField } from '@/lib/patch/role'
@@ -142,8 +143,11 @@ export function paletteSuggested(
   return [...input, ...makers].slice(0, MAX_SUGGESTED)
 }
 
+/** Something to start with that is not an operator: a node already holding a new thing. */
+export type PaletteStart = { key: string; title: string; spec: OperatorSpec; onPick: () => void }
+
 type Row =
-  | { row: 'operator'; key: string; spec: OperatorSpec; aside?: string }
+  | { row: 'operator'; key: string; spec: OperatorSpec; aside?: string; start?: PaletteStart }
   | {
       row: 'group'
       key: string
@@ -160,6 +164,7 @@ export function Palette({
   operators,
   at,
   takes,
+  starts = [],
   onPick,
   onClose,
 }: {
@@ -168,6 +173,8 @@ export function Palette({
   at: { x: number; y: number }
   /** Kinds the new node should be able to take, when opened from a wire. */
   takes?: ReadonlyArray<string>
+  /** Offered beside the operators when nothing narrows the list to a wire's output. */
+  starts?: ReadonlyArray<PaletteStart>
   onPick: (spec: OperatorSpec) => void
   onClose: () => void
 }) {
@@ -176,21 +183,30 @@ export function Palette({
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const glass = useMenuGlass('composer')
   const searching = query.trim() !== ''
 
   const rows = useMemo<Array<Row>>(() => {
+    const started: Array<Row> = (takes ? [] : starts)
+      .filter((start) => !searching || start.title.toLowerCase().includes(query.trim().toLowerCase()))
+      .map((start) => ({ row: 'operator', key: `start:${start.key}`, spec: start.spec, start }))
     if (searching)
-      return paletteMatches(operators, query, takes).map((spec) => ({
-        row: 'operator',
-        key: spec.id,
-        spec,
-        aside: familyLabel(spec.family),
-      }))
-    const out: Array<Row> = paletteSuggested(operators, takes).map((spec) => ({
+      return [
+        ...started,
+        ...paletteMatches(operators, query, takes).map((spec): Row => ({
+          row: 'operator',
+          key: spec.id,
+          spec,
+          aside: familyLabel(spec.family),
+        })),
+      ]
+    const suggested: Array<Row> = paletteSuggested(operators, takes).map((spec) => ({
       row: 'operator',
       key: `suggested:${spec.id}`,
       spec,
     }))
+    // A new thing to hold goes after the empty input it is held in.
+    const out = [...suggested.slice(0, 1), ...started, ...suggested.slice(1)]
     const pushGroup = (group: PaletteGroup, nested: boolean) => {
       const toggles = `group:${group.key}`
       const open = opened.has(toggles)
@@ -223,7 +239,7 @@ export function Palette({
       if (open) for (const group of shelf.groups) pushGroup(group, true)
     }
     return out
-  }, [operators, query, searching, takes, opened])
+  }, [operators, query, searching, takes, opened, starts])
 
   useEffect(() => {
     input.current?.focus()
@@ -241,9 +257,11 @@ export function Palette({
       else next.add(key)
       return next
     })
+  const pick = (row: Extract<Row, { row: 'operator' }>) =>
+    row.start ? row.start.onPick() : onPick(row.spec)
   const choose = (row: Row | undefined) => {
     if (!row) return
-    if (row.row === 'operator') onPick(row.spec)
+    if (row.row === 'operator') pick(row)
     else toggle(row.toggles)
   }
 
@@ -252,7 +270,11 @@ export function Palette({
       role="dialog"
       aria-label="Add a node"
       data-slot="patch-palette"
-      className="nodrag nowheel absolute z-50 w-72 overflow-hidden rounded-[2px] border border-separator bg-raised text-ink shadow-xl"
+      ref={glass.attach}
+      className={cn(
+        'nodrag nowheel absolute z-50 w-72 overflow-hidden rounded-[2px] border border-separator bg-raised text-ink shadow-xl',
+        glass.className,
+      )}
       style={{ left: at.x, top: at.y }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -285,7 +307,10 @@ export function Palette({
         }}
         placeholder={takes ? 'What should happen to this?' : 'Add a node'}
         aria-label="Search nodes"
-        className="h-8 w-full border-b border-separator bg-sheet px-2.5 font-mono text-xs outline-none placeholder:text-ink-faint"
+        className={cn(
+          'h-8 w-full border-b border-separator px-2.5 text-xs outline-none placeholder:text-ink-faint',
+          glass.className ? 'bg-transparent' : 'bg-sheet',
+        )}
       />
       <div
         ref={list}
@@ -337,7 +362,7 @@ export function Palette({
               tabIndex={-1}
               onMouseEnter={() => setActive(index)}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => onPick(row.spec)}
+              onClick={() => pick(row)}
               className={cn(
                 'flex w-full flex-col items-start gap-0.5 rounded-md px-2.5 py-1.5 text-left',
                 index === active && 'bg-hover',
@@ -350,7 +375,7 @@ export function Palette({
                 {/* The colour the node will wear, as TouchDesigner's own list shows. */}
                 <span aria-hidden="true" className="td-swatch self-center" />
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
-                  {row.spec.title}
+                  {row.start?.title ?? row.spec.title}
                 </span>
                 {row.aside && (
                   <span className="shrink-0 text-[11px] text-ink-faint">
@@ -358,7 +383,7 @@ export function Palette({
                   </span>
                 )}
               </span>
-              {row.spec.summary && (
+              {!row.start && row.spec.summary && (
                 <span className="line-clamp-1 ps-[15px] text-[11px] text-ink-muted">
                   {row.spec.summary}
                 </span>

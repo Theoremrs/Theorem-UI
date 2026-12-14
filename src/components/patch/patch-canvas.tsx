@@ -37,6 +37,7 @@ import {
   useScopedCanvasViews,
 } from '@/lib/canvas/scoped-views'
 import { upload } from '@/lib/patch/assets'
+import { isCadFile, newPartItem, partItemFrom } from '@/lib/patch/part-item'
 import { combineInputs } from '@/lib/patch/combine'
 import {
   outHandle,
@@ -81,7 +82,7 @@ import type {
   Wire,
 } from '@/lib/patch/types'
 import { useStore } from 'zustand'
-import { CanvasActionsContext, askFocus } from './canvas-actions'
+import { CanvasActionsContext, askFocus, askOpen } from './canvas-actions'
 import type { CanvasActions } from './canvas-actions'
 import { keyAction } from './keyboard'
 import { doesWork } from './node-state'
@@ -94,7 +95,10 @@ import { ResultNode } from './result-node'
 import type { ResultFlowNode } from './result-node'
 import { itemForText } from './use-item-intake'
 import './network.css'
-import { CanvasGround } from './ground-grid'
+import { CanvasGround, WorldViewContext } from './ground-grid'
+import { WorldViewControls, WireDraftLine } from './world-controls'
+import { useWorldGestures } from './world-gestures'
+import type { WireFrom } from './world-gestures'
 
 export { positionOf } from '@/lib/patch/place'
 
@@ -209,6 +213,37 @@ function Canvas({
   const patch = usePatch((state) => state.view?.patch)
   const status = usePatch((state) => state.view?.status)
   const patchId = usePatch((state) => state.patchId)
+  const viewId = patchId ? `patch-view:${patchId}` : undefined
+  // The canvas as a ground in a world (lib/patch/world): its camera, and the gestures a
+  // tilted canvas does itself. They hand their results to the handlers below.
+  const worldHandlers = useRef<{
+    nodesChange?: (changes: Array<NodeChange<CanvasFlowNode>>) => void
+    dragStop?: OnNodeDrag<CanvasFlowNode>
+    wireDrop?: (from: WireFrom, at: Point) => void
+  }>({})
+  const world = useWorldGestures<CanvasFlowNode>({
+    viewId,
+    surface,
+    wrapper,
+    onNodesChange: useCallback(
+      (changes: Array<NodeChange<CanvasFlowNode>>) =>
+        worldHandlers.current.nodesChange?.(changes),
+      [],
+    ),
+    onNodeDragStop: useCallback(
+      (
+        event: Parameters<OnNodeDrag<CanvasFlowNode>>[0],
+        node: CanvasFlowNode,
+        nodes: Array<CanvasFlowNode>,
+      ) => worldHandlers.current.dragStop?.(event, node, nodes),
+      [],
+    ),
+    onWireDrop: useCallback(
+      (from: WireFrom, at: Point) => worldHandlers.current.wireDrop?.(from, at),
+      [],
+    ),
+  })
+  const toFlow = world.toFlow
   const catalog = usePatch((state) => state.catalog)
   const error = usePatch((state) => state.error)
   const [overlay, setOverlay] = useState<Record<string, Overlay>>({})
@@ -619,7 +654,7 @@ function Canvas({
           })
         return
       }
-      const flowPoint = flow.screenToFlowPosition({
+      const flowPoint = toFlow({
         x: point.clientX,
         y: point.clientY,
       })
@@ -647,6 +682,44 @@ function Canvas({
       }
     },
     [connect, flow, placeList, specFor, store],
+  )
+
+  /** A wire drawn on a tilted canvas, let go: as React Flow would end it. */
+  const wireDrop = useCallback(
+    (from: WireFrom, at: Point) => {
+      const handle = document
+        .elementsFromPoint(at.x, at.y)
+        .map((element) => element.closest<HTMLElement>('.react-flow__handle'))
+        .find((found): found is HTMLElement => Boolean(found))
+      const nodeId = handle?.getAttribute('data-nodeid')
+      if (handle && nodeId && nodeId !== from.nodeId) {
+        const handleId = handle.getAttribute('data-handleid')
+        const intoTarget = handle.classList.contains('target')
+        if (from.type === 'source' && intoTarget)
+          return connect({
+            source: from.nodeId,
+            sourceHandle: from.handleId,
+            target: nodeId,
+            targetHandle: handleId,
+          })
+        if (from.type === 'target' && !intoTarget)
+          return connect({
+            source: nodeId,
+            sourceHandle: handleId,
+            target: from.nodeId,
+            targetHandle: from.handleId,
+          })
+      }
+      onConnectEnd(
+        new globalThis.MouseEvent('mouseup', { clientX: at.x, clientY: at.y }),
+        {
+          isValid: false,
+          fromNode: { id: from.nodeId },
+          fromHandle: { id: from.handleId, type: from.type },
+        } as unknown as FinalConnectionState,
+      )
+    },
+    [connect, onConnectEnd],
   )
 
   const addNode = useCallback(
@@ -692,11 +765,28 @@ function Canvas({
     [edit, store],
   )
 
+  // An object made from nothing: an input holding an empty part, opened on its features.
+  const partStarts = (place: PaletteState) => {
+    const input = catalog.find((spec) => spec.id === INPUT_OPERATOR)
+    if (!input) return []
+    return [
+      {
+        key: 'part',
+        title: 'New object',
+        spec: input,
+        onPick: () => {
+          addHeld([newPartItem()], place.flow, { open: true })
+          setPalette(undefined)
+        },
+      },
+    ]
+  }
+
   const openPaletteAt = useCallback(
     (clientX: number, clientY: number) => {
       setPalette({
         at: placeList(clientX, clientY),
-        flow: flow.screenToFlowPosition({ x: clientX, y: clientY }),
+        flow: toFlow({ x: clientX, y: clientY }),
       })
     },
     [flow, placeList],
@@ -718,7 +808,7 @@ function Canvas({
         setPalette({
           at: placeList(clientX, clientY),
           flow: clearBelow(
-            flow.screenToFlowPosition({ x: clientX, y: clientY }),
+            toFlow({ x: clientX, y: clientY }),
             { w: STEP_WIDTH, h: NODE_HEIGHT },
             taken,
           ),
@@ -734,13 +824,14 @@ function Canvas({
   )
 
   const addHeld = useCallback(
-    (items: Array<Item>, at: Point, options: { focus?: boolean } = {}) => {
+    (items: Array<Item>, at: Point, options: { focus?: boolean; open?: boolean } = {}) => {
       const current = store.getState().view?.patch
       if (!current || (items.length === 0 && !options.focus)) return
       const id = freshId('n', (candidate) =>
         current.nodes.some((node) => node.id === candidate),
       )
       if (options.focus) askFocus(id)
+      if (options.open) askOpen(id)
       edit([
         {
           edit: 'add_node',
@@ -763,7 +854,8 @@ function Canvas({
       const items: Array<Item> = []
       for (const file of files) {
         try {
-          items.push(await upload(file))
+          // A CAD file becomes a part: CADrs's Part Studio imports it, and it is edited as one.
+          items.push(isCadFile(file.name) ? await partItemFrom(file) : await upload(file))
         } catch (failure) {
           store.setState({
             error:
@@ -821,7 +913,7 @@ function Canvas({
         const edge = { x: rect?.right ?? 0, y: rect?.top ?? 0 }
         // Far enough along, in canvas units, that the new transformer's socket names fit in
         // the space between and do not sit on top of what it follows.
-        const beside = flow.screenToFlowPosition(edge)
+        const beside = toFlow(edge)
         setPalette({
           at: placeList(edge.x + 16, edge.y),
           flow: { x: beside.x + AFTER_GAP, y: beside.y },
@@ -884,6 +976,7 @@ function Canvas({
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
+      if (world.viewKey(event)) return
       const action = keyAction(event.nativeEvent)
       if (!action) return
       const state = store.getState()
@@ -1011,14 +1104,23 @@ function Canvas({
           return
       }
     },
-    [actions, edit, heldOf, openPaletteAt, selectedEdges, selection, store],
+    [
+      actions,
+      edit,
+      heldOf,
+      openPaletteAt,
+      selectedEdges,
+      selection,
+      store,
+      world,
+    ],
   )
 
   const onPaste = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
       const target = event.target as HTMLElement
       if (target.closest('input, textarea, [contenteditable="true"]')) return
-      const center = flow.screenToFlowPosition(pointer.current)
+      const center = toFlow(pointer.current)
       const files = [...event.clipboardData.files]
       if (files.length) {
         event.preventDefault()
@@ -1048,7 +1150,7 @@ function Canvas({
         event.dataTransfer.getData('text/plain')
       if (files.length === 0 && !text) return
       event.preventDefault()
-      const at = flow.screenToFlowPosition({
+      const at = toFlow({
         x: event.clientX,
         y: event.clientY,
       })
@@ -1074,10 +1176,17 @@ function Canvas({
     })
   }, [])
 
+  worldHandlers.current = {
+    nodesChange: onNodesChange,
+    dragStop: onNodeDragStop,
+    wireDrop,
+  }
+
   if (!patch || !patchId) return null
 
   return (
     <CanvasActionsContext.Provider value={actions}>
+      <WorldViewContext.Provider value={viewId}>
       <div
         ref={surface}
         // Focusable so that a click on empty canvas, or deleting the node that had the
@@ -1115,7 +1224,7 @@ function Canvas({
             )
               addHeld(
                 [],
-                flow.screenToFlowPosition({
+                toFlow({
                   x: event.clientX,
                   y: event.clientY,
                 }),
@@ -1132,6 +1241,7 @@ function Canvas({
           }}
           onDrop={onDrop}
           showHeader={false}
+          {...world.flowProps}
           className="patch-network"
           background={NETWORK_GRID}
           // The surface offers the list view itself, out of the way of the canvas.
@@ -1146,6 +1256,7 @@ function Canvas({
                   operators={catalog}
                   at={palette.at}
                   takes={palette.takes}
+                  starts={partStarts(palette)}
                   onPick={(spec) => addNode(spec, palette)}
                   onClose={() => setPalette(undefined)}
                 />
@@ -1191,8 +1302,12 @@ function Canvas({
               )}
             </>
           }
-        />
+        >
+          <WorldViewControls camera={world.camera} onView={world.showView} />
+        </SharedCanvasHost>
+        {world.draft && <WireDraftLine draft={world.draft} />}
       </div>
+      </WorldViewContext.Provider>
     </CanvasActionsContext.Provider>
   )
 }

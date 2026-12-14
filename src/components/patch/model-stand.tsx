@@ -17,9 +17,9 @@ import {
   turned,
   useModelSpots,
 } from '@/lib/patch/models'
-import type { ModelFormat, Turn } from '@/lib/patch/models'
+import type { ModelFormat, ModelMark, Turn } from '@/lib/patch/models'
 import { uiOf, uiWith } from '@/lib/patch/place'
-import { usePatchStore } from '@/lib/patch/store'
+import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type { Item, Node } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
 import { ItemPreview } from './item-preview'
@@ -37,21 +37,44 @@ export function ModelStand({
   model,
   items,
   onChange,
+  spotKey,
+  frame,
+  marks,
+  problem: shownProblem,
+  empty,
+  flowId = node.id,
 }: {
+  /** The node whose `ui` keeps how the model is turned. */
   node: Node
   item: Item
   model: { url: string; format: ModelFormat }
   /** Everything the node holds, so more can be dropped on it. */
   items: Array<Item>
-  onChange: (next: Array<Item>) => void
+  /** Absent for what a transformer made: nothing is dropped on it or removed from it. */
+  onChange?: (next: Array<Item>) => void
+  /** The name its spot is kept under, when the caller needs to find it (a part's marks). */
+  spotKey?: string
+  /** A part's framing radius, in its own millimetres (see ModelSpot). */
+  frame?: number
+  marks?: ReadonlyArray<ModelMark>
+  /** Said where the model would be when there is none to show (a part's script failed). */
+  problem?: string
+  /** Said where the model would be when there is nothing yet to show (a part not yet made). */
+  empty?: string
+  /** The canvas node the model stands in, when it is not `node` (a transformer's result card). */
+  flowId?: string
 }) {
   const store = usePatchStore()
-  const key = useId()
+  const patchId = usePatch((state) => state.patchId)
+  // What the model stands for: this node of this canvas.
+  const object = patchId ? `patch:${patchId}#${node.id}` : undefined
+  const ownKey = useId()
+  const key = spotKey ?? ownKey
   const canvas = useFlowStore((state) => state.domNode)
   // The node's own place and width, as one value so a move of any other node is not
   // this one's business.
   const at = useFlowStore((state) => {
-    const found = state.nodeLookup.get(node.id)
+    const found = state.nodeLookup.get(flowId)
     if (!found) return ''
     const { x, y } = found.internals.positionAbsolute
     return `${x}:${y}:${found.measured.width ?? found.width ?? 0}`
@@ -64,11 +87,12 @@ export function ModelStand({
   const shown = useModelSpots((state) => state.shown[key])
   const { replace, busy, problem, over, dropHandlers } = useItemIntake(
     items,
-    onChange,
+    onChange ?? (() => {}),
   )
 
   useLayoutEffect(() => {
-    if (!canvas || !at) return
+    // A part has no model until its first solid is made.
+    if (!canvas || !at || !model.url) return
     const [x = 0, y = 0, size = 0] = at.split(':').map(Number)
     if (!size) return
     placeModel(key, {
@@ -79,8 +103,11 @@ export function ModelStand({
       y,
       size,
       turn,
+      frame,
+      marks,
+      object,
     })
-  }, [key, canvas, at, model.url, model.format, turn])
+  }, [key, canvas, at, model.url, model.format, turn, frame, marks, object])
   useEffect(() => () => removeModel(key), [key])
 
   const keep = (next: Turn | null) =>
@@ -157,15 +184,23 @@ export function ModelStand({
       onPointerMove={move}
       onPointerUp={end}
       onPointerCancel={end}
-      {...dropHandlers}
+      {...(onChange ? dropHandlers : {})}
     >
       <span className="sr-only">3D model: {name}</span>
-      {shown === undefined && (
+      {shownProblem ? (
+        <span role="alert" className="td-stand-note text-destructive">
+          {shownProblem}
+        </span>
+      ) : empty ? (
+        <span role="status" className="td-stand-note text-ink-muted">
+          {empty}
+        </span>
+      ) : shown === undefined && (
         <span role="status" className="td-stand-note">
           {busy > 0 ? 'Adding…' : 'Loading…'}
         </span>
       )}
-      {shown === 'failed' && (
+      {shown === 'failed' && !shownProblem && !empty && (
         <div className="td-stand-note flex-col gap-1">
           <ItemPreview item={item} compact />
           <span role="alert">This 3D model could not be shown here</span>
@@ -191,15 +226,17 @@ export function ModelStand({
         >
           <Rotate3d aria-hidden="true" className="size-3" />
         </button>
-        <button
-          type="button"
-          aria-label="Remove"
-          title="Remove"
-          onClick={() => replace(0, undefined)}
-          className={MARK}
-        >
-          <X aria-hidden="true" className="size-3" />
-        </button>
+        {onChange && (
+          <button
+            type="button"
+            aria-label="Remove"
+            title="Remove"
+            onClick={() => replace(0, undefined)}
+            className={MARK}
+          >
+            <X aria-hidden="true" className="size-3" />
+          </button>
+        )}
       </div>
     </div>
   )

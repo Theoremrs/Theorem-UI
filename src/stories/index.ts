@@ -865,6 +865,13 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 1440, height: 900 },
   },
+  {
+    id: 'cdf12-ssx10-harness',
+    title:
+      'CDF 1.2 & SSX 1.0 Live Acceptance Probe Harness (CDF12-A01..A06, SSX10-A01..A06)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,
     title: `Artifact: ${title}`,

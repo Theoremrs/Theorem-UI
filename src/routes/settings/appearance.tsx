@@ -44,6 +44,7 @@ import {
   customFontInputSchema,
   useAppearance,
 } from '@/lib/appearance'
+import { BUILTIN_CDF_PROFILES, CDF_PROFILE_SCHEMA } from '@/lib/cdf'
 import type {
   AppearanceMode,
   AppearanceSelection,
@@ -363,6 +364,9 @@ export function AppearanceSettings() {
           </SettingsRow>
         </SettingsBox>
       </SettingsSection>
+      <SettingsSection title="Design profile">
+        <CdfDesignProfileControls />
+      </SettingsSection>
       <SettingsSection
         title="Customize"
         description="The preset chooses materials, layout and motion. Adjust anything else with a CSS snippet, or edit the full settings as JSON."
@@ -436,6 +440,112 @@ function TextSizeControl({
         px
       </span>
     </div>
+  )
+}
+
+function CdfDesignProfileControls() {
+  const {
+    appearance,
+    preset,
+    overrides,
+    customProfiles,
+    previewBackup,
+    selectCdfProfile,
+    setOverrides,
+    beginPreview,
+    commitPreview,
+    cancelPreview,
+  } = useAppearance()
+  const profileOptions = [
+    {
+      value: 'compat-current',
+      label: BUILTIN_CDF_PROFILES['compat-current'].label,
+    },
+    {
+      value: 'theorem-calm-v12',
+      label: BUILTIN_CDF_PROFILES['theorem-calm-v12'].label,
+    },
+    {
+      value: 'theorem-expressive-v12',
+      label: BUILTIN_CDF_PROFILES['theorem-expressive-v12'].label,
+    },
+    ...Object.values(customProfiles).map((p) => ({
+      value: p.id,
+      label: `${p.label} (custom)`,
+    })),
+  ]
+  return (
+    <SettingsBox>
+      <SettingsRow title="Profile">
+        <Select
+          items={profileOptions}
+          value={appearance.cdfProfileId}
+          onValueChange={(value) => {
+            if (typeof value === 'string') selectCdfProfile(value)
+          }}
+        >
+          <SelectTrigger
+            aria-label="Design profile"
+            data-appearance-recipe="ui.label"
+            className="w-56 max-w-full min-h-[max(2.25rem,var(--appearance-control-min))]"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            {profileOptions.map(({ value, label }) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </SettingsRow>
+      <SettingsRow
+        title="Interface text size"
+        description="Controls, sidebar and labels."
+      >
+        <TextSizeControl
+          label="Interface text size"
+          value={appearance.scales.ui}
+          onChange={(ui) => setOverrides({ scales: { ui } })}
+        />
+      </SettingsRow>
+      <SettingsRow
+        title="Code text size"
+        description="Code, diffs and terminals."
+      >
+        <TextSizeControl
+          label="Code text size"
+          value={appearance.scales.code}
+          onChange={(code) => setOverrides({ scales: { code } })}
+        />
+      </SettingsRow>
+      <SettingsRow
+        title="Preview"
+        description={previewBackup ? 'Previewing changes.' : undefined}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {previewBackup ? (
+            <>
+              <Button size="sm" onClick={commitPreview}>
+                Keep changes
+              </Button>
+              <Button size="sm" variant="outline" onClick={cancelPreview}>
+                Cancel preview
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => beginPreview({ preset, overrides })}
+            >
+              Start preview
+            </Button>
+          )}
+        </div>
+      </SettingsRow>
+    </SettingsBox>
   )
 }
 
@@ -564,6 +674,26 @@ function AppearanceImport({
     } catch {
       setInvalid(true)
       setMessage('Enter valid JSON.')
+      return
+    }
+    if (
+      candidate &&
+      typeof candidate === 'object' &&
+      !Array.isArray(candidate) &&
+      (candidate as { schema?: unknown }).schema === CDF_PROFILE_SCHEMA
+    ) {
+      const receipt = useAppearance
+        .getState()
+        .importCdfProfile(text ?? documentText)
+      if (!receipt.accepted) {
+        setInvalid(true)
+        setMessage(receipt.rejectedReason ?? 'Invalid CDF 1.2 profile.')
+        return
+      }
+      setInvalid(false)
+      setMessage(
+        `Design profile "${receipt.profileId}" (rev ${receipt.profileRevision}) imported.`,
+      )
       return
     }
     const parsed = appearanceDocumentSchema.safeParse(candidate)

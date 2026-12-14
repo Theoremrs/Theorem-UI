@@ -10,13 +10,22 @@ import { memo } from 'react'
 import { outHandle } from '@/lib/patch/connect'
 import { previewKind } from '@/lib/patch/kinds'
 import { familyOfItems, nodeName } from '@/lib/patch/look'
-import { RESULT_IN, RESULT_IN_TOP, resultItems } from '@/lib/patch/result'
+import { drawableModel } from '@/lib/patch/models'
+import { readPart } from '@/lib/patch/part'
+import {
+  RESULT_IN,
+  RESULT_IN_TOP,
+  resultIdFor,
+  resultItems,
+} from '@/lib/patch/result'
 import { humanize } from '@/lib/patch/schema'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type { Item } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
 import { useCanvasActions } from './canvas-actions'
 import { ItemPreview } from './item-preview'
+import { ModelStand } from './model-stand'
+import { MadePart } from './part-stand'
 import { AddAfter, EdgeSockets, SOCKET } from './patch-node'
 import { SaveToLibrary } from './save-to-library'
 
@@ -54,7 +63,9 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
   const store = usePatchStore()
   const patch = usePatch((state) => state.view?.patch)
   const owner = patch?.nodes.find((node) => node.id === ownerId)
-  const spec = usePatch((state) => (owner ? state.specFor(owner.op) : undefined))
+  const spec = usePatch((state) =>
+    owner ? state.specFor(owner.op) : undefined,
+  )
   const status = usePatch((state) => state.view?.status[ownerId])
   const running = usePatch((state) => ownerId in state.running)
   const outputs = resultItems(status)
@@ -63,6 +74,11 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
   const everything = ports.flatMap(([, items]) => items)
   // Shown from before the last change upstream, or while a new one is being made.
   const old = status?.freshness !== 'current' || running
+  // One part or 3D model, and nothing else: it stands on the ground, as an input holding it does.
+  const lone = everything.length === 1 ? everything[0] : undefined
+  const part = lone ? readPart(lone) : undefined
+  const model = lone && !part ? drawableModel(lone) : undefined
+  const bare = Boolean(owner && (part || model))
   const titleOf = (port: string) =>
     spec?.outputs.find((output) => output.name === port)?.title ||
     humanize(port)
@@ -73,14 +89,22 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
       data-old={old || undefined}
       data-family={familyOfItems(everything)}
       data-selected={selected || undefined}
-      className="td-tile td-view group/node w-64 p-2.5 pt-3"
+      data-bare={bare ? '' : undefined}
+      className={cn(
+        bare ? 'td-bare' : 'td-tile td-view p-2.5 pt-3',
+        'group/node w-64',
+      )}
     >
       <Handle
         type="target"
         id={RESULT_IN}
         position={Position.Left}
         isConnectable={false}
-        className={cn(SOCKET, '!top-4 pointer-events-none opacity-0')}
+        className={cn(
+          SOCKET,
+          bare ? '!top-1/2' : '!top-4',
+          'pointer-events-none opacity-0',
+        )}
       />
       <Handle
         type="target"
@@ -89,23 +113,44 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
         isConnectable={false}
         className={cn(SOCKET, '!left-6 pointer-events-none opacity-0')}
       />
-      <div
-        className={cn(
-          'flex flex-col gap-2 transition-opacity',
-          old && 'opacity-55',
-        )}
-      >
-        {ports.map(([port, items]) => (
-          <div key={port} className="flex flex-col gap-1">
-            {ports.length > 1 && (
-              <span className="font-mono text-[10.5px] text-ink-faint">
-                {titleOf(port)}
-              </span>
-            )}
-            <Items items={items} />
-          </div>
-        ))}
-      </div>
+      {owner && lone && part ? (
+        <div className={cn('transition-opacity', old && 'opacity-55')}>
+          <MadePart
+            owner={owner}
+            flowId={resultIdFor(ownerId)}
+            item={lone}
+            part={part}
+          />
+        </div>
+      ) : owner && lone && model ? (
+        <div className={cn('transition-opacity', old && 'opacity-55')}>
+          <ModelStand
+            node={owner}
+            flowId={resultIdFor(ownerId)}
+            item={lone}
+            model={model}
+            items={[lone]}
+          />
+        </div>
+      ) : (
+        <div
+          className={cn(
+            'flex flex-col gap-2 transition-opacity',
+            old && 'opacity-55',
+          )}
+        >
+          {ports.map(([port, items]) => (
+            <div key={port} className="flex flex-col gap-1">
+              {ports.length > 1 && (
+                <span className="text-[10.5px] text-ink-faint tabular-nums">
+                  {titleOf(port)}
+                </span>
+              )}
+              <Items items={items} />
+            </div>
+          ))}
+        </div>
+      )}
       {old && !running && (
         <p className="flex items-center gap-1.5 pt-1.5 text-[11px] text-ink-faint">
           <span title="Something this was made from has changed since">

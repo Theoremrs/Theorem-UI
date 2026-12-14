@@ -11,8 +11,8 @@ import { assetUrl } from './assets'
 import { kindForName } from './kinds'
 import type { Item, JsonValue } from './types'
 
-/** The file formats the canvas can draw. */
-export type ModelFormat = 'gltf' | 'stl' | 'obj' | 'ply'
+/** The file formats the canvas can draw, and `part`: a solid a part's script made. */
+export type ModelFormat = 'gltf' | 'stl' | 'obj' | 'ply' | 'part'
 
 const FORMAT_OF: Record<string, ModelFormat> = {
   'model/gltf-binary': 'gltf',
@@ -115,7 +115,26 @@ export type ModelSpot = {
   y: number
   size: number
   turn: Turn
+  /**
+   * For a part: the radius, in its own millimetres, its square stands for, so a part
+   * made larger is drawn larger. A file is sized to its square instead.
+   */
+  frame?: number
+  /** For a part: the points a person can take hold of, in its own millimetres. */
+  marks?: ReadonlyArray<ModelMark>
+  /** The canonical thing the model stands for (its canvas and node), when known. */
+  object?: string
 }
+
+/** A point on a part to take hold of, and the way it moves (its own axes, mm). */
+export type ModelMark = {
+  id: string
+  at: readonly [number, number, number]
+  dir: readonly [number, number, number]
+}
+
+/** Where a mark is on the screen: client pixels, and pixels per millimetre along `dir`. */
+export type ShownMark = { id: string; x: number; y: number; dx: number; dy: number }
 
 /** Whether a model has been drawn yet. Absent while it is being fetched. */
 export type ModelShown = 'ready' | 'failed'
@@ -124,13 +143,76 @@ type Models = {
   spots: Record<string, ModelSpot>
   count: number
   shown: Record<string, ModelShown>
+  /** Where each spot's marks were last drawn. */
+  marks: Record<string, ReadonlyArray<ShownMark>>
 }
 
 export const useModelSpots = create<Models>(() => ({
   spots: {},
   count: 0,
   shown: {},
+  marks: {},
 }))
+
+/** A part's triangles, in its own millimetres with Z up, by the spot's `url`. */
+export type PartMesh = {
+  positions: ArrayLike<number>
+  normals: ArrayLike<number>
+  indices: ArrayLike<number>
+  edges: ArrayLike<number>
+}
+
+const partMeshes = new Map<string, ReadonlyArray<PartMesh>>()
+/** Keep a part's solid where the layer will look for it. */
+export function holdPartMesh(url: string, bodies: ReadonlyArray<PartMesh>) {
+  partMeshes.set(url, bodies)
+  while (partMeshes.size > 64)
+    partMeshes.delete(partMeshes.keys().next().value as string)
+}
+export const partMesh = (url: string) => partMeshes.get(url)
+
+const sameMarks = (a: ReadonlyArray<ShownMark> | undefined, b: ReadonlyArray<ShownMark>) =>
+  a !== undefined &&
+  a.length === b.length &&
+  a.every(
+    (m, i) =>
+      m.id === b[i]!.id &&
+      Math.abs(m.x - b[i]!.x) < 0.25 &&
+      Math.abs(m.y - b[i]!.y) < 0.25 &&
+      Math.abs(m.dx - b[i]!.dx) < 0.01 &&
+      Math.abs(m.dy - b[i]!.dy) < 0.01,
+  )
+
+/** What of a part is under a point on the screen: which of its bodies, which triangle. */
+/** A pick on a part: its body, the triangle, and the point hit in the part's millimetres. */
+export type PartHit = { body: number; triangle: number; point: [number, number, number] }
+
+type Picker = (key: string, x: number, y: number) => PartHit | undefined
+const pickers = new Set<Picker>()
+
+/** A drawing surface offers to say what of its parts is under a point. */
+export function offerPicker(picker: Picker): () => void {
+  pickers.add(picker)
+  return () => pickers.delete(picker)
+}
+
+/** What of the part at spot `key` is under the client point `x`, `y`, if any. */
+export function pickPart(key: string, x: number, y: number): PartHit | undefined {
+  for (const picker of pickers) {
+    const hit = picker(key, x, y)
+    if (hit) return hit
+  }
+  return undefined
+}
+
+/** The layer's word on where a spot's marks are on the screen. */
+export function showMarks(key: string, marks: ReadonlyArray<ShownMark>) {
+  useModelSpots.setState((state) =>
+    sameMarks(state.marks[key], marks)
+      ? state
+      : { marks: { ...state.marks, [key]: marks } },
+  )
+}
 
 const sameSpot = (a: ModelSpot | undefined, b: ModelSpot) =>
   a !== undefined &&
@@ -140,6 +222,9 @@ const sameSpot = (a: ModelSpot | undefined, b: ModelSpot) =>
   a.x === b.x &&
   a.y === b.y &&
   a.size === b.size &&
+  a.frame === b.frame &&
+  a.marks === b.marks &&
+  a.object === b.object &&
   sameTurn(a.turn, b.turn)
 
 /** Say where a model stands. `key` is the node's own, for as long as it is shown. */
@@ -153,10 +238,12 @@ export function placeModel(key: string, spot: ModelSpot) {
 
 export function removeModel(key: string) {
   useModelSpots.setState((state) => {
-    if (!(key in state.spots) && !(key in state.shown)) return state
+    if (!(key in state.spots) && !(key in state.shown) && !(key in state.marks))
+      return state
     const { [key]: _spot, ...spots } = state.spots
     const { [key]: _shown, ...shown } = state.shown
-    return { spots, shown, count: Object.keys(spots).length }
+    const { [key]: _marks, ...marks } = state.marks
+    return { spots, shown, marks, count: Object.keys(spots).length }
   })
 }
 
@@ -167,4 +254,140 @@ export function noteModel(key: string, shown: ModelShown) {
       ? state
       : { shown: { ...state.shown, [key]: shown } },
   )
+}
+
+/**
+ * One frame a canvas's model layer drew: its identity, the matrices its camera drew it
+ * with, and what it drew. A pick is answered against this frame and no other.
+ */
+export type DrawnFrame = {
+  frameId: string
+  /** World to the eye's frame, column-major. */
+  view: Array<number>
+  /** The eye's frame to clip space, column-major, depth -1 to 1 (OpenGL). */
+  projection: Array<number>
+  /** The drawing surface in client pixels: x, y, width, height. */
+  surface: [number, number, number, number]
+  /** Drawn pixels per client pixel. */
+  pixelRatio: number
+  /** Whether the frame went through the tilted canvas's world camera. */
+  tilted: boolean
+  /** What was drawn, by spot key: what it stands for, the revision drawn, its middle. */
+  drawn: Record<
+    string,
+    { object?: string; revision: string; middle: [number, number, number] }
+  >
+}
+
+/** What a fenced pick answers: the thing hit in exactly the frame and revision asked. */
+export type FencedPick =
+  | {
+      outcome: 'picked'
+      frameId: string
+      key: string
+      object?: string
+      revision: string
+      body: number
+      triangle: number
+      /** The point hit, in the world of the frame. */
+      point: [number, number, number]
+    }
+  | { outcome: 'missed'; frameId: string }
+  | {
+      outcome: 'refused'
+      code: 'no_frame' | 'stale_frame' | 'stale_revision'
+      frameId?: string
+      revision?: string
+    }
+
+/** Which way a layer draws: its WebGL context, or none while that context is lost. */
+export type LayerRenderer = 'webgl2' | 'webgl' | 'lost'
+
+/** What a model layer owns, for counting what it leaves behind. */
+export type LayerResources = {
+  renderers: number
+  geometries: number
+  textures: number
+  programs: number
+}
+
+type Layer = {
+  viewId?: string
+  frame: () => DrawnFrame | undefined
+  pick: (
+    x: number,
+    y: number,
+    fence: { frameId: string; revision?: string },
+  ) => FencedPick
+  renderer: () => LayerRenderer
+  resources: () => LayerResources
+  /** Work asked of the layer and not yet done: a frame waiting to be drawn, a file read. */
+  pending: () => Array<string>
+}
+
+const layers = new Set<Layer>()
+/** What layers still held when they went: kept, so a leak outlives its layer. */
+const leftBehind: LayerResources = { renderers: 0, geometries: 0, textures: 0, programs: 0 }
+
+/**
+ * A model layer says it is there, and what can be asked of it. Withdrawing it (after it
+ * has let go of its own work) counts whatever it still holds as left behind.
+ */
+export function offerLayer(layer: Layer): () => void {
+  layers.add(layer)
+  return () => {
+    if (!layers.delete(layer)) return
+    const held = layer.resources()
+    leftBehind.renderers += held.renderers
+    leftBehind.geometries += held.geometries
+    leftBehind.textures += held.textures
+    leftBehind.programs += held.programs
+  }
+}
+
+const layerOf = (viewId: string) =>
+  [...layers].reverse().find((layer) => layer.viewId === viewId)
+
+/** The last frame the model layer of canvas view `viewId` drew. */
+export function drawnFrame(viewId: string): DrawnFrame | undefined {
+  return layerOf(viewId)?.frame()
+}
+
+/**
+ * What of a model is under the client point `x`, `y` in canvas view `viewId`, answered
+ * only when the layer's last frame is `fence.frameId` and, given a revision, the model
+ * hit was drawn at that revision. Anything else is refused, never answered from a
+ * nearer frame or revision.
+ */
+export function pickFenced(
+  viewId: string,
+  x: number,
+  y: number,
+  fence: { frameId: string; revision?: string },
+): FencedPick {
+  const layer = layerOf(viewId)
+  if (!layer) return { outcome: 'refused', code: 'no_frame' }
+  return layer.pick(x, y, fence)
+}
+
+export function layerRenderer(viewId: string): LayerRenderer | undefined {
+  return layerOf(viewId)?.renderer()
+}
+
+/** What every model layer on the page owns now. */
+export function layerResources(): LayerResources {
+  const total: LayerResources = { ...leftBehind }
+  for (const layer of layers) {
+    const owned = layer.resources()
+    total.renderers += owned.renderers
+    total.geometries += owned.geometries
+    total.textures += owned.textures
+    total.programs += owned.programs
+  }
+  return total
+}
+
+/** Work still waiting in any model layer on the page. */
+export function layerPending(): Array<string> {
+  return [...layers].flatMap((layer) => layer.pending())
 }

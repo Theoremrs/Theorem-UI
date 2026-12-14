@@ -30,6 +30,7 @@ fi
 
 bun install --cwd ide --frozen-lockfile
 sh terminal/build.sh
+sh spatial/build.sh
 bun run --cwd ide build:extensions
 bun run --cwd ide/applications/browser build:prod
 # The browser Q8 producer's pinned code assets ship as Worker static assets;

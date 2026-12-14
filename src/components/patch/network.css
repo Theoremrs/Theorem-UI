@@ -78,6 +78,36 @@
   --radius-xl: 8px;
 }
 
+/* Chrome laid over the canvas, such as its view menu, wears the app's colours rather
+   than the network's. The palette's tokens are read at the root, before the scope
+   above re-points them, and handed back to what is marked .td-chrome. */
+:root {
+  --shell-surface-raised: var(--surface-raised);
+  --shell-surface-hover: var(--surface-hover);
+  --shell-surface-selected: var(--surface-selected);
+  --shell-line-separator: var(--line-separator);
+  --shell-ink: var(--ink);
+  --shell-ink-muted: var(--ink-muted);
+  --shell-focus: var(--focus);
+}
+.patch-network .td-chrome {
+  --surface-raised: var(--shell-surface-raised);
+  --surface-hover: var(--shell-surface-hover);
+  --surface-selected: var(--shell-surface-selected);
+  --line-separator: var(--shell-line-separator);
+  --ink: var(--shell-ink);
+  --ink-muted: var(--shell-ink-muted);
+  --focus: var(--shell-focus);
+  --line-focus: var(--shell-focus);
+  --color-raised: var(--shell-surface-raised);
+  --color-hover: var(--shell-surface-hover);
+  --color-selected: var(--shell-surface-selected);
+  --color-separator: var(--shell-line-separator);
+  --color-ink: var(--shell-ink);
+  --color-ink-muted: var(--shell-ink-muted);
+  --color-focus: var(--shell-focus);
+}
+
 .dark .patch-network {
   --td-tile: #2a2c32;
   --td-well: #16171b;
@@ -166,6 +196,26 @@
 }
 .ground-models:not([data-shared]) {
   z-index: -1;
+}
+
+/* A tilted canvas (lib/patch/world). The WebGL ruling (world-grid.tsx) draws the lines,
+   so the CSS ruling keeps only the ground's colour. React Flow's renderer box, which
+   holds the pane, the tiles, their connectors and the wires, is drawn through the
+   world camera as one plane; the panels and controls beside it stay on the screen. The
+   models' surface lies over the tiles and under the panels. */
+.ground-grid[data-tilted] {
+  background-image: none;
+}
+.ground-grid[data-tilted]::before,
+.ground-grid[data-tilted]::after {
+  display: none;
+}
+.patch-network[data-world='tilted'] .react-flow__renderer {
+  transform: var(--world-matrix);
+  transform-origin: 0 0;
+}
+.ground-models[data-tilted] {
+  z-index: 4;
 }
 
 .patch-network .react-flow {
@@ -258,7 +308,8 @@
   justify-content: center;
   padding: 12px;
   color: var(--td-ink-faint);
-  font: 500 10.5px / 14px var(--font-mono);
+  font: 500 10.5px / 14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
 /* Settings opened under a model are a tile of their own. */
@@ -409,7 +460,8 @@
   align-items: baseline;
   gap: 6px;
   margin-top: 4px;
-  font: 500 10.5px / 14px var(--font-mono);
+  font: 500 10.5px / 14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .patch-network .td-under[data-inside] {
@@ -499,11 +551,11 @@
 
 /* ---- Settings rows -------------------------------------------------------- */
 
-/* A value a person types is read as a value: set in the mono face, in the blue a
+/* A value a person types is read as a value: figures that line up, in the blue a
    TouchDesigner readout is. */
 .patch-network .td-value {
   color: var(--td-value);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 

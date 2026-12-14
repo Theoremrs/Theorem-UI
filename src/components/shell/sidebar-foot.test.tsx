@@ -34,16 +34,15 @@ const librarian = (change: Partial<LibrarianStatus> = {}): LibrarianStatus => ({
 
 const organization = (
   change: Partial<OrganizationRead> = {},
-): OrganizationRead =>
-  ({
-    schema: 'theorem-organization/1',
-    served: true,
-    complete: true,
-    projects: [],
-    threads: [],
-    librarian: librarian(),
-    ...change,
-  })
+): OrganizationRead => ({
+  schema: 'theorem-organization/1',
+  served: true,
+  complete: true,
+  projects: [],
+  threads: [],
+  librarian: librarian(),
+  ...change,
+})
 
 async function mount(
   read: OrganizationRead | undefined,
@@ -104,9 +103,9 @@ test('the foot is one toolbar: Settings, the Librarian, the files and the worksp
       found.getAttribute('aria-label'),
     ),
   ).toEqual(['Settings', 'Librarian', 'Files', 'Workspace'])
-  // An icon alone says nothing on hover, so each has its words there too.
+  // Named for assistive technology, with no hover tooltip.
   for (const found of bar.querySelectorAll('a, button'))
-    expect(found.getAttribute('title')).toBeTruthy()
+    expect(found.hasAttribute('title')).toBe(false)
   // Settings is somewhere to go; the rest are things to do.
   expect(tool('Settings').tagName).toBe('A')
   expect(tool('Settings').getAttribute('href')).toBe('/settings')

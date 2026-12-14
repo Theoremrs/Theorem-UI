@@ -27,7 +27,13 @@ type ComposerState = {
   seq: number
   /** A run is streaming; only Stop ends it, so dismissal waits. */
   busy: boolean
+  /** Unsent prompt draft preserved across 2D/3D view switches, profile changes, and GPU recovery. */
+  draft: string
+  /** Pending attachment identifiers held alongside the unsent draft. */
+  attachments: string[]
   setBusy: (busy: boolean) => void
+  setDraft: (draft: string) => void
+  setAttachments: (attachments: string[]) => void
   open: (request: ComposerRequest) => void
   close: () => void
   removeSource: (index: number) => void
@@ -38,7 +44,11 @@ export const useComposer = create<ComposerState>()((set) => ({
   request: undefined,
   seq: 0,
   busy: false,
+  draft: '',
+  attachments: [],
   setBusy: (busy) => set({ busy }),
+  setDraft: (draft) => set({ draft }),
+  setAttachments: (attachments) => set({ attachments: [...attachments] }),
   open: (request) => set((s) => (s.busy ? s : { request, seq: s.seq + 1 })),
   close: () => set({ request: undefined, busy: false }),
   removeSource: (index) =>

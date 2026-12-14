@@ -181,6 +181,16 @@ export type SharedCanvasHostProps<
   zoomOnDoubleClick?: boolean
   onlyRenderVisibleElements?: boolean
   panOnScroll?: boolean
+  /**
+   * React Flow's own gestures. A surface that draws the canvas through its own camera
+   * (a tilted ground, components/patch) takes them over and turns these off.
+   */
+  panOnDrag?: boolean
+  zoomOnScroll?: boolean
+  zoomOnPinch?: boolean
+  nodesDraggable?: boolean
+  nodesConnectable?: boolean
+  selectionKeyCode?: string | null
   /** Accessible outline items; derived automatically from `nodes` if omitted. */
   outlineNodes?: CanvasOutlineNode[]
   /** Optional multi-canvas switcher data for C-10 lifecycle controls. */
@@ -320,6 +330,12 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
   zoomOnDoubleClick = false,
   onlyRenderVisibleElements,
   panOnScroll = false,
+  panOnDrag,
+  zoomOnScroll,
+  zoomOnPinch,
+  nodesDraggable,
+  nodesConnectable,
+  selectionKeyCode,
   outlineNodes,
   canvases,
   onSelectCanvas,
@@ -718,6 +734,12 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
             onlyRenderVisibleElements={onlyRenderVisibleElements}
             colorMode={effectiveColorMode}
             panOnScroll={panOnScroll && !viewState?.activeEditorNodeId}
+            panOnDrag={panOnDrag}
+            zoomOnScroll={zoomOnScroll}
+            zoomOnPinch={zoomOnPinch}
+            nodesDraggable={nodesDraggable}
+            nodesConnectable={nodesConnectable}
+            {...(selectionKeyCode !== undefined ? { selectionKeyCode } : {})}
             proOptions={{ hideAttribution: true }}
           >
             {background === undefined ? (

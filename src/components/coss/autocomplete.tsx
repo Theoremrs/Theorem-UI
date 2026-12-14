@@ -3,6 +3,11 @@ import { Autocomplete as AutocompletePrimitive } from "@base-ui/react/autocomple
 import { ChevronsUpDownIcon, XIcon } from "lucide-react";
 import type React from "react";
 import { cn } from "@/lib/utils";
+import { appearancePair } from "@/lib/appearance-policy";
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+} from "@/components/ui/cdf-profile-scope";
 import { Input } from "@/components/coss/input";
 import { ScrollArea } from "@/components/coss/scroll-area";
 
@@ -93,6 +98,7 @@ export function AutocompletePopup({
   align = "start",
   anchor,
   portalProps,
+  style,
   ...props
 }: AutocompletePrimitive.Popup.Props & {
   align?: AutocompletePrimitive.Positioner.Props["align"];
@@ -102,6 +108,7 @@ export function AutocompletePopup({
   anchor?: AutocompletePrimitive.Positioner.Props["anchor"];
   portalProps?: AutocompletePrimitive.Portal.Props;
 }): React.ReactElement {
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes();
   return (
     <AutocompletePrimitive.Portal {...portalProps}>
       <AutocompletePrimitive.Positioner
@@ -114,6 +121,8 @@ export function AutocompletePopup({
         sideOffset={sideOffset}
       >
         <span
+          {...dataAttributes}
+          style={scopeStyle}
           className={cn(
             "relative flex max-h-full min-w-(--anchor-width) max-w-(--available-width) origin-(--transform-origin) rounded-lg border bg-popover not-dark:bg-clip-padding shadow-lg/5 transition-[scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)]",
             className,
@@ -122,6 +131,13 @@ export function AutocompletePopup({
           <AutocompletePrimitive.Popup
             className="flex max-h-[min(var(--available-height),23rem)] flex-1 flex-col text-foreground"
             data-slot="autocomplete-popup"
+            data-appearance-part="popover"
+            data-appearance-radius-role="field"
+            data-appearance-recipe="ui.label"
+            data-surface-role="popover"
+            {...dataAttributes}
+            {...appearancePair("primary", "popover")}
+            style={mergeCdfPortalStyle(scopeStyle, style)}
             {...props}
           >
             {children}
