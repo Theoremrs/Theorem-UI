@@ -1,13 +1,14 @@
 // SOURCING: coss ui Menu over Base UI Menu (the WAI-ARIA menu-button pattern: arrow keys, typeahead, Escape back to the button; MenuCheckboxItem for the modes, so opening the menu changes nothing until an item is chosen; MenuSub, MenuSubTrigger and MenuSubPopup over Base UI's SubmenuRoot for Connectors and Skills, which open on hover or the right arrow; Manage tools is a link to the connections settings); Skills lists Plan and then the skills Theorem serves (lib/theorem/catalog, Theorem's native skill registry), and a pick writes assistant-ui's defaultDirectiveFormatter `:skill[title]{name=id}` into the draft through the editor's insertInComposer, as a / tool pick writes `:tool[name]`, so the runtime sends its id in the turn's structured skill selection and Theorem loads it before execution; the Web, Plan and Code mode state from ./composer-tools and the connections roster from ./composer-connections, which opens anchored to this button; Connectors lists the roster's MCP servers as switches over lib/theorem/tool-selection; Code mode opens the workbench docked beside or under the conversation through the shell store (components/workbench); MenuCheckboxItem's switch variant keeps every row on one start edge; Base UI Toggle for the marks that say a mode is on
 import { defaultDirectiveFormatter, useAuiState } from '@assistant-ui/react'
 import { Toggle } from '@base-ui/react/toggle'
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   ComposerConnections,
   connectionsServed,
   useProjectConnections,
 } from '@/components/chat/composer-connections'
+import type { HuginnChoice } from '@/components/chat/composer-huginn'
 import { insertInComposer } from '@/components/chat/composer-editor'
 import {
   useCodeMode,
@@ -53,11 +54,12 @@ const useThreadKey = () =>
  * The composer's + button, in the owner's order: Web search, Connectors (the MCP
  * servers this conversation may use, named Connectors at the owner's request,
  * 2026-11-17), Skills (Plan, then Theorem's skills),
- * Code mode, and Manage tools,
+ * Code mode, one-response Huginn review, and Manage tools,
  * which opens the MCP and tool settings. The modes that are on show as marks
  * beside it, so nothing on is out of sight.
  */
-export function ComposerPlus() {
+export function ComposerPlus({ huginn }: { huginn?: HuginnChoice | undefined }) {
+  const huginnDetail = useId()
   const anchor = useRef<HTMLButtonElement>(null)
   // What a chosen item does once the menu has closed, handing focus on.
   const next = useRef<(() => void) | undefined>(undefined)
@@ -324,6 +326,30 @@ export function ComposerPlus() {
                 Code mode
               </span>
             </MenuCheckboxItem>
+            {huginn && (
+              <MenuSub>
+                <MenuSubTrigger>
+                  <Icon.Eye />
+                  Huginn
+                </MenuSubTrigger>
+                <MenuSubPopup className="composer-menu w-68 max-w-[85vw]">
+                  <p id={huginnDetail} className="px-2 py-1.5 text-sm leading-snug text-ink-muted">
+                    If configured, your node’s local Huginn model can review short
+                    excerpts of this message, follow-ups and code tool results
+                    such as diffs and tests while the agent works. Avoid sharing
+                    secrets. This does not authorize training.
+                  </p>
+                  <MenuCheckboxItem
+                    variant="switch"
+                    aria-describedby={huginnDetail}
+                    checked={huginn.checked}
+                    onCheckedChange={huginn.change}
+                  >
+                    Allow for one response
+                  </MenuCheckboxItem>
+                </MenuSubPopup>
+              </MenuSub>
+            )}
             <MenuSeparator />
             <MenuLinkItem render={<Link to="/settings/connections" />}>
               <Icon.Settings />
@@ -354,6 +380,14 @@ export function ComposerPlus() {
           icon={<Icon.CodeMode className="size-4" />}
           off={() => setCode(false)}
           name="code mode"
+        />
+      )}
+      {huginn?.checked && (
+        <ModeChip
+          label="Huginn"
+          icon={<Icon.Eye className="size-4" />}
+          off={() => huginn.change(false)}
+          name="review for this response"
         />
       )}
       {served && (
