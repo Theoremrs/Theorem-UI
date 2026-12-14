@@ -44,7 +44,9 @@ describe('appearance selection', () => {
   test('the Calm manifest keeps reading surfaces flat, the chart glass, the side panel and composer liquid, Life off', () => {
     const appearance = resolveAppearance(DEFAULT_APPEARANCE)
     expect(appearance.palette).toBe('github-sharp')
-    const chosen: Partial<Record<string, string>> = {
+    const chosen: Partial<
+      Record<string, (typeof appearance.materials)['chart']>
+    > = {
       chart: 'glass',
       navigation: 'liquid',
       composer: 'liquid',
