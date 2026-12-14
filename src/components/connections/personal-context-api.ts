@@ -29,12 +29,15 @@ export type Profile = {
   documentIds: string[]
   goalIds: string[]
   spaceIds: string[]
+  /** Set from the CLI. A save that omits it removes it. */
+  window?: { updatedFromMs?: number; updatedBeforeMs?: number }
   parent?: { profileId: string; revision: number }
 }
 
 export type NoteEntry = {
   path: string
   document: { documentId: string; documentKind: string }
+  readOnly?: boolean
 }
 
 export const change = <T>(path: string, method: string, body: unknown) =>
@@ -71,12 +74,11 @@ export async function listNotes(): Promise<NoteEntry[]> {
   )
 }
 
-export type NoteContent = {
-  text: string
-  hash: string
-  documentId?: string
-  readOnly: boolean
-}
+/**
+ * Settings reads notes and never writes them: a change reaches a note only
+ * through the review, which is bound to the digest of what was shown.
+ */
+export type NoteContent = { text: string; documentId?: string }
 
 /** The note as Theorem holds it now, or null when nothing is at the path. */
 export async function readNote(path: string): Promise<NoteContent | null> {
@@ -87,31 +89,13 @@ export async function readNote(path: string): Promise<NoteContent | null> {
         content.encoding === 'utf8'
           ? content.data
           : new TextDecoder().decode(fromBase64(content.data)),
-      hash: content.contentHash,
       documentId: content.entry.document?.documentId,
-      readOnly: content.entry.readOnly,
     }
   } catch (error) {
     if (statusOf(error) === 404) return null
     throw error
   }
 }
-
-/**
- * Replace a note's text on the condition that it is still the text shown. The
- * Files owner may merge a disjoint newer change and says so in `merged`.
- */
-export const replaceNote = (path: string, text: string, hash: string) =>
-  mutate((headers) =>
-    theorem().files.write({
-      ...headers,
-      'If-Match': hash,
-      schema: FILES_SCHEMA,
-      path,
-      encoding: 'utf8',
-      data: text,
-    }),
-  )
 
 export type ConflictReason =
   | 'canonical_changed'

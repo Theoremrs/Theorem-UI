@@ -101,6 +101,30 @@ export function Compare({
   )
 }
 
+/** The exact text, newlines included, which a selection from the page can lose. */
+export function CopyText({ label, text }: { label: string; text: string }) {
+  const [outcome, setOutcome] = useState<string>()
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() =>
+          navigator.clipboard.writeText(text).then(
+            () => setOutcome('Copied.'),
+            () => setOutcome('Could not copy. Select the text above.'),
+          )
+        }
+      >
+        {label}
+      </Button>
+      <span role="status" className="text-sm text-ink-muted">
+        {outcome}
+      </span>
+    </div>
+  )
+}
+
 /**
  * An action that takes a second, explicit step. The explanation is read where
  * the second button appears, and focus moves to it, so a keyboard lands there.

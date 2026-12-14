@@ -1,8 +1,7 @@
-// SOURCING: the server's pull classification, with
-// the Files conditional write and the Goal record owner's review and apply.
-// A pull applies nothing; each change names the owner that could carry it.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+// SOURCING: the owner's pull classification and the Goal record owner's review
+// and apply. A pull applies nothing; each change
+// names the owner that could carry it.
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import {
@@ -11,12 +10,10 @@ import {
   PERSONAL_SCHEMA,
   personalKeys,
   readNote,
-  replaceNote,
   sha256Hex,
-  statusOf,
 } from './personal-context-api'
 import type { Profile, RemoteChange } from './personal-context-api'
-import { Compare, ConfirmAction } from './personal-context-parts'
+import { Compare, ConfirmAction, CopyText } from './personal-context-parts'
 
 // A newer server may classify a change in a way this build does not know.
 const KINDS: Partial<Record<string, string>> = {
@@ -126,9 +123,7 @@ function NoteChange({
   item: RemoteChange
   profile: Profile
 }) {
-  const client = useQueryClient()
   const path = item.localPath!
-  const [outcome, setOutcome] = useState<string>()
   const current = useQuery({
     queryKey: personalKeys.content(path),
     retry: false,
@@ -136,26 +131,6 @@ function NoteChange({
       const note = await readNote(path)
       return note && { ...note, digest: await sha256Hex(note.text) }
     },
-  })
-  const apply = useMutation({
-    mutationFn: () => replaceNote(path, item.markdown!, current.data!.hash),
-    onMutate: () => setOutcome(undefined),
-    onSuccess: (receipt) => {
-      setOutcome(
-        receipt.merged
-          ? 'Theorem combined the GitHub text with a newer change. Read the note before verifying.'
-          : 'The note now holds the GitHub text. The earlier text is in its history.',
-      )
-    },
-    onSettled: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: personalKeys.content(path) }),
-        current.data?.documentId
-          ? client.invalidateQueries({
-              queryKey: personalKeys.revisions(current.data.documentId),
-            })
-          : undefined,
-      ]),
   })
   const now = current.data
   const same = now?.text === item.markdown
@@ -184,30 +159,25 @@ function NoteChange({
         </p>
       )}
       {same && <p className="text-sm">Theorem already holds this text.</p>}
-      {now !== undefined && !same && (!selected || now.readOnly) && (
-        <p className="text-sm">
-          This note is not an editable part of your saved selection, so it
-          cannot be replaced from here.
-        </p>
+      {now !== undefined && !same && (
+        <>
+          <p className="text-sm">
+            {selected ? (
+              <>
+                To take the GitHub text, bring your local folder up to date, put
+                this text in the note there, run{' '}
+                <code>theorem vault personal prepare</code> and preview that
+                file under Review an edit. Then verify the GitHub revision
+                below.
+              </>
+            ) : (
+              <>This note is not part of your saved selection.</>
+            )}
+          </p>
+          <CopyText label="Copy GitHub text" text={item.markdown!} />
+        </>
       )}
-      {outcome && <p role="status">{outcome}</p>}
-      {apply.error && (
-        <p role="alert">
-          {statusOf(apply.error) === 412
-            ? 'The note changed while you were reviewing it. Nothing was written. Compare again.'
-            : describeError(apply.error, 'Files')}
-        </p>
-      )}
-      <div className="flex flex-wrap items-start gap-2">
-        {!!now && !same && selected && !now.readOnly && (
-          <ConfirmAction
-            label="Use GitHub text"
-            confirmLabel="Replace the note"
-            explanation="The note will be replaced by the GitHub text shown above. Its current text stays in the revision history."
-            disabled={apply.isPending}
-            onConfirm={() => apply.mutate()}
-          />
-        )}
+      <div>
         <Button
           size="sm"
           variant="ghost"

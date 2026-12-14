@@ -214,68 +214,132 @@ const held = {
   text: 'incoming text',
 }
 
-function conflictServer(write: () => Response) {
-  let conflicts = [held]
+function conflictServer(
+  close: () => Response = () => Response.json({}),
+  conflict: object = held,
+) {
+  let conflicts = [conflict]
   return serve((call) => {
     if (call.path === CONFLICTS) return Response.json({ conflicts })
     if (call.path.startsWith(`${CONFLICTS}/`)) {
-      conflicts = []
-      return Response.json({})
+      const answer = close()
+      if (answer.ok) conflicts = []
+      return answer
     }
     if (call.path === '/api/files/v1/content')
-      return call.method === 'PUT'
-        ? write()
-        : Response.json(content('current text'))
+      return Response.json(content('current text'))
     return undefined
   })
 }
 
+/** Anything sent to a note's content or document: Settings must send nothing. */
 const writes = (sent: Sent[]) =>
   sent.filter(
-    (call) => call.method === 'PUT' && call.path === '/api/files/v1/content',
+    (call) =>
+      call.method !== 'GET' &&
+      (call.path === '/api/files/v1/content' ||
+        call.path.startsWith('/api/documents/')),
   )
 
-test('incoming text replaces a note only after a second step, on the hash shown', async () => {
-  const sent = conflictServer(() =>
-    Response.json({
-      entry: content('incoming text').entry,
-      contentHash: 'hash:incoming text',
-      merged: false,
-    }),
-  )
+const closes = (sent: Sent[]) =>
+  sent.filter((call) => call.path.startsWith(`${CONFLICTS}/`))
+
+test('incoming text can be copied and is never written into the note', async () => {
+  const sent = conflictServer()
+  const copy = spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
   const container = await mount()
   await says(container, '1 edit is held for review')
-  await click(await button(container, 'Use incoming text'))
-  // Focus is on the confirmation, and nothing has been written.
-  const confirm = await button(container, 'Replace the note')
-  expect(document.activeElement).toBe(confirm)
-  expect(writes(sent)).toHaveLength(0)
+  await click(await button(container, 'Copy incoming text'))
+  await says(container, 'Copied.')
+  expect(copy).toHaveBeenCalledWith('incoming text')
+  expect(container.textContent).toContain('theorem vault personal prepare')
+  expect(buttonNamed(container, 'Use incoming text')).toBeUndefined()
 
+  await click(await button(container, 'Keep Theorem text'))
+  // Focus is on the confirmation, and the conflict is still open.
+  const confirm = await button(container, 'Keep and close')
+  expect(document.activeElement).toBe(confirm)
   await act(async () => {
     confirm.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
     )
   })
-  expect(buttonNamed(container, 'Replace the note')).toBeUndefined()
-  expect(document.activeElement?.textContent).toBe('Use incoming text')
-  expect(writes(sent)).toHaveLength(0)
+  expect(buttonNamed(container, 'Keep and close')).toBeUndefined()
+  expect(document.activeElement?.textContent).toBe('Keep Theorem text')
+  expect(closes(sent)).toHaveLength(0)
 
-  await click(await button(container, 'Use incoming text'))
-  await click(await button(container, 'Replace the note'))
+  await click(await button(container, 'Keep Theorem text'))
+  await click(await button(container, 'Keep and close'))
   await says(container, 'No edits are being held for review.')
-  expect(writes(sent)).toHaveLength(1)
-  expect(writes(sent)[0]!.ifMatch).toBe('hash:current text')
-  expect(writes(sent)[0]!.body.data).toBe('incoming text')
+  expect(closes(sent)).toHaveLength(1)
+  expect(writes(sent)).toHaveLength(0)
+  copy.mockRestore()
 })
 
-test('a refused replacement writes nothing and keeps the conflict', async () => {
-  const sent = conflictServer(() => problem(412, 'precondition_failed'))
+test('a conflict that could not be closed stays listed', async () => {
+  const sent = conflictServer(() => problem(503, 'unavailable'))
   const container = await mount()
-  await click(await button(container, 'Use incoming text'))
-  await click(await button(container, 'Replace the note'))
-  await says(container, 'Nothing was written. Compare again.')
-  expect(sent.some((call) => call.path.startsWith(`${CONFLICTS}/`))).toBe(false)
+  await click(await button(container, 'Keep Theorem text'))
+  await click(await button(container, 'Keep and close'))
+  await waitFor(() => closes(sent).length === 1)
+  await waitFor(() => container.querySelector('[role="alert"]'))
   expect(container.textContent).toContain('1 edit is held for review')
+  expect(container.textContent).not.toContain('The conflict is closed.')
+})
+
+test('saving keeps the date window and can drop a note that is gone', async () => {
+  const window = { updatedFromMs: 1, updatedBeforeMs: 2 }
+  const note = (id: string, path: string, readOnly = false) => ({
+    path,
+    readOnly,
+    document: { documentId: id, documentKind: 'authored' },
+  })
+  const sent = serve((call) => {
+    if (call.path === ROOT)
+      return Response.json({
+        ...profile,
+        documentIds: ['doc-plan', 'doc-gone'],
+        window,
+      })
+    if (call.path === '/api/files/v1/entries')
+      return Response.json({
+        entries: [
+          note('doc-plan', NOTE),
+          note('doc-locked', 'notes/locked.md', true),
+        ],
+      })
+    return undefined
+  })
+  const container = await mount()
+  await says(container, 'A date window also applies')
+  await click(await button(container, 'Choose notes'))
+  await says(container, 'A selected note that is no longer available')
+  expect(container.textContent).not.toContain('notes/locked.md')
+  const gone = [...container.querySelectorAll('label')].find((label) =>
+    label.textContent.includes('doc-gone'),
+  )!
+  await click(gone.querySelector('input')!)
+  await click(await button(container, 'Save selection'))
+  const saved = await waitFor(() =>
+    sent.find((call) => call.method === 'PUT' && call.path === ROOT),
+  )
+  expect(saved.body.documentIds).toEqual(['doc-plan'])
+  expect(saved.body.window).toEqual(window)
+})
+
+test('a refused GitHub step does not guess that access was lost', async () => {
+  serve((call) =>
+    call.path !== `${ROOT}/github`
+      ? undefined
+      : call.body.operation.type === 'sync'
+        ? problem(403, 'forbidden')
+        : Response.json({ status: 'ready', destination, retention: '' }),
+  )
+  const container = await mount()
+  await click(await button(container, 'Sync now'))
+  await says(container, 'Theorem refused this step.')
+  await says(container, 'Paused: the last GitHub step was refused')
+  expect(container.textContent).not.toContain('could not be verified')
 })
 
 test('history shows both exact revisions once a panel and a note are opened', async () => {
@@ -374,6 +438,7 @@ test('reviewing GitHub changes applies none of them', async () => {
   expect(container.textContent).toContain(
     'A missing file never deletes a note.',
   )
-  expect(buttonNamed(container, 'Use GitHub text')).toBeDefined()
+  expect(buttonNamed(container, 'Copy GitHub text')).toBeDefined()
+  expect(buttonNamed(container, 'Use GitHub text')).toBeUndefined()
   expect(writes(sent)).toHaveLength(0)
 })

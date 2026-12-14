@@ -1,20 +1,14 @@
-// SOURCING: the Files owner's recorded import conflicts (list and resolution)
-// and its conditional note write. The owner keeps the incoming text; nothing
-// is merged or chosen here without the person's second, explicit step.
+// SOURCING: the Files owner's recorded import conflicts (list and resolution).
+// The owner keeps the incoming text. Nothing here writes a note: taking the
+// text goes back through the digest-bound review.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
-import {
-  closeConflict,
-  personalKeys,
-  readNote,
-  replaceNote,
-  statusOf,
-} from './personal-context-api'
+import { closeConflict, personalKeys, readNote } from './personal-context-api'
 import type { ConflictReason, HeldConflict } from './personal-context-api'
-import { Compare, ConfirmAction } from './personal-context-parts'
+import { Compare, ConfirmAction, CopyText } from './personal-context-parts'
 
 // A newer server may name a reason this build does not know.
 const REASONS: Partial<Record<string, string>> = {
@@ -55,7 +49,8 @@ export function HeldConflicts({
         <>
           <p className="text-sm text-ink-muted">
             These edits were not applied. Theorem kept the incoming text so you
-            can compare it. The list covers every import into your notes.
+            can compare it. The list covers every import into this vault, not
+            only your selection.
           </p>
           <ul className="flex flex-col gap-2">
             {held.map((conflict) => (
@@ -93,72 +88,24 @@ function Conflict({
 }) {
   const client = useQueryClient()
   const [open, setOpen] = useState(only)
-  const [merged, setMerged] = useState(false)
   const current = useQuery({
     queryKey: personalKeys.content(conflict.path),
     enabled: open,
     retry: false,
     queryFn: () => readNote(conflict.path),
   })
-  const refresh = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: personalKeys.conflicts }),
-      client.invalidateQueries({
-        queryKey: personalKeys.content(conflict.path),
-      }),
-      ...(conflict.documentId
-        ? [
-            client.invalidateQueries({
-              queryKey: personalKeys.revisions(conflict.documentId),
-            }),
-          ]
-        : []),
-    ])
   const keep = useMutation({
     mutationFn: () => closeConflict(conflict.id),
     onMutate: () => onSettled(undefined),
-    onSuccess: () => {
+    onSuccess: () =>
       onSettled(
         `Kept the Theorem text of ${conflict.path}. The conflict is closed.`,
-      )
-      return refresh()
-    },
-    onError: refresh,
+      ),
+    onSettled: () =>
+      client.invalidateQueries({ queryKey: personalKeys.conflicts }),
   })
-  const replace = useMutation({
-    mutationFn: async () => {
-      const receipt = await replaceNote(
-        conflict.path,
-        conflict.text!,
-        current.data!.hash,
-      )
-      // A merged write holds more than the text shown, so it stays open.
-      if (!receipt.merged) await closeConflict(conflict.id)
-      return receipt
-    },
-    onMutate: () => onSettled(undefined),
-    onSuccess: (receipt) => {
-      if (receipt.merged) setMerged(true)
-      else
-        onSettled(
-          `Replaced ${conflict.path} with the incoming text. The earlier text is in its history.`,
-        )
-      return refresh()
-    },
-    onError: refresh,
-  })
-  const busy = keep.isPending || replace.isPending
   const now = current.data
   const same = !!now && conflict.text === now.text
-  const canReplace =
-    conflict.reason === 'canonical_changed' &&
-    conflict.text !== undefined &&
-    !!now &&
-    !now.readOnly &&
-    !!conflict.documentId &&
-    now.documentId === conflict.documentId &&
-    !same
-  const error = keep.error ?? replace.error
   return (
     <details
       open={open}
@@ -200,46 +147,39 @@ function Conflict({
         {same && (
           <p className="text-sm">The note already holds the incoming text.</p>
         )}
-        {!canReplace && !same && now !== undefined && (
-          <p className="text-sm">
-            This edit cannot replace the note from here. Keep your copy of the
-            file, export the folder again, redo the edit and review it.
-          </p>
+        {conflict.text !== undefined && !same && now !== undefined && (
+          <>
+            <p className="text-sm">
+              {inSelection ? (
+                <>
+                  To take the incoming text, bring your local folder up to date,
+                  put this text in the note there, run{' '}
+                  <code>theorem vault personal prepare</code> and preview that
+                  file under Review an edit. Then close this conflict.
+                </>
+              ) : (
+                <>
+                  This note is not in your selection. To take the incoming text,
+                  change the note in Files, then close this conflict.
+                </>
+              )}
+            </p>
+            <CopyText label="Copy incoming text" text={conflict.text} />
+          </>
         )}
-        {merged && (
-          <p role="status">
-            Theorem combined the incoming text with a newer change. Read the
-            note above before you close this conflict.
-          </p>
-        )}
-        {error && (
-          <p role="alert">
-            {statusOf(error) === 412
-              ? 'The note changed while you were reviewing it. Nothing was written. Compare again.'
-              : describeError(error, 'Files')}
-          </p>
-        )}
+        {keep.error && <p role="alert">{describeError(keep.error, 'Files')}</p>}
         <div className="flex flex-wrap items-start gap-2">
-          {canReplace && !merged && (
-            <ConfirmAction
-              label="Use incoming text"
-              confirmLabel="Replace the note"
-              explanation="The note will be replaced by the incoming text shown above. Its current text stays in the revision history."
-              disabled={busy}
-              onConfirm={() => replace.mutate()}
-            />
-          )}
           <ConfirmAction
-            label={same || merged ? 'Close conflict' : 'Keep Theorem text'}
-            confirmLabel={same || merged ? 'Close it' : 'Keep and close'}
+            label={same ? 'Close conflict' : 'Keep Theorem text'}
+            confirmLabel={same ? 'Close it' : 'Keep and close'}
             explanation="The note stays as it is in Theorem now. The incoming text will no longer be listed here."
-            disabled={busy}
+            disabled={keep.isPending}
             onConfirm={() => keep.mutate()}
           />
           <Button
             size="sm"
             variant="ghost"
-            disabled={busy || current.isFetching}
+            disabled={keep.isPending || current.isFetching}
             onClick={() => current.refetch()}
           >
             Compare again

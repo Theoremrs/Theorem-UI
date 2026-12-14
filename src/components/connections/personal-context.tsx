@@ -140,6 +140,9 @@ function Journey({
         documentIds: [...selected],
         goalIds: [...selectedGoals],
         spaceIds: [...selectedSpaces],
+        // The owner replaces the whole selection, so what this screen does not
+        // edit has to be sent back or it is removed.
+        ...(profile?.window && { window: profile.window }),
       }),
     onSuccess: (saved) => {
       justSavedRef.current = true
@@ -219,6 +222,12 @@ function Journey({
           {counted(selectedSpaces.size, 'Space')} selected. Nothing is shared by
           default.
         </p>
+        {profile?.window && (
+          <p className="text-sm text-ink-muted">
+            A date window also applies: selected notes last updated outside it
+            are left out. Change it with the <code>theorem vault</code> command.
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
@@ -252,15 +261,40 @@ function Journey({
             {notes.data && !notes.data.length && (
               <p>There are no notes of your own to include yet.</p>
             )}
-            {notes.data?.map(({ path, document: note }) => (
-              <Choice
-                key={note.documentId}
-                id={note.documentId}
-                label={path}
-                selected={selected}
-                onChange={setSelected}
-              />
-            ))}
+            {notes.data
+              // The owner refuses a read-only note, so it is not offered.
+              ?.filter(
+                (entry) =>
+                  !entry.readOnly || selected.has(entry.document.documentId),
+              )
+              .map(({ path, document: note }) => (
+                <Choice
+                  key={note.documentId}
+                  id={note.documentId}
+                  label={path}
+                  selected={selected}
+                  onChange={setSelected}
+                />
+              ))}
+            {/* A saved note that was since removed still has to be removable,
+                or every later save is refused. */}
+            {notes.data &&
+              profile?.documentIds
+                .filter(
+                  (id) =>
+                    !notes.data.some(
+                      (entry) => entry.document.documentId === id,
+                    ),
+                )
+                .map((id) => (
+                  <Choice
+                    key={id}
+                    id={id}
+                    label={`A selected note that is no longer available (${id})`}
+                    selected={selected}
+                    onChange={setSelected}
+                  />
+                ))}
           </fieldset>
         )}
         {showGoals && (
@@ -704,7 +738,7 @@ function ReviewFile({ profile }: { profile: Profile }) {
           {[409, 412].includes(
             statusOf(reviewed.error ?? approved.error) ?? 0,
           ) &&
-            'The selection or a note changed since this file was prepared. Export again, redo the edit and preview it. '}
+            'The selection or a note changed. Preview the file again; if it is still refused, export again and redo the edit. '}
           {describeError(reviewed.error ?? approved.error, 'Files')}
         </p>
       )}
@@ -823,11 +857,12 @@ function outcome(result: {
     return 'Theorem applied the reviewed changes. Refresh the local folder when ready.'
   const applied =
     result.changed + result.created + result.renamed + result.quarantined.length
+  // A conflict already settled for this same file is not listed again.
   return `${
     applied
-      ? `Theorem applied ${counted(applied)} and held ${held}`
-      : `Theorem held ${counted(held)}`
-  } for review below. Your local files were not changed.`
+      ? `Theorem applied ${counted(applied)} and did not apply ${held}`
+      : `Theorem did not apply ${counted(held)}`
+  }. Open conflicts are listed below. Your local files were not changed.`
 }
 
 const counted = (n: number) => `${n} ${n === 1 ? 'change' : 'changes'}`

@@ -51,13 +51,14 @@ const short = (head?: string) => head?.slice(0, 7)
 
 /** What a failed operation means for the person, ahead of the owner's words. */
 export function refusal(error: unknown, operation?: RemoteOperation['type']) {
+  // Each status covers several causes, so the headline names none of them and
+  // the owner's own words follow it.
   switch (statusOf(error)) {
     case 403:
-      return 'Paused. Theorem could not verify your GitHub access to a private repository.'
+      return 'Paused. Theorem refused this step.'
     case 409:
-      return 'Needs review. The repository or your selection changed since the last step.'
     case 412:
-      return 'Needs review. Preview the destination again before continuing.'
+      return 'Needs review. Theorem could not complete this step as things stand.'
     default:
       return operation === 'sync'
         ? 'Publishing did not finish. Check status before trying again.'

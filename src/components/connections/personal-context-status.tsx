@@ -33,7 +33,7 @@ export function summarize({
   if (action.error && failed === 403)
     return {
       tone: 'attention',
-      title: 'Paused: GitHub access could not be verified',
+      title: 'Paused: the last GitHub step was refused',
       detail: 'Nothing was published. Your local folder still works.',
       next: sync('See details'),
     }
