@@ -225,3 +225,62 @@ test('docked ArtifactPanel renders workspace attention mode switcher and forward
   expect(useXanaduDock.getState().attentionMode).toBe('instrument_led')
   expect(modeCalls).toEqual([{ mode: 'instrument_led', viewId: 'view-notes' }])
 })
+
+test('inTabBar mode omits inner headers and portals a single flat toolbar onto the existing Dockview tab line', async () => {
+  const tabSlot = document.createElement('div')
+  document.body.appendChild(tabSlot)
+  try {
+    function TabbedPanel() {
+      const runtime = useExternalStoreRuntime({
+        messages: [draft(1), draft(2)],
+        isRunning: false,
+        onNew: async () => {},
+        convertMessage: (item: ThreadMessageLike) => item,
+      })
+      return (
+        <AssistantRuntimeProvider runtime={runtime}>
+          <ArtifactPanel
+            artifactId="notes"
+            viewId="view-tabbed"
+            keepable
+            inTabBar
+            tabToolbarHost={tabSlot}
+            onOpenBeside={() => {}}
+            onExpandedChange={() => {}}
+            onClose={() => {}}
+          />
+        </AssistantRuntimeProvider>
+      )
+    }
+    const { container } = await render(<TabbedPanel />)
+    await waitFor(() => container.querySelector('h1'))
+    // Zero inner CanvasSplitHeader or sub-bars inside the panel body — only 1 layer of nesting
+    expect(
+      container.querySelector('[data-slot="canvas-split-header"]'),
+    ).toBeNull()
+    // Toolbar is portaled directly onto the existing tab line slot
+    const toolbar = tabSlot.querySelector('[data-slot="artifact-tab-toolbar"]')
+    expect(toolbar).not.toBeNull()
+    expect(toolbar!.textContent).toContain('v2/2')
+    expect(
+      toolbar!.querySelector('[data-slot="workspace-attention-mode"]'),
+    ).not.toBeNull()
+    expect(
+      toolbar!.querySelector('[aria-label="Keep open in other chats"]'),
+    ).not.toBeNull()
+    expect(toolbar!.querySelector('[aria-label="Expand"]')).not.toBeNull()
+    expect(
+      toolbar!.querySelector('[aria-label="More artifact actions"]'),
+    ).not.toBeNull()
+    // Secondary actions collapse into the single `...` overflow menu so Split panes never clip
+    expect(
+      toolbar!.querySelector('[aria-label^="Download"]'),
+    ).toBeNull()
+    // No duplicate Close button on the toolbar since the Dockview tab owns Close
+    expect(
+      toolbar!.querySelector('[aria-label="Close the canvas"]'),
+    ).toBeNull()
+  } finally {
+    tabSlot.remove()
+  }
+})

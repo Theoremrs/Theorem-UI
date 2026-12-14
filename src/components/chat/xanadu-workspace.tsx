@@ -1796,14 +1796,24 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       if (originTextRects.length > 0) {
         const lastRect = originTextRects[originTextRects.length - 1]!
         const firstRect = originTextRects[0]!
-        const maxRight = Math.min(
-          oRect.right,
-          Math.max(...originTextRects.map((r) => r.right)),
-        )
-        fromX = maxRight - offsetX + 12
-        fromY = (firstRect.top + lastRect.bottom) / 2 - offsetY
+        if (crossPane && lastRect.right - offsetX + 40 < targetBox.x) {
+          fromX = lastRect.right - offsetX + 8
+          fromY = (lastRect.top + lastRect.bottom) / 2 - offsetY
+        } else {
+          const maxRight = Math.min(
+            oRect.right,
+            Math.max(...originTextRects.map((r) => r.right)),
+          )
+          fromX = maxRight - offsetX + 12
+          fromY = (firstRect.top + lastRect.bottom) / 2 - offsetY
+        }
       }
-      let toY = targetBox.y + Math.min(28, targetBox.height / 2)
+      if (crossPane) {
+        fromX = Math.min(fromX, targetBox.x - 28)
+      }
+      let toY = crossPane
+        ? targetBox.y + Math.min(112, Math.max(44, targetBox.height * 0.24))
+        : targetBox.y + Math.min(28, targetBox.height / 2)
       if (!crossPane) {
         const targetProse =
           targetEl.querySelector<HTMLElement>('.aui-md') ?? targetEl
@@ -1814,7 +1824,10 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         }
       }
       const from: [number, number] = [fromX, fromY]
-      const to: [number, number] = [targetBox.x - 10, toY]
+      const to: [number, number] = [
+        crossPane ? targetBox.x + 8 : targetBox.x - 10,
+        toY,
+      ]
       const d = curvilinearTracePath(from, to)
       setTraceCurve((prev) =>
         prev &&

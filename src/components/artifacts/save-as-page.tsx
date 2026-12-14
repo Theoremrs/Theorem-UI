@@ -71,9 +71,11 @@ export function carryOver(html: string, latest: boolean): string[] {
 export function SaveAsPage({
   artifact,
   latest,
+  compact = false,
 }: {
   artifact: TheoremArtifact
   latest: boolean
+  compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [saved, setSaved] = useState<{ entryId: string; title: string }>()
@@ -91,14 +93,14 @@ export function SaveAsPage({
             ? 'Save as a page that runs this App, pinned in Pages'
             : 'This App has no saved document, so a page cannot run it'
         }
-        className="size-8 p-1.5"
+        className={compact ? 'size-7 p-1' : 'size-8 p-1.5'}
         disabled={!documentId}
         onClick={() => {
           setSaved(undefined)
           setOpen(true)
         }}
       >
-        <FilePlus2 className="size-4" />
+        <FilePlus2 className={compact ? 'size-3.5' : 'size-4'} />
       </Button>
       {saved && <SavedPage {...saved} />}
       {open && documentId && (

@@ -1,6 +1,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import { TextMessagePartProvider } from '@assistant-ui/react'
 import { useArtifactView } from '@/components/artifacts/artifact-view'
 import { MarkdownText } from '@/components/assistant-ui/elements/markdown-text'
@@ -68,6 +69,8 @@ export function XanaduDiscussionPanel({
   projectId,
   title = 'Side discussion',
   seedBlockId,
+  inTabBar = false,
+  tabToolbarHost = null,
   onClose,
 }: {
   discussionThreadId: string
@@ -75,6 +78,8 @@ export function XanaduDiscussionPanel({
   projectId: string
   title?: string
   seedBlockId?: string
+  inTabBar?: boolean
+  tabToolbarHost?: HTMLElement | null
   onClose?: () => void
 }) {
   const navigate = useNavigate()
@@ -210,6 +215,21 @@ export function XanaduDiscussionPanel({
     }
   }
 
+  const openThreadAction = (
+    <Button
+      size="xs"
+      variant="ghost"
+      onClick={() =>
+        void navigate({
+          to: '/c/$threadId',
+          params: { threadId: discussionThreadId },
+        })
+      }
+    >
+      Open thread ↗
+    </Button>
+  )
+
   return (
     <section
       data-slot="xanadu-discussion-panel"
@@ -218,41 +238,34 @@ export function XanaduDiscussionPanel({
       aria-label={`Side discussion: ${title}`}
       className="flex h-full min-h-0 flex-col bg-artifact text-ink"
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-separator px-4 py-2.5">
-        <div className="min-w-0">
-          <h2 className="truncate text-sm font-medium text-ink">{title}</h2>
-          {parentThreadId && (
-            <p className="truncate text-xs text-ink-muted">
-              Split investigation
-            </p>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() =>
-              void navigate({
-                to: '/c/$threadId',
-                params: { threadId: discussionThreadId },
-              })
-            }
-          >
-            Open thread ↗
-          </Button>
-          {onClose && (
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="Close side discussion"
-              className="size-7"
-              onClick={onClose}
-            >
-              <Icon.X className="size-3.5" />
-            </Button>
-          )}
-        </div>
-      </header>
+      {inTabBar ? (
+        tabToolbarHost && createPortal(openThreadAction, tabToolbarHost)
+      ) : (
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-separator px-4 py-2.5">
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-medium text-ink">{title}</h2>
+            {parentThreadId && (
+              <p className="truncate text-xs text-ink-muted">
+                Split investigation
+              </p>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {openThreadAction}
+            {onClose && (
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="Close side discussion"
+                className="size-7"
+                onClick={onClose}
+              >
+                <Icon.X className="size-3.5" />
+              </Button>
+            )}
+          </div>
+        </header>
+      )}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4">
         {placements.length > 0 && (

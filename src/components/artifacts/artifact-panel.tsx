@@ -1,7 +1,10 @@
 // SOURCING: assistant-ui's canvas-split element (vendored in assistant-ui/elements): the document beside the thread, its header (title, version, saved or editing, close) and its body's writing caret; ui/button (ghost icon buttons) for the version steps and Expand; bodies render through the registry (artifact-renderers' ArtifactView), except a live interactive newest, whose runtime belongs to its answer (artifact-referrer)
 import { useAuiState } from '@assistant-ui/react'
+import { Menu } from '@base-ui/react/menu'
 import { appearancePair } from '@/lib/appearance-policy'
 import { useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ChromeMenuPopup, menuItem } from '@/components/shell/chrome-menu'
 import {
   CanvasSplitBody,
   CanvasSplitDocument,
@@ -86,6 +89,8 @@ export function ArtifactPanel({
   onExpandedChange,
   keepable,
   onOpenBeside,
+  inTabBar = false,
+  tabToolbarHost = null,
   className,
 }: {
   artifactId: string
@@ -102,6 +107,9 @@ export function ArtifactPanel({
   /** Offers to keep the panel open across chats; only the dock can. */
   keepable?: boolean
   onOpenBeside?: () => void
+  /** When hosted inside a Dockview tab group, renders zero inner headers and portals the toolbar onto the tab line. */
+  inTabBar?: boolean
+  tabToolbarHost?: HTMLElement | null
   className?: string
 }) {
   const artifacts = useThreadArtifacts()
@@ -242,6 +250,19 @@ export function ArtifactPanel({
         : [target, baseline] as const
       : undefined
 
+  const toggleComparison = canCompare
+    ? () =>
+        setComparison(
+          activeComparison || !other
+            ? undefined
+            : {
+                artifactId,
+                base: comparisonBase,
+                target: other.entry.revision,
+              },
+        )
+    : undefined
+
   return (
     <CanvasSplitDocument
       ref={sectionRef}
@@ -262,65 +283,53 @@ export function ArtifactPanel({
       })}
       className={cn('h-full bg-artifact', className)}
     >
-      <ArtifactPanelHeader
-        artifact={artifact}
-        viewId={viewId}
-        following={showingCurrent}
-        index={index}
-        versionCount={versions.length}
-        previous={stepTo(index - 1)}
-        next={stepTo(index + 1)}
-        kept={keepable ? view.keep : undefined}
-        onKeptChange={(next) => keep(viewId, next)}
-        saved={!editing}
-        expanded={expanded}
-        onExpandedChange={onExpandedChange}
-        onClose={onClose}
-      />
-
-      {(!view.follow || viewingCommitted || canCompare || onOpenBeside) && (
-        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-separator px-3 py-1">
-          {view.follow ? (
-            viewingCommitted && (
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => show(artifact.revision)}
-              >
-                View this revision
-              </Button>
-            )
-          ) : (
-            <Button size="xs" variant="ghost" onClick={() => show(undefined)}>
-              Follow current work
-            </Button>
-          )}
-          {canCompare && (
-            <Button
-              size="xs"
-              variant="ghost"
-              aria-pressed={Boolean(activeComparison)}
-              onClick={() =>
-                setComparison(
-                  activeComparison || !other
-                    ? undefined
-                    : {
-                        artifactId,
-                        base: comparisonBase,
-                        target: other.entry.revision,
-                      },
-                )
-              }
-            >
-              {activeComparison ? 'Close comparison' : 'Compare revisions'}
-            </Button>
-          )}
-          {onOpenBeside && (
-            <Button size="xs" variant="ghost" onClick={onOpenBeside}>
-              Open beside
-            </Button>
-          )}
-        </div>
+      {inTabBar ? (
+        tabToolbarHost &&
+        createPortal(
+          <ArtifactTabToolbar
+            artifact={artifact}
+            viewId={viewId}
+            following={showingCurrent}
+            viewingCommitted={viewingCommitted}
+            index={index}
+            versionCount={versions.length}
+            previous={stepTo(index - 1)}
+            next={stepTo(index + 1)}
+            onPinCurrent={() => show(artifact.revision)}
+            onFollowCurrent={() => show(undefined)}
+            activeComparison={Boolean(activeComparison)}
+            onToggleComparison={toggleComparison}
+            onOpenBeside={onOpenBeside}
+            kept={keepable ? view.keep : undefined}
+            onKeptChange={(next) => keep(viewId, next)}
+            saved={!editing}
+            expanded={expanded}
+            onExpandedChange={onExpandedChange}
+          />,
+          tabToolbarHost,
+        )
+      ) : (
+        <ArtifactPanelHeader
+          artifact={artifact}
+          viewId={viewId}
+          following={showingCurrent}
+          viewingCommitted={viewingCommitted}
+          index={index}
+          versionCount={versions.length}
+          previous={stepTo(index - 1)}
+          next={stepTo(index + 1)}
+          onPinCurrent={() => show(artifact.revision)}
+          onFollowCurrent={() => show(undefined)}
+          activeComparison={Boolean(activeComparison)}
+          onToggleComparison={toggleComparison}
+          onOpenBeside={onOpenBeside}
+          kept={keepable ? view.keep : undefined}
+          onKeptChange={(next) => keep(viewId, next)}
+          saved={!editing}
+          expanded={expanded}
+          onExpandedChange={onExpandedChange}
+          onClose={onClose}
+        />
       )}
 
       <div
@@ -428,14 +437,219 @@ export function ArtifactPanel({
     </CanvasSplitDocument>
   )
 }
-function ArtifactPanelHeader({
+function AttentionModeInline({ viewId }: { viewId: string }) {
+  const attentionMode = useXanaduDock((s) => s.attentionMode)
+  const setAttentionMode = useXanaduDock((s) => s.setAttentionMode)
+  return (
+    <div
+      data-slot="workspace-attention-mode"
+      role="group"
+      aria-label="Workspace attention mode"
+      className="inline-flex items-center gap-0.5 text-[0.6875rem]"
+    >
+      {ATTENTION_MODES.map(({ mode, label }) => (
+        <button
+          key={mode}
+          type="button"
+          data-attention-mode={mode}
+          aria-pressed={attentionMode === mode}
+          onClick={() => setAttentionMode(mode, viewId)}
+          className={cn(
+            'rounded px-1.5 py-0.5 transition-colors',
+            attentionMode === mode
+              ? 'bg-selected font-medium text-ink'
+              : 'text-ink-muted hover:bg-surface-hover hover:text-ink',
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function ArtifactTabToolbar({
   artifact,
   viewId,
   following,
+  viewingCommitted,
   index,
   versionCount,
   previous,
   next,
+  onPinCurrent,
+  onFollowCurrent,
+  activeComparison,
+  onToggleComparison,
+  onOpenBeside,
+  kept,
+  onKeptChange,
+  saved,
+  expanded,
+  onExpandedChange,
+}: {
+  artifact: TheoremArtifact
+  viewId: string
+  following: boolean
+  viewingCommitted: boolean
+  index: number
+  versionCount: number
+  previous?: () => void
+  next?: () => void
+  onPinCurrent: () => void
+  onFollowCurrent: () => void
+  activeComparison: boolean
+  onToggleComparison?: () => void
+  onOpenBeside?: () => void
+  kept?: boolean
+  onKeptChange: (kept: boolean) => void
+  saved: boolean
+  expanded?: boolean
+  onExpandedChange?: (expanded: boolean) => void
+}) {
+  const hasRevisionMenu =
+    (following && viewingCommitted) ||
+    !following ||
+    Boolean(onToggleComparison) ||
+    Boolean(onOpenBeside)
+  const revisionMenuItems = hasRevisionMenu ? (
+    <>
+      {following && viewingCommitted && (
+        <Menu.Item className={menuItem} onClick={onPinCurrent}>
+          View this revision
+        </Menu.Item>
+      )}
+      {!following && (
+        <Menu.Item className={menuItem} onClick={onFollowCurrent}>
+          Follow current work
+        </Menu.Item>
+      )}
+      {onToggleComparison && (
+        <Menu.Item className={menuItem} onClick={onToggleComparison}>
+          {activeComparison ? 'Close comparison' : 'Compare revisions'}
+        </Menu.Item>
+      )}
+      {onOpenBeside && (
+        <Menu.Item className={menuItem} onClick={onOpenBeside}>
+          Open beside
+        </Menu.Item>
+      )}
+    </>
+  ) : undefined
+  return (
+    <div
+      data-slot="artifact-tab-toolbar"
+      className="flex h-full items-center gap-1 text-xs"
+    >
+      <div className="flex items-center gap-0.5 pe-0.5 font-mono text-[11px] tabular-nums text-ink-muted">
+        {versionCount > 1 && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Previous version"
+            className="size-6 p-1"
+            disabled={!previous}
+            onClick={previous}
+          >
+            <Icon.Previous className="size-3" />
+          </Button>
+        )}
+        <span>
+          v{index + 1}
+          {versionCount > 1 ? `/${versionCount}` : ''}
+        </span>
+        {versionCount > 1 && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Next version"
+            className="size-6 p-1"
+            disabled={!next}
+            onClick={next}
+          >
+            <Icon.Next className="size-3" />
+          </Button>
+        )}
+        {saved ? (
+          <span
+            className="inline-flex items-center ps-0.5 text-emerald-500"
+            title="Saved"
+          >
+            <Icon.Check className="size-3" />
+            <span className="sr-only">saved</span>
+          </span>
+        ) : (
+          <span className="ps-0.5 text-ink-muted">editing</span>
+        )}
+      </div>
+
+      {!following && (
+        <Button size="xs" variant="ghost" onClick={onFollowCurrent}>
+          Follow current work
+        </Button>
+      )}
+      {activeComparison && onToggleComparison && (
+        <Button size="xs" variant="ghost" onClick={onToggleComparison}>
+          Close comparison
+        </Button>
+      )}
+
+      {kept !== undefined && <AttentionModeInline viewId={viewId} />}
+
+      <ArtifactActions
+        key={artifact.revision}
+        artifact={artifact}
+        latest={following}
+        copy
+        compact
+        collapseSecondary
+        extraMenuItems={revisionMenuItems}
+      />
+
+      {kept !== undefined && (
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Keep open in other chats"
+          title="Keep open in other chats"
+          className={cn('size-7 p-1', kept && 'bg-selected')}
+          aria-pressed={kept}
+          onClick={() => onKeptChange(!kept)}
+        >
+          <Icon.Pin className="size-3.5" />
+        </Button>
+      )}
+      {onExpandedChange && (
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={expanded ? 'Restore layout' : 'Expand'}
+          title={expanded ? 'Restore layout' : 'Expand'}
+          className={cn('size-7 p-1', expanded && 'bg-selected')}
+          aria-pressed={expanded}
+          onClick={() => onExpandedChange(!expanded)}
+        >
+          <Icon.Expand className="size-3.5" />
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function ArtifactPanelHeader({
+  artifact,
+  viewId,
+  following,
+  viewingCommitted,
+  index,
+  versionCount,
+  previous,
+  next,
+  onPinCurrent,
+  onFollowCurrent,
+  activeComparison,
+  onToggleComparison,
+  onOpenBeside,
   kept,
   onKeptChange,
   saved,
@@ -446,10 +660,16 @@ function ArtifactPanelHeader({
   artifact: TheoremArtifact
   viewId: string
   following: boolean
+  viewingCommitted: boolean
   index: number
   versionCount: number
   previous?: () => void
   next?: () => void
+  onPinCurrent: () => void
+  onFollowCurrent: () => void
+  activeComparison: boolean
+  onToggleComparison?: () => void
+  onOpenBeside?: () => void
   /** Undefined where the panel cannot be kept across chats. */
   kept?: boolean
   onKeptChange: (kept: boolean) => void
@@ -458,8 +678,6 @@ function ArtifactPanelHeader({
   onExpandedChange?: (expanded: boolean) => void
   onClose: () => void
 }) {
-  const attentionMode = useXanaduDock((s) => s.attentionMode)
-  const setAttentionMode = useXanaduDock((s) => s.setAttentionMode)
   return (
     <CanvasSplitHeader
       title={artifact.title}
@@ -474,32 +692,33 @@ function ArtifactPanelHeader({
       }
       onClose={onClose}
     >
-      {kept !== undefined && (
-        <div
-          data-slot="workspace-attention-mode"
-          role="group"
-          aria-label="Workspace attention mode"
-          className="inline-flex items-center gap-0.5 rounded-md bg-surface-raised/60 p-0.5 text-[0.6875rem]"
-        >
-          {ATTENTION_MODES.map(({ mode, label }) => (
-            <button
-              key={mode}
-              type="button"
-              data-attention-mode={mode}
-              aria-pressed={attentionMode === mode}
-              onClick={() => setAttentionMode(mode, viewId)}
-              className={cn(
-                'rounded px-1.5 py-0.5 transition-colors',
-                attentionMode === mode
-                  ? 'bg-selected font-medium text-ink'
-                  : 'text-ink-muted hover:bg-surface-hover hover:text-ink',
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      {following ? (
+        viewingCommitted && (
+          <Button size="xs" variant="ghost" onClick={onPinCurrent}>
+            View this revision
+          </Button>
+        )
+      ) : (
+        <Button size="xs" variant="ghost" onClick={onFollowCurrent}>
+          Follow current work
+        </Button>
       )}
+      {onToggleComparison && (
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-pressed={activeComparison}
+          onClick={onToggleComparison}
+        >
+          {activeComparison ? 'Close comparison' : 'Compare revisions'}
+        </Button>
+      )}
+      {onOpenBeside && (
+        <Button size="xs" variant="ghost" onClick={onOpenBeside}>
+          Open beside
+        </Button>
+      )}
+      {kept !== undefined && <AttentionModeInline viewId={viewId} />}
       {versionCount > 1 && (
         <div className="flex items-center">
           <Button

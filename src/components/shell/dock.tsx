@@ -15,6 +15,7 @@ import type {
 import {
   Suspense,
   lazy,
+  useCallback,
   useEffect,
   useEffectEvent,
   useRef,
@@ -126,6 +127,49 @@ function subscribe(event: (listener: () => void) => { dispose: () => void }) {
   }
 }
 
+const groupToolbarElements = new Map<string, HTMLElement>()
+const groupToolbarListeners = new Set<() => void>()
+
+function setGroupToolbarElement(groupId: string, element: HTMLElement | null) {
+  if (element) {
+    if (groupToolbarElements.get(groupId) === element) return
+    groupToolbarElements.set(groupId, element)
+  } else {
+    if (!groupToolbarElements.has(groupId)) return
+    groupToolbarElements.delete(groupId)
+  }
+  for (const listener of groupToolbarListeners) listener()
+}
+
+function usePanelTabToolbarHost(
+  api: IDockviewPanelProps['api'],
+  containerApi: IDockviewPanelProps['containerApi'],
+): HTMLElement | null {
+  const activeGroupId = useSyncExternalStore(
+    (onChange) => {
+      const a = containerApi.onDidActivePanelChange(onChange)
+      const b = containerApi.onDidLayoutChange(onChange)
+      const c = api.onDidGroupChange(onChange)
+      return () => {
+        a.dispose()
+        b.dispose()
+        c.dispose()
+      }
+    },
+    () => (api.group.activePanel?.id === api.id ? api.group.id : undefined),
+  )
+  return useSyncExternalStore(
+    (listener) => {
+      groupToolbarListeners.add(listener)
+      return () => {
+        groupToolbarListeners.delete(listener)
+      }
+    },
+    () =>
+      activeGroupId ? (groupToolbarElements.get(activeGroupId) ?? null) : null,
+  )
+}
+
 /** The main panel: the conversation, or the mode's view in the Index, Pages, Spaces and the canvas. Theia covers the dock in IDE mode. */
 function ThreadPanel({ api, containerApi }: IDockviewPanelProps) {
   const threadTitle = useThreadDisplayTitle()
@@ -154,7 +198,7 @@ function ThreadPanel({ api, containerApi }: IDockviewPanelProps) {
     api.group.header.hidden = ownTop && alone
   }, [api, ownTop, alone])
   const actions = alone ? (
-    <GroupActions group={api.group} containerApi={containerApi} />
+    <GroupLayoutActions group={api.group} containerApi={containerApi} />
   ) : undefined
   return (
     <div
@@ -226,6 +270,7 @@ function ArtifactDockPanel({
     subscribe(containerApi.onDidMaximizedGroupChange),
     () => api.isMaximized(),
   )
+  const tabToolbarHost = usePanelTabToolbarHost(api, containerApi)
   const threadLoading = useAuiState((s) => s.thread.isLoading)
   const loading = elsewhere ? remote.isPending : threadLoading
 
@@ -258,6 +303,8 @@ function ArtifactDockPanel({
       versions={elsewhere ? versions : undefined}
       threadId={elsewhere ? origin : undefined}
       keepable
+      inTabBar
+      tabToolbarHost={tabToolbarHost}
       onOpenBeside={() => useArtifactView.getState().openBeside(viewId)}
       onClose={() => api.close()}
       expanded={expanded}
@@ -300,6 +347,7 @@ function DelegationDockPanel({
 
 function XanaduDiscussionDockPanel({
   api,
+  containerApi,
   params,
 }: IDockviewPanelProps<{
   discussionThreadId: string
@@ -311,6 +359,7 @@ function XanaduDiscussionDockPanel({
   useEffect(() => {
     if (params.title) api.setTitle(params.title)
   }, [api, params.title])
+  const tabToolbarHost = usePanelTabToolbarHost(api, containerApi)
   return (
     <XanaduDiscussionPanel
       discussionThreadId={params.discussionThreadId}
@@ -318,6 +367,8 @@ function XanaduDiscussionDockPanel({
       projectId={params.projectId}
       title={params.title}
       seedBlockId={params.seedBlockId}
+      inTabBar
+      tabToolbarHost={tabToolbarHost}
       onClose={() => api.close()}
     />
   )
@@ -433,8 +484,8 @@ const tabComponents = {
   ),
 }
 
-/** The dock's one layout menu: where the terminal opens. New chat lives in the sidebar. */
-function GroupActions({
+/** The dock's one layout menu: where the terminal opens. */
+function GroupLayoutActions({
   group,
   containerApi,
 }: Pick<IDockviewHeaderActionsProps, 'group' | 'containerApi'>) {
@@ -443,6 +494,29 @@ function GroupActions({
     () => holdsPanelsMenu(group),
   )
   return holds ? <PanelsMenu /> : null
+}
+
+/** The dock's tab-line actions: the active panel's compact toolbar alongside the layout menu where the terminal opens. */
+function GroupActions({
+  group,
+  containerApi,
+}: Pick<IDockviewHeaderActionsProps, 'group' | 'containerApi'>) {
+  const bindToolbarSlot = useCallback(
+    (element: HTMLDivElement | null) => {
+      setGroupToolbarElement(group.id, element)
+    },
+    [group.id],
+  )
+  return (
+    <div className="flex h-full min-w-0 items-center gap-1 pe-1">
+      <div
+        ref={bindToolbarSlot}
+        data-slot="dock-tab-toolbar-slot"
+        className="flex h-full min-w-0 items-center gap-1"
+      />
+      <GroupLayoutActions group={group} containerApi={containerApi} />
+    </div>
+  )
 }
 
 function PanelsMenu() {
