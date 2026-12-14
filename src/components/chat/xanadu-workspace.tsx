@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { createPortal } from 'react-dom'
 import type { DragEvent, FC, PropsWithChildren } from 'react'
 import { useThreadArtifacts } from '@/components/artifacts/artifact-model'
 import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
@@ -2319,45 +2320,54 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             </div>
           )}
         </div>
-        {visibleTraceCurve && (
-          <svg
-            data-slot="xanadu-trace-leader"
-            data-for-block={visibleTraceCurve.blockId}
-            data-cross-pane={visibleTraceCurve.crossPane ? 'true' : undefined}
-            aria-hidden="true"
-            className={
-              visibleTraceCurve.crossPane
-                ? 'pointer-events-none fixed inset-0 z-30 hidden h-screen w-screen overflow-visible text-ochre md:block'
-                : 'pointer-events-none absolute inset-0 z-20 hidden h-full w-full overflow-visible text-ochre md:block'
-            }
-          >
-            <path
-              d={visibleTraceCurve.d}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeOpacity="0.9"
-              strokeLinecap="round"
-              style={{
-                filter:
-                  'drop-shadow(0 0 3px color-mix(in oklab, currentColor 45%, transparent))',
-              }}
-            />
-            <circle
-              cx={visibleTraceCurve.fromX}
-              cy={visibleTraceCurve.fromY}
-              r="2.5"
-              fill="currentColor"
-              fillOpacity="0.8"
-            />
-            <circle
-              cx={visibleTraceCurve.toX}
-              cy={visibleTraceCurve.toY}
-              r="3"
-              fill="currentColor"
-            />
-          </svg>
-        )}
+        {visibleTraceCurve &&
+          (() => {
+            const traceSvg = (
+              <svg
+                data-slot="xanadu-trace-leader"
+                data-for-block={visibleTraceCurve.blockId}
+                data-cross-pane={
+                  visibleTraceCurve.crossPane ? 'true' : undefined
+                }
+                aria-hidden="true"
+                className={
+                  visibleTraceCurve.crossPane
+                    ? 'pointer-events-none fixed inset-0 z-[35] hidden h-screen w-screen overflow-visible text-ochre md:block'
+                    : 'pointer-events-none absolute inset-0 z-20 hidden h-full w-full overflow-visible text-ochre md:block'
+                }
+              >
+                <path
+                  d={visibleTraceCurve.d}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeOpacity="0.9"
+                  strokeLinecap="round"
+                  style={{
+                    filter:
+                      'drop-shadow(0 0 3px color-mix(in oklab, currentColor 45%, transparent))',
+                  }}
+                />
+                <circle
+                  cx={visibleTraceCurve.fromX}
+                  cy={visibleTraceCurve.fromY}
+                  r="2.5"
+                  fill="currentColor"
+                  fillOpacity="0.8"
+                />
+                <circle
+                  cx={visibleTraceCurve.toX}
+                  cy={visibleTraceCurve.toY}
+                  r="3"
+                  fill="currentColor"
+                />
+              </svg>
+            )
+            return visibleTraceCurve.crossPane &&
+              typeof document !== 'undefined'
+              ? createPortal(traceSvg, document.body)
+              : traceSvg
+          })()}
         {draggingBlock && (
           <div
             data-slot="xanadu-drag-ghost"
@@ -2462,7 +2472,7 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
 
   const focusDockedRuntime = useCallback((targetArtifactId: string) => {
     useArtifactView.getState().open(targetArtifactId)
-    const transfer = () => {
+    const findDockedView = () => {
       const state = useArtifactRuntimes.getState()
       for (const runtime of Object.values(state.runtimes)) {
         if (
@@ -2472,23 +2482,57 @@ export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
         ) {
           const docked = runtime.attachments.find((a) => a.surface === 'docked')
           if (docked) {
-            state.moveHere(docked.viewId)
-            return true
+            return {
+              viewId: docked.viewId,
+              alreadyHeld: runtime.holder === docked.viewId,
+            }
           }
         }
       }
-      return false
+      return null
     }
-    if (!transfer() && typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        if (!transfer()) {
-          requestAnimationFrame(() => {
-            transfer()
-          })
-        }
-      })
+    const immediate = findDockedView()
+    if (immediate) {
+      if (!immediate.alreadyHeld) {
+        useArtifactRuntimes.getState().moveHere(immediate.viewId)
+      }
+      return
     }
+    let settled = false
+    const unsub = useArtifactRuntimes.subscribe(() => {
+      if (settled) return
+      const found = findDockedView()
+      if (!found) return
+      settled = true
+      clearTimeout(timer)
+      unsub()
+      if (!found.alreadyHeld) {
+        queueMicrotask(() => {
+          useArtifactRuntimes.getState().moveHere(found.viewId)
+        })
+      }
+    })
+    const timer = setTimeout(() => {
+      settled = true
+      unsub()
+    }, 2_500)
   }, [])
+
+  const expandedRuntimeId = useArtifactRuntimes((s) => s.expanded)
+  const prevExpandedRuntimeRef = useRef<string | undefined>(expandedRuntimeId)
+  useEffect(() => {
+    const prevExpanded = prevExpandedRuntimeRef.current
+    prevExpandedRuntimeRef.current = expandedRuntimeId
+    if (prevExpanded && !expandedRuntimeId) {
+      const state = useArtifactRuntimes.getState()
+      const restored = state.runtimes[prevExpanded]
+      if (!restored) return
+      const docked = restored.attachments.find((a) => a.surface === 'docked')
+      if (docked && restored.holder !== docked.viewId) {
+        state.moveHere(docked.viewId)
+      }
+    }
+  }, [expandedRuntimeId])
 
   const handleOpenInstrument = useCallback(
     (objectId: string) => {

@@ -1192,7 +1192,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       })
 
       const svg = await waitFor(() =>
-        mounted.container.querySelector<SVGSVGElement>(
+        document.querySelector<SVGSVGElement>(
           'svg[data-slot="xanadu-trace-leader"][data-cross-pane="true"]',
         ),
       )
