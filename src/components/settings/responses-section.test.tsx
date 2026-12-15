@@ -14,6 +14,13 @@ afterEach(async () => {
 
 const defaults = () => useGenerationDefaults.getState().defaults
 
+/** The section as the page mounts it: its output style picker reads through React Query. */
+const section = () => (
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <ResponsesSection />
+  </QueryClientProvider>
+)
+
 /** Types into a controlled input the way a person does, then leaves it, which is when a number field commits. */
 async function enter(input: HTMLInputElement, text: string) {
   await act(async () => {
@@ -40,7 +47,7 @@ test('the Responses settings page holds the response defaults', async () => {
 })
 
 test('response detail is set, and set back to the default, from the section', async () => {
-  const { container } = await render(<ResponsesSection />)
+  const { container } = await render(section())
   await click(buttonNamed(container, 'Thorough')!)
   expect(defaults().responseDetail).toBe('thorough')
   await click(buttonNamed(container, 'Default')!)
@@ -48,7 +55,7 @@ test('response detail is set, and set back to the default, from the section', as
 })
 
 test('the per-call maximum and the run budget are numbers, and an emptied field is unset', async () => {
-  const { container } = await render(<ResponsesSection />)
+  const { container } = await render(section())
   const field = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
 
   await enter(field('Maximum output per call'), '4000')
@@ -65,9 +72,9 @@ test('the per-call maximum and the run budget are numbers, and an emptied field 
 
 test('it says where the defaults are kept', async () => {
   useGenerationDefaults.setState({ onServer: true })
-  const { container, rerender } = await render(<ResponsesSection />)
+  const { container, rerender } = await render(section())
   expect(container.textContent).toContain('Saved with your account.')
   useGenerationDefaults.setState({ onServer: false })
-  await rerender(<ResponsesSection />)
+  await rerender(section())
   await waitFor(() => container.textContent.includes('saved on this browser'))
 })

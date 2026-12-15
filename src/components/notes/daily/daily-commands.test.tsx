@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test'
 import { act } from 'react'
 import { cleanup, render } from '../../../../test/workspace'
 import { DEFAULT_NOTES_COMMANDS } from '../commands/defaults'
@@ -10,6 +10,10 @@ import { useShortcutsDialog } from '../commands/shortcuts-state'
 import { useCapture } from '../capture/capture-state'
 import { useDailyCommands } from './daily-host'
 
+// The registry is the whole run's: what other files installed (the defaults,
+// Convert to task) is put back, or a later file's once-only install finds it gone.
+const registered = useNotesCommands.getState().commands
+afterAll(() => useNotesCommands.setState({ commands: registered }))
 // Another file in the run may have installed the default commands.
 beforeEach(() => useNotesCommands.setState({ commands: new Map() }))
 afterEach(() => {

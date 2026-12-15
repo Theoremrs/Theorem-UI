@@ -18,7 +18,7 @@ function Column({ composer }: { composer: boolean }) {
 
 /** The column's own boxes, as the browser reports them. */
 const sized = (boxes: Map<string, DOMRect>) =>
-  spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+  spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
     function (this: HTMLElement) {
       return (
         boxes.get(

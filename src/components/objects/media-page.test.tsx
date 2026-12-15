@@ -127,7 +127,7 @@ test('NP-MEDIA-01, NP-MEDIA-04: a media class object opens as its media page, wi
   const row = weblink()
   const client = queries()
   seedNote(client, 'body-web', 'Notes')
-  const scrolled = spyOn(HTMLElement.prototype, 'scrollIntoView')
+  const scrolled = spyOn(Element.prototype, 'scrollIntoView')
   const { container } = await mountAt('/', () => (
     <QueryClientProvider client={client}>
       <ObjectPage objectRef={`record:Person/${row.id}`} />
