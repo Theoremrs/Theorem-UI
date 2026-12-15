@@ -920,4 +920,16 @@ describe('postActivityRequest (the one recipient route)', () => {
       expect(text.endsWith('.')).toBe(true)
     }
   })
+
+  test('a per-lane problem with an unlisted code is described by its title', () => {
+    // The server's problem body is {type, title, status, code, correlationId, detail?}.
+    const lane = {
+      type: '/problems/xanadu_participant_inactive',
+      title: 'Participant is muted or has left',
+      status: 409,
+      code: 'xanadu_participant_inactive',
+      correlationId: 'cid-1',
+    }
+    expect(describeRequestRefusal(lane)).toBe('Participant is muted or has left')
+  })
 })

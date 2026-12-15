@@ -1348,7 +1348,9 @@ export function describeRequestRefusal(error: unknown): string {
       ? body.detail
       : typeof body?.message === 'string'
         ? body.message
-        : undefined
+        : typeof body?.title === 'string'
+          ? body.title
+          : undefined
   return detail ?? describeError(error)
 }
 
