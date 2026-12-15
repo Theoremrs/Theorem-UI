@@ -452,4 +452,131 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
     })
     expect(call!.body.runtimeSessionId).toBeUndefined()
   })
+  describe('asking a margin-only participant on its note', () => {
+    const REVIEWER = {
+      ...CODEX,
+      membershipId: 'mem_rev',
+      participantId: 'rev-1',
+      displayName: 'Reviewer',
+      audience: { kind: 'margin_only', placementId: 'place_1' },
+      runtimeBinding: undefined,
+    }
+    const OTHER_NOTE = { ...PLACEMENT, placementId: 'place_2', ordinal: 1 }
+    const reply = {
+      contribution: { messageId: 'm1', record: {}, receipt: {}, replayed: false },
+      audience: { kind: 'activity' },
+      respondents: ['rev-1'],
+      requests: [
+        { participantId: 'rev-1', membershipId: 'mem_rev', status: 202, body: {} },
+      ],
+    }
+    const mountAsk = async () => {
+      restore = installFakeTheorem(
+        routes(
+          {
+            'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+              placements: [PLACEMENT, OTHER_NOTE],
+            }),
+            'POST /api/xanadu/v1/threads/:threadId/requests': async (
+              _p,
+              request,
+            ) => {
+              await note(request)
+              return Response.json(reply, { status: 202 })
+            },
+          },
+          [CODEX, REVIEWER],
+          [],
+        ),
+      )
+      const mounted = await mountWorkspace()
+      const { container } = mounted
+      const chip = (id: string) =>
+        waitFor(() =>
+          container.querySelector<HTMLButtonElement>(
+            `[data-participant-id="${id}"] button[aria-pressed]`,
+          ),
+        )
+      const askOn = async (placementId: string) => {
+        const item = await waitFor(() =>
+          container.querySelector(
+            `[data-slot="xanadu-margin-item"][data-placement-id="${placementId}"]`,
+          ),
+        )
+        await click(
+          item.querySelector('[data-action="address-placement"]')!,
+        )
+      }
+      const type = async (text: string) => {
+        const input = await waitFor(() =>
+          container.querySelector<HTMLInputElement>(
+            '[data-slot="xanadu-direct-request"] input[type="text"]',
+          ),
+        )
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          'value',
+        )!.set!
+        await act(async () => {
+          setter.call(input, text)
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+      }
+      const press = (slot: string) =>
+        click(container.querySelector(`[data-slot="${slot}"]`)!)
+      return { container, chip, askOn, type, press }
+    }
+    const requestBodies = () =>
+      posts('/requests').map((r) => r.body as Record<string, unknown>)
+
+    test('only its own note offers it; the conversation does not, and asking the whole-activity peer there sends no placement', async () => {
+      const t = await mountAsk()
+      // In the conversation the margin-only reviewer is on the roster but not addressable.
+      expect((await t.chip('rev-1')).disabled).toBe(true)
+      expect((await t.chip('codex-1')).disabled).toBe(false)
+      await click(await t.chip('codex-1'))
+      await t.type('Whole thread question')
+      await t.press('xanadu-send-direct-request')
+      await waitFor(() => requestBodies().length === 1)
+      expect('placementId' in requestBodies()[0]!).toBe(false)
+    })
+
+    test('on its own note the reviewer is offered, and Ask and Post note both carry that note', async () => {
+      const t = await mountAsk()
+      await t.askOn('place_1')
+      const rev = await t.chip('rev-1')
+      expect(rev.disabled).toBe(false)
+      await click(rev)
+      await t.type('Is this claim sound?')
+      await t.press('xanadu-send-direct-request')
+      await waitFor(() => requestBodies().length === 1)
+      expect(requestBodies()[0]).toMatchObject({
+        text: 'Is this claim sound?',
+        respondents: ['rev-1'],
+        placementId: 'place_1',
+      })
+      await t.type('A note for you')
+      await t.press('xanadu-post-contribution')
+      await waitFor(() => requestBodies().length === 2)
+      expect(requestBodies()[1]).toMatchObject({
+        respondents: [],
+        placementId: 'place_1',
+      })
+    })
+
+    test("another note's scope does not offer it, and leaving the scope sends no placement", async () => {
+      const t = await mountAsk()
+      await t.askOn('place_2')
+      expect((await t.chip('rev-1')).disabled).toBe(true)
+      expect((await t.chip('codex-1')).disabled).toBe(false)
+      await click(
+        t.container.querySelector('[data-slot="xanadu-placement-scope-clear"]')!,
+      )
+      await click(await t.chip('codex-1'))
+      await t.type('Back in the thread')
+      await t.press('xanadu-send-direct-request')
+      await waitFor(() => requestBodies().length === 1)
+      expect('placementId' in requestBodies()[0]!).toBe(false)
+    })
+  })
 })

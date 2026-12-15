@@ -882,6 +882,35 @@ describe('postActivityRequest (the one recipient route)', () => {
     }
   })
 
+  test('a request from a margin note carries that note\'s placementId, and one from the conversation carries none', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      [route]: (_p, request) =>
+        request.json().then((body) => {
+          bodies.push(body)
+          return new Response(
+            JSON.stringify({
+              contribution: { messageId: 'm1', record: {}, receipt: {}, replayed: false },
+              audience: { kind: 'activity' },
+              respondents: ['a'],
+              requests: [{ participantId: 'a', membershipId: 'ma', status: 202, body: {} }],
+            }),
+            { status: 202, headers: { 'content-type': 'application/json' } },
+          )
+        }),
+    })
+    try {
+      const input = { text: 'Look', audience: { kind: 'activity' as const }, respondents: ['a'] }
+      await postActivityRequest('t1', { ...input, placementId: 'place_9' }, 'k1')
+      await postActivityRequest('t1', input, 'k2')
+      expect(bodies[0]).toEqual({ ...input, placementId: 'place_9' })
+      expect('placementId' in bodies[1]!).toBe(false)
+    } finally {
+      restore()
+    }
+  })
+
   test('a total refusal throws an error that describeRequestRefusal turns into a sentence', async () => {
     const restore = installFakeTheorem({
       ...BOOTSTRAP,

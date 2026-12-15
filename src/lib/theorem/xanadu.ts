@@ -1251,6 +1251,11 @@ export type ActivityRequestInput = {
   audience: RequestAudience
   /** Participants asked to reply. Empty is a note: recorded, nobody runs. */
   respondents: readonly string[]
+  /**
+   * The margin note the request is made on. A participant invited to one note
+   * is reachable only with that note's placement.
+   */
+  placementId?: string
 }
 
 /** One respondent's lane: `status` is that lane's own, so a 202 overall can hold failures. */
@@ -1305,6 +1310,7 @@ export async function postActivityRequest(
                     }
                   : { kind: 'activity' },
               respondents: [...input.respondents],
+              ...(input.placementId ? { placementId: input.placementId } : {}),
             },
           },
         ),
@@ -1576,6 +1582,9 @@ export function toActiveParticipant(
     modelId: record.modelId,
     state: record.state,
     audience: record.audience.kind,
+    ...(record.audience.kind === 'margin_only'
+      ? { placementId: record.audience.placementId }
+      : {}),
   }
 }
 

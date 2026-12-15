@@ -364,6 +364,12 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     participantIds: readonly string[]
   }>({ threadId, participantIds: [] })
   const [privateRequest, setPrivateRequest] = useState(false)
+  // The margin note the recipient control is scoped to; null is the conversation.
+  const [placementScopeState, setPlacementScopeState] = useState<{
+    threadId?: string
+    placementId: string
+    label: string
+  } | null>(null)
   const [directDraft, setDirectDraft] = useState('')
   // The one submission in flight or last refused: a retry of the SAME
   // submission reuses its key so the server cannot post it twice.
@@ -439,6 +445,19 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         }
       })
       setDirectNotice(null)
+    },
+    [threadId],
+  )
+  const placementScope =
+    placementScopeState?.threadId === threadId ? placementScopeState : null
+  const scopeToPlacement = useCallback(
+    (scope: { placementId: string; label: string } | null) => {
+      setPlacementScopeState(scope ? { threadId, ...scope } : null)
+      // Recipients chosen for one scope are not carried into another.
+      setRecipientState({ threadId, participantIds: [] })
+      setPrivateRequest(false)
+      setDirectNotice(null)
+      submissionRef.current = null
     },
     [threadId],
   )
@@ -911,12 +930,15 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       text,
       respondents,
       audienceIds,
+      placementId,
       key,
     }: {
       text: string
       respondents: readonly string[]
       /** Private: the audience is exactly these participants (the owner is always in). */
       audienceIds: readonly string[] | null
+      /** The margin note asked on, when the control is scoped to one. */
+      placementId?: string
       key: string
     }) => {
       if (!threadId) throw new Error('No active thread')
@@ -928,6 +950,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             ? { kind: 'participants', participantIds: audienceIds }
             : { kind: 'activity' },
           respondents,
+          ...(placementId ? { placementId } : {}),
         },
         key,
       )
@@ -2040,6 +2063,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                 participants={participants}
                 runningLanes={runningLanes}
                 selectedParticipantIds={selectedRecipientIds}
+                scopePlacementId={placementScope?.placementId ?? null}
                 onToggleParticipant={toggleRecipient}
                 maxSelected={MAX_REQUEST_RESPONDENTS}
                 onCancelLane={(laneId) => cancelLaneMutation.mutate(laneId)}
@@ -2110,6 +2134,27 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                 })
               }}
             />
+            {placementScope && (
+              <div
+                data-slot="xanadu-placement-scope"
+                data-placement-id={placementScope.placementId}
+                data-appearance-recipe="metadata"
+                className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-muted"
+              >
+                <span>
+                  Asking on this note
+                  {placementScope.label ? `: ${placementScope.label}` : ''}
+                </span>
+                <button
+                  type="button"
+                  data-slot="xanadu-placement-scope-clear"
+                  onClick={() => scopeToPlacement(null)}
+                  className="inline-flex min-h-6 min-w-6 items-center rounded px-1.5 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                >
+                  Back to conversation
+                </button>
+              </div>
+            )}
             {(() => {
               const targets = selectedRecipientIds
                 .map((id) =>
@@ -2134,7 +2179,13 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                 const ids = targets.map((t) => t.participantId)
                 const respondents = asks ? ids : []
                 const audienceIds = privateRequest ? ids : null
-                const signature = JSON.stringify([text, respondents, audienceIds])
+                const placementId = placementScope?.placementId
+                const signature = JSON.stringify([
+                  text,
+                  respondents,
+                  audienceIds,
+                  placementId ?? null,
+                ])
                 if (submissionRef.current?.signature !== signature) {
                   submissionRef.current = {
                     signature,
@@ -2146,7 +2197,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                 requestInFlightRef.current = true
                 setDirectNotice(null)
                 requestMutation.mutate(
-                  { text, respondents, audienceIds, key },
+                  { text, respondents, audienceIds, placementId, key },
                   {
                     onSuccess: (result) => {
                       const failed = result.requests.filter(
@@ -2441,6 +2492,15 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                             placementId: placement.placementId,
                             label: placement.markdown.slice(0, 80),
                           },
+                        })
+                    : undefined
+                }
+                onAddressPlacement={
+                  threadId
+                    ? (placement) =>
+                        scopeToPlacement({
+                          placementId: placement.placementId,
+                          label: placement.markdown.slice(0, 80),
                         })
                     : undefined
                 }

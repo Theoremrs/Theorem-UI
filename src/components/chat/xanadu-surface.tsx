@@ -87,6 +87,8 @@ export type ActiveParticipant = {
   modelId: string
   state: 'active' | 'muted' | 'paused' | 'left' | 'revoked'
   audience: 'whole_activity' | 'margin_only' | 'direct_only'
+  /** The one margin note a margin_only participant can see. */
+  placementId?: string
 }
 
 export type ActiveExecutionLaneView = {
@@ -315,6 +317,8 @@ export type XanaduMarginPanelProps = {
   onOpenPlacementInSplit?: (placement: MarginPlacement) => void
   /** Invite a participant who can see only this margin note. */
   onInviteToPlacement?: (placement: MarginPlacement) => void
+  /** Open the recipient control scoped to this margin note. */
+  onAddressPlacement?: (placement: MarginPlacement) => void
   onExplorePlacement?: (placement: MarginPlacement) => void
   onOpenLinkedInstrument?: (objectId: string, placement?: MarginPlacement) => void
   onReintroducePlacement?: (placement: MarginPlacement) => void
@@ -460,6 +464,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   onContinuePlacement,
   onOpenPlacementInSplit,
   onInviteToPlacement,
+  onAddressPlacement,
   onExplorePlacement,
   onOpenLinkedInstrument,
   onReintroducePlacement,
@@ -756,6 +761,18 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       Invite
+                    </button>
+                  )}
+                  {!sideThread && onAddressPlacement && (
+                    <button
+                      type="button"
+                      data-action="address-placement"
+                      data-appearance-recipe="metadata"
+                      aria-label="Ask a participant about this note"
+                      onClick={() => onAddressPlacement(placement)}
+                      className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                    >
+                      Ask
                     </button>
                   )}
                   {onExplorePlacement && (
@@ -1235,6 +1252,11 @@ export type XanaduParticipantBarProps = {
   onToggleParticipant?: (participantId: string) => void
   /** Most recipients one request may name; further chips are disabled with a reason. */
   maxSelected?: number
+  /**
+   * The margin note the recipient control is scoped to, if any. A participant
+   * invited to one note is addressable only on that note, never elsewhere.
+   */
+  scopePlacementId?: string | null
   onMuteParticipant?: (membershipId: string) => void
   onLeaveParticipant?: (membershipId: string) => void
   onCancelLane?: (laneId: string) => void
@@ -1248,6 +1270,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
   selectedParticipantIds = [],
   onToggleParticipant,
   maxSelected,
+  scopePlacementId = null,
   onMuteParticipant,
   onLeaveParticipant,
   onCancelLane,
@@ -1310,6 +1333,8 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
             !addressed &&
             maxSelected !== undefined &&
             selectedParticipantIds.length >= maxSelected
+          const outOfScope =
+            p.audience === 'margin_only' && p.placementId !== scopePlacementId
           const activeLane = runningLanes.find(
             (l) => l.participantId === p.participantId && l.state === 'running',
           )
@@ -1324,11 +1349,18 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
               <button
                 type="button"
                 aria-pressed={addressed}
-                disabled={p.state !== 'active' || !onToggleParticipant || capped}
+                disabled={
+                  p.state !== 'active' ||
+                  !onToggleParticipant ||
+                  capped ||
+                  outOfScope
+                }
                 title={
                   capped
                     ? `You can ask at most ${maxSelected} participants at once.`
-                    : undefined
+                    : outOfScope
+                      ? 'Only reachable from its margin note.'
+                      : undefined
                 }
                 onClick={() => onToggleParticipant?.(p.participantId)}
                 className={
