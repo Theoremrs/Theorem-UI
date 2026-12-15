@@ -99,10 +99,10 @@ import type {
 } from '@/lib/theorem/approval'
 import { StoredAttachment } from '@/components/chat/stored-attachment'
 import { RESPONSE_BLOCKS_PART } from '@/components/chat/response-blocks'
-import { useXanaduSurface } from '@/components/chat/xanadu-surface'
 import {
   conciseModelLabel,
   humanizePrincipalLabel,
+  useXanaduSurface,
 } from '@/components/chat/xanadu-surface'
 import { DRAFT_PLAN } from '@/lib/theorem/plans'
 import { cn, humanize } from '@/lib/utils'
