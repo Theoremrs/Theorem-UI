@@ -41,7 +41,7 @@ function Shell() {
 }
 
 const sized = () =>
-  spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+  spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
     function (this: HTMLElement) {
       if (this.hasAttribute('data-workspace-area'))
         return new DOMRect(0, 0, 1000, 700)
@@ -63,7 +63,7 @@ const composerLayer = () => {
 /** The page's boxes, which a test moves and resizes the way a browser would. */
 function laidOut(boxes: Map<string, DOMRect>) {
   const rect = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     if (this.hasAttribute('data-workspace-area'))

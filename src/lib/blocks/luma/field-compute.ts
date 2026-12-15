@@ -15,7 +15,7 @@
 import { digestBytes } from '@theorem/runtime'
 import { refuse } from '@theorem/sdk'
 import { Buffer, Computation } from './v10'
-import type { Device, LumaBuffer, LumaComputation } from './v10'
+import type { Device } from './v10'
 
 /**
  * WGSL compute kernel for evaluating `z = a * x + b * y + c` over an input
@@ -376,7 +376,7 @@ class LumaComputeLifecycle {
     }
   }
 
-  disposeResources(comp: LumaComputation, buffers: ReadonlyArray<LumaBuffer>): boolean {
+  disposeResources(comp: Computation, buffers: ReadonlyArray<Buffer>): boolean {
     if (this.disposed) return false
     this.disposed = true
     comp.destroy()
@@ -403,10 +403,10 @@ export class LumaAffineFieldEngine {
   readonly kernelSha256: string
 
   private readonly lifecycle: LumaComputeLifecycle
-  private readonly inBuf: LumaBuffer
-  private readonly outBuf: LumaBuffer
-  private readonly paramBuf: LumaBuffer
-  private readonly comp: LumaComputation
+  private readonly inBuf: Buffer
+  private readonly outBuf: Buffer
+  private readonly paramBuf: Buffer
+  private readonly comp: Computation
 
   private latestSamples: Array<LumaEvaluatedPoint3D> = []
   private pendingSlots = 0
@@ -581,9 +581,9 @@ export class LumaWaveFieldEngine {
   readonly kernelSha256: string
 
   private readonly lifecycle: LumaComputeLifecycle
-  private readonly outBuf: LumaBuffer
-  private readonly paramBuf: LumaBuffer
-  private readonly comp: LumaComputation
+  private readonly outBuf: Buffer
+  private readonly paramBuf: Buffer
+  private readonly comp: Computation
 
   private latestValues: Float32Array
   private latestGeneration = 0

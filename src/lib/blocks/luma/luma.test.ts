@@ -1,5 +1,14 @@
-import { describe, expect, test } from 'bun:test'
-import {
+import { afterAll, describe, expect, test } from 'bun:test'
+
+// luma.gl keeps one instance on globalThis.luma and refuses to start when it
+// finds another version there. The host's luma.gl 9.3.6 and this 10.0.0
+// closure never share a realm in the product: the closure ships as source
+// into an App's sandboxed frame. bun test runs every file in one process, so
+// a file that loaded 9.3.6 earlier leaves its instance behind. The closure
+// starts with the slot empty, and the slot goes back as it was afterwards.
+const host = Reflect.get(globalThis, 'luma')
+Reflect.deleteProperty(globalThis, 'luma')
+const {
   LUMA_AFFINE_FIELD_WGSL,
   LUMA_GRADIENT_DESCENT_WGSL,
   LUMA_POINT_TRANSFORM_WGSL,
@@ -11,7 +20,11 @@ import {
   evaluateWaveFieldCpuReference,
   probeLumaWebGpuReadiness,
   runAffineFieldWithoutWebGpu,
-} from './index'
+} = await import('./index')
+afterAll(() => {
+  if (host === undefined) Reflect.deleteProperty(globalThis, 'luma')
+  else Reflect.set(globalThis, 'luma', host)
+})
 
 describe('@theorem/luma v10.0.0 closure & honest readiness (LC-AC-02, LC-AC-15, LC-AC-16, PAP-T03/T15/T18)', () => {
   test('pins exact luma.gl 10.0.0 release commit and exports real WGSL compute shaders', () => {

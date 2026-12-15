@@ -15,7 +15,10 @@
     "mobile",
     // Standalone published package with its own tsconfig and dependency
     // contract; checked by `tsc --noEmit` in packages/loro-editorjs.
-    "packages/loro-editorjs"
+    "packages/loro-editorjs",
+    // Isolated luma.gl 10.0.0 closure builder with its own package.json/bun.lock;
+    // the app consumes its prebuilt closure at packages/luma-v10/dist/.
+    "packages/luma-v10"
   ],
   "compilerOptions": {
     "target": "ES2022",

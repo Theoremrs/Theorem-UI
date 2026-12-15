@@ -805,29 +805,6 @@ class PhaserGame implements ExecutionAdapter {
     return read
   }
 
-  /** What these bytes say the state was, as a sample is made of it: the digest is the check. */
-  private fromBytes(bytes: Uint8Array): SampledState {
-    const snapshot = this.decode(bytes)
-    const readings = new Map(
-      snapshot.memory.map((held) => [held.id, held.reading]),
-    )
-    const objects = this.view
-      .objects()
-      .map((instance) => {
-        const binding = this.bindingOf(instance.definition)
-        return {
-          id: instance.id,
-          definition: instance.definition,
-          state: binding.state({
-            model: instance.state,
-            reading: readings.get(instance.id),
-          }),
-        }
-      })
-      .sort((a, b) => a.id.localeCompare(b.id))
-    return { objects }
-  }
-
   /** The inputs applied before now, chained with whatever a restore resumed from. */
   private inputHistory(): Promise<Digest> {
     return digestOf({ from: this.inputFrom, inputs: this.history })

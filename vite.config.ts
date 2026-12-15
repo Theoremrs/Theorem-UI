@@ -9,6 +9,7 @@ import viteReact from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { nitro } from 'nitro/vite'
 import svgr from 'vite-plugin-svgr'
+import { theoremVars } from './theorem-vars'
 
 // `bun run deploy:cloudflare` builds for Workers; every other build is the Bun server.
 const cloudflare = process.env.NITRO_PRESET === 'cloudflare_module'
@@ -228,14 +229,8 @@ export const createGraphicsDevice = () => Promise.reject(new Error('PlayCanvas r
   },
 }
 
-// The personal Theorem serves the API and is its OAuth issuer; it grants the
-// theorem-ui client models:invoke.
-const theoremVars = {
-  THEOREM_API_URL: 'https://travis-theorem-personal.fly.dev',
-  THEOREM_OAUTH_CLIENT_ID: 'theorem-ui',
-  // The iOS app's sign-in callback on theorem.rs (mobile/docs/sign-in.md).
-  THEOREM_IOS_APP_IDS: 'K5CTABMVHN.rs.theorem.app',
-}
+// The Worker's plain variables, including the pinned sign-in authority, live in
+// theorem-vars.ts so the predeploy authority gate checks exactly what deploys.
 
 // The browser Q8 producer's code assets (scripts/semantic-q8/stage.mjs) are
 // small, pinned, and ship with the build as public assets. Its model weights

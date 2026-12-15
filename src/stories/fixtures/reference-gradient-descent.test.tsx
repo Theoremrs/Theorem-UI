@@ -20,7 +20,7 @@ let drawn: ReturnType<typeof spyOn> | undefined
 /** Every element measures as the frame, and the canvas answers a context. */
 function surfaces() {
   measured ??= spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(() => FRAME)
   const context = {

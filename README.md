@@ -46,17 +46,21 @@ bun run lint
 
 ### Cloudflare
 
-`bun run build:cloudflare` installs the IDE's locked dependencies, builds the terminal WebAssembly and Theia for production, then builds the app with Nitro's `cloudflare_module` preset. `bun run deploy:cloudflare` runs that complete build and deploys the `theorem-ui` Worker on `theorem.rs`. The Worker's name, domain, `THEOREM_API_URL` and OAuth client id are in `vite.config.ts`. Theia's source maps are left out, because Workers cap a static asset at 25 MiB.
+`bun run build:cloudflare` installs the IDE's locked dependencies, builds the terminal WebAssembly and Theia for production, then builds the app with Nitro's `cloudflare_module` preset. `bun run deploy:cloudflare` runs that complete build and deploys the `theorem-ui` Worker on `theorem.rs`. The Worker's name and domain are in `vite.config.ts`; its plain variables (`THEOREM_API_URL`, the sign-in authority, OAuth client id and resource) are in `theorem-vars.ts`. Theia's source maps are left out, because Workers cap a static asset at 25 MiB.
 
 For Workers Builds, use `bun run build` as the build command and `bunx wrangler deploy` as the deploy command. Cloudflare's `WORKERS_CI=1` selects the complete Worker build automatically. The root `packageManager` field pins Bun 1.4.3 for Workers Builds and both lockfiles; do not override it with an older `BUN_VERSION`. In Workers CI the build provisions the pinned Rust toolchain and the wasm-bindgen CLI version declared in `terminal/Cargo.toml`; local builds use the installed tools. The generated Worker config is discovered through `.wrangler/deploy/config.json`.
 
-People sign in at the personal Theorem (`travis-theorem-personal.fly.dev`), which lists the `theorem-ui` client with its redirect URIs and the extra `models:invoke` scope in `RUSTY_RED_OAUTH_CLIENTS_JSON` on its store. Set the session secret once:
+The Hostinger pilot at `https://api.theorem.rs` serves both the API and OAuth. Register `theorem-ui` in the backend's `RUSTY_RED_OAUTH_CLIENTS_JSON` with the app callback `https://theorem.rs/auth/callback` and extra scopes `models:invoke` and `agency:approve`. The Worker uses `theorem_hostinger_pilot` as its session cookie to keep previous Fly sessions separate. Set the session secret once:
 
 ```bash
 openssl rand -hex 32 | bunx wrangler secret put THEOREM_SESSION_SECRET --name theorem-ui
 ```
 
-The issuer does not have to be Theorem. `THEOREM_OAUTH_ISSUER`, `THEOREM_OAUTH_SCOPE` and `THEOREM_OAUTH_RESOURCE` point sign-in at another OAuth 2.1 issuer, such as WorkOS AuthKit; `.env.example` says what each is. Unset, sign-in is as above.
+Keep the API URL, issuer, OAuth resource and session cookie together in `theorem-vars.ts`. Both the Worker and its previews use these values. A dashboard-only change can be overwritten on the next build. Discovery uses the issuer's OpenID document (`THEOREM_OAUTH_DISCOVERY=oidc`); `/mcp` is the resource identifier.
+
+Before deployment, `bun run check:auth-authority` checks the pilot bindings, discovery, S256 PKCE, the session cookie and the `theorem-ui` sign-in redirect. It stops at Cloudflare Access, before GitHub sign-in or token exchange. Verify the rest in a fresh browser session after deployment. The gate runs first in Workers Builds and `deploy:cloudflare`, so a failure keeps the running version. If the authority itself is down and a deploy must still go out, set `THEOREM_AUTH_GATE=skip` in the build's environment for that build only.
+
+The issuer does not have to be Theorem. `THEOREM_OAUTH_ISSUER`, `THEOREM_OAUTH_DISCOVERY`, `THEOREM_OAUTH_SCOPE` and `THEOREM_OAUTH_RESOURCE` point sign-in at another OAuth 2.1 issuer, such as WorkOS AuthKit; `.env.example` says what each is. Unset, sign-in is as above.
 
 Browser Q8 model downloads use an optional [private R2 binding](docs/semantic-q8-assets.md#provision-and-seed-r2). Configure `THEOREM_SEMANTIC_Q8_R2_BUCKET` in the Worker build environment after seeding the bucket; the weights do not ship in the Worker bundle.
 

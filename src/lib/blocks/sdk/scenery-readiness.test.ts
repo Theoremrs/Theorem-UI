@@ -8,10 +8,10 @@ import { instrument } from './feedback/measure'
 import { MASS_DEFINITION, massMove } from './mass'
 
 const SOURCE = {
-  schema: 'theorem.artifact-runtime/1' as const,
-  artifactId: 'art:test',
-  revision: '1',
-  digest: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+  kind: 'document' as const,
+  documentId: 'art:test',
+  position: '1',
+  contentDigest: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
 }
 
 const MASS_REF = { id: MASS_DEFINITION.id, version: MASS_DEFINITION.version }
@@ -63,7 +63,7 @@ describe('SDK 1.1 readiness fixes', () => {
     const samples: Array<Sample> = [
       {
         at: { schema: 'theorem.artifact-runtime/1', runId: 'run:1', index: '1', domain: 'physical-time', time: '0.1', stateDigest: 'sha256:a' },
-        state: { objects: [{ id: 'bob', state: { position: { x: 1, y: 0 } } }] },
+        state: { objects: [{ id: 'bob', definition: bob.definition, state: { position: { x: 1, y: 0 } } }] },
       },
     ]
     const site = { run: { observations: () => samples }, construction }
@@ -79,7 +79,7 @@ describe('SDK 1.1 readiness fixes', () => {
     probe.stop(site)
     samples.push({
       at: { schema: 'theorem.artifact-runtime/1', runId: 'run:1', index: '2', domain: 'physical-time', time: '0.2', stateDigest: 'sha256:b' },
-      state: { objects: [{ id: 'bob', state: { position: { x: 9, y: 0 } } }] },
+      state: { objects: [{ id: 'bob', definition: bob.definition, state: { position: { x: 9, y: 0 } } }] },
     })
     expect(probe.look(site).sampling).toBe('stopped')
     expect(probe.look(site).latest?.value).toBe(1)

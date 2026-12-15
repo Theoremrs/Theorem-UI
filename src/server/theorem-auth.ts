@@ -78,8 +78,20 @@ const THEOREM_SCOPE =
 /** Refresh this long before the access token expires. */
 const REFRESH_MARGIN_SECONDS = 60
 
+/**
+ * Which of the issuer's documents names its endpoints. Theorem's own issuer
+ * publishes them as an OpenID provider document
+ * (`/.well-known/openid-configuration`). The RFC 8414 path on the same host
+ * (`/.well-known/oauth-authorization-server`) belongs to Theorem's MCP serving
+ * tier, which names the authority MCP clients sign in with, WorkOS AuthKit
+ * when it is configured, and not the issuer of this UI's sessions. Whichever
+ * document is read must name this issuer, or sign-in stops.
+ */
+type Discovery = 'oidc' | 'oauth2'
+
 type Config = {
   issuer: URL
+  discovery: Discovery
   client: oauth.Client
   clientAuth: oauth.ClientAuth
   password: string
@@ -97,6 +109,23 @@ export function oauthConfigured() {
   return Boolean(process.env.THEOREM_OAUTH_CLIENT_ID)
 }
 
+const withoutTrailingSlash = (url: string) => url.replace(/\/+$/, '')
+
+/**
+ * THEOREM_OAUTH_DISCOVERY when set. Otherwise Theorem's own issuer (the
+ * API's) is read from its OpenID provider document, and any other issuer from
+ * its RFC 8414 document.
+ */
+function discoveryOf(issuer: string): Discovery | undefined {
+  const chosen = process.env.THEOREM_OAUTH_DISCOVERY?.trim()
+  if (chosen)
+    return chosen === 'oidc' || chosen === 'oauth2' ? chosen : undefined
+  const api = process.env.THEOREM_API_URL
+  return api && withoutTrailingSlash(api) === withoutTrailingSlash(issuer)
+    ? 'oidc'
+    : 'oauth2'
+}
+
 /** The configuration, or what is missing from it. */
 function config(): Config | string {
   const issuer = process.env.THEOREM_OAUTH_ISSUER || process.env.THEOREM_API_URL
@@ -107,8 +136,11 @@ function config(): Config | string {
     return 'Set THEOREM_API_URL and THEOREM_OAUTH_CLIENT_ID.'
   if (!password || password.length < 32)
     return 'Set THEOREM_SESSION_SECRET to at least 32 random characters.'
+  const discovery = discoveryOf(issuer)
+  if (!discovery) return 'Set THEOREM_OAUTH_DISCOVERY to oidc or oauth2.'
   return {
     issuer: new URL(issuer),
+    discovery,
     client: { client_id: clientId },
     clientAuth: secret ? oauth.ClientSecretPost(secret) : oauth.None(),
     password,
@@ -124,20 +156,69 @@ function httpOptions(url: URL) {
   return { [oauth.allowInsecureRequests]: url.protocol === 'http:' }
 }
 
+/** Where a sign-in failed, for the Worker's logs. */
+type AuthStage =
+  'discovery' | 'sign_in' | 'callback' | 'refresh' | 'code_sign_in'
+
+/**
+ * One structured line per failed sign-in stage: the stage, the error's class
+ * and code, an OAuth error code and HTTP status when there is one, and the
+ * issuer's origin; for a discovery document that names another issuer, the
+ * issuer it named (public metadata). Never a token, authorization code,
+ * cookie, state, verifier, secret or response body.
+ */
+export function logAuthFailure(
+  stage: AuthStage,
+  error: unknown,
+  context: { issuer?: URL; ray?: string | null } = {},
+) {
+  const record: Record<string, unknown> = {
+    event: 'theorem_auth_failed',
+    stage,
+    name: error instanceof Error ? error.name : typeof error,
+  }
+  const code = (error as { code?: unknown } | null)?.code
+  if (typeof code === 'string') record.code = code
+  if (
+    error instanceof oauth.ResponseBodyError ||
+    error instanceof oauth.AuthorizationResponseError
+  )
+    record.error = error.error
+  if (error instanceof oauth.ResponseBodyError) record.status = error.status
+  const cause = (error as { cause?: unknown } | null)?.cause as
+    { attribute?: unknown; body?: { issuer?: unknown } } | undefined
+  if (
+    stage === 'discovery' &&
+    code === oauth.JSON_ATTRIBUTE_COMPARISON &&
+    cause?.attribute === 'issuer' &&
+    typeof cause.body?.issuer === 'string' &&
+    URL.canParse(cause.body.issuer)
+  )
+    record.publishedIssuer = new URL(cause.body.issuer).origin
+  if (context.issuer) record.issuer = context.issuer.origin
+  if (context.ray) record.ray = context.ray
+  console.warn(JSON.stringify(record))
+}
+
 // An issuer's metadata comes from configuration, not from any request.
 const metadata = new Map<string, Promise<oauth.AuthorizationServer>>()
 
-function authorizationServer({ issuer }: Config) {
-  let found = metadata.get(issuer.href)
+function authorizationServer({ issuer, discovery }: Config) {
+  const key = `${discovery} ${issuer.href}`
+  let found = metadata.get(key)
   if (!found) {
     found = oauth
-      .discoveryRequest(issuer, { algorithm: 'oauth2', ...httpOptions(issuer) })
+      .discoveryRequest(issuer, {
+        algorithm: discovery,
+        ...httpOptions(issuer),
+      })
       .then((response) => oauth.processDiscoveryResponse(issuer, response))
       .catch((error: unknown) => {
-        metadata.delete(issuer.href)
+        metadata.delete(key)
+        logAuthFailure('discovery', error, { issuer })
         throw error
       })
-    metadata.set(issuer.href, found)
+    metadata.set(key, found)
   }
   return found
 }
@@ -290,7 +371,11 @@ export async function signIn(request: Request) {
       ...(provider && { identity_provider: provider.id }),
     }).toString()
     return redirect(authorize.href)
-  } catch {
+  } catch (error) {
+    logAuthFailure('sign_in', error, {
+      issuer: settings.issuer,
+      ray: request.headers.get('cf-ray'),
+    })
     return redirect(loginFailureHref('unavailable', returnTo))
   }
 }
@@ -344,6 +429,10 @@ export async function signInCallback(request: Request) {
       settings.scope,
     )
   } catch (error) {
+    logAuthFailure('callback', error, {
+      issuer: settings.issuer,
+      ray: request.headers.get('cf-ray'),
+    })
     await current.save()
     const code =
       error instanceof oauth.AuthorizationResponseError ||
@@ -451,8 +540,10 @@ export async function pollCodeSignIn(): Promise<CodeSignInStatus> {
       !(error instanceof oauth.ResponseBodyError) ||
       error.status >= 500 ||
       error.error === 'temporarily_unavailable'
-    )
+    ) {
+      logAuthFailure('code_sign_in', error, { issuer: settings.issuer })
       return { status: 'unavailable', interval: device.interval }
+    }
     switch (error.error) {
       case 'authorization_pending':
         return { status: 'pending', interval: device.interval }
@@ -542,6 +633,7 @@ export async function personBearer(
   try {
     keep(current, await refresh(settings, current.refreshToken), settings.scope)
   } catch (error) {
+    logAuthFailure('refresh', error, { issuer: settings.issuer })
     // While Theorem is unreachable (a deploy, say) the session stays and a
     // later request refreshes it. A refused refresh token signs the person
     // out without clearing the cookie: Theorem rotates refresh tokens, so the

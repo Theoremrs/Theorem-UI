@@ -127,6 +127,10 @@ import uiStage from './ui/stage.tsx?raw'
 import uiThemeCss from './ui/theme.css?raw'
 import uiTheme from './ui/theme.tsx?raw'
 
+// An App receives the same pinned luma.gl 10.0.0 closure the host builds
+// (packages/luma-v10, exact 10.0.0), served with the library as cables' bundle
+// is: resolving the four packages from a CDN at App build time broke when the
+// CDN stopped answering `@luma.gl/core@~10.0.0/dynamic` (HTTP 404).
 const lumaAppV10Bridge = `export {
   luma,
   Buffer,

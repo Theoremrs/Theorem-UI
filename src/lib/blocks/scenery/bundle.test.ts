@@ -62,7 +62,10 @@ describe('@theorem/scenery App compiler & capability integration', () => {
   test('INTERFACE_RECORDS publishes @theorem/scenery API reference and executable example', () => {
     const rec = INTERFACE_RECORDS.find((r) => r.id === 'library:@theorem/scenery')
     expect(rec).toBeDefined()
-    expect(rec?.import).toBe('@theorem/scenery')
+    expect(rec?.kind).toBe('library')
+    if (rec?.kind === 'library') {
+      expect(rec.import).toBe('@theorem/scenery')
+    }
     expect(rec?.sections?.some((s) => s.body.includes('ScenerySurface') && s.body.includes('SceneryGrabHandle'))).toBe(true)
     expect(rec?.sections?.some((s) => s.body.includes('SceneryActionBar') && s.body.includes('fitSubject') && s.body.includes('surface.exclusions'))).toBe(true)
     expect(rec?.sections?.some((s) => /\bimport\b/.test(s.body) && s.body.includes('@theorem/scenery'))).toBe(true)

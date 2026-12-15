@@ -46,7 +46,7 @@ let measured: ReturnType<typeof spyOn> | undefined
 /** The layer is its box; a note in it is the size one is; a kit part is where it was put. */
 function stubLayout() {
   measured ??= spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     const kit = kitRects.get(this.dataset.slot ?? '')

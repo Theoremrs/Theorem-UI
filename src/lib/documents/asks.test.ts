@@ -80,8 +80,14 @@ const events = (runId: string) =>
 async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   const request = new Request(input, init)
   const path = new URL(request.url).pathname
+  // As Theorem answers: the principal is what a saved send's owner is checked
+  // against when it is replayed.
   if (path.endsWith('/bootstrap'))
-    return Response.json({ csrfToken: 'csrf', tenantId: 't' })
+    return Response.json({
+      csrfToken: 'csrf',
+      tenantId: 't',
+      principalId: 'person',
+    })
   if (path.startsWith('/api/documents/v2/documents/')) {
     documentReads.push(path)
     if (documentFailure)

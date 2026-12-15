@@ -7,6 +7,8 @@ The app signs a person in to the Theorem authority (the OAuth issuer) as the pub
 - `resource` set to `<authority>/mcp` (RFC 8707);
 - the callback's `iss` checked against the issuer (RFC 9207).
 
+The app finds the authority's endpoints in its OpenID document, `<authority>/.well-known/openid-configuration`, and requires its `issuer` to be the authority exactly. It does not read `/.well-known/oauth-authorization-server`: when WorkOS is configured, that document names WorkOS (for MCP clients), which does not issue these sessions.
+
 The protocol steps are in `src/lib/oauth.ts`, which has tests. The device side is in `src/lib/auth.ts`. Tokens are stored only in the Keychain (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`) and sent only to the authority. They never go into the conversation journal, a draft or a log.
 
 Theorem refuses custom-scheme redirect URIs (`redirect_uri_is_permitted` in `rustyred-thg-server/src/oauth.rs`), so the app cannot use `theorem://`. Instead, sign-in runs in `ASWebAuthenticationSession` with an HTTPS callback, `https://theorem.rs/auth/ios/callback`. iOS 17.4 and later hand that callback to the app only when the app is associated with `theorem.rs` through `webcredentials`. Three things have to be in place.

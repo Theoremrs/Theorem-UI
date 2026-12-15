@@ -34,7 +34,7 @@ test('NP-MEDIA-04: a highlight in the reader becomes a block in the weblink body
   )
   const client = queries()
   seedNote(client, 'body-web', 'Notes')
-  const scrolled = spyOn(HTMLElement.prototype, 'scrollIntoView')
+  const scrolled = spyOn(Element.prototype, 'scrollIntoView')
   const { container } = await renderWith(
     client,
     <MediaObjectView
