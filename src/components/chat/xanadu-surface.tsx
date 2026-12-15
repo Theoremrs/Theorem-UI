@@ -1263,6 +1263,8 @@ export type XanaduParticipantBarProps = {
    */
   scopePlacementId?: string | null
   onMuteParticipant?: (membershipId: string) => void
+  /** Makes a muted participant active again; offered only on a muted chip. */
+  onUnmuteParticipant?: (membershipId: string) => void
   onLeaveParticipant?: (membershipId: string) => void
   onCancelLane?: (laneId: string) => void
   /** A control beside each chip that inspects the participant (its own popover). */
@@ -1277,6 +1279,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
   maxSelected,
   scopePlacementId = null,
   onMuteParticipant,
+  onUnmuteParticipant,
   onLeaveParticipant,
   onCancelLane,
   renderInspect,
@@ -1409,7 +1412,18 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
                   mute
                 </button>
               )}
-              {p.state === 'active' && onLeaveParticipant && (
+              {p.state === 'muted' && onUnmuteParticipant && (
+                <button
+                  type="button"
+                  aria-label={`Unmute ${p.displayName}`}
+                  onClick={() => onUnmuteParticipant(p.membershipId)}
+                  className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 transition-opacity hover:bg-surface-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus group-focus-within/participant:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/participant:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                >
+                  unmute
+                </button>
+              )}
+              {(p.state === 'active' || p.state === 'muted') &&
+                onLeaveParticipant && (
                 <button
                   type="button"
                   aria-label={`Remove ${p.displayName}`}

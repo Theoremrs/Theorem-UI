@@ -530,6 +530,7 @@ describe('inspect a participant', () => {
         record={participant}
         lanes={lanes}
         onMute={(id) => calls.push(`mute:${id}`)}
+        onUnmute={(id) => calls.push(`unmute:${id}`)}
         onLeave={(id) => calls.push(`leave:${id}`)}
         onCancelLane={(id) => calls.push(`cancel:${id}`)}
       />,
@@ -657,6 +658,19 @@ describe('inspect a participant', () => {
     await click(panel.querySelector('[data-action="mute"]')!)
     await click(panel.querySelector('[data-action="leave"]')!)
     expect(calls).toEqual(['mute:mem_codex', 'leave:mem_codex'])
+  })
+
+  test('an active participant offers mute, not unmute', async () => {
+    const { panel } = await open(participantRecord())
+    expect(panel.querySelector('[data-action="unmute"]')).toBeNull()
+  })
+
+  test('a muted participant can be unmuted or removed here', async () => {
+    const { panel, calls } = await open(participantRecord({ state: 'muted' }))
+    expect(panel.querySelector('[data-action="mute"]')).toBeNull()
+    await click(panel.querySelector('[aria-label="Unmute Codex"]')!)
+    await click(panel.querySelector('[data-action="leave"]')!)
+    expect(calls).toEqual(['unmute:mem_codex', 'leave:mem_codex'])
   })
 
   test('a participant who has left offers neither', async () => {

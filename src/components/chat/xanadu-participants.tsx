@@ -509,6 +509,8 @@ export type XanaduParticipantInspectProps = {
   /** Every lane of the conversation; this participant's are picked out. */
   lanes: readonly ExecutionLaneRecord[]
   onMute?: (membershipId: string) => void
+  /** Makes a muted participant active again. */
+  onUnmute?: (membershipId: string) => void
   onLeave?: (membershipId: string) => void
   onCancelLane?: (laneId: string) => void
 }
@@ -517,12 +519,13 @@ export type XanaduParticipantInspectProps = {
  * What a participant is and what it may do, from the roster's own record:
  * its runtime (the exact agent session and folder, or its model), audience,
  * capabilities, budget, state, lanes, and how far peer messages have been
- * delivered to it and acknowledged. Mute and remove stay reachable here.
+ * delivered to it and acknowledged. Mute, unmute and remove stay reachable here.
  */
 export const XanaduParticipantInspect: FC<XanaduParticipantInspectProps> = ({
   record,
   lanes,
   onMute,
+  onUnmute,
   onLeave,
   onCancelLane,
 }) => {
@@ -643,9 +646,21 @@ export const XanaduParticipantInspect: FC<XanaduParticipantInspectProps> = ({
             )}
           </div>
 
-          {record.state === 'active' && (onMute || onLeave) && (
+          {(record.state === 'active' || record.state === 'muted') &&
+            (onMute || onUnmute || onLeave) && (
             <div className="flex items-center justify-end gap-1">
-              {onMute && (
+              {record.state === 'muted' && onUnmute && (
+                <button
+                  type="button"
+                  data-action="unmute"
+                  aria-label={`Unmute ${record.displayName}`}
+                  onClick={() => onUnmute(record.membershipId)}
+                  className={quietButton}
+                >
+                  Unmute
+                </button>
+              )}
+              {record.state === 'active' && onMute && (
                 <button
                   type="button"
                   data-action="mute"

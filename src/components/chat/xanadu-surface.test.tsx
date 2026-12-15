@@ -424,6 +424,44 @@ test('X23/X27: participant bar shows same-family counts, distinct identities, di
   expect(wBtn.disabled).toBe(true)
 })
 
+test('a muted participant can be unmuted or removed from the bar; an active one offers mute', async () => {
+  const calls: string[] = []
+  const participants: ActiveParticipant[] = [
+    {
+      membershipId: 'm_active',
+      participantId: 'agent:a',
+      displayName: 'Peer A',
+      modelFamily: 'Claude',
+      modelId: 'claude-sonnet',
+      state: 'active',
+      audience: 'whole_activity',
+    },
+    {
+      membershipId: 'm_muted',
+      participantId: 'agent:w',
+      displayName: 'Worker W',
+      modelFamily: 'GPT',
+      modelId: 'gpt-5',
+      state: 'muted',
+      audience: 'whole_activity',
+    },
+  ]
+  const { container } = await render(
+    <XanaduParticipantBar
+      participants={participants}
+      onMuteParticipant={(id) => calls.push(`mute:${id}`)}
+      onUnmuteParticipant={(id) => calls.push(`unmute:${id}`)}
+      onLeaveParticipant={(id) => calls.push(`leave:${id}`)}
+    />,
+  )
+  expect(container.querySelector('[aria-label="Unmute Peer A"]')).toBeNull()
+  expect(container.querySelector('[aria-label="Mute Worker W"]')).toBeNull()
+  await click(container.querySelector('[aria-label="Mute Peer A"]')!)
+  await click(container.querySelector('[aria-label="Unmute Worker W"]')!)
+  await click(container.querySelector('[aria-label="Remove Worker W"]')!)
+  expect(calls).toEqual(['mute:m_active', 'unmute:m_muted', 'leave:m_muted'])
+})
+
 test('participant bar disables unselected chips once the cap is reached and says why', async () => {
   const people: ActiveParticipant[] = ['a', 'b', 'c'].map((id) => ({
     membershipId: `m_${id}`,

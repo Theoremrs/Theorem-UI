@@ -920,7 +920,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       state,
     }: {
       record: ActivityParticipantRecord
-      state: 'muted' | 'left'
+      state: 'active' | 'muted' | 'left'
     }) => updateParticipantState(record.membershipId, record.revision, state),
     onSuccess: () => invalidateThreadXanadu(),
   })
@@ -2084,6 +2084,17 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                     })
                   }
                 }}
+                onUnmuteParticipant={(membershipId) => {
+                  const rec = participantRecords.find(
+                    (p) => p.membershipId === membershipId,
+                  )
+                  if (rec) {
+                    participantStateMutation.mutate({
+                      record: rec,
+                      state: 'active',
+                    })
+                  }
+                }}
                 onLeaveParticipant={(membershipId) => {
                   const rec = participantRecords.find(
                     (p) => p.membershipId === membershipId,
@@ -2108,6 +2119,12 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                         participantStateMutation.mutate({
                           record: rec,
                           state: 'muted',
+                        })
+                      }
+                      onUnmute={() =>
+                        participantStateMutation.mutate({
+                          record: rec,
+                          state: 'active',
                         })
                       }
                       onLeave={() =>
