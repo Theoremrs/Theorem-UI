@@ -372,9 +372,10 @@ const ThreadRoot: FC<{
         className="appearance-thread-viewport relative flex flex-1 flex-col overflow-x-hidden overflow-y-auto"
       >
         {/* A direct child of the viewport, so the rail sits in the gutter
-            beside the centred track; hidden where there is no gutter. */}
-        {!isEmpty && (
-          <div className="contents" inert={concealed}>
+            beside the centred track; hidden where there is no gutter or while
+            an artifact stage conceals the conversation. */}
+        {!isEmpty && !concealed && (
+          <div className="contents">
             <ConversationMapAui className="@max-4xl:hidden" />
           </div>
         )}
@@ -382,9 +383,10 @@ const ThreadRoot: FC<{
           data-appearance-part="conversation-track"
           className={cn(
             'appearance-conversation-track mx-auto flex w-full flex-1 flex-col pt-4',
-            isEmpty && 'justify-center',
           )}
         >
+          {/* On an empty chat, position the composer ~60% down the workspace height. */}
+          {isEmpty && <div aria-hidden="true" className="min-h-8 flex-[3]" />}
           {/* What a view over the conversation covers: laid out, and not
               reachable by keyboard or a reader while it cannot be seen. */}
           <div className="contents" inert={concealed}>
@@ -438,6 +440,7 @@ const ThreadRoot: FC<{
             />
           </ThreadPrimitive.ViewportFooter>
           {isEmpty && <RecentArtifacts />}
+          {isEmpty && <div aria-hidden="true" className="min-h-6 flex-[2]" />}
         </div>
       </ThreadPrimitive.Viewport>
       {/* Selecting reply text offers to quote it into the composer. */}

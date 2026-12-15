@@ -1,0 +1,92 @@
+{
+  "journey": "ide-069 launch/debug (spec gate A, section 8)",
+  "status": "blocked",
+  "passed": false,
+  "probe": "non-mutating mounted probe: connectMounted on the live /code page, module imports through the dev server, the module controller itself; the only attach sent is /usr/bin/false, refused by the server",
+  "at": "2026-12-08T00:17:19.412Z",
+  "ui": "http://localhost:3102/code",
+  "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+  "page_errors": [],
+  "readback": {
+    "registry": {
+      "id": "theorem.code.debug",
+      "label": "Debug",
+      "settings": [
+        "adapter",
+        "program",
+        "stopOnEntry"
+      ]
+    },
+    "describe": {
+      "ok": true,
+      "roots": [
+        {
+          "id": "sandbox-theorem-ui",
+          "kind": "primary",
+          "path": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui"
+        }
+      ],
+      "keys": [
+        "authority",
+        "layer",
+        "resource_id",
+        "revealed",
+        "roots",
+        "text",
+        "workspace_id"
+      ]
+    },
+    "attach": {
+      "workspaceId": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+      "requestId": "15cf0176-66ee-4752-a6d1-936a26911111",
+      "outcome": "refused",
+      "code": "forbidden",
+      "reason": "This environment operation belongs to the host supervisor"
+    },
+    "start": {
+      "workspaceId": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+      "requestId": "1e600686-3a72-437b-ad33-a62467441410",
+      "outcome": "refused",
+      "code": "ide_operation_failed",
+      "reason": "debug adapter /usr/bin/false is not loaded; refused rather than stubbing a session"
+    }
+  },
+  "blockers": [
+    {
+      "id": "supervisor_only_attach",
+      "observed": {
+        "workspaceId": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "requestId": "15cf0176-66ee-4752-a6d1-936a26911111",
+        "outcome": "refused",
+        "code": "forbidden",
+        "reason": "This environment operation belongs to the host supervisor"
+      },
+      "source": "rustyred-thg-server theorem_environment.rs is_supervisor_route (/debug-adapter) -> 403 environment_supervisor_only",
+      "effect": "a browser session can never load a debug adapter, so the module Start cannot reach debug.start with an adapter loaded"
+    },
+    {
+      "id": "no_adapter_loaded",
+      "observed": {
+        "workspaceId": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "requestId": "1e600686-3a72-437b-ad33-a62467441410",
+        "outcome": "refused",
+        "code": "ide_operation_failed",
+        "reason": "debug adapter /usr/bin/false is not loaded; refused rather than stubbing a session"
+      },
+      "effect": "debug.start is refused by the host while no adapter is loaded"
+    },
+    {
+      "id": "macos_developer_mode_disabled",
+      "observed": "DevToolsSecurity -status: Developer mode is currently disabled.; an earlier lldb --batch launch of a cc -g -O0 program failed: attach failed ... could not pause execution",
+      "effect": "even a supervisor-loaded lldb-dap cannot launch or stop a debuggee on this machine"
+    }
+  ],
+  "not_run": [
+    "stopped at breakpoint",
+    "frames/variables readback",
+    "step over",
+    "continue/pause/step in/step out",
+    "stop",
+    "frame -> Editor reveal"
+  ]
+}

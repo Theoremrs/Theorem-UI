@@ -1,0 +1,11 @@
+{
+  "observed_at": "2026-12-08T06:34:34.064Z",
+  "readback_class": [
+    "fs"
+  ],
+  "source": "filesystem:/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/no-theia-32e0e5c5.txt",
+  "raw": {
+    "path": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/no-theia-32e0e5c5.txt",
+    "bytes_base64": "c2F2ZWQtMDYxIElERS0wNjEgMzJlMGU1YzUK"
+  }
+}

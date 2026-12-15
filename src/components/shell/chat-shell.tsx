@@ -41,16 +41,24 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
 import type { CSSProperties } from 'react'
 
 import { ActivityView } from '@/components/activity/activity-view'
+import { useActivityView } from '@/lib/workbench/activity/arrangement'
+import { WorkspaceOriginHeader } from '@/components/workbench/originating-work-bar'
 import { useAgentIdentityControl } from '@/components/agent/agent-profile-dialog'
 import { ModePage } from '@/components/pages/mode-page'
-import { IdePageShown, OnIdePage } from '@/components/ide/ide-page'
-import { IdeStatusBar } from '@/components/ide/ide-status-bar'
+import {
+  CodeCompactHeaderContext,
+  CodePageShown,
+  useCodeHeaderClaimed,
+} from '@/components/code/code-page-context'
+import type { CodeCompactHeaderSlot } from '@/components/code/code-page-context'
+import { CodeSearchEverywhere } from '@/components/code/search-everywhere'
 
 const Workbench = lazy(() =>
   import('@/components/workbench/workbench').then((module) => ({
@@ -88,7 +96,7 @@ function ChatHeader({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       <h1 className="min-w-0 truncate px-2 text-sm text-ink-muted">
         {mode === 'chat' ? title || 'New chat' : modeLabel(mode)}
       </h1>
-      <div className="ms-auto">
+      <div className="appearance-compact-theme ms-auto">
         <ThemeToggle />
       </div>
     </header>
@@ -135,7 +143,11 @@ function NavigationDrawer({
 }
 
 /** What the dock beside the context panel shows. */
-type DockRoute = { projectId: string; threadId: string | undefined }
+type DockRoute = {
+  projectId: string
+  threadId: string | undefined
+  compactHeader?: CodeCompactHeaderSlot | null
+}
 const DockRouteContext = createContext<DockRoute | null>(null)
 
 /**
@@ -155,9 +167,9 @@ const HIDDEN_LAYER = 'invisible opacity-0'
 function DockView() {
   const route = useContext(DockRouteContext)
   if (!route) throw new Error('DockView renders inside the desktop sheet')
-  const ide = useShellMode() === 'ide'
-  const [ideLoaded, setIdeLoaded] = useState(ide)
-  if (ide && !ideLoaded) setIdeLoaded(true)
+  const code = useShellMode() === 'code'
+  const [codeLoaded, setCodeLoaded] = useState(code)
+  if (code && !codeLoaded) setCodeLoaded(true)
   return (
     // The bottom workspace overlays the full frame. Keep the conversation's
     // composer above it while the sidebar retains its full height.
@@ -167,22 +179,27 @@ function DockView() {
       className="relative h-full pb-(--workbench-reserve,0px)"
     >
       {/* Dockview layers its panels with z-index; isolate keeps them under the page. */}
-      <div inert={ide} className={cn('isolate h-full', ide && HIDDEN_LAYER)}>
+      <div inert={code} className={cn('isolate h-full', code && HIDDEN_LAYER)}>
         <DockShell projectId={route.projectId} threadId={route.threadId} />
       </div>
-      {ideLoaded && (
+      {codeLoaded && (
         <div
-          inert={!ide}
+          inert={!code}
           className={cn(
-            'absolute inset-x-0 top-0 bottom-(--workbench-reserve,0px)',
-            !ide && HIDDEN_LAYER,
+            'absolute inset-x-0 top-0 bottom-(--workbench-reserve,0px) flex flex-col',
+            !code && HIDDEN_LAYER,
           )}
         >
-          <OnIdePage value>
-            <IdePageShown value={ide}>
-              <ModePage mode="ide" />
-            </IdePageShown>
-          </OnIdePage>
+          <div className="min-h-0 flex-1">
+            <CodePageShown value={code}>
+              <CodeCompactHeaderContext.Provider
+                value={route.compactHeader ?? null}
+              >
+                <ModePage mode="code" />
+              </CodeCompactHeaderContext.Provider>
+            </CodePageShown>
+          </div>
+          {code && <CodeSearchEverywhere />}
         </div>
       )}
       {/* Last, so the scene a focused artifact opens stands over the
@@ -227,8 +244,11 @@ function SheetSplit({
 }: DockRoute & { onOpenSidebar: () => void }) {
   // The Vault covers the split, and the rail's button drives its own side
   // panel, so the split underneath keeps Chat's panel.
-  const panelMode = navigatorMode(useShellMode())
+  const shellMode = useShellMode()
+  const code = shellMode === 'code'
+  const panelMode = navigatorMode(shellMode)
   const panelOpen = useShell((s) => !s.panelCollapsed[panelMode])
+  const codeHeaderClaimed = useCodeHeaderClaimed()
   const [split, setSplit] = useState<SplitviewApi>()
   const host = useRef<HTMLDivElement>(null)
   const lastFocus = useRef<{ element: HTMLElement; inShell: boolean } | null>(
@@ -350,24 +370,43 @@ function SheetSplit({
     return () => listener.dispose()
   }, [split])
 
+  const compactHeaderNeeded = overlay || !panelOpen
+  const handleCompactOpenSidebar = useCallback(() => {
+    if (overlay) onOpenSidebar()
+    else useShell.getState().setPanelOpen(panelMode, true)
+  }, [overlay, onOpenSidebar, panelMode])
+  const codeCompactHeader = useMemo<CodeCompactHeaderSlot | null>(
+    () =>
+      code && compactHeaderNeeded
+        ? {
+            render: () => (
+              <ChatHeader onOpenSidebar={handleCompactOpenSidebar} />
+            ),
+          }
+        : null,
+    [code, compactHeaderNeeded, handleCompactOpenSidebar],
+  )
+  const dockRoute = useMemo<DockRoute>(
+    () => ({
+      projectId: route.projectId,
+      threadId: route.threadId,
+      compactHeader: codeCompactHeader,
+    }),
+    [route.projectId, route.threadId, codeCompactHeader],
+  )
+
   return (
-    <DockRouteContext.Provider value={route}>
+    <DockRouteContext.Provider value={dockRoute}>
       <div
         ref={host}
         className="flex h-full min-w-0 flex-col"
         data-appearance-part="shell-allocation"
       >
-        {(overlay || !panelOpen) && (
+        {compactHeaderNeeded && !(code && codeHeaderClaimed) && (
           <div className="appearance-compact-header">
             {/* With room to dock it, the panel comes back docked; only a
                 sheet too narrow for it takes the drawer. */}
-            <ChatHeader
-              onOpenSidebar={
-                overlay
-                  ? onOpenSidebar
-                  : () => useShell.getState().setPanelOpen(panelMode, true)
-              }
-            />
+            <ChatHeader onOpenSidebar={handleCompactOpenSidebar} />
           </div>
         )}
         <div className="min-h-0 flex-1">
@@ -405,9 +444,13 @@ function DesktopShell(route: DockRoute) {
   } = useWorkbenchPlacement()
   useWorkbenchShortcut(toggleWorkbench)
   const full = requestedPlacement === 'full'
+  const activityOpen = useActivityView((s) => s.open)
   // Only the docked right placement takes space in the frame's row.
   const dockedSide = useShell(
-    (s) => placement === 'side' && s.workbenchAttachment === 'docked',
+    (s) =>
+      placement === 'side' &&
+      !activityOpen &&
+      s.workbenchAttachment === 'docked',
   )
   // The row the workbench writes its sizes to (workbench-dock.tsx), kept as
   // the element so the workbench has it in its first layout effects.
@@ -467,7 +510,6 @@ function DesktopShell(route: DockRoute) {
   const setDrawerOpen = (open: boolean) => setDrawerView(open ? view : null)
   if (drawerView !== null && drawerView !== view) setDrawerView(null)
   const vault = mode === 'vault'
-  const ide = mode === 'ide'
   // An expanded artifact cabinet covers the workspace: what it dims is inert.
   const covered = useCabinetExpanded()
   const [vaultLoaded, setVaultLoaded] = useState(vault)
@@ -510,18 +552,15 @@ function DesktopShell(route: DockRoute) {
             className="sheet relative h-full overflow-hidden rounded-xl bg-sheet shadow-sheet"
           >
             {/* Dockview layers its panels with z-index; isolate keeps them under the Vault. */}
-            <div inert={vault} className="isolate flex h-full flex-col">
-              <div className="min-h-0 flex-1">
-                {/* The field runs under the panel as well as the conversation,
-                  while the conversation is the sheet's view. */}
-                <LifeSheet active={mode === 'chat' && !full}>
-                  <SheetSplit
-                    {...route}
-                    onOpenSidebar={() => setDrawerOpen(true)}
-                  />
-                </LifeSheet>
-              </div>
-              {ide && <IdeStatusBar />}
+            <div inert={vault} className="isolate h-full">
+              {/* The field runs under the panel as well as the conversation,
+                while the conversation is the sheet's view. */}
+              <LifeSheet active={mode === 'chat' && !full}>
+                <SheetSplit
+                  {...route}
+                  onOpenSidebar={() => setDrawerOpen(true)}
+                />
+              </LifeSheet>
             </div>
             {vaultLoaded && (
               <div
@@ -555,28 +594,33 @@ function DesktopShell(route: DockRoute) {
         </div>
         {workbenchMounted && (
           <WorkbenchDock
-            placement={requestedPlacement}
+            placement={activityOpen && !full ? undefined : requestedPlacement}
             frame={frame}
             activityHost={activitySlot?.host}
             activityShown={activitySlot?.shown}
           >
             {({ shown, companion, immersive }) => (
-              <Suspense
-                fallback={
-                  <p role="status" className="p-3 text-sm">
-                    Opening workspace…
-                  </p>
-                }
-              >
-                <Workbench
-                  key={route.projectId}
-                  projectId={route.projectId}
-                  shown={shown}
-                  companion={companion}
-                  immersive={immersive}
-                  focusOnMount={!activitySlot}
-                />
-              </Suspense>
+              <div className="flex h-full min-h-0 flex-col">
+                {!activitySlot && <WorkspaceOriginHeader />}
+                <div className="min-h-0 flex-1">
+                  <Suspense
+                    fallback={
+                      <p role="status" className="p-3 text-sm">
+                        Opening workspace…
+                      </p>
+                    }
+                  >
+                    <Workbench
+                      key={route.projectId}
+                      projectId={route.projectId}
+                      shown={shown}
+                      companion={companion}
+                      immersive={immersive}
+                      focusOnMount={!activitySlot}
+                    />
+                  </Suspense>
+                </div>
+              </div>
             )}
           </WorkbenchDock>
         )}

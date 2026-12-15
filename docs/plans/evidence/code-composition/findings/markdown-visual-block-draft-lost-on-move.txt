@@ -1,0 +1,36 @@
+# Finding (not fixed here): a Markdown Visual-mode block draft is lost when its Editor panel moves.
+# Captured from /story/code-composition-split with a temporary `performed` log on the fixture host
+# (effect kind, resource, payload) and a Playwright script: double press README.md in Files, type
+# "draft-068 " (the Markdown panel opens it in Visual mode, the typing goes into an open block),
+# then take the moved arrangement ("Show it").
+# Raw lines below: no documentEdit reaches the documents owner while the block is open; on teardown
+# MarkdownPanel::teardown keeps the block in `Drafts` (terminal/crates/workbench-markdown-panel/src/
+# panel/mod.rs:666), but mount_panel builds new factories per mount (terminal/src/workbench.rs:754,
+# Core::single_panel -> factories_with -> markdown_panel::register -> Drafts::new()), so the store dies
+# with the old mount. The new mount is kind "document" (EditorModule's PanelSurface), restores the
+# path, opens README.md in Source mode at the owner's text, and the draft is gone.
+# A source file (Cargo.toml) typed in the same Editor sends documentEdit per keystroke to the owner
+# and survives the same move: that is what the code-composition-split oracle checks.
+FX documentOpen {"type":"document","workspace":"story-workspace","resourceId":"src/main.rs"} {}
+FX languageDiagnostics {"type":"document","workspace":"story-workspace","resourceId":"src/main.rs"} {}
+FX documentClose {"type":"document","workspace":"story-workspace","resourceId":"src/main.rs"} {}
+FX documentOpen {"type":"document","workspace":"story-workspace","resourceId":"README.md"} {}
+--- typing
+{
+  mod: 'true',
+  active: 'Editor (main.rs) input',
+  path: 'README.md',
+  labels: [ 'Editor (main.rs) input' ],
+  text: '[Visual Alt+1] [Source Alt+2] [Split Alt+3] [Preview Alt+4]         \n' +
+    '▏# Story workspacedraft-068                        '
+}
+--- move
+FX documentClose {"type":"document","workspace":"story-workspace","resourceId":"README.md"} {}
+FX documentOpen {"type":"document","workspace":"story-workspace","resourceId":"README.md"} {}
+FX languageDiagnostics {"type":"document","workspace":"story-workspace","resourceId":"README.md"} {}
+{
+  path: 'README.md',
+  mod: 'false',
+  text: '1 # Story workspace                                                 \n' +
+    '2                                                  '
+}

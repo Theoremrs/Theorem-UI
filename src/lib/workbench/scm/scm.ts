@@ -53,6 +53,10 @@ export interface ChangeEntry {
 export interface ScmStatusResult extends Stated {
   branch: string | null
   head: string
+  /** Full HEAD commit oid reported by the host when available. */
+  headOid?: string
+  /** Authoritative index tree oid (`git write-tree`) reported by the host. */
+  indexTree?: string
   /** A path changed on both sides is in `staged` and in `unstaged`. */
   staged: ChangeEntry[]
   unstaged: ChangeEntry[]
@@ -76,6 +80,11 @@ export interface DiffResult extends Stated {
   path?: string
   staged: boolean
   commit?: string
+  base?: string
+  baseCommit?: string
+  mergeBase?: boolean
+  /** Host-computed SHA-256 hex digest of the raw patch bytes for atomic discard guards. */
+  patchSha256?: string
   /** Unified diff text. */
   text: string
   hunks: DiffHunk[]
@@ -120,15 +129,19 @@ export interface ConflictSides {
   theirs?: string
   /** A stage is not valid UTF-8, so the host sent no text for any side. */
   binary?: boolean
+  /** Host-computed SHA-256 digest of the index conflict stages for atomic resolve guards. */
+  conflictHash?: string
 }
 
 /**
- * What a person reviewed before committing: the head, the staged rows and the staged diff,
- * reduced to a digest. The host reports no index generation or tree id, so this is built
- * from reads (`scm.status`, `scm.diff` staged) and compared by another read at commit time.
+ * What a person reviewed before committing: the head, the staged rows, the staged diff
+ * digest, and (when reported by the host) the authoritative full HEAD oid and index tree
+ * oid so `scm.commit` enforces the precondition atomically on the host (CODE-07, AC-10).
  */
 export interface IndexReview {
   head: string
+  headOid?: string
+  indexTree?: string
   /** The staged paths, so a mismatch can say what moved. */
   staged: string[]
   digest: string
@@ -140,9 +153,14 @@ interface Request {
 
 export interface Scm {
   status: (request: Request) => Promise<Completion<ScmStatusResult>>
-  /** The working tree against the index, or (`staged`) the index against HEAD. */
+  /** The working tree against the index, (`staged`) the index against HEAD, or against a `base` ref / `mergeBase`. */
   diff: (
-    request: Request & { path?: string; staged: boolean },
+    request: Request & {
+      path?: string
+      staged: boolean
+      base?: string
+      mergeBase?: boolean
+    },
   ) => Promise<Completion<DiffResult>>
   /**
    * One commit's diff. The host's `scm.diff` takes no commit today, so the
@@ -162,9 +180,9 @@ export interface Scm {
   unstage: (
     request: Request & { paths: string[] },
   ) => Promise<Completion<Stated & { paths: string[] }>>
-  /** Destructive: returns the working-tree change to the index. Its own call; the result's `restoreId` brings it back through `restore`. */
+  /** Destructive: returns the working-tree change to the index. Carries optional `expectedPatchSha256` for atomic host verification (CODE-07). */
   discard: (
-    request: Request & { path: string },
+    request: Request & { path: string; expectedPatchSha256?: string },
   ) => Promise<Completion<Stated & { path: string; restoreId: string }>>
   restore: (
     request: Request & { restoreId: string },
@@ -258,6 +276,8 @@ function sidesOf(
     // A binary side is only present or absent: present is the empty string, never its bytes.
     if (typeof text === 'string') sides[side] = binary ? '' : text
   }
+  const conflictHash = str(body.conflict_hash)
+  if (conflictHash) sides.conflictHash = conflictHash
   return sides
 }
 
@@ -313,6 +333,8 @@ export async function reviewOf(
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
   return {
     head: status.head,
+    ...(status.headOid !== undefined ? { headOid: status.headOid } : {}),
+    ...(status.indexTree !== undefined ? { indexTree: status.indexTree } : {}),
     staged: status.staged.map((entry) => entry.path),
     digest: await digestOf([status.head, rows, stagedDiff]),
   }
@@ -393,9 +415,13 @@ export function createScm(env: Environment<ScmClient>): Scm {
 
   function statusOfAnswer(answer: unknown): ScmStatusResult {
     const body = raw(answer)
+    const headOid = str(body.head_oid)
+    const indexTree = str(body.index_tree)
     const result: ScmStatusResult = {
       branch: typeof body.branch === 'string' ? body.branch : null,
       head: str(body.head) ?? '',
+      ...(headOid !== undefined ? { headOid } : {}),
+      ...(indexTree !== undefined ? { indexTree } : {}),
       staged: [],
       unstaged: [],
       untracked: [],
@@ -440,11 +466,26 @@ export function createScm(env: Environment<ScmClient>): Scm {
 
   function diffOfAnswer(
     answer: unknown,
-    base: { path?: string; staged: boolean; commit?: string },
+    base: {
+      path?: string
+      staged: boolean
+      commit?: string
+      base?: string
+      mergeBase?: boolean
+    },
   ): DiffResult {
     const body = raw(answer)
+    const patchSha256 = str(body.patch_sha256)
+    const resolvedBase = str(body.base) ?? base.base
+    const baseCommit = str(body.base_commit)
+    const mergeBase =
+      typeof body.merge_base === 'boolean' ? body.merge_base : base.mergeBase
     return stated(body, {
       ...base,
+      ...(resolvedBase !== undefined ? { base: resolvedBase } : {}),
+      ...(baseCommit !== undefined ? { baseCommit } : {}),
+      ...(mergeBase !== undefined ? { mergeBase } : {}),
+      ...(patchSha256 !== undefined ? { patchSha256 } : {}),
       text: str(body.diff) ?? '',
       hunks: hunksOf(body.hunks),
     })
@@ -504,10 +545,14 @@ export function createScm(env: Environment<ScmClient>): Scm {
         statusOfAnswer,
       ),
 
-    async diff({ requestId, path, staged }) {
+    async diff({ requestId, path, staged, base, mergeBase }) {
       if (path !== undefined && outsideWorkspace(path)) {
         return outside(requestId, path)
       }
+      const body: Record<string, unknown> = { staged }
+      if (path !== undefined) body.path = path
+      if (base !== undefined) body.base = base
+      if (mergeBase !== undefined) body.merge_base = mergeBase
       return ask(
         requestId,
         'scm.diff',
@@ -515,9 +560,9 @@ export function createScm(env: Environment<ScmClient>): Scm {
         (headers) =>
           scm().diff({
             ...headers,
-            body: path === undefined ? { staged } : { path, staged },
+            body: body,
           }),
-        (answer) => diffOfAnswer(answer, { path, staged }),
+        (answer) => diffOfAnswer(answer, { path, staged, base, mergeBase }),
         true,
       )
     },
@@ -593,13 +638,24 @@ export function createScm(env: Environment<ScmClient>): Scm {
     unstage: ({ requestId, paths }) =>
       pathsCall(requestId, 'scm.unstage', paths),
 
-    async discard({ requestId, path }) {
+    async discard({ requestId, path, expectedPatchSha256 }) {
       if (outsideWorkspace(path)) return outside(requestId, path)
+      const body: Record<string, unknown> = { path }
+      if (expectedPatchSha256 !== undefined) {
+        body.expected_patch_sha256 = expectedPatchSha256
+      }
       const done = await ask(
         requestId,
         'scm.discard',
         true,
-        (headers) => scm().discard({ ...headers, body: { path } }, once),
+        (headers) =>
+          scm().discard(
+            {
+              ...headers,
+              body: body,
+            },
+            once,
+          ),
         (answer) => ({ answer, restoreId: str(raw(answer).restore_id) }),
       )
       if (done.outcome !== 'accepted') return done
@@ -693,6 +749,15 @@ export function createScm(env: Environment<ScmClient>): Scm {
           )
         }
       }
+      const commitBody: Record<string, unknown> = amend
+        ? { message, amend: true }
+        : { message }
+      if (reviewed?.headOid !== undefined) {
+        commitBody.expected_head = reviewed.headOid
+      }
+      if (reviewed?.indexTree !== undefined) {
+        commitBody.expected_index_tree = reviewed.indexTree
+      }
       return ask(
         requestId,
         'scm.commit',
@@ -701,7 +766,7 @@ export function createScm(env: Environment<ScmClient>): Scm {
           scm().commit(
             {
               ...headers,
-              body: amend ? { message, amend: true } : { message },
+              body: commitBody,
             },
             once,
           ),
@@ -817,11 +882,22 @@ export function createScm(env: Environment<ScmClient>): Scm {
           )
         }
       }
+      const resolveBody: Record<string, unknown> = { ...resolution }
+      if (shown?.conflictHash !== undefined) {
+        resolveBody.expected_conflict_hash = shown.conflictHash
+      }
       return ask(
         requestId,
         'scm.resolve',
         true,
-        (headers) => scm().resolve({ ...headers, body: resolution }, once),
+        (headers) =>
+          scm().resolve(
+            {
+              ...headers,
+              body: resolveBody as unknown as ScmResolveRequest,
+            },
+            once,
+          ),
         (answer) => stated(answer, { path }),
         true,
       )

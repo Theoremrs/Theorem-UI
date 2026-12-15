@@ -1,0 +1,26 @@
+{
+  "observed_at": "2026-12-06T06:47:06.485Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner:http://localhost:3181/graphql dependencyWatch(deps-eb426be5)",
+  "raw": {
+    "errors": [
+      {
+        "message": "dependency_watch_not_in_scope",
+        "locations": [
+          {
+            "line": 1,
+            "column": 28
+          }
+        ],
+        "path": [
+          "dependencyWatch"
+        ],
+        "extensions": {
+          "code": "graphql_error"
+        }
+      }
+    ]
+  }
+}

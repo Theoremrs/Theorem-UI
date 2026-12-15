@@ -1,0 +1,36 @@
+{
+  "observed_at": "2026-12-06T06:36:19.518Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner:http://localhost:3181/graphql dependencyWatch(deps-13dc9bbe)",
+  "raw": {
+    "data": {
+      "dependencyWatch": {
+        "tenant": "claude-e2e",
+        "topic_id": "deps-13dc9bbe",
+        "object_ref": {
+          "kind": "file",
+          "workspaceId": "chatproj_sha256-d1cbee6130fa207b74947acab",
+          "path": "deps-13dc9bbe.toml"
+        },
+        "operator": "semantic_filter",
+        "status": "stale",
+        "live_basis": "sha256:fbc17cf1f03506cf507c18c232721b0edbab8c522df5b6383189f3c12f35d183",
+        "live_error": null,
+        "state": {
+          "generation": 0,
+          "desired_basis": null,
+          "committed_basis": null,
+          "phase": "idle",
+          "pending_since_ms": null,
+          "committed_at_ms": null,
+          "last_failure": null
+        },
+        "result": null,
+        "receipt": null,
+        "history": []
+      }
+    }
+  }
+}

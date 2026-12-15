@@ -39,9 +39,13 @@ export function ArtifactWorkspace({
       className="relative flex h-dvh min-h-0 flex-col bg-canvas text-ink"
     >
       {/* The scene is the column, edge to edge, above the conversation it took
-          the workspace from (z-1, under the composer float's z-31). */}
+          the workspace from (z-1, under the composer float's z-31). The
+          concealed thread sits inside its own isolated stacking context so
+          sticky rails or markers never bleed over the live stage. */}
       <div className="absolute inset-0 z-1">{scene}</div>
-      <Thread concealed autoFocus={false} />
+      <div className="isolate z-0 h-full min-h-0">
+        <Thread concealed autoFocus={false} />
+      </div>
       <ComposerFloatHost />
     </div>
   )

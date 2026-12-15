@@ -72,13 +72,17 @@ export const toBox = (rect: Cells, cell: CellSize): Box => ({
  * The frame the core last drew and the measured cell, followed each animation frame. The core
  * answers only when the panes moved (an epoch), so a still workspace costs a call and a compare.
  */
-export function useLayoutGeometry(host: GeometryHost | undefined) {
+export function useLayoutGeometry(
+  host: GeometryHost | undefined,
+  active = true,
+) {
   const [geometry, setGeometry] = useState<LayoutGeometry>()
   const [cell, setCell] = useState<CellSize>()
   useEffect(() => {
-    if (!host) return
+    if (!host || !active) return
     let epoch = 0
     let frame = 0
+    let lastCellJson = ''
     const tick = () => {
       const json = host.layout_geometry(epoch)
       if (json) {
@@ -90,7 +94,8 @@ export function useLayoutGeometry(host: GeometryHost | undefined) {
         setGeometry(next.geometry)
       }
       const measured = host.cell_size()
-      if (measured) {
+      if (measured && measured !== lastCellJson) {
+        lastCellJson = measured
         const next = JSON.parse(measured) as CellSize
         setCell((held) =>
           held && held.width === next.width && held.height === next.height
@@ -102,6 +107,6 @@ export function useLayoutGeometry(host: GeometryHost | undefined) {
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [host])
+  }, [host, active])
   return { geometry, cell }
 }

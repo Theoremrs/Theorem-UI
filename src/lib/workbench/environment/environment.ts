@@ -28,7 +28,8 @@ export interface HostClient {
   documentSessions: Pick<
     TheoremClient['documentSessions'],
     'open' | 'edit' | 'save' | 'close' | 'head' | 'reconcile'
-  >
+  > &
+    Partial<Pick<TheoremClient['documentSessions'], 'history'>>
   ide: {
     scm: Pick<
       TheoremClient['ide']['scm'],

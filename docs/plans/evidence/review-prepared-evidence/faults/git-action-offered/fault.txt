@@ -1,0 +1,11 @@
+fault: git-action-offered
+file: src/components/code/prepared-evidence.tsx
+--- replaced
+          {run?.state === 'running' ? 'Running…' : 'Run now'}
+        </Button>
+--- with
+          {run?.state === 'running' ? 'Running…' : 'Run now'}
+        </Button>
+        <Button variant="outline" size="xs" data-watch-stage="">
+          Stage
+        </Button>

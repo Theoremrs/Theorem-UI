@@ -52,11 +52,11 @@ pub use icons::{ICON_WIDTH, Icon, PlacedIcon, file_icon, put_icon, take_icons};
 pub(crate) use ids::string_id;
 pub use ids::{
     ActionId, Actor, Capability, EffectId, EffectIds, Generation, PanelInstanceId, PanelKind,
-    ResourceKind, ResourceRef, Revision, WorkspaceIdentity,
+    ResourceKind, ResourceRef, Revision, WorkspaceIdentity, client_scoped,
 };
 pub use model::{
-    AppearanceRequest, Counters, Focus, FollowStatus, Model, Notice, RestoreError, TabDrop,
-    Viewport,
+    AppearanceRequest, Counters, Focus, FollowStatus, HostEvent, Model, Notice, RestoreError,
+    SurfaceMode, TabDrop, Viewport,
 };
 pub use msg::{DockMsg, Inbound, Msg, Pointer};
 pub use notice::{NoticeLine, NoticeSeverity};

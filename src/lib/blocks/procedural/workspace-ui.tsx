@@ -45,7 +45,8 @@ import type {
   ArtifactThemeId,
   ExclusionBox,
 } from './interaction-profile'
-import { ProceduralWebGLRenderer } from './webgl-renderer'
+import { ProceduralPlayCanvasRenderer } from './playcanvas-renderer'
+import type { ProceduralPresentationMode } from './playcanvas-renderer'
 import type { ProceduralRenderReceipt } from './webgl-renderer'
 import type { ExtensionEditPlan, ProceduralWorld } from './world'
 import type {
@@ -92,6 +93,10 @@ export interface ProceduralStageViewProps {
   readonly onResetView?: (world: ProceduralWorld) => void
   /** Optional quiet subject hint displayed only before selection. */
   readonly subjectHint?: string
+  /** Initial PlayCanvas / textmode presentation mode (default: 'shaded'). */
+  readonly initialPresentationMode?: ProceduralPresentationMode
+  /** Optional callback receiving each live PlayCanvas render receipt. */
+  readonly onRenderReceipt?: (receipt: ProceduralRenderReceipt) => void
 }
 
 type ActivePanelId =
@@ -192,6 +197,12 @@ interface TheoremBridge {
             | { ok: false; reason: string }
           >,
     ) => () => void
+    registerDeltaExporter?: (
+      exporter: (sinceSeq: number) => Array<Record<string, unknown>>,
+    ) => () => void
+    registerDeltaApplier?: (
+      applier: (deltas: Array<Record<string, unknown>>) => { appliedDeltaIds: Array<string> },
+    ) => () => void
   }
   construction?: {
     register?: (
@@ -201,11 +212,17 @@ interface TheoremBridge {
           | 'set_params'
           | 'prepare'
           | 'activate'
+          | 'cancel_prepared'
           | 'extract_component'
           | 'install_component'
         nodeId?: string
         params?: Record<string, unknown>
         label?: string
+        expectedRevision?: number
+        expectedBindingRevision?: string
+        writeSet?: Array<string>
+        operationKey?: string
+        legacyMode?: boolean
         plan?: Record<string, unknown>
         preparedId?: string
         opType?: string
@@ -225,6 +242,10 @@ const FAMILY_ACCENT: Record<OperatorFamily, string> = {
   CAMERA: '#a78bfa',
   RENDER: '#34d399',
   COMP: '#fb7185',
+  FIELD: '#06b6d4',
+  MEDIA: '#ec4899',
+  DATA: '#60a5fa',
+  STYLE: '#c084fc',
 }
 
 function getTheoremBridge(): TheoremBridge | undefined {
@@ -350,6 +371,8 @@ export function ProceduralStageView({
   initialLayout,
   onResetView,
   subjectHint,
+  initialPresentationMode = 'shaded',
+  onRenderReceipt,
 }: ProceduralStageViewProps) {
   const scopeId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -357,7 +380,11 @@ export function ProceduralStageView({
   const dockRef = useRef<HTMLElement | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
-  const rendererRef = useRef<ProceduralWebGLRenderer | null>(null)
+  const rendererRef = useRef<ProceduralPlayCanvasRenderer | null>(null)
+  const onRenderReceiptRef = useRef(onRenderReceipt)
+  onRenderReceiptRef.current = onRenderReceipt
+  const [presentationMode, setPresentationMode] = useState<ProceduralPresentationMode>(initialPresentationMode)
+  const [renderEngine, setRenderEngine] = useState<'playcanvas' | 'webgl2-fallback'>('playcanvas')
   const focusReturnRef = useRef<HTMLElement | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const lastPanelTriggerRectRef = useRef<DOMRect | null>(null)
@@ -567,8 +594,26 @@ export function ProceduralStageView({
         stateDigest: latestEval.stateDigest,
         payload: {
           package: world.exportPackage(),
+          deltaSeqWatermark: world.currentDeltaSeq,
         },
       }
+    })
+    const unregDeltaExport = handoff.registerDeltaExporter?.((sinceSeq) =>
+      world.exportDeltasSince(sinceSeq) as unknown as Array<Record<string, unknown>>,
+    )
+    const unregDeltaApply = handoff.registerDeltaApplier?.((deltas) => {
+      const res = world.applyHandoffDeltas(
+        deltas as unknown as ReadonlyArray<import('./types').ProceduralMutationDelta>,
+      )
+      const renderer = rendererRef.current
+      if (renderer) {
+        const latest = world.getLatestEvaluation()
+        lastRenderReceiptRef.current = renderer.render(
+          latest.composite,
+          (id) => world.getAsset(id)?.dataUrl,
+        )
+      }
+      return res
     })
     const unregAdopt = handoff.registerAdopter?.((snapshot) => {
       const outcome = world.adoptHandoff(snapshot)
@@ -600,6 +645,8 @@ export function ProceduralStageView({
     return () => {
       unregExport?.()
       unregAdopt?.()
+      unregDeltaExport?.()
+      unregDeltaApply?.()
     }
   }, [world])
 
@@ -671,6 +718,49 @@ export function ProceduralStageView({
               reason: 'world.set_params requires nodeId and params.',
             }
           }
+          const hasFence =
+            request.expectedRevision !== undefined ||
+            request.expectedBindingRevision !== undefined ||
+            request.operationKey !== undefined ||
+            request.writeSet !== undefined
+          if (hasFence) {
+            const fenced = world.setNodeParamsFenced(request.nodeId, request.params, {
+              label: request.label,
+              expectedRevision: request.expectedRevision,
+              expectedBindingRevision: request.expectedBindingRevision,
+              writeSet: request.writeSet,
+              operationKey: request.operationKey,
+              legacyMode: request.legacyMode,
+            })
+            if (fenced.status !== 'applied' && fenced.status !== 'already-applied') {
+              return {
+                ok: false,
+                status: fenced.status,
+                reason: fenced.reason,
+                worldId: world.worldId,
+                instanceId: world.instanceId,
+                revision: fenced.revision,
+                activeBindingRevision: fenced.activeBindingRevision,
+              }
+            }
+            const receipt = rerenderNow()
+            const latest = world.getLatestEvaluation()
+            return {
+              ok: true,
+              status: fenced.status,
+              worldId: world.worldId,
+              instanceId: world.instanceId,
+              revision: world.revision,
+              activeBindingRevision: world.activeBindingRevision,
+              stateDigest: latest.stateDigest,
+              data: {
+                nodeId: request.nodeId,
+                deltaId: fenced.deltaId,
+                params: world.getNode(request.nodeId)?.params ?? null,
+                renderer: receipt,
+              },
+            }
+          }
           world.setNodeParams(request.nodeId, request.params, request.label)
           const receipt = rerenderNow()
           const latest = world.getLatestEvaluation()
@@ -687,6 +777,24 @@ export function ProceduralStageView({
               params: world.getNode(request.nodeId)?.params ?? null,
               renderer: receipt,
             },
+          }
+        }
+        case 'cancel_prepared': {
+          if (!request.preparedId) {
+            return {
+              ok: false,
+              status: 'invalid',
+              reason: 'world.cancel_prepared requires preparedId.',
+            }
+          }
+          const cancelled = world.cancelPreparedExtension(request.preparedId)
+          return {
+            ok: cancelled.status === 'cancelled',
+            status: cancelled.status,
+            worldId: world.worldId,
+            instanceId: world.instanceId,
+            revision: world.revision,
+            activeBindingRevision: world.activeBindingRevision,
           }
         }
         case 'prepare': {
@@ -718,8 +826,8 @@ export function ProceduralStageView({
               reason: 'world.activate requires preparedId.',
             }
           }
-          const outcome = world.activateExtension(request.preparedId)
-          if (outcome.status !== 'applied') {
+          const outcome = world.activateExtension(request.preparedId, request.operationKey)
+          if (outcome.status !== 'applied' && outcome.status !== 'activated' && outcome.status !== 'already-applied') {
             return {
               ok: false,
               status: outcome.status,
@@ -735,7 +843,7 @@ export function ProceduralStageView({
           const latest = world.getLatestEvaluation()
           return {
             ok: true,
-            status: 'applied',
+            status: outcome.status === 'already-applied' ? 'already-applied' : 'applied',
             worldId: world.worldId,
             instanceId: world.instanceId,
             revision: outcome.constructionRevision,
@@ -807,8 +915,14 @@ export function ProceduralStageView({
     const container = containerRef.current
     if (!canvas || !container) return
 
-    const renderer = new ProceduralWebGLRenderer(canvas)
+    const renderer = new ProceduralPlayCanvasRenderer(canvas, {
+      presentationMode,
+      onAsciiReady: () => {
+        setVersion((v) => v + 1)
+      },
+    })
     rendererRef.current = renderer
+    setRenderEngine(renderer.getEngine())
 
     const assetsToLoad = world.listAssets().filter((a) => Boolean(a.dataUrl))
     assetsSettledRef.current = assetsToLoad.length === 0
@@ -835,6 +949,7 @@ export function ProceduralStageView({
         (id) => world.getAsset(id)?.dataUrl,
       )
       lastRenderReceiptRef.current = receipt
+      onRenderReceiptRef.current?.(receipt)
       maybeAnnounceSceneReady(receipt, true)
     }
 
@@ -894,17 +1009,19 @@ export function ProceduralStageView({
     return () => ro.disconnect()
   }, [])
 
-  // Re-render WebGL2 scene whenever evaluated composite updates
+  // Re-render PlayCanvas / textmode scene whenever evaluated composite or presentation mode updates
   useEffect(() => {
     const renderer = rendererRef.current
     if (!renderer) return
+    renderer.setPresentationMode(presentationMode)
     const receipt = renderer.render(
       evaluation.composite,
       (id) => world.getAsset(id)?.dataUrl,
     )
     lastRenderReceiptRef.current = receipt
+    onRenderReceiptRef.current?.(receipt)
     maybeAnnounceSceneReady(receipt, true)
-  }, [evaluation, world, viewport, maybeAnnounceSceneReady])
+  }, [evaluation, world, viewport, presentationMode, maybeAnnounceSceneReady])
 
   // Single shared playback loop (never advances per view; reducedMotion slows/pauses cleanly)
   useEffect(() => {
@@ -1579,6 +1696,8 @@ export function ProceduralStageView({
       ref={containerRef}
       className={scopedClass}
       data-procedural-stage="ready"
+      data-render-engine={renderEngine}
+      data-presentation-mode={presentationMode}
       data-interaction-profile="0.1"
       data-theme={appearance.theme}
       data-reduced-motion={String(appearance.reducedMotion)}
@@ -3045,6 +3164,34 @@ export function ProceduralStageView({
 
           <div style={{ padding: '4px 10px 6px' }}>
             <div style={{ fontSize: 12, color: tokens.muted, marginBottom: 6 }}>
+              Presentation (PlayCanvas / textmode.js)
+            </div>
+            {(
+              [
+                ['shaded', 'Shaded 3D'],
+                ['raster-ascii', 'Raster ASCII'],
+                ['semantic-glyphs', 'Semantic Glyphs'],
+              ] as ReadonlyArray<readonly [ProceduralPresentationMode, string]>
+            ).map(([modeId, modeLabel]) => (
+              <label key={modeId} className="ap-choice" style={{ ...choiceRowStyle, minHeight: 36, padding: '4px 6px' }}>
+                <input
+                  type="radio"
+                  name={`presentation-${scopeId}`}
+                  value={modeId}
+                  data-control={`presentation-${modeId}`}
+                  checked={presentationMode === modeId}
+                  onChange={() => setPresentationMode(modeId)}
+                  style={{ accentColor: tokens.accent, width: 16, height: 16 }}
+                />
+                <span style={{ fontSize: 13 }}>{modeLabel}</span>
+              </label>
+            ))}
+          </div>
+
+          <div style={{ height: 1, background: tokens.edge, margin: '6px 10px' }} />
+
+          <div style={{ padding: '4px 10px 6px' }}>
+            <div style={{ fontSize: 12, color: tokens.muted, marginBottom: 6 }}>
               Layout composition (view only)
             </div>
             <label className="ap-choice" style={{ ...choiceRowStyle, minHeight: 38, padding: '4px 6px' }}>
@@ -3360,29 +3507,35 @@ function menuRowStyle(compact: boolean): CSSProperties {
   }
 }
 
-function numberInputStyle(tokens: ReturnType<typeof resolveThemeTokens>, compact: boolean): CSSProperties {
+function controlSurfaceStyle(
+  tokens: ReturnType<typeof resolveThemeTokens>,
+  compact: boolean,
+  extra: CSSProperties,
+): CSSProperties {
   return {
-    width: 88,
     height: compact ? 44 : 40,
-    textAlign: 'right',
-    padding: '0 10px',
     borderRadius: 10,
-    border: `1px solid ${tokens.edge}`,
     background: tokens.control,
     color: tokens.text,
-    fontVariantNumeric: 'tabular-nums',
-    flexShrink: 0,
+    ...extra,
   }
 }
 
+function numberInputStyle(tokens: ReturnType<typeof resolveThemeTokens>, compact: boolean): CSSProperties {
+  return controlSurfaceStyle(tokens, compact, {
+    width: 88,
+    textAlign: 'right',
+    padding: '0 10px',
+    border: `1px solid ${tokens.edge}`,
+    fontVariantNumeric: 'tabular-nums',
+    flexShrink: 0,
+  })
+}
+
 function stepBtnStyle(tokens: ReturnType<typeof resolveThemeTokens>, compact: boolean): CSSProperties {
-  return {
-    height: compact ? 44 : 40,
+  return controlSurfaceStyle(tokens, compact, {
     flex: 1,
-    borderRadius: 10,
-    background: tokens.control,
-    color: tokens.text,
     fontSize: 13,
     fontWeight: 500,
-  }
+  })
 }

@@ -1,4 +1,4 @@
-// SOURCING: none — reads docs/plans/evidence/ide-retirement-matrix.md (IDE-034) and checks the files it cites exist.
+// SOURCING: none — reads docs/plans/evidence/ide-retirement-matrix.md (IDE-034, Gate 2) and verifies replacement evidence and Theia removal.
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -45,7 +45,7 @@ function rows(): Row[] {
     })
 }
 
-describe('IDE-034 retirement matrix', () => {
+describe('IDE-034 retirement matrix (Gate 2 cutover)', () => {
   const all = rows()
 
   test('has rows', () => {
@@ -72,28 +72,23 @@ describe('IDE-034 retirement matrix', () => {
     expect(missing).toEqual([])
   })
 
-  test('provider, debug, extension, call hierarchy and grammar rows stay supported elsewhere', () => {
-    for (const needle of [
-      'Providers',
-      'Debugging',
-      'VS Code extensions',
-      'Call hierarchy',
-      'Grammars',
-    ]) {
-      const row = all.find((r) => r.workflow.startsWith(needle))
-      expect(row, `row for ${needle}`).toBeDefined()
-      expect(row?.status).toBe('still supported elsewhere')
-    }
+  test('no row remains still supported elsewhere after Gate 2 replacement', () => {
+    const unreplaced = all.filter((r) => r.status === 'still supported elsewhere')
+    expect(unreplaced).toEqual([])
   })
 
-  test('the old entry points the matrix says remain do remain', () => {
-    for (const p of [
+  test('retired Theia entry points are removed and TerminalIdeSurface is present', () => {
+    for (const retired of [
       'src/routes/theia/$.ts',
       'src/components/ide/ide-frame.tsx',
-      'src/routes/_chat/ide.tsx',
+      'ide',
     ]) {
-      expect(existsSync(resolve(root, p)), p).toBe(true)
+      expect(existsSync(resolve(root, retired)), retired).toBe(false)
     }
+    expect(
+      existsSync(resolve(root, 'src/components/ide/terminal-ide-surface.tsx')),
+    ).toBe(true)
+    expect(existsSync(resolve(root, 'src/routes/_chat/ide.tsx'))).toBe(true)
   })
 
   test('every cited evidence file is cited by path, not by test name only', () => {

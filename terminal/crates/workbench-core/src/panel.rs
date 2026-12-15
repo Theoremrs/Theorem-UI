@@ -522,6 +522,7 @@ pub struct Ctx<'a> {
     pub(crate) queues: &'a mut SourceQueues,
     pub(crate) mode: Mode,
     pub(crate) workspace: &'a WorkspaceIdentity,
+    pub(crate) client: &'a str,
     pub(crate) caps: &'a Capabilities,
     pub(crate) actor: &'a Actor,
     pub(crate) args: &'a crate::agent::ActionArgs,
@@ -538,6 +539,12 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// True while the root is delivering a silent synchronization message that
+    /// may not emit host effects (such as `replay_retained` or `Resize`).
+    pub fn is_silent(&self) -> bool {
+        matches!(self.mode, Mode::Silent)
+    }
+
     /// What the host offers now. It reads the root's own set when called, so
     /// a panel built after `CapabilitiesChanged` (or restored from a layout)
     /// sees the current set, and one that asks again later sees a change.
@@ -606,6 +613,12 @@ impl Ctx<'_> {
     /// The workspace and environment now, read-only.
     pub fn workspace(&self) -> &WorkspaceIdentity {
         self.workspace
+    }
+
+    /// The page session's name ([`crate::model::Model::set_client`]): a panel puts it in every id it
+    /// mints for an owner that remembers ids past this page, such as a document edit's operation id.
+    pub fn client(&self) -> &str {
+        self.client
     }
 
     /// Emit an effect. `build` receives the id to put in its envelope. The

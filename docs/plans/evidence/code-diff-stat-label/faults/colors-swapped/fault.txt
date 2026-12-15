@@ -1,0 +1,9 @@
+Fault: the addition and deletion colour tokens swapped in src/components/code/diff-stat-label.tsx (applied from a cp, restored by trap in the same command).
+45c45
+<       <span aria-hidden="true" className="font-mono text-teal-ink">
+---
+>       <span aria-hidden="true" className="font-mono text-error-ink">
+48c48
+<       <span aria-hidden="true" className="font-mono text-error-ink">
+---
+>       <span aria-hidden="true" className="font-mono text-teal-ink">

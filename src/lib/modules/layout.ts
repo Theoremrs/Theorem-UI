@@ -19,6 +19,28 @@ import type { ModuleDefinition } from './registry'
 /** The component that stands in for a module this app does not have. */
 export const MISSING_TYPE = 'theorem.missing'
 
+/** Legacy built-in module type IDs reconciled idempotently to canonical IDs (CODE-01, AC-02). */
+export const MODULE_TYPE_ALIASES: Readonly<Record<string, string>> = {
+  'theorem.ide': 'theorem.code',
+}
+
+/** Resolves a legacy module type alias to its canonical module ID. */
+export const resolveModuleType = (type: string): string =>
+  MODULE_TYPE_ALIASES[type] ?? type
+
+/**
+ * Pure, idempotent migration of legacy module type aliases inside a layout.
+ * Preserves every prop (including opaque/unknown settings), instance id, route,
+ * binding, and slot placement without duplicating instances (CODE-01, AC-02).
+ */
+export function migrateLayoutAliases(layout: LayoutData): LayoutData {
+  return mapLayout(layout, (component) => {
+    const resolved = resolveModuleType(component.type)
+    if (resolved === component.type) return component
+    return { ...component, type: resolved }
+  })
+}
+
 /** The id an input binding uses for a composite's own inputs. */
 export const COMPOSITE_INPUT = '@in'
 
@@ -122,12 +144,17 @@ export function prepareLayout(
   lookup: Lookup,
   known: KnownType,
 ): LayoutData {
-  return mapLayout(layout, (component) => {
+  return mapLayout(migrateLayoutAliases(layout), (component) => {
     if (component.type === MISSING_TYPE) {
       // Its module may have arrived since the placeholder was made.
       const original = (component.props as { missing?: ComponentData }).missing
-      if (original && isComponentData(original) && lookup(original.type))
-        return prepareOne(original, lookup)
+      if (original && isComponentData(original)) {
+        const aliased: ComponentData = {
+          ...original,
+          type: resolveModuleType(original.type),
+        }
+        if (lookup(aliased.type)) return prepareOne(aliased, lookup)
+      }
       return component
     }
     if (known(component.type)) return component

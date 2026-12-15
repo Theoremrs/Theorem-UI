@@ -1,0 +1,42 @@
+{
+  "result": "blocked",
+  "failures": [],
+  "not_run": [],
+  "blocked": [
+    "every Gate B step after the watch was written"
+  ],
+  "checks": 1,
+  "captured": {},
+  "rows": [
+    {
+      "check": "the topic owner accepted the watch over the three pages, with a 60 s interval",
+      "ok": true,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/prepared-intelligence-live/integrated-demo/gb-1796708175297-0001-topic-deps-522a4bb6.json"
+      ]
+    }
+  ],
+  "not_run_rows": [],
+  "blocked_rows": [
+    {
+      "blocked": "every Gate B step after the watch was written",
+      "reason": "the served server answers dependencyWatch(topicId) with an unknown-field error: it has no dependency-watch owner",
+      "errors": [
+        {
+          "message": "Unknown field \"dependencyWatch\" on type \"QueryRoot\".",
+          "locations": [
+            {
+              "line": 1,
+              "column": 28
+            }
+          ]
+        }
+      ],
+      "stored_dependency_watch": null,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/prepared-intelligence-live/integrated-demo/gb-1796708175297-0002-watch-deps-522a4bb6.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/prepared-intelligence-live/integrated-demo/gb-1796708175297-0003-topic-read-deps-522a4bb6.json"
+      ]
+    }
+  ]
+}

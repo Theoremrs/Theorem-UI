@@ -259,8 +259,13 @@ export interface ProceduralRenderReceipt {
   readonly hasCompositeImage: boolean
   readonly width: number
   readonly height: number
-  /** True only when WebGL2 shaders are ready, canvas has non-zero size, and meaningful subject geometry or composite image rendered. */
+  /** True only when GPU shaders are ready, canvas has non-zero size, and meaningful subject geometry or composite image rendered. */
   readonly subjectRendered: boolean
+  readonly engine?: 'playcanvas' | 'webgl2-fallback'
+  readonly backend?: string
+  readonly presentationMode?: 'shaded' | 'raster-ascii' | 'semantic-glyphs'
+  readonly sourceFrameToken?: string
+  readonly frameMs?: number
 }
 
 export class ProceduralWebGLRenderer {

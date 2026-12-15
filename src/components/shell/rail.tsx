@@ -1,4 +1,4 @@
-// SOURCING: Base UI Menu (account menu), @dnd-kit/core + @dnd-kit/sortable + @dnd-kit/modifiers (reordering the destinations), @dnd-kit/accessibility (saying a keyboard move aloud), Kit's home slot (the stage stands the fox in it), the agent terminal toggle, ThemeToggle (next-themes light/dark), the shell's mode routes and tenant hook, the opened folders (whether the Vault is offered), the sign-in helpers (sign out), glass/liquid-glass (the junction's tab is a pane of the navigation panel's glass)
+// SOURCING: Base UI Menu (account menu), @dnd-kit/core + @dnd-kit/sortable + @dnd-kit/modifiers (reordering the destinations), @dnd-kit/accessibility (saying a keyboard move aloud), Kit's home slot (the stage stands the fox in it), the agent terminal toggle, ThemeToggle (next-themes light/dark), the shell's mode routes and tenant hook, the opened folders (whether the Vault is offered), the sign-in helpers (sign out), glass/liquid-glass (the junction's tab is a pane of the navigation panel's glass); Search Everywhere's open store and remappable chord (components/code/search-everywhere) for its /code entry
 import { Menu } from '@base-ui/react/menu'
 import { LiveRegion, useAnnouncement } from '@dnd-kit/accessibility'
 import { DndContext, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
@@ -39,14 +39,22 @@ import {
   useOpenMode,
   useShellMode,
 } from './modes'
-import type { ShellMode } from './modes'
+import { normalizeShellMode } from './shell-mode'
+import type { LegacyShellMode, ShellMode } from './shell-mode'
 import { useTenant } from './projects'
 import { useShell } from './shell-state'
 import { ChromeMenuPopup, menuItem } from './chrome-menu'
 
 import { Link } from '@tanstack/react-router'
 import { useCommandPalette } from './command-palette'
+import { formatForDisplay } from '@tanstack/react-hotkeys'
+import {
+  currentChord,
+  useSearchChord,
+  useSearchEverywhere,
+} from '@/components/code/search-everywhere'
 import { WORKBENCH_LABEL } from '@/components/workbench/label'
+import { useWorkspaceOrigin } from '@/lib/workbench/command-binding'
 
 /** The rail's square controls: destinations and the account. */
 const railButton =
@@ -228,16 +236,43 @@ function FilesControl({ collapsible }: { collapsible: boolean }) {
   )
 }
 
+/** Opens Search Everywhere over /code: the rail's path to it beside the remappable chord. */
+function SearchEverywhereControl() {
+  const open = useSearchEverywhere((s) => s.open)
+  const chord = currentChord(useSearchChord((s) => s.chord))
+  return (
+    <button
+      type="button"
+      aria-label="Search Everywhere"
+      aria-pressed={open}
+      title={
+        chord
+          ? `Search Everywhere (${formatForDisplay(chord)})`
+          : 'Search Everywhere'
+      }
+      onClick={() => useSearchEverywhere.getState().setOpen(!open)}
+      className={`${railButton} h-12 aria-pressed:text-ink`}
+    >
+      <Icon.Search className="size-5" />
+    </button>
+  )
+}
+
 /**
  * The rail's destinations in the order the person dragged them into. Modes the
  * saved order does not name, such as one added since, follow in their default
  * order.
  */
-export function orderModes(order: readonly ShellMode[]) {
+export function orderModes(order: readonly LegacyShellMode[]) {
+  const normalized: ShellMode[] = []
+  for (const entry of order) {
+    const mode = normalizeShellMode(entry)
+    if (mode && !normalized.includes(mode)) normalized.push(mode)
+  }
   const rank = (mode: ShellMode) => {
-    const saved = order.indexOf(mode)
+    const saved = normalized.indexOf(mode)
     return saved < 0
-      ? order.length + MODES.findIndex((entry) => entry.mode === mode)
+      ? normalized.length + MODES.findIndex((entry) => entry.mode === mode)
       : saved
   }
   return [...MODES].sort((a, b) => rank(a.mode) - rank(b.mode))
@@ -467,7 +502,14 @@ export function Rail({
                     // A destination reveals its own list when Files or
                     // the full workspace covers it; a later press can
                     // collapse that list.
-                    if (workspaceFull) shell.setWorkbench('closed')
+                    if (shell.sideDrawer !== undefined) {
+                      shell.setSideDrawer(undefined)
+                    }
+                    if (workspaceFull) {
+                      const origin = useWorkspaceOrigin.getState()
+                      if (origin.originatingWork) origin.returnToConversation()
+                      else shell.setWorkbench('closed')
+                    }
                     if (returning) {
                       shell.setFilesShown(false)
                       shell.setPanelOpen(navigatorMode(value), true)
@@ -486,6 +528,7 @@ export function Rail({
       </DndContext>
       <div aria-hidden="true" className="my-2 h-px w-5 bg-separator" />
       <FilesControl collapsible={collapsible} />
+      {mode === 'code' && <SearchEverywhereControl />}
       <div className="flex-1" />
       <KitPerch name="rail" className="mb-1" />
       <TerminalToggle />

@@ -1,0 +1,16 @@
+{
+  "schema": "theorem.dependency-closure/1",
+  "id": "playcanvas-runtime",
+  "version": "2.24.3",
+  "upstreamRepository": "https://github.com/playcanvas/engine",
+  "license": "MIT",
+  "licenseSha256": "42fa51ddd556be151a29f381fb97ee975825dcc454e805ea3ea9c079cca04d34",
+  "packages": {
+    "playcanvas": "2.24.3"
+  },
+  "bundlePath": "packages/playcanvas-runtime/dist/playcanvas-2.24.3.min.mjs",
+  "bundleBytes": 2895086,
+  "bundleSha256": "00138d62a7c7be1b02e1788bfe97000c56374c27a258d6a546f2d1ba195b1015",
+  "qualified": true,
+  "closureComplete": true
+}

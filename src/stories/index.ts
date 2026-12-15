@@ -45,6 +45,23 @@ const KIT_TOLERANCE = {
   note: 'Package-bound reference: the same Astryx component from the same package, so its parts, sizes and spacing should land on the reference. Colours, font and radius are Theorem\'s theme by design (the accent, the surface, IBM Plex for the system face), so those pixels differ, and the kit\'s Slider shows its value as text where Astryx shows a tooltip. The differing share is reported, never a verdict.',
 }
 
+/** The commit the Code composition references were captured from (`refs/code-composition-*@<pin>.png`). */
+const COMPOSITION_PIN = 'c7c0e7d3'
+const COMPOSITION_TOLERANCE = {
+  threshold: 0.1,
+  note: 'Self-reference for regression (lane original, ledger C06): the same story captured from this tree at the pinned commit, same container, same Chromium. Expected to differ by under 0.1% (measured: at most 15 pixels on a clean recapture; panel content moved 24px differs by 0.86%); a larger share is a regression to look at. The differing share is reported, never a verdict.',
+}
+
+/** The upstream t3code commit the translation-lane references were captured from (`refs/<story>@<pin>.png`; ledger rows C01-C05). */
+const T3CODE_PIN = 'faa1e257'
+
+/** The commit the prepared-intelligence references were captured from (`refs/code-search-everywhere*@<pin>.png`, `refs/code-review-prepared-evidence-*@<pin>.png`). */
+const INTELLIGENCE_PIN = 'c7c0e7d3'
+const INTELLIGENCE_TOLERANCE = {
+  threshold: 0.1,
+  note: 'Self-reference for regression (lane original, ledger C07): the same story captured from this tree at the pinned commit, same container, same Chromium, over committed dependency-watch fixtures. Expected to differ by under 0.1%; a larger share is a regression to look at. The differing share is reported, never a verdict.',
+}
+
 export const STORIES: readonly StoryMeta[] = [
   {
     id: 'design-oracle-empty',
@@ -168,6 +185,136 @@ export const STORIES: readonly StoryMeta[] = [
     evidenceDir: 'workbench-changes-review',
   },
   {
+    id: 'code-review',
+    title: 'Theorem Code 1.0: T3-derived Review panel, editable source pane, and workspace tabs',
+    lane: 'translation',
+    viewport: { width: 1440, height: 900 },
+  },
+  // IDE-068 / TR-I04-03 (ledger row C06): self-references for regression, captured from this tree at the pin in
+  // each name; they hold the composition still, they are not an upstream fidelity reference.
+  {
+    id: 'code-composition-split',
+    title: 'Theorem Code: the /code composition, Editor, Review, Files and Terminal each in a region beside the conversation, one workspace runtime',
+    lane: 'original',
+    reference: `code-composition-split@${COMPOSITION_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: COMPOSITION_TOLERANCE,
+    evidenceDir: 'code-composition/split',
+  },
+  {
+    id: 'code-composition-moved',
+    title: 'Theorem Code: the same panel instances moved to other regions (Terminal and Files above, Review and Editor below)',
+    lane: 'original',
+    reference: `code-composition-moved@${COMPOSITION_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: COMPOSITION_TOLERANCE,
+    evidenceDir: 'code-composition/moved',
+  },
+  {
+    id: 'code-composition-history',
+    title: 'Theorem Code: a history snapshot of src/main.rs open read-only in the Editor of the Code template, revealed through the Follow bridge',
+    lane: 'original',
+    reference: `code-composition-history@${COMPOSITION_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: COMPOSITION_TOLERANCE,
+    evidenceDir: 'code-composition/history',
+  },
+  {
+    id: 'code-search-everywhere',
+    title: 'Theorem Code: Search Everywhere open over /code with the query serde, the manifest text hits beside the maintained results a dependency watch committed, with their source evidence',
+    lane: 'original',
+    reference: `code-search-everywhere@${INTELLIGENCE_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: INTELLIGENCE_TOLERANCE,
+    evidenceDir: 'search-everywhere/maintained',
+  },
+  {
+    id: 'code-search-everywhere-provider-failed',
+    title: 'Theorem Code: the same search with the maintained provider refused by its owner, the failure shown in place and the text hits still usable (IDE-015)',
+    lane: 'original',
+    reference: `code-search-everywhere-provider-failed@${INTELLIGENCE_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: INTELLIGENCE_TOLERANCE,
+    evidenceDir: 'search-everywhere/provider-failed',
+  },
+  {
+    id: 'code-review-prepared-evidence-fresh',
+    title: 'Theorem Code: Review prepared evidence for a current dependency watch, with rows, receipt, basis, limits and Run now, and no Git action',
+    lane: 'original',
+    reference: `code-review-prepared-evidence-fresh@${INTELLIGENCE_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: INTELLIGENCE_TOLERANCE,
+    evidenceDir: 'review-prepared-evidence/fresh',
+  },
+  {
+    id: 'code-review-prepared-evidence-stale',
+    title: 'Theorem Code: Review prepared evidence for a stale watch; Run now commits a new explicit receipt (IDE-072)',
+    lane: 'original',
+    reference: `code-review-prepared-evidence-stale@${INTELLIGENCE_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: INTELLIGENCE_TOLERANCE,
+    evidenceDir: 'review-prepared-evidence/stale',
+  },
+  {
+    id: 'code-review-prepared-evidence-refused',
+    title: 'Theorem Code: Review prepared evidence for an account whose scope does not reach the watch, the refusal and no data',
+    lane: 'original',
+    reference: `code-review-prepared-evidence-refused@${INTELLIGENCE_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: INTELLIGENCE_TOLERANCE,
+    evidenceDir: 'review-prepared-evidence/refused',
+  },
+  // Ledger row C02 (lane translation): the upstream component itself, captured at the pin in its own app's
+  // stylesheet by scripts/e2e/upstream-reference/capture.mjs on the same reference sheet, same Chromium.
+  {
+    id: 'code-diff-stat-label',
+    title: 'Theorem Code: the compact diff stat label (+/- counts) over its fixture cases, aligned and inline, translated from t3code DiffStatLabel',
+    lane: 'translation',
+    reference: `code-diff-stat-label@${T3CODE_PIN}.png`,
+    viewport: { width: 392, height: 288 },
+    tolerance: {
+      threshold: 0.2,
+      note: 'Translation reference (ledger C02): t3code DiffStatLabel at the pin, rendered in its own stylesheet (dark) on the same sheet. Compared: structure and geometry (cell origins, layout kind, 4ch columns, gaps, text, sign order, colour role). Differs by design: mono and sans faces, the green and red tokens, the page surface; so glyph pixels differ. The differing share is reported, never a verdict.',
+    },
+    evidenceDir: 'code-diff-stat-label',
+  },
+  {
+    id: 'code-voice-waveform',
+    title: 'Theorem Code: the voice pill while listening (24-bar level waveform, recording dot, elapsed time) over its fixture level sequences, translated from t3code VoiceInputPill',
+    lane: 'translation',
+    reference: `code-voice-waveform@${T3CODE_PIN}.png`,
+    viewport: { width: 352, height: 240 },
+    tolerance: {
+      threshold: 0.2,
+      note: 'Translation reference (ledger C01): t3code VoiceInputPill + VoiceWaveform at the pin in its own stylesheet (dark), composed as its recording pill, same sheet and level feed. Compared: capsule, waveform geometry, bar history. Differs by design: tokens, dot and timer placement; recorded, not a verdict.',
+    },
+    evidenceDir: 'code-voice-waveform',
+  },
+  {
+    id: 'code-review-shell',
+    title: 'Theorem Code: the Review panel shell over a two-file working tree diff, the second file header with its collapse toggle, translated from t3code DiffPanelShell',
+    lane: 'translation',
+    reference: `code-review-shell@${T3CODE_PIN}.png`,
+    viewport: { width: 592, height: 248 },
+    tolerance: {
+      threshold: 0.2,
+      note: 'Translation reference (ledger C04): t3code DiffPanelShell (embedded) at the pin in its own stylesheet (dark), with one file header composed from DiffPanel.tsx (collapse toggle on the real ui/button.tsx, real DiffStatLabel), same sheet and fixture. Compared: shell, file header row, toggle, chevron direction, path, stat order, body, and the collapse states by interaction. Differs by design: no separate header row (the source control sits in the first file header), tokens, chevron size, file actions; recorded, not a verdict.',
+    },
+    evidenceDir: 'code-review-shell',
+  },
+  {
+    id: 'code-panel-tabs',
+    title: 'Theorem Code: the framework panel tabs (theorem.tabs) with four closeable tabs, the first active, in a strip that fits and one too narrow for them, translated from t3code RightPanelTabs',
+    lane: 'translation',
+    reference: `code-panel-tabs@${T3CODE_PIN}.png`,
+    viewport: { width: 592, height: 176 },
+    tolerance: {
+      threshold: 0.2,
+      note: 'Translation reference (ledger C05): the t3code RightPanelTabs tab strip at the pin in its own stylesheet (dark), re-stated by class (the file needs its app stores) on the checkout\'s own button, panel-tab-close-button and scroll-area, same sheet and fixture. Compared: bar, tab order and labels, one row, selected state to assistive technology, a close control per tab, truncation, overflow, and select, arrow and close by interaction; the tablist, roving tabindex, arrow keys and the non-colour selected cue are Theorem\'s own contract. Differs by design: bar height, tab shape, close placement, no surface icons, no add or scroll buttons, split and maximize; recorded, not a verdict.',
+    },
+    evidenceDir: 'code-panel-tabs',
+  },
+  {
     id: 'workbench-theo-blocks',
     title: 'Workbench: the Theo transcript as blocks (thinking, a folded turn, a running command, diffs streaming, a fenced block, the person\'s message) over an invented fixture at the reference size',
     lane: 'translation',
@@ -227,6 +374,7 @@ export const STORIES: readonly StoryMeta[] = [
   { id: 'workbench-arrangements', title: 'Workbench: presets applied by key and a saved arrangement kept across a reload', lane: 'original', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-changes-binary-conflict', title: 'Workbench: Changes with a conflicted binary file, sides not shown as text', lane: 'original', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-appearance', title: 'Workbench: a saved layout carries its theme; applying it restores the theme, a preset does not', lane: 'original', viewport: { width: 1280, height: 640 } },
+  { id: 'workbench-dock-a11y', title: 'Workbench: Dock accessibility, focus-within/focus-visible indicators, ARIA controls, live status, and reduced-motion parity', lane: 'original', viewport: { width: 1440, height: 900 } },
   { id: 'workbench-layouts-page',title: 'Workbench: the Layouts page of the picker: save, apply, rename and delete a layout by key', lane: 'original', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-agent-operations', title: 'Workbench: the agent reads the workbench and acts on it through two client operations', lane: 'original', viewport: { width: 1600, height: 640 } },
   { id: 'workbench-add-selection', title: 'Workbench: Add Selection to chat from the editor and the Markdown panel, a reference in the composer and on the send', lane: 'original', viewport: { width: 1280, height: 640 } },
@@ -719,6 +867,30 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1280, height: 800 },
   },
   {
+    id: 'presence-inline-journey',
+    title: 'Agent presence redesign: inline command terminals in conversation with direct immersive workspace expansion',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
+    id: 'presence-expanded-single',
+    title: 'Agent presence redesign: originating work expanded into the single-pane immersive Pi workspace',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
+    id: 'presence-expanded-split',
+    title: 'Agent presence redesign: originating work with a second tightly joined pane and human input fencing',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
+    id: 'presence-two-agents-task',
+    title: 'Agent presence redesign: continuous 7-step two-agent task with file diff, interactive artifact, human intervention, and optional drawer',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
     id: 'tool-calls-check',
     title: 'Tool calls: an App check with its problems',
     lane: 'original',
@@ -811,6 +983,14 @@ export const STORIES: readonly StoryMeta[] = [
       'Live Computation 1.0: SceneryStack 3.0 direct-manipulation gradient descent with luma.gl 10.0.0 WebGPU compute, embedded cables.gl patch, live observer activation, and Slice C/D checks',
     lane: 'original',
     viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'playcanvas-artifact-pipeline',
+    title:
+      'PlayCanvas Artifact Pipeline 1.0: PlayCanvas 2.24.3 retained 3D organism & flow graph driven by @theorem/luma 10.0.0 WebGPU compute and @theorem/ascii textmode.js 0.18.2',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    live: ['/api/apps/v1/artifacts'],
   },
   {
     id: 'live-app-host',

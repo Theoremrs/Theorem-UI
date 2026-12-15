@@ -1,0 +1,14 @@
+{
+  "observed_at": "2026-12-06T03:19:53.767Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3171 window.location",
+  "raw": {
+    "href": "http://localhost:3171/code?file=journey-dc99c034.txt&line=1&journey=dc99c034#L1",
+    "pathname": "/code",
+    "search": "?file=journey-dc99c034.txt&line=1&journey=dc99c034",
+    "hash": "#L1",
+    "history_length": 3
+  }
+}

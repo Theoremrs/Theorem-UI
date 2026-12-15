@@ -1,0 +1,13 @@
+{"step":"hello","candidate":{"ui_commit":"12745ae78512dc973d3de2e5064488590f7be097","host_commit":"5853ba52d0de3bbdf7672dd879a3edb3940e802d","termide_commit":"2fd461415a0e3bb984512414dbd135d88ccc4bab","builds":{"ui":"7b41993e58a768fe0afac0693d6069ff0df9094c366774fc0cbbf8bcd8ed83ba","host":"349ecbf31270546f695fb70069d1e3a35c10458d92f1b8c0e23fdffdd3962c14","termide_integration":"4e894549bf4a570a33c05c51bd9cc7c594bada68b9031f306e72bf319a35f603"}},"spec_sha256":"3be27eff85d743f79a18afae32a0c2d5ad96203234ad2772c1d75c3acf299f74","suite_sha256":"37906e89fdcfad082da9fd83e359ebb34a23ab6339943e34fd68e1905d9bcd5c"}
+{"check":"Working tree in Review shows both changed files","ok":true,"evidence":["ide-069-review-1796686163022-0017-review.json"]}
+{"observed":"Review Stage press","staged":{"outcome":"accepted","operation_id":"review-stage-839ed088-a8ea-4e7c-a9a1-50d96d322b40","path":"mounted:Review's Stage"}}
+{"check":"Review's Stage puts exactly that file in the index","ok":true,"staged":["review-a-161aa562.txt"],"unstaged":["review-b-161aa562.txt"],"evidence":["ide-069-review-1796686163022-0018-git.json"]}
+{"check":"Staged in Review shows the staged file only and offers Commit","ok":true,"evidence":["ide-069-review-1796686163022-0021-review.json"]}
+{"check":"after a quick switch, nothing under Staged shows the working tree","ok":true,"readings":17,"leaked":0,"evidence":["ide-069-review-1796686163022-0038-review.json"]}
+{"observed":"Review Commit press","committed":{"outcome":"accepted","operation_id":"review-commit-a907f246-1557-47c3-be6c-d46c0978a9e4","path":"mounted:Review's Commit staged"}}
+{"check":"Review's Commit creates one commit on the previous HEAD with the message typed","ok":true,"base":"d86b63565d506ae33a8047581faf6b47aa1a7df5","head":"fd05a557ab0424d0583a2e62fb477def09e1e995","parent":"d86b63565d506ae33a8047581faf6b47aa1a7df5","subject":"review commit 161aa562","evidence":["ide-069-review-1796686163022-0040-git.json"]}
+{"check":"the commit holds exactly the reviewed index","ok":true,"reviewed_index":"e07eb022895a264afdea9c33103454c7bbf4c9ff","head_tree":"e07eb022895a264afdea9c33103454c7bbf4c9ff"}
+{"check":"the committed file holds its change, the unstaged one does not, and the unstaged change stays in the working tree","ok":true,"head_a":"a1\na2\n","head_b":"b1\n","staged":[],"unstaged":["review-b-161aa562.txt"]}
+{"check":"Staged in Review is empty after the commit","ok":true,"evidence":["ide-069-review-1796686163022-0041-review.json"]}
+{"step":"fixture.release","released":true}
+{"summary":{"checks":8,"failed":[],"exit":0}}

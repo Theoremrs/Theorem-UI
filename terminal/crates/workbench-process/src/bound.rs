@@ -263,6 +263,8 @@ pub(crate) struct Bound {
     pub end: EndAsk,
     end_effect: Option<EffectId>,
     pub selecting: bool,
+    /// Last terminal cell sent for a pointer motion event; deduplicates pixel moves within one cell.
+    pub last_mouse_cell: Option<(u16, u16)>,
     /// Who holds the keyboard: see [`Control`].
     pub control: Control,
     /// The previous program of this pane, when this one was started to follow
@@ -320,6 +322,7 @@ impl Bound {
             end: EndAsk::No,
             end_effect: None,
             selecting: false,
+            last_mouse_cell: None,
             control: Control::default(),
             follows: None,
             gone: false,

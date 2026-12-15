@@ -13,7 +13,7 @@ import {
   PageStatus,
   PageView,
 } from '@/components/pages/page-view'
-import { isPageMode } from '@/lib/modules/templates'
+import { resolvePageMode } from '@/lib/modules/templates'
 import { useShell } from './shell-state'
 
 import { useShellMode } from './shell-mode'
@@ -32,9 +32,9 @@ const ProgramSurface = lazy(() =>
     default: module.ProgramSurface,
   })),
 )
-const IdeFrame = lazy(() =>
-  import('@/components/ide/ide-frame').then((module) => ({
-    default: module.IdeFrame,
+const TerminalIdeSurface = lazy(() =>
+  import('@/components/ide/terminal-ide-surface').then((module) => ({
+    default: module.TerminalIdeSurface,
   })),
 )
 const VaultPhone = lazy(() =>
@@ -64,7 +64,7 @@ export const MODES = [
   { mode: 'vault', label: 'Vault', Mark: RailMark.Vault, folders: true },
   { mode: 'spaces', label: 'Spaces', Mark: RailMark.Spaces },
   { mode: 'canvas', label: 'Canvas', Mark: RailMark.Canvas },
-  { mode: 'ide', label: 'IDE', Mark: RailMark.Ide },
+  { mode: 'code', label: 'Code', Mark: RailMark.Code },
 ] as const
 
 /** The modes that show their own view and list in place of the conversation and its threads. */
@@ -104,7 +104,7 @@ export function useOpenMode() {
       if (next === 'vault') return navigate({ to: '/vault' })
       if (next === 'spaces') return navigate({ to: '/spaces' })
       if (next === 'canvas') return navigate({ to: '/canvas' })
-      if (next === 'ide') return navigate({ to: '/ide' })
+      if (next === 'code') return navigate({ to: '/code' })
       const threadId = useShell.getState().chatThreadId
       return threadId
         ? navigate({ to: '/c/$threadId', params: { threadId } })
@@ -154,7 +154,7 @@ export function ModeView({
           </p>
         }
       >
-        {mode === 'ide' && !docked && <IdeFrame />}
+        {mode === 'code' && !docked && <TerminalIdeSurface />}
         {mode === 'vault' && !docked && <VaultPhone />}
         {mode === 'index' && <IndexMode />}
         {mode === 'notes' && <NotesView docked={docked} actions={actions} />}
@@ -175,12 +175,14 @@ function PagesView() {
   const mode = pageId?.startsWith(MODE_PREFIX)
     ? pageId.slice(MODE_PREFIX.length)
     : undefined
-  if (mode !== undefined)
-    return isPageMode(mode) ? (
-      <ModePageView key={mode} mode={mode} />
+  if (mode !== undefined) {
+    const resolved = resolvePageMode(mode)
+    return resolved ? (
+      <ModePageView key={resolved} mode={resolved} />
     ) : (
       <PageStatus title="There is no such mode" />
     )
+  }
   return pageId ? (
     <PageView key={pageId} entryId={pageId} />
   ) : (

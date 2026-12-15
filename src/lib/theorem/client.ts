@@ -110,9 +110,24 @@ export const TERMINAL_RUN_EVENTS: ReadonlySet<string> = new Set([
 ])
 
 let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
+let forgetsOnLeave = false
+
+/**
+ * A page the browser leaves keeps no session. One it restores from the
+ * back/forward cache may be signed in as someone else by then, and a send made
+ * under the old session would be saved for recovery under the old account.
+ */
+function forgetSessionOnLeave() {
+  if (forgetsOnLeave || typeof window === 'undefined') return
+  forgetsOnLeave = true
+  window.addEventListener('pagehide', () => {
+    bootstrapPromise = undefined
+  })
+}
 
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
+  forgetSessionOnLeave()
   if (force || !bootstrapPromise) {
     bootstrapPromise = theorem()
       .session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })

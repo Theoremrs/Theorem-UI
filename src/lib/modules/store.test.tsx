@@ -66,24 +66,24 @@ test("a mode's page is its template until the vault has one, and the template ag
   const fake = fakeWorkspace({})
   let seen: ModePageSource | undefined
   function Probe({ client }: { client: WorkspaceClient }) {
-    seen = useModePage(client, 'ide').data
+    seen = useModePage(client, 'code').data
     return null
   }
   await render(<Probe client={fake.client} />)
   await waitFor(() => seen)
   expect(seen).toMatchObject({ template: true, hash: null })
-  expect(seen!.page).toEqual(modeTemplatePage('ide'))
+  expect(seen!.page).toEqual(modeTemplatePage('code'))
 
-  const mine = { ...newPage('IDE mode'), title: 'IDE mode' }
-  await fake.external('Modes/ide.page.json', pageText(mine))
+  const mine = { ...newPage('Code mode'), title: 'Code mode' }
+  await fake.external('Modes/code.page.json', pageText(mine))
   await waitFor(() => seen && !seen.template)
   expect(seen!.page).toEqual(mine)
   expect(seen!.hash).toEqual(expect.any(String))
 
-  await fake.external('Modes/ide.page.json', '{"schema": "theorem.page/1"')
+  await fake.external('Modes/code.page.json', '{"schema": "theorem.page/1"')
   await waitFor(() => seen?.problem)
   expect(seen).toMatchObject({ template: true })
-  expect(seen!.problem).toContain('Modes/ide.page.json')
+  expect(seen!.problem).toContain('Modes/code.page.json')
   // A save then replaces that revision of the file, and only that one.
   expect(seen!.hash).toEqual(expect.any(String))
 })

@@ -177,7 +177,13 @@ impl Rig {
     }
 
     fn start_in(caps: &[&'static str], drafts: &Drafts, refs: Option<Refs>) -> Self {
+        Self::start_as("", caps, drafts, refs)
+    }
+
+    /// As `start_in`, in the page session the host named `client`.
+    fn start_as(client: &str, caps: &[&'static str], drafts: &Drafts, refs: Option<Refs>) -> Self {
         let mut m = model_with(caps, drafts, refs);
+        m.set_client(client);
         update(
             &mut m,
             Msg::Action {
@@ -627,6 +633,42 @@ fn a_failed_open_can_be_retried_and_the_second_answer_shows_the_text() {
 }
 
 // ---- sending edits ---------------------------------------------------------
+
+#[test]
+fn text_typed_while_the_document_opens_lands_once_when_it_arrives() {
+    // An explicit open hands the keyboard to the editor at once (SPEC 15.8, IDE-028); what is typed
+    // before the owner answers is the person's, and is put into the document exactly once.
+    let mut rig = Rig::start();
+    assert!(rig.screen().contains("Opening"), "{}", rig.screen());
+    let early = rig.typed("dr");
+    let pasted = rig.send(Msg::Text("aft".into()));
+    none_of(&early, EffectKind::DocumentEdit);
+    none_of(&pasted, EffectKind::DocumentEdit);
+    let fx = rig.answer_open("hello\n", 1, true);
+    let first = the_edit(&fx);
+    assert_eq!(first.revision, Some(seq(1)));
+    assert_eq!(changes(&first), vec![(0, 0, "draft".to_owned())]);
+    rig.accept(&first, 2);
+    assert_eq!(rig.text(), "drafthello");
+    // Nothing is held over: a second open answer or tick puts nothing in again.
+    none_of(&rig.tick(), EffectKind::DocumentEdit);
+    assert_eq!(rig.text(), "drafthello");
+}
+
+#[test]
+fn two_page_sessions_over_one_workspace_never_mint_the_same_operation_id() {
+    // The owner journals every operation id it accepted for the workspace's life, past any one page,
+    // and refuses one it has seen (duplicate_operation). A reloaded page opens the same panel with the
+    // same effect ids, so its first edit must still carry an id the last page never sent.
+    let mut ids = vec![];
+    for client in ["page-a", "page-b"] {
+        let mut rig = Rig::start_as(client, &CAPS, &Drafts::new(), None);
+        rig.answer_open("hello\n", 1, true);
+        let edit = the_edit(&rig.key(Key::Char('a')));
+        ids.push(op_id(&edit));
+    }
+    assert_ne!(ids[0], ids[1]);
+}
 
 #[test]
 fn typing_sends_one_edit_at_a_time_in_order_with_the_base_revision_and_an_operation_id() {

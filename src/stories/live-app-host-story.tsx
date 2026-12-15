@@ -30,7 +30,7 @@ import type {
   VisibleActivationReceipt,
 } from '@/components/blocks/block-frame'
 import type { TheoremArtifact } from '@/components/artifacts/artifact-model'
-import { answerAppRequest, APP_CONTROL } from '@/lib/blocks/app-operations'
+import { answerAppRequest, APP_CHECK, APP_CONTROL, APP_OPERATIONS } from '@/lib/blocks/app-operations'
 import { FramePresentation } from '@/lib/blocks/presentation'
 import { runningApps } from '@/lib/blocks/running-apps'
 import { ArtifactWorkspace } from './artifact-workspace'
@@ -91,6 +91,7 @@ export function LiveAppHostStory() {
       setActiveSlot(slot)
     }
     win.__THEOREM_HOST_INSPECT__ = {
+      operations: () => APP_OPERATIONS.map((op) => op.name),
       runningApps: () => runningApps(),
       activationReceipts: () => [...activationReceiptsRef.current],
       standbyFailures: () => [...standbyFailuresRef.current],
@@ -100,6 +101,14 @@ export function LiveAppHostStory() {
           runId: 'host-inspect',
           requestRef: `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           operation: APP_CONTROL,
+          args,
+          expectedRevision: 1,
+        }),
+      check: (args: Record<string, unknown>) =>
+        answerAppRequest({
+          runId: 'host-inspect',
+          requestRef: `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          operation: APP_CHECK,
           args,
           expectedRevision: 1,
         }),

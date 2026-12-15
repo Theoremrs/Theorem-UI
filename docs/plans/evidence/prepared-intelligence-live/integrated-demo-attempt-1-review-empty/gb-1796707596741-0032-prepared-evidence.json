@@ -1,0 +1,15 @@
+{
+  "observed_at": "2026-12-08T05:29:54.510Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3102/code [data-code-module=review] [data-prepared-evidence]",
+  "raw": {
+    "review_mounted": true,
+    "section": false,
+    "status": null,
+    "buttons": [],
+    "watches": [],
+    "diagnostics": null
+  }
+}

@@ -1,0 +1,133 @@
+{
+  "observed_at": "2026-12-08T05:57:07.803Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner:http://localhost:3102/graphql upsertTopic",
+  "raw": {
+    "data": {
+      "upsertTopic": {
+        "tenant": "claude-e2e",
+        "topic": {
+          "id": "topic_subscription:claude-e2e:deps-2a779dbb",
+          "labels": [
+            "Item",
+            "TopicSubscription"
+          ],
+          "properties": {
+            "kind": "topic_subscription",
+            "title": "Dependency watch (integrated demo)",
+            "body": {
+              "body_kind": "inline",
+              "text": "Observe breaking changes in a project dependency"
+            },
+            "source": "harness:topic",
+            "residency": "hosted",
+            "tags": [
+              "standing-topic"
+            ],
+            "created_at_ms": 1796709171140,
+            "updated_at_ms": 1796709427267,
+            "status": "paused",
+            "tenant_slug": "claude-e2e",
+            "topic_id": "deps-2a779dbb",
+            "cadence": {
+              "kind": "interval",
+              "every_seconds": 60
+            },
+            "last_run_at_ms": 1796709409610,
+            "next_run_at_ms": 1796709487267,
+            "document_count": 3,
+            "destination_count": 0,
+            "run_sequence": 6,
+            "extra": {
+              "subscription": {
+                "id": "deps-2a779dbb",
+                "tenant_slug": "claude-e2e",
+                "name": "Dependency watch (integrated demo)",
+                "intent": "Observe breaking changes in a project dependency",
+                "status": "paused",
+                "cadence": {
+                  "kind": "interval",
+                  "every_seconds": 60
+                },
+                "event_triggers": [
+                  {
+                    "labels": [
+                      "DependencySource"
+                    ],
+                    "properties": []
+                  }
+                ],
+                "connectors": [
+                  {
+                    "kind": "site_scope",
+                    "id": "source",
+                    "seeds": [
+                      "http://127.0.0.1:8487/2a779dbb-a",
+                      "http://127.0.0.1:8487/2a779dbb-b",
+                      "http://127.0.0.1:8487/2a779dbb-d"
+                    ]
+                  }
+                ],
+                "scope": {
+                  "allowed_hosts": [
+                    "127.0.0.1"
+                  ],
+                  "allowed_url_prefixes": [],
+                  "excluded_url_prefixes": [],
+                  "max_depth": 0
+                },
+                "budget": {
+                  "work": {
+                    "max_items": 3,
+                    "max_bytes": 1000000,
+                    "max_seconds": 60
+                  },
+                  "max_work_units": 3
+                },
+                "filing_policy": {
+                  "auto_threshold": 0.8,
+                  "flagged_threshold": 0.5
+                },
+                "destinations": [],
+                "sentinels": [],
+                "metadata": {},
+                "dependency_watch": {
+                  "object_ref": {
+                    "kind": "file",
+                    "workspaceId": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+                    "path": "deps-2a779dbb.toml"
+                  },
+                  "operation": {
+                    "kind": "semantic_filter",
+                    "predicate": "The text announces a breaking change: something is removed or renamed."
+                  },
+                  "model": {
+                    "provider": "openrouter",
+                    "model_id": "deepseek/deepseek-v4-flash-0731"
+                  },
+                  "exact_terms": [
+                    "serde"
+                  ],
+                  "max_rows": 8,
+                  "cost_cap": {
+                    "max_calls": 16,
+                    "max_prompt_tokens": 40000,
+                    "max_completion_tokens": 2048
+                  },
+                  "grant_expires_at_ms": 1796719970464
+                }
+              },
+              "connector_count": 1,
+              "sentinel_count": 0
+            }
+          },
+          "version": 0,
+          "tombstone": false
+        },
+        "receipt_id": "topic_receipt:6c8f3621bcb7f6e4f504f107385c3dcc25559a1625384b142712bd94d3d2394c"
+      }
+    }
+  }
+}

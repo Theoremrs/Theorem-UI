@@ -1,0 +1,385 @@
+// SOURCING: diff (jsdiff, installed — LEDGER.md B10) for immutable before/after
+// snapshot diffing, plus a deterministic unified-diff parser preserving Unicode,
+// CRLF markers, and missing trailing newlines (CODE-05, CODE-06, AC-07, AC-08).
+import { structuredPatch } from 'diff'
+
+export type DiffLineKind = 'context' | 'add' | 'delete'
+
+export interface ParsedDiffLine {
+  readonly kind: DiffLineKind
+  readonly oldLineNumber: number | null
+  readonly newLineNumber: number | null
+  readonly content: string
+  readonly noNewline?: boolean
+}
+
+export interface ParsedDiffHunk {
+  readonly header: string
+  readonly oldStart: number
+  readonly oldCount: number
+  readonly newStart: number
+  readonly newCount: number
+  readonly lines: readonly ParsedDiffLine[]
+}
+
+export interface SplitDiffRow {
+  readonly left: ParsedDiffLine | null
+  readonly right: ParsedDiffLine | null
+}
+
+export interface ParsedDiffFile {
+  readonly key: string
+  readonly path: string
+  readonly oldPath?: string
+  readonly status: 'added' | 'modified' | 'deleted' | 'renamed'
+  readonly binary: boolean
+  readonly additions: number
+  readonly deletions: number
+  readonly hunks: readonly ParsedDiffHunk[]
+  readonly rawPatch: string
+}
+
+const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/
+
+/** Parses a standard Git unified diff into structured per-file hunks and line stats. */
+export function parseUnifiedDiff(
+  text: string,
+  fallbackPath?: string,
+): ParsedDiffFile[] {
+  if (!text.trim()) return []
+  const rawLines = text.split('\n')
+  const fileBlocks: string[][] = []
+  let current: string[] | null = null
+
+  for (const line of rawLines) {
+    if (line.startsWith('diff --git ')) {
+      if (current) fileBlocks.push(current)
+      current = [line]
+    } else if (current) {
+      current.push(line)
+    } else if (line.startsWith('--- ') || line.startsWith('@@ ')) {
+      current = [line]
+    }
+  }
+  if (current) fileBlocks.push(current)
+
+  return fileBlocks
+    .map((block, index) => parseFileBlock(block, fallbackPath, index))
+    .filter((file): file is ParsedDiffFile => file !== null)
+}
+
+function unquoteGitPath(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed) as string
+    } catch {
+      return trimmed.slice(1, -1)
+    }
+  }
+  return trimmed
+}
+
+function stripDiffPrefix(raw: string): string {
+  const unquoted = unquoteGitPath(raw)
+  if (unquoted === '/dev/null') return '/dev/null'
+  if (unquoted.startsWith('a/') || unquoted.startsWith('b/')) {
+    return unquoted.slice(2)
+  }
+  return unquoted
+}
+
+function parseFileBlock(
+  lines: readonly string[],
+  fallbackPath: string | undefined,
+  index: number,
+): ParsedDiffFile | null {
+  let oldPath: string | undefined
+  let newPath: string | undefined
+  let status: ParsedDiffFile['status'] = 'modified'
+  let binary = false
+  const hunks: ParsedDiffHunk[] = []
+  let activeHunk: {
+    header: string
+    oldStart: number
+    oldCount: number
+    newStart: number
+    newCount: number
+    oldLine: number
+    newLine: number
+    lines: ParsedDiffLine[]
+  } | null = null
+  let additions = 0
+  let deletions = 0
+
+  for (const line of lines) {
+    if (line.startsWith('diff --git ')) {
+      const match = /^diff --git (".+"|\S+) (".+"|\S+)$/.exec(line)
+      if (match) {
+        oldPath = stripDiffPrefix(match[1]!)
+        newPath = stripDiffPrefix(match[2]!)
+      }
+      continue
+    }
+    if (line.startsWith('new file mode')) {
+      status = 'added'
+      continue
+    }
+    if (line.startsWith('deleted file mode')) {
+      status = 'deleted'
+      continue
+    }
+    if (line.startsWith('rename from ')) {
+      status = 'renamed'
+      oldPath = unquoteGitPath(line.slice('rename from '.length))
+      continue
+    }
+    if (line.startsWith('rename to ')) {
+      status = 'renamed'
+      newPath = unquoteGitPath(line.slice('rename to '.length))
+      continue
+    }
+    if (line.startsWith('Binary files ') || line === 'GIT binary patch') {
+      binary = true
+      continue
+    }
+    if (line.startsWith('--- ')) {
+      const candidate = stripDiffPrefix(line.slice(4))
+      if (candidate === '/dev/null') status = 'added'
+      else oldPath = candidate
+      continue
+    }
+    if (line.startsWith('+++ ')) {
+      const candidate = stripDiffPrefix(line.slice(4))
+      if (candidate === '/dev/null') status = 'deleted'
+      else newPath = candidate
+      continue
+    }
+    const hunkMatch = HUNK_HEADER_RE.exec(line)
+    if (hunkMatch) {
+      if (activeHunk) {
+        hunks.push({
+          header: activeHunk.header,
+          oldStart: activeHunk.oldStart,
+          oldCount: activeHunk.oldCount,
+          newStart: activeHunk.newStart,
+          newCount: activeHunk.newCount,
+          lines: activeHunk.lines,
+        })
+      }
+      const oldStart = Number.parseInt(hunkMatch[1]!, 10)
+      const oldCount = hunkMatch[2] ? Number.parseInt(hunkMatch[2], 10) : 1
+      const newStart = Number.parseInt(hunkMatch[3]!, 10)
+      const newCount = hunkMatch[4] ? Number.parseInt(hunkMatch[4], 10) : 1
+      activeHunk = {
+        header: line,
+        oldStart,
+        oldCount,
+        newStart,
+        newCount,
+        oldLine: oldStart,
+        newLine: newStart,
+        lines: [],
+      }
+      continue
+    }
+    if (!activeHunk) continue
+    if (line.startsWith('+')) {
+      additions += 1
+      activeHunk.lines.push({
+        kind: 'add',
+        oldLineNumber: null,
+        newLineNumber: activeHunk.newLine,
+        content: line.slice(1),
+      })
+      activeHunk.newLine += 1
+    } else if (line.startsWith('-')) {
+      deletions += 1
+      activeHunk.lines.push({
+        kind: 'delete',
+        oldLineNumber: activeHunk.oldLine,
+        newLineNumber: null,
+        content: line.slice(1),
+      })
+      activeHunk.oldLine += 1
+    } else if (line.startsWith(' ')) {
+      activeHunk.lines.push({
+        kind: 'context',
+        oldLineNumber: activeHunk.oldLine,
+        newLineNumber: activeHunk.newLine,
+        content: line.slice(1),
+      })
+      activeHunk.oldLine += 1
+      activeHunk.newLine += 1
+    } else if (line.startsWith('\\ No newline at end of file')) {
+      const last = activeHunk.lines.at(-1)
+      if (last) {
+        activeHunk.lines[activeHunk.lines.length - 1] = {
+          ...last,
+          noNewline: true,
+        }
+      }
+    }
+  }
+
+  if (activeHunk) {
+    hunks.push({
+      header: activeHunk.header,
+      oldStart: activeHunk.oldStart,
+      oldCount: activeHunk.oldCount,
+      newStart: activeHunk.newStart,
+      newCount: activeHunk.newCount,
+      lines: activeHunk.lines,
+    })
+  }
+
+  const path =
+    (status === 'deleted' ? oldPath : newPath) ??
+    newPath ??
+    oldPath ??
+    fallbackPath
+  if (!path) return null
+
+  return {
+    key: `${status}:${oldPath ?? path}->${path}:${index}`,
+    path,
+    ...(oldPath && oldPath !== path ? { oldPath } : {}),
+    status,
+    binary,
+    additions,
+    deletions,
+    hunks,
+    rawPatch: lines.join('\n'),
+  }
+}
+
+/**
+ * Builds a structured diff from immutable `before` and `after` snapshot texts
+ * (used for exact agent run / delegation changes — CODE-05, AC-07).
+ * Never normalizes CRLF or trailing newlines.
+ */
+export function diffSnapshotTexts(input: {
+  path: string
+  status: ParsedDiffFile['status']
+  before: string
+  after: string
+  binary?: boolean
+}): ParsedDiffFile {
+  if (input.binary) {
+    return {
+      key: `snapshot:${input.path}`,
+      path: input.path,
+      status: input.status,
+      binary: true,
+      additions: 0,
+      deletions: 0,
+      hunks: [],
+      rawPatch: '',
+    }
+  }
+  const patch = structuredPatch(
+    `a/${input.path}`,
+    `b/${input.path}`,
+    input.before,
+    input.after,
+    '',
+    '',
+    { context: 3 },
+  )
+  let additions = 0
+  let deletions = 0
+  const hunks: ParsedDiffHunk[] = patch.hunks.map((hunk) => {
+    let oldLine = hunk.oldStart
+    let newLine = hunk.newStart
+    const lines: ParsedDiffLine[] = []
+    for (const raw of hunk.lines) {
+      if (raw.startsWith('+')) {
+        additions += 1
+        lines.push({
+          kind: 'add',
+          oldLineNumber: null,
+          newLineNumber: newLine,
+          content: raw.slice(1),
+        })
+        newLine += 1
+      } else if (raw.startsWith('-')) {
+        deletions += 1
+        lines.push({
+          kind: 'delete',
+          oldLineNumber: oldLine,
+          newLineNumber: null,
+          content: raw.slice(1),
+        })
+        oldLine += 1
+      } else if (raw.startsWith(' ')) {
+        lines.push({
+          kind: 'context',
+          oldLineNumber: oldLine,
+          newLineNumber: newLine,
+          content: raw.slice(1),
+        })
+        oldLine += 1
+        newLine += 1
+      } else if (raw.startsWith('\\')) {
+        const last = lines.at(-1)
+        if (last) lines[lines.length - 1] = { ...last, noNewline: true }
+      }
+    }
+    return {
+      header: `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
+      oldStart: hunk.oldStart,
+      oldCount: hunk.oldLines,
+      newStart: hunk.newStart,
+      newCount: hunk.newLines,
+      lines,
+    }
+  })
+
+  return {
+    key: `snapshot:${input.path}`,
+    path: input.path,
+    status: input.status,
+    binary: false,
+    additions,
+    deletions,
+    hunks,
+    rawPatch: hunks
+      .map((h) => [
+        h.header,
+        ...h.lines.map(
+          (l) =>
+            `${l.kind === 'add' ? '+' : l.kind === 'delete' ? '-' : ' '}${l.content}`,
+        ),
+      ].join('\n'))
+      .join('\n'),
+  }
+}
+
+/** Pairs deletions and additions inside a hunk for side-by-side split diff rendering. */
+export function buildSplitRows(lines: readonly ParsedDiffLine[]): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = []
+  let index = 0
+  while (index < lines.length) {
+    const line = lines[index]!
+    if (line.kind === 'context') {
+      rows.push({ left: line, right: line })
+      index += 1
+      continue
+    }
+    const dels: ParsedDiffLine[] = []
+    const adds: ParsedDiffLine[] = []
+    while (index < lines.length && lines[index]!.kind === 'delete') {
+      dels.push(lines[index]!)
+      index += 1
+    }
+    while (index < lines.length && lines[index]!.kind === 'add') {
+      adds.push(lines[index]!)
+      index += 1
+    }
+    const count = Math.max(dels.length, adds.length)
+    for (let i = 0; i < count; i += 1) {
+      rows.push({ left: dels[i] ?? null, right: adds[i] ?? null })
+    }
+  }
+  return rows
+}
