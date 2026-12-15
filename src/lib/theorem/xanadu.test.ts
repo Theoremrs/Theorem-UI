@@ -17,12 +17,12 @@ import {
   moveChatBlockPlacement,
   placeChatBlock,
   placeResourceOnThread,
-  postActivityContribution,
+  describeRequestRefusal,
+  postActivityRequest,
   queryRlmGraph,
   recordEnvironmentObservation,
   recordThreadExperiments,
   registerTerminalPresence,
-  requestParticipantReply,
   retractXanaduAnnotation,
   startActivityFromResource,
   startDiscussionFromSeeds,
@@ -311,46 +311,9 @@ describe('lib/theorem/xanadu native HTTP client', () => {
     }
   })
 
-  test('dispatches passive contributions, direct peer lane requests, targeted cancel, event cursor replay, and terminal registration', async () => {
+  test('dispatches targeted cancel, event cursor replay, and terminal registration', async () => {
     const restore = installFakeTheorem({
       ...BOOTSTRAP,
-      'POST /api/xanadu/v1/threads/:threadId/contributions': (
-        { threadId },
-        request,
-      ) =>
-        request.json().then((body) => {
-          expect(threadId).toBe('t1')
-          expect(body).toEqual({
-            text: 'Side observation',
-            addressedParticipantId: 'peer-1',
-          })
-          return {
-            record: { messageId: 'msg_obs' },
-            receipt: { receiptId: 'r1', revision: 2 },
-            event: {
-              eventId: 'ev1',
-              threadId: 't1',
-              activitySeq: 1,
-              kind: 'CONTRIBUTION.COMMITTED',
-              payloadDigest: 'sha256:1',
-            },
-          }
-        }),
-      'POST /api/xanadu/v1/threads/:threadId/participants/:membershipId/request': (
-        { threadId, membershipId },
-        request,
-      ) =>
-        request.json().then((body) => {
-          expect(threadId).toBe('t1')
-          expect(membershipId).toBe('mem_1')
-          expect(body).toEqual({ text: 'Check thermal peak' })
-          return {
-            lane: { laneId: 'lane_1', participantId: 'peer-1' },
-            message: { messageId: 'msg_req' },
-            receipt: { receiptId: 'r2', revision: 1 },
-            run: { runId: 'run_peer_1' },
-          }
-        }),
       'POST /api/xanadu/v1/lanes/:laneId/cancel': ({ laneId }, request) =>
         request.json().then((body) => {
           expect(laneId).toBe('lane_1')
@@ -384,10 +347,6 @@ describe('lib/theorem/xanadu native HTTP client', () => {
         }),
     })
     try {
-      const c = await postActivityContribution('t1', 'Side observation', 'peer-1')
-      expect(c.event?.kind).toBe('CONTRIBUTION.COMMITTED')
-      const r = await requestParticipantReply('t1', 'mem_1', 'Check thermal peak')
-      expect(r.run.runId).toBe('run_peer_1')
       const x = await cancelExecutionLane('lane_1', 'stop lane')
       expect(x.record.state).toBe('cancelled')
       const ev = await listActivityEvents('t1', 1, 20)
@@ -866,6 +825,99 @@ describe('lib/theorem/xanadu native HTTP client', () => {
       ])
     } finally {
       restore()
+    }
+  })
+})
+
+describe('postActivityRequest (the one recipient route)', () => {
+  const route = 'POST /api/xanadu/v1/threads/:threadId/requests'
+
+  test('sends text, audience and respondents as the server reads them, with the caller\'s idempotency key', async () => {
+    const seen: { body: unknown; key: string | null; csrf: string | null }[] = []
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      [route]: (_p, request) =>
+        request.json().then((body) => {
+          seen.push({
+            body,
+            key: request.headers.get('Idempotency-Key'),
+            csrf: request.headers.get('X-CSRF-Token'),
+          })
+          return new Response(
+            JSON.stringify({
+              contribution: { messageId: 'm1', record: {}, receipt: {}, replayed: false },
+              audience: { kind: 'activity' },
+              respondents: ['a'],
+              requests: [{ participantId: 'a', membershipId: 'ma', status: 202, body: {} }],
+            }),
+            { status: 202, headers: { 'content-type': 'application/json' } },
+          )
+        }),
+    })
+    try {
+      const out = await postActivityRequest(
+        't1',
+        {
+          text: 'Check this',
+          audience: { kind: 'participants', participantIds: ['a', 'b'] },
+          respondents: ['a'],
+        },
+        'key-1',
+      )
+      expect(seen).toEqual([
+        {
+          body: {
+            text: 'Check this',
+            audience: { kind: 'participants', participantIds: ['a', 'b'] },
+            respondents: ['a'],
+          },
+          key: 'key-1',
+          csrf: 'csrf_test_token',
+        },
+      ])
+      expect(out.requests[0]?.status).toBe(202)
+    } finally {
+      restore()
+    }
+  })
+
+  test('a total refusal throws an error that describeRequestRefusal turns into a sentence', async () => {
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      [route]: () =>
+        new Response(
+          JSON.stringify({ code: 'xanadu_respondent_outside_audience' }),
+          { status: 422, headers: { 'content-type': 'application/json' } },
+        ),
+    })
+    try {
+      const error = await postActivityRequest(
+        't1',
+        { text: 'x', audience: { kind: 'activity' }, respondents: [] },
+        'k',
+      ).then(
+        () => null,
+        (e: unknown) => e,
+      )
+      expect(error).not.toBeNull()
+      expect(describeRequestRefusal(error)).toMatch(/private/i)
+    } finally {
+      restore()
+    }
+  })
+
+  test('names every refusal code the route can return', () => {
+    for (const code of [
+      'xanadu_empty_request',
+      'xanadu_invalid_idempotency_key',
+      'xanadu_too_many_respondents',
+      'xanadu_invalid_recipient',
+      'xanadu_respondent_outside_audience',
+      'xanadu_budget_or_policy_refused',
+    ]) {
+      const text = describeRequestRefusal({ code })
+      expect(text).not.toBe(code)
+      expect(text.endsWith('.')).toBe(true)
     }
   })
 })

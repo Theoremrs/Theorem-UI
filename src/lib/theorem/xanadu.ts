@@ -1237,47 +1237,119 @@ export type XanaduMutationReceipt = {
   reused?: boolean
 }
 
-export function postActivityContribution(
-  threadId: string,
-  text: string,
-  addressedParticipantId?: string,
-): Promise<{
-  record: Record<string, unknown>
-  receipt: XanaduMutationReceipt
-  event?: ActivityEventRecord
-}> {
-  return mutate((headers) =>
-    theoremJson(`${BASE}/threads/${enc(threadId)}/contributions`, {
-      method: 'POST',
-      headers,
-      body: {
-        text,
-        ...(addressedParticipantId ? { addressedParticipantId } : {}),
-      },
-    }),
-  )
+/** Who can see a request: everyone in the activity, or only the named participants and the owner. */
+export type RequestAudience =
+  | { kind: 'activity' }
+  | { kind: 'participants'; participantIds: readonly string[] }
+
+export type ActivityRequestInput = {
+  text: string
+  audience: RequestAudience
+  /** Participants asked to reply. Empty is a note: recorded, nobody runs. */
+  respondents: readonly string[]
 }
 
-export function requestParticipantReply(
+/** One respondent's lane: `status` is that lane's own, so a 202 overall can hold failures. */
+export type ActivityRequestLane = {
+  participantId: string
+  membershipId: string
+  status: number
+  body: unknown
+}
+
+export type ActivityRequestResult = {
+  contribution: {
+    messageId: string
+    record: Record<string, unknown>
+    receipt: XanaduMutationReceipt
+    event?: ActivityEventRecord
+    replayed?: boolean
+  }
+  audience: RequestAudience
+  respondents: string[]
+  requests: ActivityRequestLane[]
+}
+
+/** The most participants one request may ask; the server refuses more. */
+export const MAX_REQUEST_RESPONDENTS = 6
+
+/**
+ * Post one request to the conversation: a direct ask, a group ask, a note
+ * (no respondents) or a private version of any of them, through the one route.
+ * `idempotencyKey` covers the whole submission; reuse it to retry the same one.
+ */
+export async function postActivityRequest(
   threadId: string,
-  membershipId: string,
-  text: string,
-): Promise<{
-  lane: Record<string, unknown>
-  message: Record<string, unknown>
-  receipt: XanaduMutationReceipt
-  run: { runId?: string; [key: string]: unknown }
-}> {
-  return mutate((headers) =>
-    theoremJson(
-      `${BASE}/threads/${enc(threadId)}/participants/${enc(membershipId)}/request`,
-      {
-        method: 'POST',
-        headers,
-        body: { text },
-      },
-    ),
-  )
+  input: ActivityRequestInput,
+  idempotencyKey?: string,
+): Promise<ActivityRequestResult> {
+  try {
+    return await mutate(
+      (headers) =>
+        theoremJson<ActivityRequestResult>(
+          `${BASE}/threads/${enc(threadId)}/requests`,
+          {
+            method: 'POST',
+            headers,
+            body: {
+              text: input.text,
+              audience:
+                input.audience.kind === 'participants'
+                  ? {
+                      kind: 'participants',
+                      participantIds: [...input.audience.participantIds],
+                    }
+                  : { kind: 'activity' },
+              respondents: [...input.respondents],
+            },
+          },
+        ),
+      idempotencyKey,
+    )
+  } catch (error) {
+    // When every lane failed the route answers the first failure's status
+    // but still carries the per-participant results: keep them.
+    if (error instanceof TheoremError) {
+      const body = error.body as Partial<ActivityRequestResult> | undefined
+      if (body && Array.isArray(body.requests) && body.contribution) {
+        return body as ActivityRequestResult
+      }
+    }
+    throw error
+  }
+}
+
+const REQUEST_REFUSALS: Record<string, string> = {
+  xanadu_empty_request: 'Write something to send.',
+  xanadu_invalid_idempotency_key:
+    'That submission could not be tracked. Try sending again.',
+  xanadu_too_many_respondents: `You can ask at most ${MAX_REQUEST_RESPONDENTS} participants at once.`,
+  xanadu_invalid_recipient:
+    'One of the recipients is not in this conversation any more.',
+  xanadu_respondent_outside_audience:
+    'Everyone you ask must be inside a private audience. Select them or turn Private off.',
+  xanadu_budget_or_policy_refused:
+    'A budget or policy limit stopped this request.',
+}
+
+/** A refusal, from a thrown error or a per-participant body, as one plain sentence. */
+export function describeRequestRefusal(error: unknown): string {
+  const source =
+    error instanceof TheoremError ? error.body : (error as unknown)
+  const body =
+    source && typeof source === 'object'
+      ? (source as Record<string, unknown>)
+      : undefined
+  const code = typeof body?.code === 'string' ? body.code : undefined
+  if (code && REQUEST_REFUSALS[code]) return REQUEST_REFUSALS[code]
+  if (error instanceof TheoremError) return describeError(error)
+  const detail =
+    typeof body?.detail === 'string'
+      ? body.detail
+      : typeof body?.message === 'string'
+        ? body.message
+        : undefined
+  return detail ?? describeError(error)
 }
 
 export function cancelExecutionLane(
