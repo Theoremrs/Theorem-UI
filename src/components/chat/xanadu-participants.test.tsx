@@ -739,6 +739,24 @@ describe('the lane list', () => {
     expect(link.title).toBe('run_alpha_1')
   })
 
+  test("each lane row links to its own run's page, with the run id encoded as one path segment", async () => {
+    const odd = { ...lanes[1]!, laneId: 'lane_3', runId: 'run/odd id#3' }
+    const { container } = await mountRouted(
+      <XanaduLaneList lanes={[...lanes, odd]} participants={people} />,
+    )
+    const hrefs = [
+      ...container.querySelectorAll('[data-slot="xanadu-lane-row"]'),
+    ].map((row) => [
+      row.getAttribute('data-lane-id'),
+      row.querySelector('a')!.getAttribute('href'),
+    ])
+    expect(hrefs).toEqual([
+      ['lane_1', '/settings/observe/runs/run_alpha_1'],
+      ['lane_2', '/settings/observe/runs/run_beta_2'],
+      ['lane_3', `/settings/observe/runs/${encodeURIComponent('run/odd id#3')}`],
+    ])
+  })
+
   test('only a running lane can be stopped, and stopping calls the cancel path with that lane', async () => {
     const calls: string[] = []
     const { container } = await mountRouted(
