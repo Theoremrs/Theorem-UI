@@ -23,7 +23,7 @@ let painted: Array<string> = []
 /** Every element measures as the frame, and the canvas records what it drew. */
 function surfaces() {
   measured ??= spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(() => FRAME)
   const context = {

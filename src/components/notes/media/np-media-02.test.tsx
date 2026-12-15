@@ -132,10 +132,9 @@ test('NP-MEDIA-02: selecting text in the PDF adds a highlight block, and its mar
   const rects = spyOn(Range.prototype, 'getClientRects').mockReturnValue([
     { left: 10, top: 20, width: 100, height: 12 },
   ] as unknown as DOMRectList)
-  const box = spyOn(
-    HTMLElement.prototype,
-    'getBoundingClientRect',
-  ).mockReturnValue({ left: 0, top: 0, width: 400, height: 500 } as DOMRect)
+  const box = spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+    { left: 0, top: 0, width: 400, height: 500 } as DOMRect,
+  )
   const { container, scrollIntoView } = await pdfObject(client)
   const span = await waitFor(() =>
     [...container.querySelectorAll('.textLayer span')].find((s) =>

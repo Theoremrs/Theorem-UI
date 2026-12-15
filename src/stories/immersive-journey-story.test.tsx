@@ -16,7 +16,7 @@ let drawn: ReturnType<typeof spyOn> | undefined
 
 function layout() {
   measured ??= spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(() => new DOMRect(0, 0, 900, 700))
   drawn ??= spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
