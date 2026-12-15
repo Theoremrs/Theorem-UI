@@ -173,7 +173,7 @@ describe('restore and redo by origin', () => {
   })
 })
 
-describe('pasted runs: undo and redo address the run by index only while the text is untouched', () => {
+describe('pasted runs: undo and redo carry the run through the block text diff', () => {
   const sync = (from: PageSession, to: PageSession, edit: () => void) => {
     const before = from.heads()
     edit()
@@ -245,6 +245,23 @@ describe('pasted runs: undo and redo address the run by index only while the tex
     expect(bold()).toEqual([])
     expect(session.redo()).toBe(true)
     expect(bold()).toEqual([['bold', 'b🙂']])
+  })
+
+  test('an agent deletion across the paste boundary and an insertion inside it: undo removes what is left of the paste', () => {
+    const session = open()
+    const agent = open('agent')
+    const was = text(session, 'a')
+    const paste = 'p'.repeat(25) + '🙂'.repeat(10) + 'q'.repeat(25)
+    session.insertText('a', was.length, paste)
+    session.closeGroup()
+    agent.importRemote(session.exportSince(agent.heads()))
+    sync(agent, session, () => {
+      agent.deleteText('a', was.length - 2, 5) // two of the block's units and three of the paste's
+      agent.insertText('a', was.length + 20, 'Q') // inside the emoji run's neighbourhood, between pasted units
+      agent.deleteText('a', was.length + 30, 4) // two pasted emoji
+    })
+    expect(session.undo()).toBe(true)
+    expect(text(session, 'a')).toBe(was.slice(0, -2) + 'Q')
   })
 
   test('a deleted run with an emoji redoes exactly, also after an agent edit elsewhere in the block', () => {

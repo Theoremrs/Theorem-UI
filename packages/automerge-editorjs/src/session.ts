@@ -100,40 +100,76 @@ function unitsOf(doc: PageDocument, id: string, cursors: Iterable<string>): numb
   return [...units]
 }
 
-/** Above this many UTF-16 units a run is a paste: checked once rather than tracked unit by unit. */
+/** Above this many UTF-16 units a run is a paste: carried through the text's diff, not tracked unit by unit. */
 const LONG_RUN = 32
 
-/** A run of text this session wrote (or an undo restored): `index`/`length` in UTF-16 on `doc`. */
+/** A run of text this session wrote (or an undo restored): `index`/`length` in UTF-16 at `heads`. */
 interface WrittenRun {
-  /** The page just after the write; once outdated it still reads at its own heads. */
-  doc: PageDocument
+  heads: A.Heads
   index: number
   length: number
   /** A short run's cursors, one per UTF-16 unit, taken while the page was current; null for a long run. */
   cursors: string[] | null
 }
 
-const cursorsOf = (doc: PageDocument, id: string, index: number, length: number): string[] =>
-  // One per UTF-16 unit (iterating a string steps by code point); `unitsOf` folds a pair back together.
-  Array.from({ length }, (_, i) => A.getCursor(doc, textPath(id), index + i))
-
 /**
- * Typing keeps its cursors (~50 µs a unit, cheapest while the page is current). A paste does not: a cursor per
- * unit made a 10,000-character paste take ~0.5 s to write and ~2 s to undo. Its run is checked once instead.
+ * Typing keeps a cursor per unit (~50 µs each while the page is current). A paste does not: that made a
+ * 10,000-unit paste take ~0.5 s to write and ~2 s to undo, and a cursor read on an outdated page costs time
+ * in proportion to the text (~1.7 ms each on a 10,000-unit block), so resolving one later is worse.
  */
 function writtenRun(doc: PageDocument, id: string, index: number, length: number): WrittenRun {
-  return { doc, index, length, cursors: length > LONG_RUN ? null : cursorsOf(doc, id, index, length) }
+  const cursors =
+    length > LONG_RUN
+      ? null
+      : // One per UTF-16 unit (iterating a string steps by code point); `unitsOf` folds a pair back together.
+        Array.from({ length }, (_, i) => A.getCursor(doc, textPath(id), index + i))
+  return { heads: A.getHeads(doc), index, length, cursors }
 }
 
 /**
- * Where a written run's units are now. A long run is still exactly where it was written while nothing has
- * changed the block's text since; otherwise each unit is found by its cursor, taken from the page as written.
+ * Carry UTF-16 intervals `[start, end)` through text patches, applied in order as Automerge emits them: an
+ * insertion inside an interval splits it, a deletion removes what it covers. Patches name elements, so a
+ * character another origin deleted and retyped is not the original and is not carried.
  */
-function unitsNow(doc: PageDocument, id: string, run: WrittenRun): number[] {
-  if (run.cursors === null && A.diffPath(doc, textPath(id), A.getHeads(run.doc), A.getHeads(doc)).length === 0) {
-    return Array.from({ length: run.length }, (_, i) => run.index + i)
+function carry(intervals: Array<[number, number]>, patches: A.Patch[]): Array<[number, number]> {
+  let runs = intervals
+  for (const patch of patches) {
+    const at = patch.path[patch.path.length - 1]
+    if (typeof at !== 'number') continue // a mark: no characters move
+    if (patch.action === 'splice') {
+      const length = patch.value.length
+      runs = runs.flatMap(([start, end]): Array<[number, number]> => {
+        if (end <= at) return [[start, end]]
+        if (start >= at) return [[start + length, end + length]]
+        return [
+          [start, at],
+          [at + length, end + length],
+        ]
+      })
+    } else if (patch.action === 'del') {
+      const length = patch.length ?? 1
+      const cut = at + length
+      runs = runs.flatMap(([start, end]) => {
+        const kept: Array<[number, number]> = []
+        if (start < at) kept.push([start, Math.min(end, at)])
+        if (end > cut) kept.push([Math.max(start, cut) - length, end - length])
+        return kept
+      })
+    } else {
+      throw new Error(`unexpected ${patch.action} patch in page text`)
+    }
   }
-  return unitsOf(doc, id, run.cursors ?? cursorsOf(run.doc, id, run.index, run.length))
+  return runs
+}
+
+/** Where a written run's units are now, as `[start, length]` runs, highest first: one splice each. */
+function runsNow(doc: PageDocument, id: string, run: WrittenRun): Array<[number, number]> {
+  if (run.cursors !== null) return runsDescending(unitsOf(doc, id, run.cursors))
+  const patches = A.diffPath(doc, textPath(id), run.heads, A.getHeads(doc))
+  return carry([[run.index, run.index + run.length]], patches)
+    .filter(([start, end]) => end > start)
+    .map(([start, end]): [number, number] => [start, end - start])
+    .sort((a, b) => b[0] - a[0])
 }
 
 /** Positions, highest first, as descending runs of consecutive positions: one splice each. */
@@ -291,10 +327,10 @@ export class PageSession {
     // Undo removes exactly the elements written here, wherever they are by then.
     const written = writtenRun(this.current, id, index, text.length)
     this.record((doc) => {
-      const positions = unitsNow(doc, id, written)
+      const runs = runsNow(doc, id, written)
       return {
         apply: (draft) => {
-          for (const [at, length] of runsDescending(positions)) editText(draft, id, at, length, '')
+          for (const [at, length] of runs) editText(draft, id, at, length, '')
         },
         blocks: [id],
         structure: false,
@@ -343,7 +379,7 @@ export class PageSession {
         redo: (after) => {
           const restored = writtenRun(after, id, at, removed.length)
           return (session) => {
-            for (const [from, count] of runsDescending(unitsNow(session.doc, id, restored))) {
+            for (const [from, count] of runsNow(session.doc, id, restored)) {
               session.deleteText(id, from, count)
             }
           }
