@@ -24,6 +24,8 @@ js-sys = "0.3"
 # Ratzilla's web-sys, plus the events the frame loop listens for and sends.
 web-sys = { version = "0.3", features = ["Event", "EventTarget", "Navigator"] }
 theorem-workbench-core = { path = "crates/workbench-core" }
+# The palette roles and key routing every host shares (Platinum's GPUI pane is the other).
+theorem-workbench-host = { path = "crates/workbench-host" }
 theorem-workbench-panels = { path = "crates/workbench-panels" }
 theorem-workbench-dock = { path = "crates/workbench-dock" }
 theorem-workbench-text = { path = "crates/workbench-text" }

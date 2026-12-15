@@ -38,6 +38,7 @@ Project and conversation navigation, which the sidebar carried, is the Threads p
 | `workbench-changes` | Changes panel model and view over Theorem SCM | `workbench-core` |
 | `workbench-process` | Process pane: chooser, attach, input and resize from any view, epochs and resets, drawn through `workbench-vt` | `workbench-core`, `workbench-vt` |
 | `workbench-editor` | Source editor panel and the editing widget Markdown Source mode shares | `workbench-core`, `workbench-text` |
+| `workbench-host` | What every host of the workbench shares: the terminal palette's roles and the one derivation of the ANSI colours, the core `Theme` and the process pane's VT colours from them; where a keystroke goes (`route_key`) and the chord a platform's key event becomes. The web root fills the roles from the page's JSON; Platinum's GPUI pane fills them from its theme | `workbench-core`, `workbench-vt` |
 | `theorem-terminal` (root) | wasm-bindgen exports, `DomBackend` screen, frame loop, the Theo transcript session (existing `Session`), cabinet | all of the above, `ratzilla` |
 
 No crate other than the root depends on `ratzilla`, `wasm-bindgen` or `web-sys`. Every crate below the root runs its tests with plain `cargo test`.

@@ -15,11 +15,7 @@
 use std::{cell::RefCell, rc::Rc, str::FromStr};
 
 use keybinds::{Key, KeyInput, Mods};
-use ratatui::{
-    Frame,
-    layout::Rect,
-    style::{Color, Modifier, Style},
-};
+use ratatui::{Frame, layout::Rect};
 use ratzilla::web_sys::{self, KeyboardEvent};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,13 +26,15 @@ use theorem_workbench_core::{
     agent::{AgentOutcome, action_msg, agent_outcome, agent_request},
     builtin,
     ids::ResourceKind,
-    keys::{KeyIssue, KeyTable, Overrides, Platform, active_contexts},
+    keys::{KeyIssue, KeyTable, Overrides, Platform},
     registry::{Capabilities, Presentation},
     semantics,
     semantics::{Publish, SemanticPublisher},
     update, view,
 };
 use theorem_workbench_dock::{CellMetrics, Dock, DockConfig, Preset};
+use theorem_workbench_host::keys::{self as host_keys, route_key};
+use theorem_workbench_host::palette::{process_palette, theme_of};
 use wasm_bindgen::prelude::*;
 
 use crate::{
@@ -126,165 +124,15 @@ fn registry() -> theorem_workbench_core::registry::Registry {
     registry
 }
 
-/// The process pane's colours from the page's palette: the sixteen ANSI colours
-/// take the palette's roles (black the deep surface, red the error colour, and
-/// so on), the default pair is ink on the surface, and the overlays are the
-/// selection and a search tint.
+/// The process pane's colours from the page's palette, as every host derives them.
 fn process_styles() -> theorem_workbench_process::ProcessStyles {
-    use theorem_workbench_vt::Palette as Vt;
-    let p = palette();
-    let ansi = ansi_of(&p);
-    theorem_workbench_process::ProcessStyles::new(Vt {
-        fg: p.ink,
-        bg: p.bg,
-        ansi,
-        selection: Style::new().bg(p.selection),
-        search_match: Style::new().fg(p.mark).add_modifier(Modifier::UNDERLINED),
-        search_current: Style::new()
-            .fg(p.mark)
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-    })
-}
-
-/// The sixteen ANSI colours: each one the person set (the page sends them), the rest from the
-/// palette's roles: black the
-/// deep surface, red the error colour and so on, white the text. The bright eight are distinct
-/// colours of the same hues, each carried a third of the way toward the bright text, with muted
-/// for bright black and the bright text for bright white, so a program that tells a bright colour
-/// from its normal one keeps the difference (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §5.2).
-pub(crate) fn ansi_of(p: &Palette) -> [Color; 16] {
-    let derived = derived_ansi(p);
-    std::array::from_fn(|i| p.ansi[i].unwrap_or(derived[i]))
-}
-
-fn derived_ansi(p: &Palette) -> [Color; 16] {
-    let normal = [
-        p.deep,
-        p.error,
-        p.success,
-        p.warning,
-        p.link,
-        p.syntax_keyword,
-        p.accent,
-        p.ink,
-    ];
-    let lift = |c: Color| mix(c, p.bright, BRIGHT_LIFT);
-    [
-        normal[0],
-        normal[1],
-        normal[2],
-        normal[3],
-        normal[4],
-        normal[5],
-        normal[6],
-        normal[7],
-        p.muted,
-        lift(normal[1]),
-        lift(normal[2]),
-        lift(normal[3]),
-        lift(normal[4]),
-        lift(normal[5]),
-        lift(normal[6]),
-        p.bright,
-    ]
-}
-
-/// How far a bright ANSI colour is carried from its normal one toward the bright text.
-const BRIGHT_LIFT: f32 = 1.0 / 3.0;
-
-/// `from` carried `t` of the way to `to`, channel by channel; a colour that is not RGB stays.
-fn mix(from: Color, to: Color, t: f32) -> Color {
-    match (from, to) {
-        (Color::Rgb(r, g, b), Color::Rgb(r2, g2, b2)) => {
-            let at =
-                |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
-            Color::Rgb(at(r, r2), at(g, g2), at(b, b2))
-        }
-        _ => from,
-    }
+    theorem_workbench_process::ProcessStyles::new(process_palette(&palette()))
 }
 
 /// Different on every page load, so input ids and attachment names never repeat
 /// across reloads.
 fn load_nonce() -> String {
     format!("{:x}", crate::now() as u64)
-}
-
-/// The core's style roles from the terminal's palette roles, so the workbench
-/// changes with the workspace's theme exactly as the agent terminal does. The
-/// state and diff roles take the palette field of the same name: a diff line is
-/// text on the line's tint, changed words on the stronger one.
-pub(crate) fn theme_of(p: &Palette) -> Theme {
-    let on = |bg| Style::new().fg(p.ink).bg(bg);
-    let fg = |color| Style::new().fg(color);
-    // The chosen thing is told by its letters, never by a band behind them: the mark colour,
-    // bold, where the panel holds the keyboard; bright ink, bold, where it does not.
-    let mark = fg(p.mark).add_modifier(Modifier::BOLD);
-    let chosen = fg(p.bright).add_modifier(Modifier::BOLD);
-    // What still needs a fill to have an extent: the caret, a form field that holds focus and
-    // a button.
-    let filled = Style::new()
-        .fg(p.bg)
-        .bg(p.focus)
-        .add_modifier(Modifier::BOLD);
-    let theme = Theme::chrome(
-        Style::new().fg(p.ink).bg(p.bg),
-        Style::new().fg(p.ink),
-        Style::new().fg(p.muted),
-        Style::new().fg(p.line),
-        mark,
-        chosen,
-    )
-    .with_state(
-        Style::new().fg(p.error),
-        Style::new().fg(p.warning),
-        Style::new().fg(p.success),
-    )
-    .with_diff(
-        on(p.added_line),
-        on(p.removed_line),
-        on(p.added_words),
-        on(p.removed_words),
-    )
-    // The syntax roles are the page's own token colours, as the transcript's code is drawn.
-    .with_syntax(
-        fg(p.syntax_keyword).add_modifier(Modifier::BOLD),
-        fg(p.syntax_string),
-        fg(p.syntax_number),
-        fg(p.syntax_comment).add_modifier(Modifier::ITALIC),
-        fg(p.syntax_function).add_modifier(Modifier::BOLD),
-        fg(p.syntax_variable),
-    )
-    .with_ansi(ansi_of(p))
-    // A popup is ink on the raised surface; its chosen row is the mark colour on that same
-    // surface, so nothing is drawn behind the letters but the popup itself.
-    .with_popup(Style::new().fg(p.ink).bg(p.raised), mark.bg(p.raised))
-    // Every match is underlined in the mark colour; the current one is bold as well.
-    .with_search(
-        fg(p.mark).add_modifier(Modifier::UNDERLINED),
-        mark.add_modifier(Modifier::UNDERLINED),
-    );
-    Theme {
-        // Text a person selected stays a band: selected spaces would not show as letters.
-        selection: Style::new().fg(p.bright).bg(p.selection),
-        caret: filled,
-        field_focus: filled,
-        control: filled,
-        hunk_current: mark,
-        // The surface ladder's roles: each is what the panels drew before the ladder
-        // until the page sends a value for it (the `Palette` accessors).
-        canvas: Style::new().fg(p.ink).bg(p.canvas()),
-        selected_region: p
-            .selected_row
-            .map_or_else(Style::new, |bg| Style::new().bg(bg)),
-        text_disabled: fg(p.text_disabled()),
-        info: p.info.map_or_else(Style::new, fg),
-        diff_added_mark: fg(p.diff_added_mark()),
-        diff_removed_mark: fg(p.diff_removed_mark()),
-        // Where the gutter and a time are low-value metadata, not secondary text.
-        gutter: fg(p.text_disabled()),
-        ..theme
-    }
 }
 
 // --- key conversion -----------------------------------------------------------------------
@@ -311,17 +159,13 @@ impl Modifiers {
 
     /// `keybinds` tells Cmd from Win; the DOM only says Meta.
     pub(crate) fn mods(self, platform: Platform) -> Mods {
-        let mut mods = Mods::NONE;
-        mods.set(Mods::CTRL, self.ctrl_key);
-        mods.set(Mods::ALT, self.alt_key);
-        mods.set(Mods::SHIFT, self.shift_key);
-        let meta = if platform == Platform::Mac {
-            Mods::CMD
-        } else {
-            Mods::WIN
-        };
-        mods.set(meta, self.meta_key);
-        mods
+        host_keys::mods(
+            self.ctrl_key,
+            self.alt_key,
+            self.shift_key,
+            self.meta_key,
+            platform,
+        )
     }
 }
 
@@ -343,15 +187,8 @@ fn key_input(key: &str, mods: Mods) -> Option<KeyInput> {
     match named {
         Key::Ignored | Key::Unidentified => None,
         // Shift is dropped from a character key, so a browser's lowercase `z` with Shift and a
-        // command key would reach a panel as plain undo: the upper-case letter says redo.
-        Key::Char(c)
-            if c.is_ascii_lowercase()
-                && mods.contains(Mods::SHIFT)
-                && mods.intersects(Mods::CTRL | Mods::CMD) =>
-        {
-            Some(KeyInput::new(Key::Char(c.to_ascii_uppercase()), mods))
-        }
-        key => Some(KeyInput::new(key, mods)),
+        // command key would reach a panel as plain undo: `chord` makes it the capital.
+        key => Some(host_keys::chord(key, mods)),
     }
 }
 
@@ -362,11 +199,11 @@ fn key_input(key: &str, mods: Mods) -> Option<KeyInput> {
 /// for Option+E, so a chord with Option in it is looked up by where the key is.
 // SOURCING: `keybinds` has no DOM converter and `keyboard-types` models `Code` without a table
 // from a code to its character, so the forty-seven keys are spelled here.
-fn positional_key(code: &str) -> Option<String> {
+fn positional_key(code: &str) -> Option<char> {
     let one = |rest: &str, ok: fn(&char) -> bool| {
         let mut chars = rest.chars();
         match (chars.next(), chars.next()) {
-            (Some(c), None) if ok(&c) => Some(c.to_ascii_lowercase().to_string()),
+            (Some(c), None) if ok(&c) => Some(c.to_ascii_lowercase()),
             _ => None,
         }
     };
@@ -390,7 +227,7 @@ fn positional_key(code: &str) -> Option<String> {
         "Backquote" => '`',
         _ => return None,
     };
-    Some(c.to_string())
+    Some(c)
 }
 
 /// A keydown as two inputs: the key the browser reports, and, on a Mac with Option held, the
@@ -403,24 +240,9 @@ pub(crate) fn key_inputs(
     platform: Platform,
 ) -> (Option<KeyInput>, Option<KeyInput>) {
     let reported = key_input(key, mods);
-    let positional = (platform == Platform::Mac && mods.contains(Mods::ALT))
-        .then(|| positional_key(code))
-        .flatten()
-        // A shifted letter is its capital everywhere else (the browser reports `F` for
-        // Shift+F), and the panels bind the capital.
-        .map(|k| match mods.contains(Mods::SHIFT) {
-            true => k.to_ascii_uppercase(),
-            false => k,
-        })
-        .and_then(|k| key_input(&k, mods));
+    let positional =
+        positional_key(code).and_then(|printed| host_keys::positional(printed, mods, platform));
     (reported, positional)
-}
-
-pub(crate) fn is_bare_printable(input: &KeyInput) -> bool {
-    matches!(input.key(), Key::Char(_))
-        && !input
-            .mods()
-            .intersects(Mods::CTRL | Mods::ALT | Mods::CMD | Mods::WIN)
 }
 
 // --- pointer ------------------------------------------------------------------------------
@@ -873,52 +695,22 @@ impl Core {
         self.press(Some(input), None)
     }
 
-    /// A keydown as `key_inputs` reads it. The positional chord wins only when the workbench
-    /// would act on it, and is then consumed; otherwise the reported key goes its usual way, so
-    /// Option still types its characters (é, ß) into a panel that binds nothing to them.
+    /// A keydown as `key_inputs` reads it, routed as every host routes one
+    /// (`theorem_workbench_host::route_key`): the positional chord wins only when the workbench
+    /// would act on it; otherwise the reported key goes its usual way, so Option still types its
+    /// characters (é, ß) into a panel that binds nothing to them. Returns whether the page must
+    /// leave the key alone, and the effects of the key the workbench was sent.
     fn press(
         &mut self,
         reported: Option<KeyInput>,
         positional: Option<KeyInput>,
     ) -> (bool, Vec<Effect>) {
-        if let Some(chord) = positional
-            && self.model.takes_chord(&chord)
-        {
-            return (true, self.update(Msg::Key(chord)));
-        }
-        match reported {
-            Some(input) => self.reported_key(input),
-            None => (false, vec![]),
-        }
-    }
-
-    fn reported_key(&mut self, input: KeyInput) -> (bool, Vec<Effect>) {
-        let focus = self.model.focus();
-        let owner = focus.panel.as_ref();
-        let kind = owner.and_then(|id| {
-            self.model
-                .panel_ids()
-                .find(|(p, _)| *p == id)
-                .map(|(_, kind)| kind.clone())
-        });
-        let text_entry = owner
-            .and_then(|id| self.model.panel(id))
-            .is_some_and(|panel| panel.text_entry());
-        let resolved = self
-            .model
-            .keys()
-            .resolve(&input, &active_contexts(kind.as_ref(), text_entry))
-            .is_some();
-        if focus.modal || resolved {
-            return (true, self.update(Msg::Key(input)));
-        }
-        if is_bare_printable(&input) && text_entry {
-            return (false, vec![]);
-        }
-        let chord = input
-            .mods()
-            .intersects(Mods::CTRL | Mods::ALT | Mods::CMD | Mods::WIN);
-        (!chord, self.update(Msg::Key(input)))
+        let route = route_key(&self.model, reported, positional);
+        let effects = match route.send() {
+            Some(&input) => self.update(Msg::Key(input)),
+            None => vec![],
+        };
+        (route.consumed(), effects)
     }
 
     /// The grid was rebuilt blank: the next frame draws everything.
@@ -1742,7 +1534,9 @@ pub fn mount_workbench(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::{Color, Modifier, Style};
     use theorem_workbench_core::{HostMessage, keys::parse_chord};
+    use theorem_workbench_host::palette::ansi_of;
 
     const CELL: CellMetrics = CellMetrics {
         width_px: 8.0,
@@ -3605,10 +3399,10 @@ mod tests {
 
     #[test]
     fn a_key_is_named_by_its_position_for_letters_digits_and_punctuation_only() {
-        assert_eq!(positional_key("KeyT").as_deref(), Some("t"));
-        assert_eq!(positional_key("Digit4").as_deref(), Some("4"));
-        assert_eq!(positional_key("BracketRight").as_deref(), Some("]"));
-        assert_eq!(positional_key("Backslash").as_deref(), Some("\\"));
+        assert_eq!(positional_key("KeyT"), Some('t'));
+        assert_eq!(positional_key("Digit4"), Some('4'));
+        assert_eq!(positional_key("BracketRight"), Some(']'));
+        assert_eq!(positional_key("Backslash"), Some('\\'));
         for other in ["ArrowLeft", "Enter", "Keypad", "KeyTT", "Digit", "F5", ""] {
             assert_eq!(positional_key(other), None, "{other}");
         }
