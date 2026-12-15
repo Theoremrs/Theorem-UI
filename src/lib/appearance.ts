@@ -26,7 +26,7 @@ const paletteSchema = z.enum(PALETTES.map(({ value }) => value))
 const presetSchema = z.enum(['calm', 'expressive'])
 const modeSchema = z.enum(['system', 'light', 'dark'])
 const material = z.enum(MATERIALS)
-const density = z.enum(['compact', 'comfortable', 'touch'])
+const density = z.enum(['compact', 'comfortable', 'spacious', 'touch'])
 const reading = z.enum(['comfortable', 'wide'])
 const layout = z.enum(['conversation', 'sidecar'])
 const motion = z.enum(['system', 'reduced'])
@@ -663,12 +663,16 @@ function applyAppearance(appearance: ResolvedAppearance) {
     const key = `--recipe-${name.replace('.', '-')}`
     // A custom font replaces the interface's text and code faces; what the
     // person writes keeps Manrope and its own line.
+    // Navigation is set in Manrope (the adaptive sidebar's recipes) unless
+    // the person chose a text face of their own, which it then follows.
     const family =
       recipe.family === 'human'
         ? 'var(--font-human)'
-        : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`
+        : recipe.family === 'navigation'
+          ? 'var(--appearance-font-text, var(--font-human))'
+          : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`
     const ratio =
-      recipe.family === 'human'
+      recipe.family === 'human' || recipe.family === 'navigation'
         ? recipe.lineHeight
         : (font?.[`${recipe.scale}LineHeight`] ?? recipe.lineHeight)
     root.style.setProperty(
@@ -751,6 +755,6 @@ export const appearanceScript = `try {
   var palette = state ? state.overrides?.palette : oldPalette;
   if (palettes.includes(palette)) root.dataset.palette = palette;
   var density = state?.overrides?.density;
-  if (['compact', 'comfortable', 'touch'].includes(density)) root.dataset.density = density;
+  if (['compact', 'comfortable', 'spacious', 'touch'].includes(density)) root.dataset.density = density;
   if (state?.overrides?.reading === 'wide') root.dataset.readingWidth = 'wide';
 } catch (e) {}`

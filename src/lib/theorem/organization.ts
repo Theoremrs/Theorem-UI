@@ -13,6 +13,7 @@ import { documentThreadIds } from '@/lib/documents/ask-store'
 import { mutate, mutateProject, mutateThread, theorem } from './client'
 import type { Theorem } from './client'
 import { isNotServed } from './passthrough'
+import { useSeenThreads } from './seen-threads'
 
 export type Actor = 'user' | 'agent' | 'librarian'
 
@@ -92,6 +93,12 @@ export type ThreadEntry = {
   summary?: { text: string; atMs: number; by: Actor }
   attention: Attention
   later?: Later
+  /**
+   * Theorem's word that a reply landed after the owner last looked, or that
+   * they marked it unread. Only the organization route says it; a Theorem
+   * without that route leaves this out.
+   */
+  unread?: boolean
 }
 
 export type ProjectEntry = {
@@ -829,16 +836,44 @@ export function useLater({ onError }: Refusal = {}) {
   })
 }
 
-/** Opening a thread clears a failure's claim on a person's attention. */
-export function useMarkSeen() {
+/**
+ * Marks a thread unread, or read, on Theorem. Marking the thread on screen
+ * unread ends that look, so leaving it later keeps the mark.
+ */
+export function useThreadUnread({ onError }: Refusal = {}) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (threadId: string) =>
+    // Read is a look, so a reply that came in since stops counting as new too.
+    mutationFn: ({ threadId, unread }: { threadId: string; unread: boolean }) =>
       mutate((headers) =>
-        theorem().chat.sidebar.seeThread({ ...headers, threadId }),
+        unread
+          ? theorem().chat.sidebar.markThread({ ...headers, threadId, unread })
+          : theorem().chat.sidebar.seeThread({ ...headers, threadId }),
       ),
-    onSuccess: () => invalidate(client),
+    onSuccess: (_, { threadId, unread }) => {
+      const seen = useSeenThreads.getState()
+      if (unread) seen.keepUnread(threadId)
+      else seen.releaseUnread(threadId)
+    },
+    onError,
+    onSettled: () => invalidate(client),
   })
+}
+
+/**
+ * Tells Theorem the owner looked at a thread now: it stops reading as unread
+ * and a failure stops claiming their attention. Only a Theorem that serves
+ * the organization route keeps looks.
+ */
+export async function markThreadSeen(
+  client: ReturnType<typeof useQueryClient>,
+  threadId: string,
+) {
+  if (!client.getQueryData<OrganizationRead>(organizationKey)?.served) return
+  await mutate((headers) =>
+    theorem().chat.sidebar.seeThread({ ...headers, threadId }),
+  )
+  await invalidate(client)
 }
 
 export function useLibrarianControl() {

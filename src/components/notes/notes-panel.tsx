@@ -127,6 +127,7 @@ import { useMarkdownExport } from '@/lib/theorem/notes-index/io'
 import { useNotePaths, useNotesVault } from '@/lib/theorem/notes-index/paths'
 import { ImportDialog } from './io/import-dialog'
 import { useNotesWorkspace } from './notes-workspace-state'
+import { NavHeaderControls } from '@/components/shell/navigation/compositor'
 import { useRecordAudio } from './media/record-audio'
 import { installTaskCommands } from './tasks/task-commands'
 
@@ -203,16 +204,9 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
   }
   return (
     <div data-notes-nav="" className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-0.5 px-1.5">
+      <div className="flex min-h-12 shrink-0 items-center gap-0.5 px-1.5">
         <div className="min-w-0 flex-1">{switcher}</div>
-        <button
-          type="button"
-          aria-label="Hide the sidebar"
-          onClick={() => useShell.getState().togglePanel('notes')}
-          className={iconButton}
-        >
-          <Icon.Panels className="size-[18px]" />
-        </button>
+        <NavHeaderControls />
       </div>
       <Toolbar.Root
         aria-label="Notes tools"

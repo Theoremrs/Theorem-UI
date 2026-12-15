@@ -412,8 +412,11 @@ start('server', server, [], {
   RUSTY_RED_MCP_DEFAULT_TENANT: ACCOUNT,
   RUSTY_RED_PREWARM_TENANTS: ACCOUNT,
   RUSTY_RED_TENANT_ADMISSION: 'allowlist',
+  // The other account's tenant, for scenarios about what one tenant cannot see of another's.
   RUSTY_RED_TENANT_ALLOWLIST:
-    process.env.E2E_CONTEXT_STANDIN || process.env.E2E_TWO_WORKSPACES
+    process.env.E2E_CONTEXT_STANDIN ||
+    process.env.E2E_TWO_WORKSPACES ||
+    process.env.E2E_FOREIGN_TENANT
       ? `${ACCOUNT},${OTHER_ACCOUNT}`
       : ACCOUNT,
   RUSTY_RED_SESSION_SIGNING_KEY_HEX: secret.sessionSigningKey,

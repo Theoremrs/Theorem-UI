@@ -49,6 +49,37 @@
   --appearance-measure-comfortable: 35.75em;
   --appearance-measure-wide: 44.75em;
   --appearance-prose-measure: var(--appearance-measure-comfortable);
+  /* The adaptive sidebar's roles (SPEC-THEOREM-ADAPTIVE-SIDEBAR-1.0, technical
+     requirements sections 2 to 5). appearance.ts writes the recipes with the
+     interface scale; these stand in until it runs. */
+  --recipe-nav-title: 700 0.9375rem / 1.3333333333 var(--font-human);
+  --recipe-nav-brand: 750 1rem / 1.25 var(--font-human);
+  --recipe-nav-label: 500 0.875rem / 1.4285714286 var(--font-human);
+  --recipe-nav-selected: 650 0.875rem / 1.4285714286 var(--font-human);
+  --recipe-nav-section: 650 0.75rem / 1.5 var(--font-human);
+  --recipe-nav-status: 500 0.75rem / 1.5 var(--font-human);
+  --recipe-nav-meta: 450 0.75rem / 1.5 var(--font-human);
+  /* Default density: 32px single-line rows (20 + 2 * 6), 52px two-line rows
+     (20 + 2 + 18 + 2 * 6), lanes p 8, indent 16, disclosure 24, icon 16,
+     gap 8, row corners 6, a 56px rail of 40px tiles. */
+  --nav-row: 2rem;
+  --nav-row-two: 3.25rem;
+  --nav-row-pad: 0.375rem;
+  --nav-gap-inside: 0.25rem;
+  --nav-gap-related: 0.5rem;
+  --nav-gap-group: 1rem;
+  --nav-line-gap: 0.125rem;
+  --nav-icon: 1rem;
+  --nav-tile-glyph: 1.25rem;
+  --nav-action: 2rem;
+  --nav-disclosure: 1.5rem;
+  --nav-indent: 1rem;
+  --nav-inset: 0.5rem;
+  --nav-gap: 0.5rem;
+  --nav-status: 1.5rem;
+  --nav-radius: 0.375rem;
+  --nav-rail-tile: 2.5rem;
+  --nav-rail-inset: 0.5rem;
 }
 
 :root[data-density='compact'] {
@@ -57,6 +88,26 @@
   --appearance-navigation-min: 1.75rem;
   --appearance-composer-padding: 0.5rem;
   --appearance-editor-toolbar-gap: 0.375rem;
+  --nav-row: 1.75rem;
+  --nav-row-two: 3rem;
+  --nav-row-pad: 0.25rem;
+  --nav-gap-related: 0.375rem;
+  --nav-gap-group: 0.75rem;
+  --nav-rail-tile: 2.25rem;
+  --nav-rail-inset: 0.375rem;
+}
+
+/* Spacious is the companion's comfortable desktop profile: the app's own
+   "comfortable" is its default. */
+:root[data-density='spacious'] {
+  --nav-row: 2.25rem;
+  --nav-row-two: 3.5rem;
+  --nav-row-pad: 0.5rem;
+  --nav-gap-group: 1.5rem;
+  --nav-icon: 1.125rem;
+  --nav-action: 2.25rem;
+  --nav-rail-tile: 2.75rem;
+  --nav-rail-inset: 0.75rem;
 }
 
 :root[data-density='touch'] {
@@ -66,6 +117,18 @@
   --appearance-navigation-min: 2.75rem;
   --appearance-control-min: 2.75rem;
   --appearance-icon-size: 1.125rem;
+  --nav-row: 2.75rem;
+  --nav-row-two: 3.75rem;
+  --nav-row-pad: 0.5rem;
+  --nav-gap-inside: 0.5rem;
+  --nav-gap-related: 0.75rem;
+  --nav-gap-group: 1.5rem;
+  --nav-icon: 1.125rem;
+  --nav-tile-glyph: 1.375rem;
+  --nav-action: 2.75rem;
+  --nav-disclosure: 2.75rem;
+  --nav-rail-tile: 2.75rem;
+  --nav-rail-inset: 0.375rem;
 }
 
 @media (pointer: coarse) {
@@ -76,6 +139,18 @@
     --appearance-navigation-min: 2.75rem;
     --appearance-control-min: 2.75rem;
     --appearance-icon-size: 1.125rem;
+    --nav-row: 2.75rem;
+    --nav-row-two: 3.75rem;
+    --nav-row-pad: 0.5rem;
+    --nav-gap-inside: 0.5rem;
+    --nav-gap-related: 0.75rem;
+    --nav-gap-group: 1.5rem;
+    --nav-icon: 1.125rem;
+    --nav-tile-glyph: 1.375rem;
+    --nav-action: 2.75rem;
+    --nav-disclosure: 2.75rem;
+    --nav-rail-tile: 2.75rem;
+    --nav-rail-inset: 0.375rem;
   }
 }
 
