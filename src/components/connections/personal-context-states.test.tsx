@@ -15,7 +15,13 @@ const ROOT = '/api/files/v1/personal-context/profiles/personal'
 const CONFLICTS = '/api/files/v1/archive/conflicts'
 const NOTE = 'notes/plan.md'
 
-type Sent = { method: string; path: string; body: any; ifMatch: string | null }
+type Sent = {
+  method: string
+  path: string
+  body: any
+  ifMatch: string | null
+  key: string | null
+}
 type Reply = Response | undefined
 
 const clients: QueryClient[] = []
@@ -72,6 +78,7 @@ function serve(route: (sent: Sent) => Reply = () => undefined) {
           ? undefined
           : await request.json().catch(() => undefined),
       ifMatch: request.headers.get('if-match'),
+      key: request.headers.get('idempotency-key'),
     }
     sent.push(call)
     const named = route(call)
@@ -325,6 +332,49 @@ test('saving keeps the date window and can drop a note that is gone', async () =
   )
   expect(saved.body.documentIds).toEqual(['doc-plan'])
   expect(saved.body.window).toEqual(window)
+})
+
+test('saving again after a lost reply repeats the same key and body', async () => {
+  let lost = true
+  const sent = serve((call) => {
+    if (call.path === '/api/files/v1/entries')
+      return Response.json({
+        entries: [NOTE, 'notes/more.md'].map((path, index) => ({
+          path,
+          document: {
+            documentId: ['doc-plan', 'doc-more'][index],
+            documentKind: 'authored',
+          },
+        })),
+      })
+    if (call.method !== 'PUT' || call.path !== ROOT) return undefined
+    if (!lost) return Response.json({ ...profile, revision: 3 })
+    return problem(503, 'unavailable')
+  })
+  const container = await mount()
+  await click(await button(container, 'Choose notes'))
+  const box = (name: string) =>
+    waitFor(() =>
+      [...container.querySelectorAll('label')]
+        .find((label) => label.textContent.includes(name))
+        ?.querySelector('input'),
+    )
+  const saves = () =>
+    sent.filter((call) => call.method === 'PUT' && call.path === ROOT)
+  await click(await box('notes/more.md'))
+  await click(await button(container, 'Save selection'))
+  await waitFor(() => saves().length === 1)
+  await click(await button(container, 'Save selection'))
+  await waitFor(() => saves().length === 2)
+  expect(saves()[1]!.key).toBe(saves()[0]!.key)
+  expect(saves()[1]!.body).toEqual(saves()[0]!.body)
+
+  // A different choice is a different write.
+  await click(await box('notes/plan.md'))
+  lost = false
+  await click(await button(container, 'Save selection'))
+  await waitFor(() => saves().length === 3)
+  expect(saves()[2]!.key).not.toBe(saves()[0]!.key)
 })
 
 test('a refused GitHub step does not guess that access was lost', async () => {

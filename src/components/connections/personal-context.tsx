@@ -132,9 +132,12 @@ function Journey({
     queryFn: listConflicts,
   })
   const remote = useGithub(profile?.revision)
+  // The owner replays a save by its key and body. Saving the same thing again
+  // after a lost reply then answers with what was saved, not a stale revision.
+  const lastSave = useRef<{ body: string; key: string }>(undefined)
   const selection = useMutation({
-    mutationFn: () =>
-      change<Profile>(root, 'PUT', {
+    mutationFn: () => {
+      const body = {
         schema,
         expectedRevision: profile?.revision ?? null,
         documentIds: [...selected],
@@ -143,7 +146,12 @@ function Journey({
         // The owner replaces the whole selection, so what this screen does not
         // edit has to be sent back or it is removed.
         ...(profile?.window && { window: profile.window }),
-      }),
+      }
+      const text = JSON.stringify(body)
+      if (lastSave.current?.body !== text)
+        lastSave.current = { body: text, key: crypto.randomUUID() }
+      return change<Profile>(root, 'PUT', body, lastSave.current.key)
+    },
     onSuccess: (saved) => {
       justSavedRef.current = true
       client.setQueryData(personalKeys.profile, saved)
@@ -740,6 +748,14 @@ function ReviewFile({ profile }: { profile: Profile }) {
           ) &&
             'The selection or a note changed. Preview the file again; if it is still refused, export again and redo the edit. '}
           {describeError(reviewed.error ?? approved.error, 'Files')}
+        </p>
+      )}
+      {/* The owner resumes an application by its review digest, so a lost
+          reply is retried with the same one. */}
+      {approved.error && !((statusOf(approved.error) ?? 500) < 500) && (
+        <p>
+          Theorem did not confirm the result. Choose Apply again: the same
+          reviewed change is not applied twice.
         </p>
       )}
       {/* Once applied or held, the result below and the lists replace the plan. */}

@@ -61,7 +61,7 @@ test('a saved selection still requires a destination preview before enabling syn
   )
 })
 
-test('a scoped offline file is previewed before any native application', async () => {
+test('an offline file is previewed first, and a lost apply reply is retried as is', async () => {
   const originalUrl = window.location.href
   window.location.href = 'https://theorem.test/'
   const operations: Array<{ path: string; body: unknown }> = []
@@ -105,6 +105,8 @@ test('a scoped offline file is previewed before any native application', async (
           conflicts: [],
         },
       })
+    if (pathname === `${scoped}/applications` && operations.length === 2)
+      return Response.json({ code: 'unavailable' }, { status: 503 })
     if (pathname === `${scoped}/applications`)
       return Response.json({
         changed: 1,
@@ -161,6 +163,17 @@ test('a scoped offline file is previewed before any native application', async (
       path: `${scoped}/applications`,
       body: { ...candidate, reviewedDigest: 'server-review' },
     })
+    await waitFor(() =>
+      container.textContent.includes('Theorem did not confirm the result'),
+    )
+    await click(buttonNamed(container, 'Apply reviewed changes')!)
+    await waitFor(() =>
+      container.textContent.includes('Theorem applied the reviewed changes'),
+    )
+    // The same bytes and the same review digest, so the owner can replay it.
+    expect(operations[2]).toEqual(operations[1])
+    expect(operations).toHaveLength(3)
+    expect(container.textContent).not.toContain('did not confirm')
   } finally {
     fetch.mockRestore()
     window.location.href = originalUrl

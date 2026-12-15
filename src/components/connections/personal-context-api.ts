@@ -40,8 +40,20 @@ export type NoteEntry = {
   readOnly?: boolean
 }
 
-export const change = <T>(path: string, method: string, body: unknown) =>
-  mutate((headers) => theoremJson<T>(path, { method, body, headers }))
+/** `key` repeats an earlier write's idempotency key, so the owner replays it. */
+export const change = <T>(
+  path: string,
+  method: string,
+  body: unknown,
+  key?: string,
+) =>
+  mutate((headers) =>
+    theoremJson<T>(path, {
+      method,
+      body,
+      headers: key ? { ...headers, 'Idempotency-Key': key } : headers,
+    }),
+  )
 
 const problemCode = (error: TheoremError) =>
   error.body && typeof error.body === 'object'
