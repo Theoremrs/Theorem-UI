@@ -374,12 +374,17 @@ describe('CDF 1.2 color projection, compositing, geometry, and surface ledger (C
     expect(circular.innerRadiusPx).toBe(4)
     expect(circular.maxApproximationErrorPx).toBe(0)
 
+    // Intentional CDF 1.3 correction (C13-09, SPEC §2 row 10): #214 used a sign-inverted
+    // heuristic (`R - d + k*min(d, R)`) that expanded at zero inset and exceeded 1px error.
+    // On an n=4 superellipse, diagonal clearance is tighter than a circle (`0.1591 R` vs `0.2929 R`),
+    // so an inward normal offset of `d` produces a minimax inner radius strictly smaller than `R - d`.
     const squircle = concentricCornerInset({
       curve: 'continuous-squircle',
       outerRadiusPx: 22,
       insetPx: 10,
     })
-    expect(squircle.innerRadiusPx).toBeGreaterThan(12)
+    expect(squircle.innerRadiusPx).toBeGreaterThan(0)
+    expect(squircle.innerRadiusPx).toBeLessThan(12)
     expect(squircle.maxApproximationErrorPx).toBeLessThanOrEqual(0.75)
 
     expect(resolveHitTargetMinimumPx('fine')).toBe(24)

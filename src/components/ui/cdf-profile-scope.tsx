@@ -1,7 +1,8 @@
-// SOURCING: CDF 1.2 §3 & §8 (CDF12-R06, CDF12-R30, CDF12-A09).
-// Propagates effective CDF 1.2 profile scope across nested containers and portaled
-// overlays (menus, popovers, dialogs, detached panels) so a portal never falls back
-// to an unscoped document-root default when a local profile override is active.
+// SOURCING: CDF 1.2 §3 & §8 + CDF 1.3 §3 (C13-03; CDF12-R06, CDF12-R30, CDF12-A09).
+// Propagates effective CDF 1.3 profile scope (including personal global/role/surface preferences,
+// typography families, corner shape, and Editorcn tokens) across nested containers and portaled
+// overlays (menus, popovers, dialogs, detached panels) so a portal never falls back to an unscoped
+// default when a local profile or personal override is active.
 
 import { createContext, useContext, useMemo } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
@@ -17,6 +18,7 @@ type CdfScope = {
     'data-cdf-profile': string
     'data-cdf-profile-revision': string
     'data-density': ResolvedCdfProfile['density']
+    'data-corner-shape': ResolvedCdfProfile['cornerShape']
   }
 }
 
@@ -28,11 +30,6 @@ export function useScopedCdfProfile(): ResolvedCdfProfile {
   return scoped?.profile ?? rootProfile
 }
 
-/**
- * The scope's variables for a portaled overlay, which renders outside the scope's DOM
- * subtree and would otherwise read the document root's values. Undefined outside a scope,
- * so overlays there keep inheriting the root (CDF12-R30).
- */
 export function useCdfPortalScopeStyle(): CSSProperties | undefined {
   return useContext(CdfProfileScopeContext)?.style
 }
@@ -58,12 +55,6 @@ export function mergeCdfPortalStyle<State = unknown>(
 
 const NO_SCOPE = { dataAttributes: {}, scopeStyle: undefined } as const
 
-/**
- * The scope's profile identity, revision, density and custom properties for a portaled
- * popup (`Dialog`, `Popover`, `Select`, `Menu`, `Tooltip`, `Combobox`, `Autocomplete`,
- * `CommandPalette`, `Sheet`, `Drawer`, `Toast`). Outside a scope it is one constant empty
- * result and reads no store: the popup inherits the document root like everything else.
- */
 export function useCdfPortalAttributes(): {
   dataAttributes: Partial<CdfScope['dataAttributes']>
   scopeStyle: CSSProperties | undefined
@@ -89,21 +80,22 @@ export function cdfScopeVariables(
     '--appearance-scale-content': `${profile.scales.content}`,
     '--appearance-scale-ui': `${profile.scales.ui}`,
     '--appearance-scale-code': `${profile.scales.code}`,
+    '--appearance-radius-composer': `${profile.composerRadiusPx}px`,
+    '--composer-radius': `${profile.composerRadiusPx}px`,
   }
-  // The scope's rhythm binds through appearance.css from `--cdf-group-gap`, where touch
-  // and coarse-pointer density still win.
-  // The owner's recipes, declared again so they pick up this scope's scales and profile recipes.
   return { ...vars, ...textRecipeProperties(font, profile) } as CSSProperties
 }
 
 export function CdfProfileScope({
   profileId,
+  workspaceOverrides,
   instanceOverrides,
   resolved: explicitResolved,
   className,
   children,
 }: {
   profileId?: string
+  workspaceOverrides?: CdfProfileValues
   instanceOverrides?: CdfProfileValues
   resolved?: ResolvedCdfProfile
   className?: string
@@ -111,22 +103,41 @@ export function CdfProfileScope({
 }) {
   const customProfiles = useAppearance((s) => s.customProfiles)
   const rootProfile = useAppearance((s) => s.appearance.cdfProfile)
+  const environment = useAppearance((s) => s.environment)
+  const overrides = useAppearance((s) => s.overrides)
   const font = useAppearance((s) => s.appearance.font)
 
   const resolved = useMemo(() => {
     if (explicitResolved) return explicitResolved
-    if (!profileId && !instanceOverrides) return rootProfile
+    if (!profileId && !workspaceOverrides && !instanceOverrides)
+      return rootProfile
     return resolveCdfProfile({
       profileId: profileId ?? rootProfile.profileId,
       registry: customProfiles,
+      environment,
+      workspaceOverrides,
       instanceOverrides,
+      personalPreferences: {
+        palette: overrides.palette,
+        density: overrides.density,
+        scales: overrides.scales,
+        materials: overrides.materials,
+        cornerShape: overrides.corners?.shape,
+        composerRadiusPx: overrides.corners?.composerRadiusPx,
+        motion: overrides.motionPolicy?.mode ?? overrides.motion,
+        motionTempo: overrides.motionPolicy?.tempo,
+        typography: overrides.typography,
+      },
     })
   }, [
     explicitResolved,
     profileId,
+    workspaceOverrides,
     instanceOverrides,
     customProfiles,
     rootProfile,
+    environment,
+    overrides,
   ])
 
   const scope = useMemo<CdfScope>(
@@ -137,6 +148,7 @@ export function CdfProfileScope({
         'data-cdf-profile': resolved.profileId,
         'data-cdf-profile-revision': resolved.profileRevision,
         'data-density': resolved.density,
+        'data-corner-shape': resolved.cornerShape,
       },
     }),
     [resolved, font],
@@ -150,6 +162,7 @@ export function CdfProfileScope({
         data-cdf-profile={resolved.profileId}
         data-cdf-profile-revision={resolved.profileRevision}
         data-density={resolved.density}
+        data-corner-shape={resolved.cornerShape}
         style={style}
         className={className}
       >

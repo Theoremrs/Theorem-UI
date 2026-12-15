@@ -1,25 +1,51 @@
-// SOURCING: CDF 1.2 §3 (CDF12-R06..08, CDF12-R26, CDF12-R30, CDF12-R32; CDF-PRO-01..06).
-// Versioned design profiles, pinned single-parent ancestry, 7-layer precedence resolution,
-// independent dimensions, reversible preview/commit/cancel, and migration receipts.
+// SOURCING: CDF 1.2 §3 + SPEC-THEOREM-UI-CUSTOMIZATION-1.3 §3 (C13-03, C13-04; CDF12-R06..08, R26, R30, R32).
+// Versioned design profiles (v1.2 & v1.3), pinned single-parent ancestry, 7-layer precedence resolution
+// with internal personal-preference sub-scopes (global -> role -> surface family -> instance),
+// explicit zero/false/empty-list preservation, security & capability validation, and rederive diffs.
 
 import type { Material, Palette, SurfaceRole } from '../appearance-policy'
 import { SURFACE_ROLES } from '../appearance-policy'
-import type { CornerCurveKind } from './color-material'
-import { BUILTIN_MATERIAL_RECIPES } from './color-material'
+import type { CornerCurveKind, CornerShapeKind } from './color-material'
+import {
+  BUILTIN_MATERIAL_RECIPES,
+  cornerCurveToShape,
+  cornerShapeToCurve,
+} from './color-material'
 import type {
   CdfEvaluationResult,
   CdfRelationship,
   CdfTypedValue,
 } from './relationships'
 import { evaluateRelationships } from './relationships'
-import type { CompleteTypeRecipe } from './typography'
+import type {
+  ThemeFieldDescription,
+  ThemeFieldPresetId,
+} from './theme-field'
+import { BUILTIN_THEME_FIELD_PRESETS } from './theme-field'
+import type {
+  CompleteTypeRecipe,
+  TypographyCustomizationInput,
+} from './typography'
 import {
-  CDF12_CANDIDATE_TYPE_RECIPES,
   CDF12_FIXTURE_TYPE_RECIPES,
+  CDF13_DEFAULT_TYPE_RECIPES,
   COMPAT_CURRENT_TYPE_RECIPES,
+  resolveTypographyHierarchy,
 } from './typography'
 
 export const CDF_PROFILE_SCHEMA = 'theorem.cdf-profile/1' as const
+export const CDF_PROFILE_SCHEMA_V13 = 'theorem.cdf-profile/1.3' as const
+export const CDF_ENGINE_VERSION = '1.3.0' as const
+
+export const SUPPORTED_CDF_CAPABILITIES = new Set([
+  'typography-v1',
+  'typography-roles-v1.3',
+  'oklab-theme-fields-v1.3',
+  'superellipse-corners-v1.3',
+  'adaptive-surface-compensation-v1.3',
+  'liquid-glass-webgl1',
+  'constructive-relationships-v1.2',
+])
 
 export type CdfDensity = 'compact' | 'comfortable' | 'touch'
 
@@ -32,13 +58,31 @@ export type CdfProfileLayer =
   | 'personal-preference'
   | 'environment-adaptation'
 
+export type CdfScopeTargetKind =
+  | 'all-workspaces'
+  | 'this-workspace'
+  | 'surface-family'
+  | 'this-view'
+
+export type CdfMotionMode = 'system' | 'reduced' | 'off'
+
 export type CdfProfileValues = {
   palette?: Palette | 'custom'
   density?: CdfDensity
   scales?: Partial<{ content: number; ui: number; code: number }>
   materials?: Partial<Record<SurfaceRole, Material>>
   cornerCharacter?: CornerCurveKind
-  motion?: 'system' | 'reduced'
+  cornerShape?: CornerShapeKind
+  composerRadiusPx?: number
+  motion?: CdfMotionMode
+  motionTempo?: number
+  composerLineBudget?: number
+  backgroundFieldPreset?: ThemeFieldPresetId | 'custom'
+  backgroundFields?: {
+    light?: ThemeFieldDescription
+    dark?: ThemeFieldDescription
+  }
+  typography?: TypographyCustomizationInput
   unitCssPx?: number
   minMainCssPx?: number
   minInspectorCssPx?: number
@@ -55,16 +99,18 @@ export type CdfProfileValues = {
 }
 
 export type CdfProfileRecord = {
-  schema: typeof CDF_PROFILE_SCHEMA
+  schema: typeof CDF_PROFILE_SCHEMA | typeof CDF_PROFILE_SCHEMA_V13
   id: string
   revision: string
   label: string
   description: string
   parentId?: string
   parentRevision?: string
+  minEngineVersion?: string
+  requiredCapabilities?: readonly string[]
   values: CdfProfileValues
   relationships: readonly CdfRelationship[]
-  /** Unknown optional extension keys preserved verbatim for round-trip recovery (CDF12-R32). */
+  /** Unknown optional extension keys preserved verbatim for round-trip recovery (CDF12-R32, C13-04). */
   extensions?: Record<string, unknown>
 }
 
@@ -74,15 +120,19 @@ export type CdfEnvironmentCapabilities = {
   forcedColorsActive?: boolean
   coarsePointer?: boolean
   backdropFilterSupported?: boolean
+  webglSupported?: boolean
+  nativeCornerShapeSupported?: boolean
 }
 
 export type CdfOriginExplanation = {
   field: string
   requestedValue: unknown
+  inheritedValue?: unknown
   effectiveValue: unknown
   sourceLayer: CdfProfileLayer
   sourceProfileId: string
   sourceRevision: string
+  scopeLabel?: string
   adaptationReason?: string
 }
 
@@ -95,7 +145,16 @@ export type ResolvedCdfProfile = {
   scales: { content: number; ui: number; code: number }
   materials: Record<SurfaceRole, Material>
   cornerCharacter: CornerCurveKind
-  motion: 'system' | 'reduced'
+  cornerShape: CornerShapeKind
+  composerRadiusPx: number
+  motion: CdfMotionMode
+  motionTempo: number
+  composerLineBudget: number
+  backgroundFieldPreset: ThemeFieldPresetId | 'custom'
+  backgroundFields: {
+    light: ThemeFieldDescription
+    dark: ThemeFieldDescription
+  }
   unitCssPx: number
   minMainCssPx: number
   minInspectorCssPx: number
@@ -107,6 +166,7 @@ export type ResolvedCdfProfile = {
   proseTargetContrast: number
   glassAlpha: number
   typeRecipes: Record<string, CompleteTypeRecipe>
+  typographyHierarchy: ReturnType<typeof resolveTypographyHierarchy>
   relationships: CdfEvaluationResult
   origins: Record<string, CdfOriginExplanation>
   extensions: Record<string, unknown>
@@ -245,6 +305,8 @@ export type BuiltinCdfProfileId =
   | 'compat-current'
   | 'theorem-calm-v12'
   | 'theorem-expressive-v12'
+  | 'theorem-calm-v13'
+  | 'theorem-expressive-v13'
   | 'cdf12-fixture-v1'
 
 export const BUILTIN_CDF_PROFILES: Readonly<
@@ -263,7 +325,12 @@ export const BUILTIN_CDF_PROFILES: Readonly<
       scales: { content: 1, ui: 1, code: 1 },
       materials: { ...flatMaterials, chart: 'glass' },
       cornerCharacter: 'continuous-squircle',
+      cornerShape: 'squircle',
+      composerRadiusPx: 22,
       motion: 'system',
+      motionTempo: 1,
+      composerLineBudget: 6,
+      backgroundFieldPreset: 'deep-vertical',
       unitCssPx: 4,
       minMainCssPx: 320,
       minInspectorCssPx: 220,
@@ -289,11 +356,15 @@ export const BUILTIN_CDF_PROFILES: Readonly<
     revision: '1.2.0-calm',
     parentId: 'compat-current',
     parentRevision: '1.2.0-compat',
-    label: 'Theorem Calm 1.2',
+    label: 'Theorem Calm',
     description:
-      'Quiet opaque workbench with continuous ground, restrained elevation, clear focus, and 7:1 prose contrast target.',
+      'Quiet workbench with IBM Plex Sans & Manrope typography, squircle composer, deep sheet gradient, and 7:1 prose contrast target.',
     values: {
       materials: { ...flatMaterials, chart: 'glass' },
+      cornerCharacter: 'continuous-squircle',
+      cornerShape: 'squircle',
+      composerRadiusPx: 22,
+      backgroundFieldPreset: 'deep-vertical',
       unitCssPx: 4,
       minMainCssPx: 320,
       minInspectorCssPx: 200,
@@ -307,7 +378,7 @@ export const BUILTIN_CDF_PROFILES: Readonly<
       proseTargetContrast: 7,
       typeRecipes: {
         ...COMPAT_CURRENT_TYPE_RECIPES,
-        ...CDF12_CANDIDATE_TYPE_RECIPES,
+        ...CDF13_DEFAULT_TYPE_RECIPES,
       },
     },
     relationships: buildStandardRhythmRelationships(
@@ -321,9 +392,9 @@ export const BUILTIN_CDF_PROFILES: Readonly<
     revision: '1.2.0-expressive',
     parentId: 'theorem-calm-v12',
     parentRevision: '1.2.0-calm',
-    label: 'Theorem Expressive 1.2',
+    label: 'Theorem Expressive',
     description:
-      'Floating functional chrome over content with restrained real-backdrop matte glass for navigation and composer.',
+      'Floating functional chrome over rich fields with compensated glass/liquid optics and squircle contours.',
     values: {
       materials: {
         ...flatMaterials,
@@ -333,11 +404,64 @@ export const BUILTIN_CDF_PROFILES: Readonly<
         'user-message': 'paper',
         chart: 'glass',
       },
-      glassAlpha: 0.88,
+      cornerCharacter: 'continuous-squircle',
+      cornerShape: 'squircle',
+      composerRadiusPx: 22,
+      backgroundFieldPreset: 'deep-vertical',
+      glassAlpha: 0.86,
     },
     relationships: buildStandardRhythmRelationships(
       'theorem-expressive-v12',
       '1.2.0-expressive',
+    ),
+  },
+  'theorem-calm-v13': {
+    schema: CDF_PROFILE_SCHEMA_V13,
+    id: 'theorem-calm-v13',
+    revision: '1.3.0-calm',
+    parentId: 'theorem-calm-v12',
+    parentRevision: '1.2.0-calm',
+    label: 'Theorem Calm 1.3 (Porcelain)',
+    description:
+      'Porcelain multistop OKLab field with asymmetric lower warm glow, Plex/Manrope hierarchy, and 22px squircle composer.',
+    values: {
+      backgroundFieldPreset: 'porcelain-warm-field',
+      cornerShape: 'squircle',
+      composerRadiusPx: 22,
+      proseTargetContrast: 7,
+    },
+    relationships: buildStandardRhythmRelationships(
+      'theorem-calm-v13',
+      '1.3.0-calm',
+    ),
+  },
+  'theorem-expressive-v13': {
+    schema: CDF_PROFILE_SCHEMA_V13,
+    id: 'theorem-expressive-v13',
+    revision: '1.3.0-expressive',
+    parentId: 'theorem-expressive-v12',
+    parentRevision: '1.2.0-expressive',
+    label: 'Theorem Expressive 1.3 (Obsidian Glow)',
+    description:
+      'Obsidian dual-lobe warm/cool field with locally compensated liquid glass composer and Plex/Manrope typography.',
+    values: {
+      backgroundFieldPreset: 'obsidian-dual-lobe',
+      materials: {
+        ...flatMaterials,
+        canvas: 'paper',
+        navigation: 'glass',
+        composer: 'liquid',
+        popover: 'glass',
+        'user-message': 'paper',
+        chart: 'glass',
+      },
+      cornerShape: 'squircle',
+      composerRadiusPx: 22,
+      proseTargetContrast: 7,
+    },
+    relationships: buildStandardRhythmRelationships(
+      'theorem-expressive-v13',
+      '1.3.0-expressive',
     ),
   },
   'cdf12-fixture-v1': {
@@ -348,7 +472,7 @@ export const BUILTIN_CDF_PROFILES: Readonly<
     parentRevision: '1.2.0-compat',
     label: 'CDF 1.2 Acceptance Specimen',
     description:
-      'Evaluator specimen profile from acceptance/manifest.json; does not overwrite shipped defaults.',
+      'Evaluator specimen profile from acceptance/manifest.json; retains its authored Inter/JetBrains Mono appearance.',
     values: {
       density: 'comfortable',
       scales: { content: 1, ui: 1, code: 1 },
@@ -380,15 +504,30 @@ export type ResolveCdfProfileOptions = {
   workspaceOverrides?: CdfProfileValues
   applicationOverrides?: CdfProfileValues
   instanceOverrides?: CdfProfileValues
+  /** Global personal preferences + optional sub-scope overrides (`role` -> `surfaceFamily` -> `targetedInstance`). */
   personalPreferences?: CdfProfileValues
+  personalSurfaceFamilyPreferences?: CdfProfileValues
+  personalInstancePreferences?: CdfProfileValues
   environment?: CdfEnvironmentCapabilities
   contentWidthCssPx?: number
 }
 
+function compareSemver(a: string, b: string): number {
+  const pa = a.split('.').map((n) => Number.parseInt(n, 10) || 0)
+  const pb = b.split('.').map((n) => Number.parseInt(n, 10) || 0)
+  for (let i = 0; i < 3; i++) {
+    const da = pa[i] ?? 0
+    const db = pb[i] ?? 0
+    if (da !== db) return da - db
+  }
+  return 0
+}
+
 /**
- * Resolves single-parent profile ancestry + 7 precedence layers + environmental
- * accessibility/capability adaptations with full field-by-field origin provenance
- * (CDF12-R06..08, CDF12-A05, CDF12-A09).
+ * Resolves single-parent profile ancestry + 7 precedence layers + personal preference
+ * sub-scopes (`All workspaces` -> `This workspace` -> `All <surfaces>` -> `This view`) +
+ * environmental accessibility/capability adaptations with full field-by-field origin provenance
+ * (CDF12-R06..08, C13-03).
  */
 export function resolveCdfProfile(
   options: ResolveCdfProfileOptions,
@@ -429,20 +568,34 @@ export function resolveCdfProfile(
     cursor = parent
   }
 
-  // Start at Layer 1: framework compatibility defaults.
+  // Layer 1: framework compatibility defaults.
   const compat = BUILTIN_CDF_PROFILES['compat-current']
   const origins: Record<string, CdfOriginExplanation> = {}
-  const merged: Required<CdfProfileValues> = {
-    palette: compat.values.palette ?? 'github-sharp',
-    density: compat.values.density ?? 'comfortable',
+  const defaultFieldPair = BUILTIN_THEME_FIELD_PRESETS['deep-vertical']
+
+  const merged = {
+    palette: (compat.values.palette ?? 'github-sharp') as Palette | 'custom',
+    density: (compat.values.density ?? 'comfortable') as CdfDensity,
     scales: { content: 1, ui: 1, code: 1, ...compat.values.scales },
     materials: {
       ...flatMaterials,
-      chart: 'glass',
+      chart: 'glass' as Material,
       ...compat.values.materials,
     },
-    cornerCharacter: compat.values.cornerCharacter ?? 'continuous-squircle',
-    motion: compat.values.motion ?? 'system',
+    cornerCharacter: (compat.values.cornerCharacter ??
+      'continuous-squircle') as CornerCurveKind,
+    cornerShape: (compat.values.cornerShape ?? 'squircle') as CornerShapeKind,
+    composerRadiusPx: compat.values.composerRadiusPx ?? 22,
+    motion: (compat.values.motion ?? 'system') as CdfMotionMode,
+    motionTempo: compat.values.motionTempo ?? 1,
+    composerLineBudget: compat.values.composerLineBudget ?? 6,
+    backgroundFieldPreset: (compat.values.backgroundFieldPreset ??
+      'deep-vertical') as ThemeFieldPresetId | 'custom',
+    backgroundFields: {
+      light: defaultFieldPair.light,
+      dark: defaultFieldPair.dark,
+    },
+    typography: undefined as TypographyCustomizationInput | undefined,
     unitCssPx: compat.values.unitCssPx ?? 4,
     minMainCssPx: compat.values.minMainCssPx ?? 320,
     minInspectorCssPx: compat.values.minInspectorCssPx ?? 160,
@@ -454,7 +607,7 @@ export function resolveCdfProfile(
     groupGapComfortablePx: compat.values.groupGapComfortablePx ?? 12,
     sectionToGroupRatio: compat.values.sectionToGroupRatio ?? 2,
     proseTargetContrast: compat.values.proseTargetContrast ?? 4.5,
-    glassAlpha: compat.values.glassAlpha ?? 0.88,
+    glassAlpha: compat.values.glassAlpha ?? 0.86,
     typeRecipes: { ...compat.values.typeRecipes },
   }
 
@@ -464,19 +617,30 @@ export function resolveCdfProfile(
     layer: CdfProfileLayer,
     profileId: string,
     revision: string,
+    scopeLabel?: string,
   ) => {
+    const prev = origins[field]
     origins[field] = {
       field,
       requestedValue: value,
+      inheritedValue: prev?.effectiveValue,
       effectiveValue: value,
       sourceLayer: layer,
       sourceProfileId: profileId,
       sourceRevision: revision,
+      scopeLabel,
     }
   }
 
-  for (const key of Object.keys(merged) as Array<keyof CdfProfileValues>) {
-    recordOrigin(key, merged[key], 'compat-defaults', compat.id, compat.revision)
+  for (const key of Object.keys(merged)) {
+    recordOrigin(
+      key,
+      (merged as Record<string, unknown>)[key],
+      'compat-defaults',
+      compat.id,
+      compat.revision,
+      'Compatibility baseline',
+    )
   }
 
   const applyLayer = (
@@ -484,13 +648,15 @@ export function resolveCdfProfile(
     layer: CdfProfileLayer,
     sourceId: string,
     sourceRev: string,
+    scopeLabel: string,
   ) => {
     if (!values) return
     const scalarKeys = [
       'palette',
       'density',
-      'cornerCharacter',
       'motion',
+      'motionTempo',
+      'composerLineBudget',
       'unitCssPx',
       'minMainCssPx',
       'minInspectorCssPx',
@@ -505,16 +671,138 @@ export function resolveCdfProfile(
       'glassAlpha',
     ] as const
     for (const k of scalarKeys) {
+      // Explicit zero and false survive (`!== undefined`); missing fields are never materialized.
       if (values[k] !== undefined) {
         ;(merged as Record<string, unknown>)[k] = values[k]
-        recordOrigin(k, values[k], layer, sourceId, sourceRev)
+        recordOrigin(k, values[k], layer, sourceId, sourceRev, scopeLabel)
       }
     }
+
+    if (values.cornerShape !== undefined) {
+      merged.cornerShape = values.cornerShape
+      merged.cornerCharacter = cornerShapeToCurve(values.cornerShape)
+      recordOrigin(
+        'cornerShape',
+        values.cornerShape,
+        layer,
+        sourceId,
+        sourceRev,
+        scopeLabel,
+      )
+      recordOrigin(
+        'cornerCharacter',
+        merged.cornerCharacter,
+        layer,
+        sourceId,
+        sourceRev,
+        scopeLabel,
+      )
+      if (values.cornerShape === 'square' && values.composerRadiusPx === undefined) {
+        merged.composerRadiusPx = 0
+        recordOrigin(
+          'composerRadiusPx',
+          0,
+          layer,
+          sourceId,
+          sourceRev,
+          scopeLabel,
+        )
+      }
+    } else if (values.cornerCharacter !== undefined) {
+      merged.cornerCharacter = values.cornerCharacter
+      merged.cornerShape = cornerCurveToShape(values.cornerCharacter)
+      recordOrigin(
+        'cornerCharacter',
+        values.cornerCharacter,
+        layer,
+        sourceId,
+        sourceRev,
+        scopeLabel,
+      )
+      recordOrigin(
+        'cornerShape',
+        merged.cornerShape,
+        layer,
+        sourceId,
+        sourceRev,
+        scopeLabel,
+      )
+    }
+
+    // Explicit zero radius survives (`values.composerRadiusPx === 0` stays `0`!).
+    if (values.composerRadiusPx !== undefined) {
+      merged.composerRadiusPx = Math.max(0, values.composerRadiusPx)
+      recordOrigin(
+        'composerRadiusPx',
+        merged.composerRadiusPx,
+        layer,
+        sourceId,
+        sourceRev,
+        scopeLabel,
+      )
+    }
+
+    if (values.backgroundFieldPreset !== undefined) {
+      merged.backgroundFieldPreset = values.backgroundFieldPreset
+      if (
+        values.backgroundFieldPreset !== 'custom' &&
+        values.backgroundFieldPreset in BUILTIN_THEME_FIELD_PRESETS
+      ) {
+        const pair = BUILTIN_THEME_FIELD_PRESETS[values.backgroundFieldPreset]
+        merged.backgroundFields = { light: pair.light, dark: pair.dark }
+      }
+      recordOrigin(
+        'backgroundFieldPreset',
+        values.backgroundFieldPreset,
+        layer,
+        sourceId,
+        sourceRev,
+        scopeLabel,
+      )
+    }
+    if (values.backgroundFields) {
+      if (values.backgroundFields.light) {
+        merged.backgroundFields = {
+          ...merged.backgroundFields,
+          light: values.backgroundFields.light,
+        }
+        recordOrigin(
+          'backgroundFields.light',
+          values.backgroundFields.light,
+          layer,
+          sourceId,
+          sourceRev,
+          scopeLabel,
+        )
+      }
+      if (values.backgroundFields.dark) {
+        merged.backgroundFields = {
+          ...merged.backgroundFields,
+          dark: values.backgroundFields.dark,
+        }
+        recordOrigin(
+          'backgroundFields.dark',
+          values.backgroundFields.dark,
+          layer,
+          sourceId,
+          sourceRev,
+          scopeLabel,
+        )
+      }
+    }
+
     if (values.scales) {
       for (const [sk, sv] of Object.entries(values.scales)) {
         if (sv !== undefined) {
           ;(merged.scales as Record<string, number>)[sk] = sv
-          recordOrigin(`scales.${sk}`, sv, layer, sourceId, sourceRev)
+          recordOrigin(
+            `scales.${sk}`,
+            sv,
+            layer,
+            sourceId,
+            sourceRev,
+            scopeLabel,
+          )
         }
       }
     }
@@ -522,14 +810,83 @@ export function resolveCdfProfile(
       for (const [mk, mv] of Object.entries(values.materials)) {
         if (mv !== undefined) {
           merged.materials[mk as SurfaceRole] = mv
-          recordOrigin(`materials.${mk}`, mv, layer, sourceId, sourceRev)
+          recordOrigin(
+            `materials.${mk}`,
+            mv,
+            layer,
+            sourceId,
+            sourceRev,
+            scopeLabel,
+          )
         }
       }
     }
     if (values.typeRecipes) {
       for (const [rk, rv] of Object.entries(values.typeRecipes)) {
         merged.typeRecipes[rk] = rv
-        recordOrigin(`typeRecipes.${rk}`, rv, layer, sourceId, sourceRev)
+        recordOrigin(
+          `typeRecipes.${rk}`,
+          rv,
+          layer,
+          sourceId,
+          sourceRev,
+          scopeLabel,
+        )
+      }
+    }
+    if (values.typography) {
+      const prevTypo = merged.typography ?? {}
+      merged.typography = {
+        ...prevTypo,
+        ...values.typography,
+        roles:
+          prevTypo.roles || values.typography.roles
+            ? { ...prevTypo.roles, ...values.typography.roles }
+            : undefined,
+      }
+      if (values.typography.mainFamily !== undefined) {
+        recordOrigin(
+          'typography.mainFamily',
+          values.typography.mainFamily,
+          layer,
+          sourceId,
+          sourceRev,
+          scopeLabel,
+        )
+      }
+      if (values.typography.humanFamily !== undefined) {
+        recordOrigin(
+          'typography.humanFamily',
+          values.typography.humanFamily,
+          layer,
+          sourceId,
+          sourceRev,
+          scopeLabel,
+        )
+      }
+      if (values.typography.codeFamily !== undefined) {
+        recordOrigin(
+          'typography.codeFamily',
+          values.typography.codeFamily,
+          layer,
+          sourceId,
+          sourceRev,
+          scopeLabel,
+        )
+      }
+      if (values.typography.roles) {
+        for (const [rk, rv] of Object.entries(values.typography.roles)) {
+          if (rv !== undefined) {
+            recordOrigin(
+              `typography.roles.${rk}`,
+              rv,
+              layer,
+              sourceId,
+              sourceRev,
+              scopeLabel,
+            )
+          }
+        }
       }
     }
   }
@@ -542,46 +899,87 @@ export function resolveCdfProfile(
       node.id === 'compat-current' ? 'compat-defaults' : 'profile-ancestry',
       node.id,
       node.revision,
+      `Profile (${node.label})`,
     )
     if (node.extensions) Object.assign(extensions, node.extensions)
   }
 
-  // Layers 3–6: workspace -> application -> instance -> personal preference
+  // Layers 3–6: workspace -> application -> view instance -> personal preferences
   applyLayer(
     options.workspaceOverrides,
     'workspace-override',
     'workspace',
     'local',
+    'This workspace',
   )
   applyLayer(
     options.applicationOverrides,
     'application-override',
     'application',
     'local',
+    'Application',
   )
-  applyLayer(options.instanceOverrides, 'instance-override', 'instance', 'local')
+  applyLayer(
+    options.instanceOverrides,
+    'instance-override',
+    'instance',
+    'local',
+    'This view',
+  )
+  // Inside personal preferences: global ("All workspaces") -> surface family ("All composers") -> targeted instance ("This view")
   applyLayer(
     options.personalPreferences,
     'personal-preference',
-    'personal',
+    'personal-global',
     'local',
+    'All workspaces',
   )
+  applyLayer(
+    options.personalSurfaceFamilyPreferences,
+    'personal-preference',
+    'personal-surface-family',
+    'local',
+    'All matching surfaces',
+  )
+  applyLayer(
+    options.personalInstancePreferences,
+    'personal-preference',
+    'personal-instance',
+    'local',
+    'This view',
+  )
+
+  // Resolve typography role links & detachments once over the accumulated typeRecipes!
+  // Preserve legacy specimen recipes untouched when no user typography customization is applied on `cdf12-fixture-v1` / `compat-current`.
+  const shouldApplyTypographyHierarchy =
+    Boolean(merged.typography) ||
+    (target.id !== 'cdf12-fixture-v1' && target.id !== 'compat-current')
+  const typographyHierarchy = resolveTypographyHierarchy(
+    merged.typeRecipes,
+    merged.typography,
+  )
+  if (shouldApplyTypographyHierarchy) {
+    merged.typeRecipes = typographyHierarchy.typeRecipes
+  }
 
   // Layer 7: host/environment accessibility and capability adaptations (explained, never silent!).
   const env = options.environment ?? {}
-  if (env.prefersReducedMotion && merged.motion !== 'reduced') {
+  if (env.prefersReducedMotion && merged.motion === 'system') {
     const prev = origins.motion
     merged.motion = 'reduced'
     origins.motion = {
       field: 'motion',
       requestedValue: prev?.requestedValue ?? 'system',
+      inheritedValue: prev?.inheritedValue,
       effectiveValue: 'reduced',
       sourceLayer: 'environment-adaptation',
       sourceProfileId: prev?.sourceProfileId ?? target.id,
       sourceRevision: prev?.sourceRevision ?? target.revision,
-      adaptationReason: 'Host prefers-reduced-motion is active.',
+      scopeLabel: 'System accessibility',
+      adaptationReason: 'Host prefers-reduced-motion is active; system motion reductions always win.',
     }
   }
+
   const forceOpaque =
     Boolean(env.forcedColorsActive) ||
     Boolean(env.prefersReducedTransparency) ||
@@ -601,25 +999,51 @@ export function resolveCdfProfile(
         origins[key] = {
           field: key,
           requestedValue: prev?.requestedValue ?? currentMat,
+          inheritedValue: prev?.inheritedValue,
           effectiveValue: 'flat',
           sourceLayer: 'environment-adaptation',
           sourceProfileId: prev?.sourceProfileId ?? target.id,
           sourceRevision: prev?.sourceRevision ?? target.revision,
+          scopeLabel: 'Environment capability',
           adaptationReason: reason,
         }
       }
     }
+  } else if (env.webglSupported === false) {
+    // WebGL unavailable while CSS backdrop-filter IS available: liquid degrades honestly to frosted glass!
+    for (const role of SURFACE_ROLES) {
+      if (merged.materials[role] === 'liquid') {
+        const key = `materials.${role}`
+        const prev = origins[key]
+        merged.materials[role] = 'glass'
+        origins[key] = {
+          field: key,
+          requestedValue: prev?.requestedValue ?? 'liquid',
+          inheritedValue: prev?.inheritedValue,
+          effectiveValue: 'glass',
+          sourceLayer: 'environment-adaptation',
+          sourceProfileId: prev?.sourceProfileId ?? target.id,
+          sourceRevision: prev?.sourceRevision ?? target.revision,
+          scopeLabel: 'Renderer capability',
+          adaptationReason:
+            'WebGL refractive shader unavailable on this device; adapted liquid optics to frosted CSS glass.',
+        }
+      }
+    }
   }
+
   if (env.coarsePointer && merged.density === 'comfortable') {
     const prev = origins.density
     merged.density = 'touch'
     origins.density = {
       field: 'density',
       requestedValue: prev?.requestedValue ?? 'comfortable',
+      inheritedValue: prev?.inheritedValue,
       effectiveValue: 'touch',
       sourceLayer: 'environment-adaptation',
       sourceProfileId: prev?.sourceProfileId ?? target.id,
       sourceRevision: prev?.sourceRevision ?? target.revision,
+      scopeLabel: 'Input mode',
       adaptationReason:
         'Coarse pointer detected; adapted comfortable control geometry to touch target minimums while preserving user text scale.',
     }
@@ -675,7 +1099,14 @@ export function resolveCdfProfile(
     },
     materials: merged.materials as Record<SurfaceRole, Material>,
     cornerCharacter: merged.cornerCharacter,
+    cornerShape: merged.cornerShape,
+    composerRadiusPx:
+      merged.cornerShape === 'square' ? 0 : merged.composerRadiusPx,
     motion: merged.motion,
+    motionTempo: merged.motionTempo,
+    composerLineBudget: merged.composerLineBudget,
+    backgroundFieldPreset: merged.backgroundFieldPreset,
+    backgroundFields: merged.backgroundFields,
     unitCssPx: merged.unitCssPx,
     minMainCssPx: merged.minMainCssPx,
     minInspectorCssPx: merged.minInspectorCssPx,
@@ -687,6 +1118,7 @@ export function resolveCdfProfile(
     proseTargetContrast: merged.proseTargetContrast,
     glassAlpha: merged.glassAlpha,
     typeRecipes: merged.typeRecipes,
+    typographyHierarchy,
     relationships: evaluated,
     origins,
     extensions,
@@ -694,29 +1126,35 @@ export function resolveCdfProfile(
 }
 
 /**
- * Removes an override key cleanly so resolution resumes inheriting from its parent
- * rather than inserting `null` (CDF-PRO-03, CDF12-A09).
+ * Removes an override key cleanly (including deep nested paths like `typography.roles.draft`
+ * or `corners.composerRadiusPx`) so resolution resumes inheriting from its parent rather than
+ * inserting `null` or masking future inheritance (CDF-PRO-03, C13-03, V08).
  */
-export function resetProfileOverride<T extends CdfProfileValues>(
+export function resetProfileOverride<const T extends Record<string, unknown>>(
   overrides: T,
   fieldPath: string,
 ): T {
   const clone = structuredClone(overrides)
-  const parts = fieldPath.split('.')
-  if (parts.length === 1 && parts[0]) {
-    delete (clone as Record<string, unknown>)[parts[0]]
-    return clone
-  }
-  if (parts.length === 2 && parts[0] && parts[1]) {
-    const [group, key] = parts
-    const nested = (clone as Record<string, unknown>)[group]
-    if (nested && typeof nested === 'object') {
-      delete (nested as Record<string, unknown>)[key]
-      if (Object.keys(nested as object).length === 0) {
-        delete (clone as Record<string, unknown>)[group]
+  const parts = fieldPath.split('.').filter(Boolean)
+  if (parts.length === 0) return clone
+
+  const deleteAt = (obj: Record<string, unknown>, idx: number) => {
+    const key = parts[idx]
+    if (!key || !(key in obj)) return
+    if (idx === parts.length - 1) {
+      delete obj[key]
+      return
+    }
+    const child = obj[key]
+    if (child && typeof child === 'object' && !Array.isArray(child)) {
+      deleteAt(child as Record<string, unknown>, idx + 1)
+      if (Object.keys(child as object).length === 0) {
+        delete obj[key]
       }
     }
   }
+
+  deleteAt(clone as Record<string, unknown>, 0)
   return clone
 }
 
@@ -727,18 +1165,45 @@ export type ProfileImportReceipt = {
   profileId?: string
   profileRevision?: string
   preservedUnknownExtensions: string[]
+  warnings?: string[]
+  conflictWithExistingRevision?: string
   rejectedReason?: string
   importedAtIso: string
 }
 
+const FORBIDDEN_IMPORT_KEYS = [
+  'executableCode',
+  'grants',
+  'credentials',
+  'providers',
+  'script',
+  'fontUrls',
+  'remoteFonts',
+  'fontSrc',
+] as const
+
+function containsNetworkFontUrl(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return /^https?:\/\/.*\.(woff2?|ttf|otf|eot)(\?|$)/i.test(value.trim()) ||
+      /@font-face[\s\S]*url\(\s*['"]?https?:/i.test(value)
+  }
+  if (Array.isArray(value)) return value.some(containsNetworkFontUrl)
+  if (value && typeof value === 'object') {
+    return Object.values(value).some(containsNetworkFontUrl)
+  }
+  return false
+}
+
 /**
- * Validates and imports a portable CDF 1.2 profile or legacy v1 appearance payload
- * while preserving the original payload and migration receipt and rejecting code/grant
- * injection or malformed inputs without corrupting the current state (CDF12-R08, R32, A24).
+ * Validates and imports a portable CDF 1.2 / 1.3 profile or legacy v1 appearance payload
+ * while preserving unknown optional extensions and rejecting code/grant injection, arbitrary
+ * remote font URLs, missing parents, revision collisions, unknown required capabilities, or
+ * newer required engine versions without corrupting active settings (C13-04, V08, V09).
  */
 export function importCdfProfilePayload(
   rawJson: string,
   registry: Readonly<Record<string, CdfProfileRecord>> = BUILTIN_CDF_PROFILES,
+  options: { allowRevisionOverwrite?: boolean } = {},
 ): {
   receipt: ProfileImportReceipt
   profile?: CdfProfileRecord
@@ -776,14 +1241,7 @@ export function importCdfProfilePayload(
 
   const obj = parsed as Record<string, unknown>
 
-  // Security & authority boundary: profile import is never code installation or grant elevation (CDF12-R32).
-  for (const forbidden of [
-    'executableCode',
-    'grants',
-    'credentials',
-    'providers',
-    'script',
-  ]) {
+  for (const forbidden of FORBIDDEN_IMPORT_KEYS) {
     if (forbidden in obj) {
       return {
         receipt: {
@@ -791,10 +1249,24 @@ export function importCdfProfilePayload(
           migratedFromSchema: String(obj.schema ?? 'unknown'),
           originalPayloadJson: rawJson,
           preservedUnknownExtensions: [],
-          rejectedReason: `Forbidden authority/code field "${forbidden}" in profile import.`,
+          rejectedReason: `Forbidden authority, code, or remote-font field "${forbidden}" in profile import.`,
           importedAtIso: now,
         },
       }
+    }
+  }
+
+  if (containsNetworkFontUrl(obj)) {
+    return {
+      receipt: {
+        accepted: false,
+        migratedFromSchema: String(obj.schema ?? 'unknown'),
+        originalPayloadJson: rawJson,
+        preservedUnknownExtensions: [],
+        rejectedReason:
+          'Imported profiles cannot fetch arbitrary remote font URLs.',
+        importedAtIso: now,
+      },
     }
   }
 
@@ -821,6 +1293,9 @@ export function importCdfProfilePayload(
     if (overrides.scales && typeof overrides.scales === 'object') {
       values.scales = overrides.scales as CdfProfileValues['scales']
     }
+    if (overrides.materials && typeof overrides.materials === 'object') {
+      values.materials = overrides.materials as CdfProfileValues['materials']
+    }
     const migrated: CdfProfileRecord = {
       schema: CDF_PROFILE_SCHEMA,
       id: `migrated-v1-${preset}`,
@@ -846,7 +1321,10 @@ export function importCdfProfilePayload(
     }
   }
 
-  if (obj.schema !== CDF_PROFILE_SCHEMA) {
+  if (
+    obj.schema !== CDF_PROFILE_SCHEMA &&
+    obj.schema !== CDF_PROFILE_SCHEMA_V13
+  ) {
     return {
       receipt: {
         accepted: false,
@@ -868,10 +1346,78 @@ export function importCdfProfilePayload(
     return {
       receipt: {
         accepted: false,
-        migratedFromSchema: CDF_PROFILE_SCHEMA,
+        migratedFromSchema: String(obj.schema),
         originalPayloadJson: rawJson,
         preservedUnknownExtensions: [],
         rejectedReason: 'Profile requires non-empty string "id" and "revision".',
+        importedAtIso: now,
+      },
+    }
+  }
+
+  // Validate required engine version (`C13-04`: newer engine refused cleanly).
+  if (typeof obj.minEngineVersion === 'string') {
+    if (compareSemver(obj.minEngineVersion, CDF_ENGINE_VERSION) > 0) {
+      return {
+        receipt: {
+          accepted: false,
+          migratedFromSchema: String(obj.schema),
+          originalPayloadJson: rawJson,
+          preservedUnknownExtensions: [],
+          rejectedReason: `Profile requires CDF engine >= ${obj.minEngineVersion} (current engine is ${CDF_ENGINE_VERSION}).`,
+          importedAtIso: now,
+        },
+      }
+    }
+  }
+
+  // Validate required capabilities (`C13-04`: unknown required capability refused cleanly).
+  if (Array.isArray(obj.requiredCapabilities)) {
+    const missingCap = obj.requiredCapabilities.find(
+      (c) => typeof c !== 'string' || !SUPPORTED_CDF_CAPABILITIES.has(c),
+    )
+    if (missingCap !== undefined) {
+      return {
+        receipt: {
+          accepted: false,
+          migratedFromSchema: String(obj.schema),
+          originalPayloadJson: rawJson,
+          preservedUnknownExtensions: [],
+          rejectedReason: `Profile requires unsupported capability "${String(missingCap)}".`,
+          importedAtIso: now,
+        },
+      }
+    }
+  }
+
+  // Detect same profile ID with a different revision already in registry (`C13-04`).
+  const existing = registry[obj.id]
+  if (
+    existing &&
+    existing.revision !== obj.revision &&
+    !options.allowRevisionOverwrite
+  ) {
+    if (obj.id in BUILTIN_CDF_PROFILES) {
+      return {
+        receipt: {
+          accepted: false,
+          migratedFromSchema: String(obj.schema),
+          originalPayloadJson: rawJson,
+          preservedUnknownExtensions: [],
+          conflictWithExistingRevision: existing.revision,
+          rejectedReason: `Cannot overwrite built-in profile "${obj.id}" (revision "${existing.revision}") with "${obj.revision}". Duplicate under a personal ID instead.`,
+          importedAtIso: now,
+        },
+      }
+    }
+    return {
+      receipt: {
+        accepted: false,
+        migratedFromSchema: String(obj.schema),
+        originalPayloadJson: rawJson,
+        preservedUnknownExtensions: [],
+        conflictWithExistingRevision: existing.revision,
+        rejectedReason: `Profile "${obj.id}" already exists at revision "${existing.revision}" (incoming "${obj.revision}"). Confirm rederive/replace or import as a duplicate.`,
         importedAtIso: now,
       },
     }
@@ -885,6 +1431,8 @@ export function importCdfProfilePayload(
     'description',
     'parentId',
     'parentRevision',
+    'minEngineVersion',
+    'requiredCapabilities',
     'values',
     'relationships',
     'extensions',
@@ -898,7 +1446,7 @@ export function importCdfProfilePayload(
   }
 
   const candidate: CdfProfileRecord = {
-    schema: CDF_PROFILE_SCHEMA,
+    schema: obj.schema,
     id: obj.id,
     revision: obj.revision,
     label: typeof obj.label === 'string' ? obj.label : obj.id,
@@ -906,6 +1454,13 @@ export function importCdfProfilePayload(
     parentId: typeof obj.parentId === 'string' ? obj.parentId : undefined,
     parentRevision:
       typeof obj.parentRevision === 'string' ? obj.parentRevision : undefined,
+    minEngineVersion:
+      typeof obj.minEngineVersion === 'string'
+        ? obj.minEngineVersion
+        : undefined,
+    requiredCapabilities: Array.isArray(obj.requiredCapabilities)
+      ? (obj.requiredCapabilities as string[])
+      : undefined,
     values:
       obj.values && typeof obj.values === 'object'
         ? (obj.values as CdfProfileValues)
@@ -926,7 +1481,7 @@ export function importCdfProfilePayload(
       return {
         receipt: {
           accepted: false,
-          migratedFromSchema: CDF_PROFILE_SCHEMA,
+          migratedFromSchema: String(obj.schema),
           originalPayloadJson: rawJson,
           preservedUnknownExtensions: Object.keys(extraExtensions),
           rejectedReason: check.relationships.diagnostics
@@ -940,7 +1495,7 @@ export function importCdfProfilePayload(
     return {
       receipt: {
         accepted: false,
-        migratedFromSchema: CDF_PROFILE_SCHEMA,
+        migratedFromSchema: String(obj.schema),
         originalPayloadJson: rawJson,
         preservedUnknownExtensions: Object.keys(extraExtensions),
         rejectedReason:
@@ -954,12 +1509,132 @@ export function importCdfProfilePayload(
     profile: candidate,
     receipt: {
       accepted: true,
-      migratedFromSchema: CDF_PROFILE_SCHEMA,
+      migratedFromSchema: String(obj.schema),
       originalPayloadJson: rawJson,
       profileId: candidate.id,
       profileRevision: candidate.revision,
       preservedUnknownExtensions: Object.keys(extraExtensions),
       importedAtIso: now,
+    },
+  }
+}
+
+export type ProfileRederiveDiffEntry = {
+  field: string
+  before: unknown
+  after: unknown
+}
+
+/**
+ * Computes a human-readable diff between two resolved profiles so a rederive or
+ * full-profile replacement action can show exact property changes up front (C13-03, C13-04).
+ */
+export function computeResolvedProfileDiff(
+  before: ResolvedCdfProfile,
+  after: ResolvedCdfProfile,
+): ProfileRederiveDiffEntry[] {
+  const diffs: ProfileRederiveDiffEntry[] = []
+  const check = (field: string, a: unknown, b: unknown) => {
+    if (JSON.stringify(a) !== JSON.stringify(b)) {
+      diffs.push({ field, before: a, after: b })
+    }
+  }
+  check('palette', before.palette, after.palette)
+  check('density', before.density, after.density)
+  check('cornerShape', before.cornerShape, after.cornerShape)
+  check('composerRadiusPx', before.composerRadiusPx, after.composerRadiusPx)
+  check('motion', before.motion, after.motion)
+  check('motionTempo', before.motionTempo, after.motionTempo)
+  check(
+    'composerLineBudget',
+    before.composerLineBudget,
+    after.composerLineBudget,
+  )
+  check(
+    'backgroundFieldPreset',
+    before.backgroundFieldPreset,
+    after.backgroundFieldPreset,
+  )
+  check(
+    'proseTargetContrast',
+    before.proseTargetContrast,
+    after.proseTargetContrast,
+  )
+  check('scales.content', before.scales.content, after.scales.content)
+  check('scales.ui', before.scales.ui, after.scales.ui)
+  check('scales.code', before.scales.code, after.scales.code)
+  for (const role of SURFACE_ROLES) {
+    check(`materials.${role}`, before.materials[role], after.materials[role])
+  }
+  for (const parent of ['main', 'human', 'code'] as const) {
+    check(
+      `typography.${parent}`,
+      before.typographyHierarchy.parentFamilies[parent],
+      after.typographyHierarchy.parentFamilies[parent],
+    )
+  }
+  return diffs
+}
+
+/**
+ * Exports a portable versioned CDF 1.3 bundle containing both pinned-parent source semantics,
+ * flattened portable fallback values, asset identities, both modes, and the resolved snapshot (C13-04).
+ */
+export function exportPortableCdfProfileBundle(params: {
+  profile: CdfProfileRecord
+  resolved: ResolvedCdfProfile
+  format: 'profile-only' | 'palette-only' | 'full-backup'
+  customPalette?: unknown
+  mode?: 'light' | 'dark' | 'system'
+}) {
+  const { profile, resolved, format, customPalette, mode } = params
+  const replacesDescription =
+    format === 'palette-only'
+      ? 'Replaces only the color palette (leaves fonts, materials, corners, motion, density and geometry untouched).'
+      : format === 'profile-only'
+        ? 'Imports and selects this design profile without overwriting unrelated device preferences.'
+        : 'Full appearance backup: replaces preset, profile selection, personal overrides, custom palette and display mode.'
+
+  return {
+    bundleSchema: 'theorem.cdf-export-bundle/1.3',
+    format,
+    replacesDescription,
+    exportedAtIso: new Date().toISOString(),
+    engineVersion: CDF_ENGINE_VERSION,
+    profile: format === 'palette-only' ? undefined : profile,
+    flattenedPortableValues:
+      format === 'palette-only'
+        ? undefined
+        : {
+            palette: resolved.palette,
+            density: resolved.density,
+            scales: resolved.scales,
+            materials: resolved.materials,
+            cornerShape: resolved.cornerShape,
+            composerRadiusPx: resolved.composerRadiusPx,
+            motion: resolved.motion,
+            motionTempo: resolved.motionTempo,
+            composerLineBudget: resolved.composerLineBudget,
+            backgroundFieldPreset: resolved.backgroundFieldPreset,
+            backgroundFields: resolved.backgroundFields,
+            proseTargetContrast: resolved.proseTargetContrast,
+            typographyParents: resolved.typographyHierarchy.parentFamilies,
+          },
+    palette:
+      format === 'palette-only' || format === 'full-backup'
+        ? { selected: resolved.palette, customPalette }
+        : undefined,
+    mode: format === 'full-backup' ? (mode ?? 'system') : undefined,
+    fontAssetIdentities: Object.values(
+      resolved.typographyHierarchy.parentFamilies,
+    ).map((family) => ({
+      family,
+      embeddedBinaryIncluded: false,
+    })),
+    resolvedSnapshotDigest: {
+      profileId: resolved.profileId,
+      profileRevision: resolved.profileRevision,
+      lineage: resolved.lineage,
     },
   }
 }
