@@ -263,6 +263,20 @@ export function useModuleAction(name: string, handler: ActionHandler) {
 }
 
 /**
+ * Reports whether the enclosing module instance has at least one configured
+ * route (or composite forward) for `event`, so modules can route exclusively
+ * through configured connections instead of also mutating a global fallback.
+ */
+export function useHasEventRoute(event: string): () => boolean {
+  const runtime = usePageRuntime()
+  const path = useContext(InstanceContext)
+  return useMemo(
+    () => () => (path ? runtime.hasRoutes(path, event) : false),
+    [runtime, path, event],
+  )
+}
+
+/**
  * Handles every action in `names` with one handler, for a module whose
  * actions are declared at run time (a sandboxed module's manifest).
  */

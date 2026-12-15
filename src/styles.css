@@ -53,6 +53,12 @@
   --glow-to: transparent;
 
   --shadow-tint: 36 41 46;
+  --shadow-terminal-lift:
+    0 1px 2px rgb(var(--shadow-tint) / 0.14),
+    0 4px 12px rgb(var(--shadow-tint) / 0.13);
+  --filter-terminal-lift:
+    drop-shadow(0 1px 2px rgb(var(--shadow-tint) / 0.16))
+    drop-shadow(0 4px 10px rgb(var(--shadow-tint) / 0.14));
 
   /* The ground a code block sits on, the editor's own where the palette
      follows one: GitHub's code ground in light. */
@@ -113,6 +119,12 @@
   --glow-to: rgb(53 132 185 / 0.38);
 
   --shadow-tint: 0 0 0;
+  --shadow-terminal-lift:
+    0 1px 2px rgb(0 0 0 / 0.42),
+    0 3px 8px rgb(0 0 0 / 0.34);
+  --filter-terminal-lift:
+    drop-shadow(0 1px 2px rgb(0 0 0 / 0.46))
+    drop-shadow(0 3px 7px rgb(0 0 0 / 0.34));
 
   /* The near-black of the rail, so code reads as an editor set into the sheet. */
   --surface-code: var(--surface-frame);
@@ -149,6 +161,12 @@
   --glow-to: rgb(25 142 169 / 0.36);
 
   --shadow-tint: 0 0 0;
+  --shadow-terminal-lift:
+    0 1px 2px rgb(0 0 0 / 0.42),
+    0 3px 8px rgb(0 0 0 / 0.34);
+  --filter-terminal-lift:
+    drop-shadow(0 1px 2px rgb(0 0 0 / 0.46))
+    drop-shadow(0 3px 7px rgb(0 0 0 / 0.34));
 }
 
 /* Vitesse (Anthony Fu's, MIT): Vitesse Light's white and its ink #393a34
@@ -176,6 +194,12 @@
   --glow-to: rgb(99 148 191 / 0.3);
 
   --shadow-tint: 0 0 0;
+  --shadow-terminal-lift:
+    0 1px 2px rgb(0 0 0 / 0.42),
+    0 3px 8px rgb(0 0 0 / 0.34);
+  --filter-terminal-lift:
+    drop-shadow(0 1px 2px rgb(0 0 0 / 0.46))
+    drop-shadow(0 3px 7px rgb(0 0 0 / 0.34));
 
   /* Vitesse Dark's editor, the ground its code colours were drawn on. */
   --surface-code: #121212;
@@ -1131,6 +1155,7 @@
 }
 
 .dark {
+  --sheet-top: var(--sheet-from);
   --sheet-shade: color-mix(in srgb, var(--sheet-to), #000 22%);
 }
 
@@ -1474,6 +1499,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --lg-body: 0.42;
   --lg-rim-body: 0.22;
   --lg-saturate: 1.25;
@@ -1481,13 +1507,80 @@
   --lg-sheen: 0;
   --lg-stroke: 0;
   --lg-shade: 0.4;
+  --liquid-fallback: color-mix(
+    in oklab,
+    var(--surface-composer) 72%,
+    transparent
+  );
+  --liquid-fallback-solid: color-mix(
+    in oklab,
+    var(--surface-composer) 96%,
+    transparent
+  );
   --liquid-contact:
     0 1px 2px rgb(0 0 0 / 0.45), 0 4px 8px -4px rgb(0 0 0 / 0.6);
   --liquid-elevation:
     0 0 0 1px rgb(0 0 0 / 0.55), 0 1px 1px rgb(0 0 0 / 0.35),
     0 10px 22px -8px rgb(0 0 0 / 0.55), 0 30px 60px -24px rgb(0 0 0 / 0.65);
   --glass-ink: color-mix(in oklab, var(--ink) 55%, #fff);
+  --glass-ink-muted: color-mix(
+    in oklab,
+    var(--ink-muted) var(--glass-ink-muted-share, 38%),
+    var(--glass-ink)
+  );
+  --glass-ink-faint: color-mix(
+    in oklab,
+    var(--ink-faint) 40%,
+    var(--ink-muted)
+  );
   --lg-show: 0.5;
+}
+
+/* Dark-stage artifact overlay: establishes an explicit dark color-scheme and
+   obsidian liquid-glass palette so a composer floating over a dark 3D canvas
+   never renders a white light-mode halo or low-contrast dark ink even when
+   the host page is in light mode. */
+[data-stage-tone='dark'],
+.dark[data-stage-tone='dark'] {
+  color-scheme: dark;
+  --sheet-from: #090e18;
+  --sheet-to: #04070e;
+  --sheet-top: #090e18;
+  --sheet-shade: #04070e;
+  --surface-composer: #0f1726;
+  --surface-raised: #141e30;
+  --popover: #0f1726;
+  --popover-foreground: #f1f5f9;
+  --surface-hover: rgb(255 255 255 / 0.1);
+  --hover: rgb(255 255 255 / 0.1);
+  --line-control: rgb(255 255 255 / 0.16);
+  --line-separator: rgb(255 255 255 / 0.12);
+  --ink: #f1f5f9;
+  --ink-muted: #cbd5e1;
+  --ink-faint: #94a3b8;
+  --foreground: #f1f5f9;
+  --muted-foreground: #cbd5e1;
+  --focus: #7dd3fc;
+  --link: #7dd3fc;
+  --lg-tone: #0f1726;
+  --lg-body: 0.58;
+  --lg-rim-body: 0.24;
+  --lg-shade: 0.32;
+  --lg-light: 0;
+  --lg-sheen: 0;
+  --lg-stroke: 0;
+  --lg-show: 0.4;
+  --glass-ink: #f8fafc;
+  --glass-ink-muted: #cbd5e1;
+  --glass-ink-faint: #94a3b8;
+  --liquid-fallback: rgb(15 23 38 / 0.82);
+  --liquid-fallback-solid: rgb(15 23 38 / 0.96);
+  --liquid-contact:
+    0 1px 2px rgb(0 0 0 / 0.55), 0 4px 10px -4px rgb(0 0 0 / 0.65);
+  --liquid-elevation:
+    0 0 0 1px rgb(255 255 255 / 0.12), 0 2px 4px rgb(0 0 0 / 0.45),
+    0 14px 28px -10px rgb(0 0 0 / 0.65), 0 32px 64px -24px rgb(0 0 0 / 0.72);
+  color: var(--ink);
 }
 
 /* Stone's light muted ink is already dark, so on the pane it keeps more of
@@ -4115,4 +4208,28 @@
   color: var(--ink-faint);
   font-size: 12px;
   cursor: pointer;
+}
+
+/* Maximized composable panel fills the workspace sheet beside the docked rail
+   so the z-10 global rail never paints transparently over maximized content. */
+.theorem-panel-maximized {
+  position: fixed;
+  inset-block: var(--panel-maximize-inset, 0px);
+  inset-inline-end: var(--panel-maximize-inset, 0px);
+  inset-inline-start: var(--panel-maximize-start, 0px);
+  z-index: 40;
+  border-radius: var(--panel-maximize-radius, 0px);
+}
+
+/* Keep dense Code chrome and monospace diffs at natural 0px letter-spacing
+   instead of inheriting Carbon's +0.32px small-label tracking. */
+[data-slot='code-review-panel'],
+[data-slot='panel-tab-bar'],
+[data-slot='code-editor-pane'],
+[data-slot='code-status-bar'],
+[data-dropdown-select-content],
+[data-slot='selection-toolbar'] {
+  --text-xs--letter-spacing: 0px;
+  --text-sm--letter-spacing: 0px;
+  letter-spacing: 0px;
 }

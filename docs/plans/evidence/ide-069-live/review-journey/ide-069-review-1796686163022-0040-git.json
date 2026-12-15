@@ -1,0 +1,22 @@
+{
+  "observed_at": "2026-12-07T23:30:15.767Z",
+  "readback_class": [
+    "fs"
+  ],
+  "source": "git:/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui",
+  "raw": {
+    "head": "fd05a557ab0424d0583a2e62fb477def09e1e995",
+    "index": "e07eb022895a264afdea9c33103454c7bbf4c9ff",
+    "head_tree": "e07eb022895a264afdea9c33103454c7bbf4c9ff",
+    "head_subject": "review commit 161aa562",
+    "head_parent": "d86b63565d506ae33a8047581faf6b47aa1a7df5",
+    "staged": [],
+    "unstaged": [
+      "review-b-161aa562.txt"
+    ],
+    "head_files": {
+      "review-a-161aa562.txt": "YTEKYTIK",
+      "review-b-161aa562.txt": "YjEK"
+    }
+  }
+}

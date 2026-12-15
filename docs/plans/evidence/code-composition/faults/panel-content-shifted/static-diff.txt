@@ -1,0 +1,3 @@
+code-composition-split: 0.9% differs at 0.1, docs/plans/evidence/code-composition/split/collage.png
+code-composition-moved: 0.8% differs at 0.1, docs/plans/evidence/code-composition/moved/collage.png
+code-composition-history: 0.0% differs at 0.1, docs/plans/evidence/code-composition/history/collage.png

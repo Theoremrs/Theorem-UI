@@ -51,10 +51,12 @@ const WIDTH = 340
 export function WorkbenchAppearance({
   host,
   root,
+  active = true,
   onWorkspacePalette,
 }: {
   host: AppearanceHost
   root: HTMLElement | null
+  active?: boolean
   /** The workspace's resolved palette, for the chrome drawn beside the grid (the seams). */
   onWorkspacePalette?: (palette: TerminalPalette | undefined) => void
 }) {
@@ -62,15 +64,15 @@ export function WorkbenchAppearance({
   const editor = useTerminalTheme((state) => state.editor)
   const page = useMemo(() => ({ roles, editor }), [roles, editor])
   const appOverride = useAppearance((state) => state.appearance.terminal)
-  const { geometry, cell } = useLayoutGeometry(host)
+  const { geometry, cell } = useLayoutGeometry(host, active)
   const [records, setRecords] = useState<WorkbenchRecords>(EMPTY)
   const [request, setRequest] = useState<{ panel: string | null } | null>(null)
   const [scope, setScope] = useState<'pane' | 'workspace'>('pane')
 
   // The records change with the layout (a restore, an arrangement, a tab
-  // carried in), so they are read each frame; a still workspace costs a
-  // string compare.
+  // carried in), so they are read each frame while the workbench is visible.
   useEffect(() => {
+    if (!active) return
     let frame = 0
     let seen = ''
     const tick = () => {
@@ -93,7 +95,7 @@ export function WorkbenchAppearance({
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [host])
+  }, [host, active])
 
   const focused = geometry?.panes.find((pane) => pane.focused)?.panel?.id
   const resolved = useMemo(
@@ -272,7 +274,7 @@ function AppearancePopover({
       aria-label={title}
       tabIndex={-1}
       data-workbench-appearance=""
-      className="absolute z-30 flex flex-col gap-3 overflow-y-auto rounded-lg border border-separator bg-popover p-3 font-sans leading-normal font-normal tracking-normal text-ink shadow-lg outline-none [font-feature-settings:normal] [font-variant-ligatures:normal]"
+      className="absolute z-30 flex flex-col gap-3 overflow-y-auto rounded-lg border border-separator bg-popover p-3 font-sans leading-normal font-normal tracking-normal text-ink shadow-lg outline-none focus-visible:outline-2 focus-visible:outline-focus [font-feature-settings:normal] [font-variant-ligatures:normal]"
       style={{
         left: anchor.left,
         top: anchor.top,

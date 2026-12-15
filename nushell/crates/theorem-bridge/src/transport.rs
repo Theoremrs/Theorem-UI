@@ -3,12 +3,51 @@
 //! A transport sends exactly what it is given, once. It does not retry, so a lost write reaches
 //! [`crate::outcome::interpret`] as [`Reply::Lost`] and becomes `uncertain`.
 
+use crate::context::ContextView;
 use crate::outcome::Reply;
+
+/// What a transport can say about the authority it sends.
+///
+/// No variant can hold a credential: [`ContextView`] has no bearer field, and [`Transport::sends`]
+/// names headers rather than carrying values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Admission {
+    /// The transport sends an admitted execution context.
+    Admitted {
+        /// The redacted face of that context.
+        context: ContextView,
+    },
+    /// The transport has no context of its own to describe: a test double, or a transport chosen
+    /// by an embedder that authenticates some other way.
+    NoContext {
+        /// The transport's own words for why there is nothing to describe.
+        why: String,
+    },
+}
+
+impl Admission {
+    /// The workspace this admission binds, when it binds one. A transport that names no workspace
+    /// cannot vouch for the listing it fetches, so the listing decides on its own terms.
+    #[must_use]
+    pub fn workspace(&self) -> Option<&str> {
+        match self {
+            Self::Admitted { context } => Some(context.workspace_id.as_str()),
+            Self::NoContext { .. } => None,
+        }
+    }
+}
 
 /// Sends requests to one workspace host.
 pub trait Transport {
     /// The host this transport sends to, as a snapshot names it.
     fn host(&self) -> String;
+
+    /// The authority this transport sends, redacted to what a shell may be told.
+    fn admission(&self) -> Admission;
+
+    /// The headers this transport sets on an operation request, as names and placeholders. Values
+    /// are never named here; a bearer cannot reach a table or an error through this method.
+    fn sends(&self) -> Vec<String>;
 
     /// `GET /api/environment/v1/workspaces/:id/capabilities`.
     fn capabilities(&self) -> Reply;
@@ -23,6 +62,55 @@ pub trait Transport {
 pub struct Unadmitted {
     /// Why there is no context.
     pub reason: String,
+}
+
+/// The book a shell keeps of which request each idempotency key was first used with.
+///
+/// It catches a reused key before anything is sent, and only for a key the caller supplied: a key
+/// the bridge generated for one command cannot be handed to a second one. The owner, which sees the
+/// request itself, is the authority across processes and across restarts — a client-only cache
+/// manufactures no durable dispatch guarantee (SDK §6.3).
+///
+/// A request with no canonical form ([`crate::exact::Exact::canonical_json`]) cannot be recorded, so
+/// it is sent unbound. Once a key is bound, a later use of it whose request cannot be recorded is
+/// refused: sameness cannot be shown, and resending a key whose request is unknown is exactly the
+/// reuse the rule exists to prevent.
+#[derive(Debug, Default)]
+pub struct KeyBook {
+    bound: std::collections::HashMap<String, String>,
+}
+
+impl KeyBook {
+    /// Binds `key` to `digest`, or says why the key cannot be used for this request.
+    ///
+    /// `digest` is `None` for a request with no canonical form.
+    ///
+    /// # Errors
+    ///
+    /// A `code` and `reason` refusing the call when `key` is already bound to a request this one
+    /// cannot be shown to match. The key is unchanged in that case.
+    pub fn bind(&mut self, key: &str, digest: Option<&str>) -> Result<(), (&'static str, String)> {
+        match (self.bound.get(key), digest) {
+            (Some(first), Some(now)) if first != now => Err((
+                "idempotency_key_reused",
+                format!(
+                    "{key} was first used with a different request; a changed request needs a new key"
+                ),
+            )),
+            (Some(_), None) => Err((
+                "idempotency_key_unprovable",
+                format!(
+                    "{key} is bound to an earlier request and this one has no canonical form to \
+                     compare it with; resend it under a new key"
+                ),
+            )),
+            (Some(_), Some(_)) | (None, None) => Ok(()),
+            (None, Some(now)) => {
+                self.bound.insert(key.to_owned(), now.to_owned());
+                Ok(())
+            }
+        }
+    }
 }
 
 /// A recorded request, for tests and for `theorem status --explain`.
@@ -44,6 +132,7 @@ pub const SCRIPTED_HOST: &str = "scripted-host";
 #[derive(Debug, Default)]
 pub struct Scripted {
     capabilities: Option<serde_json::Value>,
+    admission: Option<Admission>,
     answers: std::sync::Mutex<std::collections::VecDeque<(String, Reply)>>,
     sent: std::sync::Mutex<Vec<Sent>>,
 }
@@ -55,6 +144,16 @@ impl Scripted {
         Self {
             capabilities: Some(capabilities),
             ..Self::default()
+        }
+    }
+
+    /// The same host, admitting `admission` as its authority. A test uses this to prove the bridge
+    /// checks a listing against the context it was read under, and nothing more.
+    #[must_use]
+    pub fn admitting(self, admission: Admission) -> Self {
+        Self {
+            admission: Some(admission),
+            ..self
         }
     }
 
@@ -78,6 +177,26 @@ impl Scripted {
 impl Transport for Scripted {
     fn host(&self) -> String {
         SCRIPTED_HOST.to_owned()
+    }
+
+    fn admission(&self) -> Admission {
+        self.admission
+            .clone()
+            .unwrap_or_else(|| Admission::NoContext {
+                why: "the scripted host double sends no execution context".into(),
+            })
+    }
+
+    fn sends(&self) -> Vec<String> {
+        // What a transport names here follows from what it sends: an admitted double reports the
+        // bearer header, one with no context does not. Values are never named.
+        match self.admission() {
+            Admission::Admitted { .. } => vec![
+                "Authorization: Bearer <withheld>".to_owned(),
+                "Idempotency-Key: <per request>".to_owned(),
+            ],
+            Admission::NoContext { .. } => vec!["Idempotency-Key: <per request>".to_owned()],
+        }
     }
 
     fn capabilities(&self) -> Reply {

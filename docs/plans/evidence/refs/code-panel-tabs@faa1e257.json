@@ -1,0 +1,2304 @@
+{
+  "row": "C05",
+  "story": "code-panel-tabs",
+  "lane": "translation",
+  "repo": "https://github.com/pingdotgg/t3code",
+  "pin": "faa1e25734893046e25bd2838e74dbc9857e4075",
+  "source": "apps/web/src/components/RightPanelTabs.tsx",
+  "source_url": "https://github.com/pingdotgg/t3code/blob/faa1e25734893046e25bd2838e74dbc9857e4075/apps/web/src/components/RightPanelTabs.tsx",
+  "blob": "d1551133a5f1a6be31b2c8492a6993da305450c8",
+  "source_sha256": "926be0c2db49f8cdd1caa962cf7fac8dfa5dfc4e592fac7137744980906d7db6",
+  "license": "MIT, Copyright (c) 2026 T3 Tools Inc. (docs/plans/theorem-code-1.0/LICENSE-T3CODE)",
+  "export": "RightPanelTabs",
+  "source_loaded": false,
+  "reference": "docs/plans/evidence/refs/code-panel-tabs@faa1e257.png",
+  "reference_sha256": "aad59592f037d411593d1ac7c141e3f2d92e67c14852a3ef2f977654a517d156",
+  "fixture": {
+    "path": "src/components/pages/panel-tabs-fixture.json",
+    "sha256": "2fd321f9c91e0179904ebb83f3cf71effc0b8034d2e9bf9aef4bed2847f8ecb0",
+    "value": {
+      "cell": {
+        "columns": 1,
+        "width": 560,
+        "height": 72,
+        "padding": 16,
+        "inset": 0,
+        "fontSize": 14,
+        "lineHeight": 1.5
+      },
+      "states": {
+        "drawn": "the first tab active, every tab closeable; the second case's strip is too narrow for its tabs (overflow)",
+        "selected-by-click": "a click on the second tab's label in the first case (both pages hold the active tab as their own state)",
+        "arrow-right": "ArrowRight with the focus the click left: upstream has no arrow navigation (its tabs are toggle buttons, not an ARIA tablist), Theorem's tablist moves the selection and the focus to the next tab",
+        "closed": "a click on the last tab's close control in the first case, an inactive tab on both pages"
+      },
+      "cases": [
+        {
+          "name": "fits",
+          "props": {
+            "width": 560,
+            "height": 72,
+            "active": "review",
+            "tabs": [
+              {
+                "id": "review",
+                "kind": "diff",
+                "label": "Review"
+              },
+              {
+                "id": "editor",
+                "kind": "file",
+                "label": "app.ts",
+                "modified": true
+              },
+              {
+                "id": "files",
+                "kind": "files",
+                "label": "Files"
+              },
+              {
+                "id": "terminal",
+                "kind": "terminal",
+                "label": "Terminal"
+              }
+            ]
+          }
+        },
+        {
+          "name": "overflow",
+          "props": {
+            "width": 260,
+            "height": 72,
+            "active": "review",
+            "tabs": [
+              {
+                "id": "review",
+                "kind": "diff",
+                "label": "Review"
+              },
+              {
+                "id": "editor",
+                "kind": "file",
+                "label": "workspace-runtime-provider.tsx",
+                "modified": true
+              },
+              {
+                "id": "files",
+                "kind": "files",
+                "label": "Files"
+              },
+              {
+                "id": "terminal",
+                "kind": "terminal",
+                "label": "Terminal"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "harness": {
+    "stylesheet": "apps/web/src/index.css",
+    "stylesheet_sha256": "8d0fccb14b95ca393d9ba738f6f1aacadcedb74697e39c950b516dfa71259061",
+    "root_class": "dark",
+    "strict_mode": true,
+    "aliases": {
+      "~upstream/ui/button": "checkout:apps/web/src/components/ui/button.tsx",
+      "~upstream/ui/panel-tab-close-button": "checkout:apps/web/src/components/ui/panel-tab-close-button.tsx",
+      "~upstream/ui/scroll-area": "checkout:apps/web/src/components/ui/scroll-area.tsx",
+      "~/components/ui/shared-tooltip": "shims/shared-tooltip.mjs",
+      "~/lib/utils": "shims/cn.mjs"
+    },
+    "checkout_files": [
+      {
+        "path": "apps/web/src/components/ui/button.tsx",
+        "blob": "d3b0c79bab55edb9bac59bb324683fd2d541f0d2",
+        "sha256": "e93077d1f1a5e99e0721f196adb3f10f46ed4df1c5fc1a1b917e55186bc3f159"
+      },
+      {
+        "path": "apps/web/src/components/ui/panel-tab-close-button.tsx",
+        "blob": "46287c8401c4901a722de8dd1027613ac8382b30",
+        "sha256": "9b989e4d190b5b4325535e1ace25f15a5969a5784512ba9632aa76f4422a49d6"
+      },
+      {
+        "path": "apps/web/src/components/ui/scroll-area.tsx",
+        "blob": "0a015f247da544676949cfc57893d65c2f2c5e70",
+        "sha256": "f4c6c048e778fcf48d6792723cec62721209a989f9516ed4f538332f1c00ff6c"
+      }
+    ],
+    "tailwind_sources": [
+      "apps/web/src/components/ui/button.tsx",
+      "apps/web/src/components/ui/panel-tab-close-button.tsx",
+      "apps/web/src/components/ui/scroll-area.tsx"
+    ],
+    "composition": {
+      "path": "scripts/e2e/upstream-reference/compositions/c05-panel-tabs.jsx",
+      "sha256": "226adfcf27c7011ca6252d1447ddb96e835a412ef9c0aa31bbabac19f49aa67b"
+    },
+    "dependencies": {
+      "react": "19.3.0",
+      "react-dom": "19.3.0",
+      "tailwindcss": "4.3.3",
+      "@tailwindcss/vite": "4.3.3",
+      "tailwind-merge": "3.6.0",
+      "class-variance-authority": "0.7.1",
+      "lucide-react": "0.564.0",
+      "@base-ui/react": "1.9.0",
+      "vite": "8.3.5",
+      "@vitejs/plugin-react": "6.2.1"
+    },
+    "install": "bun install --ignore-scripts",
+    "sheet": "src/stories/reference-sheet.tsx",
+    "notes": "Dependency versions are the upstream lockfile's at the pin (pnpm-lock.yaml); vite and @vitejs/plugin-react only build the harness. loadSource false: RightPanelTabs.tsx imports the app's stores, gt-react, @dnd-kit, menus, tooltips and PreviewPanelShell and cannot load in isolation, so it is attribution-checked and a Tailwind source but not imported; the composition (see its header) re-states the tab strip by class on the checkout's own ui/button.tsx, ui/panel-tab-close-button.tsx and ui/scroll-area.tsx (blobs and sha256 recorded). ~/components/ui/shared-tooltip (imported by panel-tab-close-button.tsx, rendered only with a tooltip the composition never passes) and ~/lib/utils are committed shims. strictMode: upstream mounts its app in React.StrictMode. interactions: on the first case, a click on the second tab's label, ArrowRight with the focus that click left, then a click on the last tab's close control (inactive on both pages); both pages hold the active and open tabs as their own state. centreTolerancePx: a tab's vertical centre may sit 1px from its bar's (rounding of upstream's 24px tab in a 52px bar). labelInkPadPx and labelInkHeightPx: the selected label's crop is its span plus 2px a side, 16px tall about its centre. inkRadius: 2px (both labels are 12px; upstream's face and ours differ, so glyph advances drift along a word). inkBudgetPixels: 24, set before measuring as about two glyph strokes over a six-letter word; the measured value is recorded."
+  },
+  "container": {
+    "browser": "chromium",
+    "version": "156.0.8078.4",
+    "playwright_core": "1.64.1",
+    "viewport": {
+      "width": 1280,
+      "height": 176
+    },
+    "clip": {
+      "x": 0,
+      "y": 0,
+      "width": 592,
+      "height": 176
+    },
+    "deviceScaleFactor": 1,
+    "colorScheme": "dark",
+    "reducedMotion": "reduce",
+    "platform": "darwin 27.0.0"
+  },
+  "structure_kind": "panel-tabs",
+  "face_tracks": 0,
+  "ink_radius": 2,
+  "ink_budget_pixels": 24,
+  "structure": {
+    "sheet": {
+      "x": 0,
+      "y": 0,
+      "width": 592,
+      "height": 176
+    },
+    "cases": [
+      {
+        "name": "fits",
+        "cell": {
+          "x": 16,
+          "y": 16,
+          "width": 560,
+          "height": 72
+        },
+        "root": {
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 560,
+            "height": 72
+          }
+        },
+        "bar": {
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 560,
+            "height": 52
+          },
+          "display": "flex",
+          "flex_direction": "row",
+          "align_items": "center",
+          "controls": [
+            "Add panel surface"
+          ]
+        },
+        "scroller": {
+          "box": {
+            "x": 8,
+            "y": 0,
+            "width": 540,
+            "height": 52
+          },
+          "overflow_x": "scroll",
+          "scroll_width": 540,
+          "client_width": 540,
+          "scroll_left": 0,
+          "overflows": false
+        },
+        "tablist": null,
+        "tabs": [
+          {
+            "label": "Review",
+            "selected": true,
+            "state_attribute": "aria-pressed",
+            "role": null,
+            "tag": "button",
+            "tabindex": 0,
+            "box": {
+              "x": 8,
+              "y": 14,
+              "width": 72.03,
+              "height": 24
+            },
+            "abs": {
+              "x": 24,
+              "y": 30,
+              "width": 72.03,
+              "height": 24
+            },
+            "visible_in_scroller": true,
+            "label_box": {
+              "x": 48,
+              "y": 34,
+              "width": 40.03,
+              "height": 16
+            },
+            "truncated": false,
+            "font_size": 12,
+            "font_weight": 400,
+            "background": "oklab(0.999994 0.0000455678 0.0000200868 / 0.04)",
+            "underline_px": 0,
+            "close": {
+              "label": "Close Review",
+              "tag": "button",
+              "type": "button",
+              "before_label": true,
+              "box": {
+                "x": 6,
+                "y": 4,
+                "width": 16,
+                "height": 16
+              },
+              "opacity": 1
+            },
+            "unsaved": false,
+            "icons": [
+              "file-diff"
+            ],
+            "focused": false,
+            "focus_visible": false,
+            "focus_indicator": false
+          },
+          {
+            "label": "app.ts",
+            "selected": false,
+            "state_attribute": "aria-pressed",
+            "role": null,
+            "tag": "button",
+            "tabindex": 0,
+            "box": {
+              "x": 84.03,
+              "y": 14,
+              "width": 67.02,
+              "height": 24
+            },
+            "abs": {
+              "x": 100.03,
+              "y": 30,
+              "width": 67.02,
+              "height": 24
+            },
+            "visible_in_scroller": true,
+            "label_box": {
+              "x": 124.03,
+              "y": 34,
+              "width": 35.02,
+              "height": 16
+            },
+            "truncated": false,
+            "font_size": 12,
+            "font_weight": 400,
+            "background": "rgba(0, 0, 0, 0)",
+            "underline_px": 0,
+            "close": {
+              "label": "Close app.ts",
+              "tag": "button",
+              "type": "button",
+              "before_label": true,
+              "box": {
+                "x": 6,
+                "y": 4,
+                "width": 16,
+                "height": 16
+              },
+              "opacity": 1
+            },
+            "unsaved": false,
+            "icons": [],
+            "focused": false,
+            "focus_visible": false,
+            "focus_indicator": false
+          },
+          {
+            "label": "Files",
+            "selected": false,
+            "state_attribute": "aria-pressed",
+            "role": null,
+            "tag": "button",
+            "tabindex": 0,
+            "box": {
+              "x": 155.05,
+              "y": 14,
+              "width": 58.02,
+              "height": 24
+            },
+            "abs": {
+              "x": 171.05,
+              "y": 30,
+              "width": 58.02,
+              "height": 24
+            },
+            "visible_in_scroller": true,
+            "label_box": {
+              "x": 195.05,
+              "y": 34,
+              "width": 26.02,
+              "height": 16
+            },
+            "truncated": false,
+            "font_size": 12,
+            "font_weight": 400,
+            "background": "rgba(0, 0, 0, 0)",
+            "underline_px": 0,
+            "close": {
+              "label": "Close Files",
+              "tag": "button",
+              "type": "button",
+              "before_label": true,
+              "box": {
+                "x": 6,
+                "y": 4,
+                "width": 16,
+                "height": 16
+              },
+              "opacity": 1
+            },
+            "unsaved": false,
+            "icons": [
+              "files"
+            ],
+            "focused": false,
+            "focus_visible": false,
+            "focus_indicator": false
+          },
+          {
+            "label": "Terminal",
+            "selected": false,
+            "state_attribute": "aria-pressed",
+            "role": null,
+            "tag": "button",
+            "tabindex": 0,
+            "box": {
+              "x": 217.06,
+              "y": 14,
+              "width": 80.05,
+              "height": 24
+            },
+            "abs": {
+              "x": 233.06,
+              "y": 30,
+              "width": 80.05,
+              "height": 24
+            },
+            "visible_in_scroller": true,
+            "label_box": {
+              "x": 257.06,
+              "y": 34,
+              "width": 48.05,
+              "height": 16
+            },
+            "truncated": false,
+            "font_size": 12,
+            "font_weight": 400,
+            "background": "rgba(0, 0, 0, 0)",
+            "underline_px": 0,
+            "close": {
+              "label": "Close Terminal",
+              "tag": "button",
+              "type": "button",
+              "before_label": true,
+              "box": {
+                "x": 6,
+                "y": 4,
+                "width": 16,
+                "height": 16
+              },
+              "opacity": 1
+            },
+            "unsaved": false,
+            "icons": [
+              "square-terminal"
+            ],
+            "focused": false,
+            "focus_visible": false,
+            "focus_indicator": false
+          }
+        ],
+        "overflow_controls": null,
+        "focus": null
+      },
+      {
+        "name": "overflow",
+        "cell": {
+          "x": 16,
+          "y": 88,
+          "width": 560,
+          "height": 72
+        },
+        "root": {
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 260,
+            "height": 72
+          }
+        },
+        "bar": {
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 260,
+            "height": 52
+          },
+          "display": "flex",
+          "flex_direction": "row",
+          "align_items": "center",
+          "controls": [
+            "Add panel surface",
+            "Scroll tabs left",
+            "Scroll tabs right"
+          ]
+        },
+        "scroller": {
+          "box": {
+            "x": 8,
+            "y": 0,
+            "width": 186,
+            "height": 52
+          },
+          "overflow_x": "scroll",
+          "scroll_width": 394,
+          "client_width": 186,
+          "scroll_left": 0,
+          "overflows": true
+        },
+        "tablist": null,
+        "tabs": [
+          {
+            "label": "Review",
+            "selected": true,
+            "state_attribute": "aria-pressed",
+            "role": null,
+            "tag": "button",
+            "tabindex": 0,
+            "box": {
+              "x": 8,
+              "y": 14,
+              "width": 72.03,
+              "height": 24
+            },
+            "abs": {
+              "x": 24,
+              "y": 102,
+              "width": 72.03,
+              "height": 24
+            },
+            "visible_in_scroller": true,
+            "label_box": {
+              "x": 48,
+              "y": 106,
+              "width": 40.03,
+              "height": 16
+            },
+            "truncated": false,
+            "font_size": 12,
+            "font_weight": 400,
+            "background": "oklab(0.999994 0.0000455678 0.0000200868 / 0.04)",
+            "underline_px": 0,
+            "close": {
+              "label": "Close Review",
+              "tag": "button",
+              "type": "button",
+              "before_label": true,
+              "box": {
+                "x": 6,
+                "y": 4,
+                "width": 16,
+                "height": 16
+              },
+              "opacity": 1
+            },
+            "unsaved": false,
+            "icons": [
+              "file-diff"
+            ],
+            "focused": false,
+            "focus_visible": false,
+            "focus_indicator": false
+          },
+          {
+            "label": "workspace-runtime-provider.tsx",
+            "selected": false,
+            "state_attribute": "aria-pressed",
+            "role": null,
+            "tag": "button",
+            "tabindex": 0,
+            "box": {
+              "x": 84.03,
+              "y": 14,
+              "width": 144,
+              "height": 24
+            },
+            "abs": {
+              "x": 100.03,
+              "y": 102,
+              "width": 144,
+              "height": 24
+            },
+            "visible_in_scroller": false,
+            "label_box": {
+              "x": 124.03,
+              "y": 106,
+              "width": 112,
+              "height": 16
+            },
+            "truncated": true,
+            "font_size": 12,
+            "font_weight": 400,
+            "background": "rgba(0, 0, 0, 0)",
+            "underline_px": 0,
+            "close": {
+              "label": "Close workspace-runtime-provider.tsx",
+              "tag": "button",
+              "type": "button",
+              "before_label": true,
+              "box": {
+                "x": 6,
+                "y": 4,
+                "width": 16,
+                "height": 16
+              },
+              "opacity": 1
+            },
+            "unsaved": false,
+            "icons": [],
+            "focused": false,
+            "focus_visible": false,
+            "focus_indicator": false
+          },
+          {
+            "label": "Files",
+            "selected": false,
+            "state_attribute": "aria-pressed",
+            "role": null,
+            "tag": "button",
+            "tabindex": 0,
+            "box": {
+              "x": 232.03,
+              "y": 14,
+              "width": 58.02,
+              "height": 24
+            },
+            "abs": {
+              "x": 248.03,
+              "y": 102,
+              "width": 58.02,
+              "height": 24
+            },
+            "visible_in_scroller": false,
+            "label_box": {
+              "x": 272.03,
+              "y": 106,
+              "width": 26.02,
+              "height": 16
+            },
+            "truncated": false,
+            "font_size": 12,
+            "font_weight": 400,
+            "background": "rgba(0, 0, 0, 0)",
+            "underline_px": 0,
+            "close": {
+              "label": "Close Files",
+              "tag": "button",
+              "type": "button",
+              "before_label": true,
+              "box": {
+                "x": 6,
+                "y": 4,
+                "width": 16,
+                "height": 16
+              },
+              "opacity": 1
+            },
+            "unsaved": false,
+            "icons": [
+              "files"
+            ],
+            "focused": false,
+            "focus_visible": false,
+            "focus_indicator": false
+          },
+          {
+            "label": "Terminal",
+            "selected": false,
+            "state_attribute": "aria-pressed",
+            "role": null,
+            "tag": "button",
+            "tabindex": 0,
+            "box": {
+              "x": 294.05,
+              "y": 14,
+              "width": 80.05,
+              "height": 24
+            },
+            "abs": {
+              "x": 310.05,
+              "y": 102,
+              "width": 80.05,
+              "height": 24
+            },
+            "visible_in_scroller": false,
+            "label_box": {
+              "x": 334.05,
+              "y": 106,
+              "width": 48.05,
+              "height": 16
+            },
+            "truncated": false,
+            "font_size": 12,
+            "font_weight": 400,
+            "background": "rgba(0, 0, 0, 0)",
+            "underline_px": 0,
+            "close": {
+              "label": "Close Terminal",
+              "tag": "button",
+              "type": "button",
+              "before_label": true,
+              "box": {
+                "x": 6,
+                "y": 4,
+                "width": 16,
+                "height": 16
+              },
+              "opacity": 1
+            },
+            "unsaved": false,
+            "icons": [
+              "square-terminal"
+            ],
+            "focused": false,
+            "focus_visible": false,
+            "focus_indicator": false
+          }
+        ],
+        "overflow_controls": {
+          "label": "Scroll panel tabs",
+          "buttons": [
+            {
+              "label": "Scroll tabs left",
+              "disabled": true
+            },
+            {
+              "label": "Scroll tabs right",
+              "disabled": false
+            }
+          ]
+        },
+        "focus": null
+      }
+    ]
+  },
+  "interactions": [
+    {
+      "name": "selected-by-click",
+      "kind": "select",
+      "label": "app.ts",
+      "action": "click",
+      "selector": "[data-reference-case=\"fits\"] button:has-text(\"app.ts\")",
+      "structure": {
+        "sheet": {
+          "x": 0,
+          "y": 0,
+          "width": 592,
+          "height": 176
+        },
+        "cases": [
+          {
+            "name": "fits",
+            "cell": {
+              "x": 16,
+              "y": 16,
+              "width": 560,
+              "height": 72
+            },
+            "root": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 72
+              }
+            },
+            "bar": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 52
+              },
+              "display": "flex",
+              "flex_direction": "row",
+              "align_items": "center",
+              "controls": [
+                "Add panel surface"
+              ]
+            },
+            "scroller": {
+              "box": {
+                "x": 8,
+                "y": 0,
+                "width": 540,
+                "height": 52
+              },
+              "overflow_x": "scroll",
+              "scroll_width": 540,
+              "client_width": 540,
+              "scroll_left": 0,
+              "overflows": false
+            },
+            "tablist": null,
+            "tabs": [
+              {
+                "label": "Review",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 8,
+                  "y": 14,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 24,
+                  "y": 30,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 48,
+                  "y": 34,
+                  "width": 40.03,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Review",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "file-diff"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "app.ts",
+                "selected": true,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 84.03,
+                  "y": 14,
+                  "width": 67.02,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 100.03,
+                  "y": 30,
+                  "width": 67.02,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 124.03,
+                  "y": 34,
+                  "width": 35.02,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "oklab(0.999994 0.0000455678 0.0000200868 / 0.04)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close app.ts",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [],
+                "focused": true,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "Files",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 155.05,
+                  "y": 14,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 171.05,
+                  "y": 30,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 195.05,
+                  "y": 34,
+                  "width": 26.02,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Files",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "files"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "Terminal",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 217.06,
+                  "y": 14,
+                  "width": 80.05,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 233.06,
+                  "y": 30,
+                  "width": 80.05,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 257.06,
+                  "y": 34,
+                  "width": 48.05,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Terminal",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "square-terminal"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              }
+            ],
+            "overflow_controls": null,
+            "focus": {
+              "name": "app.ts",
+              "role": null,
+              "focus_visible": false
+            }
+          },
+          {
+            "name": "overflow",
+            "cell": {
+              "x": 16,
+              "y": 88,
+              "width": 560,
+              "height": 72
+            },
+            "root": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 260,
+                "height": 72
+              }
+            },
+            "bar": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 260,
+                "height": 52
+              },
+              "display": "flex",
+              "flex_direction": "row",
+              "align_items": "center",
+              "controls": [
+                "Add panel surface",
+                "Scroll tabs left",
+                "Scroll tabs right"
+              ]
+            },
+            "scroller": {
+              "box": {
+                "x": 8,
+                "y": 0,
+                "width": 186,
+                "height": 52
+              },
+              "overflow_x": "scroll",
+              "scroll_width": 394,
+              "client_width": 186,
+              "scroll_left": 0,
+              "overflows": true
+            },
+            "tablist": null,
+            "tabs": [
+              {
+                "label": "Review",
+                "selected": true,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 8,
+                  "y": 14,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 24,
+                  "y": 102,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 48,
+                  "y": 106,
+                  "width": 40.03,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "oklab(0.999994 0.0000455678 0.0000200868 / 0.04)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Review",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "file-diff"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "workspace-runtime-provider.tsx",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 84.03,
+                  "y": 14,
+                  "width": 144,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 100.03,
+                  "y": 102,
+                  "width": 144,
+                  "height": 24
+                },
+                "visible_in_scroller": false,
+                "label_box": {
+                  "x": 124.03,
+                  "y": 106,
+                  "width": 112,
+                  "height": 16
+                },
+                "truncated": true,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close workspace-runtime-provider.tsx",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "Files",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 232.03,
+                  "y": 14,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 248.03,
+                  "y": 102,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "visible_in_scroller": false,
+                "label_box": {
+                  "x": 272.03,
+                  "y": 106,
+                  "width": 26.02,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Files",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "files"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "Terminal",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 294.05,
+                  "y": 14,
+                  "width": 80.05,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 310.05,
+                  "y": 102,
+                  "width": 80.05,
+                  "height": 24
+                },
+                "visible_in_scroller": false,
+                "label_box": {
+                  "x": 334.05,
+                  "y": 106,
+                  "width": 48.05,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Terminal",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "square-terminal"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              }
+            ],
+            "overflow_controls": {
+              "label": "Scroll panel tabs",
+              "buttons": [
+                {
+                  "label": "Scroll tabs left",
+                  "disabled": true
+                },
+                {
+                  "label": "Scroll tabs right",
+                  "disabled": false
+                }
+              ]
+            },
+            "focus": null
+          }
+        ]
+      },
+      "png": "docs/plans/evidence/code-panel-tabs/interaction/reference-selected-by-click.png",
+      "png_sha256": "97327fee0928dab804b0a75e727c27b8afbdda9ad2e274fb81b2dc6266b386ad"
+    },
+    {
+      "name": "arrow-right",
+      "kind": "arrow",
+      "action": "press",
+      "key": "ArrowRight",
+      "structure": {
+        "sheet": {
+          "x": 0,
+          "y": 0,
+          "width": 592,
+          "height": 176
+        },
+        "cases": [
+          {
+            "name": "fits",
+            "cell": {
+              "x": 16,
+              "y": 16,
+              "width": 560,
+              "height": 72
+            },
+            "root": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 72
+              }
+            },
+            "bar": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 52
+              },
+              "display": "flex",
+              "flex_direction": "row",
+              "align_items": "center",
+              "controls": [
+                "Add panel surface"
+              ]
+            },
+            "scroller": {
+              "box": {
+                "x": 8,
+                "y": 0,
+                "width": 540,
+                "height": 52
+              },
+              "overflow_x": "scroll",
+              "scroll_width": 540,
+              "client_width": 540,
+              "scroll_left": 0,
+              "overflows": false
+            },
+            "tablist": null,
+            "tabs": [
+              {
+                "label": "Review",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 8,
+                  "y": 14,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 24,
+                  "y": 30,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 48,
+                  "y": 34,
+                  "width": 40.03,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Review",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "file-diff"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "app.ts",
+                "selected": true,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 84.03,
+                  "y": 14,
+                  "width": 67.02,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 100.03,
+                  "y": 30,
+                  "width": 67.02,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 124.03,
+                  "y": 34,
+                  "width": 35.02,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "oklab(0.999994 0.0000455678 0.0000200868 / 0.04)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close app.ts",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [],
+                "focused": true,
+                "focus_visible": true,
+                "focus_indicator": true
+              },
+              {
+                "label": "Files",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 155.05,
+                  "y": 14,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 171.05,
+                  "y": 30,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 195.05,
+                  "y": 34,
+                  "width": 26.02,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Files",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "files"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "Terminal",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 217.06,
+                  "y": 14,
+                  "width": 80.05,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 233.06,
+                  "y": 30,
+                  "width": 80.05,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 257.06,
+                  "y": 34,
+                  "width": 48.05,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Terminal",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "square-terminal"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              }
+            ],
+            "overflow_controls": null,
+            "focus": {
+              "name": "app.ts",
+              "role": null,
+              "focus_visible": true
+            }
+          },
+          {
+            "name": "overflow",
+            "cell": {
+              "x": 16,
+              "y": 88,
+              "width": 560,
+              "height": 72
+            },
+            "root": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 260,
+                "height": 72
+              }
+            },
+            "bar": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 260,
+                "height": 52
+              },
+              "display": "flex",
+              "flex_direction": "row",
+              "align_items": "center",
+              "controls": [
+                "Add panel surface",
+                "Scroll tabs left",
+                "Scroll tabs right"
+              ]
+            },
+            "scroller": {
+              "box": {
+                "x": 8,
+                "y": 0,
+                "width": 186,
+                "height": 52
+              },
+              "overflow_x": "scroll",
+              "scroll_width": 394,
+              "client_width": 186,
+              "scroll_left": 0,
+              "overflows": true
+            },
+            "tablist": null,
+            "tabs": [
+              {
+                "label": "Review",
+                "selected": true,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 8,
+                  "y": 14,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 24,
+                  "y": 102,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 48,
+                  "y": 106,
+                  "width": 40.03,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "oklab(0.999994 0.0000455678 0.0000200868 / 0.04)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Review",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "file-diff"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "workspace-runtime-provider.tsx",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 84.03,
+                  "y": 14,
+                  "width": 144,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 100.03,
+                  "y": 102,
+                  "width": 144,
+                  "height": 24
+                },
+                "visible_in_scroller": false,
+                "label_box": {
+                  "x": 124.03,
+                  "y": 106,
+                  "width": 112,
+                  "height": 16
+                },
+                "truncated": true,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close workspace-runtime-provider.tsx",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "Files",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 232.03,
+                  "y": 14,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 248.03,
+                  "y": 102,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "visible_in_scroller": false,
+                "label_box": {
+                  "x": 272.03,
+                  "y": 106,
+                  "width": 26.02,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Files",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "files"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "Terminal",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 294.05,
+                  "y": 14,
+                  "width": 80.05,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 310.05,
+                  "y": 102,
+                  "width": 80.05,
+                  "height": 24
+                },
+                "visible_in_scroller": false,
+                "label_box": {
+                  "x": 334.05,
+                  "y": 106,
+                  "width": 48.05,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Terminal",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "square-terminal"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              }
+            ],
+            "overflow_controls": {
+              "label": "Scroll panel tabs",
+              "buttons": [
+                {
+                  "label": "Scroll tabs left",
+                  "disabled": true
+                },
+                {
+                  "label": "Scroll tabs right",
+                  "disabled": false
+                }
+              ]
+            },
+            "focus": null
+          }
+        ]
+      },
+      "png": "docs/plans/evidence/code-panel-tabs/interaction/reference-arrow-right.png",
+      "png_sha256": "fa85344ed877e966b339a6dcf1837d4cfa87865f7dc4345393965ef8b48b83b4"
+    },
+    {
+      "name": "closed",
+      "kind": "close",
+      "label": "Terminal",
+      "action": "click",
+      "selector": "[data-reference-case=\"fits\"] button[aria-label=\"Close Terminal\"]",
+      "structure": {
+        "sheet": {
+          "x": 0,
+          "y": 0,
+          "width": 592,
+          "height": 176
+        },
+        "cases": [
+          {
+            "name": "fits",
+            "cell": {
+              "x": 16,
+              "y": 16,
+              "width": 560,
+              "height": 72
+            },
+            "root": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 72
+              }
+            },
+            "bar": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 52
+              },
+              "display": "flex",
+              "flex_direction": "row",
+              "align_items": "center",
+              "controls": [
+                "Add panel surface"
+              ]
+            },
+            "scroller": {
+              "box": {
+                "x": 8,
+                "y": 0,
+                "width": 540,
+                "height": 52
+              },
+              "overflow_x": "scroll",
+              "scroll_width": 540,
+              "client_width": 540,
+              "scroll_left": 0,
+              "overflows": false
+            },
+            "tablist": null,
+            "tabs": [
+              {
+                "label": "Review",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 8,
+                  "y": 14,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 24,
+                  "y": 30,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 48,
+                  "y": 34,
+                  "width": 40.03,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Review",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "file-diff"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "app.ts",
+                "selected": true,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 84.03,
+                  "y": 14,
+                  "width": 67.02,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 100.03,
+                  "y": 30,
+                  "width": 67.02,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 124.03,
+                  "y": 34,
+                  "width": 35.02,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "oklab(0.999994 0.0000455678 0.0000200868 / 0.04)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close app.ts",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "Files",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 155.05,
+                  "y": 14,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 171.05,
+                  "y": 30,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 195.05,
+                  "y": 34,
+                  "width": 26.02,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Files",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "files"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              }
+            ],
+            "overflow_controls": null,
+            "focus": null
+          },
+          {
+            "name": "overflow",
+            "cell": {
+              "x": 16,
+              "y": 88,
+              "width": 560,
+              "height": 72
+            },
+            "root": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 260,
+                "height": 72
+              }
+            },
+            "bar": {
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 260,
+                "height": 52
+              },
+              "display": "flex",
+              "flex_direction": "row",
+              "align_items": "center",
+              "controls": [
+                "Add panel surface",
+                "Scroll tabs left",
+                "Scroll tabs right"
+              ]
+            },
+            "scroller": {
+              "box": {
+                "x": 8,
+                "y": 0,
+                "width": 186,
+                "height": 52
+              },
+              "overflow_x": "scroll",
+              "scroll_width": 394,
+              "client_width": 186,
+              "scroll_left": 0,
+              "overflows": true
+            },
+            "tablist": null,
+            "tabs": [
+              {
+                "label": "Review",
+                "selected": true,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 8,
+                  "y": 14,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 24,
+                  "y": 102,
+                  "width": 72.03,
+                  "height": 24
+                },
+                "visible_in_scroller": true,
+                "label_box": {
+                  "x": 48,
+                  "y": 106,
+                  "width": 40.03,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "oklab(0.999994 0.0000455678 0.0000200868 / 0.04)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Review",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "file-diff"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "workspace-runtime-provider.tsx",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 84.03,
+                  "y": 14,
+                  "width": 144,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 100.03,
+                  "y": 102,
+                  "width": 144,
+                  "height": 24
+                },
+                "visible_in_scroller": false,
+                "label_box": {
+                  "x": 124.03,
+                  "y": 106,
+                  "width": 112,
+                  "height": 16
+                },
+                "truncated": true,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close workspace-runtime-provider.tsx",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "Files",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 232.03,
+                  "y": 14,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 248.03,
+                  "y": 102,
+                  "width": 58.02,
+                  "height": 24
+                },
+                "visible_in_scroller": false,
+                "label_box": {
+                  "x": 272.03,
+                  "y": 106,
+                  "width": 26.02,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Files",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "files"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              },
+              {
+                "label": "Terminal",
+                "selected": false,
+                "state_attribute": "aria-pressed",
+                "role": null,
+                "tag": "button",
+                "tabindex": 0,
+                "box": {
+                  "x": 294.05,
+                  "y": 14,
+                  "width": 80.05,
+                  "height": 24
+                },
+                "abs": {
+                  "x": 310.05,
+                  "y": 102,
+                  "width": 80.05,
+                  "height": 24
+                },
+                "visible_in_scroller": false,
+                "label_box": {
+                  "x": 334.05,
+                  "y": 106,
+                  "width": 48.05,
+                  "height": 16
+                },
+                "truncated": false,
+                "font_size": 12,
+                "font_weight": 400,
+                "background": "rgba(0, 0, 0, 0)",
+                "underline_px": 0,
+                "close": {
+                  "label": "Close Terminal",
+                  "tag": "button",
+                  "type": "button",
+                  "before_label": true,
+                  "box": {
+                    "x": 6,
+                    "y": 4,
+                    "width": 16,
+                    "height": 16
+                  },
+                  "opacity": 1
+                },
+                "unsaved": false,
+                "icons": [
+                  "square-terminal"
+                ],
+                "focused": false,
+                "focus_visible": false,
+                "focus_indicator": false
+              }
+            ],
+            "overflow_controls": {
+              "label": "Scroll panel tabs",
+              "buttons": [
+                {
+                  "label": "Scroll tabs left",
+                  "disabled": true
+                },
+                {
+                  "label": "Scroll tabs right",
+                  "disabled": false
+                }
+              ]
+            },
+            "focus": null
+          }
+        ]
+      },
+      "png": "docs/plans/evidence/code-panel-tabs/interaction/reference-closed.png",
+      "png_sha256": "6b7f73ce0d1a5b5f452ae4ea16f7e0babcb37bf386b401fe9d0365f0177f49a0"
+    }
+  ],
+  "oracle_options": {
+    "centreTolerancePx": 1,
+    "labelInkPadPx": 2,
+    "labelInkHeightPx": 16
+  },
+  "command": "PLAYWRIGHT_BROWSERS_PATH=<dir> STORY_ORIGIN=<origin> node scripts/e2e/upstream-reference/capture.mjs scripts/e2e/upstream-reference/rows/c05-panel-tabs.json --checkout <checkout at faa1e257>"
+}

@@ -60,7 +60,7 @@ import { useShell } from './shell-state'
 import { ChromeMenuPopup, menuItem } from './chrome-menu'
 import { adaptDock } from './responsive-dock'
 
-import { IdeFrame } from '@/components/ide/ide-frame'
+import { TerminalIdeSurface } from '@/components/ide/terminal-ide-surface'
 import { flyGhost, popIn } from '@/lib/motion'
 import { sheetShown } from '@/components/workbench/placement'
 import { useWorkbenchPlacement } from '@/components/workbench/use-workbench-placement'
@@ -371,8 +371,9 @@ const components = {
   outline: inspector(OutlinePanel),
   links: inspector(LinksPanel),
   graph: inspector(GraphPanel),
-  // Layouts saved while the IDE was a dock panel name it; restoreLayout drops it.
-  ide: () => <IdeFrame />,
+  // Legacy saved layouts naming the old IDE or Code dock panel restore cleanly and are removed below.
+  ide: () => <TerminalIdeSurface />,
+  code: () => <TerminalIdeSurface />,
   artifact: ArtifactDockPanel,
   note: NoteDockPanel,
   [WORKSPACE_FILE_COMPONENT]: WorkspaceFileDockPanel,
@@ -478,9 +479,11 @@ function restoreLayout(
     api.clear()
     return false
   }
-  // Theia now covers the sheet in IDE mode, so an IDE panel would load it twice.
+  // Code mode renders its own page over the sheet, so a legacy dock panel would mount a duplicate Workbench.
   const ide = api.getPanel('ide')
   if (ide) api.removePanel(ide)
+  const code = api.getPanel('code')
+  if (code) api.removePanel(code)
   const outputs = api.getPanel(RETIRED_OUTPUTS_PANEL)
   if (outputs) api.removePanel(outputs)
   if (api.getPanel(THREAD)) return true

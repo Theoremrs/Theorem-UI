@@ -260,11 +260,29 @@ impl Model {
                 severity,
                 persistent: false,
             });
+            // Routine Info/Success notices expire automatically so confirmation text
+            // ("Layout: … applied") never lingers as permanent terminal content.
+            // Warnings and Errors remain visible until dismissed or superseded.
+            self.transient_ttl = match severity {
+                NoticeSeverity::Info | NoticeSeverity::Success => 240,
+                NoticeSeverity::Warning | NoticeSeverity::Error => 0,
+            };
+        }
+    }
+
+    /// Expire routine transient notices on tick.
+    pub(crate) fn tick_transient_notice(&mut self) {
+        if self.transient_ttl > 0 {
+            self.transient_ttl -= 1;
+            if self.transient_ttl == 0 && self.transient.take().is_some() {
+                self.dirty = true;
+            }
         }
     }
 
     /// A key press is the next thing done: the transient notice has been read.
     pub(crate) fn clear_transient_notice(&mut self) {
+        self.transient_ttl = 0;
         if self.transient.take().is_some() {
             self.dirty = true;
         }

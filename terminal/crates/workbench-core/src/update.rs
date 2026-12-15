@@ -36,7 +36,7 @@ use crate::ids::{
     WorkspaceIdentity,
 };
 use crate::keys::{KeyContext, active_contexts};
-use crate::model::{Drag, Entry, Model, Notice, Viewport};
+use crate::model::{Drag, Entry, HostEvent, Model, Notice, SurfaceMode, Viewport};
 use crate::msg::{DockMsg, Inbound, Msg, Pointer};
 use crate::panel::{
     Button, Composition, Ctx, Mode, OpenTarget, Panel, PanelMsg, PanelPointer, PointerKind,
@@ -131,9 +131,23 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             model.acting_args = before;
             effects
         }
+        // A single hosted panel has the picker only as its presentation
+        // chooser; `picker_msg` turns away anything else.
         Msg::Picker(msg) => model.picker_msg(msg),
-        Msg::Dock(msg) => model.on_dock(msg),
-        Msg::Arrangement(msg) => model.on_arrangement(msg),
+        Msg::Dock(msg) => {
+            if model.surface_mode == SurfaceMode::SinglePanel {
+                vec![]
+            } else {
+                model.on_dock(msg)
+            }
+        }
+        Msg::Arrangement(msg) => {
+            if model.surface_mode == SurfaceMode::SinglePanel {
+                vec![]
+            } else {
+                model.on_arrangement(msg)
+            }
+        }
         Msg::Tick => model.on_tick(),
     };
     if let Some(held) = held
@@ -208,6 +222,7 @@ impl Model {
             queues: &mut self.queues,
             mode,
             workspace: &self.workspace,
+            client: &self.client,
             caps: &self.caps,
             actor: &self.acting,
             args: &self.acting_args,
@@ -272,6 +287,22 @@ impl Model {
             self.notify(Notice::Refused(Refusal::Unavailable { reason }));
         }
         let mut effects = out.effects;
+        if self.surface_mode == SurfaceMode::SinglePanel {
+            for target in out.opens {
+                self.host_events.push(HostEvent::Open(target));
+            }
+            for reference in out.references {
+                self.host_events.push(HostEvent::Reference(reference));
+            }
+            for (project, thread) in out.switches {
+                self.host_events
+                    .push(HostEvent::SwitchConversation { project, thread });
+            }
+            if out.close && !silent {
+                effects.extend(self.teardown_single_panel());
+            }
+            return effects;
+        }
         for target in out.opens {
             self.open_target(target);
         }
@@ -403,6 +434,56 @@ impl Model {
     /// Re-solve the dock and tell panels what changed around them: their body,
     /// and whether they own the keyboard. Neither can start work.
     pub(crate) fn settle(&mut self) {
+        if self.surface_mode == SurfaceMode::SinglePanel {
+            self.announce_workspace();
+            self.announce_motion();
+            self.announce_documents();
+            self.replay_diagnostics();
+            self.replay_retained();
+            self.frame = None;
+            self.settled_focus = self.single_panel.clone();
+            // The chooser is drawn over the panel's whole body.
+            if let Some(vp) = self.viewport
+                && self.picker.is_open()
+            {
+                self.picker.set_area(vp.area);
+            }
+            if let Some(vp) = self.viewport
+                && let Some(id) = self.single_panel.clone()
+                && let Some(entry) = self.panels.get_mut(&id)
+                && entry.body != Some(vp.area)
+            {
+                entry.body = Some(vp.area);
+                self.call(&id, Mode::Silent, |p, cx| {
+                    p.update(
+                        PanelMsg::Resize {
+                            area: vp.area,
+                            metrics: vp.metrics,
+                        },
+                        cx,
+                    )
+                });
+            }
+            // While the chooser holds the keys the panel does not; closing it
+            // gives them back.
+            let desired = (self.window_focused && !self.picker.holds_keys())
+                .then(|| self.single_panel.clone())
+                .flatten();
+            if desired != self.announced_focus {
+                if let Some(old) = self.announced_focus.take() {
+                    self.call(&old, Mode::Silent, |p, cx| {
+                        p.update(PanelMsg::Focus(false), cx)
+                    });
+                }
+                if let Some(new) = desired.clone() {
+                    self.call(&new, Mode::Silent, |p, cx| {
+                        p.update(PanelMsg::Focus(true), cx)
+                    });
+                }
+                self.announced_focus = desired;
+            }
+            return;
+        }
         self.keep_companion();
         self.announce_workspace();
         self.announce_motion();
@@ -642,11 +723,19 @@ impl Model {
             .panels
             .iter()
             .filter_map(|(id, e)| {
-                let label = e.panel.tab_label()?;
+                let title = if e.kind.as_str() == crate::panels::SHELL_KIND {
+                    let registered = self
+                        .registry
+                        .get(&e.kind)
+                        .map_or("Terminal", |d| d.title.as_str());
+                    self.tab_label(id, registered).title
+                } else {
+                    e.panel.tab_label()?.title
+                };
                 Some((
                     theorem_workbench_dock::PanelId(id.as_str().to_owned()),
                     // The width of the title as the tab draws it, spelled out.
-                    visible(&label.title),
+                    visible(&title),
                 ))
             })
             .collect();
@@ -758,14 +847,47 @@ impl Model {
             return vec![];
         }
         let owner = self.focus_owner();
-        let contexts = self.active_key_contexts(owner.as_ref());
-        if let Some(action) = self.keys.resolve(&key, &contexts).cloned() {
+        if let Some(action) = self.resolve_key_action(&key, owner.as_ref()) {
             return self.run_action(action, Actor::Human, None);
         }
         match owner {
             Some(id) => self.send(&id, PanelMsg::Key(key)),
             None => vec![],
         }
+    }
+
+    /// Resolve `key` against the key table for `owner`. In [`SurfaceMode::SinglePanel`],
+    /// only actions owned by the hosted panel's own kind are resolved so workbench dock
+    /// and picker chords never hijack keys inside an independently mounted panel. The
+    /// presentation chords are the exception, in either mode: they resolve only while
+    /// `owner` shows a document another way can show, and otherwise stay the panel's
+    /// (a terminal program may want them).
+    pub fn resolve_key_action(
+        &self,
+        key: &KeyInput,
+        owner: Option<&PanelInstanceId>,
+    ) -> Option<ActionId> {
+        let contexts = self.active_key_contexts(owner);
+        let action = self.keys.resolve(key, &contexts)?.clone();
+        if matches!(
+            action.as_str(),
+            crate::presentation::ACTION_PRESENTATION
+                | crate::presentation::ACTION_PRESENTATION_NEXT
+        ) {
+            let shown_otherwise =
+                owner.is_some_and(|id| self.presentations_of(id).iter().any(|e| !e.current));
+            return shown_otherwise.then_some(action);
+        }
+        if self.surface_mode == SurfaceMode::SinglePanel {
+            let panel_kind = owner
+                .and_then(|id| self.panels.get(id))
+                .map(|entry| &entry.kind)?;
+            let (owner_desc, _) = self.registry.action(&action)?;
+            if &owner_desc.kind != panel_kind {
+                return None;
+            }
+        }
+        Some(action)
     }
 
     /// The contexts a key resolves in while the keyboard is on `owner`: shared
@@ -804,21 +926,24 @@ impl Model {
     /// ([`Panel::takes_chord`](crate::panel::Panel::takes_chord)).
     pub fn takes_chord(&self, key: &KeyInput) -> bool {
         if self.picker.holds_keys() {
-            let tool = self
-                .keys
-                .resolve(key, &Self::picker_key_contexts())
-                .is_some_and(|id| {
-                    matches!(
-                        id.as_str(),
-                        crate::panels::ACTION_TOGGLE_PIN
-                            | crate::panels::ACTION_BACK
-                            | crate::picker::LAYOUT_RENAME
-                            | crate::picker::LAYOUT_DELETE
-                    ) || self.is_focus_action(id)
-                        || self
-                            .picker
-                            .offers(id, &self.registry, &self.caps, &self.pinned)
-                });
+            // Over a single hosted panel the chooser reads only its own keys.
+            let single = self.surface_mode == SurfaceMode::SinglePanel;
+            let tool = !single
+                && self
+                    .keys
+                    .resolve(key, &Self::picker_key_contexts())
+                    .is_some_and(|id| {
+                        matches!(
+                            id.as_str(),
+                            crate::panels::ACTION_TOGGLE_PIN
+                                | crate::panels::ACTION_BACK
+                                | crate::picker::LAYOUT_RENAME
+                                | crate::picker::LAYOUT_DELETE
+                        ) || self.is_focus_action(id)
+                            || self
+                                .picker
+                                .offers(id, &self.registry, &self.caps, &self.pinned)
+                    });
             return tool
                 || match key.key() {
                     Key::Esc | Key::Enter | Key::Down | Key::Up | Key::Left | Key::Right => true,
@@ -828,8 +953,7 @@ impl Model {
                 };
         }
         let owner = self.focus_owner();
-        let contexts = self.active_key_contexts(owner.as_ref());
-        self.keys.resolve(key, &contexts).is_some()
+        self.resolve_key_action(key, owner.as_ref()).is_some()
             || owner
                 .and_then(|id| self.panels.get(&id))
                 .is_some_and(|e| e.panel.takes_chord(key))
@@ -838,9 +962,11 @@ impl Model {
     fn picker_key(&mut self, key: KeyInput) -> Vec<Effect> {
         // Pinning and going back by name come from the key table, so a remap
         // moves them. Anything else the table binds is not the picker's.
-        let named = self
-            .keys
-            .resolve(&key, &Self::picker_key_contexts())
+        // Over a single hosted panel the chooser is the only page, and no
+        // workbench chord reaches past it.
+        let named = (self.surface_mode != SurfaceMode::SinglePanel)
+            .then(|| self.keys.resolve(&key, &Self::picker_key_contexts()))
+            .flatten()
             .map(ActionId::as_str);
         match named {
             Some(crate::panels::ACTION_TOGGLE_PIN) => {
@@ -928,10 +1054,13 @@ impl Model {
     }
 
     pub(crate) fn on_tick(&mut self) -> Vec<Effect> {
+        self.tick_transient_notice();
         let mut effects = self.drain_pty_within(PTY_TICK_BUDGET);
         let ids: Vec<PanelInstanceId> = self.panels.keys().cloned().collect();
         effects.extend(ids.iter().flat_map(|id| self.send(id, PanelMsg::Tick)));
-        effects.extend(self.keep_layout());
+        if self.surface_mode != SurfaceMode::SinglePanel {
+            effects.extend(self.keep_layout());
+        }
         effects
     }
 
@@ -1021,6 +1150,47 @@ impl Model {
         }
         if kind.as_str() == crate::panels::CODING_KIND {
             return self.coding_action(id, on);
+        }
+        // Direct terminal entry actions: `shell.open` reveals an existing terminal or
+        // starts one immediately with the default profile; `shell.new` always starts a
+        // new independent terminal; `shell.choose` opens the deliberate profile/session chooser.
+        if id.as_str() == "shell.open" {
+            let existing = self
+                .panels
+                .iter()
+                .find(|(_, e)| e.available && e.kind == kind)
+                .map(|(panel_id, _)| panel_id.clone());
+            if let Some(panel_id) = existing {
+                self.rest_picker_for_focus(&panel_id);
+                let r = self.dock.focus_panel(&Self::dock_id(&panel_id));
+                self.dock_result(r);
+                self.note_acted(&panel_id);
+            } else if let Some(opened) =
+                self.open_panel_with(&kind, &serde_json::json!({ "autoStart": true }), None)
+            {
+                self.rest_picker_for_focus(&opened);
+                self.note_acted(&opened);
+            }
+            return vec![];
+        }
+        if id.as_str() == "shell.new" {
+            if let Some(opened) =
+                self.open_panel_with(&kind, &serde_json::json!({ "autoStart": true }), None)
+            {
+                self.rest_picker_for_focus(&opened);
+                self.note_acted(&opened);
+            }
+            return vec![];
+        }
+        if id.as_str() == "ide.open" {
+            self.focus_or_open(&kind);
+            if let Some(owner) = self.focus_owner()
+                && self.panels.get(&owner).is_some_and(|e| e.kind == kind)
+            {
+                self.rest_picker_for_focus(&owner);
+                self.note_acted(&owner);
+            }
+            return vec![];
         }
         match intent {
             ActionIntent::Focus => {
@@ -1206,6 +1376,150 @@ impl Model {
             session,
             backend,
         })
+    }
+
+    /// Mount a single chromeless panel directly in [`SurfaceMode::SinglePanel`],
+    /// tearing down any previously hosted single panel (detach-only, never destroying
+    /// its underlying resource).
+    pub fn mount_single_panel(&mut self, kind: &PanelKind, state: &Value) -> Vec<Effect> {
+        let mut effects = self.teardown_single_panel();
+        self.surface_mode = SurfaceMode::SinglePanel;
+        let kind = &self.presentation_saved_in(kind, state);
+        let version = self.registry.get(kind).map_or(1, |desc| desc.version);
+        let (panel, available) = self.build_panel(kind, version, state);
+        let id = self.mint_panel();
+        self.panels.insert(
+            id.clone(),
+            Entry {
+                panel,
+                kind: kind.clone(),
+                available,
+                body: None,
+                workspace_seen: None,
+                replayed: None,
+            },
+        );
+        self.single_panel = Some(id);
+        self.settle();
+        self.dirty = true;
+        effects.extend(self.on_tick());
+        effects
+    }
+
+    /// Tear down the hosted single panel with detach-only semantics (never emitting
+    /// a `Destroy` effect such as ending a terminal process).
+    pub fn teardown_single_panel(&mut self) -> Vec<Effect> {
+        let Some(id) = self.single_panel.take() else {
+            return vec![];
+        };
+        if self.capture.as_ref() == Some(&id) {
+            self.capture = None;
+        }
+        if self.announced_focus.as_ref() == Some(&id) {
+            self.announced_focus = None;
+        }
+        self.motion_told.remove(&id);
+        self.documents_told.remove(&id);
+        self.diagnostics_told.remove(&id);
+        let mode = Mode::Forbid(self.destroying.clone());
+        let mut effects = self.call(&id, mode.clone(), |p, cx| p.teardown(cx, false));
+        effects.extend(self.call(&id, mode, |p, cx| p.close_last_view(cx)));
+        self.panels.remove(&id);
+        self.dirty = true;
+        effects
+    }
+
+    /// Reveal a file inside a [`SurfaceMode::SinglePanel`] editor mount. If the
+    /// panel is already showing `(workspace, path)`, moves the caret in place
+    /// without discarding undo history or unsaved edits; otherwise mounts the
+    /// serving panel for the target file.
+    pub fn reveal_single_panel_file(
+        &mut self,
+        workspace: String,
+        path: String,
+        line: Option<u32>,
+        column: Option<u32>,
+    ) -> (bool, Vec<Effect>) {
+        if path.is_empty() {
+            return (false, vec![]);
+        }
+        let workspace = if workspace.is_empty() {
+            self.workspace.workspace.clone()
+        } else {
+            workspace
+        };
+        let reveal = line
+            .filter(|l| *l > 0)
+            .map(|l| (l, column.filter(|c| *c > 0).unwrap_or(1)));
+        let target_resource = ResourceRef::Document {
+            workspace: workspace.clone(),
+            resource_id: path.clone(),
+        };
+        if self.surface_mode == SurfaceMode::SinglePanel
+            && let Some(id) = self.single_panel.clone()
+            && self.panels.get(&id).is_some_and(|e| {
+                e.available
+                    && e.binding().resource == target_resource
+                    && self.factories.is_opener(&e.kind)
+            })
+        {
+            if let Some((line, column)) = reveal {
+                self.call(&id, Mode::Silent, |p, cx| {
+                    p.update(PanelMsg::Reveal { line, column }, cx)
+                });
+            }
+            self.dirty = true;
+            return (true, vec![]);
+        }
+        let target = match reveal {
+            Some((line, column)) => OpenTarget::FileAt {
+                workspace,
+                path,
+                line,
+                column,
+            },
+            None => OpenTarget::File { workspace, path },
+        };
+        let kind = self
+            .factories
+            .opener_of(&target)
+            .cloned()
+            .unwrap_or_else(|| PanelKind::new(target.fallback_kind()));
+        let state = target.state();
+        let effects = self.mount_single_panel(&kind, &state);
+        if let Some((line, column)) = reveal
+            && let Some(id) = self.single_panel.clone()
+            && self.panels.get(&id).is_some_and(|e| e.available)
+        {
+            self.call(&id, Mode::Silent, |p, cx| {
+                p.update(PanelMsg::Reveal { line, column }, cx)
+            });
+        }
+        (true, effects)
+    }
+
+    /// Reveal a file of the active workspace in the native editor panel,
+    /// optionally placing the caret at a 1-based line and UTF-16 column.
+    pub fn reveal_file(
+        &mut self,
+        workspace: String,
+        path: String,
+        line: Option<u32>,
+        column: Option<u32>,
+    ) -> bool {
+        if workspace != self.workspace.workspace || path.is_empty() {
+            return false;
+        }
+        let target = match line {
+            Some(line) if line > 0 => OpenTarget::FileAt {
+                workspace,
+                path,
+                line,
+                column: column.filter(|col| *col > 0).unwrap_or(1),
+            },
+            _ => OpenTarget::File { workspace, path },
+        };
+        self.reveal_work(target)
     }
 
     /// Reveal a side chat already known by the project's conversation owner.
@@ -1595,6 +1909,10 @@ impl Model {
     }
 
     pub(crate) fn picker_msg(&mut self, msg: PickerMsg) -> Vec<Effect> {
+        let single = self.surface_mode == SurfaceMode::SinglePanel;
+        if single && !self.chooser_admits(&msg) {
+            return vec![];
+        }
         let resting = msg == PickerMsg::Rest;
         let opening = resting || msg == PickerMsg::Open;
         if opening {
@@ -1603,7 +1921,9 @@ impl Model {
         let outcome = self
             .picker
             .update(msg, &self.registry, &self.caps, &self.pinned);
-        if opening {
+        // Over a single hosted panel the picker is drawn over its body, not
+        // housed in a dock tab.
+        if opening && !single {
             self.show_picker_panel();
             if resting {
                 self.refocus_before_picker();
@@ -1612,6 +1932,8 @@ impl Model {
         match outcome {
             PickerOutcome::Nothing => vec![],
             PickerOutcome::Closed => {
+                // A chooser closed without a choice is aimed at nothing now.
+                self.presentation_target = None;
                 self.close_picker_panels();
                 self.refocus_before_picker();
                 vec![]
@@ -1648,6 +1970,29 @@ impl Model {
                 self.close_picker_panels();
                 effects
             }
+        }
+    }
+
+    /// What the picker takes over a single hosted panel: only the
+    /// presentation chooser, opened by `panel.presentation` for the panel, and
+    /// the keys and clicks that move on its page, choose or close it. Every
+    /// other page stays the multi-panel workbench's.
+    fn chooser_admits(&self, msg: &PickerMsg) -> bool {
+        let choosing =
+            self.picker.is_open() && self.picker.page() == crate::picker::Page::Presentations;
+        match msg {
+            PickerMsg::Open => self.presentation_target.is_some() && !self.picker.is_open(),
+            PickerMsg::Presentations => self.picker.is_open() && self.presentation_target.is_some(),
+            PickerMsg::Back | PickerMsg::Close => true,
+            PickerMsg::Filter(_)
+            | PickerMsg::Next
+            | PickerMsg::Prev
+            | PickerMsg::Left
+            | PickerMsg::Right
+            | PickerMsg::Choose
+            | PickerMsg::Select(_)
+            | PickerMsg::ChooseAt(_) => choosing,
+            _ => false,
         }
     }
 
@@ -1720,6 +2065,10 @@ impl Model {
     /// Put the keyboard back where it was before the picker took it, when that
     /// panel is still open.
     fn refocus_before_picker(&mut self) {
+        // A single hosted panel never lost the keyboard to a tab.
+        if self.surface_mode == SurfaceMode::SinglePanel {
+            return;
+        }
         let Some(id) = self.before_picker.clone() else {
             return;
         };
@@ -2383,6 +2732,34 @@ impl Model {
     // --- pointer ---
 
     pub(crate) fn on_pointer(&mut self, p: Pointer) -> Vec<Effect> {
+        if self.surface_mode == SurfaceMode::SinglePanel {
+            let Some(id) = self.single_panel.clone() else {
+                return vec![];
+            };
+            // The chooser over the panel takes the pointer, as its tab would.
+            if self.picker.is_open() {
+                self.capture = None;
+                return match self.viewport {
+                    Some(vp) => self.picker_pointer(p, vp.area),
+                    None => vec![],
+                };
+            }
+            return match p.kind {
+                PointerKind::Down(_) => {
+                    self.capture = Some(id.clone());
+                    self.pointer_to(&id, p)
+                }
+                PointerKind::Move => {
+                    let target = self.capture.clone().unwrap_or(id);
+                    self.pointer_to(&target, p)
+                }
+                PointerKind::Up(_) => {
+                    let target = self.capture.take().unwrap_or(id);
+                    self.pointer_to(&target, p)
+                }
+                PointerKind::Wheel { .. } => self.pointer_to(&id, p),
+            };
+        }
         let Some(hit) = self.frame.as_ref().map(|f| f.hit_test(p.x, p.y)) else {
             return vec![];
         };
@@ -2623,13 +3000,21 @@ impl Model {
 
     /// Deliver `p` to a panel in coordinates relative to its body.
     fn pointer_to(&mut self, id: &PanelInstanceId, p: Pointer) -> Vec<Effect> {
-        let Some(body) = self.frame.as_ref().and_then(|f| {
-            f.groups
-                .iter()
-                .find(|g| g.active.as_ref().is_some_and(|a| a.0 == id.as_str()))
-                .map(|g| g.body)
-        }) else {
-            return vec![];
+        let body = if self.surface_mode == SurfaceMode::SinglePanel {
+            let Some(vp) = self.viewport else {
+                return vec![];
+            };
+            vp.area
+        } else {
+            let Some(body) = self.frame.as_ref().and_then(|f| {
+                f.groups
+                    .iter()
+                    .find(|g| g.active.as_ref().is_some_and(|a| a.0 == id.as_str()))
+                    .map(|g| g.body)
+            }) else {
+                return vec![];
+            };
+            body
         };
         if self.picker.is_open()
             && self

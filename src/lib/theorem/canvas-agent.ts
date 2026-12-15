@@ -4,6 +4,7 @@
 // thread's adapter options stay untouched. Canonical document references pin
 // the saved sources for the front and workers; Space references retain placement.
 import type { TheoremContextReference } from '@theoremharness/sdk'
+import type { ComposerReference } from '@/components/chat/composer-references'
 import { recordReference } from '@/components/crm/reference'
 import type { RecordReference } from '@/components/crm/reference'
 import { mutate, theorem } from './client'
@@ -178,6 +179,7 @@ const AND = new Intl.ListFormat('en', { type: 'conjunction' })
 export function subjectOf(
   sources: readonly CanvasSource[],
   records: readonly RecordSource[],
+  references: readonly ComposerReference[] = [],
 ) {
   const names = [
     ...sources.map((s) =>
@@ -186,6 +188,9 @@ export function subjectOf(
         : `the note “${s.title}”`,
     ),
     ...records.map((r) => `the ${r.objectType.toLowerCase()} “${r.title}”`),
+    ...references.map((ref) =>
+      ref.label ? `the code selection “${ref.label}”` : 'the selected code',
+    ),
   ]
   return names.length ? `This is ${AND.format(names)}.` : undefined
 }
@@ -197,6 +202,7 @@ export async function* askOnCanvas({
   prompt,
   sources,
   records = [],
+  references = [],
   signal,
 }: {
   projectId: string
@@ -204,10 +210,14 @@ export async function* askOnCanvas({
   prompt: string
   sources: readonly CanvasSource[]
   records?: readonly RecordSource[]
+  references?: readonly ComposerReference[]
   signal: AbortSignal
 }): AsyncGenerator<CanvasRunUpdate, void> {
-  const contextReferences = contextReferencesFor(sources, records)
-  const first = sources[0]?.title ?? records[0]?.title
+  const contextReferences = [
+    ...contextReferencesFor(sources, records),
+    ...references,
+  ]
+  const first = sources[0]?.title ?? records[0]?.title ?? references[0]?.label
   const title = first
     ? `${prompt.split('\n')[0]!.slice(0, 40)}: ${first}`
     : prompt.split('\n')[0]!.slice(0, 60)
@@ -215,7 +225,7 @@ export async function* askOnCanvas({
     theorem().chat.threads.create({ projectId, title, ...headers }),
   )
   const spaceContext = spaceContextFor(spaceId, sources)
-  const subject = subjectOf(sources, records)
+  const subject = subjectOf(sources, records, references)
   const turn = await mutate((headers) =>
     theorem().chat.messages.send({
       ...headers,

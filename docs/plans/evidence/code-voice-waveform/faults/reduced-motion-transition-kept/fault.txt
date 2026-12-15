@@ -1,0 +1,14 @@
+Fault: the bars keep their 100ms transition under reduced motion (motion-reduce:transition-none removed from the bar class).
+
+Applied to src/components/assistant-ui/elements/composer-voice.tsx from a cp, restored by trap in the same command:
+--- a/src/components/assistant-ui/elements/composer-voice.tsx
++++ b/src/components/assistant-ui/elements/composer-voice.tsx
+@@ -72,7 +72,7 @@
+           ref={(node) => {
+             barsRef.current[index] = node
+           }}
+-          className="h-full w-0.5 shrink-0 origin-center rounded-full bg-ink opacity-35 transition-[transform,opacity] duration-100 ease-out motion-reduce:transition-none"
++          className="h-full w-0.5 shrink-0 origin-center rounded-full bg-ink opacity-35 transition-[transform,opacity] duration-100 ease-out"
+           style={{
+             transform: `scaleY(${prefersReducedMotion ? 0.45 : WAVEFORM_REST_SCALE})`,
+           }}

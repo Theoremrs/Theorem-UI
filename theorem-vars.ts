@@ -2,13 +2,9 @@
 // (vite.config.ts) and the predeploy authority gate
 // (scripts/auth-authority.live.test.ts), so the gate checks what deploys.
 //
-// The personal Theorem serves the API and is its OAuth issuer; it grants the
-// theorem-ui client models:invoke. The sign-in authority is pinned here rather
-// than inferred: Theorem's own issuer, read from its OpenID provider document,
-// because the RFC 8414 document on the same host names the MCP serving tier's
-// authority (WorkOS AuthKit), which did not issue these sessions
-// (src/server/theorem-auth.ts).
-export const theoremAuthority = 'https://travis-theorem-personal.fly.dev'
+// The Hostinger pilot serves both the API and its OpenID discovery document.
+// /mcp identifies the OAuth audience, not a separate sign-in authority.
+export const theoremAuthority = 'https://api.theorem.rs'
 
 export const theoremVars = {
   THEOREM_API_URL: theoremAuthority,
@@ -16,6 +12,8 @@ export const theoremVars = {
   THEOREM_OAUTH_DISCOVERY: 'oidc',
   THEOREM_OAUTH_CLIENT_ID: 'theorem-ui',
   THEOREM_OAUTH_RESOURCE: `${theoremAuthority}/mcp`,
+  // The UI origin hasn't changed. Keep the old Fly sessions out of the pilot.
+  THEOREM_SESSION_COOKIE: 'theorem_hostinger_pilot',
   // The iOS app's sign-in callback on theorem.rs (mobile/docs/sign-in.md).
   THEOREM_IOS_APP_IDS: 'K5CTABMVHN.rs.theorem.app',
 } as const

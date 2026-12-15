@@ -1,0 +1,11 @@
+--- puck-config.tsx.orig	2026-12-06 06:58:10
++++ src/components/pages/puck-config.tsx	2026-12-06 06:58:10
+@@ -333,7 +333,7 @@
+     if (currentIndex < 0) return
+     let nextIndex = -1
+     if (event.key === 'ArrowRight') {
+-      nextIndex = (currentIndex + 1) % openKeys.length
++      nextIndex = (currentIndex - 1 + openKeys.length) % openKeys.length
+     } else if (event.key === 'ArrowLeft') {
+       nextIndex = (currentIndex - 1 + openKeys.length) % openKeys.length
+     } else if (event.key === 'Home') {

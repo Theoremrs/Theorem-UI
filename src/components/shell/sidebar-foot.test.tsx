@@ -14,6 +14,7 @@ import {
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
+import { WORKBENCH_LABEL } from '@/components/workbench/label'
 import { organizationKey } from '@/lib/theorem/organization'
 import type {
   LibrarianStatus,
@@ -102,7 +103,7 @@ test('the foot is one toolbar: Settings, the Librarian, the files and the worksp
     [...bar.querySelectorAll('a, button')].map((found) =>
       found.getAttribute('aria-label'),
     ),
-  ).toEqual(['Settings', 'Librarian', 'Files', 'Workspace'])
+  ).toEqual(['Settings', 'Librarian', 'Files', WORKBENCH_LABEL])
   // Named for assistive technology, with no hover tooltip.
   for (const found of bar.querySelectorAll('a, button'))
     expect(found.hasAttribute('title')).toBe(false)
@@ -140,16 +141,16 @@ test('Files shows the files in the sidebar and hides them again, staying in the 
   expect(tool('Files').getAttribute('aria-pressed')).toBe('false')
 })
 
-test('Workspace opens the workspace beside the view and closes it', async () => {
+test('the workbench tool opens the workbench beside the view and closes it', async () => {
   const { tool } = await mount(organization())
-  expect(tool('Workspace').getAttribute('aria-pressed')).toBe('false')
-  await press(tool('Workspace'))
+  expect(tool(WORKBENCH_LABEL).getAttribute('aria-pressed')).toBe('false')
+  await press(tool(WORKBENCH_LABEL))
   expect(useShell.getState().workbench).not.toBe('closed')
   expect(useShell.getState().workbench).toBeDefined()
-  expect(tool('Workspace').getAttribute('aria-pressed')).toBe('true')
-  await press(tool('Workspace'))
+  expect(tool(WORKBENCH_LABEL).getAttribute('aria-pressed')).toBe('true')
+  await press(tool(WORKBENCH_LABEL))
   expect(useShell.getState().workbench).toBe('closed')
-  expect(tool('Workspace').getAttribute('aria-pressed')).toBe('false')
+  expect(tool(WORKBENCH_LABEL).getAttribute('aria-pressed')).toBe('false')
 })
 
 test('the Librarian is behind its button: quiet with no news, marked with it, and opened to read', async () => {

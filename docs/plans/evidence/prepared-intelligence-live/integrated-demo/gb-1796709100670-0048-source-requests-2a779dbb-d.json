@@ -1,0 +1,18 @@
+{
+  "observed_at": "2026-12-08T05:56:41.126Z",
+  "readback_class": [
+    "fs"
+  ],
+  "source": "file:/private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/gateb/pages/requests.ndjson",
+  "raw": {
+    "page_prefix": "/2a779dbb-d",
+    "requests": [
+      {
+        "at_ms": 1796709298325,
+        "method": "GET",
+        "url": "/2a779dbb-d",
+        "status": 200
+      }
+    ]
+  }
+}

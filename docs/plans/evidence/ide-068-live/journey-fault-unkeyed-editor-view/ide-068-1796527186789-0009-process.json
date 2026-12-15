@@ -1,0 +1,51 @@
+{
+  "observed_at": "2026-12-06T03:20:00.062Z",
+  "readback_class": [
+    "process",
+    "owner"
+  ],
+  "source": "process:38484@herdr",
+  "raw": {
+    "recorder": {
+      "process_id": "38484",
+      "incarnation": "718f9365-352a-4d6e-9c3f-e0dd6d8ee7f5",
+      "lines": [],
+      "size": {
+        "cols": 80,
+        "rows": 24
+      }
+    },
+    "host_terminal_row": {
+      "agent_input": "none",
+      "backend": "herdr",
+      "binding": {
+        "backend": "herdr",
+        "core_id": "fee08f4c89c849e4f88cec851bbf05b0",
+        "epoch": 1,
+        "program": 1,
+        "terminal": "t10"
+      },
+      "cols": 80,
+      "command": "Python",
+      "controlled": false,
+      "cwd": "/private/tmp/ti04/ide-host/root/chatproj_sha256-bd80d83f2780d379d705c37b2/checkout",
+      "epoch": 1,
+      "modes": {
+        "alternate_screen": false,
+        "application_cursor": false,
+        "application_keypad": false,
+        "bracketed_paste": false,
+        "hide_cursor": false,
+        "mouse_encoding": "default",
+        "mouse_protocol": "none"
+      },
+      "origin": "launched",
+      "program_report": {
+        "reported": false
+      },
+      "rows": 24,
+      "session": "hc-fc82ae60-a809-47bb-8e2b-10a4a3b32c0c",
+      "state": "running"
+    }
+  }
+}

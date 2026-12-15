@@ -1,0 +1,3 @@
+Fault: src/components/pages/code-modules.tsx EditorModule renders EditorView without key={workspace.runtime?.key}, so the view state is not started afresh per runtime.
+Injected with sed from a cp and restored in the same command.
+Expected: the remount draft check and the second-workspace check fail. Observed: journey-summary.json result "failed" (exit 1) on exactly those two.

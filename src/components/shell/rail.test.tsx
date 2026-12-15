@@ -32,7 +32,7 @@ function renderRail(
   })
   const routeTree = root.addChildren([
     shell.addChildren(
-      ['/', 'vault', 'ide', 'notes'].map((path) =>
+      ['/', 'vault', 'code', 'notes'].map((path) =>
         createRoute({ getParentRoute: () => shell, path }),
       ),
     ),
@@ -156,11 +156,12 @@ test('the rail keeps the order destinations were dragged into', () => {
     'pages',
     'vault',
     'spaces',
-    'ide',
+    'code',
   ])
   // A mode the saved order does not name follows in its default place.
+  // Legacy 'ide' entries normalize to canonical 'code' without duplication.
   expect(modes(['ide', 'chat', 'spaces'])).toEqual([
-    'ide',
+    'code',
     'chat',
     'spaces',
     'index',
@@ -174,10 +175,10 @@ test('the rail keeps the order destinations were dragged into', () => {
     modes([
       'crm' as Parameters<typeof orderModes>[0][number],
       'canvas' as Parameters<typeof orderModes>[0][number],
-      'ide',
+      'code',
     ]),
   ).toEqual([
-    'ide',
+    'code',
     'chat',
     'index',
     'notes',
@@ -190,12 +191,12 @@ test('the rail keeps the order destinations were dragged into', () => {
 test('Alt and an arrow move a destination without opening it', async () => {
   const { router, rendered } = renderRail({ collapsible: true })
   const { container } = await rendered
-  const ide = await waitFor(() =>
-    container.querySelector<HTMLButtonElement>('button[aria-label="IDE"]'),
+  const code = await waitFor(() =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Code"]'),
   )
   const press = (key: string) =>
     act(async () => {
-      ide.dispatchEvent(
+      code.dispatchEvent(
         new KeyboardEvent('keydown', { key, altKey: true, bubbles: true }),
       )
     })
@@ -203,17 +204,17 @@ test('Alt and an arrow move a destination without opening it', async () => {
   await press('ArrowUp')
   await press('ArrowUp')
   const order = useShell.getState().railOrder
-  expect(order.slice(-3)).toEqual(['ide', 'vault', 'spaces'])
+  expect(order.slice(-3)).toEqual(['code', 'vault', 'spaces'])
   expect(router.state.location.pathname).toBe('/vault')
 
   const labels = () =>
     [...container.querySelectorAll('nav[aria-label="Modes"] button')].map(
       (button) => button.getAttribute('aria-label'),
     )
-  await waitFor(() => labels().indexOf('IDE') === labels().length - 3)
+  await waitFor(() => labels().indexOf('Code') === labels().length - 3)
   // A screen reader hears where it went.
   expect(container.querySelector('#rail-modes-moved')?.textContent).toBe(
-    `IDE moved to position ${labels().length - 2} of ${labels().length}.`,
+    `Code moved to position ${labels().length - 2} of ${labels().length}.`,
   )
 })
 

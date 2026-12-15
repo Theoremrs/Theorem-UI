@@ -88,15 +88,16 @@ export const INDEX_TEMPLATE: PageTemplate = {
 }
 
 /**
- * Coding: the conversation with Theia beside it, each open file Theia's own
- * tab. Theia's Add to chat goes to the conversation's composer, and Follow
- * follows the conversation's runs.
+ * Code: a real saved composition of individual composable modules over the
+ * shared workspace runtime — Conversation beside a tabbed panel group holding
+ * Review, Editor, Files, and Terminal. Review and Editor route feedback to the
+ * conversation's composer, and Files/Review route file opens directly to Editor.
  */
-export const CODING_TEMPLATE: PageTemplate = {
-  id: 'theorem.coding',
-  title: 'Coding',
+export const CODE_TEMPLATE: PageTemplate = {
+  id: 'theorem.code',
+  title: 'Code',
   description:
-    "The conversation with Theia beside it; Add to chat goes to the conversation's composer.",
+    'The conversation beside composable Review, Editor, Files, and Terminal panels sharing one workspace runtime.',
   origin: 'builtin',
   layout: {
     root: { props: { fill: true, frames: 'flush' } },
@@ -119,17 +120,88 @@ export const CODING_TEMPLATE: PageTemplate = {
           ],
           second: [
             {
-              type: 'theorem.ide',
+              type: 'theorem.tabs',
               props: {
-                id: 'ide',
-                title: 'IDE',
-                v: 1,
-                chat: 'conversation',
-                on: {
-                  added: [
-                    { to: { instance: 'conversation', action: 'attach' } },
-                  ],
-                },
+                id: 'code-panels',
+                labelA: 'Review',
+                labelB: 'Editor',
+                labelC: 'Files',
+                labelD: 'Terminal',
+                height: 560,
+                tabA: [
+                  {
+                    type: 'theorem.code.review',
+                    props: {
+                      id: 'review',
+                      title: 'Review',
+                      v: 1,
+                      on: {
+                        added: [
+                          {
+                            to: {
+                              instance: 'conversation',
+                              action: 'attach',
+                            },
+                          },
+                        ],
+                        editFile: [
+                          { to: { instance: 'editor', action: 'open' } },
+                        ],
+                        inspectHistorical: [
+                          { to: { instance: 'editor', action: 'reveal' } },
+                        ],
+                      },
+                    },
+                  },
+                ],
+                tabB: [
+                  {
+                    type: 'theorem.code.editor',
+                    props: {
+                      id: 'editor',
+                      title: 'Editor',
+                      v: 1,
+                      path: '',
+                      on: {
+                        added: [
+                          {
+                            to: {
+                              instance: 'conversation',
+                              action: 'attach',
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                ],
+                tabC: [
+                  {
+                    type: 'theorem.code.files',
+                    props: {
+                      id: 'files',
+                      title: 'Files',
+                      v: 1,
+                      on: {
+                        opened: [
+                          { to: { instance: 'editor', action: 'open' } },
+                        ],
+                      },
+                    },
+                  },
+                ],
+                tabD: [
+                  {
+                    type: 'theorem.code.terminal',
+                    props: {
+                      id: 'terminal',
+                      title: 'Terminal',
+                      v: 1,
+                      autoStart: true,
+                      session: '',
+                    },
+                  },
+                ],
               },
             },
           ],
@@ -139,28 +211,44 @@ export const CODING_TEMPLATE: PageTemplate = {
   },
 }
 
+/** Compatibility alias for callers still importing `CODING_TEMPLATE`. */
+export const CODING_TEMPLATE: PageTemplate = CODE_TEMPLATE
+
 export const BUILTIN_TEMPLATES: ReadonlyArray<PageTemplate> = [
   INDEX_TEMPLATE,
-  CODING_TEMPLATE,
+  CODE_TEMPLATE,
   ...WORK_TEMPLATES,
 ]
 
 /** The modes that are pages: where each is kept, and what it starts as. */
 export const MODE_PAGES = {
   index: { title: 'Index mode', template: INDEX_TEMPLATE },
-  ide: { title: 'IDE mode', template: CODING_TEMPLATE },
+  code: { title: 'Code mode', template: CODE_TEMPLATE },
 } as const
 export type PageMode = keyof typeof MODE_PAGES
+
+/** Legacy mode page slugs resolved to canonical page modes (CODE-01). */
+export const LEGACY_PAGE_MODE_ALIASES: Readonly<Record<string, PageMode>> = {
+  ide: 'code',
+}
 
 export const isPageMode = (value: string): value is PageMode =>
   Object.hasOwn(MODE_PAGES, value)
 
+export const resolvePageMode = (value: string): PageMode | undefined =>
+  isPageMode(value) ? value : LEGACY_PAGE_MODE_ALIASES[value]
+
 export const modePagePath = (mode: PageMode) =>
   `${MODES_FOLDER}/${mode}${PAGE_SUFFIX}`
 
+/** Legacy vault page file paths read as non-destructive fallbacks when the canonical file is absent. */
+export const legacyModePagePaths = (mode: PageMode): readonly string[] =>
+  mode === 'code' ? [`${MODES_FOLDER}/ide${PAGE_SUFFIX}`] : []
+
 export const isModePagePath = (path: string) =>
   (Object.keys(MODE_PAGES) as PageMode[]).some(
-    (mode) => modePagePath(mode) === path,
+    (mode) =>
+      modePagePath(mode) === path || legacyModePagePaths(mode).includes(path),
   )
 
 /** A new page with the template's layout, a copy it can change freely. */

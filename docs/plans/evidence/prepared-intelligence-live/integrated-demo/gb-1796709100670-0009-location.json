@@ -1,0 +1,15 @@
+{
+  "observed_at": "2026-12-08T05:53:41.773Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3102 window.location",
+  "raw": {
+    "href": "http://localhost:3102/settings/appearance",
+    "pathname": "/settings/appearance",
+    "search": "",
+    "hash": "",
+    "history_length": 4,
+    "code_modules": 0
+  }
+}

@@ -72,12 +72,20 @@ type HandoffExporter = () =>
 type HandoffAdopter = (
   snapshot: FrameHandoffSnapshot,
 ) => FrameHandoffAdoptionResult | Promise<FrameHandoffAdoptionResult>
+type HandoffDeltaExporter = (
+  sinceSeq: number,
+) => Array<Record<string, unknown>> | Promise<Array<Record<string, unknown>>>
+type HandoffDeltaApplier = (
+  deltas: Array<Record<string, unknown>>,
+) => { appliedDeltaIds: Array<string> } | Promise<{ appliedDeltaIds: Array<string> }>
 type LiveConstructionHandler = (
   request: LiveConstructionRequest,
 ) => LiveConstructionResult | Promise<LiveConstructionResult>
 
 let handoffExporter: HandoffExporter | undefined
 let handoffAdopter: HandoffAdopter | undefined
+let handoffDeltaExporter: HandoffDeltaExporter | undefined
+let handoffDeltaApplier: HandoffDeltaApplier | undefined
 let liveConstructionHandler: LiveConstructionHandler | undefined
 let pendingReadinessPolicy: FrameReadinessPolicy | undefined
 
@@ -183,6 +191,22 @@ const context = connectToPage().then((port) => {
               : `State adoption failed: ${String(error)}`,
         }
       }
+    },
+  )
+  serve<SandboxMethods, 'frame.export_deltas_since'>(
+    rpc,
+    'frame.export_deltas_since',
+    async ({ sinceSeq }) => {
+      if (!handoffDeltaExporter) return []
+      return await handoffDeltaExporter(sinceSeq)
+    },
+  )
+  serve<SandboxMethods, 'frame.apply_deltas'>(
+    rpc,
+    'frame.apply_deltas',
+    async ({ deltas }) => {
+      if (!handoffDeltaApplier) return { appliedDeltaIds: [] }
+      return await handoffDeltaApplier(deltas)
     },
   )
   serve<SandboxMethods, 'world.operate'>(
@@ -675,6 +699,18 @@ const theorem = {
       handoffAdopter = adopter
       return () => {
         if (handoffAdopter === adopter) handoffAdopter = undefined
+      }
+    },
+    registerDeltaExporter: (exporter: HandoffDeltaExporter): (() => void) => {
+      handoffDeltaExporter = exporter
+      return () => {
+        if (handoffDeltaExporter === exporter) handoffDeltaExporter = undefined
+      }
+    },
+    registerDeltaApplier: (applier: HandoffDeltaApplier): (() => void) => {
+      handoffDeltaApplier = applier
+      return () => {
+        if (handoffDeltaApplier === applier) handoffDeltaApplier = undefined
       }
     },
   },

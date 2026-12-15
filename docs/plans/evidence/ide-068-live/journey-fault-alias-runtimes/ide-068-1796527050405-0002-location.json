@@ -1,0 +1,14 @@
+{
+  "observed_at": "2026-12-06T03:17:38.451Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3171 window.location",
+  "raw": {
+    "href": "http://localhost:3171/code?file=journey-561bc5b6.txt&line=1&journey=561bc5b6#L1",
+    "pathname": "/code",
+    "search": "?file=journey-561bc5b6.txt&line=1&journey=561bc5b6",
+    "hash": "#L1",
+    "history_length": 3
+  }
+}

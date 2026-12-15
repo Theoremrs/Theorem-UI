@@ -1620,16 +1620,25 @@ const lumaLib: CapabilityRecord = {
   version: '1',
   title: 'Theorem luma.gl 10.0.0 WebGPU live computation library',
   summary:
-    'Qualified luma.gl 10.0.0 WebGPU compute library (`LumaGradientDescentEngine`, `createLumaWebGpuDevice`, `probeLumaWebGpuReadiness`, `runLumaTabularReduction`, `runLumaPointCloudTransform`) with resident GPU buffers, explicit readback, device identity, and honest unavailability reporting.',
+    'Qualified luma.gl 10.0.0 WebGPU compute library (`LumaGradientDescentEngine`, `LumaAffineFieldEngine`, `LumaWaveFieldEngine`, `createLumaWebGpuDevice`, `probeLumaWebGpuReadiness`, `runAffineFieldWithoutWebGpu`, `runLumaTabularReduction`, `runLumaPointCloudTransform`) with resident GPU buffers, explicit readback, device identity, and honest unavailability reporting.',
   affordances: [
     'WebGPU compute',
     'luma.gl v10',
     'WGSL shader',
     'resident GPU state',
+    'affine and wave field compute',
     'tabular GPU reduction',
     'point cloud GPU transform',
   ],
-  related: ['library:@theorem/sdk', 'library:@theorem/scenery', 'library:@theorem/cables', 'format:html-app'],
+  related: [
+    'library:@theorem/playcanvas',
+    'library:@theorem/ascii',
+    'library:@theorem/procedural',
+    'library:@theorem/sdk',
+    'library:@theorem/scenery',
+    'library:@theorem/cables',
+    'format:html-app',
+  ],
   import: '@theorem/luma',
   formats: ['format:html-app'],
   sections: [
@@ -1667,13 +1676,82 @@ const cablesLib: CapabilityRecord = {
   ],
 }
 
+const playcanvasLib: CapabilityRecord = {
+  id: 'library:@theorem/playcanvas',
+  kind: 'library',
+  version: '2.24.3',
+  title: 'Theorem PlayCanvas retained 3D scene provider',
+  summary:
+    'Qualified PlayCanvas 2.24.3 (MIT) retained 3D scene provider (`PlayCanvasSceneProvider`, `PLAYCANVAS_PIN`) with WebGPU-first / explicit WebGL2 fallback device initialization, hardware instancing for 25,000+ dynamic instances, camera/picking projection, honest resource lifecycle accounting, and device-loss recovery.',
+  affordances: [
+    'PlayCanvas 3D scene',
+    'retained 3D engine',
+    'WebGPU renderer',
+    'WebGL2 fallback renderer',
+    'hardware instancing',
+    '3D entity picking',
+    'device loss recovery',
+    'living 3D organism',
+    'procedural 3D stage',
+  ],
+  related: [
+    'library:@theorem/procedural',
+    'library:@theorem/luma',
+    'library:@theorem/ascii',
+    'library:@theorem/sdk',
+    'format:html-app',
+  ],
+  import: '@theorem/playcanvas',
+  formats: ['format:html-app'],
+  sections: [
+    {
+      id: 'use',
+      title: 'Using @theorem/playcanvas',
+      body: 'Import `PlayCanvasSceneProvider` from `@theorem/playcanvas` (pinned to `playcanvas@2.24.3`, MIT) to render procedural worlds, instanced fields, and articulated 3D structures on a retained PlayCanvas `AppBase` with explicit WebGPU-first / WebGL2-fallback reporting, stable entity picking, and lossless device recovery.',
+    },
+  ],
+}
+
+const asciiLib: CapabilityRecord = {
+  id: 'library:@theorem/ascii',
+  kind: 'library',
+  version: '0.18.2',
+  title: 'Theorem ASCII raster and semantic glyph presenter',
+  summary:
+    'Qualified `textmode.js@0.18.2` (MIT) raster ASCII conversion and geometry-aware semantic glyph presenter (`TextmodeAsciiRenderer`, `TEXTMODE_PIN`, `ASCII_FONT_ATLAS_PIN`) with deterministic pinned bitmap font atlas, explicit luminance calibration, live shaded/ASCII/glyph mode switching, and frame-bound semantic cell picking.',
+  affordances: [
+    'raster ASCII',
+    'textmode.js',
+    'semantic glyph field',
+    'glyph mode switching',
+    'ASCII cell picking',
+    'deterministic glyph atlas',
+    'ASCII export',
+  ],
+  related: [
+    'library:@theorem/playcanvas',
+    'library:@theorem/procedural',
+    'library:@theorem/luma',
+    'format:html-app',
+  ],
+  import: '@theorem/ascii',
+  formats: ['format:html-app'],
+  sections: [
+    {
+      id: 'use',
+      title: 'Using @theorem/ascii',
+      body: 'Import `TextmodeAsciiRenderer` from `@theorem/ascii` (pinned to `textmode.js@0.18.2`, MIT, with an embedded deterministic 16x16 bitmap atlas) to present shaded PlayCanvas scenes as real-time raster ASCII or geometry-aware semantic glyphs without mutating graph state or breaking semantic selection.',
+    },
+  ],
+}
+
 const proceduralLib: CapabilityRecord = {
   id: 'library:@theorem/procedural',
   kind: 'library',
   version: '1',
   title: 'Theorem live procedural operator graph, shared interaction profile, and 3D line/point renderer',
   summary:
-    'Domain-independent TouchDesigner-inspired procedural construction runtime (`ProceduralWorld`, `ProceduralStageView`, `ProceduralWebGLRenderer`) with causal operator networks (TIMING, SIGNAL/cables.gl, GEOMETRY, CAMERA, RENDER, COMP), hardware WebGL2 depth-occluded rendering, shared Artifact Interaction Profile 0.1 controls (quiet measured dock above the composer, contextual handles, exact inspector, open contribution & compatible presenter slots, Dusk/Graphite/Pearl themes), dual-fence live authored operators, reusable component extraction, and durable package export/import.',
+    'Domain-independent procedural graph runtime (`ProceduralWorld`, `ProceduralStageView`, `ProceduralPlayCanvasRenderer`, `ProceduralWebGLRenderer`, `createFieldOperators`) with causal operator networks, retained PlayCanvas + raster/semantic ASCII rendering, fenced parameter & atomic extension mutations (`setNodeParamsFenced`, `activateExtensionAtomic`), reusable component extraction, and durable SHA-256 package persistence (`exportPackageV2`, `saveDurablePackage`).',
   affordances: [
     'procedural scene graph',
     'operator network',
@@ -1689,6 +1767,8 @@ const proceduralLib: CapabilityRecord = {
     'compatible presenter slot',
   ],
   related: [
+    'library:@theorem/playcanvas',
+    'library:@theorem/ascii',
     'library:@theorem/sdk',
     'library:@theorem/cables',
     'library:@theorem/luma',
@@ -1762,6 +1842,8 @@ export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
   sceneryLib,
   sdk,
   proceduralLib,
+  playcanvasLib,
+  asciiLib,
   lumaLib,
   cablesLib,
   rapierLib,

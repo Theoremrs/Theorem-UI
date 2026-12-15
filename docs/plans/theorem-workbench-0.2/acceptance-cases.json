@@ -395,6 +395,17 @@
             "cd terminal && cargo test -q -p theorem-workbench-core"
           ],
           "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        },
+        {
+          "implementation_revision": "e9a0eefd, 3bd534c8 (Theorem-UI)",
+          "verified_at": "9417be6f (Theorem-UI Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "bun test (in-process), macOS arm64",
+          "fixture": "src/lib/workbench/search providers.ts/everywhere.ts against fixture capability declarations",
+          "commands": [
+            "bun test src/lib/workbench/search"
+          ],
+          "observed_result": "58 pass, 0 fail. Effects classify from the canonical descriptor (Theorem.CapabilityExposure.Effect), never the operation name; undeclared stays authorization-gated; unknown revision on either side refuses line selection with an honest note and mapping needs a recorded source revision. Not done: production declaration wiring (the environment reads only the {name,state} listing) and picker UI wiring."
         }
       ],
       "exercise": "Discover/search a mutating command and preview it.",
@@ -847,6 +858,17 @@
           "implementation_revision": "none",
           "blocker": "No live host or browser terminal.",
           "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        },
+        {
+          "implementation_revision": "f975073fef (Theorem)",
+          "verified_at": "a1ada1f90c (Theorem Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "cargo test (native), macOS arm64",
+          "fixture": "apps/theorem-ide-host terminal/session tests; tests/execution_context.rs",
+          "commands": [
+            "cargo test --manifest-path apps/theorem-ide-host/Cargo.toml --lib"
+          ],
+          "observed_result": "Native terminal.open now honors argv (no bash under a Nu label) and the host issues execution bindings on both backends. The browser terminal side-by-side evidence is still missing."
         }
       ],
       "exercise": "Open the Nu profile in the browser terminal, then use a Bash profile and reconnect both sessions.",
@@ -857,7 +879,7 @@
         "fixture",
         "observed_result"
       ],
-      "blocker": "No live host or browser terminal."
+      "blocker": "No browser terminal evidence; the native mechanism is unblocked."
     },
     {
       "id": "SDK-032",
@@ -890,7 +912,7 @@
       "id": "SDK-033",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "blocked",
+      "status": "partial",
       "evidence": [
         {
           "implementation_revision": "e632e3c",
@@ -902,6 +924,17 @@
           ],
           "observed_result": "Plugin families are derived only from the host WorkspaceCapabilities listing (no bridge-owned catalog); same outcome mapping as src/lib/workbench/environment/result.ts. Not compared against the normal SDK route on a live host.",
           "date": "2026-11-30"
+        },
+        {
+          "implementation_revision": "b76dfce6, 3056e438, 6217a8ae (Theorem-UI); a1ada1f90c (Theorem Travis-Gilbert/workbench-0.3)",
+          "verified_at": "a1ada1f90c (Theorem Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "nu 0.116.1 (~/.cargo/bin/nu), real theorem-ide-host --http binary, real PTY; macOS arm64; Rust 1.96.1 (plugin), 1.100.0 (host)",
+          "fixture": "apps/theorem-ide-host/tests/nu_live_proof.rs — real host, real terminal, real nu + plugin built from the Theorem-UI checkout",
+          "commands": [
+            "THEOREM_TEST_NU=~/.cargo/bin/nu THEOREM_TEST_THEOREM_UI=<checkout> cargo test --manifest-path apps/theorem-ide-host/Cargo.toml --test nu_live_proof -- --ignored --nocapture"
+          ],
+          "observed_result": "1 passed, 0 failed (35.4 s). theorem invoke run.list {} completed with the owner's own answer through the canonical envelope; the capabilities answer byte-matches the master credential's on the same route; no second catalog. The bridge CSRF pre-flight was removed on review (bearer is the whole admission for a non-browser transport). Not done: comparison against the normal browser SDK route; no deployed host."
         }
       ],
       "exercise": "Invoke the same admitted query/operation through a Nu binding and the normal SDK route.",
@@ -912,7 +945,7 @@
         "fixture",
         "observed_result"
       ],
-      "blocker": "No workspace host, signed-in environment or browser terminal is reachable from this session; the backend repository (theoremrs/theorem) could not be attached. No host admits an execution context to terminal children (terminal.open has no env/token field); the plugin therefore reports no_execution_context in every real terminal. Needs a backend change."
+      "blocker": "Browser SDK route parity not compared; no deployed host."
     },
     {
       "id": "SDK-034",
@@ -929,6 +962,18 @@
             "cd nushell && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
           ],
           "observed_result": "63 pass, fmt and clippy clean. Streaming and live host blocked (no execution context in terminal children)."
+        },
+        {
+          "implementation_revision": "b76dfce6, 3056e438, 6217a8ae (Theorem-UI)",
+          "verified_at": "9417be6f (Theorem-UI Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "cargo test (native) + nu 0.116.1 gated tests over a 127.0.0.1 stub; macOS arm64; Rust 1.96.1",
+          "fixture": "theorem-bridge exact.rs/catalog.rs/outcome.rs; nu_plugin_theorem tests/invoke.rs (31), adapters.rs (16), hygiene.rs (6), app.rs (11 gated)",
+          "commands": [
+            "cd nushell && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test",
+            "THEOREM_TEST_NU=~/.cargo/bin/nu cargo test --test app -- --ignored"
+          ],
+          "observed_result": "158 pass + 11 gated, fmt/clippy clean. Generic invoke preserves IntegerText, refuses wide raw integers, crosses bytes explicitly, keeps null/missing distinct and rejects dropped identity; effects from declarations, never names; key reuse refused, exact retry allowed; seven outcomes keep the owner's words. Generated adapter module makes every listed operation a first-class Nu command (save/use proven with real nu). Generic reads report coverage undeclared and invent no ref. Live-host streaming/subscription coverage still partial."
         }
       ],
       "exercise": "Round-trip exact counters, null/missing, bytes and references, then remove required identity fields in a pipeline.",
@@ -944,7 +989,7 @@
       "id": "SDK-035",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "blocked",
+      "status": "partial",
       "evidence": [
         {
           "implementation_revision": "e632e3c",
@@ -956,6 +1001,30 @@
           ],
           "observed_result": "Locally: an unlisted/ungranted/not-ready operation is refused before sending; forged context schema or expired context is refused. Owner-side caller binding and revocation need a live host.",
           "date": "2026-11-30"
+        },
+        {
+          "implementation_revision": "2c309ff3c2..5e11c71b2f, a1ada1f90c (Theorem Travis-Gilbert/workbench-0.3)",
+          "verified_at": "a1ada1f90c (Theorem Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "cargo test (native) over real HTTP with real child processes; gated live nu tier; macOS arm64",
+          "fixture": "apps/theorem-ide-host/tests/execution_context.rs (8 tests), tests/nu_live_proof.rs (1 gated)",
+          "commands": [
+            "cargo test --manifest-path apps/theorem-ide-host/Cargo.toml --test execution_context",
+            "nu_live_proof gated command above"
+          ],
+          "observed_result": "The host issues per-terminal scoped bindings (32-byte token, digest-only registry, 0600 file in a 0700 host dir); admission decided at the owner on every request; expired/revoked/wrong-workspace/unknown refused while the shell stays open; master path unchanged; bindings never reach host control; workspace restart ends its bindings. Live Nu admitted with the host-issued binding. Body-level actor forgery refused; header-level actor binding is a review follow-up in flight."
+        },
+        {
+          "implementation_revision": "043bfc1f75, 3d9ba8ec72 (Theorem)",
+          "verified_at": "3d9ba8ec72 (Theorem Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "cargo test (native) over real HTTP with a real child process; gated live nu tier; macOS arm64",
+          "fixture": "tests/execution_context.rs journal-attribution tests (documents.open/history through RedCoreAuthority); tests/support/context_child.py forges the header from a real shell",
+          "commands": [
+            "cargo test --manifest-path apps/theorem-ide-host/Cargo.toml --test execution_context",
+            "nu_live_proof gated command"
+          ],
+          "observed_result": "A binding-admitted write carrying a forged x-theorem-actor header and body actor is journalled under the tenant while the write itself succeeds; the master path still journals the trusted header (green before the fix, showing the rule is narrowed to bindings). The integrated live Nu proof re-passes after the change (1/1, 34.9 s). The tenant is the documented floor; a finer shell principal is a recorded follow-up."
         }
       ],
       "exercise": "Forge actor/context fields or revoke a scope while a shell stays open.",
@@ -966,7 +1035,7 @@
         "fixture",
         "observed_result"
       ],
-      "blocker": "No workspace host, signed-in environment or browser terminal is reachable from this session; the backend repository (theoremrs/theorem) could not be attached. No host admits an execution context to terminal children (terminal.open has no env/token field); the plugin therefore reports no_execution_context in every real terminal. Needs a backend change."
+      "blocker": "No deployed host or account-level revocation; a binding carries no finer principal than the tenant (recorded follow-up)."
     },
     {
       "id": "SDK-036",
@@ -983,6 +1052,18 @@
             "cd nushell && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
           ],
           "observed_result": "63 pass, fmt and clippy clean. Streaming and live host blocked (no execution context in terminal children)."
+        },
+        {
+          "implementation_revision": "b76dfce6, 3056e438, 6217a8ae (Theorem-UI)",
+          "verified_at": "9417be6f (Theorem-UI Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "cargo test (native) + nu 0.116.1 gated tests over a 127.0.0.1 stub; macOS arm64; Rust 1.96.1",
+          "fixture": "theorem-bridge exact.rs/catalog.rs/outcome.rs; nu_plugin_theorem tests/invoke.rs (31), adapters.rs (16), hygiene.rs (6), app.rs (11 gated)",
+          "commands": [
+            "cd nushell && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test",
+            "THEOREM_TEST_NU=~/.cargo/bin/nu cargo test --test app -- --ignored"
+          ],
+          "observed_result": "158 pass + 11 gated, fmt/clippy clean. Generic invoke preserves IntegerText, refuses wide raw integers, crosses bytes explicitly, keeps null/missing distinct and rejects dropped identity; effects from declarations, never names; key reuse refused, exact retry allowed; seven outcomes keep the owner's words. Generated adapter module makes every listed operation a first-class Nu command (save/use proven with real nu). Generic reads report coverage undeclared and invent no ref. Live-host streaming/subscription coverage still partial."
         }
       ],
       "exercise": "Filter one query page, then switch to a refresh/subscription with overflow or an event gap.",
@@ -1177,6 +1258,17 @@
           ],
           "observed_result": "nushell/apps/run-inspector: manifest declares runtime pin, modules, interactive and headless entries, parameters and effects; headless entry returned records over HTTP from the stub. Save/export/reopen through a Theorem document or application owner not done: no owner registers theorem.nu-application/0.",
           "date": "2026-11-30"
+        },
+        {
+          "implementation_revision": "3056e438 (Theorem-UI)",
+          "verified_at": "9417be6f (Theorem-UI Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "nu 0.116.1 gated tests over a 127.0.0.1 stub; macOS arm64",
+          "fixture": "nu_plugin_theorem tests/adapters.rs + tests/app.rs (the_generated_module_makes_every_listed_operation_a_first_class_nu_command)",
+          "commands": [
+            "THEOREM_TEST_NU=~/.cargo/bin/nu cargo test --test app -- --ignored"
+          ],
+          "observed_result": "theorem adapters | save adapters.nu then use adapters.nu * is a saved, reopened .nu source; every listed operation becomes a first-class command dispatching through theorem invoke. Theorem document/application owner registration of theorem.nu-application/0 still not done."
         }
       ],
       "exercise": "Save/export/reopen a Nu application with separate interactive and headless entry points.",
@@ -1647,6 +1739,17 @@
             "cd terminal && cargo test -q -p theorem-workbench-core"
           ],
           "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        },
+        {
+          "implementation_revision": "e9a0eefd, 3bd534c8 (Theorem-UI)",
+          "verified_at": "9417be6f (Theorem-UI Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "bun test (in-process), macOS arm64",
+          "fixture": "src/lib/workbench/search providers.ts/everywhere.ts against fixture capability declarations",
+          "commands": [
+            "bun test src/lib/workbench/search"
+          ],
+          "observed_result": "58 pass, 0 fail. Effects classify from the canonical descriptor (Theorem.CapabilityExposure.Effect), never the operation name; undeclared stays authorization-gated; unknown revision on either side refuses line selection with an honest note and mapping needs a recorded source revision. Not done: production declaration wiring (the environment reads only the {name,state} listing) and picker UI wiring."
         }
       ],
       "exercise": "Highlight an operation search result",
@@ -1701,6 +1804,17 @@
             "cd terminal && cargo test -q -p theorem-workbench-core"
           ],
           "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        },
+        {
+          "implementation_revision": "e9a0eefd, 3bd534c8 (Theorem-UI)",
+          "verified_at": "9417be6f (Theorem-UI Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "bun test (in-process), macOS arm64",
+          "fixture": "src/lib/workbench/search providers.ts/everywhere.ts against fixture capability declarations",
+          "commands": [
+            "bun test src/lib/workbench/search"
+          ],
+          "observed_result": "58 pass, 0 fail. Effects classify from the canonical descriptor (Theorem.CapabilityExposure.Effect), never the operation name; undeclared stays authorization-gated; unknown revision on either side refuses line selection with an honest note and mapping needs a recorded source revision. Not done: production declaration wiring (the environment reads only the {name,state} listing) and picker UI wiring."
         }
       ],
       "exercise": "Open a moved or stale source result",
@@ -2102,6 +2216,17 @@
             "node scripts/ide-perf-fixtures.mjs"
           ],
           "observed_result": "Rust core only, release, 4-core Xeon 2.1 GHz. Over the 50 ms p95 budget: type char 161 ms, move down 191 ms, page down 275 ms, undo 164 ms, jump to end 3380 ms, files filter over 100,000 entries 133 ms. Within: search move, 1,000 diagnostics, 500 changes, picker filter, layout solve. Browser input-to-paint, first indexed search, scroll under load, live latency and three agent terminals recorded unavailable. See docs/plans/evidence/ide-performance.json."
+        },
+        {
+          "implementation_revision": "480060fe, 794ccf49, e31f4a8e (Theorem-UI)",
+          "verified_at": "9417be6f (Theorem-UI Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "cargo test --release (native), Apple M1 Max, macOS arm64, Rust 1.96.1",
+          "fixture": "terminal/tests/ide_perf.rs declared fixtures; 10,000-line / 2,154,668-byte editor fixture",
+          "commands": [
+            "cd terminal && cargo test --release --test ide_perf -- --ignored --nocapture"
+          ],
+          "observed_result": "Editor p95 within the 50 ms budget after the bounded-cluster coordinate fix: type 1.95 ms, cursor-down 0.78, page-down 2.56, undo 0.55, jump-to-ends 0.56 (same-machine before: 237.8/234.9/392.8/263.5/3912.1). Every phase at planned samples, no time-cap stops; independent reproduction recorded. Files filter over 100,000 entries still over budget (61.9 ms p95). Browser input-to-paint still unavailable. See docs/plans/evidence/ide-ratatui-code-editor.md sections 7/9.1 and ide-editor-perf-coordinate-fix.json."
         }
       ],
       "exercise": "Exercise declared performance fixtures",
@@ -2128,6 +2253,18 @@
             "node scripts/ide-third-party-modules.mjs"
           ],
           "observed_result": "Recorded licence, compatibility, owner sync and transitive cost for ratzilla, ratatui, tui-markdown, ansi-to-tui, pulldown-cmark, ropey and npm codemirror/milkdown. Not adopted: ratatui-code-editor (wasm32 check failed on a missing sysroot here, not proven incompatible), ratatui-markdown (LicenseRef-sysl-1.0). Some licences not recorded. See docs/plans/evidence/ide-third-party-modules.md."
+        },
+        {
+          "implementation_revision": "abcfb86b, e31f4a8e (Theorem-UI)",
+          "verified_at": "9417be6f (Theorem-UI Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "cargo check/build native and wasm32-unknown-unknown (Homebrew llvm@22 + wasi-libc sysroot); runtime owner-sync probe against the published crate; macOS arm64",
+          "fixture": "ratatui-code-editor 0.0.6 probe crates (/tmp/rce-qual, /tmp/rce-adapter)",
+          "commands": [
+            "cargo check --target wasm32-unknown-unknown (with sysroot)",
+            "cargo run --release (owner-sync probe)"
+          ],
+          "observed_result": "Verdict: not adopted on native or browser. Owner sync fails architecturally (no external-buffer seam; private undo reverts accepted agent edits and never notifies the owner, IDE-008); wasm fails on the tree-sitter-language 0.1.9 #error guard against the 0.26 pin, and independently on arboard (no wasm platform branch); ratatui-core 0.1.2 unifies with the workbench; MIT. The earlier missing-sysroot theory is disproven. ratatui-markdown wasm check still not run. See docs/plans/evidence/ide-ratatui-code-editor.md."
         }
       ],
       "exercise": "Evaluate third-party editor/Markdown module",
@@ -2284,6 +2421,17 @@
             "bun test src/lib/workbench/run src/lib/workbench/language src/lib/workbench/terminal"
           ],
           "observed_result": "265 pass, 0 fail; tsc 21 pre-existing; eslint clean. profileAvailability: Herdr profile unavailable and labelled unless the host is Herdr-ready; Shell default unchanged. Needs a browser terminal side by side."
+        },
+        {
+          "implementation_revision": "f975073fef (Theorem); 197f7bcc, 373e37ae (Theorem-UI wire)",
+          "verified_at": "a1ada1f90c (Theorem Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "cargo test (native), macOS arm64",
+          "fixture": "apps/theorem-ide-host session/terminal tests",
+          "commands": [
+            "cargo test --manifest-path apps/theorem-ide-host/Cargo.toml --lib"
+          ],
+          "observed_result": "Native argv support removes the \"native open starts bash under a Nu label\" gap; the wire doc comment is synced. Browser profiles side by side still needed."
         }
       ],
       "exercise": "Open Nu and Bash profiles side by side in the browser terminal workspace",
@@ -3788,8 +3936,8 @@
   "revision_summary": "Nushell is the first integration: supported shell and canonical structured bridge, then a saved local TUI and bounded owner operation. Managed Nu Code Mode is separately qualified. Original 110 cases preserved; 29 appended.",
   "progress": {
     "2026-11-30": {
-      "revision": "61cd93f",
-      "note": "Statuses other than not_run are partial (local evidence only, never product acceptance) or blocked (named blocker). No case is passed."
+      "revision": "9417be6f (Theorem-UI) / a1ada1f90c (Theorem), branch Travis-Gilbert/workbench-0.3",
+      "note": "Continuation of 61cd93f. Statuses other than not_run are partial (local or component evidence, never product acceptance) or blocked (named blocker); no case is passed. Workbench 0.3 review: the host issues scoped, expiring, revocable execution bindings and a real Nu owner operation is proven live (SDK-033/035); generic invoke and generated adapter modules make any listed capability usable from Nu (SDK-034/036/044); search effect/revision guards fixed (SDK-013, IDE-016/018); the editor coordinate fix brings native p95 within budget (IDE-032); ratatui-code-editor qualified and not adopted on evidence (IDE-033). Remaining gaps are named per case. Actor provenance closed: binding-admitted writes are journalled under the host-supplied actor, asserted on the durable journal."
     }
   }
 }

@@ -1,0 +1,20 @@
+{
+  "observed_at": "2026-12-08T05:36:48.125Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner:http://localhost:3102/graphql dependencyWatch(deps-522a4bb6)",
+  "raw": {
+    "errors": [
+      {
+        "message": "Unknown field \"dependencyWatch\" on type \"QueryRoot\".",
+        "locations": [
+          {
+            "line": 1,
+            "column": 28
+          }
+        ]
+      }
+    ]
+  }
+}

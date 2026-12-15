@@ -69,17 +69,29 @@ import spatialTrace from './spatial/trace.ts?raw'
 import spatialView from './spatial/view.ts?raw'
 import cablesCoreBundle from '../../../packages/cables-runtime/dist/cables-core.mjs?raw'
 import cablesIndex from './cables/index.ts?raw'
-import lumaIndex from './luma/index.ts?raw'
 import lumaV10Bundle from '../../../packages/luma-v10/dist/luma-v10.mjs?raw'
+import lumaFieldCompute from './luma/field-compute.ts?raw'
+import lumaIndex from './luma/index.ts?raw'
 import lumaSliceD from './luma/slice-d.ts?raw'
+import playcanvasRuntimeBundle from '../../../packages/playcanvas-runtime/dist/playcanvas-2.24.3.min.mjs?raw'
+import playcanvasIndex from './playcanvas/index.ts?raw'
+import playcanvasProvider from './playcanvas/provider.ts?raw'
+import playcanvasTypes from './playcanvas/types.ts?raw'
+import textmodeRuntimeBundle from '../../../packages/textmode-runtime/dist/textmode-0.18.2.esm.js?raw'
+import asciiAtlas from './ascii/atlas.ts?raw'
+import asciiIndex from './ascii/index.ts?raw'
+import asciiRenderer from './ascii/renderer.ts?raw'
+import asciiTypes from './ascii/types.ts?raw'
 import phaserExecution from './phaser/execution.ts?raw'
 import phaserGame from './phaser/game.ts?raw'
 import phaserIndex from './phaser/index.ts?raw'
 import phaserRenderer from './phaser/renderer.ts?raw'
+import proceduralFieldOperators from './procedural/field-operators.ts?raw'
 import proceduralGeometryOps from './procedural/geometry-ops.ts?raw'
 import proceduralIndex from './procedural/index.ts?raw'
 import proceduralInteractionProfile from './procedural/interaction-profile.ts?raw'
 import proceduralOperators from './procedural/operators.ts?raw'
+import proceduralPlaycanvasRenderer from './procedural/playcanvas-renderer.ts?raw'
 import proceduralTypes from './procedural/types.ts?raw'
 import proceduralWebglRenderer from './procedural/webgl-renderer.ts?raw'
 import proceduralWorkspaceUi from './procedural/workspace-ui.tsx?raw'
@@ -153,6 +165,47 @@ const lumaAppV10Bridge = `export {
 const cablesAppRuntimeBridge = `export { default, CABLES, Op, Patch } from './cables-core.mjs'
 `
 
+const playcanvasAppRuntimeBridge = `export {
+  AppBase,
+  AppOptions,
+  BUFFER_DYNAMIC,
+  BUFFER_STATIC,
+  CULLFACE_NONE,
+  CameraComponentSystem,
+  Color,
+  DEVICETYPE_WEBGL2,
+  DEVICETYPE_WEBGPU,
+  Entity,
+  LightComponentSystem,
+  Mat4,
+  Mesh,
+  MeshInstance,
+  PRIMITIVE_LINES,
+  PRIMITIVE_POINTS,
+  PRIMITIVE_TRIANGLES,
+  PROJECTION_ORTHOGRAPHIC,
+  PROJECTION_PERSPECTIVE,
+  Picker,
+  Quat,
+  RenderComponentSystem,
+  SEMANTIC_COLOR,
+  SEMANTIC_NORMAL,
+  SEMANTIC_POSITION,
+  StandardMaterial,
+  TYPE_FLOAT32,
+  Vec3,
+  VertexBuffer,
+  VertexFormat,
+  WebglGraphicsDevice,
+  WebgpuGraphicsDevice,
+  createGraphicsDevice,
+  version as PLAYCANVAS_VERSION,
+} from './playcanvas-2.24.3.min.mjs'
+`
+
+const asciiAppRuntimeBridge = `export { textmode } from './textmode-0.18.2.esm.js'
+`
+
 /** Each library's modules by file name, with a subdirectory a path (`adapters/contract.ts`). */
 export const librarySources: Record<string, Record<string, string>> = {
   '@theorem/annotate': {
@@ -169,12 +222,21 @@ export const librarySources: Record<string, Record<string, string>> = {
     'paths.ts': annotatePaths,
     'place.ts': annotatePlace,
   },
+  '@theorem/ascii': {
+    'atlas.ts': asciiAtlas,
+    'index.ts': asciiIndex,
+    'renderer.ts': asciiRenderer,
+    'runtime.ts': asciiAppRuntimeBridge,
+    'textmode-0.18.2.esm.js': textmodeRuntimeBundle,
+    'types.ts': asciiTypes,
+  },
   '@theorem/cables': {
     'cables-core.mjs': cablesCoreBundle,
     'index.ts': cablesIndex,
     'runtime.ts': cablesAppRuntimeBridge,
   },
   '@theorem/luma': {
+    'field-compute.ts': lumaFieldCompute,
     'index.ts': lumaIndex,
     'luma-v10.mjs': lumaV10Bundle,
     'slice-d.ts': lumaSliceD,
@@ -186,11 +248,20 @@ export const librarySources: Record<string, Record<string, string>> = {
     'index.ts': phaserIndex,
     'renderer.ts': phaserRenderer,
   },
+  '@theorem/playcanvas': {
+    'index.ts': playcanvasIndex,
+    'playcanvas-2.24.3.min.mjs': playcanvasRuntimeBundle,
+    'provider.ts': playcanvasProvider,
+    'runtime.ts': playcanvasAppRuntimeBridge,
+    'types.ts': playcanvasTypes,
+  },
   '@theorem/procedural': {
+    'field-operators.ts': proceduralFieldOperators,
     'geometry-ops.ts': proceduralGeometryOps,
     'index.ts': proceduralIndex,
     'interaction-profile.ts': proceduralInteractionProfile,
     'operators.ts': proceduralOperators,
+    'playcanvas-renderer.ts': proceduralPlaycanvasRenderer,
     'types.ts': proceduralTypes,
     'webgl-renderer.ts': proceduralWebglRenderer,
     'workspace-ui.tsx': proceduralWorkspaceUi,
