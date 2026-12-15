@@ -18,6 +18,7 @@ import {
   placeChatBlock,
   placeResourceOnThread,
   describeRequestRefusal,
+  listLaneApprovals,
   postActivityRequest,
   queryRlmGraph,
   recordEnvironmentObservation,
@@ -931,5 +932,92 @@ describe('postActivityRequest (the one recipient route)', () => {
       correlationId: 'cid-1',
     }
     expect(describeRequestRefusal(lane)).toBe('Participant is muted or has left')
+  })
+})
+
+describe('listLaneApprovals (a lane run asking for permission)', () => {
+  const approvalPart = (approvalId: string, status: string, extra = {}) => ({
+    payload: {
+      part: {
+        type: 'tool_approval',
+        partId: approvalId,
+        approvalId,
+        toolCallId: `call_${approvalId}`,
+        toolName: 'activity_post',
+        summary: 'Choose an option for activity_post',
+        options: [
+          { optionId: 'allow-once', kind: 'allow_once', name: 'Allow once' },
+          { optionId: 'reject-once', kind: 'reject_once', name: 'Reject' },
+        ],
+        risk: 'external_agent_declared',
+        status,
+        ...extra,
+      },
+    },
+  })
+  const event = (seq: number, body: { payload: Record<string, unknown> }) => ({
+    schema: 'theorem.chat/1',
+    runId: 'run_lane_1',
+    seq,
+    kind: 'CHAT.MESSAGE.PART',
+    sourceEventType: 'CHAT.MESSAGE.PART',
+    stateHashAfter: 'h',
+    idempotencyKey: `k${seq}`,
+    ...body,
+  })
+
+  test('returns only the approvals still awaiting an answer, reading every page of the run', async () => {
+    const afterSeqs: (string | null)[] = []
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/chat/v1/runs/:runId': (params, request) => {
+        expect(params.runId).toBe('run_lane_1')
+        const after = new URL(request.url).searchParams.get('after_seq')
+        afterSeqs.push(after)
+        const first = after === null || after === '0'
+        return {
+          schema: 'theorem.chat/1',
+          runId: 'run_lane_1',
+          threadId: 't1',
+          status: 'running',
+          terminal: false,
+          actor: null,
+          undeliveredMessages: [],
+          ...(first
+            ? {
+                events: [
+                  event(1, approvalPart('appr_answered', 'requires_action')),
+                  event(2, approvalPart('appr_open', 'requires_action')),
+                ],
+                nextAfterSeq: 2,
+                hasMore: true,
+              }
+            : {
+                events: [
+                  event(3, { payload: { part: { type: 'text', text: 'hi' } } }),
+                  event(
+                    4,
+                    approvalPart('appr_answered', 'complete', { approved: true }),
+                  ),
+                ],
+                nextAfterSeq: 4,
+                hasMore: false,
+              }),
+        }
+      },
+    })
+    try {
+      const open = await listLaneApprovals('run_lane_1')
+      expect(open.map((a) => a.approvalId)).toEqual(['appr_open'])
+      expect(open[0]!.toolCallId).toBe('call_appr_open')
+      expect(open[0]!.toolName).toBe('activity_post')
+      expect(open[0]!.options.map((o) => o.kind)).toEqual([
+        'allow_once',
+        'reject_once',
+      ])
+      expect(afterSeqs.slice(1)).toEqual(['2'])
+    } finally {
+      restore()
+    }
   })
 })

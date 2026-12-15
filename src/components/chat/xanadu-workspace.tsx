@@ -7,6 +7,8 @@ import {
 } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useAui, useAuiState } from '@assistant-ui/react'
+import { approvalChoice, sendApprovalDecision } from '@/lib/theorem/approval'
+import type { TheoremApproval } from '@/lib/theorem/approval'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import {
   useCallback,
@@ -48,6 +50,7 @@ import {
   listBlockTraces,
   listThreadExperiments,
   listThreadHypotheses,
+  listLaneApprovals,
   listThreadLanes,
   listThreadObservations,
   listThreadPlacements,
@@ -140,6 +143,8 @@ const EMPTY_HYPOTHESES: readonly ExecutableHypothesisRecord[] = []
 const EMPTY_EXPERIMENTS: readonly ExperimentRunRecord[] = []
 const EMPTY_PARTICIPANTS: readonly ActivityParticipantRecord[] = []
 const EMPTY_LANES: readonly ExecutionLaneRecord[] = []
+/** How often a running lane's run is asked for approvals it awaits. */
+const LANE_APPROVAL_POLL_MS = 2_000
 const EMPTY_TERMINALS: readonly ThreadTerminalItem[] = []
 
 export type XanaduLayoutProposal = {
@@ -1206,6 +1211,47 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   )
 
   const laneRecords = lanesQuery.data ?? EMPTY_LANES
+  // A running lane's run may be waiting on you to approve a tool call. Only
+  // running lanes are asked, at the lanes' own cadence while they run.
+  const runningLaneRunIds = useMemo(
+    () => laneRecords.filter((l) => l.state === 'running').map((l) => l.runId),
+    [laneRecords],
+  )
+  const laneApprovalQueries = useQueries({
+    queries: runningLaneRunIds.map((runId) => ({
+      queryKey: xanaduKeys.laneApprovals(runId),
+      queryFn: () => listLaneApprovals(runId),
+      retry: false,
+      refetchInterval: LANE_APPROVAL_POLL_MS,
+    })),
+  })
+  const laneApprovals: Record<string, TheoremApproval[]> = {}
+  runningLaneRunIds.forEach((runId, index) => {
+    laneApprovals[runId] = laneApprovalQueries[index]?.data ?? []
+  })
+  const laneApprovalMutation = useMutation({
+    mutationFn: ({
+      runId,
+      approval,
+      allow,
+    }: {
+      runId: string
+      approval: TheoremApproval
+      allow: boolean
+    }) => {
+      const choice = approvalChoice(approval.options, allow)
+      if (!choice) throw new Error('This approval offers no answer to send.')
+      return sendApprovalDecision(runId, approval, choice)
+    },
+    onSettled: (_data, _error, { runId }) =>
+      queryClient.invalidateQueries({
+        queryKey: xanaduKeys.laneApprovals(runId),
+      }),
+    onError: (err) =>
+      setDirectNotice(
+        err instanceof Error ? err.message : 'The approval was not sent.',
+      ),
+  })
   const runningLanes = useMemo<ActiveExecutionLaneView[]>(
     () =>
       laneRecords
@@ -2054,6 +2100,15 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               lanes={laneRecords}
               participants={participantRecords}
               onCancelLane={(laneId) => cancelLaneMutation.mutate(laneId)}
+              approvals={laneApprovals}
+              onDecideApproval={(lane, approval, allow) => {
+                if (laneApprovalMutation.isPending) return
+                laneApprovalMutation.mutate({
+                  runId: lane.runId,
+                  approval,
+                  allow,
+                })
+              }}
             />
             {(() => {
               const targets = selectedRecipientIds

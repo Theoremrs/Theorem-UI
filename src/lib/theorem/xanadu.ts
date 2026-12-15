@@ -8,7 +8,9 @@ import type {
   MarginPlacement,
 } from '@/components/chat/xanadu-surface'
 import { TheoremError } from '@theoremharness/sdk'
-import { describeError, mutate } from './client'
+import { approvalOutcome, readApproval } from './approval'
+import type { TheoremApproval } from './approval'
+import { describeError, mutate, theorem } from './client'
 import { isNotServed, theoremJson } from './passthrough'
 
 const BASE = '/api/xanadu/v1'
@@ -480,6 +482,8 @@ export const xanaduKeys = {
     [...xanaduKeys.all, 'roster', threadId] as const,
   lanes: (threadId: string) =>
     [...xanaduKeys.all, 'lanes', threadId] as const,
+  laneApprovals: (runId: string) =>
+    [...xanaduKeys.all, 'lane-approvals', runId] as const,
   events: (threadId: string) =>
     [...xanaduKeys.all, 'events', threadId] as const,
   observations: (threadId: string) =>
@@ -1352,6 +1356,42 @@ export function describeRequestRefusal(error: unknown): string {
           ? body.title
           : undefined
   return detail ?? describeError(error)
+}
+
+/** At most this many pages of one lane run are read looking for approvals. */
+const LANE_APPROVAL_PAGES = 20
+
+/**
+ * The approvals a lane's run is waiting on. A run records each approval as a
+ * `tool_approval` part and records it again when it settles, so the latest
+ * part per approval id is its state; only those still awaiting an answer are
+ * returned. Reads the run the way the run page does (`chat.runs.get`).
+ */
+export async function listLaneApprovals(
+  runId: string,
+): Promise<TheoremApproval[]> {
+  const latest = new Map<string, Record<string, unknown>>()
+  let afterSeq: number | undefined
+  for (let page = 0; page < LANE_APPROVAL_PAGES; page++) {
+    const snapshot = await theorem().chat.runs.get({
+      runId,
+      ...(afterSeq === undefined ? {} : { after_seq: afterSeq }),
+    })
+    for (const event of snapshot.events) {
+      const part = (event.payload as { part?: unknown }).part
+      if (!part || typeof part !== 'object') continue
+      const record = part as Record<string, unknown>
+      if (record.type !== 'tool_approval') continue
+      if (typeof record.approvalId !== 'string') continue
+      latest.set(record.approvalId, record)
+    }
+    if (!snapshot.hasMore || snapshot.nextAfterSeq === afterSeq) break
+    afterSeq = snapshot.nextAfterSeq
+  }
+  return [...latest.values()].flatMap((part) => {
+    const approval = readApproval({ artifact: { theoremApproval: part } })
+    return approval && approvalOutcome(approval) === 'awaiting' ? [approval] : []
+  })
 }
 
 export function cancelExecutionLane(

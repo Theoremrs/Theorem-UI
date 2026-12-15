@@ -755,6 +755,80 @@ describe('the lane list', () => {
     expect(calls).toEqual(['lane_1'])
   })
 
+  const asking = {
+    approvalId: 'appr_1',
+    toolCallId: 'call_1',
+    toolName: 'activity_post',
+    summary: 'Choose an option for activity_post',
+    risk: 'external_agent_declared',
+    status: 'requires_action',
+    approved: undefined,
+    reason: undefined,
+    options: [
+      { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+      { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+    ],
+  }
+
+  test('a running lane shows the approval its run awaits, and each answer reaches that lane with that approval', async () => {
+    const decided: [string, string, boolean][] = []
+    const { container } = await mountRouted(
+      <XanaduLaneList
+        lanes={lanes}
+        participants={people}
+        approvals={{ run_alpha_1: [asking], run_beta_2: [asking] }}
+        onDecideApproval={(lane, approval, allow) =>
+          decided.push([lane.laneId, approval.approvalId, allow])
+        }
+      />,
+    )
+    const rows = [
+      ...container.querySelectorAll('[data-slot="xanadu-lane-row"]'),
+    ]
+    // Only the running lane can still answer; the failed lane's is not offered.
+    expect(
+      rows[0]!.querySelectorAll('[data-slot="xanadu-lane-approval"]'),
+    ).toHaveLength(1)
+    expect(
+      rows[1]!.querySelector('[data-slot="xanadu-lane-approval"]'),
+    ).toBeNull()
+    const ask = rows[0]!.querySelector('[data-slot="xanadu-lane-approval"]')!
+    expect(ask.textContent).toContain('activity_post')
+    const allow = ask.querySelector<HTMLButtonElement>(
+      'button[data-decision="allow"]',
+    )!
+    const deny = ask.querySelector<HTMLButtonElement>(
+      'button[data-decision="deny"]',
+    )!
+    expect(allow.getAttribute('aria-label')).toBe(
+      'Allow activity_post once for Codex',
+    )
+    expect(deny.getAttribute('aria-label')).toBe('Deny activity_post for Codex')
+    await click(allow)
+    await click(deny)
+    expect(decided).toEqual([
+      ['lane_1', 'appr_1', true],
+      ['lane_1', 'appr_1', false],
+    ])
+  })
+
+  test('a lane with no awaited approval shows none', async () => {
+    const { container } = await mountRouted(
+      <XanaduLaneList
+        lanes={lanes}
+        participants={people}
+        approvals={{}}
+        onDecideApproval={() => {}}
+      />,
+    )
+    expect(
+      container.querySelector('[data-slot="xanadu-lane-approval"]'),
+    ).toBeNull()
+    expect(
+      container.querySelectorAll('[data-slot="xanadu-lane-row"]'),
+    ).toHaveLength(2)
+  })
+
   test('renders nothing when the conversation has no lanes', async () => {
     const { container } = await mountRouted(
       <XanaduLaneList lanes={[]} participants={people} />,

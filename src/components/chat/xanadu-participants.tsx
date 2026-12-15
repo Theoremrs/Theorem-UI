@@ -8,6 +8,7 @@ import {
   PopoverTrigger,
 } from '@/components/coss/popover'
 import { TurnLink } from '@/components/settings/observe/parts'
+import type { TheoremApproval } from '@/lib/theorem/approval'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -680,6 +681,14 @@ export type XanaduLaneListProps = {
   lanes: readonly ExecutionLaneRecord[]
   participants: readonly ActivityParticipantRecord[]
   onCancelLane?: (laneId: string) => void
+  /** What each lane's run is waiting on you to approve, by run id. */
+  approvals?: Readonly<Record<string, readonly TheoremApproval[]>>
+  /** Answer one approval of one lane's run: allow once, or deny. */
+  onDecideApproval?: (
+    lane: ExecutionLaneRecord,
+    approval: TheoremApproval,
+    allow: boolean,
+  ) => void
 }
 
 /**
@@ -691,6 +700,8 @@ export const XanaduLaneList: FC<XanaduLaneListProps> = ({
   lanes,
   participants,
   onCancelLane,
+  approvals,
+  onDecideApproval,
 }) => {
   if (lanes.length === 0) return null
   const running = lanes.some((lane) => lane.state === 'running')
@@ -733,6 +744,41 @@ export const XanaduLaneList: FC<XanaduLaneListProps> = ({
                   Stop
                 </button>
               )}
+              {lane.state === 'running' &&
+                onDecideApproval &&
+                (approvals?.[lane.runId] ?? []).map((approval) => (
+                  <span
+                    key={approval.approvalId}
+                    data-slot="xanadu-lane-approval"
+                    data-approval-id={approval.approvalId}
+                    role="group"
+                    aria-label={`${name} asks to use ${approval.toolName}`}
+                    className="inline-flex basis-full flex-wrap items-center gap-2 text-ochre-ink"
+                  >
+                    <span>
+                      {name} asks to use{' '}
+                      <code className="font-mono">{approval.toolName}</code>
+                    </span>
+                    <button
+                      type="button"
+                      data-decision="allow"
+                      aria-label={`Allow ${approval.toolName} once for ${name}`}
+                      onClick={() => onDecideApproval(lane, approval, true)}
+                      className={quietButton}
+                    >
+                      Allow once
+                    </button>
+                    <button
+                      type="button"
+                      data-decision="deny"
+                      aria-label={`Deny ${approval.toolName} for ${name}`}
+                      onClick={() => onDecideApproval(lane, approval, false)}
+                      className={quietButton}
+                    >
+                      Deny
+                    </button>
+                  </span>
+                ))}
             </li>
           )
         })}

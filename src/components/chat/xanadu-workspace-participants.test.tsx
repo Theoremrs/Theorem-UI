@@ -257,6 +257,99 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
     await waitFor(() => posts('/lanes/lane_1/cancel').length === 1)
   })
 
+  test("a lane run's awaited approval is answered from the lane list, on that run, with the option it offered", async () => {
+    let answered = false
+    restore = installFakeTheorem(
+      routes({
+        'GET /api/chat/v1/runs/:runId': (params) => {
+          expect(params.runId).toBe('run_codex_0001')
+          return {
+            schema: 'theorem.chat/1',
+            runId: 'run_codex_0001',
+            threadId: 'thread_a',
+            status: 'running',
+            terminal: false,
+            actor: null,
+            undeliveredMessages: [],
+            nextAfterSeq: 1,
+            hasMore: false,
+            events: [
+              {
+                schema: 'theorem.chat/1',
+                runId: 'run_codex_0001',
+                seq: 1,
+                kind: 'CHAT.MESSAGE.PART',
+                sourceEventType: 'CHAT.MESSAGE.PART',
+                stateHashAfter: 'h',
+                idempotencyKey: 'k1',
+                payload: {
+                  part: {
+                    type: 'tool_approval',
+                    approvalId: 'appr_1',
+                    toolCallId: 'call_1',
+                    toolName: 'activity_post',
+                    summary: 'Choose an option for activity_post',
+                    risk: 'external_agent_declared',
+                    status: answered ? 'complete' : 'requires_action',
+                    ...(answered ? { approved: true } : {}),
+                    options: [
+                      { optionId: 'opt-allow', kind: 'allow_once', name: 'Allow' },
+                      { optionId: 'opt-deny', kind: 'reject_once', name: 'Reject' },
+                    ],
+                  },
+                },
+              },
+            ],
+          }
+        },
+      }),
+    )
+    // Run commands live under /v1/theorem/agent/stream (the app's same-origin
+    // proxy), which the story fake leaves to the page: answer them here.
+    const fakeFetch = window.fetch
+    const answerCommands = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      if (
+        request.method === 'POST' &&
+        /^\/v1\/theorem\/agent\/stream\/[^/]+\/commands$/.test(
+          new URL(request.url).pathname,
+        )
+      ) {
+        await note(request)
+        answered = true
+        return new Response(JSON.stringify({ accepted: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return fakeFetch(input, init)
+    }
+    window.fetch = Object.assign(answerCommands, fakeFetch)
+    const restoreFake = restore
+    restore = () => {
+      window.fetch = fakeFetch
+      restoreFake?.()
+    }
+    const { container } = await mountWorkspace()
+    const allow = await waitFor(() =>
+      container.querySelector<HTMLButtonElement>(
+        '[data-slot="xanadu-lane-approval"] button[data-decision="allow"]',
+      ),
+    )
+    await click(allow)
+    await waitFor(() => posts('/run_codex_0001/commands').length === 1)
+    const [command] = posts('/run_codex_0001/commands')
+    expect(command!.body.command).toBe('approval')
+    expect(command!.body.approvalId).toBe('appr_1')
+    expect(command!.body.toolCallId).toBe('call_1')
+    expect(command!.body.optionId).toBe('opt-allow')
+    // Once answered, the run no longer awaits it and the lane stops asking.
+    await waitFor(
+      () =>
+        container.querySelector('[data-slot="xanadu-lane-approval"]') === null,
+    )
+  })
+
   test('an empty conversation offers Invite and reads nothing from the host until it opens', async () => {
     restore = installFakeTheorem(routes({}, [], []))
     const requested: string[] = []
