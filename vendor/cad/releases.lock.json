@@ -9,13 +9,72 @@
       "inputId": "108bed3fb20fb41e4eac4f6095be9e06a5d4279c710d1617ec81bcac3c859225",
       "qualificationId": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "abi": 1,
-      "releaseId": null
+      "releaseId": "2c5e4d0c3f0ba611b1395334f920f152",
+      "manifestSha256": "fb2634230f53dc06d9bd5c6411cb1b48d3c92d83967a97b7f20fa3bce22207a0",
+      "files": [
+        {
+          "name": "theorem_spatial_cadrs.js",
+          "sha256": "c23b3130b60592bd9a1f6063f58dffcca8e7390f271a826c27034f57553e95b2",
+          "bytes": 22454
+        },
+        {
+          "name": "theorem_spatial_cadrs.d.ts",
+          "sha256": "acc782ab118bb8d49acf9d55ab607c3fd8f6b63b1f5c42cc0cd97f173474163d",
+          "bytes": 4244
+        },
+        {
+          "name": "theorem_spatial_cadrs_bg.wasm",
+          "sha256": "c1d9a6869ecb89354b64caf4da00852061dfe1126886ac1020a172a9bfc5e4a7",
+          "bytes": 14798534
+        },
+        {
+          "name": "theorem_spatial_cadrs_bg.wasm.d.ts",
+          "sha256": "fff51bcd09a689298c0b1942e6aa2e219d02b614bf5e85e3f7ae5ad7da0cc875",
+          "bytes": 1433
+        }
+      ],
+      "upstream": null,
+      "provenance": {
+        "repository": "Theoremrs/Theorem-UI",
+        "commit": "424d4059fc98c46b982c4fcf6b10ff4ab9b48f71",
+        "run": {
+          "id": "49640921015",
+          "attempt": "1",
+          "workflow": "CAD WebAssembly"
+        }
+      }
     },
     "studio": {
       "inputId": "c9c8ede4d19e1468f6c9201130128d6b46cf1bd04a5e99b26021ded87fcd1115",
       "qualificationId": "2f322a6c2b9893504bfc074b394752d7557e343bf89380db3ac7e7ef1b258121",
       "abi": 1,
-      "releaseId": null
+      "releaseId": "38fd8dfd54e6a62e007d6e93e64fe612",
+      "manifestSha256": "3c93cac49ff963ebef10847ced942c303ee96a2672e7fb6812005031fcca3330",
+      "files": [
+        {
+          "name": "theorem_studio.js",
+          "sha256": "a134eef3e6899068787afc3b9078d2e2e72d5a5e72cc4214bc2e6b845342dcfe",
+          "bytes": 16809
+        },
+        {
+          "name": "theorem_studio_bg.wasm.gz",
+          "sha256": "cefe78661b214dcff4dfc1bedf25e1b4e25a11eaa90828848cf9407cf167807c",
+          "bytes": 11734084
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/netrondev/cadrs",
+        "rev": "ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec"
+      },
+      "provenance": {
+        "repository": "Theoremrs/Theorem-UI",
+        "commit": "424d4059fc98c46b982c4fcf6b10ff4ab9b48f71",
+        "run": {
+          "id": "49640921015",
+          "attempt": "1",
+          "workflow": "CAD WebAssembly"
+        }
+      }
     }
   }
 }
