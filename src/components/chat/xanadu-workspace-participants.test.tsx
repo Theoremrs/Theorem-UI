@@ -329,7 +329,7 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
     const restoreFake = restore
     restore = () => {
       window.fetch = fakeFetch
-      restoreFake?.()
+      restoreFake()
     }
     const { container } = await mountWorkspace()
     const allow = await waitFor(() =>
