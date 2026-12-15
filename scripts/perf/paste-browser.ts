@@ -202,6 +202,8 @@ try {
     }
   }
   report.summaryMedianMs = summary
+  report.flushStats = await page.evaluate(() => (window as any).__bench.flushStats())
+  console.log('flushStats', JSON.stringify(report.flushStats))
   report.console = consoleLines.filter((l) => !l.startsWith('debug'))
   console.log(JSON.stringify(summary, null, 1))
 } finally {

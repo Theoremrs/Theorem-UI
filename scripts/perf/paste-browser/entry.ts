@@ -114,6 +114,8 @@ async function main() {
     mount: { blocks: binding.editor.blocks.getBlocksCount(), loadMs: tLoaded - t0, mountMs: tMounted - tLoaded, toPaintMs: tMountPaint - t0 },
     domText,
     pageText,
+    /** How the binding's explicit flushes (undo, redo) found their work: changed blocks only, or every block. */
+    flushStats: () => binding.flushStats(),
     /** Put the caret at the end of a block, as a click there would. */
     caretAtEnd(id: string) {
       const element = editableOf(id)

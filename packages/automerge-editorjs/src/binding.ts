@@ -74,6 +74,12 @@ export interface PageBinding {
   readonly editor: EditorLike
   /** Write whatever the DOM holds that the page does not, now (before an undo, a save, a test read). */
   flush(): void
+  /**
+   * How explicit flushes found their work: `incremental` read only the blocks the DOM showed changing;
+   * `full` read every block because a change could not be placed in one (counted, so a regression to
+   * whole-page reads is visible).
+   */
+  flushStats(): { incremental: number; full: number }
   destroy(): void
 }
 
@@ -100,6 +106,13 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   let ready = false
   let flushing = false
   let lastLocal = 0
+  // What the person changed in the DOM since the last flush, from a MutationObserver (immediate, unlike
+  // Editor.js's 400 ms batched events): blocks whose content changed, whether the block list itself
+  // changed, and whether some change could not be placed in a block (then an explicit flush reads all).
+  const dirty = new Set<string>()
+  let structureDirty = false
+  let unplaced = false
+  const stats = { incremental: 0, full: 0 }
 
   const editor: EditorLike = new EditorJS({
     holder,
@@ -116,6 +129,29 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   await editor.isReady
   ready = true
   const blocks = editor.blocks
+
+  // Editor.js draws each block as a `.ce-block[data-id]` child of the redactor.
+  const redactor = holder.querySelector<HTMLElement>('.codex-editor__redactor') ?? holder
+  const blockOf = (node: Node | null): string | null => {
+    const element = node instanceof Element ? node : (node?.parentElement ?? null)
+    const block = element?.closest<HTMLElement>('.ce-block[data-id]')
+    return block !== null && block !== undefined && redactor.contains(block) ? (block.dataset.id ?? null) : null
+  }
+  /** Mark what these DOM records changed. */
+  const absorb = (records: MutationRecord[]) => {
+    for (const record of records) {
+      // The block list changed, or the change was in a block that has since left the view.
+      if (record.target === redactor || !redactor.contains(record.target)) {
+        structureDirty = true
+        continue
+      }
+      const id = blockOf(record.target)
+      if (id === null) unplaced = true
+      else dirty.add(id)
+    }
+  }
+  const observer = new MutationObserver(absorb)
+  observer.observe(redactor, { childList: true, subtree: true, characterData: true })
 
   const editorOrder = (): string[] => {
     const ids: string[] = []
@@ -163,6 +199,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
 
   /** Text and marks of one block: DOM -> page. */
   const syncContent = (id: string) => {
+    dirty.delete(id)
     const block = blocks.getById(id)
     if (block === null || !known(id)) return
     if (toolFor(blockView(session.doc, id).kind) === 'pageUnknown') return
@@ -185,16 +222,17 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   }
 
   /**
-   * Everything the person did since the last flush: DOM -> page. Editor.js reports edits after a debounce,
-   * so `all` also reads every block's content, for callers that must not miss the last keystrokes (undo).
+   * Everything the person did since the last flush: DOM -> page. Editor.js reports edits after a 400 ms
+   * batch, so `all` (undo, redo, save: callers that must not miss the last keystrokes) also takes what the
+   * DOM observer saw change, and reads only those blocks. It reads every block only when a change could
+   * not be placed in one.
    */
   function flush(all: boolean): void {
+    absorb(observer.takeRecords())
     const events = pending
     pending = []
     flushing = true
     try {
-      const order = editorOrder()
-      const inEditor = new Set(order)
       const changed = new Set<string>()
       let structure = false
       for (const event of events) {
@@ -203,42 +241,20 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         if (event.type === 'block-removed') structure = true
         changed.add(id)
       }
-      // Removed by the person: trashed, never deleted. A block the page already hides needs nothing.
-      // Editor.js reports a removal only after its 400 ms batch window, so an explicit flush (`all`: before
-      // an undo, a redo, a save) trashes every visible block the editor no longer holds without waiting
-      // for the event: the binding draws every visible block synchronously, so a missing one was removed.
-      const visible = outline(session.doc).ordered.map(([id]) => id)
-      for (const id of visible) {
-        if (!inEditor.has(id) && known(id) && (all || changed.has(id))) {
-          localStep()
-          session.trashBlock(id)
-        }
+      // An explicit flush (undo, redo, save) must not miss what Editor.js has not reported yet: it takes
+      // what the observer saw, and reads every block only when a change could not be placed in one.
+      const full = all && unplaced
+      if (all) {
+        if (full) stats.full += 1
+        else stats.incremental += 1
+        for (const id of dirty) changed.add(id)
+        if (structureDirty || full) structure = true
+        dirty.clear()
+        structureDirty = false
+        unplaced = false
       }
-      // Added or moved by the person, in editor order so each one's neighbour is already placed.
-      for (let index = 0; index < order.length; index += 1) {
-        const id = order[index] as string
-        const previous = order[index - 1]
-        const next = order[index + 1]
-        if (!known(id)) {
-          const block = blocks.getById(id)
-          const kind = block?.name === 'header' ? 'heading' : 'paragraph'
-          const { parent, placement } = placementAfter(previous, next)
-          localStep()
-          session.createBlock(id, { kind, ...(kind === 'heading' ? { attrs: { level: 2 } } : {}) }, parent, placement)
-          changed.add(id)
-          structure = true
-        } else if (changed.has(id) && structure) {
-          const now = outline(session.doc).ordered.map(([visibleId]) => visibleId)
-          const at = now.indexOf(id)
-          const pageBefore = now[at - 1]
-          if (pageBefore !== previous) {
-            const { parent, placement } = placementAfter(previous, next)
-            localStep()
-            session.moveBlock(id, parent, placement)
-          }
-        }
-      }
-      for (const id of all ? editorOrder() : changed) syncContent(id)
+      if (structure) flushStructure(all, changed)
+      for (const id of full ? editorOrder() : changed) syncContent(id)
       if (structure) reconcile(new Set(), true)
     } catch (error) {
       report(error)
@@ -247,25 +263,85 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     }
   }
 
+  /** Blocks the person added, removed or moved: DOM -> page. Reads the block list, never block content. */
+  function flushStructure(all: boolean, changed: Set<string>): void {
+    const order = editorOrder()
+    const inEditor = new Set(order)
+    // Removed by the person: trashed, never deleted. A block the page already hides needs nothing.
+    // Editor.js reports a removal only after its 400 ms batch window, so an explicit flush (`all`: before
+    // an undo, a redo, a save) trashes every visible block the editor no longer holds without waiting
+    // for the event: the binding draws every visible block synchronously, so a missing one was removed.
+    const visible = outline(session.doc).ordered.map(([id]) => id)
+    for (const id of visible) {
+      if (!inEditor.has(id) && known(id) && (all || changed.has(id))) {
+        localStep()
+        session.trashBlock(id)
+      }
+    }
+    // Added or moved by the person, in editor order so each one's neighbour is already placed. The page's
+    // order is read again only after a write changed it.
+    let pageOrder: string[] | null = null
+    for (let index = 0; index < order.length; index += 1) {
+      const id = order[index] as string
+      const previous = order[index - 1]
+      const next = order[index + 1]
+      if (!known(id)) {
+        const block = blocks.getById(id)
+        const kind = block?.name === 'header' ? 'heading' : 'paragraph'
+        const { parent, placement } = placementAfter(previous, next)
+        localStep()
+        session.createBlock(id, { kind, ...(kind === 'heading' ? { attrs: { level: 2 } } : {}) }, parent, placement)
+        changed.add(id)
+        pageOrder = null
+      } else if (changed.has(id)) {
+        pageOrder ??= outline(session.doc).ordered.map(([visibleId]) => visibleId)
+        const pageBefore = pageOrder[pageOrder.indexOf(id) - 1]
+        if (pageBefore !== previous) {
+          const { parent, placement } = placementAfter(previous, next)
+          localStep()
+          session.moveBlock(id, parent, placement)
+          pageOrder = null
+        }
+      }
+    }
+  }
+
   /** Remote and undo changes: page -> DOM, touching only what changed. */
   function reconcile(changed: Set<string>, structure: boolean): void {
+    // What the person did before this change is theirs to flush; what this draws is not.
+    absorb(observer.takeRecords())
+    try {
+      draw(changed, structure)
+    } finally {
+      observer.takeRecords()
+    }
+  }
+
+  function draw(changed: Set<string>, structure: boolean): void {
     if (structure) {
       const wanted = outline(session.doc).ordered.map(([id]) => id)
       const keep = new Set(wanted)
       // Hidden now (trashed, or under a trashed parent): out of the view, still in the page.
       const order = editorOrder()
       for (let index = order.length - 1; index >= 0; index -= 1) {
-        if (!keep.has(order[index] as string)) blocks.delete(index)
+        if (!keep.has(order[index] as string)) {
+          blocks.delete(index)
+          order.splice(index, 1)
+        }
       }
+      // `order` follows every insert and move below, so the view's order is read once, not per block.
       for (let index = 0; index < wanted.length; index += 1) {
         const id = wanted[index] as string
         // Looked up in the view's own order: asking Editor.js for an absent id logs a warning.
-        const at = editorOrder().indexOf(id)
+        const at = order.indexOf(id)
         if (at < 0) {
           const { tool, data } = blockData(session, id)
           blocks.insert(tool, data, undefined, index, false, false, id)
+          order.splice(index, 0, id)
         } else if (at !== index) {
           blocks.move(index, at)
+          order.splice(at, 1)
+          order.splice(index, 0, id)
         }
       }
       // Editor.js keeps one empty block in an empty editor; it is not the page's.
@@ -302,8 +378,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   /** Replace a contenteditable's markup and put the caret back where the person's text is. */
   function patchInPlace(element: HTMLElement, html: string, id: string): void {
     if (element.innerHTML === html) return
-    const before = fromElement(element).text
     const caret = caretOffset(element)
+    // The text before the patch matters only for moving a caret that is in this block.
+    const before = caret === null ? '' : fromElement(element).text
     element.innerHTML = html
     if (caret === null) return
     const after = blockView(session.doc, id).text
@@ -344,7 +421,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   return {
     editor,
     flush: () => flush(true),
+    flushStats: () => ({ ...stats }),
     destroy() {
+      observer.disconnect()
       holder.removeEventListener('keydown', onKey, true)
       unsubscribe()
       editor.destroy()

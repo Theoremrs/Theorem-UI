@@ -100,4 +100,48 @@ describe('mounted binding', () => {
     expect(blockView(session.doc, 'c').text).toBe('» child')
     expect(element.textContent).toBe('» child')
   })
+
+  test('an explicit flush reads only the blocks the DOM showed changing, and undo keeps the last keystrokes', async () => {
+    const session = new PageSession(loadPage(bytes, 'person'))
+    const { holder, binding } = await mount(session)
+    const original = blockView(session.doc, 'a').text
+    const element = contentOf(holder, 'a') as HTMLElement
+    // Typed, and not yet reported by Editor.js (its batch is 400 ms): the undo's flush must still see it.
+    element.textContent = `${original} typed`
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+    expect(blockView(session.doc, 'a').text).toBe(original)
+    expect(element.textContent).toBe(original)
+    expect(binding.flushStats()).toEqual({ incremental: 1, full: 0 })
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true }))
+    expect(blockView(session.doc, 'a').text).toBe(`${original} typed`)
+    expect(binding.flushStats()).toEqual({ incremental: 2, full: 0 })
+  })
+
+  test('a block removed before Editor.js reports it is trashed by an explicit flush without a full read', async () => {
+    const session = new PageSession(loadPage(bytes, 'person'))
+    const { holder, binding } = await mount(session)
+    const ids = [...holder.querySelectorAll<HTMLElement>('.ce-block')].map((el) => el.dataset.id)
+    binding.editor.blocks.delete(ids.indexOf('b'))
+    binding.flush()
+    expect(outline(session.doc).ordered.map(([id]) => id)).not.toContain('b')
+    expect(session.doc.blocks.b).toBeDefined()
+    expect(binding.flushStats()).toEqual({ incremental: 1, full: 0 })
+  })
+
+  test('a change the observer cannot place in a block makes the next explicit flush read every block, counted', async () => {
+    const session = new PageSession(loadPage(bytes, 'person'))
+    const { holder, binding } = await mount(session)
+    const redactor = holder.querySelector('.codex-editor__redactor') as HTMLElement
+    const stray = document.createElement('div')
+    redactor.append(stray)
+    binding.flush()
+    expect(binding.flushStats()).toEqual({ incremental: 1, full: 0 })
+    stray.textContent = 'not a block'
+    const element = contentOf(holder, 'c') as HTMLElement
+    element.textContent = 'child edited'
+    binding.flush()
+    expect(binding.flushStats()).toEqual({ incremental: 1, full: 1 })
+    expect(blockView(session.doc, 'c').text).toBe('child edited')
+    stray.remove()
+  })
 })

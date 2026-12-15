@@ -40,6 +40,11 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
   `insertText` into the block before plus a `trashBlock`. Both go through the session, as one undo step.
   Editor.js reports a removed block only after its 400 ms batch, so an explicit flush (before undo, redo
   or save) trashes every visible block the editor no longer holds without waiting for that event.
+- An explicit flush reads only what changed. A MutationObserver on the editor marks each block whose DOM
+  changed, and the block list when blocks were added, removed or moved; the flush parses those blocks and
+  nothing else. It parses every block only when a change could not be placed in one, and counts that
+  (`binding.flushStats()`: `incremental` / `full`). Drawing a remote or undo change reads the view's block
+  order once, not per block.
   The moved text is new characters, so comments anchored to it do not follow (OD-NC-03, undecided).
 - `projection.ts` (prototype, TR-NC-015): projection-first opening. `DeferredPage.subscribe` reports the
   phase, the revision and the refusal code while projected. `projectPage` reads a page's visible
