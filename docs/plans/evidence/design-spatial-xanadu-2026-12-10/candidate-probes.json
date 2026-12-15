@@ -1,0 +1,1693 @@
+{
+  "schema": "theorem.acceptance.report/1",
+  "created_at": "2026-12-11T20:03:56.346328+00:00",
+  "authority_grade": "reported/diagnostic",
+  "feature_acceptance": "human-not-assessed",
+  "release_authorization": "not-assessed",
+  "scope": "selected-executable-probes",
+  "probe_status": "passed",
+  "full_criteria_status": "not-run",
+  "seed": 215,
+  "scenarios": [
+    {
+      "id": "CDF12-A01",
+      "name": "Constructive proportions and layout",
+      "requirements": [
+        "CDF12-R03",
+        "CDF12-R04",
+        "CDF12-R05",
+        "CDF12-R09",
+        "CDF12-R10",
+        "CDF12-R11"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Expression-language invalid-input/cycle corpus",
+          "status": "not-run"
+        },
+        {
+          "name": "Resize stability and repeated reconciliation",
+          "status": "not-run"
+        },
+        {
+          "name": "Changed authored proportional coefficients beyond this fixed specimen",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "213f14473e2f409e1b34f87dcedb5788522c793cd9832b83adb862f60512322b",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "51617b6424975f43d29de148f98e48b53e770f5e74b3993a1cf9d7c16b794a54",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-02",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-02/measurement.json",
+              "sha256": "7e7e5f307d85ae82b79da79571c3c3c15c6511bf2b11dbf1e63b58c883441c34",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-02/capture.png",
+              "sha256": "87a5f48a78298c411bacfd4e81bf01e9e6dafaef4d875038ebf05b3c705d83f3",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-03",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-03/measurement.json",
+              "sha256": "757f08a7a23f2515eceae2058ae0f837ce0c232365f189bc265180c59d3c3ae2",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-03/capture.png",
+              "sha256": "81286438d452e44917c40a2094260ea2df1e38f48f7efd90e62e0a22b71fcaa0",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-04",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-04/measurement.json",
+              "sha256": "e5422b4dd913b89515ff375204ef702bcd1bc5d7845ade779f31ec501cc2b822",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-04/capture.png",
+              "sha256": "162b63e260d0d80dec12585ba67d042e2ff447103e6750d5337b0ea5a6ce8784",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-05",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-05/measurement.json",
+              "sha256": "dfa4596a3b6aaed0ee5f3f03333e4c36ab89a2bdd91cd58b0d39cd176ca7ead8",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-05/capture.png",
+              "sha256": "7982422effb1cda34676ceeee7830f36722da170776dce83d6d1eebd78fe1c65",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-06",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-06/measurement.json",
+              "sha256": "8749a2189e71ea3019751b650f9724d38ace7f8b219a539e138abdfb620badf4",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-06/capture.png",
+              "sha256": "25f4f66b39a71a0c42e528d5d00b5082186f3e4da508fafc121a2b34492a52e6",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-07",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-07/measurement.json",
+              "sha256": "82e4bdc5b4226a30aa9c98860094cb2efe1f5ed9f0d7e311db8f3eb0a329fd34",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-07/capture.png",
+              "sha256": "a7fa3e2cc7f6726a5b913a5b0bdc9e8e795b06b817609d074483e7ebad43cae1",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-08",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-08/measurement.json",
+              "sha256": "060cb33c9ff0b7ffb8fa1a2afa935b3cb0bb90ca69b0edade3647ab024cbd3a4",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-08/capture.png",
+              "sha256": "d985dfc5a045ec319858a15703b0778c1ccd336bae21b1ef89108d295d3fb95d",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-09",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-09/measurement.json",
+              "sha256": "2188f6bc1724a85298f854af978a1610ab7233fbf53ae2d75c21e72936ee8214",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-09/capture.png",
+              "sha256": "c7cf1d95f3246d392c0b4ea7e455e8ff80340cdb6c3af350a2bbc66fd2346797",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-10",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-10/measurement.json",
+              "sha256": "7a411ec5add76174b883797a267fe2df74247a89ee2bb11658b0ea2d70ff7b03",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-10/capture.png",
+              "sha256": "e8994d80cfc6803414c6cd89b2d12f5e21a3253c7d6e5c4057575a5751816a4c",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-11",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-11/measurement.json",
+              "sha256": "5ab55e67261a52f33037ca1dce21e88f52f47de7aab1d3b37a12d4397a10cf14",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-11/capture.png",
+              "sha256": "151726dd0c61dcc6a516a4f777cc26e901387a7e5b7e1122e25b7bfcf91c35f6",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-12",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-12/measurement.json",
+              "sha256": "62bc2638bf6583a86b1c4726196c60ab45a86cb4f2067f61e52bbfad47a77fec",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-12/capture.png",
+              "sha256": "f490b7c7b298aa6b3c77209bcd7237b9e57a6ca2c27c0dce8b97ca408e8c2195",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "a06cdc04b2bb0496eeb5809649993a05b6d996846afd92d59049764c8c160d75",
+      "receipt_sha256": "82ee18903c836fd8b3ec348ff2e038f693018aa08fca8050bdab62640b7ad32a",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/CDF12-A01"
+    },
+    {
+      "id": "CDF12-A02",
+      "name": "Complete typography and actual font",
+      "requirements": [
+        "CDF12-R13",
+        "CDF12-R14",
+        "CDF12-R15"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Variable-font axes and wrapping",
+          "status": "not-run"
+        },
+        {
+          "name": "Declared missing-font fallback",
+          "status": "not-run"
+        },
+        {
+          "name": "Multilingual and bidirectional shaping",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "eeaee89dbcc053fa08c813d841359d8a896d476bc5fd01888e0facd31f478aed",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "font-run",
+              "path": "case-01/font-run.json",
+              "sha256": "234757c1335da6141d3067356d1082c7aee179ef42c2c622fa839aef304ab9a8",
+              "origin": "live",
+              "collector": "cdp-platform-fonts"
+            },
+            {
+              "kind": "font-asset",
+              "path": "case-01/specimen-font.ttf",
+              "sha256": "494a9c8817786531126dd245c93f8a85aa6afa405c7b8a2e45b667538470ce7a",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "acdfd4076c860f209f102fe687de4a33f55817927fa5c8896058f72f66ea4116",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-02",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-02/measurement.json",
+              "sha256": "c3893fa7dda86f0e6d4a53ec569811aab7a31b96abca85b047bb11ab54b30691",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "font-run",
+              "path": "case-02/font-run.json",
+              "sha256": "234757c1335da6141d3067356d1082c7aee179ef42c2c622fa839aef304ab9a8",
+              "origin": "live",
+              "collector": "cdp-platform-fonts"
+            },
+            {
+              "kind": "font-asset",
+              "path": "case-02/specimen-font.ttf",
+              "sha256": "494a9c8817786531126dd245c93f8a85aa6afa405c7b8a2e45b667538470ce7a",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-02/capture.png",
+              "sha256": "203edd1afe155488b5527b1f219fd605e056569a87b4ee6885b4660feb898515",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-03",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-03/measurement.json",
+              "sha256": "6e7a369d835713eb4c2ce8bb0039cd1bd7907ab69114f973dbf47aa1bbed1996",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "font-run",
+              "path": "case-03/font-run.json",
+              "sha256": "234757c1335da6141d3067356d1082c7aee179ef42c2c622fa839aef304ab9a8",
+              "origin": "live",
+              "collector": "cdp-platform-fonts"
+            },
+            {
+              "kind": "font-asset",
+              "path": "case-03/specimen-font.ttf",
+              "sha256": "494a9c8817786531126dd245c93f8a85aa6afa405c7b8a2e45b667538470ce7a",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-03/capture.png",
+              "sha256": "28fb6ae58a8b4fb90c6f079266a80ced9e74dc644f0fb054242e3bf9bf1f61f3",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-04",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-04/measurement.json",
+              "sha256": "c4610a58cb3b0db804e54a9fb90f590565038615d72880a134e171c2c16dd902",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "font-run",
+              "path": "case-04/font-run.json",
+              "sha256": "dfa1549f1ba6afecc2c30702e19ba711b41fb8559505c5924d248d8a380350aa",
+              "origin": "live",
+              "collector": "cdp-platform-fonts"
+            },
+            {
+              "kind": "font-asset",
+              "path": "case-04/specimen-font.ttf",
+              "sha256": "2ad83f2446566c5ecf7c261cc07884a5d5f71965b5df8fd7bb809f83a42bf470",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-04/capture.png",
+              "sha256": "00e31e08b30051ef22105f8d69c1940d07d3c8d832546c4a6e3b5e8e7aabba5b",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-05",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-05/measurement.json",
+              "sha256": "1ef01b1e9933baf6bf253d495f5848bd2b793a0b955ef6eddecab5e522d767b1",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "font-run",
+              "path": "case-05/font-run.json",
+              "sha256": "dfa1549f1ba6afecc2c30702e19ba711b41fb8559505c5924d248d8a380350aa",
+              "origin": "live",
+              "collector": "cdp-platform-fonts"
+            },
+            {
+              "kind": "font-asset",
+              "path": "case-05/specimen-font.ttf",
+              "sha256": "2ad83f2446566c5ecf7c261cc07884a5d5f71965b5df8fd7bb809f83a42bf470",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-05/capture.png",
+              "sha256": "ba2f16ad5de56247c19b88027ad7f6042e06d28195a86530de7fe73684722b6b",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-06",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-06/measurement.json",
+              "sha256": "c69132c74e5ace5add8174ea50cdbd6b790904e9430bdc37876b312784715ab2",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "font-run",
+              "path": "case-06/font-run.json",
+              "sha256": "dfa1549f1ba6afecc2c30702e19ba711b41fb8559505c5924d248d8a380350aa",
+              "origin": "live",
+              "collector": "cdp-platform-fonts"
+            },
+            {
+              "kind": "font-asset",
+              "path": "case-06/specimen-font.ttf",
+              "sha256": "2ad83f2446566c5ecf7c261cc07884a5d5f71965b5df8fd7bb809f83a42bf470",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-06/capture.png",
+              "sha256": "a007179f1b823c14e236010cbd3a1bc3db3e4178b5a0a978e49a40b79296bdfa",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-07",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-07/measurement.json",
+              "sha256": "fe07663d326182c9073a6d47fdf2679fc69493bfa64e174e2248cead5e1f3f56",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "font-run",
+              "path": "case-07/font-run.json",
+              "sha256": "237f15d08ab9d3c57e1923ae8dc39dd06d2883dfafb901a3d1eda605126fc567",
+              "origin": "live",
+              "collector": "cdp-platform-fonts"
+            },
+            {
+              "kind": "font-asset",
+              "path": "case-07/specimen-font.ttf",
+              "sha256": "662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-07/capture.png",
+              "sha256": "5e21d8ac8a5372201101a5a36b54c83ada9f381d4a76506f48dc9a5d67430ca5",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-08",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-08/measurement.json",
+              "sha256": "67c9a4ba66376fcdcd6f5df0a7b268f0654badfd6597955c6524fc8a1bc1f67d",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "font-run",
+              "path": "case-08/font-run.json",
+              "sha256": "237f15d08ab9d3c57e1923ae8dc39dd06d2883dfafb901a3d1eda605126fc567",
+              "origin": "live",
+              "collector": "cdp-platform-fonts"
+            },
+            {
+              "kind": "font-asset",
+              "path": "case-08/specimen-font.ttf",
+              "sha256": "662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-08/capture.png",
+              "sha256": "233874d5bcf86a6ed999c8ea64ca96685b6c403eb2a40167e0c11ea3b6ec8c73",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-09",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-09/measurement.json",
+              "sha256": "1b2cea2f71d7e936eb3f25aa1944227ea84b311d75dc7330ae2515319cada198",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "font-run",
+              "path": "case-09/font-run.json",
+              "sha256": "237f15d08ab9d3c57e1923ae8dc39dd06d2883dfafb901a3d1eda605126fc567",
+              "origin": "live",
+              "collector": "cdp-platform-fonts"
+            },
+            {
+              "kind": "font-asset",
+              "path": "case-09/specimen-font.ttf",
+              "sha256": "662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-09/capture.png",
+              "sha256": "0dcdf292ccea2d64ebdc996da3cc34415269d60213ab42add0ff651bbb8be320",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "c0c62725904b12d7306d1199b97d1d193150f442c364de39fecb320ba916793e",
+      "receipt_sha256": "56816714b76a8704149d8f14983dbff24ea9431783a1aa5bb1e8c1f360d876d3",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/CDF12-A02"
+    },
+    {
+      "id": "CDF12-A03",
+      "name": "Enlargement, reflow and usable region",
+      "requirements": [
+        "CDF12-R16",
+        "CDF12-R22",
+        "CDF12-R27",
+        "CDF12-R29"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Text-spacing overrides and all named viewport profiles",
+          "status": "not-run"
+        },
+        {
+          "name": "Real pointer/assistive-technology/IME procedures",
+          "status": "not-run"
+        },
+        {
+          "name": "Native platform metrics",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "0170238c42810a335da01002d9ac71f33b7fc201606353cc73b22de9596a5dd4",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-01/event-trace.json",
+              "sha256": "11354564593b8eebcc6e38245c345bc3264ed133e1d905989dcaeac9a97f92bc",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "f38994559284cb52515d8ff759cc123f8bfe3f21d417b616ddbb60da0c9f06b9",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-02",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-02/measurement.json",
+              "sha256": "0be6d4f7c756747365c1993d1c00e743fa14fedb43dd3f8f36d35330933b9ff2",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-02/event-trace.json",
+              "sha256": "a8d5fd129d3d52b08e90bb72227d8da5898b3d0bd382a4a64795fdecaf6a69d9",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-02/capture.png",
+              "sha256": "a72b214640926094dfe9f5fa763df2ae5cc65a29317f854338eee16a8f4936e5",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-03",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-03/measurement.json",
+              "sha256": "06a843d2ed9d8b446a7e8d62f8706e5ecdd08ba878b4aae30d08f5c1d4bb21ee",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-03/event-trace.json",
+              "sha256": "d44d7b6c8bbb6bd9f7d1df428d413689ebd5ecbaa98cfecd103656e9d2adfdeb",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-03/capture.png",
+              "sha256": "bc109409ab82dfab0ccdb78f6e217ec7c5c4c6ea180ad3578b050c4c9213ecc9",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "38d904b2bf2fb060beafa93961054a7f9aed970cb5b2148a06d583840f270ff8",
+      "receipt_sha256": "271a7677ddfeb95f21cb2d1d2e155b60db9f52911ed4ec373ec6937fe1f870ec",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/CDF12-A03"
+    },
+    {
+      "id": "CDF12-A04",
+      "name": "Resolved color and material evidence",
+      "requirements": [
+        "CDF12-R17",
+        "CDF12-R18",
+        "CDF12-R19",
+        "CDF12-R20",
+        "CDF12-R23",
+        "CDF12-R24",
+        "CDF12-R25"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "OKLCH/gamut/interpolation reference vectors",
+          "status": "not-run"
+        },
+        {
+          "name": "Refractive displacement and moving-backdrop optical mechanism",
+          "status": "not-run"
+        },
+        {
+          "name": "Human glass character and full supported color gamut",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "536504c4f7dc1485a50f0a7bfda849aeac75e40e912514c8015c52f6c404e1a2",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "7190453108de2ddf849a78af3b6ec7aab633a392855bd9491aa75f5e5281c13b",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-02",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-02/measurement.json",
+              "sha256": "43e9ed752aa6914f50b02de990a5b7dbc6af04f9e1c073b063aff5767aaf35cd",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-02/capture.png",
+              "sha256": "d1982311dcef88d8904f9df470c949b805252e8d156b326a34546ccf592fe92f",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-03",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-03/measurement.json",
+              "sha256": "76c58ed8ae454e86662be3c5f44e6ec72acc0103595215a82f8a5573e2368003",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-03/capture.png",
+              "sha256": "67f47d43081f1953ed79d1cb48cb609f2ec2b3c04e47feb8f5211a63e18e5121",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-04",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-04/measurement.json",
+              "sha256": "7e9a12ac82bba91ea263e859e1c9af54c1474943deaf20ae598908c19acb71c1",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-04/capture.png",
+              "sha256": "9e27143a1fb45ee7cd098e9595f04f2af1f93136f7c3a8ae4e41291163b8a0b5",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-05",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-05/measurement.json",
+              "sha256": "e5390bf65825dd8eef6b72cbba0eeb1fce82fe9acc71e65d5d684cda00f64e64",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-05/capture.png",
+              "sha256": "449b90ed2d14f9dba6c9f0b146d5c554c5801c408f25af4b7ebf7f4aa1112da8",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-06",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-06/measurement.json",
+              "sha256": "b45725a09bae66a264d0bb14d58566c3d23c6e988aa6a1e648642defadb7c30a",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-06/capture.png",
+              "sha256": "47eef5cc32f82a27c9aa0fdb8a851bbb9da4799ec2aeab72bbad754083d7ac66",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-07",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-07/measurement.json",
+              "sha256": "2f9967c2539b255d3cd7dab46177c59e8008e6da0de40b835b3167af15203a0d",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-07/capture.png",
+              "sha256": "3891704af7d53775a148c99b549eead069b464639368aff18b36aadd2a563fed",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-08",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-08/measurement.json",
+              "sha256": "594a6b7fa5e98cf2345857fa701e9591588f476f861926bf277616b8d5be5fb4",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-08/capture.png",
+              "sha256": "21609918313365f2593b7713c050ed92100b8c29e4da47c8afd8cb1667beaee0",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "02e6384944815bbf481621669f95792f879cdef5ea51ae1cbcced7fd470bc2c1",
+      "receipt_sha256": "2da17986bd7f38b5919938b6fa1f320e01e088cf44cf55d5c391280df4e06489",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/CDF12-A04"
+    },
+    {
+      "id": "CDF12-A05",
+      "name": "Independent profile and density controls",
+      "requirements": [
+        "CDF12-R06",
+        "CDF12-R07",
+        "CDF12-R08",
+        "CDF12-R26"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Full inheritance/reset/failed-commit corpus",
+          "status": "not-run"
+        },
+        {
+          "name": "Scoped portals and semantic-role completeness",
+          "status": "not-run"
+        },
+        {
+          "name": "All profile dimensions beyond density/text scale",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "d550eb4c8705054a17087fc81126c256039f8662f91c2a9fed953bba6d0187a6",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "owner-readback",
+              "path": "case-01/owner-readback.json",
+              "sha256": "163d9ffbbb60dc2749736c6f6afd79e6e166d574a060b32b913facd269e84089",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-01/event-trace.json",
+              "sha256": "b8406da5de31b0d68a3c35c6df1dedc4f7557c7561fc7623993a7dd10335c6d8",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "68b217fb91fe7c9b0388122cd3d10bec5da9d743f66c4a6aff349ca6f6f6179f",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "efab795f0bc6647e03cea84934244574f3a776e1ee7ba987843eca9352ceca25",
+      "receipt_sha256": "437bcd93816ed3afc50e8d02537c2b81a5cfe2c6aec97954e2878e6896c482f3",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/CDF12-A05"
+    },
+    {
+      "id": "CDF12-A06",
+      "name": "Semantic role coverage and component behavior",
+      "requirements": [
+        "CDF12-R02",
+        "CDF12-R30",
+        "CDF12-R31",
+        "CDF12-R33"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Full interface route/component/portal census",
+          "status": "not-run"
+        },
+        {
+          "name": "Complete approved component anatomy",
+          "status": "not-run"
+        },
+        {
+          "name": "Native parity and source-adoption fidelity",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "9584c0242ca7cf1cc584b5a4d7f1d480add48aec8a3c3b6eed52097714cce7e4",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-01/event-trace.json",
+              "sha256": "774f8ef12ebd8a587f537906440b3e8cd60d7bfd8381eb15de423367f788d639",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "fb966ca5df533e54ffe417269969de6611ed7f5b4e00f4cd20a72a45f06adb3f",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "719bcbb9e53495bf0db1aa964f56580449862a9a007ab711561192d140aad83d",
+      "receipt_sha256": "93eb6af9f78f1c5f96ec5174151ed5137119feb00965d5eaa556ce066f1db523",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/CDF12-A06"
+    },
+    {
+      "id": "SSX10-A01",
+      "name": "Coordinate projection and roundtrip",
+      "requirements": [
+        "SSX10-R05",
+        "SSX10-R10"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Independent analytic ray/plane intersection",
+          "status": "not-run"
+        },
+        {
+          "name": "Resize and changed internal raster-scale sweeps",
+          "status": "not-run"
+        },
+        {
+          "name": "Offscreen/occluded picking corpus",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "236ab825fba6b38b4dfbf5fef7334667248a6ec25e72fcbcd4d67ad97ae47e1b",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-01/event-trace.json",
+              "sha256": "bd34b5e8f20ee0118d9e8232eb8d653382b0028b27f46e72a26468334ce6427e",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "d009af63a064c149cf459ac57f4048171b9b69f83c3bbe02ab64604b7724cc2e",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-02",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-02/measurement.json",
+              "sha256": "4e660843aac4e0a5677a1a5e3747cf7bec3e349dd30138b36781b661541f14cc",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-02/event-trace.json",
+              "sha256": "841295ec71a478c2a4396c2ec9c2145a021cde92daf0e82988e44979937e7ce6",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-02/capture.png",
+              "sha256": "cdd4d8524177f894dde0a15e7bc363bafdb9fb6d39754ac51b40293d921ee71b",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-03",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-03/measurement.json",
+              "sha256": "dfedc681649a43fcbd298f2e978884c3115d07f96790f1a55971d63e0eef7816",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-03/event-trace.json",
+              "sha256": "ea978702861965d4daf372e592fdfe2a84b46ab73609cae08ad7dfbb1c86f211",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-03/capture.png",
+              "sha256": "7d048dc0e008882dad475b5e1dab873ab4686b2108edc9f5ab62c94fef611f48",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-04",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-04/measurement.json",
+              "sha256": "1ad1e0fe4740234b4c69dbb93ffce6bdf2057d52ef01df96a2346645910c24d9",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-04/event-trace.json",
+              "sha256": "8a491ba24c92266bbb835cf37aea6e45a7f1e1462580818b0cd91edb9a8e04e1",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-04/capture.png",
+              "sha256": "99a9aa7fa401622077ad0ceb15deff6bde0b36655794499bc8c23a7e6c00cc1c",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-05",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-05/measurement.json",
+              "sha256": "a31d1e914bf3c8f450a8187ddbc2b01c723c97da5212dae6c9a1aeb7aa036eaa",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-05/event-trace.json",
+              "sha256": "5159ee6a2602bb90de2385346244c5db7d0673c5c78ea426442a3fdfacadddca",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-05/capture.png",
+              "sha256": "f0838b21cb3085e2e11682b5c86bf4bec28cdc6017a56afc16e26fc5aaccd136",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        },
+        {
+          "case_id": "case-06",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-06/measurement.json",
+              "sha256": "b78bb8b7dea0d9e5f64e503bcefc75f0c4415357ceba03a2bfd18985b3cfe279",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-06/event-trace.json",
+              "sha256": "9e59e44b43bbf1f3350893723afda662ea952a38a88c3394e32a269de69d4a81",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-06/capture.png",
+              "sha256": "8ff3456fe0751a0b69159af4d3972a58c242611a6cda62b14fd8192c7edf9a8e",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "63bec257bd400e63bc791d2c91e27fe2910f00ae516d51eb5c760ac6ff0b53bc",
+      "receipt_sha256": "5eae8b9d87ed319ca4e1e2121523dc68dcc8e3cc1df17cd7dbe64271137ed92a",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/SSX10-A01"
+    },
+    {
+      "id": "SSX10-A02",
+      "name": "Orbit and placement versus domain edits",
+      "requirements": [
+        "SSX10-R03",
+        "SSX10-R06"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Captured grid/object parallax and occlusion",
+          "status": "not-run"
+        },
+        {
+          "name": "Projection switch and presentation-local rotation",
+          "status": "not-run"
+        },
+        {
+          "name": "Picking feedback during orbit",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "184015937cbfd37e7b638b0c9dca944f8feba8f51aea261bc40e3aa5a60a6707",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "owner-readback",
+              "path": "case-01/owner-readback.json",
+              "sha256": "141786348332001589307b6f874c3b737d422c26b67ffcbfada029134535b153",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-01/event-trace.json",
+              "sha256": "e70c1c1e680d3a37cd8c1a27cb7ac49102b7c16ead8078a571e7d1bdfd13fb35",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "cbcf359347182ef6b160a25ccc14cdcb2ba719521a13e22a5e2581a5c4267e2c",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "bde0144d5184014ee7c1aea7dc9a8dcfa827ac64fe8c9f9afd287dd0a57e121b",
+      "receipt_sha256": "d14a962fcc1e22d942a13ef96d120c8164a287c330d47b17ecb6bac2e3325643",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/SSX10-A02"
+    },
+    {
+      "id": "SSX10-A03",
+      "name": "Multiple views and persistence",
+      "requirements": [
+        "SSX10-R12",
+        "SSX10-R13"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Third flow view, reconnect and placement removal",
+          "status": "not-run"
+        },
+        {
+          "name": "Live runtime/session-owner preservation beyond recorded execution IDs",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "e1d582d0197bb2d568aa0321a9425558e75dc67ca8bd8bd769d95042fbfc814f",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "owner-readback",
+              "path": "case-01/owner-readback.json",
+              "sha256": "1cca3ddb094cf4f2c9b3c1e09ff0dbd0432d368b0b72f29b7ada7490c0e0b404",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-01/event-trace.json",
+              "sha256": "4b0b5798e5d0dd64dbfd7f7804b7a976731a469cfd6c145daff78effcc079610",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "484a840756ab6d597d8a87129420540b4967128c4e8a7fec6f4bbb86f512c0fd",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "4b324802a4624ed8a2275d5952b87c9036323d204f0cce9c9bae8275735c1f13",
+      "receipt_sha256": "070072ba44ec16153d7eca975d98c4f95e2672f2abea97f804bc155745943b23",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/SSX10-A03"
+    },
+    {
+      "id": "SSX10-A04",
+      "name": "Chat-to-canvas pinned source and draft",
+      "requirements": [
+        "SSX10-R14",
+        "SSX10-R15",
+        "SSX10-R20"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Multi-parent continuation",
+          "status": "not-run"
+        },
+        {
+          "name": "Space-to-flow return",
+          "status": "not-run"
+        },
+        {
+          "name": "Live terminal identity, keyboard and IME continuity",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "98ca52f44e1f7f556ea0226b0a177f2bf93687d1f6161fe63282c98dfb32be8b",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "owner-readback",
+              "path": "case-01/owner-readback.json",
+              "sha256": "d7bbfba0e8406f67eb1e690ed881b8f48c94c1133de281323ef5e27ee6512511",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-01/event-trace.json",
+              "sha256": "a68cc0f600ed599fa2ad7c40be74fe86e0d28ba6fedf4b7f0d3a72c917531666",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "eafae37e06cd756baef4653c72dd9e1dedc7915283ab28d0e6aa995a4ec1371f",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "3932cbd0809e134df583fbe994a49fd59e072b27c0d92a9be249b48e35a57d07",
+      "receipt_sha256": "0c442d5335e70f85f5a359b53817d9a53667ed3ae64fe41dc94a473d4a00e0d9",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/SSX10-A04"
+    },
+    {
+      "id": "SSX10-A05",
+      "name": "Exact stale selections and explicit execution",
+      "requirements": [
+        "SSX10-R09",
+        "SSX10-R10",
+        "SSX10-R11"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Camera-stale delayed action corpus",
+          "status": "not-run"
+        },
+        {
+          "name": "Distinct ambiguous-anchor recovery cases",
+          "status": "not-run"
+        },
+        {
+          "name": "Lost-acknowledgment replay and transactional guarantees",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "a6cb9b599eff7f72a1ba56479fa4cd78ead226110858773e8dc2e8b769e636f7",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "owner-readback",
+              "path": "case-01/owner-readback.json",
+              "sha256": "1e54779312cf0c6af060ad4e9ea2f647a488f484ac71d5ee72c5dad66885d0d3",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-01/event-trace.json",
+              "sha256": "a9059ae25bd4d608dd5b4e07dd6fb8b840883664ad42b14a5fa0f2368a3f4ea9",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "c4ab8a7365ecd7b994c38c127f10793e6a9265bf2d7c53dd637859e405081339",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "2854350c4031a5ee8b0e35ba93ae8d387b180b3f25b1e36d7cc1abca8e09ef00",
+      "receipt_sha256": "e36c1b30d8dca04d145f14d7e3c523fb836ccd98c11a092f0cc8b7e6323f4134",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/SSX10-A05"
+    },
+    {
+      "id": "SSX10-A06",
+      "name": "GPU loss and usable fallback",
+      "requirements": [
+        "SSX10-R21",
+        "SSX10-R24",
+        "SSX10-R26"
+      ],
+      "status": "passed",
+      "probe_status": "passed",
+      "criterion_status": "not-run",
+      "assertion_scope": "Bounded executable probe for part of this acceptance criterion; not full requirement discharge.",
+      "residual_subgates": [
+        {
+          "name": "Initially unavailable GPU backend qualification",
+          "status": "not-run"
+        },
+        {
+          "name": "Stale asynchronous completion after disposal",
+          "status": "not-run"
+        },
+        {
+          "name": "Each claimed native platform/backend qualification",
+          "status": "not-run"
+        }
+      ],
+      "cases": [
+        {
+          "case_id": "case-01",
+          "status": "passed",
+          "evidence": [
+            {
+              "kind": "measurement",
+              "path": "case-01/measurement.json",
+              "sha256": "3a4c927f61333d10b0ceef59e1037ef9f8c518ed954a14f33bc98b78c2ff6d5e",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "owner-readback",
+              "path": "case-01/owner-readback.json",
+              "sha256": "48b79b862d201b92567490e7b7d2c3744ffa1c1023888d88fa6084b55a9ac078",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "event-trace",
+              "path": "case-01/event-trace.json",
+              "sha256": "245c7fd57d81790e9fc21f203016ec0a22b14a2c67c358fb94c2b45a3869493d",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            },
+            {
+              "kind": "screenshot",
+              "path": "case-01/capture.png",
+              "sha256": "cb145b9dd4ad1ecf2b048aa97a4f1eec8aa282b2450d7f524ed40141d6f49d19",
+              "origin": "live",
+              "collector": "playwright-chrome/Google Chrome 158.0.8127.89"
+            }
+          ]
+        }
+      ],
+      "request_sha256": "d9375df44fd6b1802152540fcf7656ff510bc20d1551dd43e745b2f634af60bf",
+      "receipt_sha256": "09d07d039ff96a58af4c5ecbe47710e6b9803c9436b3d7490754e899cb9e2aa6",
+      "evidence_directory": "/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-cdf12-ssx10-run-8ayZ75/evidence-0c38a217-1e6b-47b0-82b8-fe895309af9d/SSX10-A06"
+    }
+  ],
+  "specifications": [
+    {
+      "id": "CDF12",
+      "version": "1.2",
+      "path": "../SPEC-THEOREM-COMPOSABLE-DESIGN-FRAMEWORK-1.2.md",
+      "sha256": "eabe0ae7150e6a9d823006700763890e40274a0b8c773cd162737b459433a848"
+    },
+    {
+      "id": "SSX10",
+      "version": "1.0",
+      "path": "../SPEC-THEOREM-SPATIAL-SURFACE-AND-XANADU-1.0.md",
+      "sha256": "42d79e09a5523a3697a27f264de1e67955e444fca28184ebb99fd35656afe3e4"
+    }
+  ],
+  "criteria_sha256": "60628e16783e6fab43daa2b128dc6065c2e50c9224f17fbddc74255f9c853868",
+  "manifest_sha256": "0673d4b0a005d323827e5426588812266e84764bd98702a19f81b76efbb32b63",
+  "runner_sha256": "b92b5d4d2a01e0a1533736e5b0e16fca5846032346905ff7c6f73245259afec1",
+  "human_gates": [
+    {
+      "id": "CDF12-HUMAN",
+      "status": "human-not-assessed",
+      "procedure": "Review proportion, typographic hierarchy, optical alignment, material readability, multi-script and fallback specimens in the real interface."
+    },
+    {
+      "id": "SSX10-HUMAN",
+      "status": "human-not-assessed",
+      "procedure": "Perform the CAD-to-graph and conversation-to-canvas tasks; judge object presence, navigation, focus, learnability and useful continuity."
+    }
+  ],
+  "residual_procedures": {
+    "CDF12": {
+      "ids": [
+        "CDF12-A07",
+        "CDF12-A08",
+        "CDF12-A09",
+        "CDF12-A10",
+        "CDF12-A11",
+        "CDF12-A12",
+        "CDF12-A13",
+        "CDF12-A14",
+        "CDF12-A15",
+        "CDF12-A16",
+        "CDF12-A17",
+        "CDF12-A18",
+        "CDF12-A19",
+        "CDF12-A20",
+        "CDF12-A21",
+        "CDF12-A22",
+        "CDF12-A23",
+        "CDF12-A24",
+        "CDF12-A25",
+        "CDF12-A26",
+        "CDF12-A27",
+        "CDF12-A28",
+        "CDF12-A29",
+        "CDF12-A30"
+      ],
+      "status": "not-run",
+      "procedure_owner": "CDF 1.2 specification acceptance matrix"
+    },
+    "SSX10": {
+      "ids": [
+        "SSX10-A07",
+        "SSX10-A08",
+        "SSX10-A09",
+        "SSX10-A10",
+        "SSX10-A11",
+        "SSX10-A12",
+        "SSX10-A13",
+        "SSX10-A14"
+      ],
+      "status": "not-run",
+      "procedure_owner": "SSX 1.0 specification acceptance matrix"
+    }
+  },
+  "coverage": {
+    "authored_executable_scenarios": 12,
+    "selected_scenarios": 12,
+    "unselected_scenarios": [],
+    "residual_procedure_count": 32,
+    "percentage": null,
+    "note": "Scenario counts are not requirement-conformance or feature-acceptance percentages."
+  },
+  "binding": {
+    "candidates": [
+      {
+        "repository": "Theoremrs/Theorem-UI",
+        "commit": "749edcc278a830dd5a69965cd60111e8be8a2212",
+        "build_id": "theorem-ui-worktree-749edcc278a8-dirty"
+      },
+      {
+        "repository": "netrondev/cadrs",
+        "commit": "ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec",
+        "build_id": "theorem-spatial-cadrs-wasm32-ac77606c3d56"
+      }
+    ],
+    "adapter": {
+      "id": "theorem-ui-signed-in-playwright-chrome-adapter",
+      "revision": "2.0.0",
+      "sha256": "3670e409fde5285c5cc71d8a74ff1f66d7945233f6120d01edf410cdc192276d"
+    },
+    "environment": {
+      "id": "darwin-arm64-chrome-webgl2-live-stack",
+      "platform": "darwin-arm64",
+      "host_version": "Google Chrome 158.0.8127.89",
+      "renderer": "webgl2"
+    }
+  },
+  "scenario_counts": {
+    "passed": 12
+  },
+  "observed_case_count": 45,
+  "passed_case_count": 45
+}

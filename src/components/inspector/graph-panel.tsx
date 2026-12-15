@@ -480,7 +480,11 @@ function WorkspaceGraphView({
   if (!model) return <Empty>Loading…</Empty>
   const shown = new Set(model.nodes.map((node) => node.kind))
   return (
-    <div className="relative h-full overflow-hidden">
+    <div
+      data-cdf-surface="graph-controls"
+      data-surface-role="canvas"
+      className="relative h-full overflow-hidden"
+    >
       <GraphCanvas
         model={model}
         focus={focus}

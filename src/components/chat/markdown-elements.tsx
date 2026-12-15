@@ -140,7 +140,7 @@ export function markdownElements(voice: MarkdownVoice) {
       <blockquote
         {...appearancePair('secondary', surface)}
         className={cn(
-          'aui-md-blockquote border-separator text-ink-muted border-s-2 ps-4',
+          'aui-md-blockquote border-ink/25 bg-ink/[0.025] text-ink-muted rounded-e-md border-s-2 py-1 ps-3.5 pe-3',
           className,
         )}
         {...props}
@@ -149,7 +149,7 @@ export function markdownElements(voice: MarkdownVoice) {
     ul: ({ node: _node, className, ...props }: Props<'ul'>) => (
       <ul
         className={cn(
-          'aui-md-ul marker:text-ink-faint ms-5 list-disc',
+          'aui-md-ul marker:text-ink-muted/75 ms-5 list-disc',
           className,
         )}
         {...props}
@@ -158,14 +158,14 @@ export function markdownElements(voice: MarkdownVoice) {
     ol: ({ node: _node, className, ...props }: Props<'ol'>) => (
       <ol
         className={cn(
-          'aui-md-ol marker:text-ink-faint ms-5 list-decimal',
+          'aui-md-ol marker:text-ink-muted marker:font-medium marker:tabular-nums ms-5 list-decimal',
           className,
         )}
         {...props}
       />
     ),
     li: ({ node: _node, className, ...props }: Props<'li'>) => (
-      <li className={cn('aui-md-li', className)} {...props} />
+      <li className={cn('aui-md-li ps-1', className)} {...props} />
     ),
     hr: ({ node: _node, className, ...props }: Props<'hr'>) => (
       <hr className={cn('aui-md-hr border-separator', className)} {...props} />

@@ -33,6 +33,7 @@ import {
 import {
   codingMessages,
   evidenceMessages,
+  semanticSourcesMessages,
   writingMessages,
 } from './fixtures/responses'
 import { ActivityView } from '@/components/activity/activity-view'
@@ -65,6 +66,10 @@ import { CommandPalette } from '@/components/shell/command-palette'
 import { ChatShell } from '@/components/shell/chat-shell'
 import { LifeBackdrop } from '@/components/life/life-backdrop'
 import { GlassCompareStory } from './glass-compare'
+import {
+  Cdf12Ssx10ProbeHarnessStory,
+  SpatialXanaduStudioStory,
+} from './spatial-xanadu-story'
 import {
   WorkbenchBranchesStory,
   WorkbenchChangesStory,
@@ -1753,6 +1758,10 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'assistant-math': MathStory,
   'assistant-present': PresentStory,
   'response-evidence': responseStory(evidenceMessages, 'story-response-evidence'),
+  'response-sources-semantic': responseStory(
+    semanticSourcesMessages,
+    'story-response-sources-semantic',
+  ),
   'response-coding': responseStory(codingMessages, 'story-response-coding'),
   'response-writing': responseStory(writingMessages, 'story-response-writing'),
   'assistant-context-usage': ContextUsageStory,
@@ -1911,4 +1920,6 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'cpu-gpu-measured': () => <NotebookStory id="cpu-gpu-measured" />,
   'cpu-gpu-awaiting-gpu': () => <NotebookStory id="cpu-gpu-awaiting-gpu" />,
   'cpu-gpu-model': () => <NotebookStory id="cpu-gpu-model" />,
+  'spatial-xanadu-studio': SpatialXanaduStudioStory,
+  'cdf12-ssx10-harness': Cdf12Ssx10ProbeHarnessStory,
 }

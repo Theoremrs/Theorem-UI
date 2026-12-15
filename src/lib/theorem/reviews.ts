@@ -1,6 +1,7 @@
 // SOURCING: @tanstack/react-query and @tanstack/react-pacer (the debounced draft save) over lib/theorem/passthrough (the Reviews routes in docs/plans/thread-organization-and-review.md, which the vendored SDK has no client for yet), zustand for the dock's open function, as lib/theorem/delegations. The review's rules are translated from mikecann/threadbear@78b77e1 runner/src/reviews.ts (MIT, Mike Cann); Theorem enforces them.
 import { useDebouncer } from '@tanstack/react-pacer/debouncer'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useFileSrc } from '@/hooks/use-attachment-src'
 import { create } from 'zustand'
@@ -162,6 +163,43 @@ function usePutReview() {
     },
     [client],
   )
+}
+
+export type CreateReviewShot =
+  | { title?: string; uploadId: string }
+  | { title?: string; artifactId: string; artifactRevision: string }
+
+export type CreateReviewInput = {
+  title: string
+  note?: string
+  options: Array<
+    Omit<ReviewOption, 'id' | 'shots'> & {
+      id?: string
+      shots: CreateReviewShot[]
+    }
+  >
+}
+
+/**
+ * Creates a review on a thread through `POST /threads/:threadId/reviews`. Theorem
+ * snapshots every shot's bytes now, so later edits to the source change nothing.
+ */
+export async function createReview(
+  client: QueryClient,
+  threadId: string,
+  input: CreateReviewInput,
+): Promise<Review & { receipt?: unknown }> {
+  const review = await mutate((headers) =>
+    theoremJson<Review & { receipt?: unknown }>(
+      `${BASE}/threads/${encodeURIComponent(threadId)}/reviews`,
+      { method: 'POST', body: input, headers },
+    ),
+  )
+  client.setQueryData<Review>(reviewKey(review.reviewId), (cached) =>
+    newerReview(cached, review),
+  )
+  void client.invalidateQueries({ queryKey: threadReviewsKey(threadId) })
+  return review
 }
 
 /** Stamps opening and closing. Neither submits, and the draft stays. */

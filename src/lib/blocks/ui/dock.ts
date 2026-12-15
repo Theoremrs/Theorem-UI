@@ -32,6 +32,8 @@ export interface DockPlacement {
   corner: DockCorner
   /** The panel takes the stage rather than the corner. */
   sheet: boolean
+  /** Horizontal edge insets when a full-height floating sidebar overlays the stage (N-07). */
+  inset?: { left: number; right: number }
 }
 
 export interface DockOptions {
@@ -84,10 +86,41 @@ export function placeDock({
   previous,
   gap = DOCK_GAP,
 }: DockOptions): DockPlacement {
+  // Offset horizontal candidate bounds clear of full-height floating sidebars
+  // (e.g. FloatingCard over a full-bleed stage, N-07) so start/end corners
+  // anchor cleanly beside the sidebar rather than under it.
+  let insetLeft = gap
+  let insetRight = gap
+  for (const box of obstacles) {
+    if (box.width <= 0 || box.height <= 0) continue
+    if (
+      box.x <= room.x + 28 &&
+      box.x + box.width - room.x < room.width * 0.55 &&
+      box.height >= room.height * 0.6
+    ) {
+      insetLeft = Math.max(
+        insetLeft,
+        Math.round(box.x + box.width - room.x + gap),
+      )
+    } else if (
+      box.x + box.width >= room.x + room.width - 28 &&
+      room.x + room.width - box.x < room.width * 0.55 &&
+      box.height >= room.height * 0.6
+    ) {
+      insetRight = Math.max(
+        insetRight,
+        Math.round(room.x + room.width - box.x + gap),
+      )
+    }
+  }
+  if (insetLeft + insetRight > room.width) {
+    insetLeft = gap
+    insetRight = gap
+  }
   const inner: Box = {
-    x: room.x + gap,
+    x: room.x + insetLeft,
     y: room.y + gap,
-    width: Math.max(0, room.width - gap * 2),
+    width: Math.max(0, room.width - insetLeft - insetRight),
     height: Math.max(0, room.height - gap * 2),
   }
   // What is left above the bar, once the bar and the gaps are counted.
@@ -117,5 +150,10 @@ export function placeDock({
     scored.find((each) => each.corner === previous && each.cost === 0) ??
     scored.find((each) => each.cost === 0) ??
     scored.reduce((best, each) => (each.cost < best.cost ? each : best))
-  return { corner: chosen.corner, sheet }
+  const hasSidebarInset = insetLeft > gap || insetRight > gap
+  return {
+    corner: chosen.corner,
+    sheet,
+    ...(hasSidebarInset && { inset: { left: insetLeft, right: insetRight } }),
+  }
 }

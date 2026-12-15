@@ -25,6 +25,7 @@ import { Icon } from '@/components/icons'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import type { LiquidEdges } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { Button } from '@/components/ui/button'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
 import { ThemeToggle } from '@/components/settings/theme-toggle'
 import { KitPerch } from '@/components/kit/kit-stage'
 import { useSurfaceMaterial } from '@/lib/appearance'
@@ -56,10 +57,13 @@ const railButton =
 function AccountMenu() {
   const tenant = useTenant()
   const signIn = useSignInConfigured()
+  const cdfProfile = useScopedCdfProfile()
 
   return (
     <Menu.Root>
       <Menu.Trigger
+        data-cdf-role="focus-indicator"
+        data-cdf-profile={cdfProfile.profileId}
         aria-label={tenant ? `Account, ${tenant}` : 'Account'}
         className="flex size-8 items-center justify-center rounded-[9px] border-[1.5px] border-redwood pt-px font-heading text-[18px] font-semibold leading-none text-redwood transition-colors duration-100 outline-none hover:bg-redwood/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus data-popup-open:bg-redwood/15"
       >
@@ -201,6 +205,7 @@ type Junction = {
  * it goes back to Chat; a phone's drawer shows the panel over every mode.
  */
 function FilesControl({ collapsible }: { collapsible: boolean }) {
+  const cdfProfile = useScopedCdfProfile()
   const mode = useShellMode()
   const openMode = useOpenMode()
   const panelMode = navigatorMode(mode)
@@ -218,6 +223,8 @@ function FilesControl({ collapsible }: { collapsible: boolean }) {
   return (
     <button
       type="button"
+      data-cdf-role="primary-action"
+      data-cdf-profile={cdfProfile.profileId}
       aria-label="Files"
       aria-pressed={showing}
       onClick={toggle}

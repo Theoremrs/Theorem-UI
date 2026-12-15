@@ -801,3 +801,86 @@ test('an existing message growing in place moves the pane', async () => {
 
   expect(renders.at(-1)?.pane.rect.top).toBe(paneBox.top + 120)
 })
+
+test('T-05 / AC-25: default material has zero directional edge lighting and uniform rimBody, while curved study enables lit rim positive control', async () => {
+  instrument()
+  const { pane } = await mount()
+  const defaultMaterial = renders.at(-1)!.pane.material
+  expect(defaultMaterial.light).toBe(0)
+  expect(defaultMaterial.sheen).toBe(0)
+  expect(defaultMaterial.stroke).toBe(0)
+  expect(defaultMaterial.rimBody).toBeCloseTo(defaultMaterial.body, 5)
+
+  // Explicit experimental study activates non-zero edge lighting as AC-25 positive control.
+  pane.style.setProperty('--lg-light', '0.85')
+  pane.style.setProperty('--lg-sheen', '0.08')
+  pane.style.setProperty('--lg-rim-body', '0.08')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  flush()
+
+  const litMaterial = renders.at(-1)!.pane.material
+  expect(litMaterial.light).toBeCloseTo(0.85, 5)
+  expect(litMaterial.sheen).toBeCloseTo(0.08, 5)
+  expect(litMaterial.rimBody).toBeCloseTo(0.08, 5)
+})
+
+test('T-05 / T-04: forced-colors: active suppresses the WebGL canvas and restores join when deactivated', async () => {
+  instrument()
+  const forcedListeners = new Set<(event: { matches: boolean }) => void>()
+  let forced = false
+  const nativeMatchMedia = window.matchMedia
+  window.matchMedia = (query: string) => {
+    if (query.includes('forced-colors')) {
+      return {
+        get matches() {
+          return forced
+        },
+        media: query,
+        addEventListener: (
+          _: string,
+          cb: (event: { matches: boolean }) => void,
+        ) => forcedListeners.add(cb),
+        removeEventListener: (
+          _: string,
+          cb: (event: { matches: boolean }) => void,
+        ) => forcedListeners.delete(cb),
+        addListener: (cb: (event: { matches: boolean }) => void) =>
+          forcedListeners.add(cb),
+        removeListener: (cb: (event: { matches: boolean }) => void) =>
+          forcedListeners.delete(cb),
+        dispatchEvent: () => true,
+        onchange: null,
+      } as unknown as MediaQueryList
+    }
+    return nativeMatchMedia(query)
+  }
+  const previousRestore = restore
+  restore = () => {
+    window.matchMedia = nativeMatchMedia
+    forcedListeners.clear()
+    previousRestore()
+  }
+
+  const { join, box } = joinedPane()
+  const { pane } = await mount(join)
+  expect(pane.dataset.liquid).toBe('live')
+  expect(pane.querySelector('[data-liquid-canvas]')).not.toBeNull()
+  expect(renders.at(-1)?.pane.light).toBe(box)
+
+  forced = true
+  await act(async () => {
+    for (const cb of forcedListeners) cb({ matches: true })
+  })
+  expect(pane.dataset.liquid).toBeUndefined()
+  expect(pane.querySelector('[data-liquid-canvas]')).toBeNull()
+
+  forced = false
+  renders.length = 0
+  await act(async () => {
+    for (const cb of forcedListeners) cb({ matches: false })
+  })
+  flush()
+  expect(pane.dataset.liquid).toBe('live')
+  expect(pane.querySelectorAll('[data-liquid-canvas]')).toHaveLength(1)
+  expect(renders.at(-1)?.pane.light).toBe(box)
+})

@@ -71,6 +71,12 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1024, height: 900 },
   },
   {
+    id: 'response-sources-semantic',
+    title: 'Semantic preview: full-card sources, pane-aware collection, approved media, and Evidence inspection',
+    lane: 'translation',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
     id: 'response-coding',
     title: 'Interactive responses: a coding answer keeping the failed step beside the fix',
     lane: 'original',
@@ -824,6 +830,20 @@ export const STORIES: readonly StoryMeta[] = [
       '/api/media/v1',
       '/api/chat/v1/bootstrap',
     ],
+  },
+  {
+    id: 'spatial-xanadu-studio',
+    title:
+      'Spatial Surface & Xanadu 1.0: Orbitable 3D WebGL2 adaptive world grid, frameless parametric CAD solids, typed computational graph ports, pinned Xanadu seeds, and floating bottom composer',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'cdf12-ssx10-harness',
+    title:
+      'CDF 1.2 & SSX 1.0 Live Acceptance Probe Harness (CDF12-A01..A06, SSX10-A01..A06)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
   },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,

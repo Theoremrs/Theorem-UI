@@ -7,6 +7,10 @@ import { File, getFileHref } from '@/components/assistant-ui/elements/file'
 import { Image } from '@/components/assistant-ui/elements/image'
 import { ReplyText } from '@/components/chat/response-blocks'
 import {
+  hasStructuredCanonicalContent,
+  serializeMessageCanonicalMarkdown,
+} from '@/lib/theorem/semantic-composition'
+import {
   QuoteBlock,
   SelectionToolbar,
 } from '@/components/assistant-ui/elements/quote.aui'
@@ -59,6 +63,7 @@ import {
   groupPartByType,
   MessagePrimitive,
   ThreadPrimitive,
+  useAui,
   useAuiState,
 } from '@assistant-ui/react'
 import type {
@@ -412,8 +417,10 @@ const ThreadRoot: FC<{
 
           <ThreadPrimitive.ViewportFooter
             ref={footerRef}
-            // Covers the messages scrolling under it, a hosted App's included.
-            data-runtime-occluder=""
+            // Covers inline messages scrolling under it while the conversation
+            // is visible; when a focused artifact conceals the thread and floats
+            // the composer out, the hidden footer must not clip the full-bleed stage.
+            data-runtime-occluder={concealed ? undefined : ''}
             className={cn(
               'appearance-composer-track aui-thread-viewport-footer flex flex-col overflow-visible pb-4 md:pb-6',
               !isEmpty && 'sticky bottom-0 mt-auto',
@@ -991,6 +998,143 @@ const ViewItems: FC = () => {
   )
 }
 
+let lastCopyAnnouncement = ''
+
+const AssistantCopyAction: FC = () => {
+  const aui = useAui()
+  const parts = useAuiState((s) => s.message.parts)
+  const isCopied = useAuiState((s) => s.message.isCopied)
+  const hasStructured = useMemo(
+    () => hasStructuredCanonicalContent(parts),
+    [parts],
+  )
+  const canonicalMarkdown = useMemo(
+    () => (hasStructured ? serializeMessageCanonicalMarkdown(parts) : ''),
+    [hasStructured, parts],
+  )
+  const [announcement, setAnnouncement] = useState('')
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    },
+    [],
+  )
+
+  if (!hasStructured) {
+    return (
+      <ActionBarPrimitive.Copy render={<TooltipIconButton tooltip="Copy" />}>
+        <AuiIf condition={(s) => s.message.isCopied}>
+          <Icon.Copied className="animate-in fade-in zoom-in-30 -spin-in-20 ease-lift duration-(--duration-lift)" />
+        </AuiIf>
+        <AuiIf condition={(s) => !s.message.isCopied}>
+          <Icon.Copy className="animate-in fade-in zoom-in-75" />
+        </AuiIf>
+      </ActionBarPrimitive.Copy>
+    )
+  }
+
+  const handleCopy = async () => {
+    const text = canonicalMarkdown || aui.message.getCopyText()
+    if (!text) return
+    if (timerRef.current) clearTimeout(timerRef.current)
+    let ok = false
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard) {
+        throw new Error('Clipboard API is unavailable')
+      }
+      await navigator.clipboard.writeText(text)
+      ok = true
+      aui.message.setIsCopied(true)
+    } catch {
+      ok = false
+    }
+    let nextMessage = ok ? 'Copied' : 'Copy failed'
+    if (nextMessage === lastCopyAnnouncement) nextMessage += '\u00A0'
+    lastCopyAnnouncement = nextMessage
+    setAnnouncement(nextMessage)
+    timerRef.current = setTimeout(() => {
+      if (ok) aui.message.setIsCopied(false)
+      setAnnouncement('')
+      timerRef.current = null
+    }, 3000)
+  }
+
+  return (
+    <>
+      <TooltipIconButton
+        tooltip="Copy"
+        data-copied={isCopied ? 'true' : undefined}
+        disabled={canonicalMarkdown.length === 0}
+        onClick={() => void handleCopy()}
+      >
+        {isCopied ? (
+          <Icon.Copied className="animate-in fade-in zoom-in-30 -spin-in-20 ease-lift duration-(--duration-lift)" />
+        ) : (
+          <Icon.Copy className="animate-in fade-in zoom-in-75" />
+        )}
+      </TooltipIconButton>
+      <span role="status" className="sr-only">
+        {announcement}
+      </span>
+    </>
+  )
+}
+
+const AssistantExportMarkdownItem: FC = () => {
+  const parts = useAuiState((s) => s.message.parts)
+  const isRunning = useAuiState(
+    (s) => s.message.role === 'assistant' && s.message.status?.type === 'running',
+  )
+  const hasStructured = useMemo(
+    () => hasStructuredCanonicalContent(parts),
+    [parts],
+  )
+  const canonicalMarkdown = useMemo(
+    () => (hasStructured ? serializeMessageCanonicalMarkdown(parts) : ''),
+    [hasStructured, parts],
+  )
+
+  if (!hasStructured) {
+    return (
+      <ActionBarPrimitive.ExportMarkdown
+        render={
+          <ActionBarMorePrimitive.Item className="aui-action-bar-more-item hover:bg-hover focus:bg-hover flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-sm outline-none select-none" />
+        }
+      >
+        <Icon.Share className="size-4" />
+        Export as Markdown
+      </ActionBarPrimitive.ExportMarkdown>
+    )
+  }
+
+  if (isRunning || canonicalMarkdown.length === 0) return null
+
+  const handleExport = () => {
+    const blob = new Blob([canonicalMarkdown], { type: 'text/markdown' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `message-${Date.now()}.md`
+    link.rel = 'noopener'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    setTimeout(() => URL.revokeObjectURL(url), 40_000)
+  }
+
+  return (
+    <ActionBarMorePrimitive.Item
+      className="aui-action-bar-more-item hover:bg-hover focus:bg-hover flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-sm outline-none select-none"
+      onSelect={handleExport}
+    >
+      <Icon.Share className="size-4" />
+      Export as Markdown
+    </ActionBarMorePrimitive.Item>
+  )
+}
+
 const AssistantActionBar: FC = () => {
   return (
     <ActionBarPrimitive.Root
@@ -1003,14 +1147,7 @@ const AssistantActionBar: FC = () => {
         'in-data-live:[&>*:nth-child(2)]:[animation-delay:50ms] in-data-live:[&>*:nth-child(3)]:[animation-delay:100ms] in-data-live:[&>*:nth-child(4)]:[animation-delay:150ms]',
       )}
     >
-      <ActionBarPrimitive.Copy render={<TooltipIconButton tooltip="Copy" />}>
-        <AuiIf condition={(s) => s.message.isCopied}>
-          <Icon.Copied className="animate-in fade-in zoom-in-30 -spin-in-20 ease-lift duration-(--duration-lift)" />
-        </AuiIf>
-        <AuiIf condition={(s) => !s.message.isCopied}>
-          <Icon.Copy className="animate-in fade-in zoom-in-75" />
-        </AuiIf>
-      </ActionBarPrimitive.Copy>
+      <AssistantCopyAction />
       <ReadAloud />
       <ActionBarPrimitive.Reload
         render={<TooltipIconButton tooltip="Regenerate" />}
@@ -1037,14 +1174,7 @@ const AssistantActionBar: FC = () => {
           <ForkFromMessage />
           <ViewItems />
           <ResponseDetailsItem />
-          <ActionBarPrimitive.ExportMarkdown
-            render={
-              <ActionBarMorePrimitive.Item className="aui-action-bar-more-item hover:bg-hover focus:bg-hover flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-sm outline-none select-none" />
-            }
-          >
-            <Icon.Share className="size-4" />
-            Export as Markdown
-          </ActionBarPrimitive.ExportMarkdown>
+          <AssistantExportMarkdownItem />
         </ActionBarMorePrimitive.Content>
       </ActionBarMorePrimitive.Root>
     </ActionBarPrimitive.Root>

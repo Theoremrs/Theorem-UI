@@ -338,19 +338,24 @@ export function visibleArea(
     const rect = ancestor.getBoundingClientRect()
     visible = intersect(visible, rect)
   }
-  for (const cover of document.querySelectorAll<HTMLElement>(
-    '[data-runtime-occluder]',
-  )) {
-    if (cover.contains(slot)) continue
-    // Only what covers the same scrolling content counts.
-    if (!ancestors.some((ancestor) => ancestor.contains(cover))) continue
-    const rect = cover.getBoundingClientRect()
-    if (rect.width === 0 || rect.height === 0) continue
-    if (rect.right <= visible.left || rect.left >= visible.right) continue
-    if (rect.top < visible.bottom && rect.bottom >= visible.bottom)
-      visible = { ...visible, bottom: Math.max(visible.top, rect.top) }
-    else if (rect.bottom > visible.top && rect.top <= visible.top)
-      visible = { ...visible, top: Math.min(visible.bottom, rect.bottom) }
+  // A focused workspace owns the entire surface and floats its exclusions above
+  // the scene (N-07); conversation scroll occluders only clip inline views.
+  if (!slot.closest('[data-slot="artifact-runtime-focused"]')) {
+    for (const cover of document.querySelectorAll<HTMLElement>(
+      '[data-runtime-occluder]',
+    )) {
+      if (cover.contains(slot)) continue
+      if (cover.closest('[inert], [hidden]')) continue
+      // Only what covers the same scrolling content counts.
+      if (!ancestors.some((ancestor) => ancestor.contains(cover))) continue
+      const rect = cover.getBoundingClientRect()
+      if (rect.width === 0 || rect.height === 0) continue
+      if (rect.right <= visible.left || rect.left >= visible.right) continue
+      if (rect.top < visible.bottom && rect.bottom >= visible.bottom)
+        visible = { ...visible, bottom: Math.max(visible.top, rect.top) }
+      else if (rect.bottom > visible.top && rect.top <= visible.top)
+        visible = { ...visible, top: Math.min(visible.bottom, rect.bottom) }
+    }
   }
   return visible
 }
@@ -686,13 +691,49 @@ export function ArtifactRuntimeHost() {
     const node = chrome.current
     const stageNode = stage.current
     if (!node || !workspace || !stageNode) return
+    let frame = 0
     const place = () => {
       const rect = workspace.getBoundingClientRect()
-      node.style.transform = `translate(${rect.left}px, ${rect.top}px)`
-      stageNode.style.setProperty(
-        '--artifact-host-chrome-inline-size',
-        `${node.getBoundingClientRect().width}px`,
-      )
+      // Offset "Show conversation" clear of any full-height floating navigation
+      // sidebar or drawer overlaying the full-bleed stage's start edge (N-07).
+      let leftClear = 0
+      for (const overlay of document.querySelectorAll<HTMLElement>(
+        '[data-runtime-exclusion]',
+      )) {
+        if (node.contains(overlay) || overlay.closest('[inert], [hidden]'))
+          continue
+        const box = overlay.getBoundingClientRect()
+        if (box.width <= 0 || box.height <= 0) continue
+        if (
+          box.left <= rect.left + 28 &&
+          box.right > rect.left &&
+          box.right - rect.left < rect.width * 0.6 &&
+          box.height >= rect.height * 0.45
+        ) {
+          leftClear = Math.max(leftClear, Math.round(box.right - rect.left + 8))
+        }
+      }
+      const nextTransform = `translate(${rect.left + leftClear}px, ${rect.top}px)`
+      if (node.style.transform !== nextTransform) {
+        node.style.transform = nextTransform
+      }
+      const nextInline = `${leftClear + node.getBoundingClientRect().width}px`
+      if (
+        stageNode.style.getPropertyValue('--artifact-host-chrome-inline-size') !==
+        nextInline
+      ) {
+        stageNode.style.setProperty(
+          '--artifact-host-chrome-inline-size',
+          nextInline,
+        )
+      }
+    }
+    const queue = () => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        place()
+      })
     }
     place()
     const observer =
@@ -701,9 +742,30 @@ export function ArtifactRuntimeHost() {
         : new ResizeObserver(place)
     observer?.observe(workspace)
     observer?.observe(node)
+    for (const nav of document.querySelectorAll<HTMLElement>(
+      '[data-appearance-part="navigation"], [data-appearance-part="drawer"]',
+    )) {
+      observer?.observe(nav)
+    }
+    const mut =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver((records) => {
+            if (records.some((rec) => !stageNode.contains(rec.target))) {
+              queue()
+            }
+          })
+    mut?.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['style', 'class', 'data-active', 'hidden', 'inert'],
+      childList: true,
+      subtree: true,
+    })
     window.addEventListener('resize', place)
     return () => {
+      if (frame) cancelAnimationFrame(frame)
       observer?.disconnect()
+      mut?.disconnect()
       window.removeEventListener('resize', place)
       stageNode.style.removeProperty('--artifact-host-chrome-inline-size')
     }
