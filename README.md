@@ -50,15 +50,15 @@ bun run lint
 
 For Workers Builds, use `bun run build` as the build command and `bunx wrangler deploy` as the deploy command. Cloudflare's `WORKERS_CI=1` selects the complete Worker build automatically. The root `packageManager` field pins Bun 1.4.3 for Workers Builds and both lockfiles; do not override it with an older `BUN_VERSION`. In Workers CI the build provisions the pinned Rust toolchain and the wasm-bindgen CLI version declared in `terminal/Cargo.toml`; local builds use the installed tools. The generated Worker config is discovered through `.wrangler/deploy/config.json`.
 
-People sign in at the personal Theorem (`travis-theorem-personal.fly.dev`), which lists the `theorem-ui` client with its redirect URIs and the extra `models:invoke` scope in `RUSTY_RED_OAUTH_CLIENTS_JSON` on its store. Set the session secret once:
+The Hostinger pilot at `https://api.theorem.rs` serves both the API and OAuth. Register `theorem-ui` in the backend's `RUSTY_RED_OAUTH_CLIENTS_JSON` with the app callback `https://theorem.rs/auth/callback` and extra scopes `models:invoke` and `agency:approve`. The Worker uses `theorem_hostinger_pilot` as its session cookie to keep previous Fly sessions separate. Set the session secret once:
 
 ```bash
 openssl rand -hex 32 | bunx wrangler secret put THEOREM_SESSION_SECRET --name theorem-ui
 ```
 
-The sign-in authority is pinned in `theorem-vars.ts`: Theorem's own issuer, read from its OpenID provider document (`THEOREM_OAUTH_DISCOVERY=oidc`). The RFC 8414 document on the same host names the MCP serving tier's authority (WorkOS AuthKit, when configured), which does not issue these sessions; reading it there stops sign-in, because its issuer does not match.
+Keep the API URL, issuer, OAuth resource and session cookie together in `theorem-vars.ts`. Both the Worker and its previews use these values. A dashboard-only change can be overwritten on the next build. Discovery uses the issuer's OpenID document (`THEOREM_OAUTH_DISCOVERY=oidc`); `/mcp` is the resource identifier.
 
-Before every deploy, the authority gate (`scripts/auth-authority.live.test.ts`, `bun run check:auth-authority`) signs in the way the Worker will, with those variables, against the live authority. It checks that the discovery document it reads names the issuer exactly and offers S256 PKCE, that `/auth/sign-in` redirects to that issuer with the client, callback, resource and challenge, and that the authority hands the browser on to the login provider rather than refusing the client or callback. No one signs in and nothing durable is written. It prints one JSON line per check, with hosts and paths only. It runs first in the Workers Builds build and in `deploy:cloudflare`, so a failure keeps the running version. If the authority itself is down and a deploy must still go out, set `THEOREM_AUTH_GATE=skip` in the build's environment for that build only.
+Before deployment, `bun run check:auth-authority` checks the pilot bindings, discovery, S256 PKCE, the session cookie and the `theorem-ui` sign-in redirect. It stops at Cloudflare Access, before GitHub sign-in or token exchange. Verify the rest in a fresh browser session after deployment. The gate runs first in Workers Builds and `deploy:cloudflare`, so a failure keeps the running version. If the authority itself is down and a deploy must still go out, set `THEOREM_AUTH_GATE=skip` in the build's environment for that build only.
 
 The issuer does not have to be Theorem. `THEOREM_OAUTH_ISSUER`, `THEOREM_OAUTH_DISCOVERY`, `THEOREM_OAUTH_SCOPE` and `THEOREM_OAUTH_RESOURCE` point sign-in at another OAuth 2.1 issuer, such as WorkOS AuthKit; `.env.example` says what each is. Unset, sign-in is as above.
 
