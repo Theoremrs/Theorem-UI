@@ -16,6 +16,11 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
   - Redo re-performs an undone step through the same operations, resolved by cursor against the page as it
     is then. A new local edit empties the redo stack; remote bytes do not. Changes carry their origin
     (`local`, `remote`, `undo`, `redo`) and the blocks they touched.
+  - A short run of text (typing, up to 32 UTF-16 units) keeps a cursor per unit. A longer run (a paste)
+    does not: undo and redo check once that nothing has changed the block's text since and address the
+    run by index, and resolve cursors only when something has. A 10,000-unit paste on a 1,000-block page
+    writes in ~12 ms and undoes in ~0.26 s, about what a bare Automerge delete of it costs (was ~0.5 s and ~2 s).
+    A character outside the BMP is one Automerge element and two UTF-16 units under one cursor.
   - `changeKind` and `setAttrs` are each one undo step. They write only what the registration allows:
     a declared conversion, and `editable` fields of the declared type. Otherwise they refuse by name
     (`kind_unregistered`, `conversion_not_allowed`, `field_not_editable`, `field_required`, `field_type`).

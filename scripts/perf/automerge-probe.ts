@@ -18,6 +18,7 @@ import {
   editorBlocks,
   loadPage,
   outline,
+  PageSession,
   projectPage,
   setMark,
   summary,
@@ -300,6 +301,57 @@ function openPaths(): void {
       getCursorPosition: { p50: p(back, 0.5), p95: p(back, 0.95) },
       blockTextLength: size,
     }
+  }
+
+  // --- One paste through the session (the binding's write path for a paste: one insertText), on the open
+  // page: insert, undo and redo, against the bare text edit with no undo bookkeeping. Session level only:
+  // the DOM read and Editor.js redraw of a real paste are not in these numbers.
+  {
+    const mid = outline(open).ordered.map(([id]) => id)[Math.floor(blocks / 2)]!
+    const paste: Record<string, unknown> = {}
+    for (const chars of [1000, 10000]) {
+      const text = 'x'.repeat(chars)
+      const bare: number[] = [], insert: number[] = [], undo: number[] = [], redo: number[] = []
+      for (let run = 0; run < 3; run++) {
+        const fresh = loadPage(snapshot, 'person')
+        let t = performance.now()
+        A.change(fresh, (d) => editText(d, mid, 0, 0, text))
+        bare.push(performance.now() - t)
+        const session = new PageSession(loadPage(snapshot, 'person'))
+        const before = blockView(session.doc, mid).text
+        t = performance.now()
+        session.insertText(mid, 0, text)
+        session.closeGroup()
+        insert.push(performance.now() - t)
+        t = performance.now()
+        session.undo()
+        undo.push(performance.now() - t)
+        if (blockView(session.doc, mid).text !== before) throw new Error('paste undo left text behind')
+        t = performance.now()
+        session.redo()
+        redo.push(performance.now() - t)
+        if (blockView(session.doc, mid).text !== text + before) throw new Error('paste redo differs')
+      }
+      const r = (xs: number[]) => Math.round(median(xs) * 100) / 100
+      paste[chars] = { bareEditMs: r(bare), insertMs: r(insert), undoMs: r(undo), redoMs: r(redo) }
+    }
+    // Typing: 300 one-character steps in one undo group (the worst case of per-step undo bookkeeping).
+    const typing: number[] = [], typingUndo: number[] = []
+    for (let run = 0; run < 3; run++) {
+      const session = new PageSession(loadPage(snapshot, 'person'))
+      const before = blockView(session.doc, mid).text
+      let t = performance.now()
+      for (let i = 0; i < 300; i++) session.insertText(mid, i, 'y')
+      session.closeGroup()
+      typing.push(performance.now() - t)
+      t = performance.now()
+      session.undo()
+      typingUndo.push(performance.now() - t)
+      if (blockView(session.doc, mid).text !== before) throw new Error('typing undo left text behind')
+    }
+    const r = (xs: number[]) => Math.round(median(xs) * 100) / 100
+    paste.typed300Steps = { typeMs: r(typing), undoMs: r(typingUndo) }
+    report.pasteMs = paste
   }
 
   // --- Cursor of stored bytes: adapter pageCursor vs raw handle.

@@ -173,6 +173,103 @@ describe('restore and redo by origin', () => {
   })
 })
 
+describe('pasted runs: undo and redo address the run by index only while the text is untouched', () => {
+  const sync = (from: PageSession, to: PageSession, edit: () => void) => {
+    const before = from.heads()
+    edit()
+    to.importRemote(from.exportSince(before))
+  }
+
+  test('a paste undoes and redoes as one run, with emoji counted in UTF-16 code units', () => {
+    const session = open()
+    const was = text(session, 'a')
+    const paste = '🙂 pasted '.repeat(50)
+    session.insertText('a', 1, paste)
+    session.closeGroup()
+    expect(session.undo()).toBe(true)
+    expect(text(session, 'a')).toBe(was)
+    expect(session.redo()).toBe(true)
+    expect(text(session, 'a')).toBe(was.slice(0, 1) + paste + was.slice(1))
+  })
+
+  test('an agent edit inside the pasted run: undo removes only the paste and keeps the agent text', () => {
+    const session = open()
+    const agent = open('agent')
+    const was = text(session, 'a')
+    const paste = 'x'.repeat(40)
+    session.insertText('a', 0, paste)
+    session.closeGroup()
+    agent.importRemote(session.exportSince(agent.heads()))
+    // The agent replaces one pasted x with its own x, and types inside the run.
+    sync(agent, session, () => {
+      agent.deleteText('a', 10, 1)
+      agent.insertText('a', 10, 'x')
+      agent.insertText('a', 20, 'AGENT')
+    })
+    expect(text(session, 'a')).toBe('x'.repeat(20) + 'AGENT' + 'x'.repeat(20) + was)
+    expect(session.undo()).toBe(true)
+    // Exactly the agent's characters remain: its own x and its word, nothing of the paste.
+    expect(text(session, 'a')).toBe('x' + 'AGENT' + was)
+  })
+
+  test('an agent edit inside a pasted run of emoji: undo removes each emoji whole and nothing of the agent', () => {
+    const was = text(open(), 'a')
+    for (const paste of ['🙂x🙂x🙂', '🙂x'.repeat(20)]) {
+      // Short (resolved unit by unit) and long (checked once, then resolved because the agent typed inside).
+      const session = open()
+      const agent = open('agent')
+      session.insertText('a', 0, paste)
+      session.closeGroup()
+      agent.importRemote(session.exportSince(agent.heads()))
+      sync(agent, session, () => agent.insertText('a', 3, 'AG'))
+      expect(text(session, 'a')).toBe('🙂xAG' + paste.slice(3) + was)
+      expect(session.undo()).toBe(true)
+      expect(text(session, 'a')).toBe('AG' + was)
+    }
+  })
+
+  // Automerge 3.5 snaps a mark end inside a surrogate pair to the whole character; this guards that reading.
+  test('a mark ending on an emoji undoes and redoes over the whole emoji', () => {
+    const session = open()
+    const bold = () => marks(session, 'a').filter(([name]) => name === 'bold')
+    const agent = open('agent')
+    session.insertText('a', 0, 'b🙂 ')
+    session.closeGroup()
+    agent.importRemote(session.exportSince(agent.heads()))
+    session.setMark('a', 0, 3, 'bold', true, 'after')
+    session.closeGroup()
+    // Touched since: an agent types at the end, so the step is resolved by its cursors.
+    sync(agent, session, () => agent.insertText('a', agent.doc.blocks.a!.richText.length, '!'))
+    expect(bold()).toEqual([['bold', 'b🙂']])
+    expect(session.undo()).toBe(true)
+    expect(bold()).toEqual([])
+    expect(session.redo()).toBe(true)
+    expect(bold()).toEqual([['bold', 'b🙂']])
+  })
+
+  test('a deleted run with an emoji redoes exactly, also after an agent edit elsewhere in the block', () => {
+    const session = open()
+    const agent = open('agent')
+    const run = 'b🙂c'.repeat(10) // 40 code units: a long run
+    session.insertText('a', 0, 'a' + run + 'd')
+    session.closeGroup()
+    agent.importRemote(session.exportSince(agent.heads()))
+    const was = text(session, 'a')
+    session.deleteText('a', 1, run.length)
+    session.closeGroup()
+    expect(session.undo()).toBe(true)
+    expect(text(session, 'a')).toBe(was)
+    // Untouched since the undo: the redo deletes the run by index.
+    expect(session.redo()).toBe(true)
+    expect(text(session, 'a')).toBe('ad' + was.slice(run.length + 2))
+    expect(session.undo()).toBe(true)
+    // Touched since the undo: the redo resolves each restored code unit.
+    sync(agent, session, () => agent.insertText('a', agent.doc.blocks.a!.richText.length, '!'))
+    expect(session.redo()).toBe(true)
+    expect(text(session, 'a')).toBe('ad' + was.slice(run.length + 2) + '!')
+  })
+})
+
 describe('in the mounted binding', () => {
   let mounted: PageBinding | undefined
   afterEach(() => {

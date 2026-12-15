@@ -80,6 +80,76 @@ const expandOf = (capabilities: PageCapabilities | null, kind: string, name: str
 
 const textPath = (id: string) => ['blocks', id, 'richText']
 
+
+/**
+ * Automerge text is a sequence of Unicode scalars, counted in UTF-16 here: a character outside the BMP is
+ * one element and two code units, and both units give the same cursor. So a cursor names one or two units.
+ */
+const widthAt = (text: string, at: number): number => ((text.codePointAt(at) ?? 0) > 0xffff ? 2 : 1)
+
+/** The UTF-16 units of the elements these cursors name that are still in the block's text, each once. */
+function unitsOf(doc: PageDocument, id: string, cursors: Iterable<string>): number[] {
+  const text = blockView(doc, id).text
+  const units = new Set<number>()
+  for (const cursor of new Set(cursors)) {
+    const at = positionOf(doc, id, cursor)
+    // A cursor of a removed element resolves to a neighbour: only an element that is still there counts.
+    if (at === null || at >= text.length || A.getCursor(doc, textPath(id), at) !== cursor) continue
+    for (let unit = 0; unit < widthAt(text, at); unit += 1) units.add(at + unit)
+  }
+  return [...units]
+}
+
+/** Above this many UTF-16 units a run is a paste: checked once rather than tracked unit by unit. */
+const LONG_RUN = 32
+
+/** A run of text this session wrote (or an undo restored): `index`/`length` in UTF-16 on `doc`. */
+interface WrittenRun {
+  /** The page just after the write; once outdated it still reads at its own heads. */
+  doc: PageDocument
+  index: number
+  length: number
+  /** A short run's cursors, one per UTF-16 unit, taken while the page was current; null for a long run. */
+  cursors: string[] | null
+}
+
+const cursorsOf = (doc: PageDocument, id: string, index: number, length: number): string[] =>
+  // One per UTF-16 unit (iterating a string steps by code point); `unitsOf` folds a pair back together.
+  Array.from({ length }, (_, i) => A.getCursor(doc, textPath(id), index + i))
+
+/**
+ * Typing keeps its cursors (~50 µs a unit, cheapest while the page is current). A paste does not: a cursor per
+ * unit made a 10,000-character paste take ~0.5 s to write and ~2 s to undo. Its run is checked once instead.
+ */
+function writtenRun(doc: PageDocument, id: string, index: number, length: number): WrittenRun {
+  return { doc, index, length, cursors: length > LONG_RUN ? null : cursorsOf(doc, id, index, length) }
+}
+
+/**
+ * Where a written run's units are now. A long run is still exactly where it was written while nothing has
+ * changed the block's text since; otherwise each unit is found by its cursor, taken from the page as written.
+ */
+function unitsNow(doc: PageDocument, id: string, run: WrittenRun): number[] {
+  if (run.cursors === null && A.diffPath(doc, textPath(id), A.getHeads(run.doc), A.getHeads(doc)).length === 0) {
+    return Array.from({ length: run.length }, (_, i) => run.index + i)
+  }
+  return unitsOf(doc, id, run.cursors ?? cursorsOf(run.doc, id, run.index, run.length))
+}
+
+/** Positions, highest first, as descending runs of consecutive positions: one splice each. */
+function runsDescending(positions: number[]): Array<[number, number]> {
+  const sorted = [...positions].sort((a, b) => b - a)
+  const runs: Array<[number, number]> = []
+  for (const at of sorted) {
+    const last = runs[runs.length - 1]
+    if (last !== undefined && last[0] === at + 1) {
+      last[0] = at
+      last[1] += 1
+    } else runs.push([at, 1])
+  }
+  return runs
+}
+
 interface Place {
   parent: string | null
   orderKey: string
@@ -218,29 +288,13 @@ export class PageSession {
       blocks: new Set([id]),
       structure: false,
     })
-    // One cursor per inserted code unit: undo removes exactly these elements, wherever they are now.
-    const cursors: string[] = []
-    for (let i = 0; i < text.length; i += 1) {
-      cursors.push(A.getCursor(this.current, textPath(id), index + i))
-    }
+    // Undo removes exactly the elements written here, wherever they are by then.
+    const written = writtenRun(this.current, id, index, text.length)
     this.record((doc) => {
-      const view = blockView(doc, id)
-      const positions: number[] = []
-      for (const cursor of cursors) {
-        let at: number
-        try {
-          at = A.getCursorPosition(doc, textPath(id), cursor)
-        } catch {
-          continue
-        }
-        if (at < view.text.length && A.getCursor(doc, textPath(id), at) === cursor) {
-          positions.push(at)
-        }
-      }
-      positions.sort((a, b) => b - a)
+      const positions = unitsNow(doc, id, written)
       return {
         apply: (draft) => {
-          for (const at of positions) editText(draft, id, at, 1, '')
+          for (const [at, length] of runsDescending(positions)) editText(draft, id, at, length, '')
         },
         blocks: [id],
         structure: false,
@@ -285,25 +339,13 @@ export class PageSession {
         blocks: [id],
         structure: false,
         // Delete exactly the characters the undo put back.
+        // Delete exactly the elements the undo put back, run by run (one run when nothing came between).
         redo: (after) => {
-          const cursors = Array.from(removed, (_, i) => A.getCursor(after, textPath(id), at + i))
+          const restored = writtenRun(after, id, at, removed.length)
           return (session) => {
-            // Only characters still present: a cursor of a removed one resolves to a neighbour.
-            const size = blockView(session.doc, id).text.length
-            const found = cursors
-              .map((cursor) => [cursor, positionOf(session.doc, id, cursor)] as const)
-              .filter(
-                ([cursor, p]) =>
-                  p !== null &&
-                  p < size &&
-                  A.getCursor(session.doc, textPath(id), p) === cursor,
-              )
-              .map(([, p]) => p as number)
-              .sort((a, b) => a - b)
-            if (found.length === 0) return
-            const first = found[0] as number
-            if (found.every((p, i) => p === first + i)) session.deleteText(id, first, found.length)
-            else for (const p of [...found].reverse()) session.deleteText(id, p, 1)
+            for (const [from, count] of runsDescending(unitsNow(session.doc, id, restored))) {
+              session.deleteText(id, from, count)
+            }
           }
         },
       }
