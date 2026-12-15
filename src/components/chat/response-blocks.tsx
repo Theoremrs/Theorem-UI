@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import type { FC } from 'react'
 import { TextMessagePartProvider, useAuiState } from '@assistant-ui/react'
+import { Icon } from '@/components/icons'
 import { MarkdownText } from '../assistant-ui/elements/markdown-text'
 import { useXanaduSurface, XANADU_DRAG_MIME } from './xanadu-surface'
 
@@ -114,6 +116,8 @@ export const ReplyText: FC<{
 }> = ({ partId, running }) => {
   const parts = useAuiState((s) => s.message.parts)
   const xanadu = useXanaduSurface()
+  // The block whose handle menu ("Expand into new branch") is open.
+  const [menuBlockId, setMenuBlockId] = useState<string | null>(null)
   const blocks = running ? [] : blocksForPart(parts, partId)
   if (blocks.length === 0) {
     return (
@@ -181,11 +185,25 @@ export const ReplyText: FC<{
                 data-block-drag-handle={block.blockId}
                 aria-label="Drag block to side"
                 aria-pressed={isSelected || undefined}
-                title="Drag to the right to pull into a thread"
+                aria-expanded={
+                  xanadu.onExpandBlock
+                    ? menuBlockId === block.blockId
+                    : undefined
+                }
+                title={
+                  xanadu.onExpandBlock
+                    ? 'Drag to the right to pull into a thread. E or a tap: expand into a new branch'
+                    : 'Drag to the right to pull into a thread'
+                }
                 onClick={(event) => {
                   event.stopPropagation()
                   if (event.shiftKey) {
                     xanadu.onToggleSelectSeed?.(block)
+                  } else if (xanadu.onExpandBlock) {
+                    // A tap opens the handle's actions; choosing one is the action.
+                    setMenuBlockId((open) =>
+                      open === block.blockId ? null : block.blockId,
+                    )
                   }
                 }}
                 onPointerDown={(event) => {
@@ -222,9 +240,20 @@ export const ReplyText: FC<{
                     } else {
                       xanadu.onMoveToMargin?.(block)
                     }
+                  } else if (
+                    (event.key === 'e' || event.key === 'E') &&
+                    !event.repeat &&
+                    !event.altKey &&
+                    !event.ctrlKey &&
+                    !event.metaKey &&
+                    xanadu.onExpandBlock
+                  ) {
+                    event.preventDefault()
+                    setMenuBlockId(null)
+                    xanadu.onExpandBlock(block)
                   }
                 }}
-                className="absolute -left-7 top-0.5 flex h-6 w-6 cursor-grab select-none touch-none items-center justify-center rounded text-ink-muted opacity-0 transition-opacity hover:bg-white/[0.06] hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 active:cursor-grabbing"
+                className="absolute -left-7 top-0.5 flex h-6 w-6 cursor-grab select-none touch-none items-center justify-center rounded text-ink-muted opacity-0 transition-opacity hover:bg-white/[0.06] hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 active:cursor-grabbing pointer-coarse:opacity-60"
               >
                 <svg
                   width="10"
@@ -240,6 +269,43 @@ export const ReplyText: FC<{
                   <circle cx="2.5" cy="11.5" r="1.25" />
                   <circle cx="7.5" cy="11.5" r="1.25" />
                 </svg>
+              </div>
+            )}
+            {xanadu.onExpandBlock && menuBlockId === block.blockId && (
+              <div
+                role="group"
+                aria-label="Block actions"
+                data-slot="xanadu-block-actions"
+                onClick={(event) => event.stopPropagation()}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) {
+                    setMenuBlockId(null)
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape') return
+                  event.stopPropagation()
+                  setMenuBlockId(null)
+                  event.currentTarget.parentElement
+                    ?.querySelector<HTMLElement>('[data-block-drag-handle]')
+                    ?.focus()
+                }}
+                className="absolute top-7 -left-7 z-30 rounded-lg border border-white/10 bg-sheet/95 p-1 text-xs shadow-lg backdrop-blur-md"
+              >
+                <button
+                  type="button"
+                  data-slot="xanadu-expand-block"
+                  // Moves focus into the actions the tap just opened.
+                  autoFocus
+                  onClick={() => {
+                    setMenuBlockId(null)
+                    xanadu.onExpandBlock?.(block)
+                  }}
+                  className="flex items-center gap-2 rounded-md px-2.5 py-1.5 whitespace-nowrap text-ink transition-colors hover:bg-white/[0.06] pointer-coarse:py-3"
+                >
+                  <Icon.Fork className="size-3.5 text-[#d4b67f]" />
+                  Expand into new branch
+                </button>
               </div>
             )}
             <TextMessagePartProvider text={block.markdown}>

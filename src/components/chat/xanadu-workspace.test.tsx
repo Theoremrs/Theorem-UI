@@ -1,9 +1,20 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import {
+  AssistantRuntimeProvider,
+  useExternalStoreRuntime,
+} from '@assistant-ui/react'
+import type { ThreadMessageLike } from '@assistant-ui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
 import { act, useEffect } from 'react'
+import type { ReactNode } from 'react'
 import { render, waitFor } from '../../../test/blocks/render'
 import { installFakeTheorem } from '@/stories/fake-theorem'
+import type { FakeRoutes } from '@/stories/fake-theorem'
+import { bootstrap } from '@/lib/theorem/client'
+import { Thread } from '../assistant-ui/elements/thread.aui'
 import type { ResponseBlock } from './response-blocks'
+import { TheoremPartRenderers } from './theorem-parts'
 import { useXanaduSurface } from './xanadu-surface'
 import { XanaduThreadWorkspaceView } from './xanadu-workspace'
 
@@ -59,6 +70,13 @@ function ProbeThread({ onMount }: { onMount?: () => void }) {
         onClick={() => surface.onToggleSelectSeed?.(SAMPLE_BLOCK)}
       >
         Select alpha
+      </button>
+      <button
+        type="button"
+        data-slot="probe-expand"
+        onClick={() => surface.onExpandBlock?.(SAMPLE_BLOCK)}
+      >
+        Expand alpha
       </button>
     </div>
   )
@@ -753,6 +771,611 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         ).map((el) => el.dataset.placementId)
         return ids[0] === 'place_second' && ids[1] === 'place_first'
       })
+    } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
+})
+
+// ── Xanadu expansion (C1 / D5): one deliberate action, one expansion ───────
+
+type ExpansionCall = { key: string | null; body: Record<string, unknown> }
+
+const PENDING_JOURNAL = 'theorem.pending-expansions'
+
+function expansionDispatched(
+  call: ExpansionCall,
+  threadId = 'thread_expanded',
+  runId = 'run_x',
+) {
+  return Response.json(
+    {
+      record: {
+        schema: 'theorem.xanadu-expansion/1',
+        operationId: call.key,
+        status: 'dispatched',
+        seed: call.body.seed,
+        threadId,
+        branchId: `branch_${threadId}`,
+        messageId: `chatmsg_${threadId}`,
+        runId,
+        placement: call.body.placement ?? null,
+        lineage: [],
+      },
+      receipt: {
+        receiptId: `rcpt_${call.key}`,
+        schema: 'theorem.chat/1',
+        operation: 'discussion.expand',
+        requestHash: 'h',
+        idempotencyKeyHash: 'k',
+        resourceId: threadId,
+        revision: 1,
+        createdAtMs: 1,
+        reused: false,
+      },
+      run: {
+        schema: 'theorem.chat/1',
+        runId,
+        cursor: 0,
+        streamUrl: '/s',
+        commandUrl: '/c',
+        requestId: 'req',
+        reused: false,
+      },
+    },
+    { status: 201 },
+  )
+}
+
+function expansionRoutes(options: {
+  calls: ExpansionCall[]
+  answer: (call: ExpansionCall, index: number) => Response
+  snapshots?: Record<string, () => Record<string, unknown>>
+  onSeedDiscussion?: () => void
+  extra?: FakeRoutes
+}): FakeRoutes {
+  return {
+    ...BOOTSTRAP,
+    'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+      placements: [],
+    }),
+    'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+    'POST /api/xanadu/v1/lineage/traverse': () => ({
+      seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+      steps: [],
+      edges: [],
+      truncated: false,
+      snapshotMarker: '0',
+      nodesVisited: 0,
+      edgesVisited: 0,
+    }),
+    'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+      threadId: 'thread_a',
+      participants: [],
+      activeFamilyCounts: {},
+    }),
+    'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+      terminals: [],
+    }),
+    'GET /api/chat/v1/threads/:threadId': ({ threadId }) =>
+      options.snapshots?.[threadId ?? '']?.() ?? {
+        thread: {
+          threadId,
+          title: `Thread ${threadId}`,
+          selectedBranchId: `b_${threadId}`,
+          revision: 1,
+        },
+        branches: [],
+        messages: [],
+      },
+    'POST /api/xanadu/v1/discussions/from-seeds': () => {
+      options.onSeedDiscussion?.()
+      return {
+        record: {
+          thread: { threadId: 'thread_child', title: 'Child', revision: 1 },
+          branch: { branchId: 'b_child' },
+          placements: [],
+          lineage: [],
+          parentThreadIds: ['thread_a'],
+        },
+      }
+    },
+    'POST /api/xanadu/v1/expansions': async (_params, request) => {
+      const call = {
+        key: request.headers.get('idempotency-key'),
+        body: (await request.json()) as Record<string, unknown>,
+      }
+      options.calls.push(call)
+      return options.answer(call, options.calls.length - 1)
+    },
+    ...options.extra,
+  }
+}
+
+const SAMPLE_SEED = {
+  kind: 'chat_block',
+  threadId: 'thread_a',
+  messageId: SAMPLE_BLOCK.messageId,
+  blockId: SAMPLE_BLOCK.blockId,
+  revisionId: SAMPLE_BLOCK.revisionId,
+}
+
+function workspace(children: ReactNode) {
+  return (
+    <QueryClientProvider client={makeQueryClient()}>
+      <XanaduThreadWorkspaceView
+        threadId="thread_a"
+        threadTitle="Alpha thread"
+        projectId="proj_1"
+        settledBlocks={[SAMPLE_BLOCK]}
+      >
+        {children}
+      </XanaduThreadWorkspaceView>
+    </QueryClientProvider>
+  )
+}
+
+const sideThreadOpen = (container: HTMLElement, threadId: string) =>
+  container.querySelector(
+    `[data-slot="xanadu-side-thread-header"][data-thread-id="${threadId}"]`,
+  )
+
+const press = (target: Element, selector: string) =>
+  act(async () => {
+    ;(target.querySelector(selector) as HTMLElement).click()
+  })
+
+describe('Xanadu expansion in the workspace', () => {
+  test('only a release on Expand here expands: a move-zone drop places, hover, Escape and cancel do nothing, and a native drop is one more action', async () => {
+    const calls: ExpansionCall[] = []
+    let seeded = 0
+    const restore = installFakeTheorem(
+      expansionRoutes({
+        calls,
+        answer: (call) => expansionDispatched(call),
+        onSeedDiscussion: () => {
+          seeded += 1
+        },
+      }),
+    )
+    const mounted = await render(workspace(<ProbeThread />))
+    const { container } = mounted
+    try {
+      const ws = container.querySelector(
+        '[data-slot="xanadu-workspace"]',
+      ) as HTMLElement
+      ws.getBoundingClientRect = () =>
+        DOMRect.fromRect({ width: 1000, height: 800 })
+      const target = () =>
+        container.querySelector<HTMLElement>(
+          '[data-slot="xanadu-expand-target"]',
+        )
+      const pointer = (type: string, x: number, y: number) =>
+        act(async () => {
+          window.dispatchEvent(
+            new PointerEvent(type, { clientX: x, clientY: y }),
+          )
+        })
+      // Start a drag and bring it over "Expand here" (top centre, clear of the move zone).
+      const dragOverTarget = async () => {
+        await press(container, '[data-slot="probe-pointer-drag"]')
+        await pointer('pointermove', 500, 30)
+        const el = target()
+        expect(el).toBeTruthy()
+        el!.getBoundingClientRect = () =>
+          DOMRect.fromRect({ x: 400, y: 0, width: 200, height: 60 })
+        await pointer('pointermove', 500, 30)
+        expect(target()?.dataset.dragOver).toBe('true')
+      }
+
+      // Nothing offers to expand before a drag.
+      expect(target()).toBeNull()
+
+      // Hovering the target, then Escape: no request.
+      await dragOverTarget()
+      expect(
+        container.querySelector('[data-slot="xanadu-drag-ghost"]')?.textContent,
+      ).toContain('Release to expand into a new branch')
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      })
+      expect(target()).toBeNull()
+
+      // Hovering the target, then pointercancel: no request.
+      await dragOverTarget()
+      await act(async () => {
+        window.dispatchEvent(new PointerEvent('pointercancel'))
+      })
+      expect(target()).toBeNull()
+
+      // A drop on the move zone keeps placing, and never expands.
+      await dragOverTarget()
+      await pointer('pointermove', 850, 240)
+      expect(target()?.dataset.dragOver).toBe('false')
+      await pointer('pointerup', 850, 240)
+      await waitFor(() => sideThreadOpen(container, 'thread_child'))
+      expect(seeded).toBe(1)
+      expect(calls).toHaveLength(0)
+
+      // A release on "Expand here" is one expansion, and opens its branch.
+      await dragOverTarget()
+      await pointer('pointerup', 500, 30)
+      await waitFor(() => sideThreadOpen(container, 'thread_expanded'))
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.key).toBeTruthy()
+      expect(calls[0]!.body).toEqual({
+        projectId: 'proj_1',
+        seed: SAMPLE_SEED,
+        placement: { surface: 'discussion' },
+      })
+      expect(seeded).toBe(1)
+
+      // A native drag start shows the target but requests nothing; its drop
+      // there is a new deliberate action with a new operation.
+      await press(container, '[data-slot="probe-drag-start"]')
+      expect(target()).toBeTruthy()
+      expect(calls).toHaveLength(1)
+      const drop = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(drop, 'dataTransfer', {
+        value: {
+          getData: () =>
+            JSON.stringify({
+              blockId: SAMPLE_BLOCK.blockId,
+              revisionId: SAMPLE_BLOCK.revisionId,
+              messageId: SAMPLE_BLOCK.messageId,
+            }),
+        },
+      })
+      await act(async () => {
+        target()!.dispatchEvent(drop)
+      })
+      await waitFor(() => calls.length === 2)
+      expect(calls[1]!.body.seed).toEqual(SAMPLE_SEED)
+      expect(calls[1]!.key).not.toBe(calls[0]!.key)
+      expect(seeded).toBe(1)
+    } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  test('E on a settled block handle, the handle menu, and a stored user message each request exactly one expansion', async () => {
+    const calls: ExpansionCall[] = []
+    const restore = installFakeTheorem(
+      expansionRoutes({
+        calls,
+        answer: (call) => expansionDispatched(call),
+        snapshots: {
+          thread_a: () => ({
+            thread: {
+              threadId: 'thread_a',
+              title: 'Alpha',
+              selectedBranchId: 'b_a',
+              revision: 3,
+            },
+            branches: [],
+            messages: [
+              {
+                schema: 'theorem.chat.message.v1',
+                messageId: 'chatmsg_user_1',
+                tenantId: 't1',
+                threadId: 'thread_a',
+                originBranchId: 'b_a',
+                role: 'user',
+                parts: [
+                  { partId: 'u1', type: 'text', payload: { text: 'Why?' } },
+                ],
+                createdAtMs: 1,
+              },
+            ],
+          }),
+        },
+      }),
+    )
+    const block = {
+      blockId: 'chatblock_reply_0',
+      revisionId: 'chatblockrev_reply_0',
+      contentDigest: 'sha256:0',
+      kind: 'paragraph',
+      markdown: 'It settles because the claim is checked.',
+      messageId: 'chatmsg_reply',
+      partId: 'answer',
+      position: 0,
+    }
+    const messages: ThreadMessageLike[] = [
+      {
+        id: 'chatmsg_user_1',
+        role: 'user',
+        content: [{ type: 'text', text: 'Why?' }],
+      },
+      // As the SDK maps a settled reply: its text part keeps the owner's part id.
+      ...toAssistantMessages([
+        {
+          schema: 'theorem.chat.message.v1',
+          messageId: 'chatmsg_reply',
+          tenantId: 't1',
+          threadId: 'thread_a',
+          originBranchId: 'b_a',
+          role: 'assistant',
+          runId: 'run_0',
+          createdAtMs: 2,
+          parts: [
+            {
+              partId: 'answer',
+              type: 'text',
+              payload: { text: block.markdown, status: 'complete' },
+            },
+            {
+              partId: 'chatmsg_reply:response_blocks',
+              type: 'response_blocks',
+              payload: { status: 'complete', blocks: [block] },
+            },
+          ],
+        },
+      ]),
+      // Sent in this session: a local id Theorem has not stored under.
+      {
+        id: 'local_optimistic',
+        role: 'user',
+        content: [{ type: 'text', text: 'And then?' }],
+      },
+    ]
+    function Harness() {
+      const runtime = useExternalStoreRuntime({
+        messages,
+        isRunning: false,
+        onNew: async () => {},
+        convertMessage: (message: ThreadMessageLike) => message,
+        adapters: {
+          threadList: {
+            threadId: 'thread_a',
+            threads: [
+              { status: 'regular', id: 'thread_a', remoteId: 'thread_a' },
+            ],
+          },
+        },
+      })
+      return (
+        <QueryClientProvider client={makeQueryClient()}>
+          <AssistantRuntimeProvider runtime={runtime}>
+            <TheoremPartRenderers />
+            <XanaduThreadWorkspaceView
+              threadId="thread_a"
+              projectId="proj_1"
+              settledBlocks={[block as ResponseBlock]}
+            >
+              <Thread autoFocus={false} />
+            </XanaduThreadWorkspaceView>
+          </AssistantRuntimeProvider>
+        </QueryClientProvider>
+      )
+    }
+    const mounted = await render(<Harness />)
+    const { container } = mounted
+    try {
+      const handle = await waitFor(() =>
+        container.querySelector<HTMLElement>(
+          `[data-block-drag-handle="${block.blockId}"]`,
+        ),
+      )
+      const blockSeed = {
+        kind: 'chat_block',
+        threadId: 'thread_a',
+        messageId: block.messageId,
+        blockId: block.blockId,
+        revisionId: block.revisionId,
+      }
+
+      // E on the handle, with a key repeat behind it: one request.
+      await act(async () => {
+        handle.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'e', bubbles: true }),
+        )
+        handle.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'e',
+            repeat: true,
+            bubbles: true,
+          }),
+        )
+      })
+      await waitFor(() => sideThreadOpen(container, 'thread_expanded'))
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.body.seed).toEqual(blockSeed)
+
+      // Only the stored user message offers the action, never the optimistic one.
+      await waitFor(() =>
+        container.querySelector('[data-slot="xanadu-expand-message"]'),
+      )
+      expect(
+        container.querySelectorAll('[data-slot="xanadu-expand-message"]'),
+      ).toHaveLength(1)
+      await press(container, '[data-slot="xanadu-expand-message"]')
+      await waitFor(() => calls.length === 2)
+      expect(calls[1]!.body).toEqual({
+        projectId: 'proj_1',
+        seed: {
+          kind: 'chat_message',
+          threadId: 'thread_a',
+          messageId: 'chatmsg_user_1',
+        },
+        placement: { surface: 'discussion' },
+      })
+
+      // A tap on the handle opens its actions; choosing Expand is one new action.
+      await act(async () => {
+        handle.click()
+      })
+      expect(calls).toHaveLength(2)
+      await press(container, '[data-slot="xanadu-expand-block"]')
+      await waitFor(() => calls.length === 3)
+      expect(calls[2]!.body.seed).toEqual(blockSeed)
+      expect(new Set(calls.map((call) => call.key)).size).toBe(3)
+      expect(
+        container.querySelector('[data-slot="xanadu-block-actions"]'),
+      ).toBeNull()
+    } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  test('a pending expansion offers Resume with the same operation; repeating the action reuses it, a new action mints another, and another identity is never offered', async () => {
+    window.sessionStorage.setItem(
+      PENDING_JOURNAL,
+      JSON.stringify({
+        op_mallory: {
+          operationId: 'op_mallory',
+          body: JSON.stringify({
+            projectId: 'proj_1',
+            seed: SAMPLE_SEED,
+            placement: { surface: 'discussion' },
+          }),
+          owner: { tenantId: 't1', principalId: 'mallory' },
+          savedAtMs: 1,
+        },
+      }),
+    )
+    const calls: ExpansionCall[] = []
+    const restore = installFakeTheorem(
+      expansionRoutes({
+        calls,
+        answer: (call, index) =>
+          index < 2
+            ? Response.json(
+                {
+                  code: 'xanadu_expansion_pending',
+                  threadId: 'thread_pending',
+                },
+                { status: 202 },
+              )
+            : expansionDispatched(call),
+      }),
+    )
+    await bootstrap(true)
+    const mounted = await render(workspace(<ProbeThread />))
+    const { container } = mounted
+    const pendingRows = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-slot="xanadu-expansion-pending"]',
+        ),
+      )
+    try {
+      // Another identity's saved expansion is not offered: chat stays uncluttered.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+      expect(pendingRows()).toHaveLength(0)
+      expect(
+        container.querySelector('[data-slot="xanadu-side-rail"]'),
+      ).toBeNull()
+
+      // A double activation while on its way is one request.
+      await act(async () => {
+        const expand = container.querySelector<HTMLElement>(
+          '[data-slot="probe-expand"]',
+        )!
+        expand.click()
+        expand.click()
+      })
+      await waitFor(() => pendingRows().length === 1)
+      expect(calls).toHaveLength(1)
+      const first = calls[0]!.key
+      expect(first).not.toBe('op_mallory')
+      expect(pendingRows()[0]!.dataset.operationId).toBe(first!)
+
+      // The same action again, while pending, continues the same operation.
+      await press(container, '[data-slot="probe-expand"]')
+      await waitFor(() => calls.length === 2 && pendingRows().length === 1)
+      expect(calls[1]!.key).toBe(first)
+
+      // Resume replays the same operation and body, and opens the branch.
+      await press(container, '[data-slot="xanadu-expansion-resume"]')
+      await waitFor(() => sideThreadOpen(container, 'thread_expanded'))
+      expect(calls).toHaveLength(3)
+      expect(calls[2]!.key).toBe(first)
+      expect(calls[2]!.body).toEqual(calls[0]!.body)
+      await waitFor(() => pendingRows().length === 0)
+
+      // Settled, so the next activation is a new deliberate action.
+      await press(container, '[data-slot="probe-expand"]')
+      await waitFor(() => calls.length === 4)
+      expect(calls[3]!.key).not.toBe(first)
+      expect(calls[3]!.key).not.toBe('op_mallory')
+
+      // The other identity's entry is still there, untouched.
+      expect(window.sessionStorage.getItem(PENDING_JOURNAL)).toContain(
+        'op_mallory',
+      )
+    } finally {
+      await mounted.unmount()
+      restore()
+      window.sessionStorage.removeItem(PENDING_JOURNAL)
+    }
+  })
+
+  test('a refusal reads as a named reason, and a running expansion stops through the existing run cancel', async () => {
+    const calls: ExpansionCall[] = []
+    const cancelled: string[] = []
+    const restore = installFakeTheorem(
+      expansionRoutes({
+        calls,
+        answer: (call, index) =>
+          index === 0
+            ? Response.json(
+                { code: 'xanadu_seed_revision_stale', title: 'Stale' },
+                { status: 409 },
+              )
+            : expansionDispatched(call, 'thread_expanded', 'run_live'),
+        snapshots: {
+          thread_expanded: () => ({
+            thread: {
+              threadId: 'thread_expanded',
+              title: 'Expanded',
+              selectedBranchId: 'b_x',
+              revision: 2,
+            },
+            branches: [],
+            messages: [],
+            ...(cancelled.length ? {} : { liveRun: { runId: 'run_live' } }),
+          }),
+        },
+        extra: {
+          'POST /api/chat/v1/runs/:runId/cancel': ({ runId }) => {
+            cancelled.push(runId ?? '')
+            return {}
+          },
+        },
+      }),
+    )
+    const mounted = await render(workspace(<ProbeThread />))
+    const { container } = mounted
+    try {
+      await press(container, '[data-slot="probe-expand"]')
+      const refused = await waitFor(() =>
+        container.querySelector('[data-expansion-state="refused"]'),
+      )
+      expect(refused.textContent).toContain('changed after you picked it up')
+      expect(
+        container.querySelector('[data-slot="xanadu-side-thread-header"]'),
+      ).toBeNull()
+      expect(window.sessionStorage.getItem(PENDING_JOURNAL)).toBeNull()
+
+      await press(container, '[data-slot="probe-expand"]')
+      await waitFor(() => sideThreadOpen(container, 'thread_expanded'))
+      const stop = await waitFor(() =>
+        container.querySelector<HTMLElement>(
+          '[data-slot="xanadu-expansion-cancel"]',
+        ),
+      )
+      await act(async () => {
+        stop.click()
+      })
+      await waitFor(() =>
+        container.querySelector('[data-expansion-state="cancelled"]'),
+      )
+      expect(cancelled).toEqual(['run_live'])
+      expect(calls).toHaveLength(2)
     } finally {
       await mounted.unmount()
       restore()

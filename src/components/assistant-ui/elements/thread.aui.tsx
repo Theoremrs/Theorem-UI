@@ -6,6 +6,7 @@ import { UserMessageAttachments } from '@/components/assistant-ui/elements/attac
 import { File, getFileHref } from '@/components/assistant-ui/elements/file'
 import { Image } from '@/components/assistant-ui/elements/image'
 import { ReplyText } from '@/components/chat/response-blocks'
+import { UserMessageExpand } from '@/components/chat/xanadu-expand'
 import {
   QuoteBlock,
   SelectionToolbar,
@@ -1108,7 +1109,8 @@ const UserMessage: FC = () => {
       data-role="user"
     >
       <UserMessageAttachments />
-      <div className="aui-user-message-content-wrapper flex max-w-full min-w-0 items-start gap-1">
+      <div className="aui-user-message-content-wrapper group/user-message flex max-w-full min-w-0 items-start gap-1">
+        <UserMessageExpand />
         <div className="aui-user-action-bar-wrapper pt-1">
           <UserActionBar />
         </div>

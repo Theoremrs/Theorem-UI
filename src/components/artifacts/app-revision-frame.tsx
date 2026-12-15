@@ -22,18 +22,17 @@ import type {
 import { BlockMessage } from '@/components/blocks/block-status'
 import { appDeclarations } from '@/components/blocks/html-app-handler'
 import { SOURCE_TYPE } from '@/lib/blocks/app-source'
-import { digestBytes } from '@/lib/blocks/artifact-runtime'
 import type { FrameConnection } from '@/lib/blocks/executor'
 import type { AppSelection } from '@/lib/blocks/sandbox/protocol'
 import { documentAppDatabases } from '@/lib/blocks/app-db'
 import { pinnedAppHost, pinnedAppState } from '@/lib/blocks/document-app'
-import { followTheme, hostedAppDocument } from '@/lib/blocks/hosted-app'
+import { followTheme } from '@/lib/blocks/hosted-app'
 import { trackRunningApp } from '@/lib/blocks/running-apps'
 import { useSnapshot } from '@/lib/blocks/snapshots'
 import { appDocumentFor } from '@/lib/theorem/apps'
-import { describeError } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
 import type { TheoremArtifact } from './artifact-model'
+import { useHostedPage } from './hosted-page'
 
 /** Bumped when the preview renderer changes what it draws; part of the poster key. */
 export const APP_PREVIEW_BUILD = 'theorem-app.preview/1'
@@ -75,48 +74,6 @@ export function useSeed(artifact: TheoremArtifact) {
 
 const NO_SEED = { bytes: null }
 
-function usePage(html: string) {
-  const [page, setPage] = useState<{
-    src?: string
-    contentDigest?: string
-    error?: string
-  }>({})
-  const urls = useRef<Array<string>>([])
-  useEffect(() => {
-    let active = true
-    void Promise.all([
-      hostedAppDocument(html),
-      digestBytes(new TextEncoder().encode(html)),
-    ]).then(
-      ([document, contentDigest]) => {
-        if (!active) return
-        const url = URL.createObjectURL(
-          new Blob([document], { type: 'text/html' }),
-        )
-        urls.current.push(url)
-        while (urls.current.length > 2) {
-          const retired = urls.current.shift()
-          if (retired) URL.revokeObjectURL(retired)
-        }
-        setPage({ src: url, contentDigest })
-      },
-      (failure) => {
-        if (active) setPage({ error: describeError(failure, 'document') })
-      },
-    )
-    return () => {
-      active = false
-    }
-  }, [html])
-  useEffect(() => {
-    return () => {
-      for (const url of urls.current) URL.revokeObjectURL(url)
-      urls.current = []
-    }
-  }, [])
-  return page
-}
-
 /** The pinned revision's frame. `interactive` false makes it a picture the person cannot operate. */
 export function PinnedAppFrame({
   artifact,
@@ -138,7 +95,7 @@ export function PinnedAppFrame({
   className?: string
 }) {
   const seed = useSeed(artifact)
-  const page = usePage(artifact.content)
+  const page = useHostedPage(artifact.content)
   const [state, setState] = useState<ReturnType<typeof pinnedAppState>>()
   useEffect(() => {
     if (!seed) return
@@ -179,7 +136,7 @@ export function PinnedAppFrame({
           state.state,
           databases,
           {
-            position: Number(artifact.documentPosition ?? artifact.revision ?? 1),
+            position: Number(artifact.documentPosition ?? artifact.revision),
             contentDigest: page.contentDigest,
           },
         ),
@@ -235,7 +192,9 @@ export function PinnedAppFrame({
         readinessPolicy={readinessPolicy}
         documentId={documentId}
         artifactId={artifact.artifactId}
-        candidateRevision={Number(artifact.documentPosition ?? artifact.revision ?? 1)}
+        candidateRevision={Number(
+          artifact.documentPosition ?? artifact.revision,
+        )}
         onActivated={onActivated}
         onStandbyFailed={onStandbyFailed}
         onSwapStatus={onSwapStatus}

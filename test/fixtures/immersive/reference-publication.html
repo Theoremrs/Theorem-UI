@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reference publication</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        line-height: 1.5;
+        color: CanvasText;
+        background: Canvas;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(280px, 36%);
+        gap: 24px;
+        padding: 16px;
+      }
+      nav,
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+      }
+      button,
+      input {
+        min-height: 44px;
+        touch-action: manipulation;
+      }
+      .beat {
+        min-height: 90vh;
+      }
+      .beat[data-active='false'] {
+        opacity: 0.5;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .beat {
+          transition: opacity 300ms;
+        }
+      }
+      canvas {
+        width: 100%;
+        aspect-ratio: 4 / 3;
+      }
+      .note,
+      .slot,
+      dt {
+        color: GrayText;
+      }
+      .slot {
+        display: grid;
+        place-items: center;
+        min-height: 25vh;
+        border: 1px dashed GrayText;
+        text-align: center;
+      }
+      #talk {
+        position: sticky;
+        top: 16px;
+        align-self: start;
+        display: grid;
+        gap: 12px;
+      }
+      @media (max-width: 720px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+        #talk {
+          position: static;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <noscript>
+      <p>
+        This reference publication has two parts. The first is a small graph:
+        one hub joined to eight nodes arranged in a ring, which you can spread
+        or tighten. The second is a live conversation, where a passage can be
+        expanded into its own branch. Both need JavaScript, so neither runs
+        here, and nothing you do on this page is sent anywhere.
+      </p>
+    </noscript>
+    <main>
+      <div>
+        <h1>Reference publication</h1>
+        <nav aria-label="Beats">
+          <button id="previous" type="button">Previous</button>
+          <button id="next" type="button">Next</button>
+          <span id="beat-label" aria-live="polite"></span>
+        </nav>
+        <section class="beat" data-layer="graph" aria-labelledby="graph-title">
+          <h2 id="graph-title" tabindex="-1">1. A small graph</h2>
+          <canvas id="graph" role="img" aria-label="A graph"></canvas>
+          <p id="gpu-note" class="note"></p>
+          <div class="controls">
+            <label for="spread">Spread</label>
+            <input id="spread" type="range" min="0.3" max="0.95" step="0.05" />
+            <output id="spread-value" for="spread"></output>
+            <button id="inspect" type="button" aria-expanded="false">
+              Inspect
+            </button>
+          </div>
+          <dl id="inspect-panel" hidden></dl>
+          <aside id="slot-expand" class="slot" aria-label="Expand here">
+            Expand here: a passage from the conversation grows a branch.
+          </aside>
+        </section>
+        <section class="beat" data-layer="talk" aria-labelledby="talk-title">
+          <h2 id="talk-title" tabindex="-1">2. Talk to it</h2>
+          <p>Ask about the graph, or expand a passage into the region above.</p>
+          <h2>Your ending</h2>
+          <p id="ending-text" aria-live="polite"></p>
+        </section>
+      </div>
+      <div id="talk" aria-label="Conversation">
+        <div id="slot-thread" class="slot">The conversation appears here.</div>
+        <div id="slot-composer" class="slot">The composer appears here.</div>
+      </div>
+    </main>
+    <script type="text/theorem-source" data-path="main.ts">
+      import {
+        EMPTY_VISITOR_WORK, IMMERSIVE_LIBRARY_PIN, beatAt, createVisitorWorkProjector, decodeSceneState,
+        encodeSceneState, initialSceneState, layerStateAt, parseEndingTable, parseTimeline, selectEnding,
+        stepFrom, workMetrics,
+      } from '@theorem/immersive'
+      import { LumaGradientDescentEngine, createLumaWebGpuDevice, probeLumaWebGpuReadiness } from '@theorem/luma'
+
+      const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+      const quietly = (saving: Promise<void>) => void saving.catch(() => {})
+      const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+      // Authored: two beats over normalized scroll, and an ending table.
+      const scene = parseTimeline({ v: 1, chapters: [{ id: 'reference', beats: [
+        { id: 'graph', span: [0, 0.5], layers: { graph: { visible: true }, talk: { visible: false } } },
+        { id: 'talk', span: [0.5, 1], layers: { graph: { visible: false }, talk: { visible: true } } },
+      ] }] })
+      if (!scene.ok) throw new Error(scene.issues.join('; '))
+      const timeline = scene.timeline
+      const endings = parseEndingTable({ v: 1, default: 'quiet', rules: [
+        { ending: 'branched', when: { atLeast: { branches: 1, settled: 1 } } },
+        { ending: 'asked', when: { atLeast: { admitted: 1 } } },
+      ] })
+      if (!endings.ok) throw new Error(endings.issues.join('; '))
+      const ENDING_TEXT: Record<string, string> = {
+        quiet: 'You read without writing. The page ends where it began.',
+        asked: 'You asked a question. The page ends with it still open.',
+        branched: 'You expanded an idea into its own branch, and it answered.',
+      }
+
+      // What this frame knows now. The work and place are kept by the page (App state).
+      const kept = await theorem.state('reference')
+      let beat: string | null = null
+      let projector: ReturnType<typeof createVisitorWorkProjector> | null = null
+      let surfaces: { epoch: number; slots: ReadonlyArray<{ name: string; status: string; reason?: string }> } | null = null
+      let surfacesRefusal: string | null = null
+
+      // Narrative: the beat is a pure function of scroll; Next and Previous seek to a beat's start.
+      const maxScroll = () => Math.max(0, document.documentElement.scrollHeight - innerHeight)
+      const progress = () => (maxScroll() > 0 ? scrollY / maxScroll() : 0)
+      const showBeat = () => {
+        const now = beatAt(timeline, progress())?.beat ?? null
+        const layers = layerStateAt(timeline, progress())
+        for (const section of document.querySelectorAll<HTMLElement>('[data-layer]'))
+          section.dataset.active = String(layers[section.dataset.layer ?? '']?.visible ?? false)
+        $('beat-label').textContent = now === 'talk' ? 'Beat 2 of 2' : 'Beat 1 of 2'
+        $<HTMLButtonElement>('previous').disabled = now !== 'talk'
+        $<HTMLButtonElement>('next').disabled = now === 'talk'
+        if (now === beat) return
+        beat = now
+        const encoded = encodeSceneState(initialSceneState(beat))
+        if (encoded.ok) quietly(kept.set('scene', encoded.text))
+      }
+      const step = (direction: 1 | -1) => {
+        const target = stepFrom(timeline, beat, direction)
+        if (!target) return
+        scrollTo({ top: target.progress * maxScroll(), behavior: reduced.matches ? 'auto' : 'smooth' })
+        $(`${target.beat}-title`).focus({ preventScroll: true })
+      }
+      $('previous').addEventListener('click', () => step(-1))
+      $('next').addEventListener('click', () => step(1))
+      addEventListener('scroll', () => requestAnimationFrame(showBeat), { passive: true })
+      const saved = decodeSceneState(kept.get('scene') ?? null)
+      const resumeAt = saved.ok ? timeline.beats.find((one) => one.id === saved.state.beat) : undefined
+      if (resumeAt) scrollTo({ top: resumeAt.span[0] * maxScroll() })
+      showBeat()
+
+      // The graph: a hub and a ring. Anchors are a ring layout on the CPU; the GPU
+      // relaxes every node toward its anchor with @theorem/luma's one objective,
+      // diagonal quadratic descent x <- x - alpha * 2a(x - c). It is not a force layout.
+      const RING = 8
+      const EDGES: Array<[number, number]> = []
+      for (let i = 1; i <= RING; i++) EDGES.push([0, i], [i, (i % RING) + 1])
+      const anchors = (spread: number) => [0, 0, ...Array.from({ length: RING }, (_, i) => {
+        const angle = (2 * Math.PI * i) / RING
+        return [spread * Math.cos(angle), spread * Math.sin(angle)]
+      }).flat()]
+      const scattered = Array.from({ length: 2 * (RING + 1) }, (_, i) => ((i * 7919) % 97) / 48.5 - 1)
+      const clampSpread = (value: number) => (Number.isFinite(value) ? Math.min(0.95, Math.max(0.3, value)) : 0.6)
+      let spread = clampSpread(Number(kept.get('spread') ?? 0.6))
+      let positions = anchors(spread)
+      let objective: number | null = null
+      let engine: LumaGradientDescentEngine | null = null
+      const gpu = await probeLumaWebGpuReadiness()
+      let gpuReason = gpu.available ? '' : (gpu.reason ?? 'no WebGPU adapter')
+      if (gpu.available) {
+        try {
+          const device = await createLumaWebGpuDevice('reference-publication')
+          engine = await LumaGradientDescentEngine.create({ device, problem: {
+            name: 'anchor-relaxation', coefficients: positions.map(() => 1), center: positions, initial: scattered, alpha: 0.08,
+          } })
+          positions = scattered
+          addEventListener('pagehide', () => { engine?.dispose(); device.destroy() }, { once: true })
+        } catch (error) {
+          gpuReason = reason(error)
+        }
+      }
+      const showGpu = () => ($('gpu-note').textContent = engine
+        ? 'Layout relaxed on the GPU with luma.gl WebGPU compute.'
+        : `GPU unavailable: showing the static layout. ${gpuReason}`)
+      showGpu()
+      const canvas = $<HTMLCanvasElement>('graph')
+      const draw = () => {
+        const ratio = devicePixelRatio || 1
+        canvas.width = canvas.clientWidth * ratio
+        canvas.height = canvas.clientHeight * ratio
+        const context = canvas.getContext('2d')
+        if (!context) return
+        const size = Math.min(canvas.width, canvas.height) / 2.2
+        const at = (node: number): [number, number] =>
+          [canvas.width / 2 + positions[2 * node]! * size, canvas.height / 2 + positions[2 * node + 1]! * size]
+        context.strokeStyle = context.fillStyle = getComputedStyle(document.body).color
+        context.lineWidth = ratio
+        context.beginPath()
+        for (const [from, to] of EDGES) {
+          context.moveTo(...at(from))
+          context.lineTo(...at(to))
+        }
+        context.stroke()
+        for (let node = 0; node <= RING; node++) {
+          context.beginPath()
+          context.arc(...at(node), 6 * ratio, 0, 2 * Math.PI)
+          context.fill()
+        }
+        canvas.setAttribute('aria-label', `A hub joined to ${RING} nodes in a ring, spread ${spread.toFixed(2)}`)
+      }
+      // One loop owns the GPU: a new spread migrates the resident state to a successor engine.
+      let centered = spread
+      let relaxing = false
+      const relax = async () => {
+        if (relaxing) return
+        relaxing = true
+        try {
+          for (let frame = 0; engine && frame < 240; frame++) {
+            if (centered !== spread) {
+              const previous = engine
+              centered = spread
+              engine = await previous.migrateStateToSuccessor({ center: anchors(centered) })
+              previous.dispose()
+            }
+            const next = await engine.step(reduced.matches ? 200 : 2)
+            positions = next.position
+            objective = next.objective
+            draw()
+            if (centered === spread && (reduced.matches || next.objective < 1e-6)) break
+            if (!reduced.matches) await new Promise(requestAnimationFrame)
+          }
+        } catch (error) {
+          engine = null
+          gpuReason = reason(error)
+          positions = anchors(spread)
+          showGpu()
+        } finally {
+          relaxing = false
+        }
+        draw()
+        render()
+      }
+      const input = $<HTMLInputElement>('spread')
+      const setSpread = (value: number) => {
+        spread = clampSpread(value)
+        input.value = String(spread)
+        $('spread-value').textContent = spread.toFixed(2)
+        if (!engine) positions = anchors(spread)
+        void relax()
+      }
+      input.addEventListener('input', () => setSpread(Number(input.value)))
+      input.addEventListener('change', () => quietly(kept.set('spread', spread)))
+      kept.subscribe(() => {
+        const value = clampSpread(Number(kept.get('spread') ?? spread))
+        if (value !== spread) setSpread(value)
+      })
+      addEventListener('resize', () => requestAnimationFrame(draw))
+
+      // Host surfaces: the conversation, its composer, and an expand region outside the chat.
+      type Slot = { name: string; kind: 'thread' | 'composer' | 'xanadu-branch'; element: HTMLElement; requires?: Array<string> }
+      const SLOTS: Array<Slot> = [
+        { name: 'thread', kind: 'thread', element: $('slot-thread') },
+        { name: 'composer', kind: 'composer', element: $('slot-composer') },
+        { name: 'expand-here', kind: 'xanadu-branch', element: $('slot-expand'), requires: ['xanadu.expand'] },
+      ]
+      /** The part of a slot on screen, in CSS px from the frame's top-left. */
+      const boundsOf = (element: HTMLElement) => {
+        const box = element.getBoundingClientRect()
+        const [x, y] = [Math.max(0, box.left), Math.max(0, box.top)]
+        const width = Math.max(0, Math.min(innerWidth, box.right) - x)
+        return { x, y, width, height: Math.max(0, Math.min(innerHeight, box.bottom) - y), unit: 'px' as const }
+      }
+      const declare = async () => {
+        const outcome = await theorem.surfaces.declare({ version: 1, slots: SLOTS.map(({ name, kind, element, requires }) => ({
+          name, kind, bounds: boundsOf(element), ...(requires && { requires }),
+        })) })
+        surfacesRefusal = outcome.ok ? null : outcome.code
+        render()
+      }
+      theorem.surfaces.onChange((state) => {
+        surfaces = state
+        for (const slot of SLOTS) {
+          const answer = state.slots.find((one) => one.name === slot.name)
+          slot.element.dataset.surface = answer?.status ?? 'none'
+          if (answer?.status === 'refused') slot.element.textContent = `Not available here (${answer.reason ?? 'refused'}).`
+        }
+        render()
+      })
+      const follow = () => {
+        if (!surfaces) return
+        for (const slot of SLOTS)
+          if (surfaces.slots.some((one) => one.name === slot.name && one.status === 'mounted'))
+            void theorem.surfaces.update({ epoch: surfaces.epoch, name: slot.name, bounds: boundsOf(slot.element) })
+      }
+      addEventListener('scroll', () => requestAnimationFrame(follow), { passive: true })
+      addEventListener('resize', () => requestAnimationFrame(() => void declare()))
+
+      // The ending: a pure function of the visitor's work, projected from host events.
+      theorem.immersive.onEvent((event) => {
+        projector ??= createVisitorWorkProjector({ workspace: event.workspace })
+        projector.apply(event)
+        render()
+      })
+
+      // Inspect: what this program is made of, as text: the accessible alternative to an X-ray.
+      const inspect = $<HTMLButtonElement>('inspect')
+      inspect.setAttribute('aria-controls', 'inspect-panel')
+      inspect.addEventListener('click', () => {
+        const open = inspect.getAttribute('aria-expanded') !== 'true'
+        inspect.setAttribute('aria-expanded', String(open))
+        $('inspect-panel').hidden = !open
+        render()
+      })
+      function render() {
+        const view = projector?.read()
+        const work = view?.state ?? EMPTY_VISITOR_WORK
+        const ending = endings.ok ? selectEnding(work, endings.table) : null
+        $('ending-text').textContent = ending ? (ENDING_TEXT[ending.ending] ?? ending.ending) : ''
+        if ($('inspect-panel').hidden) return
+        const metrics = workMetrics(work)
+        const rows: Array<[string, string]> = [
+          ['Contracts', `${IMMERSIVE_LIBRARY_PIN.events}, ${IMMERSIVE_LIBRARY_PIN.scene}`],
+          ['Beats', timeline.beats.map((one) => `${one.id} [${one.span.join(', ')}]`).join('; ')],
+          ['Beat now', beat ?? 'before the first'],
+          ['Live object', `spread ${spread.toFixed(2)}, kept in App state "reference"`],
+          ['Layout', 'ring anchors (CPU), relaxed by diagonal quadratic descent'],
+          ['GPU', engine ? `webgpu, shader sha256 ${engine.shaderSha256.slice(0, 12)}, step ${engine.stepCount}` : `unavailable (${gpuReason})`],
+          ['Objective', objective === null ? 'not computed' : objective.toExponential(2)],
+          ['Surfaces', surfacesRefusal ?? surfaces?.slots.map((one) => `${one.name}: ${one.reason ?? one.status}`).join('; ') ?? 'none'],
+          ['Events', view ? `epoch ${view.epoch}, cursor ${view.cursor}` : 'none yet'],
+          ['Work', `${metrics.branches} branches, ${metrics.admitted} asked, ${metrics.settled} settled`],
+          ['Ending', ending ? `${ending.ending} (${ending.rule === null ? 'default' : `rule ${ending.rule + 1}`})` : 'none'],
+        ]
+        $('inspect-panel').replaceChildren(...rows.flatMap(([term, detail]) => [
+          Object.assign(document.createElement('dt'), { textContent: term }),
+          Object.assign(document.createElement('dd'), { textContent: detail }),
+        ]))
+      }
+
+      setSpread(spread)
+      await declare()
+      await theorem.readyForInteraction({ kind: 'app', stateRestored: true })
+    </script>
+  </body>
+</html>

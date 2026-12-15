@@ -32,12 +32,16 @@ import type {
   FrameInteractionState,
   FrameReadinessPolicy,
   FrameReadySignal,
+  ImmersiveEventEnvelope,
   LiveConstructionRequest,
   LiveConstructionResult,
   ModelTrace,
   ModuleValues,
   PageMethods,
   SandboxMethods,
+  SlotDeclaration,
+  SurfaceBounds,
+  SurfacesState,
 } from './protocol'
 import { applyPresentation, onPresentation, presentationNow } from './presentation'
 import { THEME_EVENT, applyAppTheme, applyTheme } from './theme'
@@ -55,6 +59,16 @@ const tellDossier = (state: DossierState) => {
   dossierState = state
   for (const listener of dossierListeners) listener(state)
 }
+type SurfacesListener = (state: SurfacesState) => void
+let surfacesState: SurfacesState | undefined
+const surfacesListeners = new Set<SurfacesListener>()
+const tellSurfaces = (state: SurfacesState) => {
+  surfacesState = state
+  for (const listener of surfacesListeners) listener(state)
+}
+type ImmersiveListener = (event: ImmersiveEventEnvelope) => void
+const immersiveListeners = new Set<ImmersiveListener>()
+let immersiveWatch: Promise<unknown> | undefined
 
 /** What a view named of its selection with `theorem.select`, until it says otherwise. */
 interface ViewSelection {
@@ -136,6 +150,18 @@ const context = connectToPage().then((port) => {
   )
   serve<SandboxMethods, 'dossier.changed'>(rpc, 'dossier.changed', (state) => {
     tellDossier(state)
+    return null
+  })
+  serve<SandboxMethods, 'surfaces.changed'>(
+    rpc,
+    'surfaces.changed',
+    (state) => {
+      tellSurfaces(state)
+      return null
+    },
+  )
+  serve<SandboxMethods, 'immersive.event'>(rpc, 'immersive.event', (event) => {
+    for (const listener of immersiveListeners) listener(event)
     return null
   })
   serve<SandboxMethods, 'theme.changed'>(rpc, 'theme.changed', (theme) => {
@@ -597,6 +623,84 @@ const theorem = {
     now: presentationNow,
     /** Calls `listener` with the presentation now, if any, and after each change. */
     onChange: onPresentation,
+  },
+  /**
+   * Host-owned surfaces (the conversation's thread and composer, a Xanadu
+   * branch, an inspector) placed in named slots of an immersive publication
+   * (`theorem.immersive-surfaces/1`). The App names a slot's kind and bounds;
+   * the host decides what mounts and answers with an opaque handle per epoch.
+   * A refusal is `{ ok: false, code, message }`; outside a publication every
+   * call is `surface_unavailable`.
+   */
+  surfaces: {
+    /** The App's whole layout for the epoch: a name declared again keeps its surface. */
+    declare: async (declaration: {
+      version: 1
+      slots: Array<SlotDeclaration>
+    }) => {
+      const outcome = await call<PageMethods, 'surfaces.declare'>(
+        (await context_()).rpc,
+        'surfaces.declare',
+        declaration,
+      )
+      if (outcome.ok) tellSurfaces(outcome.result)
+      return outcome
+    },
+    /** Moves one mounted slot, in the epoch its declaration was answered in. */
+    update: async (change: {
+      epoch: number
+      name: string
+      bounds: SurfaceBounds
+    }) =>
+      call<PageMethods, 'surfaces.update'>(
+        (await context_()).rpc,
+        'surfaces.update',
+        change,
+      ),
+    /** Gives one mounted slot back to the host. */
+    release: async (release: { epoch: number; name: string }) => {
+      const outcome = await call<PageMethods, 'surfaces.release'>(
+        (await context_()).rpc,
+        'surfaces.release',
+        release,
+      )
+      if (
+        outcome.ok &&
+        outcome.result.status === 'released' &&
+        surfacesState?.epoch === release.epoch
+      )
+        tellSurfaces({
+          epoch: surfacesState.epoch,
+          slots: surfacesState.slots.filter(
+            (slot) => slot.name !== release.name,
+          ),
+        })
+      return outcome
+    },
+    /** Calls `listener` with the surfaces now, once declared, and after each change. */
+    onChange(listener: SurfacesListener): () => void {
+      surfacesListeners.add(listener)
+      if (surfacesState) listener(surfacesState)
+      return () => surfacesListeners.delete(listener)
+    },
+  },
+  /**
+   * Scene events of the visitor's work (`theorem.immersive-events/1`): a
+   * message admitted or settled, a branch created, a run's status. Each is
+   * an envelope the host validated, with opaque refs only; `origin: 'replay'`
+   * is history re-read and never a reason to start work.
+   */
+  immersive: {
+    /** Calls `listener` with each event from now on. */
+    onEvent(listener: ImmersiveListener): () => void {
+      immersiveListeners.add(listener)
+      immersiveWatch ??= context_()
+        .then(({ rpc }) =>
+          call<PageMethods, 'immersive.watch'>(rpc, 'immersive.watch', {}),
+        )
+        .catch(() => ({ available: false }))
+      return () => immersiveListeners.delete(listener)
+    },
   },
   /**
    * Declare that this App requires explicit renderer/state readiness instead of

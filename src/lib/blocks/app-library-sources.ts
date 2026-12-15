@@ -69,6 +69,13 @@ import spatialTrace from './spatial/trace.ts?raw'
 import spatialView from './spatial/view.ts?raw'
 import cablesCoreBundle from '../../../packages/cables-runtime/dist/cables-core.mjs?raw'
 import cablesIndex from './cables/index.ts?raw'
+import immersiveBounds from '../immersive/bounds.ts?raw'
+import immersiveEnding from '../immersive/ending.ts?raw'
+import immersiveEvents from '../immersive/events.ts?raw'
+import immersiveIndex from '../immersive/index.ts?raw'
+import immersiveNarrative from '../immersive/narrative.ts?raw'
+import immersiveSceneState from '../immersive/scene-state.ts?raw'
+import immersiveWorkProjection from '../immersive/work-projection.ts?raw'
 import lumaIndex from './luma/index.ts?raw'
 import lumaV10Bundle from '../../../packages/luma-v10/dist/luma-v10.mjs?raw'
 import lumaSliceD from './luma/slice-d.ts?raw'
@@ -173,6 +180,17 @@ export const librarySources: Record<string, Record<string, string>> = {
     'cables-core.mjs': cablesCoreBundle,
     'index.ts': cablesIndex,
     'runtime.ts': cablesAppRuntimeBridge,
+  },
+  '@theorem/immersive': {
+    // The pure modules only: `surfaces.ts` (the broker) and `host-events.ts`
+    // (the adapter) hold the host's authority and are never served.
+    'bounds.ts': immersiveBounds,
+    'ending.ts': immersiveEnding,
+    'events.ts': immersiveEvents,
+    'index.ts': immersiveIndex,
+    'narrative.ts': immersiveNarrative,
+    'scene-state.ts': immersiveSceneState,
+    'work-projection.ts': immersiveWorkProjection,
   },
   '@theorem/luma': {
     'index.ts': lumaIndex,

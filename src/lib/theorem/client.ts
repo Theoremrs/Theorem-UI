@@ -129,11 +129,15 @@ export type MutationHeaders = {
   'Idempotency-Key': string
 }
 
-/** Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403. */
+/**
+ * Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403.
+ * An operation that must replay under one key across retries and reloads supplies that key.
+ */
 export async function mutate<T>(
   run: (headers: MutationHeaders) => Promise<T>,
+  options: { idempotencyKey?: string } = {},
 ): Promise<T> {
-  const key = crypto.randomUUID()
+  const key = options.idempotencyKey ?? crypto.randomUUID()
   const session = await bootstrap()
   try {
     return await run({
