@@ -12,6 +12,7 @@ beforeAll(() => {
   }
   origGetContext = HTMLCanvasElement.prototype.getContext
   HTMLCanvasElement.prototype.getContext = function (
+    this: HTMLCanvasElement,
     type: string,
     opts?: unknown,
   ) {
@@ -116,10 +117,10 @@ describe('@theorem/scenery core (Display, Transform, Timer, Binding, Disposal)',
     const { readSceneryIntegration } = await import('./registry')
 
     const source = {
-      schema: 'theorem.artifact-runtime/1' as const,
-      artifactId: 'art:reconcile',
-      revision: '1',
-      digest: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+      kind: 'document' as const,
+      documentId: 'art:reconcile',
+      position: '1',
+      contentDigest: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
     }
     const construction = new Construction({ definitions: [MASS_DEFINITION], source })
     construction.define(massMove)

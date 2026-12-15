@@ -5,6 +5,15 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# The predeploy authority gate (scripts/auth-authority.live.test.ts): sign in
+# the way the deployed Worker will, with its own variables, against the
+# authority it is configured with, before the long build. Workers Builds
+# deploys what this builds, so a failed gate keeps the running version.
+# THEOREM_AUTH_GATE=skip in the build's environment bypasses it.
+if [ "${WORKERS_CI:-}" = 1 ] && [ "${THEOREM_AUTH_GATE:-}" != skip ]; then
+  THEOREM_AUTH_LIVE=1 bun test scripts/auth-authority.live.test.ts
+fi
+
 # Workers Builds starts from a clean checkout. Provision the Rust tools only
 # there; local developers keep their existing toolchain and credentials.
 if [ "${WORKERS_CI:-}" = 1 ]; then

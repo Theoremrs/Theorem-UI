@@ -133,9 +133,10 @@ export type ModelList = {
   defaultError?: { code: string; message: string }
   models: ModelOption[]
   /** Whether OpenRouter's list is fresh, served from Theorem's cache, or missing. */
-  openrouter: 'live' | 'cached' | 'unavailable'
+  openrouter: 'live' | 'cached' | 'stale' | 'unavailable'
   /** Explicit discovery failure; absence is not evidence of an outage. */
   openrouterError?: string
+  openrouterBootstrap?: true
 }
 
 function parseDefaultError(raw: unknown): ModelList['defaultError'] {
@@ -150,7 +151,9 @@ export function modelCatalogIssue(list: ModelList | undefined, error: unknown): 
   const failure = list?.defaultError
   if (failure) return `${failure.message} Choose an available model or correct the default in Theorem's configuration.`
   if (list?.openrouterError && list.openrouter === 'unavailable') {
-    return "OpenRouter's model list is unavailable. Showing configured models only. Retry the model list to load more choices."
+    return list.openrouterBootstrap
+      ? "OpenRouter's model list is unavailable. Showing the bundled snapshot, which may be out of date. Retry to refresh it."
+      : "OpenRouter's model list is unavailable. Showing configured models only. Retry the model list to load more choices."
   }
   return undefined
 }
@@ -170,19 +173,21 @@ function parseModelOptions(raw: unknown): ModelOption[] {
 /** The body of `GET /api/chat/v1/models`, parsed once where it enters. */
 export function parseModelList(raw: unknown): ModelList {
   const body = record(raw) ?? {}
-  const openrouter = record(body.openrouter)
-  const status = openrouter?.status
+  const directory = record(body.openrouter)
+  const status = directory?.status
   const list: ModelList = {
     models: parseModelOptions(body.models),
-    openrouter:
-      status === 'live'
-        ? 'live'
-        : status === 'cached' || status === 'stale'
-          ? 'cached'
-          : 'unavailable',
+    openrouter: status === 'live' || status === 'cached' || status === 'stale' ? status : 'unavailable',
   }
-  if (status === 'unavailable' && typeof openrouter?.error === 'string' && openrouter.error.trim()) {
+  // An outage is explicit: Theorem names an error, or says it is serving the
+  // bundled snapshot. A missing status alone is not evidence of one.
+  const bootstrap = status === 'unavailable' && directory?.bootstrap === true
+  if (
+    status === 'unavailable' &&
+    (bootstrap || (typeof directory?.error === 'string' && directory.error.trim()))
+  ) {
     list.openrouterError = 'unavailable'
+    if (bootstrap) list.openrouterBootstrap = true
   }
   if (typeof body.defaultRef === 'string') list.defaultRef = body.defaultRef
   const defaultError = parseDefaultError(body.defaultError)

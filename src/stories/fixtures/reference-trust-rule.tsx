@@ -16,7 +16,7 @@ import {
 } from '@/lib/blocks/annotate'
 import { Button, Dock, Stage } from '@/lib/blocks/ui'
 import { modelView, objectAnchor } from '@/lib/blocks/sdk/adapters/contract'
-import type { Checkpoint } from '@/lib/blocks/sdk/adapters/contract'
+import type { Checkpoint, RendererAdapter } from '@/lib/blocks/sdk/adapters/contract'
 import type { PhaserRun } from '@/lib/blocks/sdk/adapters/phaser-execution'
 import { phaserExecution } from '@/lib/blocks/sdk/adapters/phaser-execution'
 import { phaserRenderer, phaserShape } from '@/lib/blocks/sdk/adapters/phaser'
@@ -137,10 +137,7 @@ export function TrustRuleScene({
   const [health, setHealth] = useState('live')
   const [recovery, setRecovery] = useState('')
 
-  const drawn = useRef<{
-    health: string
-    rebuild: (view: unknown) => Promise<unknown>
-  } | null>(null)
+  const drawn = useRef<Pick<RendererAdapter, 'health' | 'rebuild'> | null>(null)
 
   const readings = readingsOf(chain)
   const selected = readings.find((one) => one.id === selection)

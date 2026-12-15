@@ -194,3 +194,12 @@ test('an unavailable OpenRouter directory explains why only configured models re
   expect(modelCatalogIssue(list, undefined)).toContain('OpenRouter')
   expect(modelCatalogIssue(list, undefined)).toContain('configured models')
 })
+
+
+test('discovery outage distinguishes a stale cache from an unavailable bundled snapshot', () => {
+  const stale = parseModelList({ openrouter: { status: 'stale', refreshed_at: 100 } })
+  expect(stale.openrouter).toBe('stale')
+  const cold = parseModelList({ openrouter: { status: 'unavailable', bootstrap: true } })
+  expect(cold.openrouterBootstrap).toBe(true)
+  expect(modelCatalogIssue(cold, undefined)).toContain('Showing the bundled snapshot')
+})

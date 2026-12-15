@@ -24,14 +24,26 @@ type Answer = { status: number; body: unknown }
 let tokenAnswers: Promise<Answer>[] = []
 let tokenRequests = 0
 
+// Mirrors the production authority with WorkOS configured: the RFC 8414
+// document names WorkOS, and the authority's own issuer is in its OpenID one.
+const WORKOS = 'https://authkit.test'
+let tokenUrls: string[] = []
+
 globalThis.fetch = (async (input: string | URL | Request) => {
   const url = String(input)
   if (url.endsWith('/.well-known/oauth-authorization-server'))
+    return Response.json({
+      issuer: WORKOS,
+      authorization_endpoint: `${WORKOS}/oauth2/authorize`,
+      token_endpoint: `${WORKOS}/oauth2/token`,
+    })
+  if (url.endsWith('/.well-known/openid-configuration'))
     return Response.json({
       issuer: AUTHORITY,
       authorization_endpoint: `${AUTHORITY}/oauth/authorize`,
       token_endpoint: `${AUTHORITY}/oauth/token`,
     })
+  tokenUrls.push(url)
   tokenRequests += 1
   const answer = await (tokenAnswers.shift() ?? Promise.resolve({ status: 500, body: {} }))
   return Response.json(answer.body, { status: answer.status })
@@ -114,6 +126,14 @@ describe('renewing a session', () => {
     tokenAnswers.push(Promise.resolve({ status: 500, body: { error: 'server_error' } }))
     await expect(auth.bearer()).rejects.toThrow('could not renew')
     expect(saved()?.refreshToken).toBe('old-refresh')
+  })
+
+  test('renewal goes to the authority named by its own OpenID document, not WorkOS', async () => {
+    tokenUrls = []
+    await signedInExpiringIn(30)
+    tokenAnswers.push(Promise.resolve(renewed))
+    expect(await auth.bearer()).toBe('new-access')
+    expect(tokenUrls).toEqual([`${AUTHORITY}/oauth/token`])
   })
 
   test('a refused refresh token ends the session', async () => {

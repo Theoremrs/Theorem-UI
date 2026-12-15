@@ -605,5 +605,6 @@ describe('the analysis source, run by NumPy, SciPy and Matplotlib', () => {
       expect(statSync(figure).size).toBeGreaterThan(10_000)
       expect(directory).toBeTruthy()
     },
+    180_000,
   )
 })

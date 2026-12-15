@@ -627,6 +627,41 @@ document.body.textContent = [integerText(2n ** 64n), typeof Operations, typeof r
     expect(remote.requested).toEqual([])
   }, 120_000)
 
+  test('bundles and checks @theorem/luma and @theorem/cables completely offline', async () => {
+    const sources = {
+      entry: 'main.ts',
+      files: {
+        'main.ts': [
+          'import { LumaGradientDescentEngine, LUMA_V10_PIN, runLumaTabularReduction } from "@theorem/luma"',
+          'import { CablesPatchHost, Patch, Op } from "@theorem/cables"',
+          'export const loaded = [LUMA_V10_PIN.version, typeof LumaGradientDescentEngine, typeof runLumaTabularReduction, typeof CablesPatchHost, typeof Patch, typeof Op]',
+        ].join('\n'),
+      },
+    }
+    const remote = modules({})
+    const resolver = new AppDependencies({}, remote.request)
+    const bundle = await bundleAppSources(sources, esbuild, resolver)
+    expect(remote.requested).toEqual([])
+    expect(bundle.code).toContain('10.0.0')
+
+    const declarations = await dependencyDeclarations(sources, resolver)
+    expect(declarations.problems).toEqual([])
+    expect(remote.requested).toEqual([])
+    const clean = await checkAppSources(sources, tsc, library, {}, declarations)
+    expect(clean.problems).toEqual([])
+
+    const mistyped = {
+      entry: 'main.ts',
+      files: {
+        'main.ts': 'import { Patch } from "@theorem/cables"\nconst bad: string = new Patch()\nexport { bad }',
+      },
+    }
+    const checkedMistyped = await checkAppSources(mistyped, tsc, library, {}, declarations)
+    expect(checkedMistyped.problems.map((p) => [p.file, p.line, p.code])).toEqual([
+      ['main.ts', 2, 'TS2322'],
+    ])
+  }, 120_000)
+
   test('is checked against its declarations and the three.js it is pinned to', async () => {
     const pins = { three: '0.187.0', '@rerun-io/web-viewer': '0.35.0' }
     const resolver = new AppDependencies(pins)

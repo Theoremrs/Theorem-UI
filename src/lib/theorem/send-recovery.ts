@@ -13,6 +13,27 @@ const MODEL_SETUP_FAILURES = new Set([
   'chat_model_unknown',
 ])
 /**
+ * Answers that say a call's effect may have happened and its owner has not said
+ * whether it did. Such a send is neither refused nor done: only the owner's
+ * reconciliation, asked under the original key, can settle it, and a replacement
+ * under a new key would apply the effect a second time.
+ *
+ * `run_owner_mismatch` is the same kind of answer. A send's run is accepted once
+ * and has one recorded owner; this answer means the adapter that took the replay
+ * is not that owner. It says nothing against the send, and the recorded owner has
+ * not yet answered for it. Treating it as a refusal would drop a send whose run
+ * exists and hand its text back for a new key, which starts a competing owner.
+ * The send stays saved under its original key and body until the recorded owner
+ * answers with the accepted run.
+ */
+const OUTCOME_UNRESOLVED = new Set([
+  'invocation_effect_unknown',
+  'invocation_outcome_unknown',
+  'invocation_owner_changed',
+  'gateway_invocation_outcome_unknown',
+  'run_owner_mismatch',
+])
+/**
  * Answered before Theorem looks at the send, or a request to try later: these
  * say nothing about the send itself.
  */
@@ -25,11 +46,10 @@ type PendingSend = {
   originalBody?: string
   owner?: SendOwner
 }
-type Answer = {
-  code?: string
-  detail?: string
-  run?: { runId?: unknown }
-}
+type Answer = Record<string, unknown>
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 type TurnPayload = {
   role?: unknown
   clientSurface?: Record<string, unknown>
@@ -43,10 +63,10 @@ const FACE_OPERATIONS = new Set(['face.read', 'face.perform', 'face.define'])
 function withoutFaceOperations(operations: TurnPayload['clientOperations']) {
   if (!Array.isArray(operations) || operations.length <= LEGACY_OPERATION_LIMIT)
     return undefined
-  const names = new Set(operations.map((operation) => operation?.name))
+  const names = new Set(operations.map((operation) => operation.name))
   if ([...FACE_OPERATIONS].some((name) => !names.has(name))) return undefined
   const remaining = operations.filter(
-    (operation) => !FACE_OPERATIONS.has(operation?.name),
+    (operation) => !FACE_OPERATIONS.has(operation.name),
   )
   if (
     remaining.length <= LEGACY_OPERATION_LIMIT &&
@@ -158,11 +178,13 @@ function legacyTurnBody(
   return undefined
 }
 
-const turnAnswer = async (response: Response): Promise<Answer | undefined> =>
-  response
+const turnAnswer = async (response: Response): Promise<Answer | undefined> => {
+  const body: unknown = await response
     .clone()
     .json()
     .catch(() => undefined)
+  return isRecord(body) ? body : undefined
+}
 
 /** Theorem refused a saved send for good, so its message never went in. */
 export class RefusedSend extends TheoremError {
@@ -190,6 +212,21 @@ export function modelCannotStart(
   )
 }
 
+/**
+ * Whether the answer leaves the send's effect unresolved. Theorem words a run's
+ * failure as `cause: detail`, so the cause may arrive as the detail's prefix.
+ */
+function outcomeUnresolved(answer: Answer | undefined) {
+  const code = typeof answer?.code === 'string' ? answer.code : undefined
+  const prefix =
+    typeof answer?.detail === 'string'
+      ? answer.detail.split(':', 1)[0]
+      : undefined
+  return [code, prefix].some(
+    (name) => name !== undefined && OUTCOME_UNRESOLVED.has(name),
+  )
+}
+
 /** A model problem that would recur if this turn were replayed unchanged. */
 export function isModelSetupFailure(problem: { code?: unknown; detail?: unknown } | undefined) {
   return (typeof problem?.code === 'string' && MODEL_SETUP_FAILURES.has(problem.code)) ||
@@ -198,20 +235,26 @@ export function isModelSetupFailure(problem: { code?: unknown; detail?: unknown 
 
 /**
  * Whether Theorem's answer settles a send, so it is not replayed. Unknown outcomes
- * stay replayable. A first send's refusal cannot have gone in; a replay's can only
- * be taken from Theorem itself, as a proxy's 404 knows nothing of the send.
+ * stay replayable, under the key they were first sent with. A first send's refusal
+ * cannot have gone in; a replay's can only be taken from Theorem itself, as a
+ * proxy's 404 knows nothing of the send.
  */
 function settles(
   response: Response,
   answer: Answer | undefined,
   replay: boolean,
 ) {
-  if (response.ok) return typeof answer?.run?.runId === 'string'
+  if (response.ok)
+    return isRecord(answer?.run) && typeof answer.run.runId === 'string'
+  if (outcomeUnresolved(answer)) return false
   if (isModelSetupFailure(answer)) return true
   if (response.status < 400 || response.status >= 500) return false
   if (answer?.code === 'chat_run_start_pending') return false
   return (
-    !replay || (answer?.code !== undefined && !NO_VERDICT.has(response.status))
+    !replay ||
+    (typeof answer?.code === 'string' &&
+      answer.code.length > 0 &&
+      !NO_VERDICT.has(response.status))
   )
 }
 
@@ -257,11 +300,15 @@ export function createSendRecovery(
     const body = await request.clone().text()
     const payload = JSON.parse(body) as TurnPayload
     if ('role' in payload) return transport(request)
+    // A send with no key has no identity to replay under, and a replay would be a
+    // new invocation: leave it unsaved rather than let recovery invent one.
+    const key = request.headers.get('Idempotency-Key')
+    if (!key) return transport(request)
     const threadId = decodeURIComponent(match[1])
     const owner = owners.get(request.headers.get('X-CSRF-Token') ?? '')
     const pending = {
       body,
-      key: request.headers.get('Idempotency-Key') ?? '',
+      key,
       revision: request.headers.get('If-Match') ?? '',
       owner,
     }
