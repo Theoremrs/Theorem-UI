@@ -444,6 +444,37 @@ describe('publication (AC05)', () => {
     )
   })
 
+  test('a pull request build records and publishes its reviewed head, not the merge commit', async () => {
+    // On pull_request, GITHUB_SHA (COMMIT here) is GitHub's synthetic merge
+    // commit; the workflow passes the checked-out head as THEOREM_CAD_COMMIT.
+    const head = 'b'.repeat(40)
+    const root = await fixture()
+    const store = fakeS3()
+    process.env.THEOREM_CAD_COMMIT = head
+    let dir
+    try {
+      dir = await candidate(root, 'spatial')
+    } finally {
+      delete process.env.THEOREM_CAD_COMMIT
+    }
+    const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+    assert.equal(manifest.provenance.commit, head)
+    const args = {
+      root,
+      unit: 'spatial',
+      packageDir: dir,
+      env: ENV('PUBLISH'),
+      fetchImpl: store.fetchImpl,
+    }
+    await assert.rejects(
+      publish({ ...args, commit: COMMIT }),
+      refusal('provenance'),
+    )
+    const { outcome, entry } = await publish({ ...args, commit: head })
+    assert.equal(outcome, 'created')
+    assert.equal(entry.provenance.commit, head)
+  })
+
   test('refuses another commit, stale sources and a substituted file', async () => {
     const root = await fixture()
     const store = fakeS3()

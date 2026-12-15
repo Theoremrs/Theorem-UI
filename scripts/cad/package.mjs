@@ -93,7 +93,10 @@ export async function packageUnit(unit, dir, root = defaultRoot) {
     files,
     provenance: {
       repository: process.env.GITHUB_REPOSITORY ?? null,
-      commit: process.env.GITHUB_SHA ?? null,
+      // The commit that was checked out and built. On a pull request
+      // GITHUB_SHA is GitHub's synthetic merge commit, not the reviewed head
+      // the publisher checks, so CI passes the checkout's HEAD here.
+      commit: process.env.THEOREM_CAD_COMMIT ?? process.env.GITHUB_SHA ?? null,
       run: process.env.GITHUB_RUN_ID
         ? {
             id: process.env.GITHUB_RUN_ID,

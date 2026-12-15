@@ -36,6 +36,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # Build the reviewed head, not GitHub's synthetic merge commit: the
+          # publisher checks the package against the run's head commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Compute input IDs and what the lock already selects
         id: plan
         run: |
@@ -66,6 +69,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # Build the reviewed head, not GitHub's synthetic merge commit: the
+          # publisher checks the package against the run's head commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.3'
@@ -79,7 +85,7 @@ jobs:
       - name: Build
         run: SPATIAL_OUT="$RUNNER_TEMP/cad/spatial" sh spatial/build.sh
       - name: Package with its manifest
-        run: THEOREM_CAD_RUSTC="$(rustc --version)" node scripts/cad/package.mjs spatial "$RUNNER_TEMP/cad/spatial"
+        run: THEOREM_CAD_COMMIT="$(git rev-parse HEAD)" THEOREM_CAD_RUSTC="$(rustc --version)" node scripts/cad/package.mjs spatial "$RUNNER_TEMP/cad/spatial"
       - name: Load it and call into it
         run: node scripts/cad/qualify.mjs spatial "$RUNNER_TEMP/cad/spatial"
       - name: Install locked dependencies
@@ -109,6 +115,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # Build the reviewed head, not GitHub's synthetic merge commit: the
+          # publisher checks the package against the run's head commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       # Upstream's rust-toolchain.toml (the nightly units.json declares) is
       # installed by rustup when cargo first runs in the CADrs checkout.
       - name: Install the declared wasm-bindgen
@@ -125,7 +134,7 @@ jobs:
       - name: Package with its manifest
         run: |
           rustc_version="$(cd .studio/src && rustc --version)"
-          THEOREM_CAD_RUSTC="$rustc_version" node scripts/cad/package.mjs studio "$RUNNER_TEMP/cad/studio"
+          THEOREM_CAD_COMMIT="$(git rev-parse HEAD)" THEOREM_CAD_RUSTC="$rustc_version" node scripts/cad/package.mjs studio "$RUNNER_TEMP/cad/studio"
       - name: Decompress once, load it and call into it
         run: node scripts/cad/qualify.mjs studio "$RUNNER_TEMP/cad/studio"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
