@@ -30,6 +30,11 @@ const SIZES = {
   offsetWidth: 1024,
   offsetHeight: 900,
 } as const
+const realSizes = Object.keys(SIZES).map(
+  (key) =>
+    [key, Object.getOwnPropertyDescriptor(HTMLElement.prototype, key)] as const,
+)
+const realObserver = window.ResizeObserver
 class StillObserver {
   observe() {}
   unobserve() {}
@@ -50,6 +55,14 @@ beforeAll(() => {
 afterAll(() => {
   page.setURL('about:blank')
   HTMLAnchorElement.prototype.click = anchorClick
+  // bun runs every file in one process: a layout stand-in left on the prototype
+  // gives later files' detached elements a 1024 x 900 box.
+  for (const [key, descriptor] of realSizes)
+    if (descriptor)
+      Object.defineProperty(HTMLElement.prototype, key, descriptor)
+    else
+      delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key]
+  window.ResizeObserver = realObserver
 })
 
 const summary = (n: number) => ({

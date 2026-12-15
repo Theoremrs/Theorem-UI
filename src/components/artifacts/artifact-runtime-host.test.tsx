@@ -287,7 +287,7 @@ test('a renderer that implements shared interactive views draws one in every vie
 test('the host lays the runtime over its holder’s slot, clipped to what can be seen, and hides it with the slot', async () => {
   const rects = new Map<string, DOMRect>()
   const rect = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     return rects.get(this.dataset.slot ?? '') ?? new DOMRect(0, 0, 0, 0)
@@ -333,7 +333,7 @@ test('what covers the scrolling content clips the runtime under it', () => {
   scroller.append(slot, composer)
   document.body.append(scroller)
   const rect = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     return this === scroller
@@ -357,7 +357,7 @@ test('what covers the scrolling content clips the runtime under it', () => {
 
 test('a focused App is the workspace itself, not a card over the stage (D3, AP-02)', async () => {
   const sizing = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     // The column the composer leaves: the scene is 1000 wide and ends at 560,
@@ -779,7 +779,7 @@ test('a hosted runtime is told where its holder shows it: the mode and the holde
 
 test('the focused workspace publishes the width its own control takes (B2, D2)', async () => {
   const rects = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     if (this.dataset.slot === 'artifact-runtime-chrome')

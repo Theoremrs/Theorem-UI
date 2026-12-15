@@ -1,0 +1,106 @@
+name: CAD publish
+
+# The trusted CAD release publisher. It runs only from the default branch, in
+# the protected `cad-release` environment (required reviewers; the only holder
+# of the publication credential, scoped to the CAD bucket), and publishes one
+# unit's package from a finished CAD WebAssembly run.
+#
+# The candidate is data here. Its commit is checked out beside this trusted
+# checkout only so the trusted scripts can hash its sources; none of its
+# scripts, workflows or binaries run. scripts/cad/publish.mjs verifies the
+# package against those sources, its manifest and the run's commit, writes the
+# files with conditional creation, reads them back, writes the manifest last
+# and the input mapping after it, then prints the lock entry. Committing that
+# entry is a separate, reviewed change; deploying it is another.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The CAD WebAssembly run whose package to publish
+        required: true
+      unit:
+        description: The unit to publish
+        required: true
+        type: choice
+        options: [spatial, studio]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cad-publish-${{ inputs.unit }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish ${{ inputs.unit }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: cad-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.3'
+      - name: Install the trusted checkout's locked dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Resolve the run, its commit and its build
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          UNIT: ${{ inputs.unit }}
+        run: |
+          case "$RUN_ID" in *[!0-9]*|'') echo "run_id must be a number" >&2; exit 1 ;; esac
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
+          path="$(echo "$run" | jq -r .path)"
+          status="$(echo "$run" | jq -r .status)"
+          sha="$(echo "$run" | jq -r .head_sha)"
+          repo="$(echo "$run" | jq -r .repository.full_name)"
+          [ "$path" = .github/workflows/cad-wasm.yml ] || { echo "run $RUN_ID is $path, not the CAD build" >&2; exit 1; }
+          [ "$status" = completed ] || { echo "run $RUN_ID is $status" >&2; exit 1; }
+          [ "$repo" = "$GITHUB_REPOSITORY" ] || { echo "run $RUN_ID is in $repo" >&2; exit 1; }
+          echo "$sha" | grep -Eq '^[0-9a-f]{40}$' || { echo "no head commit" >&2; exit 1; }
+          job="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq ".jobs[] | select(.name == \"Build $UNIT\") | .conclusion")"
+          [ "$job" = success ] || { echo "Build $UNIT in run $RUN_ID concluded ${job:-never}" >&2; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Check out the candidate's sources as data
+        env:
+          SHA: ${{ steps.run.outputs.sha }}
+        run: |
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$SHA"
+          git -c core.hooksPath=/dev/null worktree add --detach "$RUNNER_TEMP/candidate" "$SHA"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cad-${{ inputs.unit }}
+          path: ${{ runner.temp }}/package
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify and publish
+        env:
+          UNIT: ${{ inputs.unit }}
+          SHA: ${{ steps.run.outputs.sha }}
+          THEOREM_CAD_R2_BUCKET: ${{ vars.THEOREM_CAD_R2_BUCKET }}
+          THEOREM_CAD_R2_ENDPOINT: ${{ vars.THEOREM_CAD_R2_ENDPOINT }}
+          THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID: ${{ secrets.THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID }}
+          THEOREM_CAD_R2_PUBLISH_SECRET_ACCESS_KEY: ${{ secrets.THEOREM_CAD_R2_PUBLISH_SECRET_ACCESS_KEY }}
+        run: |
+          node scripts/cad/publish.mjs "$UNIT" "$RUNNER_TEMP/package" \
+            --root "$RUNNER_TEMP/candidate" --commit "$SHA" --repository "$GITHUB_REPOSITORY" \
+            | tee "$RUNNER_TEMP/publish.log"
+          {
+            echo "### $UNIT published from $SHA"
+            echo
+            echo 'Commit this entry to `vendor/cad/releases.lock.json`:'
+            echo
+            echo '```json'
+            sed -n '/^{/,$p' "$RUNNER_TEMP/publish.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
