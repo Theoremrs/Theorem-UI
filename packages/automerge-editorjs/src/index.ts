@@ -14,6 +14,8 @@ export {
   outline,
   restoreBlock,
   scalar,
+  setAttr,
+  setKind,
   setMark,
   sortedJson,
   summary,
@@ -58,3 +60,16 @@ export {
   type PageProjection,
   type ProjectedBlock,
 } from './projection.ts'
+export { type DeferredPageState } from './projection.ts'
+export {
+  PageEditError,
+  checkAttrs,
+  conversionFor,
+  pageCapabilities,
+  type KindCapability,
+  type KindConversion,
+  type KindField,
+  type PageCapabilities,
+  type RegistrationLike,
+} from './capabilities.ts'
+export { MARK_KEYS } from './html.ts'

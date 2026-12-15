@@ -276,6 +276,32 @@ function openPaths(): void {
     if (page.hydrate(snapshot, 'person').relation !== 'same') throw new Error('hydration saw another revision')
   })
 
+  // --- Selection anchors on the open page: one A.getCursor per anchor, and resolving it back.
+  {
+    const ordered = outline(open).ordered.map(([id]) => id)
+    const mid = ordered[Math.floor(ordered.length / 2)]!
+    const path = ['blocks', mid, 'richText']
+    const size = String(open.blocks[mid]!.richText).length
+    const samples: number[] = []
+    const back: number[] = []
+    const cursors: A.Cursor[] = []
+    for (let i = 0; i < 200; i++) {
+      let t = performance.now()
+      const cursor = A.getCursor(open, path, i % size)
+      samples.push((performance.now() - t) * 1000)
+      cursors.push(cursor)
+      t = performance.now()
+      A.getCursorPosition(open, path, cursor)
+      back.push((performance.now() - t) * 1000)
+    }
+    const p = (xs: number[], q: number) => +[...xs].sort((a, b) => a - b)[Math.floor(xs.length * q)]!.toFixed(1)
+    report.selectionAnchorUs = {
+      getCursor: { p50: p(samples, 0.5), p95: p(samples, 0.95) },
+      getCursorPosition: { p50: p(back, 0.5), p95: p(back, 0.95) },
+      blockTextLength: size,
+    }
+  }
+
   // --- Cursor of stored bytes: adapter pageCursor vs raw handle.
   const loadedHeads = A.getHeads(A.load<unknown>(snapshot))
   if (!sameHeads(rawHandle(snapshot).getHeads(), loadedHeads)) throw new Error('raw heads differ')

@@ -19,6 +19,7 @@ import { orderKeyBetween } from '../src/fractional.ts'
 import type { PageDocument } from '../src/page.ts'
 import { blockView, loadPage, summary } from '../src/page.ts'
 import { PageSession } from '../src/session.ts'
+import { pageCapabilities, type RegistrationLike } from '../src/capabilities.ts'
 
 const bin = process.env.PAGE_WIRE_BIN
 const outIndex = process.argv.indexOf('--out')
@@ -132,6 +133,33 @@ if (bin === undefined) {
       same(summary(loadPage(forward.page, 'js-again')), summary(js.doc)),
     )
   }
+
+  // 3b. Kind conversions, attribute writes, restore, undo and redo, written by the JS session's operations.
+  const caps = pageCapabilities(
+    JSON.parse(
+      readFileSync(new URL('../../document-engine/fixtures/blocks-registration.json', import.meta.url), 'utf8'),
+    ) as RegistrationLike,
+  )
+  const conv = new PageSession(loadPage(rustBytes, 'js-convert'))
+  const convStart = conv.heads()
+  conv.changeKind('a', 'heading', caps, { level: 3 })
+  conv.setAttrs('a', { level: 4 }, caps)
+  conv.changeKind('b', 'code', caps) // literal: clears the bold mark
+  conv.changeKind('c', 'quote', caps)
+  conv.trashBlock('h')
+  conv.restoreBlock('h') // trash and restore share one open undo group
+  conv.undo() // reverts that group: restore -> parked, trash -> visible again
+  conv.undo() // the quote conversion, back to paragraph
+  conv.redo() // quote again
+  conv.undo()
+  conv.redo()
+  const converted = admit(rustBytes, [conv.exportSince(convStart)])
+  check(
+    'js-to-rust.convert',
+    'JS kind conversions (paragraph -> heading with level, -> code clearing marks, -> quote), an attribute write, restore, undo and redo are admitted by PageDoc::admit to the state JS holds',
+    converted.ok && same(converted.summary, summary(conv.doc)),
+    { rust: converted, js: summary(conv.doc) },
+  )
 
   // 4. Concurrent moves from two JS peers, merged in JS, admitted in Rust.
   const p1 = new PageSession(loadPage(rustBytes, 'js-one'))

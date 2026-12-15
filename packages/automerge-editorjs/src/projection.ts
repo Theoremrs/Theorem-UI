@@ -122,9 +122,22 @@ export interface Hydration {
   projection: PageProjection | null
 }
 
+/**
+ * What a controller shows before it acts: whether the page can be edited yet (and why not), and the
+ * revision it is at. Whether local edits still wait to be pushed is the sync adapter's, not the page's.
+ */
+export interface DeferredPageState {
+  phase: 'projected' | 'hydrated'
+  /** The cursor of the revision the session holds, or the projection's while projected. */
+  revision: string
+  /** Why edits are refused now, as the code they would be refused with; null once hydrated. */
+  refusal: 'page_hydrating' | null
+}
+
 export class DeferredPage {
   private hydrated: PageSession | null = null
   private readonly held: Uint8Array[] = []
+  private readonly watchers = new Set<(state: DeferredPageState) => void>()
 
   constructor(readonly projection: PageProjection) {
     if (projection.format !== PROJECTION_FORMAT) {
@@ -135,6 +148,25 @@ export class DeferredPage {
 
   get state(): 'projected' | 'hydrated' {
     return this.hydrated === null ? 'projected' : 'hydrated'
+  }
+
+  snapshot(): DeferredPageState {
+    return this.hydrated === null
+      ? { phase: 'projected', revision: this.projection.cursor, refusal: 'page_hydrating' }
+      : { phase: 'hydrated', revision: cursorOf(this.hydrated.heads()), refusal: null }
+  }
+
+  /** Called now with the current state, then on hydration and after every change to the page. */
+  subscribe(listener: (state: DeferredPageState) => void): () => void {
+    this.watchers.add(listener)
+    listener(this.snapshot())
+    return () => this.watchers.delete(listener)
+  }
+
+  private notify(): void {
+    if (this.watchers.size === 0) return
+    const state = this.snapshot()
+    for (const watcher of this.watchers) watcher(state)
   }
 
   /** Remote bytes for this page. Held until hydration while projected, applied at once afterwards. */
@@ -152,6 +184,8 @@ export class DeferredPage {
     const session = new PageSession(loadPage(bytes, actor), options)
     for (const remote of this.held.splice(0)) session.importRemote(remote)
     this.hydrated = session
+    session.onChange(() => this.notify())
+    this.notify()
     const heads = session.heads()
     const painted = decodeHeads(unhex(this.projection.cursor))
     if (cursorOf(heads) === this.projection.cursor) return { relation: 'same', projection: null }

@@ -98,6 +98,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
 
   let pending: MutationEventLike[] = []
   let ready = false
+  let flushing = false
   let lastLocal = 0
 
   const editor: EditorLike = new EditorJS({
@@ -190,6 +191,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   function flush(all: boolean): void {
     const events = pending
     pending = []
+    flushing = true
     try {
       const order = editorOrder()
       const inEditor = new Set(order)
@@ -202,9 +204,12 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         changed.add(id)
       }
       // Removed by the person: trashed, never deleted. A block the page already hides needs nothing.
+      // Editor.js reports a removal only after its 400 ms batch window, so an explicit flush (`all`: before
+      // an undo, a redo, a save) trashes every visible block the editor no longer holds without waiting
+      // for the event: the binding draws every visible block synchronously, so a missing one was removed.
       const visible = outline(session.doc).ordered.map(([id]) => id)
       for (const id of visible) {
-        if (!inEditor.has(id) && known(id) && changed.has(id)) {
+        if (!inEditor.has(id) && known(id) && (all || changed.has(id))) {
           localStep()
           session.trashBlock(id)
         }
@@ -237,6 +242,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       if (structure) reconcile(new Set(), true)
     } catch (error) {
       report(error)
+    } finally {
+      flushing = false
     }
   }
 
@@ -279,6 +286,11 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       const level = element?.dataset.level
       const sameShape =
         block.name === tool && (tool !== 'header' || level === String(data.level))
+      if (block.name !== tool) {
+        // A kind change: `update` keeps a block's tool, so the block is replaced in place under its own id.
+        blocks.insert(tool, data, undefined, editorOrder().indexOf(id), false, true, id)
+        continue
+      }
       if (!sameShape || element === null) {
         void blocks.update(id, data).catch(report)
         continue
@@ -302,8 +314,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     placeCaret(element, Math.max(0, Math.min(at, after.length)))
   }
 
+  // The DOM already shows what a flush wrote. Every other change (remote, undo, redo, and a local
+  // operation a controller made directly, such as a kind change) is drawn from the page.
   const unsubscribe = session.onChange((change: PageChange) => {
-    if (change.origin === 'local') return
+    if (change.origin === 'local' && flushing) return
     try {
       reconcile(change.blocks, change.structure)
     } catch (error) {
@@ -311,14 +325,18 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     }
   })
 
-  // Undo is the page's: a person's undo reverts that person's edits, never an agent's.
+  // Undo and redo are the page's: a person's undo reverts that person's edits, never an agent's.
   const onKey = (event: KeyboardEvent) => {
     const mod = event.metaKey || event.ctrlKey
-    if (!mod || event.key.toLowerCase() !== 'z' || event.shiftKey) return
+    const key = event.key.toLowerCase()
+    const redo = mod && ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey))
+    const undo = mod && key === 'z' && !event.shiftKey
+    if (!undo && !redo) return
     event.preventDefault()
     event.stopPropagation()
     flush(true)
-    session.undo()
+    if (redo) session.redo()
+    else session.undo()
   }
   holder.addEventListener('keydown', onKey, true)
   paintDepths()

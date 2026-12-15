@@ -34,6 +34,8 @@ const MARK_FOR_TAG: Record<string, string> = {
 
 /** Nesting order, outermost first, so the same marks always produce the same markup. */
 const ORDER = ['link', 'mention', 'citation', 'reference', 'bold', 'italic', 'underline', 'strike', 'highlight', 'code']
+/** Every mark key this markup can carry: `ORDER` lists exactly the keys `toHtml` and `fromElement` handle. */
+export const MARK_KEYS: ReadonlySet<string> = new Set(ORDER)
 const rank = (name: string) => {
   const at = ORDER.indexOf(name)
   return at < 0 ? ORDER.length : at

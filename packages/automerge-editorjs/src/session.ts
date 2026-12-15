@@ -9,6 +9,9 @@
 //   them or moved the block.
 // - Remote bytes go through `importRemote` only. They are never on the undo stack, and they close the open
 //   undo group, so a person's typing before and after an agent's commit undoes as two steps.
+// - Redo re-performs what an undo step reverted, as the same named operations, resolved by cursor against
+//   the page as it is then; it is the person's again, so it lands on the undo stack. A new local edit
+//   empties the redo stack; remote bytes do not.
 //
 // Known limit: undoing a deletion restores the text but not marks that covered it.
 
@@ -28,11 +31,15 @@ import {
   moveBlock,
   restoreBlock,
   scalar,
+  setAttr,
+  setKind,
   setMark,
   trashBlock,
 } from './page.ts'
+import type { PageCapabilities } from './capabilities.ts'
+import { PageEditError, checkAttrs, conversionFor } from './capabilities.ts'
 
-export type Origin = 'local' | 'remote' | 'undo'
+export type Origin = 'local' | 'remote' | 'undo' | 'redo'
 
 export interface PageChange {
   origin: Origin
@@ -42,13 +49,49 @@ export interface PageChange {
   structure: boolean
 }
 
+/** Re-performs an undone step through the session's named operations. */
+type Redo = (session: PageSession) => void
+
 type Inverse = (doc: PageDocument) => {
   apply: (draft: PageRoot) => void
   blocks: string[]
   structure: boolean
+  /** Given the page after this inverse ran, how to redo the step; absent when it cannot be redone. */
+  redo?: (after: PageDocument) => Redo | null
+}
+
+/** A cursor's position now, or null when the element can no longer be found. */
+function positionOf(doc: PageDocument, id: string, cursor: string): number | null {
+  try {
+    return A.getCursorPosition(doc, textPath(id), cursor)
+  } catch {
+    return null
+  }
+}
+
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+/** Which way a re-applied mark grows; link-like marks never grow, as the binding writes them. */
+const expandOf = (capabilities: PageCapabilities | null, kind: string, name: string): MarkExpand => {
+  const declared = capabilities?.kinds.get(kind)?.marks.find((mark) => mark.key === name)?.expand
+  if (declared !== undefined) return declared as MarkExpand
+  return ['link', 'mention', 'citation', 'reference'].includes(name) ? 'none' : 'after'
 }
 
 const textPath = (id: string) => ['blocks', id, 'richText']
+
+interface Place {
+  parent: string | null
+  orderKey: string
+}
+
+function writePlace(draft: PageRoot, id: string, to: Place): void {
+  const block = draft.blocks[id] as PageRoot['blocks'][string]
+  if (scalar(block.parentId) !== to.parent) {
+    block.parentId = (to.parent === null ? null : new A.ImmutableString(to.parent)) as unknown as string
+  }
+  block.orderKey = new A.ImmutableString(to.orderKey) as unknown as string
+}
 
 /** Heads as the Rust page encodes them: sorted 32-byte hashes, concatenated. Empty means "from the start". */
 export function encodeHeads(heads: A.Heads): Uint8Array {
@@ -78,7 +121,9 @@ export function decodeHeads(bytes: Uint8Array): A.Heads {
 export class PageSession {
   private current: PageDocument
   private readonly undoStack: Inverse[][] = []
+  private redoStack: Redo[][] = []
   private openGroup: Inverse[] | null = null
+  private origin: 'local' | 'redo' = 'local'
   private readonly listeners = new Set<(change: PageChange) => void>()
   private readonly now: () => string
 
@@ -152,17 +197,23 @@ export class PageSession {
     return (this.openGroup?.length ?? 0) > 0 || this.undoStack.length > 0
   }
 
+  get canRedo(): boolean {
+    return this.redoStack.length > 0
+  }
+
   private local(
     message: string,
     fn: (draft: PageRoot) => void,
     change: Omit<PageChange, 'origin'>,
   ): void {
     this.current = A.change(this.current, { message }, fn)
-    this.emit({ origin: 'local', ...change })
+    if (this.origin === 'local') this.redoStack = []
+    this.emit({ origin: this.origin, ...change })
   }
 
   insertText(id: string, index: number, text: string): void {
     if (text.length === 0) return
+    const left = index > 0 ? A.getCursor(this.current, textPath(id), index - 1) : null
     this.local('insert text', (d) => editText(d, id, index, 0, text), {
       blocks: new Set([id]),
       structure: false,
@@ -193,6 +244,12 @@ export class PageSession {
         },
         blocks: [id],
         structure: false,
+        // Back after the character it followed (or first), wherever that is now.
+        redo: () => (session) => {
+          const size = blockView(session.doc, id).text.length
+          const after = left === null ? -1 : (positionOf(session.doc, id, left) ?? size - 1)
+          session.insertText(id, Math.min(after + 1, size), text)
+        },
       }
     })
   }
@@ -227,6 +284,28 @@ export class PageSession {
         apply: (draft) => editText(draft, id, at, 0, removed),
         blocks: [id],
         structure: false,
+        // Delete exactly the characters the undo put back.
+        redo: (after) => {
+          const cursors = Array.from(removed, (_, i) => A.getCursor(after, textPath(id), at + i))
+          return (session) => {
+            // Only characters still present: a cursor of a removed one resolves to a neighbour.
+            const size = blockView(session.doc, id).text.length
+            const found = cursors
+              .map((cursor) => [cursor, positionOf(session.doc, id, cursor)] as const)
+              .filter(
+                ([cursor, p]) =>
+                  p !== null &&
+                  p < size &&
+                  A.getCursor(session.doc, textPath(id), p) === cursor,
+              )
+              .map(([, p]) => p as number)
+              .sort((a, b) => a - b)
+            if (found.length === 0) return
+            const first = found[0] as number
+            if (found.every((p, i) => p === first + i)) session.deleteText(id, first, found.length)
+            else for (const p of [...found].reverse()) session.deleteText(id, p, 1)
+          }
+        },
       }
     })
   }
@@ -270,6 +349,11 @@ export class PageSession {
         },
         blocks: [id],
         structure: false,
+        redo: () => (session) => {
+          const from = positionOf(session.doc, id, span.from)
+          const to = positionOf(session.doc, id, span.to)
+          if (from !== null && to !== null && to >= from) session.setMark(id, from, to + 1, name, value, expand)
+        },
       }
     })
   }
@@ -281,11 +365,12 @@ export class PageSession {
       blocks: new Set([id]),
       structure: true,
     })
-    // A block is never removed (admission refuses it): undoing its creation parks it.
+    // A block is never removed (admission refuses it): undoing its creation parks it, redo brings it back.
     this.record(() => ({
       apply: (draft) => trashBlock(draft, id, this.now()),
       blocks: [id],
       structure: true,
+      redo: () => (session) => session.restoreBlock(id),
     }))
   }
 
@@ -296,25 +381,37 @@ export class PageSession {
       blocks: new Set([id]),
       structure: true,
     })
-    const wrote = blockView(this.current, id)
+    this.recordPlacement(id, was, blockView(this.current, id))
+  }
+
+  /** Undo of a placement puts `was` back unless someone moved the block since; redo puts `wrote` back. */
+  private recordPlacement(id: string, was: Place, wrote: Place): void {
     this.record((doc) => {
       const now = blockView(doc, id)
       // Someone else moved it since: their move stands.
       const untouched = now.parent === wrote.parent && now.orderKey === wrote.orderKey
       return {
         apply: (draft) => {
-          if (!untouched) return
-          const block = draft.blocks[id] as PageRoot['blocks'][string]
-          if (scalar(block.parentId) !== was.parent) {
-            block.parentId =
-              was.parent === null ? null : new A.ImmutableString(was.parent)
-          }
-          block.orderKey = new A.ImmutableString(was.orderKey)
+          if (untouched) writePlace(draft, id, was)
         },
         blocks: [id],
         structure: true,
+        redo: () => (untouched ? (session) => session.place(id, wrote) : null),
       }
     })
+  }
+
+  /** Redo of a move: the exact place it had, if that parent still exists and is not inside the block. */
+  private place(id: string, to: Place): void {
+    const doc = this.current
+    if (to.parent !== null && doc.blocks[to.parent] === undefined) return
+    for (let cursor = to.parent, hops = 0; cursor !== null; hops += 1) {
+      if (cursor === id || hops > Object.keys(doc.blocks).length) return
+      cursor = scalar(doc.blocks[cursor]?.parentId)
+    }
+    const was = blockView(doc, id)
+    this.local('move block', (d) => writePlace(d, id, to), { blocks: new Set([id]), structure: true })
+    this.recordPlacement(id, was, blockView(this.current, id))
   }
 
   trashBlock(id: string): void {
@@ -326,7 +423,118 @@ export class PageSession {
       apply: (draft) => restoreBlock(draft, id),
       blocks: [id],
       structure: true,
+      redo: () => (session) => session.trashBlock(id),
     }))
+  }
+
+  /** Bring a trashed block (and the subtree under it) back into reading order. */
+  restoreBlock(id: string): void {
+    if (!blockView(this.current, id).trashed) return
+    this.local('restore block', (d) => restoreBlock(d, id), { blocks: new Set([id]), structure: true })
+    this.record(() => ({
+      apply: (draft) => trashBlock(draft, id, this.now()),
+      blocks: [id],
+      structure: true,
+      redo: () => (session) => session.restoreBlock(id),
+    }))
+  }
+
+  /**
+   * Convert a block to another kind, with attributes the target needs (a heading's `level`), as one undo
+   * step. Only a conversion the registry declares is made (`conversion_not_allowed` otherwise); a literal
+   * target (code) clears the block's marks, and undo puts them back. The text object is kept.
+   */
+  changeKind(
+    id: string,
+    kind: string,
+    capabilities: PageCapabilities,
+    attrs: Record<string, unknown> = {},
+  ): void {
+    const view = blockView(this.current, id)
+    if (view.kind === kind) {
+      this.setAttrs(id, attrs, capabilities)
+      return
+    }
+    const rule = conversionFor(capabilities, view.kind, kind)
+    checkAttrs(capabilities, view.kind, kind, attrs)
+    for (const field of capabilities.kinds.get(kind)?.fields ?? []) {
+      if (field.required && attrs[field.name] === undefined && view.attrs[field.name] === undefined) {
+        throw new PageEditError('field_required', `${kind} needs ${field.name}`)
+      }
+    }
+    const dropped = rule.keepsMarks
+      ? []
+      : marksOf(this.current, id).map((mark) => ({
+          ...mark,
+          from: A.getCursor(this.current, textPath(id), mark.start),
+          to: A.getCursor(this.current, textPath(id), mark.end - 1),
+        }))
+    const prior = Object.fromEntries(Object.keys(attrs).map((name) => [name, view.attrs[name] ?? null]))
+    this.closeGroup()
+    this.local(
+      'change kind',
+      (d) => {
+        setKind(d, id, kind)
+        for (const [name, value] of Object.entries(attrs)) setAttr(d, id, name, value)
+        for (const mark of dropped) setMark(d, id, mark.start, mark.end, mark.name, null, 'none')
+      },
+      { blocks: new Set([id]), structure: false },
+    )
+    this.record((doc) => {
+      const now = blockView(doc, id)
+      // Another origin converted it since: their kind stands, and so do the attributes they wrote.
+      const untouched = now.kind === kind
+      return {
+        apply: (draft) => {
+          if (!untouched) return
+          setKind(draft, id, view.kind)
+          for (const [name, value] of Object.entries(prior)) {
+            if (sameValue(now.attrs[name], attrs[name])) setAttr(draft, id, name, value)
+          }
+          for (const mark of dropped) {
+            const from = positionOf(doc, id, mark.from)
+            const to = positionOf(doc, id, mark.to)
+            if (from === null || to === null || to < from) continue
+            setMark(draft, id, from, to + 1, mark.name, mark.value, expandOf(capabilities, view.kind, mark.name))
+          }
+        },
+        blocks: [id],
+        structure: false,
+        redo: () => (untouched ? (session) => session.changeKind(id, kind, capabilities, attrs) : null),
+      }
+    })
+    this.closeGroup()
+  }
+
+  /** Write attributes the block's kind declares editable (`null` clears one), as one undo step. */
+  setAttrs(id: string, attrs: Record<string, unknown>, capabilities: PageCapabilities): void {
+    const view = blockView(this.current, id)
+    checkAttrs(capabilities, view.kind, view.kind, attrs)
+    const changed = Object.entries(attrs).filter(([name, value]) => !sameValue(view.attrs[name], value))
+    if (changed.length === 0) return
+    const prior = Object.fromEntries(changed.map(([name]) => [name, view.attrs[name] ?? null]))
+    this.closeGroup()
+    this.local(
+      'set attributes',
+      (d) => {
+        for (const [name, value] of changed) setAttr(d, id, name, value)
+      },
+      { blocks: new Set([id]), structure: false },
+    )
+    this.record((doc) => {
+      const now = blockView(doc, id)
+      const ours = changed.filter(([name, value]) => sameValue(now.attrs[name], value))
+      return {
+        apply: (draft) => {
+          for (const [name] of ours) setAttr(draft, id, name, prior[name])
+        },
+        blocks: [id],
+        structure: false,
+        redo: () =>
+          ours.length === 0 ? null : (session) => session.setAttrs(id, Object.fromEntries(ours), capabilities),
+      }
+    })
+    this.closeGroup()
   }
 
   private record(inverse: Inverse): void {
@@ -341,15 +549,35 @@ export class PageSession {
     if (group === undefined) return false
     const blocks = new Set<string>()
     let structure = false
+    const redos: Redo[] = []
     // Newest first, each resolved against the document as it is now (after any remote commits and after
     // the steps already undone), so every cursor lands where its element is.
     for (const step of [...group].reverse()) {
       const resolved = step(this.current)
       this.current = A.change(this.current, { message: 'undo' }, resolved.apply)
+      const redo = resolved.redo?.(this.current)
+      if (redo) redos.push(redo)
       resolved.blocks.forEach((id) => blocks.add(id))
       structure ||= resolved.structure
     }
+    // Redone oldest first, the order they were first done in.
+    if (redos.length > 0) this.redoStack.push(redos.reverse())
     this.emit({ origin: 'undo', blocks, structure })
+    return true
+  }
+
+  /** Re-perform the last undone step, as the person's own edit again (one undo step). */
+  redo(): boolean {
+    this.closeGroup()
+    const group = this.redoStack.pop()
+    if (group === undefined) return false
+    this.origin = 'redo'
+    try {
+      for (const step of group) step(this)
+    } finally {
+      this.origin = 'local'
+    }
+    this.closeGroup()
     return true
   }
 }

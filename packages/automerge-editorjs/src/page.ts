@@ -362,6 +362,22 @@ export function setMark(
   else A.mark(draft, path, { start, end, expand }, name, value)
 }
 
+/** Rewrite a block's kind register. Admission accepts any registered kind; which conversions an editor
+ * offers is the registry's (`capabilities.ts`). The text object is kept, so its characters keep their ids. */
+export function setKind(draft: PageRoot, id: string, kind: string): void {
+  const block = draft.blocks[id]
+  if (block === undefined) throw new Error(`block ${id} is not in the page`)
+  block.kind = str(kind) as unknown as string
+}
+
+/** Write one attribute (`null` removes it). The attrs map itself is never replaced: admission refuses that. */
+export function setAttr(draft: PageRoot, id: string, name: string, value: unknown): void {
+  const block = draft.blocks[id]
+  if (block === undefined) throw new Error(`block ${id} is not in the page`)
+  if (value === null || value === undefined) delete block.attrs[name]
+  else block.attrs[name] = automergeValue(value)
+}
+
 /** Park a block out of reading order. Pages never hard-delete: admission refuses a removed block. */
 export function trashBlock(draft: PageRoot, id: string, at: string): void {
   const block = draft.blocks[id]
