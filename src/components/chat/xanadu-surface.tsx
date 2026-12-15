@@ -1230,8 +1230,11 @@ export const XanaduSideThreadPanel = XanaduMarginPanel
 export type XanaduParticipantBarProps = {
   participants: readonly ActiveParticipant[]
   runningLanes?: readonly ActiveExecutionLaneView[]
-  addressedParticipantId?: string | null
-  onAddressParticipant?: (participantId: string | null) => void
+  /** Participants chosen as recipients; each chip is a toggle. */
+  selectedParticipantIds?: readonly string[]
+  onToggleParticipant?: (participantId: string) => void
+  /** Most recipients one request may name; further chips are disabled with a reason. */
+  maxSelected?: number
   onMuteParticipant?: (membershipId: string) => void
   onLeaveParticipant?: (membershipId: string) => void
   onCancelLane?: (laneId: string) => void
@@ -1242,8 +1245,9 @@ export type XanaduParticipantBarProps = {
 export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
   participants,
   runningLanes = [],
-  addressedParticipantId,
-  onAddressParticipant,
+  selectedParticipantIds = [],
+  onToggleParticipant,
+  maxSelected,
   onMuteParticipant,
   onLeaveParticipant,
   onCancelLane,
@@ -1301,7 +1305,11 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
       )}
       <div className="flex flex-wrap items-center gap-2">
         {visibleParticipants.map((p) => {
-          const addressed = addressedParticipantId === p.participantId
+          const addressed = selectedParticipantIds.includes(p.participantId)
+          const capped =
+            !addressed &&
+            maxSelected !== undefined &&
+            selectedParticipantIds.length >= maxSelected
           const activeLane = runningLanes.find(
             (l) => l.participantId === p.participantId && l.state === 'running',
           )
@@ -1316,10 +1324,13 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
               <button
                 type="button"
                 aria-pressed={addressed}
-                disabled={p.state !== 'active' || !onAddressParticipant}
-                onClick={() =>
-                  onAddressParticipant?.(addressed ? null : p.participantId)
+                disabled={p.state !== 'active' || !onToggleParticipant || capped}
+                title={
+                  capped
+                    ? `You can ask at most ${maxSelected} participants at once.`
+                    : undefined
                 }
+                onClick={() => onToggleParticipant?.(p.participantId)}
                 className={
                   addressed
                     ? 'inline-flex min-h-6 min-w-6 items-center rounded px-1.5 py-0.5 font-medium text-ochre-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11'

@@ -740,140 +740,367 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
     }
   })
 
-  test('directly addressing an active participant dispatches direct peer lane requests and non-invoking notes', async () => {
-    const requests: string[] = []
-    const contributions: string[] = []
-    const restore = installFakeTheorem({
-      ...BOOTSTRAP,
-      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
-        placements: [],
-      }),
-      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
-      'POST /api/xanadu/v1/lineage/traverse': () => ({
-        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
-        steps: [],
-        edges: [],
-        truncated: false,
-        snapshotMarker: '0',
-        nodesVisited: 0,
-        edgesVisited: 0,
-      }),
-      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
-        threadId: 'thread_a',
-        participants: [
-          {
-            schema: 'theorem.chat/1',
-            membershipId: 'mem_peer',
-            tenantId: 't1',
-            threadId: 'thread_a',
-            participantId: 'peer-claude',
-            displayName: 'Peer Claude',
-            kind: 'peer_agent',
-            modelFamily: 'Claude',
-            modelId: 'claude-sonnet',
-            provider: 'anthropic',
-            audience: { kind: 'whole_activity' },
-            capabilities: ['read_context'],
-            accessibleThreadIds: ['thread_a'],
-            budgetLimitMicros: 0,
-            budgetSpentMicros: 0,
-            invitedBy: 'alice',
-            state: 'active',
-            revision: 1,
-            createdAtMs: 1,
-            updatedAtMs: 1,
-          },
-        ],
-        activeFamilyCounts: { Claude: 1 },
-      }),
-      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
-        terminals: [],
-      }),
-      'POST /api/xanadu/v1/threads/:threadId/contributions': (_p, req) =>
-        req.json().then((body) => {
-          contributions.push(body.text)
-          return {
-            record: { messageId: 'm_note' },
-            receipt: { receiptId: 'r_note', revision: 2 },
-          }
+  describe('recipient control: one request route for direct, group, note and private', () => {
+    type Seen = { body: Record<string, unknown>; key: string | null }
+    const member = (id: string, name: string) => ({
+      schema: 'theorem.chat/1',
+      membershipId: `mem_${id}`,
+      tenantId: 't1',
+      threadId: 'thread_a',
+      participantId: id,
+      displayName: name,
+      kind: 'peer_agent',
+      modelFamily: 'Claude',
+      modelId: 'claude-sonnet',
+      provider: 'anthropic',
+      audience: { kind: 'whole_activity' },
+      capabilities: ['read_context'],
+      accessibleThreadIds: ['thread_a'],
+      budgetLimitMicros: 0,
+      budgetSpentMicros: 0,
+      invitedBy: 'alice',
+      state: 'active',
+      revision: 1,
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    })
+    const reply = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      })
+    const ok = (respondents: string[], lanes?: Array<[string, number, unknown]>) => ({
+      contribution: { messageId: 'm1', record: {}, receipt: {}, replayed: false },
+      audience: { kind: 'activity' },
+      respondents,
+      requests: (lanes ?? respondents.map((r) => [r, 202, {}] as [string, number, unknown])).map(
+        ([participantId, status, body]) => ({
+          participantId,
+          membershipId: `mem_${participantId}`,
+          status,
+          body,
         }),
-      'POST /api/xanadu/v1/threads/:threadId/participants/:membershipId/request': (
-        { membershipId },
-        req,
-      ) =>
-        req.json().then((body) => {
-          expect(membershipId).toBe('mem_peer')
-          requests.push(body.text)
-          return {
-            lane: { laneId: 'lane_peer', participantId: 'peer-claude' },
-            message: { messageId: 'm_req' },
-            receipt: { receiptId: 'r_req', revision: 1 },
-            run: { runId: 'run_peer' },
-          }
-        }),
+      ),
     })
 
-    const qc = makeQueryClient()
-    const mounted = await render(
-      <QueryClientProvider client={qc}>
-        <XanaduThreadWorkspaceView
-          threadId="thread_a"
-          threadTitle="Alpha thread"
-          projectId="proj_1"
-          settledBlocks={[SAMPLE_BLOCK]}
-        >
-          <ProbeThread />
-        </XanaduThreadWorkspaceView>
-      </QueryClientProvider>,
-    )
-
-    try {
-      const peerBtn = await waitFor(() =>
-        Array.from(mounted.container.querySelectorAll('button')).find((b) =>
-          b.textContent.includes('@Peer Claude'),
-        ),
+    async function mountRecipients(
+      names: string[],
+      answer: (seen: Seen, n: number) => Response | Promise<Response>,
+    ) {
+      const seen: Seen[] = []
+      const restore = installFakeTheorem({
+        ...BOOTSTRAP,
+        'GET /api/xanadu/v1/threads/:threadId/placements': () => ({ placements: [] }),
+        'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+        'POST /api/xanadu/v1/lineage/traverse': () => ({
+          seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+          steps: [],
+          edges: [],
+          truncated: false,
+          snapshotMarker: '0',
+          nodesVisited: 0,
+          edgesVisited: 0,
+        }),
+        'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+          threadId: 'thread_a',
+          participants: names.map((n) => member(n.toLowerCase(), `Peer ${n}`)),
+          activeFamilyCounts: { Claude: names.length },
+        }),
+        'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({ terminals: [] }),
+        'POST /api/xanadu/v1/threads/:threadId/requests': (_p, req) =>
+          req.json().then((body) => {
+            const entry = { body, key: req.headers.get('Idempotency-Key') }
+            seen.push(entry)
+            return answer(entry, seen.length)
+          }),
+      })
+      const mounted = await render(
+        <QueryClientProvider client={makeQueryClient()}>
+          <XanaduThreadWorkspaceView
+            threadId="thread_a"
+            threadTitle="Alpha thread"
+            projectId="proj_1"
+            settledBlocks={[SAMPLE_BLOCK]}
+          >
+            <ProbeThread />
+          </XanaduThreadWorkspaceView>
+        </QueryClientProvider>,
       )
-      await act(async () => {
-        peerBtn.click()
-      })
-      const input = await waitFor(() =>
-        mounted.container.querySelector<HTMLInputElement>(
-          '[data-slot="xanadu-direct-request"] input',
-        ),
-      )
-      const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        'value',
-      )!.set!
-      await act(async () => {
-        setter.call(input, 'Passive note for peer')
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-      })
-      const noteBtn = mounted.container.querySelector<HTMLButtonElement>(
-        '[data-slot="xanadu-post-contribution"]',
-      )!
-      await act(async () => {
-        noteBtn.click()
-      })
-      await waitFor(() => contributions.length === 1)
-      expect(contributions).toEqual(['Passive note for peer'])
-
-      await act(async () => {
-        setter.call(input, 'Direct question to peer')
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-      })
-      const askBtn = mounted.container.querySelector<HTMLButtonElement>(
-        '[data-slot="xanadu-send-direct-request"]',
-      )!
-      await act(async () => {
-        askBtn.click()
-      })
-      await waitFor(() => requests.length === 1)
-      expect(requests).toEqual(['Direct question to peer'])
-    } finally {
-      await mounted.unmount()
-      restore()
+      const chip = (name: string) =>
+        waitFor(() =>
+          Array.from(
+            mounted.container.querySelectorAll<HTMLButtonElement>(
+              '[data-slot="xanadu-participants"] button',
+            ),
+          ).find((b) => b.textContent.includes(`@Peer ${name}`)),
+        )
+      const form = () =>
+        mounted.container.querySelector<HTMLElement>(
+          '[data-slot="xanadu-direct-request"]',
+        )
+      const type = async (text: string) => {
+        const input = await waitFor(() =>
+          form()?.querySelector<HTMLInputElement>('input[type="text"]'),
+        )
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          'value',
+        )!.set!
+        await act(async () => {
+          setter.call(input, text)
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        return input
+      }
+      const press = (slot: string) =>
+        act(async () => {
+          form()!.querySelector<HTMLButtonElement>(`[data-slot="${slot}"]`)!.click()
+        })
+      const status = () =>
+        form()?.querySelector('[role="status"]')?.textContent ?? ''
+      const clickChip = async (name: string) => {
+        const b = await chip(name)
+        await act(async () => {
+          b.click()
+        })
+      }
+      return {
+        mounted,
+        seen,
+        chip,
+        clickChip,
+        form,
+        type,
+        press,
+        status,
+        done: async () => {
+          await mounted.unmount()
+          restore()
+        },
+      }
     }
+
+    test('asking one participant sends one direct request in the whole activity', async () => {
+      const t = await mountRecipients(['A'], () => reply(202, ok(['a'])))
+      try {
+        await t.clickChip('A')
+        await t.type('Direct question')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 1)
+        expect(t.seen[0]!.body).toEqual({
+          text: 'Direct question',
+          audience: { kind: 'activity' },
+          respondents: ['a'],
+        })
+        await waitFor(() => t.status().includes('Asked @Peer A.'))
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('selecting two participants asks both in one request', async () => {
+      const t = await mountRecipients(['A', 'B'], () => reply(202, ok(['a', 'b'])))
+      try {
+        await t.clickChip('A')
+        await t.clickChip('B')
+        await t.type('Compare notes')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 1)
+        expect(t.seen[0]!.body).toEqual({
+          text: 'Compare notes',
+          audience: { kind: 'activity' },
+          respondents: ['a', 'b'],
+        })
+        await waitFor(() => t.status().includes('Asked @Peer A and @Peer B.'))
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('Post note sends no respondents so nobody is asked to reply', async () => {
+      const t = await mountRecipients(['A'], () => reply(201, ok([])))
+      try {
+        await t.clickChip('A')
+        await t.type('Just so you know')
+        await t.press('xanadu-post-contribution')
+        await waitFor(() => t.seen.length === 1)
+        expect(t.seen[0]!.body).toEqual({
+          text: 'Just so you know',
+          audience: { kind: 'activity' },
+          respondents: [],
+        })
+        await waitFor(() => t.status().includes('Note posted for @Peer A.'))
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('Private narrows the audience to the selected participants for an ask and for a note', async () => {
+      const t = await mountRecipients(['A', 'B'], (_s, n) =>
+        n === 1 ? reply(202, ok(['a', 'b'])) : reply(201, ok([])),
+      )
+      try {
+        await t.clickChip('A')
+        await t.clickChip('B')
+        const box = t.form()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+        expect(t.form()!.textContent).toContain('only the selected participants and you can see it')
+        await act(async () => {
+          box.click()
+        })
+        await t.type('Between us')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 1)
+        expect(t.seen[0]!.body).toEqual({
+          text: 'Between us',
+          audience: { kind: 'participants', participantIds: ['a', 'b'] },
+          respondents: ['a', 'b'],
+        })
+        await waitFor(() => t.status().includes('Asked @Peer A and @Peer B (private).'))
+
+        await t.type('Private note')
+        await t.press('xanadu-post-contribution')
+        await waitFor(() => t.seen.length === 2)
+        expect(t.seen[1]!.body).toEqual({
+          text: 'Private note',
+          audience: { kind: 'participants', participantIds: ['a', 'b'] },
+          respondents: [],
+        })
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('the seventh recipient cannot be selected', async () => {
+      const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G']
+      const t = await mountRecipients(names, () => reply(202, ok([])))
+      try {
+        for (const n of names.slice(0, 6)) await t.clickChip(n)
+        const seventh = await t.chip('G')
+        expect(seventh.disabled).toBe(true)
+        expect(seventh.title).toMatch(/at most 6/i)
+        const first = await t.chip('A')
+        expect(first.disabled).toBe(false)
+        expect(first.getAttribute('aria-pressed')).toBe('true')
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('a partly failed ask names each failed participant and does not claim success', async () => {
+      const t = await mountRecipients(['A', 'B'], () =>
+        reply(
+          202,
+          ok(['a', 'b'], [
+            ['a', 202, {}],
+            ['b', 422, { code: 'xanadu_budget_or_policy_refused' }],
+          ]),
+        ),
+      )
+      try {
+        await t.clickChip('A')
+        await t.clickChip('B')
+        await t.type('Both please')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.status().includes('Peer B'))
+        const text = t.status()
+        expect(text).toMatch(/@Peer B.*(budget|policy)/i)
+        expect(text).not.toMatch(/Asked @Peer A and @Peer B\./)
+        // The asked-and-accepted participant is reported as accepted, the draft is spent.
+        expect(text).toContain('@Peer A')
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('a refusal keeps the draft, and a retry of the same submission reuses its idempotency key', async () => {
+      const t = await mountRecipients(['A'], (_s, n) =>
+        n === 1
+          ? reply(422, { code: 'xanadu_budget_or_policy_refused' })
+          : reply(202, ok(['a'])),
+      )
+      try {
+        await t.clickChip('A')
+        const input = await t.type('Please retry me')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.status().match(/budget|policy/i) !== null)
+        expect(input.value).toBe('Please retry me')
+
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 2)
+        expect(t.seen[0]!.key).toBeTruthy()
+        expect(t.seen[1]!.key).toBe(t.seen[0]!.key)
+        await waitFor(() => t.status().includes('Asked @Peer A.'))
+        expect(input.value).toBe('')
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('editing the draft after a refusal is a new submission with a new key', async () => {
+      const t = await mountRecipients(['A'], (_s, n) =>
+        n === 1
+          ? reply(422, { code: 'xanadu_budget_or_policy_refused' })
+          : reply(202, ok(['a'])),
+      )
+      try {
+        await t.clickChip('A')
+        await t.type('First wording')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 1)
+        await waitFor(() => t.status().match(/budget|policy/i) !== null)
+        await t.type('Second wording')
+        await t.press('xanadu-send-direct-request')
+        await waitFor(() => t.seen.length === 2)
+        expect(t.seen[1]!.key).not.toBe(t.seen[0]!.key)
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('a double submit sends one request', async () => {
+      let release: (r: Response) => void = () => {}
+      const t = await mountRecipients(
+        ['A'],
+        () => new Promise<Response>((resolve) => (release = resolve)),
+      )
+      try {
+        await t.clickChip('A')
+        await t.type('Only once')
+        const ask = t.form()!.querySelector<HTMLButtonElement>(
+          '[data-slot="xanadu-send-direct-request"]',
+        )!
+        await act(async () => {
+          ask.click()
+          ask.click()
+        })
+        await waitFor(() => t.seen.length === 1)
+        expect(ask.disabled).toBe(true)
+        await act(async () => {
+          release(reply(202, ok(['a'])))
+        })
+        await waitFor(() => t.status().includes('Asked @Peer A.'))
+        expect(t.seen.length).toBe(1)
+      } finally {
+        await t.done()
+      }
+    })
+
+    test('Clear empties the selection and closes the form', async () => {
+      const t = await mountRecipients(['A'], () => reply(202, ok(['a'])))
+      try {
+        await t.clickChip('A')
+        await t.type('x')
+        await act(async () => {
+          t.form()!
+            .querySelector<HTMLButtonElement>('[aria-label="Clear recipients"]')!
+            .click()
+        })
+        expect(t.form()).toBeNull()
+        expect((await t.chip('A')).getAttribute('aria-pressed')).toBe('false')
+      } finally {
+        await t.done()
+      }
+    })
   })
 
   test('Xanadu 1.1: Cite in reply attaches structured askAbout ref, Explore interactively records pending provenance, Open in split delegates to Dockview, observations render, and cross-pane trace connects to docked instruments', async () => {

@@ -364,7 +364,7 @@ test('X19: focusing a trace whose destination is not mounted resolves a destinat
 })
 
 test('X23/X27: participant bar shows same-family counts, distinct identities, direct addressing and mute/leave', async () => {
-  let addressed: string | null = null
+  const toggled: string[] = []
   const participants: ActiveParticipant[] = [
     {
       membershipId: 'm1',
@@ -397,10 +397,8 @@ test('X23/X27: participant bar shows same-family counts, distinct identities, di
   const { container } = await render(
     <XanaduParticipantBar
       participants={participants}
-      addressedParticipantId={addressed}
-      onAddressParticipant={(id) => {
-        addressed = id
-      }}
+      selectedParticipantIds={['agent:q']}
+      onToggleParticipant={(id) => toggled.push(id)}
     />,
   )
   const claudeBadge = container.querySelector<HTMLElement>(
@@ -412,7 +410,44 @@ test('X23/X27: participant bar shows same-family counts, distinct identities, di
     '[data-participant-id="agent:p"] button',
   )!
   await click(pBtn)
-  expect(String(addressed)).toBe('agent:p')
+  expect(toggled).toEqual(['agent:p'])
+  expect(pBtn.getAttribute('aria-pressed')).toBe('false')
+  const qBtn = container.querySelector<HTMLButtonElement>(
+    '[data-participant-id="agent:q"] button',
+  )!
+  expect(qBtn.getAttribute('aria-pressed')).toBe('true')
+  const wBtn = container.querySelector<HTMLButtonElement>(
+    '[data-participant-id="agent:w"] button',
+  )!
+  expect(wBtn.disabled).toBe(true)
+})
+
+test('participant bar disables unselected chips once the cap is reached and says why', async () => {
+  const people: ActiveParticipant[] = ['a', 'b', 'c'].map((id) => ({
+    membershipId: `m_${id}`,
+    participantId: id,
+    displayName: id.toUpperCase(),
+    modelFamily: 'Claude',
+    modelId: 'claude-sonnet',
+    state: 'active' as const,
+    audience: 'whole_activity' as const,
+  }))
+  const { container } = await render(
+    <XanaduParticipantBar
+      participants={people}
+      selectedParticipantIds={['a', 'b']}
+      maxSelected={2}
+      onToggleParticipant={() => {}}
+    />,
+  )
+  const chip = (id: string) =>
+    container.querySelector<HTMLButtonElement>(
+      `[data-participant-id="${id}"] button`,
+    )!
+  expect(chip('a').disabled).toBe(false)
+  expect(chip('b').disabled).toBe(false)
+  expect(chip('c').disabled).toBe(true)
+  expect(chip('c').getAttribute('title') ?? '').toMatch(/at most 2/i)
 })
 
 test('X34/X35/X47: expressive terminal keeps runtime truth orthogonal to agent signal, respects reduced motion and explicit handoff', async () => {

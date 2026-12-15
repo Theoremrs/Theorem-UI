@@ -54,9 +54,10 @@ import {
   listThreadTerminals,
   moveChatBlockPlacement,
   placeChatBlock,
-  postActivityContribution,
+  describeRequestRefusal,
+  MAX_REQUEST_RESPONDENTS,
+  postActivityRequest,
   relocateTerminal,
-  requestParticipantReply,
   startDiscussionFromSeeds,
   toActiveParticipant,
   toBlockTraceLink,
@@ -353,11 +354,16 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     threadId?: string
     blockId: string | null
   }>({ threadId, blockId: null })
-  const [addressedState, setAddressedState] = useState<{
+  const [recipientState, setRecipientState] = useState<{
     threadId?: string
-    participantId: string | null
-  }>({ threadId, participantId: null })
+    participantIds: readonly string[]
+  }>({ threadId, participantIds: [] })
+  const [privateRequest, setPrivateRequest] = useState(false)
   const [directDraft, setDirectDraft] = useState('')
+  // The one submission in flight or last refused: a retry of the SAME
+  // submission reuses its key so the server cannot post it twice.
+  const submissionRef = useRef<{ signature: string; key: string } | null>(null)
+  const requestInFlightRef = useRef(false)
   // The invite dialog: closed, or open for the whole conversation or one margin note.
   const [invite, setInvite] = useState<{
     threadId: string
@@ -412,15 +418,30 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   const activeTraceBlockId =
     traceState.threadId === threadId ? traceState.blockId : null
-  const addressedParticipantId =
-    addressedState.threadId === threadId ? addressedState.participantId : null
-  const setAddressedParticipantId = useCallback(
-    (participantId: string | null) => {
-      setAddressedState({ threadId, participantId })
+  const selectedRecipientIds =
+    recipientState.threadId === threadId ? recipientState.participantIds : []
+  const toggleRecipient = useCallback(
+    (participantId: string) => {
+      setRecipientState((current) => {
+        const ids = current.threadId === threadId ? current.participantIds : []
+        return {
+          threadId,
+          participantIds: ids.includes(participantId)
+            ? ids.filter((id) => id !== participantId)
+            : ids.length >= MAX_REQUEST_RESPONDENTS
+              ? ids
+              : [...ids, participantId],
+        }
+      })
       setDirectNotice(null)
     },
     [threadId],
   )
+  const clearRecipients = useCallback(() => {
+    setRecipientState({ threadId, participantIds: [] })
+    setPrivateRequest(false)
+    setDirectNotice(null)
+  }, [threadId])
   const openSideThreadId =
     sideThreadState.parentThreadId === threadId
       ? sideThreadState.sideThreadId
@@ -880,49 +901,30 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     onSuccess: () => invalidateThreadXanadu(),
   })
 
-  const directRequestMutation = useMutation({
-    mutationFn: ({
-      membershipId,
-      text,
-    }: {
-      membershipId: string
-      text: string
-    }) => {
-      if (!threadId) throw new Error('No active thread')
-      return requestParticipantReply(threadId, membershipId, text)
-    },
-    onSuccess: () => {
-      setDirectDraft('')
-      setDirectNotice('Direct request sent on participant lane.')
-      invalidateThreadXanadu()
-    },
-    onError: (err) => {
-      setDirectNotice(
-        err instanceof Error ? err.message : 'Direct request could not start.',
-      )
-    },
-  })
-
-  const contributionMutation = useMutation({
+  const requestMutation = useMutation({
     mutationFn: ({
       text,
-      participantId,
+      respondents,
+      audienceIds,
+      key,
     }: {
       text: string
-      participantId?: string
+      respondents: readonly string[]
+      /** Private: the audience is exactly these participants (the owner is always in). */
+      audienceIds: readonly string[] | null
+      key: string
     }) => {
       if (!threadId) throw new Error('No active thread')
-      return postActivityContribution(threadId, text, participantId)
-    },
-    onSuccess: () => {
-      setDirectDraft('')
-      setDirectNotice('Note posted to conversation.')
-      invalidateThreadXanadu()
-      onActivityTranscriptChange?.()
-    },
-    onError: (err) => {
-      setDirectNotice(
-        err instanceof Error ? err.message : 'Note could not be posted.',
+      return postActivityRequest(
+        threadId,
+        {
+          text,
+          audience: audienceIds
+            ? { kind: 'participants', participantIds: audienceIds }
+            : { kind: 'activity' },
+          respondents,
+        },
+        key,
       )
     },
   })
@@ -1991,8 +1993,9 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               <XanaduParticipantBar
                 participants={participants}
                 runningLanes={runningLanes}
-                addressedParticipantId={addressedParticipantId}
-                onAddressParticipant={setAddressedParticipantId}
+                selectedParticipantIds={selectedRecipientIds}
+                onToggleParticipant={toggleRecipient}
+                maxSelected={MAX_REQUEST_RESPONDENTS}
                 onCancelLane={(laneId) => cancelLaneMutation.mutate(laneId)}
                 onMuteParticipant={(membershipId) => {
                   const rec = participantRecords.find(
@@ -2052,101 +2055,184 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               participants={participantRecords}
               onCancelLane={(laneId) => cancelLaneMutation.mutate(laneId)}
             />
-            {addressedParticipantId &&
-              (() => {
-                const target = participantRecords.find(
-                  (p) =>
-                    p.participantId === addressedParticipantId &&
-                    p.state === 'active',
+            {(() => {
+              const targets = selectedRecipientIds
+                .map((id) =>
+                  participantRecords.find(
+                    (p) => p.participantId === id && p.state === 'active',
+                  ),
                 )
-                if (!target) return null
-                const busy =
-                  directRequestMutation.isPending ||
-                  contributionMutation.isPending
-                return (
-                  <form
-                    data-slot="xanadu-direct-request"
-                    data-participant-id={target.participantId}
-                    onSubmit={(event) => {
-                      event.preventDefault()
-                      const text = directDraft.trim()
-                      if (!text || busy) return
-                      directRequestMutation.mutate({
-                        membershipId: target.membershipId,
-                        text,
-                      })
-                    }}
-                    className="mt-2 flex flex-wrap items-center gap-2 text-xs"
+                .filter((p): p is ActivityParticipantRecord => Boolean(p))
+              if (targets.length === 0) return null
+              const names = targets.map((t) => `@${t.displayName}`)
+              const list =
+                names.length === 1
+                  ? names[0]!
+                  : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+              const nameOf = (participantId: string) =>
+                participantRecords.find((p) => p.participantId === participantId)
+                  ?.displayName ?? participantId
+              const busy = requestMutation.isPending
+              const send = (asks: boolean) => {
+                const text = directDraft.trim()
+                if (!text || busy || requestInFlightRef.current) return
+                const ids = targets.map((t) => t.participantId)
+                const respondents = asks ? ids : []
+                const audienceIds = privateRequest ? ids : null
+                const signature = JSON.stringify([text, respondents, audienceIds])
+                if (submissionRef.current?.signature !== signature) {
+                  submissionRef.current = {
+                    signature,
+                    key: crypto.randomUUID(),
+                  }
+                }
+                const key = submissionRef.current.key
+                const suffix = privateRequest ? ' (private)' : ''
+                requestInFlightRef.current = true
+                setDirectNotice(null)
+                requestMutation.mutate(
+                  { text, respondents, audienceIds, key },
+                  {
+                    onSuccess: (result) => {
+                      const failed = result.requests.filter(
+                        (r) => r.status >= 400,
+                      )
+                      if (failed.length === 0) {
+                        submissionRef.current = null
+                        setDirectDraft('')
+                        setDirectNotice(
+                          asks
+                            ? `Asked ${list}${suffix}.`
+                            : `Note posted for ${list}${suffix}.`,
+                        )
+                      } else {
+                        // The note is on the record; a retry of these words must not post it twice.
+                        const accepted = result.requests.filter(
+                          (r) => r.status < 400,
+                        )
+                        const failures = failed
+                          .map(
+                            (r) =>
+                              `@${nameOf(r.participantId)}: ${describeRequestRefusal(r.body)}`,
+                          )
+                          .join(' ')
+                        setDirectNotice(
+                          `${
+                            accepted.length > 0
+                              ? `Asked ${accepted
+                                  .map((r) => `@${nameOf(r.participantId)}`)
+                                  .join(', ')}${suffix}. `
+                              : ''
+                          }Not asked: ${failures}`,
+                        )
+                      }
+                      invalidateThreadXanadu()
+                      onActivityTranscriptChange?.()
+                    },
+                    onError: (err) => {
+                      setDirectNotice(describeRequestRefusal(err))
+                    },
+                    onSettled: () => {
+                      requestInFlightRef.current = false
+                    },
+                  },
+                )
+              }
+              return (
+                <form
+                  data-slot="xanadu-direct-request"
+                  data-participant-id={targets[0]!.participantId}
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    send(true)
+                  }}
+                  className="mt-2 flex flex-wrap items-center gap-2 text-xs"
+                >
+                  <span
+                    data-slot="xanadu-recipients"
+                    data-appearance-recipe="metadata"
+                    className="text-ink-muted"
                   >
-                    <label htmlFor={directInputId} className="sr-only">
-                      Direct request to {target.displayName}
-                    </label>
+                    {list}
+                  </span>
+                  <label htmlFor={directInputId} className="sr-only">
+                    Request to {list}
+                  </label>
+                  <input
+                    id={directInputId}
+                    name="directRequest"
+                    type="text"
+                    placeholder={`Ask ${list}…`}
+                    value={directDraft}
+                    disabled={busy}
+                    onChange={(e) => setDirectDraft(e.target.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === 'Enter' &&
+                        (event.nativeEvent.isComposing ||
+                          event.keyCode === 229)
+                      ) {
+                        event.preventDefault()
+                      }
+                    }}
+                    className="min-h-6 min-w-[14rem] flex-1 rounded-md border border-separator bg-surface-raised/60 px-2.5 py-1 text-xs text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                  />
+                  <label className="inline-flex min-h-6 items-center gap-1.5 text-ink-muted [@media(pointer:coarse)]:min-h-11">
                     <input
-                      id={directInputId}
-                      name="directRequest"
-                      type="text"
-                      placeholder={`Ask @${target.displayName} directly…`}
-                      value={directDraft}
+                      type="checkbox"
+                      data-slot="xanadu-private-request"
+                      checked={privateRequest}
                       disabled={busy}
-                      onChange={(e) => setDirectDraft(e.target.value)}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === 'Enter' &&
-                          (event.nativeEvent.isComposing ||
-                            event.keyCode === 229)
-                        ) {
-                          event.preventDefault()
-                        }
-                      }}
-                      className="min-h-6 min-w-[14rem] flex-1 rounded-md border border-separator bg-surface-raised/60 px-2.5 py-1 text-xs text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                      onChange={(e) => setPrivateRequest(e.target.checked)}
                     />
-                    <button
-                      type="submit"
-                      data-slot="xanadu-send-direct-request"
-                      data-appearance-recipe="ui.label"
-                      disabled={!directDraft.trim() || busy}
-                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-1 font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:font-normal disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-                    >
-                      Ask @{target.displayName}
-                    </button>
-                    <button
-                      type="button"
-                      data-slot="xanadu-post-contribution"
-                      data-appearance-recipe="ui.label"
-                      disabled={!directDraft.trim() || busy}
-                      onClick={() => {
-                        const text = directDraft.trim()
-                        if (!text || busy) return
-                        contributionMutation.mutate({
-                          text,
-                          participantId: target.participantId,
-                        })
-                      }}
-                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-1 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-                    >
-                      Post note
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Clear direct recipient"
-                      onClick={() => setAddressedParticipantId(null)}
-                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-                    >
-                      <span aria-hidden="true">×</span>
-                    </button>
-                    {directNotice && (
-                      <span
-                        role="status"
-                        data-slot="xanadu-direct-status"
-                        data-appearance-recipe="metadata"
-                        className="w-full text-xs text-ink-muted"
-                      >
-                        {directNotice}
+                    <span>
+                      Private
+                      <span className="sr-only">
+                        {' '}
+                        only the selected participants and you can see it
                       </span>
-                    )}
-                  </form>
-                )
-              })()}
+                    </span>
+                  </label>
+                  <button
+                    type="submit"
+                    data-slot="xanadu-send-direct-request"
+                    data-appearance-recipe="ui.label"
+                    disabled={!directDraft.trim() || busy}
+                    className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-1 font-medium text-ochre-ink transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:font-normal disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                  >
+                    Ask
+                  </button>
+                  <button
+                    type="button"
+                    data-slot="xanadu-post-contribution"
+                    data-appearance-recipe="ui.label"
+                    disabled={!directDraft.trim() || busy}
+                    onClick={() => send(false)}
+                    className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-1 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:text-ink-faint disabled:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                  >
+                    Post note
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Clear recipients"
+                    onClick={clearRecipients}
+                    className="inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                  {directNotice && (
+                    <span
+                      role="status"
+                      data-slot="xanadu-direct-status"
+                      data-appearance-recipe="metadata"
+                      className="w-full text-xs text-ink-muted"
+                    >
+                      {directNotice}
+                    </span>
+                  )}
+                </form>
+              )
+            })()}
           </div>
         )}
         {showSideRail && collapseInlineRailForDock && (
