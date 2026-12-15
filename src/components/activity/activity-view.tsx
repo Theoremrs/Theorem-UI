@@ -1,4 +1,4 @@
-// SOURCING: hand-roll over the shell's own pieces: @tanstack/react-router (useNavigate), components/shell/shell-state (setProjectId, immersive workbench handoff), lib/workbench/activity (inventory, arrangement and lent owners) and ResizeObserver for optional drawer composer clearance. Implements AGENT-PRESENCE-REDESIGN-BRIEF.md §§3–4 and SPEC-UNIFIED-AGENT-EXPERIENCE-1.0.md Rev 1.1 (UX-03, CP-01..04, DR-01..04, WS-01..05): work owns the area, one concise identity strip per view, on-demand work finder with scope/coverage, and full workspace uses the full content area without composer clearance.
+// SOURCING: hand-roll over the shell's own pieces: @tanstack/react-router (useNavigate, the thread route the command palette opens), components/shell/shell-state (setProjectId, the workbench placement a reveal shows), lib/workbench/activity (inventory, arrangement and the workspace's lent owners) and the platform's ResizeObserver to keep the view above the composer. No library models a non-modal activity drawer that must leave the composer uncovered (DR-01), so this is a plain region rather than a Base UI Drawer, which would trap focus and dim the page.
 import { useNavigate } from '@tanstack/react-router'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { ExportedMessageRepository } from '@assistant-ui/react'
@@ -8,7 +8,6 @@ import type {
   PointerEvent as ReactPointerEvent,
   ReactNode,
 } from 'react'
-import { Icon } from '@/components/icons'
 import { useShell } from '@/components/shell/shell-state'
 import { ObservedTerminal } from '@/components/terminal/terminal-screen'
 import { snapshotOf } from '@/components/terminal/terminal-transcript'
@@ -32,12 +31,10 @@ import type {
 } from '@/lib/workbench/activity/projection'
 import type { ActivitySource } from '@/lib/workbench/activity/sources'
 import { LIST_INTERVAL_MS, useActivity } from '@/lib/workbench/activity/use-activity'
-import {
-  DRAWER_TRUNCATED_CIRCLE_CUT_PX,
-  useTruncatedCircleClip,
-} from './truncated-circle'
+import { NativeActivityDrawer } from './native-activity-drawer'
+import { DRAWER_TRUNCATED_CIRCLE_CUT_PX, useTruncatedCircleClip } from './truncated-circle'
 
-/** The space kept between the optional drawer and the composer it stays above. */
+/** The space kept between the view and the composer it stays above. */
 const GAP = 8
 
 /** The words a row's state reads as. Every state is named in text, never by color alone (UI-01). */
@@ -74,6 +71,8 @@ export function statusText(item: ArrangedItem): string {
   return words + catching
 }
 
+// Rex's status protocol says what a blocked program waits on (approval, an
+// answer, a sign-in); the text says which, so no symbol has to.
 const waitingWords: Record<WaitingFor, string> = {
   approval: 'Waiting for your approval',
   input: 'Waiting for your answer',
@@ -82,20 +81,14 @@ const waitingWords: Record<WaitingFor, string> = {
   other: 'Waiting',
 }
 
-const sourceWord: Record<ActivityEntry['source'], string> = {
-  thread: 'Thread',
-  run: 'Theorem run',
-  terminal: 'Terminal',
-  sideChat: 'Side chat',
-  delegation: 'Delegated run',
-}
-
+/** Which quiet mark a row carries. The status text always says the same. */
 const COMPOSERS =
   '[data-appearance-part="sheet-frame"] [data-appearance-part="composer"]'
 
 /**
- * Measures where the visible composer starts so the optional drawer ends above it.
- * Full workspace placement ignores this clearance (DR-03).
+ * Measures where the visible composer starts, so the view ends above it however tall it grows.
+ * Panels kept mounted while hidden have composers too, and a Compare pane can show its own: every
+ * visible one counts, and the highest decides.
  */
 function useComposerClearance(frame: HTMLElement | null) {
   const [clearance, setClearance] = useState(GAP)
@@ -121,16 +114,15 @@ function useComposerClearance(frame: HTMLElement | null) {
     }
     observer.observe(frame)
     follow()
+    // Composers mount and remount as the route changes, and panels show and hide by attribute:
+    // follow both.
     const mutations = new MutationObserver((records) => {
-      // Ignore routine text/cursor/style edits inside the editor; ResizeObserver already
-      // tracks composer height changes. Only re-scan when a composer is added/removed or
-      // visibility attributes change on a composer container.
+      // Typing in a composer mutates its editor constantly; only a composer appearing,
+      // leaving or changing visibility moves the edge. ResizeObserver follows its height.
       const relevant = records.some((record) => {
         if (record.type === 'attributes') {
           const el = record.target instanceof Element ? record.target : null
-          return Boolean(
-            el && (el.matches(COMPOSERS) || el.querySelector(COMPOSERS)),
-          )
+          return Boolean(el && (el.matches(COMPOSERS) || el.querySelector(COMPOSERS)))
         }
         return [...record.addedNodes, ...record.removedNodes].some(
           (node) =>
@@ -146,7 +138,7 @@ function useComposerClearance(frame: HTMLElement | null) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['hidden', 'inert', 'aria-hidden'],
+      attributeFilter: ['hidden', 'inert', 'style', 'class', 'aria-hidden'],
     })
     window.visualViewport?.addEventListener('resize', schedule)
     measure()
@@ -165,13 +157,14 @@ function useWidth(element: HTMLElement | null) {
   useLayoutEffect(() => {
     if (!element) return
     const observer = new ResizeObserver(() => setWidth(element.clientWidth))
+    // The observer reports the first size as soon as it observes.
     observer.observe(element)
     return () => observer.disconnect()
   }, [element])
   return width
 }
 
-/** Shows the workspace in the requested placement without starting a new run. */
+/** Shows the workspace beside the conversation if it is closed. Starts nothing. */
 function revealWorkspace(full = false) {
   const shell = useShell.getState()
   if (full) {
@@ -183,8 +176,8 @@ function revealWorkspace(full = false) {
 }
 
 /**
- * Opening work: the existing resource is revealed, never a new execution (CP-03).
- * A thread opens its conversation. The workbench reveals an exact terminal or side chat.
+ * Opening work: the existing resource is revealed, never a new execution (CP-03). A thread opens
+ * its conversation. The workbench reveals an exact terminal or side chat.
  */
 function useOpenWork(projectId: string, source: ActivitySource | undefined) {
   const navigate = useNavigate()
@@ -198,6 +191,8 @@ function useOpenWork(projectId: string, source: ActivitySource | undefined) {
     setNotice(undefined)
     const thread = entry.source === 'thread' ? entry.resource : entry.threadId
     if (thread) {
+      // A thread filed in the project shown now opens there; only one from elsewhere moves the
+      // shell. The chat route opens a thread in the project asked for, so say which.
       const shell = useShell.getState()
       const target =
         entry.projectId && !entry.projects?.includes(projectId)
@@ -223,8 +218,7 @@ function useOpenWork(projectId: string, source: ActivitySource | undefined) {
       if (shown) revealWorkspace(preferFull)
       else setNotice('This work is unavailable to open in this workspace.')
     } catch {
-      if (!request.signal.aborted)
-        setNotice('Could not reach the owner of this work.')
+      if (!request.signal.aborted) setNotice('Could not reach the owner of this work.')
     }
   }
   return { open, notice }
@@ -253,6 +247,8 @@ function useDrawerWorkbench(
     revealed?.attempt === attempt
       ? revealed
       : undefined
+  // A terminal already held by the workbench can still report its ending
+  // after the listing drops it. An unlisted row cannot start a new reveal.
   const showing = Boolean(entry && (listed || (terminal && outcome?.shown)))
   useLayoutEffect(() => {
     if (!showing || !id || !setHost) return
@@ -307,10 +303,7 @@ function canShowWork(entry: ActivityEntry, projectId: string) {
   )
 }
 
-function useConversationWork(
-  entry: ActivityEntry | undefined,
-  enabled: boolean,
-) {
+function useConversationWork(entry: ActivityEntry | undefined, enabled: boolean) {
   const threadId = entry?.source === 'thread' ? entry.resource : entry?.threadId
   const runId = entry?.source === 'thread' ? undefined : entry?.runId
   const thread = useQuery({
@@ -324,9 +317,7 @@ function useConversationWork(
   if (!enabled || !entry || !threadId) return {}
   if (thread.isError || !thread.data)
     return {
-      message: thread.isError
-        ? 'Conversation unavailable.'
-        : 'Reading conversation…',
+      message: thread.isError ? 'Conversation unavailable.' : 'Reading conversation…',
     }
   const { messages, thread: record, liveRun } = thread.data
   const transcript = runId
@@ -343,12 +334,10 @@ function useConversationWork(
     record.title || entry.label,
     [],
   )
-  return {
-    work: <ObservedTerminal title={entry.label} snapshot={snapshot.json} />,
-  }
+  return { work: <ObservedTerminal title={entry.label} snapshot={snapshot.json} /> }
 }
 
-/** The optional drawer's resize edge: drags with pointer and steps with arrow keys. */
+/** The drawer's resize edge: a separator that drags, and steps with the arrow keys. */
 function ResizeEdge({
   placement,
   size,
@@ -362,6 +351,8 @@ function ResizeEdge({
 }) {
   const start = useRef<{ at: number; size: number; sign: number } | null>(null)
   const bottom = placement === 'bottom'
+  // A side drawer sits at the inline end, so its edge faces the start: leftwards in a
+  // left-to-right layout, rightwards in a right-to-left one.
   const rtl = (element: HTMLElement) =>
     getComputedStyle(element).direction === 'rtl'
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -403,7 +394,7 @@ function ResizeEdge({
       onPointerCancel={() => (start.current = null)}
       onKeyDown={onKeyDown}
       className={cn(
-        'absolute z-20 outline-focus focus-visible:outline-2',
+        'absolute z-10 outline-focus focus-visible:outline-2',
         bottom
           ? 'inset-x-0 top-0 h-2 -translate-y-1 cursor-row-resize'
           : 'inset-y-0 start-0 w-2 -translate-x-1 rtl:translate-x-1 cursor-col-resize',
@@ -412,35 +403,15 @@ function ResizeEdge({
   )
 }
 
-/** Work worth a glance while the optional drawer is closed: working or waiting now. */
+/** Work worth a glance while the drawer is closed: what is working or waiting now. */
 const active = (item: ArrangedItem) =>
   item.listed &&
   ['running', 'waiting', 'starting', 'queued'].includes(item.entry.execution)
 
-const dotClass = (item: ArrangedItem) => {
-  if (!item.listed) return 'bg-term-muted'
-  switch (item.entry.execution) {
-    case 'running':
-    case 'starting':
-    case 'queued':
-      return 'bg-term-sage'
-    case 'waiting':
-      return 'bg-term-gold'
-    case 'failed':
-    case 'interrupted':
-      return 'bg-term-error'
-    default:
-      return 'bg-term-muted'
-  }
-}
-
-const chromeButton =
-  'inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-xs text-term-ink transition-colors hover:bg-term-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:cursor-default disabled:opacity-45 motion-reduce:transition-none'
-
 /**
- * Optional quiet background-work shortcut above the composer.
- * Never replaces inline terminals or forces a list-first flow (BRIEF §3, CP-04).
- * Nothing here takes focus when work starts or ends.
+ * The compact preview: a quiet count above the composer, with a disclosure that lists the work
+ * inline. A row's header selects it, double-click opens it in the drawer, and Open work reveals it.
+ * Nothing here takes focus when work starts or ends (CP-04).
  */
 function ActivityCompact({
   items,
@@ -454,7 +425,8 @@ function ActivityCompact({
   labelFor: (entry: ActivityEntry) => string | undefined
 }) {
   const view = useActivityView()
-  const [expandedList, setExpandedList] = useState(false)
+  // While focus is inside the preview, the row holding it and the preview itself stay, so work
+  // that finishes never takes focus away (CP-04). The counts still follow the owners.
   const [focus, setFocus] = useState<{ within: boolean; row?: string }>({
     within: false,
   })
@@ -474,13 +446,10 @@ function ActivityCompact({
     ]
       .filter(Boolean)
       .join(', ') || 'Nothing working now'
-
   return (
     <section
       aria-label="Agent activity preview"
       data-appearance-part="activity-compact"
-      data-terminal-type=""
-      data-design-id="activity-compact"
       style={{ bottom: clearance }}
       onFocus={(event) => {
         const row = event.target
@@ -492,353 +461,45 @@ function ActivityCompact({
         if (!event.currentTarget.contains(event.relatedTarget))
           setFocus({ within: false })
       }}
-      className="absolute end-(--sheet-inset) z-30 w-72 max-w-[calc(100%-2*var(--sheet-inset))] [filter:var(--filter-terminal-lift)]"
+      className="absolute end-(--sheet-inset) z-30 w-72 max-w-[calc(100%-2*var(--sheet-inset))] text-term-ink [filter:var(--filter-terminal-lift)]"
     >
       <div
         ref={surfaceRef}
         data-truncated-circle=""
         style={clipPath ? { clipPath } : undefined}
-        className={cn(
-          'overflow-hidden bg-term-canvas text-term-ink',
-          !clipPath && 'rounded-[10px]',
-        )}
+        className={cn('overflow-hidden bg-term', !clipPath && 'rounded-[10px]')}
       >
-        <div className="flex min-h-8 items-center justify-between gap-1 px-2.5 py-1">
-          <button
-            type="button"
-            data-activity-chrome=""
-            aria-expanded={expandedList}
-            aria-label={summary}
-            onClick={() => setExpandedList((open) => !open)}
-            className="inline-flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left text-xs text-term-ink transition-colors hover:bg-term-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
-          >
-            <span
-              aria-hidden="true"
-              className={cn(
-                'size-2 shrink-0 rounded-full',
-                waiting > 0 ? 'bg-term-gold' : working > 0 ? 'bg-term-sage' : 'bg-term-muted',
-              )}
-            />
-            <span className="truncate font-medium text-term-bright">
-              {summary}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-activity-chrome=""
-            data-activity-return=""
-            aria-label="Show all"
-            onClick={() => view.openView()}
-            className={chromeButton}
-          >
-            <span>Show all</span>
-          </button>
-        </div>
-        {expandedList && (
-          <nav
-            aria-label="Active work"
-            className="flex max-h-56 flex-col gap-0.5 overflow-y-auto border-t border-term-line/40 bg-term px-2 py-1.5"
-        >
-          {shown.map((item) => {
-            const { entry } = item
-            const isSelected = view.selected === entry.key
-            const projectLabel = labelFor(entry)
-            const status = statusText(item)
-            return (
-              <div
-                key={entry.key}
-                data-activity-item={entry.key}
-                className={cn(
-                  'flex items-center gap-1 rounded-md px-1.5 py-1',
-                  isSelected && 'bg-term-raised',
-                )}
-              >
-                <button
-                  type="button"
-                  data-activity-chrome=""
-                  data-activity-row={entry.key}
-                  aria-pressed={isSelected}
-                  onClick={() => view.select(entry.key)}
-                  onDoubleClick={() => view.openView({ select: entry.key })}
-                  className="flex min-h-7 min-w-0 flex-1 cursor-pointer flex-col justify-center rounded-sm text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-                >
-                  <span className="flex items-center gap-1.5 truncate text-xs font-medium text-term-bright">
-                    <span
-                      aria-hidden="true"
-                      className={cn('size-1.5 shrink-0 rounded-full', dotClass(item))}
-                    />
-                    <span className="truncate">{entry.label}</span>
-                  </span>
-                  <span className="truncate pl-3 text-[11px] text-term-muted">
-                    {status}
-                    {projectLabel ? ` · ${projectLabel}` : ''}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  data-activity-chrome=""
-                  aria-label={`Open work: ${entry.label}`}
-                  onClick={() => view.openView({ select: entry.key })}
-                  className={chromeButton}
-                >
-                  <Icon.Expand className="size-3" />
-                </button>
-              </div>
-            )
-          })}
-          {notice && (
-            <p role="status" className="px-1.5 pt-1 text-xs text-term-gold">
-              {notice}
-            </p>
-          )}
-        </nav>
-      )}
+      <NativeActivityDrawer
+        items={shown}
+        selected={shown.find((item) => item.entry.key === view.selected)}
+        selectedIndex={shown.findIndex((item) => item.entry.key === view.selected)}
+        labelFor={labelFor}
+        statusFor={statusText}
+        loading={false}
+        expanded={false}
+        sideAllowed={false}
+        right={false}
+        allWork={false}
+        gaps={[]}
+        notice={notice}
+        compactSummary={summary}
+        work={null}
+        onAction={(action, key, doubled) => {
+          if (action === 'show-all') view.openView()
+          else if (key && (action === 'open' || (action === 'select' && doubled)))
+            view.openView({ select: key })
+          else if (key && action === 'select') view.select(key)
+        }}
+      />
       </div>
     </section>
   )
 }
 
 /**
- * On-demand contextual Work Finder popover/sheet. Houses scope tabs, work inventory,
- * manual ordering/removal, and coverage disclosure ONLY when requested — never as a
- * permanent enclosing Activity dashboard (BRIEF §4 rules 1, 5, 6; DR-02; WS-01).
- */
-function WorkFinderPanel({
-  items,
-  selected,
-  selectedIndex,
-  labelFor,
-  loading,
-  allWork,
-  gaps,
-  notice,
-  identity,
-  onSelect,
-  onOpen,
-  onScope,
-  onMove,
-  onRemove,
-  onCloseFinder,
-}: {
-  items: ArrangedItem[]
-  selected: ArrangedItem | undefined
-  selectedIndex: number
-  labelFor: (entry: ActivityEntry) => string | undefined
-  loading: boolean
-  allWork: boolean
-  gaps: string[]
-  notice?: string
-  identity?: { name: string; label: string; open: () => void }
-  onSelect: (key: string) => void
-  onOpen: (entry: ActivityEntry) => void
-  onScope: (scope: 'project' | 'all') => void
-  onMove: (key: string, by: -1 | 1) => void
-  onRemove: (key: string) => void
-  onCloseFinder?: () => void
-}) {
-  const [gapsOpen, setGapsOpen] = useState(false)
-
-  return (
-    <div
-      data-slot="work-finder"
-      data-activity-chrome=""
-      data-design-id="work-finder"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-term text-term-ink"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-term-line px-3 py-1.5">
-        <div role="group" aria-label="Scope" className="flex items-center gap-1">
-          <button
-            type="button"
-            data-activity-chrome=""
-            aria-pressed={!allWork}
-            onClick={() => onScope('project')}
-            className={cn(
-              chromeButton,
-              !allWork && 'bg-term-raised font-medium text-term-bright',
-            )}
-          >
-            This project
-          </button>
-          <button
-            type="button"
-            data-activity-chrome=""
-            aria-pressed={allWork}
-            onClick={() => onScope('all')}
-            className={cn(
-              chromeButton,
-              allWork && 'bg-term-raised font-medium text-term-bright',
-            )}
-          >
-            All work
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1">
-          {identity && (
-            <button
-              type="button"
-              data-activity-chrome=""
-              aria-label={identity.label}
-              onClick={identity.open}
-              className={chromeButton}
-            >
-              {identity.name}
-            </button>
-          )}
-          {selected && (
-            <>
-              <button
-                type="button"
-                data-activity-chrome=""
-                aria-label="Move up"
-                disabled={selectedIndex <= 0}
-                onClick={() => onMove(selected.entry.key, -1)}
-                className={chromeButton}
-              >
-                <Icon.ArrowUp className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                data-activity-chrome=""
-                aria-label="Move down"
-                disabled={selectedIndex >= items.length - 1}
-                onClick={() => onMove(selected.entry.key, 1)}
-                className={chromeButton}
-              >
-                <Icon.ArrowDown className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                data-activity-chrome=""
-                aria-label="Remove from view"
-                onClick={() => onRemove(selected.entry.key)}
-                className={chromeButton}
-              >
-                Remove
-              </button>
-            </>
-          )}
-          {onCloseFinder && (
-            <button
-              type="button"
-              data-activity-chrome=""
-              aria-label="Close work finder"
-              onClick={onCloseFinder}
-              className={chromeButton}
-            >
-              Done
-            </button>
-          )}
-        </div>
-      </div>
-
-      <nav
-        aria-label="Work"
-        className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2"
-      >
-        {items.length === 0 ? (
-          <p className="px-2 py-4 text-xs text-term-muted">
-            {loading ? 'Reading work…' : 'Nothing working here now.'}
-          </p>
-        ) : (
-          items.map((item) => {
-            const { entry } = item
-            const isSelected = selected?.entry.key === entry.key
-            const projectLabel = labelFor(entry)
-            const status = statusText(item)
-            return (
-              <div
-                key={entry.key}
-                data-activity-item={entry.key}
-                className={cn(
-                  'flex items-center gap-2 rounded-md border px-2 py-1.5 transition-colors motion-reduce:transition-none',
-                  isSelected
-                    ? 'border-term-sage bg-term-raised'
-                    : 'border-transparent hover:bg-term-raised/60',
-                )}
-              >
-                <button
-                  type="button"
-                  data-activity-chrome=""
-                  data-activity-row={entry.key}
-                  aria-pressed={isSelected}
-                  onClick={() => onSelect(entry.key)}
-                  onDoubleClick={() => onOpen(entry)}
-                  className="flex min-h-7 min-w-0 flex-1 cursor-pointer flex-col justify-center rounded-sm text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-                >
-                  <span className="flex items-center gap-2 truncate text-xs font-medium text-term-bright">
-                    <span
-                      aria-hidden="true"
-                      className={cn('size-2 shrink-0 rounded-full', dotClass(item))}
-                    />
-                    <span className="truncate">{entry.label}</span>
-                  </span>
-                  <span className="truncate pl-4 text-[11px] text-term-muted">
-                    {status} · {sourceWord[entry.source]}
-                    {projectLabel ? ` · ${projectLabel}` : ''}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  data-activity-chrome=""
-                  aria-label={`Open work: ${entry.label}`}
-                  onClick={() => {
-                    onSelect(entry.key)
-                    onOpen(entry)
-                  }}
-                  className={chromeButton}
-                >
-                  Open work
-                </button>
-              </div>
-            )
-          })
-        )}
-      </nav>
-
-      {(notice || gaps.length > 0) && (
-        <footer className="border-t border-term-line px-3 py-1.5">
-          {notice && (
-            <p role="status" className="mb-1 text-xs text-term-gold">
-              {notice}
-            </p>
-          )}
-          {gaps.length > 0 && (
-            <div>
-              <button
-                type="button"
-                data-activity-chrome=""
-                aria-expanded={gapsOpen}
-                onClick={() => setGapsOpen((open) => !open)}
-                className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-1 text-xs text-term-muted transition-colors hover:text-term-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
-              >
-                <span aria-hidden="true">{gapsOpen ? '▾' : '▸'}</span>
-                <span>What this view cannot see</span>
-              </button>
-              {gapsOpen && (
-                <ul className="mt-1 space-y-0.5 pl-4 text-xs text-term-muted">
-                  {gaps.map((gap) => (
-                    <li key={gap}>{gap}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </footer>
-      )}
-    </div>
-  )
-}
-
-/**
- * Optional work drawer and full-workspace fallback view.
- *
- * Work owns the area (BRIEF §4): shows the selected work directly with one concise
- * identity bar. Scope tabs, work index, ordering, and coverage live in an on-demand
- * Work Finder rather than a permanent enclosing Activity manager.
- *
- * The optional drawer (bottom/right) preserves composer clearance (DR-01).
- * The full workspace fills the frame without composer clearance (DR-03).
+ * Agent activity: the drawer and, expanded, the full agent workspace. The same arrangement,
+ * selection and run keys show in both; expanding and restoring keep the saved placement and size.
+ * It overlays the sheet without reflowing it, and always ends above the composer (DR-01).
  */
 export function ActivityView({
   projectId,
@@ -859,14 +520,12 @@ export function ActivityView({
   const width = useWidth(frame)
   const region = useRef<HTMLElement>(null)
   const [revealAttempt, setRevealAttempt] = useState(0)
-  // Work owns the area when opened onto a specific item; the Work Finder opens
-  // automatically only when nothing is selected yet, or on explicit request.
-  const [finderOpen, setFinderOpen] = useState(() => !view.selected)
   const { open: revealWork, notice } = useOpenWork(projectId, source)
   const openWork = (entry: ActivityEntry, preferFull = false) => {
     if (!workbenchHost || !canShowWork(entry, projectId))
       return revealWork(entry, preferFull)
     if (arranged?.items[entry.key]?.listed === false) return
+    // Expanding live workspace work hands it to the full Workbench.
     if (preferFull) {
       view.close()
       return revealWork(entry, true)
@@ -874,9 +533,8 @@ export function ActivityView({
     if (view.selected === entry.key)
       setRevealAttempt((attempt) => attempt + 1)
     view.select(entry.key)
-    setFinderOpen(false)
   }
-
+  // Commands that open the view are offered only while a view like this one is mounted.
   const host = useActivityView((s) => s.host)
   useEffect(() => host(), [host])
   const [frameHeight, setFrameHeight] = useState(800)
@@ -889,17 +547,13 @@ export function ActivityView({
     return () => observer.disconnect()
   }, [frame])
 
-  // Opening moves focus into the view's chrome once, never into a terminal or composer.
+  // Opening moves focus into the view's chrome once, never into a terminal or the composer.
   const wasOpen = useRef(false)
   useEffect(() => {
     if (view.open && !wasOpen.current) {
-      setFinderOpen(!useActivityView.getState().selected)
       const target =
         region.current?.querySelector<HTMLElement>(
           '[aria-pressed="true"][data-activity-row]',
-        ) ??
-        region.current?.querySelector<HTMLElement>(
-          'button[data-activity-chrome]',
         ) ??
         region.current?.querySelector<HTMLElement>('[data-activity-chrome]')
       target?.focus({ preventScroll: true })
@@ -936,20 +590,16 @@ export function ActivityView({
   const showWorkbench = workbench.showing
   const preview =
     view.open && !showWorkbench && entry ? workbenchPreview?.(entry) : undefined
-  const conversation = useConversationWork(
-    entry,
-    view.open && !showWorkbench && !preview,
-  )
+  const conversation = useConversationWork(entry, view.open && !showWorkbench && !preview)
   const work = showWorkbench ? workbench.work : preview || conversation.work
   const workMessage = showWorkbench ? workbench.message : conversation.message
-
   const placement = view.expanded
     ? 'full'
     : effectivePlacement(view.placement, width)
-  const rightClipped = view.open && placement === 'right'
-  const { ref: rightSurfaceRef, clipPath: rightClipPath } =
-    useTruncatedCircleClip(rightClipped, DRAWER_TRUNCATED_CIRCLE_CUT_PX)
-
+  const { ref: rightSurfaceRef, clipPath: rightClipPath } = useTruncatedCircleClip(
+    view.open && placement === 'right',
+    DRAWER_TRUNCATED_CIRCLE_CUT_PX,
+  )
   if (!view.open)
     return (
       <ActivityCompact
@@ -970,8 +620,6 @@ export function ActivityView({
     placement === 'full'
       ? 0
       : effectiveSize(placement, view.size[placement], room)
-  const showFinder = finderOpen || !selected
-  const sideAllowed = width >= RIGHT_MIN_WIDTH
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -983,68 +631,38 @@ export function ActivityView({
     else view.close()
   }
 
-  const handleExpand = () => {
-    // Expanding a live workspace session hands off directly to the immersive Workbench.
-    if (!view.expanded && entry && workbenchHost && canShowWork(entry, projectId)) {
-      void openWork(entry, true)
-      return
-    }
-    view.setExpanded(!view.expanded)
-  }
-
-  const projectBadge = entry ? labelFor(entry) : undefined
-
   return (
     <section
       ref={region}
       role="region"
       aria-label="Agent activity"
       data-appearance-part="activity"
-      data-terminal-type=""
       data-terminal-drawer={showWorkbench ? '' : undefined}
       data-activity-placement={placement}
-      data-selected-work={entry?.key}
-      data-design-id={
-        placement === 'full' ? 'activity-workspace' : 'activity-drawer'
-      }
       onKeyDown={onKeyDown}
       style={{
-        // Full workspace fills the area without conversation composer clearance (DR-03).
-        // Optional drawer stays above the composer so conversation remains usable (DR-01).
-        bottom: placement === 'full' ? 'var(--sheet-inset)' : clearance,
+        bottom: clearance,
         ...(placement === 'bottom' ? { height: size } : {}),
         ...(placement === 'right' ? { width: size } : {}),
       }}
       className={cn(
+        // Activity opens above an already visible terminal drawer. A lifted shadow, not an
+        // outline, sets it off the sheet.
         'absolute z-40 flex flex-col text-term-ink',
-        placement !== 'right' &&
-          'overflow-hidden bg-term-canvas shadow-(--shadow-terminal-lift)',
+        placement !== 'right' && 'overflow-hidden bg-term shadow-(--shadow-terminal-lift)',
         placement === 'bottom' && 'inset-x-(--sheet-inset) rounded-xl',
         placement === 'right' && 'top-(--sheet-inset) end-(--sheet-inset)',
-        placement === 'full' &&
-          'top-(--sheet-inset) inset-x-(--sheet-inset) rounded-lg',
+        placement === 'full' && 'top-(--sheet-inset) inset-x-(--sheet-inset) rounded-lg',
       )}
     >
+      {/* A clip-path cuts off a shadow, so the right drawer's shadow sits on an unclipped
+          layer behind its truncated-circle surface. */}
       {placement === 'right' && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 rounded-[14px] bg-term-canvas shadow-(--shadow-terminal-lift)"
+          className="pointer-events-none absolute inset-0 rounded-[14px] bg-term shadow-(--shadow-terminal-lift)"
         />
       )}
-      <div
-        ref={rightSurfaceRef}
-        data-truncated-circle={placement === 'right' ? '' : undefined}
-        style={
-          placement === 'right' && rightClipPath
-            ? { clipPath: rightClipPath }
-            : undefined
-        }
-        className={cn(
-          'relative flex min-h-0 flex-1 flex-col',
-          placement === 'right' && 'overflow-hidden bg-term-canvas',
-          placement === 'right' && !rightClipPath && 'rounded-xl',
-        )}
-      >
       {placement !== 'full' && (
         <ResizeEdge
           placement={placement}
@@ -1053,175 +671,66 @@ export function ActivityView({
           onSize={(next) => view.setSize(placement, next)}
         />
       )}
-
-      {/* One concise identity & local control bar — no double header or repeated title stack. */}
-      <header
-        data-activity-chrome=""
-        data-design-id="activity-header"
-        className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-term-line/45 bg-term px-2.5"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          {selected && entry ? (
-            <>
-              <span
-                aria-hidden="true"
-                className={cn('size-2 shrink-0 rounded-full', dotClass(selected))}
-              />
-              <span className="truncate text-xs font-semibold text-term-bright">
-                {entry.label}
-              </span>
-              <span className="shrink-0 text-xs text-term-muted">
-                {statusText(selected)}
-              </span>
-              {projectBadge && (
-                <span className="shrink-0 rounded bg-term-raised px-1.5 py-0.5 text-[11px] text-term-muted">
-                  {projectBadge}
-                </span>
-              )}
-            </>
-          ) : (
-            <span className="truncate text-xs font-medium text-term-bright">
-              {items.length > 0 ? 'Select work' : 'Work'}
-            </span>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {entry && !showFinder && (
-            <button
-              type="button"
-              data-activity-chrome=""
-              aria-label="Open work"
-              onClick={() => void openWork(entry)}
-              className={chromeButton}
-            >
-              Open
-            </button>
-          )}
-          <button
-            type="button"
-            data-activity-chrome=""
-            aria-expanded={showFinder}
-            aria-label={showFinder ? 'Hide work finder' : 'Find work'}
-            onClick={() => setFinderOpen((open) => !open)}
-            className={cn(
-              chromeButton,
-              showFinder && 'bg-term-raised text-term-bright',
-            )}
-          >
-            <span>Find work</span>
-            {items.length > 0 && (
-              <span className="text-[11px] text-term-muted">{items.length}</span>
-            )}
-          </button>
-          {placement !== 'full' && (
-            <button
-              type="button"
-              data-activity-chrome=""
-              aria-label={
-                placement === 'right'
-                  ? 'Show at the bottom'
-                  : sideAllowed
-                    ? 'Show on the right'
-                    : 'Too narrow to show on the right'
-              }
-              disabled={placement !== 'right' && !sideAllowed}
-              onClick={() =>
-                view.setPlacement(placement === 'right' ? 'bottom' : 'right')
-              }
-              className={chromeButton}
-            >
-              {placement === 'right' ? 'Bottom' : 'Right'}
-            </button>
-          )}
-          <button
-            type="button"
-            data-activity-chrome=""
-            aria-label={
-              view.expanded ? 'Restore drawer' : 'Expand to full workspace'
-            }
-            onClick={handleExpand}
-            className={chromeButton}
-          >
-            <Icon.Expand className="size-3.5" />
-            <span className="hidden sm:inline">
-              {view.expanded ? 'Restore' : 'Expand'}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-activity-chrome=""
-            aria-label="Close agent activity"
-            onClick={() => view.close()}
-            className={chromeButton}
-          >
-            <Icon.Close className="size-3.5" />
-          </button>
-        </div>
-      </header>
-
-      {notice && !showFinder && (
-        <p
-          role="status"
-          className="border-b border-term-line bg-term px-3 py-1 text-xs text-term-gold"
-        >
-          {notice}
-        </p>
-      )}
-
-      {/* Work owns the area; the optional Work Finder overlays only when requested. */}
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {selected ? (
-          <div
-            aria-label="Selected work"
-            className="flex min-h-0 flex-1 flex-col overflow-hidden"
-          >
-            {work ? (
-              work
-            ) : (
-              <p
-                role="status"
-                className="p-3 text-xs text-term-muted"
-              >
-                {workMessage ?? 'Nothing to display for this work yet.'}
-              </p>
-            )}
-          </div>
-        ) : null}
-
-        {showFinder && (
-          <div
-            className={cn(
-              'flex min-h-0 flex-col overflow-hidden',
-              selected
-                ? 'absolute inset-y-0 right-0 z-10 w-80 max-w-full border-l border-term-line bg-term shadow-xl'
-                : 'min-h-0 flex-1',
-            )}
-          >
-            <WorkFinderPanel
-              items={items}
-              selected={selected}
-              selectedIndex={selectedIndex}
-              labelFor={labelFor}
-              loading={!arranged}
-              allWork={view.scope === 'all'}
-              gaps={completeness.gaps}
-              notice={notice}
-              identity={identity}
-              onSelect={(key) => {
-                view.select(key)
-              }}
-              onOpen={(target) => {
-                void openWork(target)
-              }}
-              onScope={(scope) => view.setScope(scope)}
-              onMove={(key, by) => view.move(key, by)}
-              onRemove={(key) => view.remove(key)}
-              onCloseFinder={selected ? () => setFinderOpen(false) : undefined}
-            />
-          </div>
+      <div
+        ref={rightSurfaceRef}
+        data-truncated-circle={placement === 'right' ? '' : undefined}
+        style={placement === 'right' && rightClipPath ? { clipPath: rightClipPath } : undefined}
+        className={cn(
+          'relative flex min-h-0 flex-1 flex-col',
+          placement === 'right' && 'overflow-hidden bg-term',
+          placement === 'right' && !rightClipPath && 'rounded-xl',
         )}
-      </div>
+      >
+      <NativeActivityDrawer
+        items={items}
+        selected={selected}
+        selectedIndex={selectedIndex}
+        labelFor={labelFor}
+        statusFor={statusText}
+        loading={!arranged}
+        expanded={view.expanded}
+        identity={identity}
+        sideAllowed={width >= RIGHT_MIN_WIDTH}
+        right={placement === 'right'}
+        allWork={view.scope === 'all'}
+        gaps={completeness.gaps}
+        notice={notice}
+        workMessage={workMessage}
+        onAction={(action, key, doubled) => {
+          switch (action) {
+            case 'profile': return identity?.open()
+            case 'close': return view.close()
+            case 'expand':
+              // Expanding live workspace work hands it to the full Workbench.
+              if (!view.expanded && entry && workbenchHost && canShowWork(entry, projectId))
+                return void openWork(entry, true)
+              return view.setExpanded(!view.expanded)
+            case 'placement': return view.setPlacement(placement === 'right' ? 'bottom' : 'right')
+            case 'project': return view.setScope('project')
+            case 'all': return view.setScope('all')
+            case 'select': {
+              if (!key) return
+              const target = arranged?.items[key]?.entry
+              if (doubled && target) void openWork(target)
+              else view.select(key)
+              return
+            }
+            case 'open': {
+              const target = key ? arranged?.items[key]?.entry : undefined
+              if (target) {
+                view.select(target.key)
+                void openWork(target)
+              }
+              return
+            }
+            case 'open-selected': if (entry) void openWork(entry); return
+            case 'remove': if (entry) view.remove(entry.key); return
+            case 'up': if (entry) view.move(entry.key, -1); return
+            case 'down': if (entry) view.move(entry.key, 1); return
+          }
+        }}
+        work={work}
+      />
       </div>
     </section>
   )

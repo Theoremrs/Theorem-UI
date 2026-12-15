@@ -462,9 +462,10 @@ impl Drawn for Activity {
         let area = frame.area();
         let theme = palette();
         if let Some(drawer) = &self.drawer {
+            // The page lifts the drawer with a shadow, so the outer edge is a one-cell inset
+            // rather than a drawn outline. The inset keeps the same inner area a border did.
             let block = Block::new()
-                .borders(Borders::ALL)
-                .border_style(Style::new().fg(theme.line))
+                .padding(ratatui::widgets::Padding::uniform(1))
                 .style(Style::new().bg(theme.bg).fg(theme.ink));
             let inner = block.inner(area);
             frame.render_widget(block, area);
