@@ -789,7 +789,7 @@ test("a hosted notebook's frame is told where its holder shows it (AP-04, D1)", 
   // A page with a size: happy-dom lays nothing out, and the host places a
   // runtime only where its slot has a rectangle.
   const rects = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     if (this.dataset.runtimeExclusion === undefined)

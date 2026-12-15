@@ -100,7 +100,7 @@ describe('NP-MEDIA-02 highlight blocks', () => {
 
 /** The PDF object's page, with its body listing each highlight block by id. */
 async function pdfObject(client: ReturnType<typeof queries>) {
-  const scrollIntoView = spyOn(HTMLElement.prototype, 'scrollIntoView')
+  const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView')
   const view = await renderWith(
     client,
     <MediaObjectView
