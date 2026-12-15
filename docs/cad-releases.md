@@ -119,13 +119,20 @@ instantiates it as `application/wasm`. A failure after the response started is
 
 ## Configuration (owner provisioning)
 
+Provisioned 2026-12-14 with `cf` and `gh`, as below. Each R2 credential is an
+account API token scoped to this bucket alone; its S3 access key ID is the
+token ID and its secret is the SHA-256 of the token value. A signed probe
+confirmed the scopes: the read key reads and cannot write, the publish key
+writes, `If-None-Match: *` refuses an overwrite (412), and neither key reaches
+another bucket.
+
 | Where                      | Name                                                                               | What                                                      |
 | -------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| R2                         | `theorem-ui-cad-releases` (proposed)                                               | private bucket, no public access, no listing              |
+| R2                         | `theorem-ui-cad-releases`                                                          | private bucket, no public access, no listing              |
 | Workers Builds variables   | `THEOREM_CAD_R2_BUCKET`, `THEOREM_CAD_R2_ENDPOINT`                                 | bucket name; `https://<account>.r2.cloudflarestorage.com` |
 | Workers Builds secrets     | `THEOREM_CAD_R2_READ_ACCESS_KEY_ID`, `THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY`       | R2 token: Object Read, this bucket only                   |
 | Worker binding (generated) | `THEOREM_CAD_RELEASES`                                                             | from `THEOREM_CAD_R2_BUCKET` in `vite.config.ts`          |
-| GitHub environment         | `cad-release` with required reviewers, deployment branch `main`                    | the only place the publication credential lives           |
+| GitHub environment         | `cad-release`, required reviewer the owner, deployment branch `main` only          | the only place the publication credential lives           |
 | `cad-release` variables    | `THEOREM_CAD_R2_BUCKET`, `THEOREM_CAD_R2_ENDPOINT`                                 |                                                           |
 | `cad-release` secrets      | `THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID`, `THEOREM_CAD_R2_PUBLISH_SECRET_ACCESS_KEY` | R2 token: Object Read & Write, this bucket only           |
 
