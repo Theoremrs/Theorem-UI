@@ -62,7 +62,7 @@ async function signIn(page, account) {
  */
 export async function open(
   path = '/',
-  { browser: name = process.env.E2E_BROWSER ?? 'chromium', account = ACCOUNT } = {},
+  { browser: name = process.env.E2E_BROWSER ?? 'chromium', account = ACCOUNT, signInIfNeeded = true } = {},
 ) {
   const BROWSER_STATE = browserState(account)
   mkdirSync(SHOTS, { recursive: true })
@@ -115,6 +115,10 @@ export async function open(
     .catch(() => {
       throw new Error(`${UI} did not answer the bootstrap request`)
     })
+  if (asked.status() === 401 && !signInIfNeeded) {
+    await browser.close()
+    throw new Error('The disposable browser session was not admitted.')
+  }
   if (asked.status() === 401) {
     // On a page of its own: the app is still starting when sign-in lands, and
     // Firefox drops a navigation asked for in the middle of that.

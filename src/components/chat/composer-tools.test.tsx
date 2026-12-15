@@ -1,4 +1,4 @@
-import { act, useEffect } from 'react'
+import { act, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   afterAll,
@@ -33,6 +33,8 @@ import {
 } from './composer-tools'
 import { DRAFT, generationTurnOptions, useGenerationDefaults, useGenerationOverrides } from '@/lib/theorem/generation'
 import { usePickedModels } from '@/lib/theorem/models'
+import { TheoremRuntimeProvider } from '@/lib/theorem/runtime'
+import { Composer } from './composer'
 import { useShell } from '@/components/shell/shell-state'
 
 /** What GET /api/environment/v1/tools answers: MCP-shaped native descriptors. */
@@ -580,7 +582,7 @@ test('the + menu lists Insert code block separately from Code mode', async () =>
   const texts = [...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].map(
     (item) => item.textContent.trim(),
   )
-  expect(texts).toEqual(['Web search', 'Connectors', 'Skills', 'Insert code block', 'Code mode', 'Manage tools'])
+  expect(texts).toEqual(['Web search', 'Connectors', 'Skills', 'Insert code block', 'Code mode', 'Huginn', 'Manage tools'])
   // Manage tools is a link to the tool and MCP settings, not a submenu.
   const manage = await plusItem(container, 'Manage tools')
   expect(manage.tagName).toBe('A')
@@ -727,4 +729,130 @@ test('output settings open only through a slash command and preserve conversatio
   await act(() => buttonNamed(panel, 'Reset')!.click())
   expect(useGenerationOverrides.getState().byThread[DRAFT]).toBeUndefined()
   await waitFor(() => !buttonNamed(panel, 'Reset'))
+})
+
+test('Huginn shares excerpts only on the approved native send and never carries to another chat', async () => {
+  const wires: Array<{ path: string; body: Record<string, unknown> }> = []
+  const original = window.fetch
+  const threads = ['thread-a', 'thread-b'].map((threadId) => ({
+    threadId,
+    projectId: 'project',
+    title: 'Tests',
+    revision: 1,
+    status: 'regular',
+    selectedBranchId: 'branch-1',
+  }))
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init)
+    const path = new URL(request.url).pathname
+    if (path.endsWith('/bootstrap'))
+      return Response.json({
+        csrfToken: 'csrf',
+        tenantId: 't',
+        principalId: 'human',
+      })
+    if (path.endsWith('/projects'))
+      return Response.json({ items: [{ projectId: 'project', title: 'Test' }] })
+    if (path.endsWith('/threads')) return Response.json({ items: threads })
+    const thread = threads.find((t) => path.endsWith('/threads/' + t.threadId))
+    if (thread) return Response.json({ thread, messages: [] })
+    if (path.endsWith('/messages') && request.method === 'POST') {
+      wires.push({
+        path,
+        body: (await request.json()) as Record<string, unknown>,
+      })
+      return Response.json(
+        {
+          record: { messageId: 'm' + wires.length },
+          run: { runId: 'r' + wires.length },
+        },
+        { status: 201 },
+      )
+    }
+    if (path.endsWith('/events'))
+      return new Response(
+        'data: {"seq":1,"sourceEventType":"RUN.CLOSED","payload":{}}\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    return original(input, init)
+  }) as typeof fetch
+  let aui!: ReturnType<typeof useAui>
+  let switchTo: (thread: string) => void
+  function Chat() {
+    const api = useAui()
+    useEffect(() => {
+      aui = api
+    }, [api])
+    return <Composer autoFocus={false} />
+  }
+  function Session() {
+    const [thread, change] = useState('thread-a')
+    useEffect(() => {
+      switchTo = change
+    }, [change])
+    return (
+      <QueryClientProvider client={client}>
+        <TheoremRuntimeProvider
+          projectId="project"
+          threadId={thread}
+          onThreadIdChange={() => {}}
+          refreshVisible={false}
+        >
+          <Chat />
+        </TheoremRuntimeProvider>
+      </QueryClientProvider>
+    )
+  }
+  const { container } = await mount(<Session />)
+  const select = async () => {
+    const choice = await plusItem(container, 'Allow for one response', 'Huginn')
+    expect(choice.getAttribute('aria-checked')).toBe('false')
+    expect(document.body.textContent).toContain('follow-ups')
+    await act(() => choice.click())
+    await waitFor(() => chipOf(container, 'huginn'))
+    for (let depth = 0; depth < 2; depth++) {
+      const menu = document.querySelector<HTMLElement>('[role="menu"]')
+      if (menu) await press(menu, 'Escape')
+    }
+  }
+  const send = async (text: string) => {
+    const before = wires.length
+    await act(async () => aui.composer.setText(text))
+    const button = await waitFor(() =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Send message"]'),
+    )
+    await waitFor(() => !button.disabled)
+    await act(() => button.click())
+    await waitFor(
+      () => wires.length > before && !aui.thread().getState().isRunning,
+    )
+    expect(wires.length).toBe(before + 1)
+    return wires[before]!
+  }
+  await waitFor(() => aui.threadListItem.getState().remoteId === 'thread-a')
+  await select()
+  // Navigating back must not resurrect the grant in its old thread.
+  for (const id of ['thread-b', 'thread-a', 'thread-b']) {
+    await act(async () => switchTo(id))
+    await waitFor(() => aui.threadListItem.getState().remoteId === id)
+    expect(chipOf(container, 'huginn')).toBeNull()
+  }
+  const plain = await send('Plain')
+  expect(plain.path).toBe('/api/chat/v1/threads/thread-b/messages')
+  expect(plain.body).not.toHaveProperty('cognitionEvidence')
+  await select()
+  const custom = { theoremTurnOptions: { capabilityScope: ['web_read'] } }
+  await act(async () => aui.composer.setRunConfig({ custom }))
+  const allowed = await send('Review my test coverage')
+  expect(allowed.body).toMatchObject({
+    text: 'Review my test coverage',
+    cognitionEvidence: true,
+    capabilityScope: ['web_read'],
+  })
+  expect(aui.composer.getState().runConfig.custom).toEqual(custom)
+  expect(chipOf(container, 'huginn')).toBeNull()
+  expect((await send('Next task')).body).not.toHaveProperty('cognitionEvidence')
+  await select()
+  await act(() => chipOf(container, 'huginn')!.click())
+  expect((await send('Declined')).body).not.toHaveProperty('cognitionEvidence')
 })
