@@ -1335,7 +1335,7 @@ const REQUEST_REFUSALS: Record<string, string> = {
 /** A refusal, from a thrown error or a per-participant body, as one plain sentence. */
 export function describeRequestRefusal(error: unknown): string {
   const source =
-    error instanceof TheoremError ? error.body : (error as unknown)
+    error instanceof TheoremError ? error.body : error
   const body =
     source && typeof source === 'object'
       ? (source as Record<string, unknown>)
