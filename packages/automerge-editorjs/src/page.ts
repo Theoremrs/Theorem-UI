@@ -272,7 +272,15 @@ function automergeValue(value: unknown): unknown {
   return value
 }
 
-/* Writes. Each takes the draft an `A.change` callback receives. */
+/*
+ * Writes. Each takes the draft an `A.change` callback receives.
+ *
+ * `createBlock` and `moveBlock` must read every sibling's order key. Read through the draft, each block
+ * costs proxy calls into WASM (~0.1 ms a block, so ~100 ms an insert on a 1,000-block page); read from the
+ * materialized document the change started on, the same scan is plain JS (TR-NC-015 probe). Pass that
+ * document as `view` only when it is exactly the draft's state: the change was started on it and no write
+ * before this one in the same change touched `blocks`. Otherwise omit it, and the draft is read.
+ */
 
 export function createBlock(
   draft: PageRoot,
@@ -280,12 +288,13 @@ export function createBlock(
   block: NewBlock,
   parent: string | null,
   placement: Placement,
+  view: PageRoot = draft,
 ): void {
   if (draft.blocks[id] !== undefined) throw new Error(`block ${id} exists`)
   if (parent !== null && draft.blocks[parent] === undefined) {
     throw new Error(`parent ${parent} is not in the page`)
   }
-  const orderKey = siblingKey(draft, parent, placement)
+  const orderKey = siblingKey(view, parent, placement)
   const record: Record<string, unknown> = {
     kind: str(block.kind),
     parentId: parent === null ? null : str(parent),
@@ -306,19 +315,21 @@ export function moveBlock(
   id: string,
   parent: string | null,
   placement: Placement,
+  view: PageRoot = draft,
 ): void {
   const block = draft.blocks[id]
   if (block === undefined) throw new Error(`block ${id} is not in the page`)
   if (parent !== null) {
+    const bound = Object.keys(view.blocks).length
     let cursor: string | null = parent
     for (let hops = 0; cursor !== null; hops += 1) {
-      if (cursor === id || hops > Object.keys(draft.blocks).length) {
+      if (cursor === id || hops > bound) {
         throw new Error(`cannot move ${id} into its own subtree`)
       }
-      cursor = scalar(draft.blocks[cursor]?.parentId)
+      cursor = scalar(view.blocks[cursor]?.parentId)
     }
   }
-  const orderKey = siblingKey(draft, parent, placement, id)
+  const orderKey = siblingKey(view, parent, placement, id)
   if (scalar(block.parentId) !== parent) {
     block.parentId = parent === null ? null : (str(parent) as unknown as string)
   }

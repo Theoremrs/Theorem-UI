@@ -3,7 +3,18 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { orderKeyBetween } from '../src/fractional.ts'
-import { blockView, createPage, loadPage, outline, summary } from '../src/page.ts'
+import * as A from '@automerge/automerge'
+import {
+  blockView,
+  createBlock,
+  createPage,
+  loadPage,
+  moveBlock,
+  outline,
+  summary,
+  type PageDocument,
+  type PageRoot,
+} from '../src/page.ts'
 import { PageSession } from '../src/session.ts'
 
 const fixture = (name: string) => new URL(`./fixtures/${name}`, import.meta.url)
@@ -119,4 +130,35 @@ describe('undo by origin (AT-NC-08)', () => {
 test('a page a browser founds is the same shape the Rust page founds', () => {
   const page = createPage('6a73')
   expect(summary(page)).toEqual({ blocks: {}, order: [], unreachable: [] })
+})
+
+test('reading siblings from the materialized page writes exactly the keys reading the draft writes', () => {
+  // TR-NC-015: the `view` fast path must not change one order key, parent or refusal.
+  type Step = (draft: PageRoot, view: PageRoot | undefined) => void
+  const existing = outline(loadPage(rustPage(), 'js')).ordered.map(([id]) => id)
+  const nested = existing.find((id) => blockView(loadPage(rustPage(), 'js'), id).parent !== null)
+  expect(nested).toBeDefined()
+  const nestedParent = blockView(loadPage(rustPage(), 'js'), nested as string).parent as string
+  const steps: Step[] = [
+    (d, v) => createBlock(d, 'n1', { kind: 'paragraph', text: 'one' }, null, { at: 'last' }, v),
+    (d, v) => createBlock(d, 'n2', { kind: 'paragraph', text: 'two' }, null, { at: 'first' }, v),
+    (d, v) => createBlock(d, 'n3', { kind: 'paragraph' }, null, { at: 'after', block: 'n1' }, v),
+    (d, v) => createBlock(d, 'n4', { kind: 'paragraph' }, nestedParent, { at: 'before', block: nested as string }, v),
+    (d, v) => moveBlock(d, existing[0] as string, 'n1', { at: 'first' }, v),
+    (d, v) => moveBlock(d, 'n2', null, { at: 'after', block: 'n3' }, v),
+    (d, v) => moveBlock(d, 'n4', null, { at: 'before', block: 'n1' }, v),
+  ]
+  const run = (useView: boolean) => {
+    let doc: PageDocument = loadPage(rustPage(), 'js')
+    for (const step of steps) {
+      const base = doc
+      doc = A.change(doc, (draft) => step(draft, useView ? base : undefined))
+    }
+    const base = doc
+    expect(() =>
+      A.change(base, (draft) => moveBlock(draft, 'n1', existing[0] as string, { at: 'last' }, useView ? base : undefined)),
+    ).toThrow('own subtree')
+    return summary(doc)
+  }
+  expect(run(true)).toEqual(run(false))
 })

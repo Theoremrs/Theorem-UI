@@ -275,7 +275,9 @@ export class PageSession {
   }
 
   createBlock(id: string, block: NewBlock, parent: string | null, placement: Placement): void {
-    this.local('create block', (d) => createBlock(d, id, block, parent, placement), {
+    // The change starts on `this.current` and this is its only write, so the scan may read it (page.ts).
+    const base = this.current
+    this.local('create block', (d) => createBlock(d, id, block, parent, placement, base), {
       blocks: new Set([id]),
       structure: true,
     })
@@ -289,7 +291,8 @@ export class PageSession {
 
   moveBlock(id: string, parent: string | null, placement: Placement): void {
     const was = blockView(this.current, id)
-    this.local('move block', (d) => moveBlock(d, id, parent, placement), {
+    const base = this.current
+    this.local('move block', (d) => moveBlock(d, id, parent, placement, base), {
       blocks: new Set([id]),
       structure: true,
     })
