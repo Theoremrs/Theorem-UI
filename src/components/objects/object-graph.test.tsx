@@ -36,7 +36,7 @@ const realSizes = Object.keys(SIZES).map(
   (key) =>
     [key, Object.getOwnPropertyDescriptor(HTMLElement.prototype, key)] as const,
 )
-const realRect = HTMLElement.prototype.getBoundingClientRect
+const realRect = Element.prototype.getBoundingClientRect
 const realObserver = window.ResizeObserver
 class StillObserver {
   observe() {}
@@ -50,7 +50,7 @@ beforeAll(() => {
       configurable: true,
       get: () => value,
     })
-  HTMLElement.prototype.getBoundingClientRect = () =>
+  Element.prototype.getBoundingClientRect = () =>
     ({
       x: 0,
       y: 0,
@@ -70,7 +70,7 @@ afterAll(() => {
       Object.defineProperty(HTMLElement.prototype, key, descriptor)
     else
       delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key]
-  HTMLElement.prototype.getBoundingClientRect = realRect
+  Element.prototype.getBoundingClientRect = realRect
   window.ResizeObserver = realObserver
 })
 

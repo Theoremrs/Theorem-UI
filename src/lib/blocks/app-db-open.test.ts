@@ -9,7 +9,12 @@ import { expect, mock, test } from 'bun:test'
 import { APP_HISTORY_DAYS, openAppDatabase, openInMemory } from './app-db'
 
 const opened: Array<{ via: string; settings: Record<string, unknown> }> = []
+// bun test runs every file in one process and a module mock is never undone,
+// so the mock keeps the engine's other exports (RustyRedError, Database, ...)
+// for the files that run after this one and import them.
+const engine = await import('@rustyreddb/browser')
 mock.module('@rustyreddb/browser', () => ({
+  ...engine,
   open: async (directory: string, settings: Record<string, unknown>) => {
     opened.push({ via: 'open', settings: { ...settings, directory } })
     return {}

@@ -190,7 +190,7 @@ test('the host’s own overlays are given to a frame from its top left (D3, D5)'
     [spacer, new DOMRect(0, 0, 0, 0)],
   ])
   const rect = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     return boxes.get(this) ?? new DOMRect(0, 0, 0, 0)
@@ -245,7 +245,7 @@ test('a frame is told only about its own overlays, not another runtime’s (AP-0
     [chrome, new DOMRect(8, 8, 120, 36)],
   ])
   const rect = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     return boxes.get(this) ?? new DOMRect(0, 0, 0, 0)
@@ -281,7 +281,7 @@ test('an overlay the page has hidden or made inert is not one to keep clear of',
     [hidden, new DOMRect(8, 8, 32, 32)],
   ])
   const rect = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     return boxes.get(this) ?? new DOMRect(0, 0, 0, 0)
@@ -314,7 +314,7 @@ test('a scroll moves the page’s overlays over the frame, so the frame is told 
     [composer, new DOMRect(0, 400, 800, 120)],
   ])
   const rect = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     return boxes.get(this) ?? new DOMRect(0, 0, 0, 0)
@@ -358,7 +358,7 @@ test('an overlay that grows over the frame tells it again, with nothing scrolled
     [composer, new DOMRect(100, 560, 800, 116)],
   ])
   const rect = spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     return boxes.get(this) ?? new DOMRect(0, 0, 0, 0)

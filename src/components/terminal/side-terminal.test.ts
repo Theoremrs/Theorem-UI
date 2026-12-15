@@ -6,10 +6,12 @@ import { useShell } from '@/components/shell/shell-state'
 import { attachToSideTerminal } from './side-terminal'
 import { nextTurnReferences } from './terminal-screen'
 
-const reference = {
+const reference: TheoremContextReference = {
   label: 'main.rs',
-  location: { resource: { kind: 'file', path: 'src/main.rs' } },
-} as unknown as TheoremContextReference
+  location: {
+    resource: { kind: 'file', workspaceId: 'w1', path: 'src/main.rs' },
+  },
+}
 
 const initial = useShell.getState()
 afterEach(() => useShell.setState(initial, true))
