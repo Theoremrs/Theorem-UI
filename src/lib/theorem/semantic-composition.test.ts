@@ -303,3 +303,30 @@ describe('theorem-semantic-composition-v1 (C-01..C-07, P-01, AC-11, AC-21)', () 
     expect(headingHeavy.headingCount).toBe(2)
   })
 })
+
+describe('canonical Markdown table cells', () => {
+  const tableMarkdown = (rows: unknown[][]) =>
+    serializeMessageCanonicalMarkdown([
+      {
+        type: 'data',
+        name: 'theorem-client_operation',
+        data: {
+          operation: 'ui.present',
+          requestRef: 'req-escape',
+          args: {
+            _type: 'Table',
+            caption: 'Paths',
+            columns: [{ label: 'Path', priority: 'primary' }, { label: 'Note' }],
+            rows,
+          },
+        },
+      },
+    ])
+
+  test('a backslash before a pipe stays inside its cell', () => {
+    // Escaping only `|` turned `a\|b` into `a\\|b`: an escaped backslash
+    // followed by a bare pipe, which splits the cell in two.
+    const markdown = tableMarkdown([['C:\\temp\\|x', 'ok']])
+    expect(markdown).toContain('| C:\\\\temp\\\\\\|x | ok |')
+  })
+})
