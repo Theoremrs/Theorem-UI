@@ -1,5 +1,13 @@
 // SOURCING: bun:test over the palette rendered with React into happy-dom inside a memory router, as rail.test.tsx does; Theorem's files search is replaced at its module (the hook the palette reads) and fetch is stubbed, as no Theorem is running
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test'
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from 'bun:test'
 import {
   Outlet,
   RouterProvider,
@@ -92,6 +100,10 @@ beforeEach(() => {
   }) as unknown as typeof fetch)
   restoreFetch = () => spy.mockRestore()
 })
+// The registry is the whole run's: what other files installed (the defaults,
+// Convert to task) is put back, or a later file's once-only install finds it gone.
+const registered = useNotesCommands.getState().commands
+afterAll(() => useNotesCommands.setState({ commands: registered }))
 afterEach(() => {
   restoreFetch?.()
   cleanup()

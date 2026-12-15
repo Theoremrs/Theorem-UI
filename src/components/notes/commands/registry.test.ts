@@ -1,5 +1,5 @@
 // SOURCING: bun:test over the registry and prefs stores
-import { afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, test } from 'bun:test'
 import { useNotesPrefs } from './notes-prefs'
 import {
   bindingOf,
@@ -8,6 +8,10 @@ import {
   useNotesCommands,
 } from './registry'
 
+// The registry is the whole run's: what other files installed (the defaults,
+// Convert to task) is put back, or a later file's once-only install finds it gone.
+const registered = useNotesCommands.getState().commands
+afterAll(() => useNotesCommands.setState({ commands: registered }))
 afterEach(() => {
   useNotesPrefs.setState({ bindings: {} })
   useNotesCommands.setState({ commands: new Map() })
