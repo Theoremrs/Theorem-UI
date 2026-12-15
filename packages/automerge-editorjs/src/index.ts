@@ -44,3 +44,17 @@ export {
   type MountPageOptions,
   type PageBinding,
 } from './binding.ts'
+export {
+  DeferredPage,
+  DeferredPageError,
+  PROJECTION_FORMAT,
+  cursorOf,
+  editorBlock,
+  editorBlocks,
+  projectPage,
+  type EditorBlock,
+  type Hydration,
+  type HydrationRelation,
+  type PageProjection,
+  type ProjectedBlock,
+} from './projection.ts'

@@ -18,7 +18,8 @@
 import type { PageChange, PageSession } from './session.ts'
 import { blockView, marksOf, outline } from './page.ts'
 import type { Placement } from './page.ts'
-import { fromElement, markEdits, textEdit, toHtml } from './html.ts'
+import { fromElement, markEdits, textEdit } from './html.ts'
+import { editorBlock } from './projection.ts'
 import { HeadingTool, UnknownBlockTool, toolFor } from './tools.ts'
 
 interface BlockApiLike {
@@ -80,15 +81,8 @@ export interface PageBinding {
 const editable = (holder: HTMLElement) => holder.querySelector<HTMLElement>('[contenteditable="true"]')
 
 function blockData(session: PageSession, id: string): { tool: string; data: Record<string, unknown> } {
-  const view = blockView(session.doc, id)
-  const tool = toolFor(view.kind)
-  const html = toHtml(view.text, marksOf(session.doc, id))
-  if (tool === 'paragraph') return { tool, data: { text: html } }
-  if (tool === 'header') {
-    const level = typeof view.attrs.level === 'number' ? view.attrs.level : Number(view.attrs.level ?? 2)
-    return { tool, data: { text: html, level } }
-  }
-  return { tool, data: { kind: view.kind, text: view.text, payload: view.unknownPayload } }
+  const { type, data } = editorBlock(blockView(session.doc, id), marksOf(session.doc, id))
+  return { tool: type, data }
 }
 
 export async function mountPage(options: MountPageOptions): Promise<PageBinding> {

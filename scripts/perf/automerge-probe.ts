@@ -5,15 +5,24 @@
 // one incremental merge), and times the parts of a load (WASM decode vs JS materialization).
 //
 // Run with: bun scripts/perf/automerge-probe.ts [--blocks 1000] [--json <path>]
+//           bun scripts/perf/automerge-probe.ts --open-paths [--blocks 1000] [--json <path>]
+//             (projection-first paint vs load-then-paint, and raw-handle cursor/fold vs the adapter's)
+//           bun scripts/perf/automerge-probe.ts --memory-only[-raw] <saved page>
 import * as A from '@automerge/automerge'
 import {
   blockView,
   createBlock,
   createPage,
   editText,
+  DeferredPage,
+  editorBlocks,
+  loadPage,
   outline,
+  projectPage,
   setMark,
+  summary,
   type PageDocument,
+  type PageProjection,
   type PageRoot,
 } from '@theorem/automerge-editorjs'
 
@@ -211,6 +220,107 @@ function main(): void {
   if (jsonAt) Bun.write(jsonAt, `${JSON.stringify(report, null, 2)}\n`)
 }
 
+/*
+ * Open paths. The adapter's `pageCursor` and `foldInto` (src/lib/sync/automerge/adapter.ts at 461d0a17) are
+ * replicated here verbatim in behaviour, because the adapter imports app modules a script cannot load:
+ * pageCursor = getHeads(A.load(bytes)); foldInto = A.load(base) + A.loadIncremental per payload +
+ * getMissingDeps, then `fold` saves and `delivery` checks hasHeads and saves since a cursor.
+ * The raw alternative works on the document's WASM handle (`A.getBackend`) and never builds the JS tree.
+ */
+function rawHandle(bytes: Uint8Array) {
+  const handle = A.getBackend(A.init<unknown>())
+  handle.loadIncremental(bytes)
+  return handle
+}
+const adapterFold = (base: Uint8Array, payloads: Uint8Array[]) => {
+  let doc = A.load<unknown>(base)
+  for (const bytes of payloads) doc = A.loadIncremental(doc, bytes)
+  if (A.getMissingDeps(doc, []).length > 0) throw new Error('pending_dependency')
+  return doc
+}
+const rawFold = (base: Uint8Array, payloads: Uint8Array[]) => {
+  const handle = rawHandle(base)
+  for (const bytes of payloads) handle.loadIncremental(bytes)
+  if (handle.getMissingDeps([]).length > 0) throw new Error('pending_dependency')
+  return handle
+}
+const sameHeads = (a: A.Heads, b: A.Heads) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())
+
+function openPaths(): void {
+  const flag = (name: string) => { const at = process.argv.indexOf(name); return at >= 0 ? process.argv[at + 1] : undefined }
+  const blocks = Number.parseInt(flag('--blocks') ?? '1000', 10)
+  const jsonAt = flag('--json')
+  const report: Record<string, unknown> = { automerge: '3.5.0-nteract.1', bun: Bun.version, blocks, mode: 'open-paths' }
+  // One change per block, as a page that was typed is (the realistic history shape), built on the fast path.
+  const doc = buildPerChange(blocks, true, [], true).doc
+  const snapshot = A.save(doc)
+  const projection = projectPage(doc)
+  const kept = JSON.stringify(projection)
+  report.snapshotKiB = +(snapshot.length / 1024).toFixed(1)
+  report.projectionJsonKiB = +(kept.length / 1024).toFixed(1)
+
+  // --- Paint: Editor.js data ready, by each path. Both produce the same blocks (checked below).
+  report.paintMs = {
+    loadThenProject: time(5, () => { editorBlocks(projectPage(loadPage(snapshot, 'reader'))) }),
+    fromKeptProjection: time(9, () => { editorBlocks(new DeferredPage(JSON.parse(kept) as PageProjection).projection) }),
+  }
+  if (JSON.stringify(editorBlocks(JSON.parse(kept) as PageProjection)) !== JSON.stringify(editorBlocks(projectPage(loadPage(snapshot, 'reader'))))) {
+    throw new Error('projection paint differs from load paint')
+  }
+  // Producing a projection on an open page (what a save-time cache or a worker would pay), and hydrating.
+  const open = loadPage(snapshot, 'reader')
+  report.projectOpenPageMs = time(5, () => { projectPage(open) })
+  report.projectOpenPageWithoutMarksMs = time(5, () => { for (const [id] of outline(open).ordered) blockView(open, id) })
+  report.hydrateMs = time(5, () => {
+    const page = new DeferredPage(projection)
+    if (page.hydrate(snapshot, 'person').relation !== 'same') throw new Error('hydration saw another revision')
+  })
+
+  // --- Cursor of stored bytes: adapter pageCursor vs raw handle.
+  const loadedHeads = A.getHeads(A.load<unknown>(snapshot))
+  if (!sameHeads(rawHandle(snapshot).getHeads(), loadedHeads)) throw new Error('raw heads differ')
+  report.cursorMs = {
+    adapterLoad: time(5, () => { A.getHeads(A.load<unknown>(snapshot)) }),
+    rawHandle: time(5, () => { const h = rawHandle(snapshot); h.getHeads(); h.free() }),
+  }
+
+  // --- Fold: a stored base plus eight small batches, as the outbox holds them.
+  const payloads: Uint8Array[] = []
+  let writer = A.load<PageDocument>(snapshot, { actor: '0c' }) as PageDocument
+  const ids = outline(writer).ordered.map(([id]) => id)
+  for (let i = 0; i < 8; i++) {
+    const heads = A.getHeads(writer)
+    writer = A.change(writer, (d) => editText(d, ids[(i * 97) % ids.length]!, 0, 0, `edit ${i} `))
+    payloads.push(A.saveSince(writer, heads))
+  }
+  const viaAdapter = adapterFold(snapshot, payloads)
+  const viaRaw = rawFold(snapshot, payloads)
+  const adapterSaved = A.save(viaAdapter)
+  const rawSaved = viaRaw.save()
+  if (!sameHeads(viaRaw.getHeads(), A.getHeads(viaAdapter))) throw new Error('raw fold heads differ')
+  const rawReread = loadPage(rawSaved, 'check')
+  if (JSON.stringify(summary(rawReread)) !== JSON.stringify(summary(loadPage(adapterSaved, 'check')))) throw new Error('raw fold content differs')
+  report.foldCorrectness = { sameHeads: true, sameSummary: true, identicalSavedBytes: Buffer.compare(Buffer.from(adapterSaved), Buffer.from(rawSaved)) === 0 }
+  // `delivery`: everything after a cursor the server holds (the base's heads).
+  const cursorHeads = A.getHeads(A.load<unknown>(snapshot))
+  const adapterSince = A.saveSince(viaAdapter, cursorHeads)
+  const rawSince = viaRaw.saveSince(cursorHeads)
+  report.deliveryIdenticalBytes = Buffer.compare(Buffer.from(adapterSince), Buffer.from(rawSince)) === 0
+  report.foldMs = {
+    adapterFoldAndSave: time(5, () => { A.save(adapterFold(snapshot, payloads)) }),
+    rawFoldAndSave: time(5, () => { const h = rawFold(snapshot, payloads); h.save(); h.free() }),
+    adapterDelivery: time(5, () => { const d = adapterFold(snapshot, payloads); if (!A.hasHeads(d, cursorHeads)) throw new Error('behind'); A.saveSince(d, cursorHeads) }),
+    rawDelivery: time(5, () => {
+      const h = rawFold(snapshot, payloads)
+      if (cursorHeads.some((head) => h.getChangeByHash(head) === null)) throw new Error('behind')
+      h.saveSince(cursorHeads)
+      h.free()
+    }),
+  }
+  console.log(JSON.stringify(report, null, 2))
+  if (jsonAt) Bun.write(jsonAt, `${JSON.stringify(report, null, 2)}\n`)
+}
+
 /** Fresh-process memory: load one saved page and report RSS before/after (the bench's RSS is the whole run's high-water mark). */
 async function memoryOnly(path: string): Promise<void> {
   const bytes = new Uint8Array(await Bun.file(path).arrayBuffer())
@@ -223,6 +333,21 @@ async function memoryOnly(path: string): Promise<void> {
   console.log(JSON.stringify({ snapshotKiB: +(bytes.length / 1024).toFixed(1), rssBeforeMiB: +(before / 1048576).toFixed(1), rssAfterMiB: +(after / 1048576).toFixed(1), deltaMiB: +((after - before) / 1048576).toFixed(1) }))
 }
 
+/** Fresh-process memory of the raw handle alone (what a cursor or fold holds while it runs). */
+async function memoryOnlyRaw(path: string): Promise<void> {
+  const bytes = new Uint8Array(await Bun.file(path).arrayBuffer())
+  Bun.gc(true)
+  const before = process.memoryUsage().rss
+  const handle = rawHandle(bytes)
+  handle.getHeads()
+  Bun.gc(true)
+  const after = process.memoryUsage().rss
+  console.log(JSON.stringify({ snapshotKiB: +(bytes.length / 1024).toFixed(1), rssBeforeMiB: +(before / 1048576).toFixed(1), rssAfterMiB: +(after / 1048576).toFixed(1), deltaMiB: +((after - before) / 1048576).toFixed(1) }))
+}
+
 const memAt = process.argv.indexOf('--memory-only')
-if (memAt >= 0) await memoryOnly(process.argv[memAt + 1]!)
+const rawAt = process.argv.indexOf('--memory-only-raw')
+if (rawAt >= 0) await memoryOnlyRaw(process.argv[rawAt + 1]!)
+else if (memAt >= 0) await memoryOnly(process.argv[memAt + 1]!)
+else if (process.argv.includes('--open-paths')) openPaths()
 else main()

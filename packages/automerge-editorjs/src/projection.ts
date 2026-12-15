@@ -1,0 +1,185 @@
+// SOURCING: `@automerge/automerge` 3.5.0-nteract.1 (`getHeads`, `hasHeads`); the page reads of `page.ts`
+// (`outline`, `blockView`, `marksOf`) and the head cursor of `session.ts` (`encodeHeads`). No new CRDT,
+// store or writer: a projection is a read of a page at one revision, and the session stays the only writer.
+//
+// Projection-first opening (TR-NC-015, prototype). Opening a 1,000-block page with `A.load` costs ~200 ms
+// of main-thread WASM before anything can paint. A projection is the page's reading view at one revision:
+// the blocks in outline order with their text, marks and attributes, plus the head cursor it was computed
+// at. It paints with no Automerge call. The editable session is hydrated afterwards, and the rules below
+// keep the projection from ever becoming a write:
+//
+// - Nothing is editable while the page is projected. `DeferredPage.session` refuses (`page_hydrating`).
+// - Remote bytes that arrive before hydration are held and applied on hydration, in order, through
+//   `PageSession.importRemote`: the session's revision includes them.
+// - Hydration compares the session's heads with the projection's cursor. Equal: what is painted is the
+//   page. Different: the painted view is stale, and `hydrate` returns the session's own projection to
+//   re-render from.
+// - `attach(renderedCursor)` hands out the session only when the cursor the caller painted is the
+//   session's current revision (`projection_stale` otherwise). The binding writes the difference between
+//   the DOM and the page, so a DOM painted from another revision would write that revision's text back as
+//   an edit; this check is what prevents that.
+//
+// Where a projection comes from is the caller's choice: a cache this device wrote at its last save, a
+// worker, or a server read. None of those is built here; this module defines the shape and the rules.
+
+import * as A from '@automerge/automerge'
+import type { BlockView, MarkSpan, PageDocument } from './page.ts'
+import { blockView, loadPage, marksOf, outline } from './page.ts'
+import { PageSession, decodeHeads, encodeHeads } from './session.ts'
+import { toHtml } from './html.ts'
+import { toolFor } from './tools.ts'
+
+export const PROJECTION_FORMAT = 'theorem.page.projection/1'
+
+export interface ProjectedBlock {
+  depth: number
+  view: BlockView
+  marks: MarkSpan[]
+}
+
+export interface PageProjection {
+  format: typeof PROJECTION_FORMAT
+  /** The page's heads when this was read, encoded as the server's cursor (hex of `encodeHeads`). */
+  cursor: string
+  /** Visible blocks in reading order (`outline(...).ordered`). */
+  blocks: ProjectedBlock[]
+}
+
+export interface EditorBlock {
+  id: string
+  type: 'paragraph' | 'header' | 'pageUnknown'
+  data: Record<string, unknown>
+}
+
+const hex = (bytes: Uint8Array) =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+const unhex = (text: string) => {
+  if (text.length % 2 !== 0 || !/^[0-9a-f]*$/.test(text)) throw new Error('a cursor is lowercase hex')
+  const out = new Uint8Array(text.length / 2)
+  for (let i = 0; i < out.length; i += 1) out[i] = Number.parseInt(text.slice(i * 2, i * 2 + 2), 16)
+  return out
+}
+
+/** The cursor of a set of heads, as a projection records it. */
+export const cursorOf = (heads: A.Heads): string => hex(encodeHeads(heads))
+
+/** The page's reading view at its current heads. */
+export function projectPage(doc: PageDocument): PageProjection {
+  return {
+    format: PROJECTION_FORMAT,
+    cursor: cursorOf(A.getHeads(doc)),
+    blocks: outline(doc).ordered.map(([id, depth]) => ({
+      depth,
+      view: blockView(doc, id),
+      marks: marksOf(doc, id),
+    })),
+  }
+}
+
+/** One block as Editor.js renders it. The binding uses the same mapping, so both paint the same DOM. */
+export function editorBlock(view: BlockView, marks: MarkSpan[]): EditorBlock {
+  const type = toolFor(view.kind)
+  const html = toHtml(view.text, marks)
+  if (type === 'paragraph') return { id: view.id, type, data: { text: html } }
+  if (type === 'header') {
+    const level = typeof view.attrs.level === 'number' ? view.attrs.level : Number(view.attrs.level ?? 2)
+    return { id: view.id, type, data: { text: html, level } }
+  }
+  return { id: view.id, type, data: { kind: view.kind, text: view.text, payload: view.unknownPayload } }
+}
+
+/** Editor.js data for a projection: what a read-only editor paints before the page is hydrated. */
+export function editorBlocks(projection: PageProjection): EditorBlock[] {
+  return projection.blocks.map((block) => editorBlock(block.view, block.marks))
+}
+
+/** Refusals of a deferred page, with stable codes for the caller to branch on. */
+export class DeferredPageError extends Error {
+  constructor(
+    readonly code: 'page_hydrating' | 'projection_stale' | 'page_hydrated' | 'projection_invalid',
+    message: string,
+  ) {
+    super(message)
+    this.name = 'DeferredPageError'
+  }
+}
+
+export type HydrationRelation =
+  /** The painted projection is the session's revision. */
+  | 'same'
+  /** The session holds everything the projection showed, and more. */
+  | 'ahead'
+  /**
+   * The projection showed changes these bytes do not hold (the session may also hold changes it did not
+   * show: without the projection's history the two cannot be told apart). Re-rendering takes the person
+   * back to what the bytes hold; fetching newer bytes first is the caller's choice.
+   */
+  | 'behind'
+
+export interface Hydration {
+  relation: HydrationRelation
+  /** The session's own projection when `relation` is not `same`: re-render from it, then attach. */
+  projection: PageProjection | null
+}
+
+export class DeferredPage {
+  private hydrated: PageSession | null = null
+  private readonly held: Uint8Array[] = []
+
+  constructor(readonly projection: PageProjection) {
+    if (projection.format !== PROJECTION_FORMAT) {
+      throw new DeferredPageError('projection_invalid', `unknown projection format ${projection.format}`)
+    }
+    decodeHeads(unhex(projection.cursor))
+  }
+
+  get state(): 'projected' | 'hydrated' {
+    return this.hydrated === null ? 'projected' : 'hydrated'
+  }
+
+  /** Remote bytes for this page. Held until hydration while projected, applied at once afterwards. */
+  receiveRemote(bytes: Uint8Array): void {
+    if (this.hydrated === null) this.held.push(bytes)
+    else this.hydrated.importRemote(bytes)
+  }
+
+  /**
+   * Opens the editable session from the page's bytes (the full `A.load`, now off the paint path), applies
+   * held remote bytes, and says how the painted projection relates to the result.
+   */
+  hydrate(bytes: Uint8Array, actor: string, options: { now?: () => string } = {}): Hydration {
+    if (this.hydrated !== null) throw new DeferredPageError('page_hydrated', 'the page is already hydrated')
+    const session = new PageSession(loadPage(bytes, actor), options)
+    for (const remote of this.held.splice(0)) session.importRemote(remote)
+    this.hydrated = session
+    const heads = session.heads()
+    const painted = decodeHeads(unhex(this.projection.cursor))
+    if (cursorOf(heads) === this.projection.cursor) return { relation: 'same', projection: null }
+    const relation: HydrationRelation = A.hasHeads(session.doc, painted) ? 'ahead' : 'behind'
+    return { relation, projection: projectPage(session.doc) }
+  }
+
+  /**
+   * The editable session, for the binding. `renderedCursor` is the cursor of the projection the editor
+   * shows now; the session is refused unless that is its current revision.
+   */
+  attach(renderedCursor: string): PageSession {
+    const session = this.session
+    const current = cursorOf(session.heads())
+    if (renderedCursor !== current) {
+      throw new DeferredPageError(
+        'projection_stale',
+        'the editor shows another revision of this page; re-render from the session before editing',
+      )
+    }
+    return session
+  }
+
+  /** The session once hydrated. Every edit path goes through it, so nothing writes while projected. */
+  get session(): PageSession {
+    if (this.hydrated === null) {
+      throw new DeferredPageError('page_hydrating', 'the page is still loading; it cannot be edited yet')
+    }
+    return this.hydrated
+  }
+}
