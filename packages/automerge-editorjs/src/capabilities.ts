@@ -1,0 +1,152 @@
+// SOURCING: the native block registration (`GET /api/documents/v2/blocks` -> `client.documents.blocks`,
+// `theorem-surface-contracts::blocks::DocumentBlocks` over `theorem-block-registry`'s `BlockRegistration`;
+// captured in `packages/document-engine/fixtures/blocks-registration.json`) and the page's admission
+// (`theorem-doc-session` `page/admission.rs`): a kind write must name a registered kind, an attribute write
+// must name a field the block's accepted or new kind declares `editable`.
+//
+// What a page editor may do, derived from that one registration and this package's own Editor.js tools.
+// Nothing here spells a kind, mark, field or conversion: the registration says what the page admits, and
+// `toolFor`/`html.ts` say what this browser binding can edit. A controller reads its actions from here.
+
+import { MARK_KEYS } from './html.ts'
+import { toolFor } from './tools.ts'
+
+/**
+ * The parts of the registration this package reads: a structural subset of the SDK's `DocumentBlocks`,
+ * so the package takes no SDK dependency.
+ */
+export interface RegistrationLike {
+  blocks: ReadonlyArray<{
+    kind: string
+    textBearing: boolean
+    inlineTools: ReadonlyArray<{ markKey: string; expand: string }>
+    conversion: ReadonlyArray<{ to: string; keeps_marks?: boolean; keepsMarks?: boolean }>
+    dataSchema: { fields: ReadonlyArray<{ name: string; class: string; value: string; required?: boolean }> }
+  }>
+}
+
+export interface KindConversion {
+  to: string
+  /** False when the target is literal (code): the block's marks are cleared, and undo puts them back. */
+  keepsMarks: boolean
+  /** Whether this binding can edit the target kind; a block of any other kind is shown read-only. */
+  toEditable: boolean
+}
+
+export interface KindField {
+  name: string
+  /** `editable` fields only may be written by an editor (admission). */
+  class: string
+  value: string
+  required: boolean
+}
+
+export interface KindCapability {
+  kind: string
+  /** This binding has an Editor.js tool for the kind. */
+  editable: boolean
+  /** Marks the registration declares for the kind and this binding renders, with their expansion. */
+  marks: Array<{ key: string; expand: string }>
+  conversions: KindConversion[]
+  /** Declared attribute fields (the prose field is the block's text, not an attribute). */
+  fields: KindField[]
+}
+
+export interface PageCapabilities {
+  kinds: Map<string, KindCapability>
+}
+
+/** The prose a text-bearing kind keeps in the page's `richText`, not in `attrs` (page/project.rs). */
+const PROSE_FIELDS = new Set(['text', 'items'])
+
+export function pageCapabilities(registration: RegistrationLike): PageCapabilities {
+  const registered = new Set(registration.blocks.map((block) => block.kind))
+  const kinds = new Map<string, KindCapability>()
+  for (const block of registration.blocks) {
+    kinds.set(block.kind, {
+      kind: block.kind,
+      editable: toolFor(block.kind) !== 'pageUnknown',
+      marks: block.inlineTools
+        .filter((tool) => MARK_KEYS.has(tool.markKey))
+        .map((tool) => ({ key: tool.markKey, expand: tool.expand })),
+      conversions: block.textBearing
+        ? block.conversion
+            .filter((rule) => registered.has(rule.to))
+            .map((rule) => ({
+              to: rule.to,
+              keepsMarks: rule.keepsMarks ?? rule.keeps_marks ?? true,
+              toEditable: toolFor(rule.to) !== 'pageUnknown',
+            }))
+        : [],
+      fields: block.dataSchema.fields
+        .filter((field) => !(block.textBearing && PROSE_FIELDS.has(field.name)))
+        .map((field) => ({
+          name: field.name,
+          class: field.class,
+          value: field.value,
+          required: field.required ?? false,
+        })),
+    })
+  }
+  return { kinds }
+}
+
+/** A refusal of a kind or attribute write, named so a controller can say why. */
+export class PageEditError extends Error {
+  constructor(
+    readonly code:
+      | 'kind_unregistered'
+      | 'conversion_not_allowed'
+      | 'field_not_editable'
+      | 'field_required'
+      | 'field_type',
+    message: string,
+  ) {
+    super(message)
+    this.name = 'PageEditError'
+  }
+}
+
+/** Checks an attribute value against the field's declared type, as far as the page can hold it. */
+function checkValue(kind: string, field: KindField, value: unknown): void {
+  const ok =
+    value === null ||
+    (field.value === 'integer' && Number.isInteger(value)) ||
+    (field.value === 'boolean' && typeof value === 'boolean') ||
+    ((field.value === 'text' || field.value === 'url') && typeof value === 'string') ||
+    !['integer', 'boolean', 'text', 'url'].includes(field.value)
+  if (!ok) {
+    throw new PageEditError('field_type', `${kind}.${field.name} is ${field.value}, not ${JSON.stringify(value)}`)
+  }
+}
+
+/**
+ * The attribute writes `attrs` may make on a block of `kind` (accepted as `from`): each must be an
+ * `editable` field one of the two kinds declares, of its declared type. `null` clears a field.
+ */
+export function checkAttrs(
+  capabilities: PageCapabilities,
+  from: string,
+  kind: string,
+  attrs: Record<string, unknown>,
+): void {
+  const declared = [capabilities.kinds.get(kind), capabilities.kinds.get(from)]
+  for (const [name, value] of Object.entries(attrs)) {
+    const field = declared.flatMap((spec) => spec?.fields ?? []).find((f) => f.name === name)
+    if (field === undefined || field.class !== 'editable') {
+      throw new PageEditError('field_not_editable', `${kind} has no editable field ${name}`)
+    }
+    checkValue(kind, field, value)
+  }
+}
+
+/** The conversion `from` -> `to`, or a named refusal. */
+export function conversionFor(capabilities: PageCapabilities, from: string, to: string): KindConversion {
+  const target = capabilities.kinds.get(to)
+  if (target === undefined) throw new PageEditError('kind_unregistered', `the registry does not declare ${to}`)
+  const rule = capabilities.kinds.get(from)?.conversions.find((conversion) => conversion.to === to)
+  if (rule === undefined) {
+    throw new PageEditError('conversion_not_allowed', `the registry does not convert ${from} to ${to}`)
+  }
+  return rule
+}

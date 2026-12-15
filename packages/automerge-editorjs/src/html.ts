@@ -1,0 +1,222 @@
+// SOURCING: the Editor.js 2.31.7 inline markup its built-in tools write (`<b>`, `<i>`, `<a href>`, plus
+// `<u>`, `<s>`, `<code class="inline-code">`, `<mark>` from the common inline tools) and the mark keys of
+// `theorem-block-registry` (`InlineToolKind::mark_key`). Mentions, citations and references have no
+// Editor.js toolbar markup; they ride a `<span data-mark>` so an edit around them keeps them.
+//
+// Text and marks are the page's; HTML is only how Editor.js shows them. Offsets are UTF-16 code units,
+// the same units Automerge's JS text and `marksOf` use.
+
+import type { MarkSpan } from './page.ts'
+
+type MarkValue = string | true
+
+const TAG_FOR: Record<string, string> = {
+  bold: 'b',
+  italic: 'i',
+  underline: 'u',
+  strike: 's',
+  code: 'code',
+  highlight: 'mark',
+}
+
+const MARK_FOR_TAG: Record<string, string> = {
+  B: 'bold',
+  STRONG: 'bold',
+  I: 'italic',
+  EM: 'italic',
+  U: 'underline',
+  S: 'strike',
+  STRIKE: 'strike',
+  DEL: 'strike',
+  CODE: 'code',
+  MARK: 'highlight',
+}
+
+/** Nesting order, outermost first, so the same marks always produce the same markup. */
+const ORDER = ['link', 'mention', 'citation', 'reference', 'bold', 'italic', 'underline', 'strike', 'highlight', 'code']
+/** Every mark key this markup can carry: `ORDER` lists exactly the keys `toHtml` and `fromElement` handle. */
+export const MARK_KEYS: ReadonlySet<string> = new Set(ORDER)
+const rank = (name: string) => {
+  const at = ORDER.indexOf(name)
+  return at < 0 ? ORDER.length : at
+}
+
+const escapeText = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')
+const escapeAttr = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+function open(name: string, value: MarkValue): string {
+  if (name === 'link') return `<a href="${escapeAttr(String(value))}">`
+  const tag = TAG_FOR[name]
+  if (tag === 'code') return '<code class="inline-code">'
+  if (tag !== undefined) return `<${tag}>`
+  return `<span data-mark="${escapeAttr(name)}" data-value="${escapeAttr(JSON.stringify(value))}">`
+}
+
+function close(name: string): string {
+  if (name === 'link') return '</a>'
+  const tag = TAG_FOR[name]
+  return tag !== undefined ? `</${tag}>` : '</span>'
+}
+
+/** Markup for a block's text and marks. */
+export function toHtml(text: string, marks: readonly MarkSpan[]): string {
+  if (text.length === 0) return ''
+  const cuts = new Set<number>([0, text.length])
+  for (const mark of marks) {
+    cuts.add(Math.max(0, Math.min(text.length, mark.start)))
+    cuts.add(Math.max(0, Math.min(text.length, mark.end)))
+  }
+  const points = [...cuts].sort((a, b) => a - b)
+  let html = ''
+  for (let i = 0; i + 1 < points.length; i += 1) {
+    const start = points[i] as number
+    const end = points[i + 1] as number
+    const active = marks
+      .filter((mark) => mark.start <= start && mark.end >= end)
+      .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name))
+    html +=
+      active.map((mark) => open(mark.name, mark.value)).join('') +
+      escapeText(text.slice(start, end)) +
+      [...active].reverse().map((mark) => close(mark.name)).join('')
+  }
+  return html
+}
+
+export interface ParsedText {
+  text: string
+  marks: MarkSpan[]
+}
+
+/** Read a contenteditable back to text and marks. Unknown elements contribute their text and no mark. */
+export function fromElement(root: Node): ParsedText {
+  let text = ''
+  const runs: Array<{ name: string; value: MarkValue; start: number; end: number }> = []
+  const walk = (node: Node, active: Array<[string, MarkValue]>) => {
+    if (node.nodeType === 3) {
+      text += (node.nodeValue ?? '').replace(/ /g, ' ')
+      return
+    }
+    if (node.nodeType !== 1) return
+    const element = node as Element
+    if (element.tagName === 'BR') {
+      // Editor.js keeps a trailing <br> in an emptied paragraph; it is not a line the person wrote.
+      if (element.nextSibling !== null || element.parentNode !== root) text += '\n'
+      return
+    }
+    let mark: [string, MarkValue] | undefined
+    const byTag = MARK_FOR_TAG[element.tagName]
+    if (byTag !== undefined) mark = [byTag, true]
+    else if (element.tagName === 'A' && element.getAttribute('href') !== null) {
+      mark = ['link', element.getAttribute('href') as string]
+    } else if (element.getAttribute('data-mark') !== null) {
+      const raw = element.getAttribute('data-value')
+      let value: MarkValue = true
+      try {
+        const parsed = raw === null ? true : JSON.parse(raw)
+        value = typeof parsed === 'string' ? parsed : true
+      } catch {
+        value = true
+      }
+      mark = [element.getAttribute('data-mark') as string, value]
+    }
+    const start = text.length
+    const next = mark === undefined ? active : [...active, mark]
+    element.childNodes.forEach((child) => walk(child, next))
+    if (mark !== undefined && text.length > start) {
+      runs.push({ name: mark[0], value: mark[1], start, end: text.length })
+    }
+  }
+  root.childNodes.forEach((child) => walk(child, []))
+  return { text, marks: normalize(runs) }
+}
+
+/** Merge touching or overlapping runs of the same mark and value: `<b>a</b><b>b</b>` is one bold span. */
+export function normalize(marks: readonly MarkSpan[]): MarkSpan[] {
+  const sorted = [...marks].sort(
+    (a, b) => a.name.localeCompare(b.name) || String(a.value).localeCompare(String(b.value)) || a.start - b.start,
+  )
+  const out: MarkSpan[] = []
+  for (const mark of sorted) {
+    const last = out[out.length - 1]
+    if (last !== undefined && last.name === mark.name && last.value === mark.value && mark.start <= last.end) {
+      last.end = Math.max(last.end, mark.end)
+    } else {
+      out.push({ ...mark })
+    }
+  }
+  return out
+}
+
+/** Per code unit, the value each mark name holds (`undefined` where absent). */
+export function markTable(length: number, marks: readonly MarkSpan[]): Map<string, Array<MarkValue | undefined>> {
+  const table = new Map<string, Array<MarkValue | undefined>>()
+  for (const mark of marks) {
+    let row = table.get(mark.name)
+    if (row === undefined) {
+      row = new Array<MarkValue | undefined>(length).fill(undefined)
+      table.set(mark.name, row)
+    }
+    for (let i = Math.max(0, mark.start); i < Math.min(length, mark.end); i += 1) row[i] = mark.value
+  }
+  return table
+}
+
+export interface MarkEdit {
+  name: string
+  start: number
+  end: number
+  /** `null` clears the mark over the range. */
+  value: MarkValue | null
+}
+
+/** The fewest range writes that turn `from` marks into `to` marks over text of `length` code units. */
+export function markEdits(length: number, from: readonly MarkSpan[], to: readonly MarkSpan[]): MarkEdit[] {
+  const before = markTable(length, from)
+  const after = markTable(length, to)
+  const names = [...new Set([...before.keys(), ...after.keys()])].sort()
+  const edits: MarkEdit[] = []
+  for (const name of names) {
+    const a = before.get(name)
+    const b = after.get(name)
+    let i = 0
+    while (i < length) {
+      const want = b?.[i]
+      if ((a?.[i]) === want) {
+        i += 1
+        continue
+      }
+      let j = i + 1
+      while (j < length && b?.[j] === want && a?.[j] !== want) j += 1
+      edits.push({ name, start: i, end: j, value: want ?? null })
+      i = j
+    }
+  }
+  return edits
+}
+
+/** The one replaced range that turns `from` into `to`: common prefix and suffix kept. */
+export function textEdit(from: string, to: string): { index: number; remove: number; insert: string } | null {
+  if (from === to) return null
+  let prefix = 0
+  const max = Math.min(from.length, to.length)
+  while (prefix < max && from.charCodeAt(prefix) === to.charCodeAt(prefix)) prefix += 1
+  // Never split a surrogate pair: back off to its high half.
+  if (prefix > 0 && isLowSurrogate(from.charCodeAt(prefix)) ) prefix -= 1
+  let suffix = 0
+  while (
+    suffix < max - prefix &&
+    from.charCodeAt(from.length - 1 - suffix) === to.charCodeAt(to.length - 1 - suffix)
+  ) {
+    suffix += 1
+  }
+  if (suffix > 0 && isLowSurrogate(from.charCodeAt(from.length - suffix))) suffix -= 1
+  return {
+    index: prefix,
+    remove: from.length - prefix - suffix,
+    insert: to.slice(prefix, to.length - suffix),
+  }
+}
+
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff
