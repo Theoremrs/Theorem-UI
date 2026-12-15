@@ -252,3 +252,30 @@ export async function acpTurnOptions(
   const target = await ensureAcpBinding(conversation, runtime, client)
   return { ...target, regime: 'acp' }
 }
+
+/**
+ * A session of its own for a peer the owner invites into a conversation: not
+ * the session the conversation's foreground turns run in, so inviting never
+ * changes where those turns go. The folder is optional and only a local host
+ * accepts one. `idempotencyKey` is the key the invite dialog keeps for this
+ * submission, so a repeat of the submission reuses the session it started.
+ */
+export async function startPeerSession(input: {
+  agentId: AgentRuntimeId
+  projectId: string
+  folder?: string
+  idempotencyKey?: string
+}): Promise<{ sessionId: string; workspaceId?: string }> {
+  const folder = input.folder?.trim()
+  const session = await mutate(
+    (headers) =>
+      theorem().acp.start({
+        ...headers,
+        agentId: input.agentId,
+        projectId: input.projectId,
+        ...(folder ? { cwd: folder } : {}),
+      }),
+    input.idempotencyKey,
+  )
+  return { sessionId: session.sessionId, workspaceId: session.workspaceId }
+}

@@ -7,7 +7,8 @@ import type {
   LineageNavItem,
   MarginPlacement,
 } from '@/components/chat/xanadu-surface'
-import { mutate } from './client'
+import { TheoremError } from '@theoremharness/sdk'
+import { describeError, mutate } from './client'
 import { isNotServed, theoremJson } from './passthrough'
 
 const BASE = '/api/xanadu/v1'
@@ -137,6 +138,20 @@ export type LineagePageRecord = {
   edgesVisited: number
 }
 
+/**
+ * The exact external runtime session a participant is (Agent Interoperability
+ * S3). The server derives it from the inviter's own durable session record.
+ */
+export type ParticipantRuntimeBindingRecord = {
+  agentId: string
+  sessionId: string
+  host: string
+  workspaceKind: string
+  /** Present only for a local host. */
+  workspace?: string
+  agentVersion?: string
+}
+
 export type ActivityParticipantRecord = {
   schema: string
   membershipId: string
@@ -157,6 +172,12 @@ export type ActivityParticipantRecord = {
   budgetLimitMicros: number
   budgetSpentMicros: number
   invitedBy: string
+  /** Set only for a participant that is an external runtime session. */
+  runtimeBinding?: ParticipantRuntimeBindingRecord
+  /** The highest activity seq of a peer message accepted for delivery to it. */
+  deliveryCursor?: number
+  /** The highest activity seq whose delivery to it is confirmed. */
+  ackSeq?: number
   state: 'active' | 'muted' | 'paused' | 'left' | 'revoked'
   revision: number
   createdAtMs: number
@@ -895,6 +916,94 @@ export function updateParticipantState(
       },
     ),
   )
+}
+
+/** What the invite dialog asks for; the server fills the thread and inviter itself. */
+export type InviteParticipantInput = {
+  participantId: string
+  displayName: string
+  kind: ActivityParticipantRecord['kind']
+  modelFamily: string
+  modelId: string
+  provider: string
+  audience: ActivityParticipantRecord['audience']
+  requestedCapabilities: readonly string[]
+  budgetLimitMicros: number
+}
+
+/**
+ * Invite a participant into the conversation. With `runtimeSessionId` the
+ * participant is that exact ACP session the owner started (`peer_agent` only):
+ * the server derives the whole binding from its own record of the session and
+ * names the model and provider itself. `idempotencyKey` is the key the dialog
+ * keeps for this submission, so a repeat of it cannot invite twice.
+ */
+export function inviteParticipant(
+  threadId: string,
+  input: InviteParticipantInput,
+  options: { runtimeSessionId?: string; idempotencyKey?: string } = {},
+): Promise<MutationEnvelope<ActivityParticipantRecord>> {
+  return mutate(
+    (headers) =>
+      theoremJson<MutationEnvelope<ActivityParticipantRecord>>(
+        `${BASE}/threads/${enc(threadId)}/participants/invite`,
+        {
+          method: 'POST',
+          headers,
+          body: {
+            request: {
+              threadId,
+              participantId: input.participantId,
+              displayName: input.displayName,
+              kind: input.kind,
+              modelFamily: input.modelFamily,
+              modelId: input.modelId,
+              provider: input.provider,
+              audience: input.audience,
+              requestedCapabilities: [...input.requestedCapabilities],
+              requestedThreadIds: [threadId],
+              budgetLimitMicros: input.budgetLimitMicros,
+            },
+            ...(options.runtimeSessionId
+              ? { runtimeSessionId: options.runtimeSessionId }
+              : {}),
+          },
+        },
+      ),
+    options.idempotencyKey,
+  )
+}
+
+/** The refusals the invite route names, in words a person can act on. */
+const INVITE_REFUSALS: Record<string, string> = {
+  xanadu_runtime_session_not_found:
+    'That agent session is not available any more. Start it again.',
+  xanadu_runtime_session_closed:
+    'That agent session was closed and cannot join. Start a new one.',
+  xanadu_runtime_kind_invalid:
+    'An agent session can only join as a peer agent.',
+  xanadu_provider_denied: 'That model is not available to you right now.',
+  xanadu_invite_denied: 'You cannot invite participants to this conversation.',
+}
+
+/** A refused invite as one plain message; anything unnamed keeps the server's own words. */
+export function describeInviteRefusal(error: unknown): string {
+  if (error instanceof TheoremError) {
+    const body =
+      error.body && typeof error.body === 'object'
+        ? (error.body as Record<string, unknown>)
+        : undefined
+    const code = typeof body?.code === 'string' ? body.code : undefined
+    if (code && INVITE_REFUSALS[code]) return INVITE_REFUSALS[code]
+  }
+  return describeError(error)
+}
+
+/** Budget in millionths of a dollar as dollars; zero is no spend allowed, not an unset field. */
+export function formatBudgetMicros(spent: number, limit: number): string {
+  const dollars = (micros: number) => `$${(micros / 1_000_000).toFixed(micros % 10_000 === 0 ? 2 : 4)}`
+  if (limit <= 0) return 'No spend allowed'
+  return `${dollars(spent)} of ${dollars(limit)} spent`
 }
 
 export async function listThreadTerminals(
