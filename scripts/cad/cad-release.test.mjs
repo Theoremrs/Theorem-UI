@@ -468,7 +468,9 @@ describe('publication (AC05)', () => {
     } finally {
       delete process.env.THEOREM_CAD_COMMIT
     }
-    const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+    const manifest = JSON.parse(
+      await readFile(join(dir, 'manifest.json'), 'utf8'),
+    )
     assert.equal(manifest.provenance.commit, head)
     const args = {
       root,
@@ -680,6 +682,18 @@ describe('deploy preflight (AC06)', () => {
 
   test('refuses a pending selection', async () => {
     const root = await fixture()
+    // Pending: the lock names each unit's inputs but selects no release, as it
+    // does between a source change and its publication.
+    const lockPath = join(root, 'vendor/cad/releases.lock.json')
+    const lock = JSON.parse(await readFile(lockPath, 'utf8'))
+    for (const [unit, entry] of Object.entries(lock.units))
+      lock.units[unit] = {
+        inputId: entry.inputId,
+        qualificationId: entry.qualificationId,
+        abi: entry.abi,
+        releaseId: null,
+      }
+    await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`)
     await assert.rejects(
       stage({
         root,
