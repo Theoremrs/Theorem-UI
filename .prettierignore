@@ -42,3 +42,7 @@ vendor/semantic-q8/semantic.js
 
 # Byte-exact source-file fixtures for the TR-U04 check: their bytes are the fixture
 scripts/e2e/fixtures/source-files/
+
+# Written by Platinum's Design Lab (DL-AT-16) and pinned by sha256 in
+# src/lib/design-projection.test.ts: its bytes are the producer's output
+test/fixtures/design/

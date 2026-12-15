@@ -51,6 +51,11 @@ import type {
   AppearanceInput,
 } from '@/lib/appearance'
 import { LATIN_PROSE_V1_PARAGRAPHS } from '@/lib/appearance-corpus.mjs'
+import {
+  applyDesignProjection,
+  isDesignProjection,
+} from '@/lib/design-projection'
+import type { DesignProjectionReport } from '@/lib/design-projection'
 import { PaletteColors } from '@/components/settings/palette-colors'
 import { TerminalAppearanceSettings } from '@/components/settings/terminal-appearance-settings'
 
@@ -515,6 +520,7 @@ function AppearanceImport({
   const [text, setText] = useState<string>()
   const [message, setMessage] = useState('')
   const [invalid, setInvalid] = useState(false)
+  const [report, setReport] = useState<DesignProjectionReport>()
   const { isCopied, copyToClipboard } = useCopyToClipboard({
     onError: () => {
       setInvalid(true)
@@ -537,8 +543,30 @@ function AppearanceImport({
     } catch {
       setInvalid(true)
       setMessage('Enter valid JSON.')
+      setReport(undefined)
       return
     }
+    // A design exported from Platinum's Design Lab ("Export for Theorem UI"):
+    // its palette and materials, with what the web does not draw listed.
+    if (isDesignProjection(candidate)) {
+      const result = applyDesignProjection(candidate)
+      setInvalid(!result.ok)
+      setReport(result.ok ? result.report : undefined)
+      if (!result.ok) {
+        setMessage(result.issues.join(' '))
+        return
+      }
+      setText((current) => (current === text ? undefined : current))
+      const { name, unsupported } = result.report
+      setMessage(
+        `Applied the design "${name}" from Platinum. ` +
+          (unsupported.length === 0
+            ? 'Everything in it is drawn on the web.'
+            : `${unsupported.length} ${unsupported.length === 1 ? 'effect is' : 'effects are'} not drawn on the web; see the list below.`),
+      )
+      return
+    }
+    setReport(undefined)
     const parsed = appearanceDocumentSchema.safeParse(candidate)
     if (!parsed.success) {
       setInvalid(true)
@@ -579,7 +607,9 @@ function AppearanceImport({
           opaque sRGB and meet the readability checks. Font profiles reference
           an installed font. The app measures the reading widths when you apply
           a profile. Copy current settings exports the active appearance without
-          changing your JSON draft.
+          changing your JSON draft. You can also paste a design from
+          Platinum&rsquo;s Design Lab (Export for Theorem UI); it sets the
+          palette and surface materials and lists what the web cannot draw.
         </p>
         <Textarea
           className="w-full min-w-0 [&_textarea]:min-h-32"
@@ -660,8 +690,49 @@ function AppearanceImport({
             {message}
           </p>
         )}
+        {report && <DesignProjectionNotes report={report} />}
       </div>
     </details>
+  )
+}
+
+/** What an applied Platinum design does not carry onto the web, and why. */
+function DesignProjectionNotes({ report }: { report: DesignProjectionReport }) {
+  const groups = [
+    {
+      label: 'Not drawn on the web',
+      items: report.unsupported.map(({ role, effect, consumer, reason }) => ({
+        key: `${role}/${effect}`,
+        title: `${role === '*' ? 'Every role' : role}: ${effect}`,
+        detail: `Uses ${consumer} instead. ${reason}`,
+      })),
+    },
+    {
+      label: 'Not taken by this version of Theorem UI',
+      items: report.notApplied.map(({ kind, name, reason }) => ({
+        key: `${kind}/${name}`,
+        title: name,
+        detail: reason,
+      })),
+    },
+  ].filter(({ items }) => items.length > 0)
+  if (groups.length === 0) return null
+  return (
+    <div className="flex flex-col gap-2" data-design-program={report.programId}>
+      {groups.map(({ label, items }) => (
+        <section key={label} aria-label={label}>
+          <p data-appearance-recipe="ui.section">{label}</p>
+          <ul className="mt-1 flex flex-col gap-1">
+            {items.map(({ key, title, detail }) => (
+              <li key={key} data-appearance-recipe="metadata">
+                <span className="text-ink">{title}</span>{' '}
+                <span className="text-ink-muted">{detail}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
   )
 }
 

@@ -1,0 +1,130 @@
+{
+  "fixture": "test/fixtures/design/calm-glass.theorem-ui.json",
+  "fixtureSha256": "e9a843fdbd630dde3b8c62bae1a34bdd68d9ee468f9d3f6140d2552edf6ae86d",
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "checks": [
+    {
+      "name": "before applying, the page does not already paint the design (control)",
+      "pass": true,
+      "detail": {
+        "tokensThatDiffer": 35,
+        "of": 36
+      }
+    },
+    {
+      "name": "a design that fails the contrast gate is refused with its message",
+      "pass": true,
+      "detail": "customPalette.light.primary: primary on canvas needs 4.5:1 contrast. customPalette.light.primary: primary on navigation needs 4.5:1 contrast. customPalette.ligh"
+    },
+    {
+      "name": "the refused design changes no color the browser paints",
+      "pass": true,
+      "detail": {
+        "changed": []
+      }
+    },
+    {
+      "name": "the refused design leaves the palette as it was",
+      "pass": true,
+      "detail": {
+        "before": "github-sharp",
+        "after": "github-sharp"
+      }
+    },
+    {
+      "name": "Settings says the design was applied and counts what the web does not draw",
+      "pass": true,
+      "detail": "Applied the design \"Calm\" from Platinum. 12 effects are not drawn on the web; see the list below."
+    },
+    {
+      "name": "every effect the web does not draw is listed, and each line is laid out",
+      "pass": true,
+      "detail": {
+        "listed": 12,
+        "expected": 12
+      }
+    },
+    {
+      "name": "light: every token resolves through the stylesheet to the design's color",
+      "pass": true,
+      "detail": {
+        "matched": 36,
+        "of": 36,
+        "mismatched": []
+      }
+    },
+    {
+      "name": "light: the ground's pixels are the design's surface-neutral",
+      "pass": true,
+      "detail": {
+        "pixel": [
+          245,
+          242,
+          235
+        ],
+        "want": [
+          245,
+          242,
+          235
+        ]
+      }
+    },
+    {
+      "name": "light: the popover takes the design's material and the browser draws its backdrop blur",
+      "pass": true,
+      "detail": {
+        "palette": "custom",
+        "materialPopover": "liquid",
+        "popoverBackdrop": "blur(6px)",
+        "liquidBlur": "6px",
+        "before": "none"
+      }
+    },
+    {
+      "name": "dark: every token resolves through the stylesheet to the design's color",
+      "pass": true,
+      "detail": {
+        "matched": 36,
+        "of": 36,
+        "mismatched": []
+      }
+    },
+    {
+      "name": "dark: the ground's pixels are the design's surface-neutral",
+      "pass": true,
+      "detail": {
+        "pixel": [
+          29,
+          27,
+          25
+        ],
+        "want": [
+          29,
+          27,
+          25
+        ]
+      }
+    },
+    {
+      "name": "dark: the popover takes the design's material and the browser draws its backdrop blur",
+      "pass": true,
+      "detail": {
+        "palette": "custom",
+        "materialPopover": "liquid",
+        "popoverBackdrop": "blur(6px)",
+        "liquidBlur": "6px",
+        "before": "none"
+      }
+    },
+    {
+      "name": "no page or console errors",
+      "pass": true,
+      "detail": []
+    }
+  ],
+  "errors": [],
+  "browser": "Chromium 158.0.8127.89"
+}
