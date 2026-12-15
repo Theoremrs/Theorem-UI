@@ -21,6 +21,7 @@ import { click, cleanup, render, waitFor } from '../../../test/blocks/render'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import type { FakeRoutes } from '@/stories/fake-theorem'
 import type { ResponseBlock } from './response-blocks'
+import { XanaduContributionPart } from './theorem-parts'
 import { XanaduThreadWorkspaceView } from './xanadu-workspace'
 
 const page = (
@@ -577,6 +578,45 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
       await t.press('xanadu-send-direct-request')
       await waitFor(() => requestBodies().length === 1)
       expect('placementId' in requestBodies()[0]!).toBe(false)
+    })
+  })
+  describe("the owner's private items say so", () => {
+    const part = (data: Record<string, unknown>) => (
+      <XanaduContributionPart {...({ name: 'xanadu_contribution', data } as any)} />
+    )
+
+    test('a private note names who can see it, from the roster; shared and unaudienced notes carry none', async () => {
+      restore = installFakeTheorem(routes({}, [CODEX], []))
+      const { container } = await mountWorkspace(
+        <div data-test="transcript">
+          {part({
+            nonInvoking: true,
+            audience: { kind: 'participants', participantIds: ['codex-1'] },
+          })}
+          {part({
+            nonInvoking: true,
+            audience: {
+              kind: 'participants',
+              participantIds: ['codex-1', 'ghost-9'],
+            },
+          })}
+          {part({ nonInvoking: true, audience: { kind: 'activity' } })}
+          {part({ nonInvoking: true })}
+        </div>,
+      )
+      const labels = () =>
+        Array.from(
+          container.querySelectorAll('[data-slot="xanadu-private-label"]'),
+        ).map((el) => el.textContent)
+      // The roster resolves the name; an id it does not know stays as the id.
+      await waitFor(() => labels().includes('Private · Codex'))
+      expect(labels()).toEqual(['Private · Codex', 'Private · Codex, ghost-9'])
+      // Same fixture, negative control: the two shared notes carry no private label,
+      // and every note still has its own badge.
+      expect(
+        container.querySelectorAll('[data-slot="xanadu-contribution-badge"]')
+          .length,
+      ).toBe(4)
     })
   })
 })

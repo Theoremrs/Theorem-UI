@@ -99,6 +99,7 @@ import type {
 } from '@/lib/theorem/approval'
 import { StoredAttachment } from '@/components/chat/stored-attachment'
 import { RESPONSE_BLOCKS_PART } from '@/components/chat/response-blocks'
+import { useXanaduSurface } from '@/components/chat/xanadu-surface'
 import {
   conciseModelLabel,
   humanizePrincipalLabel,
@@ -1300,9 +1301,21 @@ const XanaduAddressPart: DataMessagePartComponent = ({ data }) => {
   )
 }
 
-const XanaduContributionPart: DataMessagePartComponent = ({ data }) => {
+export const XanaduContributionPart: DataMessagePartComponent = ({ data }) => {
   const payload = object(data)
-  if (payload.nonInvoking !== true) return null
+  const { participantNames } = useXanaduSurface()
+  // Only the owner and the named participants can read a private item: say so,
+  // and to whom, rather than leaving it indistinguishable from a shared note.
+  const audience = object(payload.audience)
+  const privateTo =
+    audience.kind === 'participants' && Array.isArray(audience.participantIds)
+      ? audience.participantIds
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => humanizePrincipalLabel(participantNames?.get(id) ?? id))
+      : []
+  const privateLabel =
+    privateTo.length > 0 ? `Private · ${privateTo.join(', ')}` : null
+  if (payload.nonInvoking !== true && !privateLabel) return null
   const addressed =
     str(payload.addressedDisplayName) ?? str(payload.addressedParticipantId)
   const displayName = str(payload.displayName)
@@ -1310,13 +1323,25 @@ const XanaduContributionPart: DataMessagePartComponent = ({ data }) => {
     <div
       data-slot="xanadu-contribution-badge"
       data-appearance-recipe="metadata"
-      className="mt-1 text-xs text-ink-muted"
+      className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-ink-muted"
     >
-      {addressed
-        ? `Note for @${humanizePrincipalLabel(addressed)}`
-        : displayName
-          ? `Observation · @${humanizePrincipalLabel(displayName)}`
-          : 'Note'}
+      {payload.nonInvoking === true && (
+        <span>
+          {addressed
+            ? `Note for @${humanizePrincipalLabel(addressed)}`
+            : displayName
+              ? `Observation · @${humanizePrincipalLabel(displayName)}`
+              : 'Note'}
+        </span>
+      )}
+      {privateLabel && (
+        <span
+          data-slot="xanadu-private-label"
+          title="Only you and the named participants can see this"
+        >
+          {privateLabel}
+        </span>
+      )}
     </div>
   )
 }

@@ -152,6 +152,8 @@ export type XanaduSurfaceContextValue = {
   onPlaceInSpatial?: (block: ResponseBlock) => void
   onToggleSelectSeed?: (block: ResponseBlock) => void
   onNavigateDestination?: (trace: BlockTraceLink) => void
+  /** Display names by participant id, so an item can say who may see it. */
+  participantNames?: ReadonlyMap<string, string>
 }
 
 const INERT_CONTEXT: XanaduSurfaceContextValue = {
@@ -192,6 +194,7 @@ export const XanaduSurfaceProvider: FC<
   onPlaceInSpatial,
   onToggleSelectSeed,
   onNavigateDestination,
+  participantNames,
 }) => {
   const ctx = useMemo<XanaduSurfaceContextValue>(
     () => ({
@@ -208,6 +211,7 @@ export const XanaduSurfaceProvider: FC<
       onPlaceInSpatial,
       onToggleSelectSeed,
       onNavigateDestination,
+      participantNames,
     }),
     [
       tracesByBlockId,
@@ -222,6 +226,7 @@ export const XanaduSurfaceProvider: FC<
       onPlaceInSpatial,
       onToggleSelectSeed,
       onNavigateDestination,
+      participantNames,
     ],
   )
   return (

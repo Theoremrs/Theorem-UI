@@ -1233,6 +1233,11 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     [participantRecords],
   )
 
+  const participantNames = useMemo(
+    () => new Map(participantRecords.map((p) => [p.participantId, p.displayName])),
+    [participantRecords],
+  )
+
   const laneRecords = lanesQuery.data ?? EMPTY_LANES
   // A running lane's run may be waiting on you to approve a tool call. Only
   // running lanes are asked, at the lanes' own cadence while they run.
@@ -1990,6 +1995,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   return (
     <XanaduSurfaceProvider
+      participantNames={participantNames}
       tracesByBlockId={tracesByBlockId}
       selectedBlockIds={selectedBlockIds}
       activeTraceBlockId={activeTraceBlockId}
