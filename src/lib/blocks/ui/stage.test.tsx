@@ -46,7 +46,7 @@ let measured: ReturnType<typeof spyOn> | undefined
 function place(entries: Record<string, DOMRect>) {
   for (const [slot, box] of Object.entries(entries)) rects.set(slot, box)
   measured ??= spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
     return rects.get(this.dataset.slot ?? '') ?? new DOMRect(0, 0, 0, 0)

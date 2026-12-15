@@ -18,12 +18,14 @@ let lastGrant
 let lastDeviceRequest
 // What the fake issuer answers a device code poll with.
 let deviceAnswer = 'authorization_pending'
+// Theorem's own issuer, answering where production does: its OpenID provider
+// document (src/server/theorem-auth.ts reads Theorem's issuer there).
 const issuer = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
   async fetch(request) {
     const url = new URL(request.url)
-    if (url.pathname === '/.well-known/oauth-authorization-server')
+    if (url.pathname === '/.well-known/openid-configuration')
       return Response.json({
         issuer: issuer.url.origin,
         authorization_endpoint: issuer.url.origin + '/authorize',

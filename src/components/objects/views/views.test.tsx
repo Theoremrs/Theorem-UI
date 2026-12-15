@@ -42,7 +42,7 @@ const realSizes = Object.keys(SIZES).map(
   (key) =>
     [key, Object.getOwnPropertyDescriptor(HTMLElement.prototype, key)] as const,
 )
-const realRect = HTMLElement.prototype.getBoundingClientRect
+const realRect = Element.prototype.getBoundingClientRect
 const realObserver = window.ResizeObserver
 class StillObserver {
   observe() {}
@@ -56,7 +56,7 @@ beforeAll(() => {
       configurable: true,
       get: () => value,
     })
-  HTMLElement.prototype.getBoundingClientRect = () =>
+  Element.prototype.getBoundingClientRect = () =>
     ({
       x: 0,
       y: 0,
@@ -76,7 +76,7 @@ afterAll(() => {
       Object.defineProperty(HTMLElement.prototype, key, descriptor)
     else
       delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key]
-  HTMLElement.prototype.getBoundingClientRect = realRect
+  Element.prototype.getBoundingClientRect = realRect
   window.ResizeObserver = realObserver
 })
 
@@ -347,8 +347,8 @@ describe('NP-QUERY-09: manual order', () => {
       )
     const handle = await waitFor(() => control('Drag Pay the kiln deposit'))
     // Rows sit one under another, so the keyboard has somewhere to move to.
-    const fixed = HTMLElement.prototype.getBoundingClientRect
-    HTMLElement.prototype.getBoundingClientRect = function () {
+    const fixed = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = function () {
       const at = [
         ...(this.closest('tbody')?.querySelectorAll('tr') ?? []),
       ].indexOf(this.closest('tr') as HTMLTableRowElement)
@@ -378,7 +378,7 @@ describe('NP-QUERY-09: manual order', () => {
         before.indexOf('Pay the kiln'),
       )
     } finally {
-      HTMLElement.prototype.getBoundingClientRect = fixed
+      Element.prototype.getBoundingClientRect = fixed
     }
   })
 })
