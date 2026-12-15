@@ -34,6 +34,7 @@ import {
 import { DRAFT, generationTurnOptions, useGenerationDefaults, useGenerationOverrides } from '@/lib/theorem/generation'
 import { usePickedModels } from '@/lib/theorem/models'
 import { useShell } from '@/components/shell/shell-state'
+import { useAppearance } from '@/lib/appearance'
 
 /** What GET /api/environment/v1/tools answers: MCP-shaped native descriptors. */
 const CATALOG = {
@@ -597,50 +598,59 @@ const FLASH = {
 }
 const OPUS = { ref: 'anthropic/claude-opus-5', name: 'Claude Opus 5', source: 'catalog' }
 
-/** Effort lives in the model picker's popup: opens the picker unless it is open. */
-async function openPicker(container: HTMLElement) {
-  const picker = await waitFor(() =>
+// Model and effort are one first-class composer control.
+const effortNow = () =>
+  document.querySelector<HTMLElement>('[data-slot="model-picker-effort-label"]')
+const effortPanel = () => document.querySelector<HTMLElement>('[data-slot="reasoning-effort-panel"]')
+const effortButtons = () =>
+  [...(effortPanel()?.querySelectorAll<HTMLButtonElement>('[data-effort-level]') ?? [])]
+async function openEffort(container: HTMLElement) {
+  const trigger = await waitFor(() =>
     container.querySelector<HTMLButtonElement>('[data-model-picker-trigger]'),
   )
-  if (!document.querySelector('.appearance-model-popup')) await act(() => picker.click())
-  await waitFor(() => document.querySelector('.appearance-model-popup'))
-}
-const effortNow = () =>
-  document.querySelector<HTMLButtonElement>('[aria-label="Reasoning effort"]')
-async function effortTrigger(container: HTMLElement) {
-  await openPicker(container)
-  return waitFor(effortNow)
+  if (!effortPanel()) await act(() => trigger.click())
+  await waitFor(effortPanel)
+  return effortNow() ?? trigger
 }
 
-test("the effort menu offers the default model's levels, and a pick goes out with the next send", async () => {
+test("the single composer picker exposes the default model's effort and a pick updates the next send", async () => {
   modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
   const sent: AppendMessage[] = []
   const { container } = await mount(<Harness text="Think hard" sent={sent} />)
-  const trigger = await effortTrigger(container)
-  expect(trigger.textContent).toBe('Effort')
-  await act(() => trigger.click())
-  const items = await waitFor(() => {
-    const found = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-    return found.length ? found : undefined
-  })
-  expect(items.map((item) => item.textContent)).toEqual(['DefaultLow', 'Low', 'High', 'Max'])
+  const trigger = await waitFor(effortNow)
+  expect(container.contains(trigger)).toBe(true)
+  expect(trigger.textContent).toBe('Low')
+  expect(container.querySelectorAll('[data-model-picker-trigger]')).toHaveLength(1)
+  expect(container.querySelector('[data-model-picker-trigger]')?.getAttribute('aria-label')).toBe('Model: DeepSeek V4 Flash (default), reasoning effort: Low')
+  expect(container.querySelector('[data-model-picker-trigger]')?.getAttribute('title')).toContain('DeepSeek V4 Flash')
+  expect(container.querySelector('[data-slot="reasoning-effort-trigger"]')).toBeNull()
+  expect(document.querySelector('.appearance-model-popup')).toBeNull()
+  await openEffort(container)
+  expect(effortButtons().map((item) => item.textContent)).toEqual(['Low', 'High', 'Max'])
+  expect(effortButtons()[0]!.getAttribute('aria-pressed')).toBe('true')
   expect(generationTurnOptions().effort).toBeUndefined()
-
-  await act(() => items[2]!.click())
+  await act(() => effortButtons()[1]!.click())
   expect(generationTurnOptions().effort).toBe('high')
   expect(useGenerationOverrides.getState().byThread[DRAFT]).toEqual({ effort: 'high' })
-  await openPicker(container)
   await waitFor(() => effortNow()?.textContent === 'High')
+  expect(effortButtons()[1]!.getAttribute('aria-pressed')).toBe('true')
+  expect(sent).toHaveLength(0)
 })
 
-test('a model whose route sends no effort has no effort menu, and a level already chosen still goes out', async () => {
+test('a route with no supported effort keeps the model control and retains the previous request', async () => {
   modelsBody = { defaultRef: OPUS.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
   useGenerationOverrides.setState({ byThread: { [DRAFT]: { effort: 'high' } } })
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
-  await openPicker(container)
   expect(effortNow()).toBeNull()
-  // Theorem maps a level the model does not list; the browser neither drops nor refuses it.
+  expect(container.querySelector('[data-model-picker-trigger]')).not.toBeNull()
+  await openEffort(container)
+  expect(effortPanel()?.textContent).toContain('No effort levels exposed')
+  expect(effortButtons()).toHaveLength(0)
   expect(generationTurnOptions().effort).toBe('high')
+  await act(() => usePickedModels.getState().select(FLASH.ref))
+  await waitFor(effortNow)
+  expect(effortNow()?.textContent).toBe('High')
+  expect(container.querySelectorAll('[data-model-picker-trigger]')).toHaveLength(1)
 })
 
 const NARROW = { ref: 'openrouter/vendor/narrow', name: 'Narrow', source: 'catalog', effort_levels: ['low', 'high'], effort_default: 'low' }
@@ -649,56 +659,92 @@ const mapped = (requested: string, effective: string): ThreadMessageLike[] => [{
   content: [{ type: 'data', name: 'theorem-limits', data: { limits: { effort: { requested, effective, reason: 'the model lists low, high' } } } }],
 }]
 
-test('a level the model does not list is kept and sent, and the menu names the level the last reply ran at', async () => {
+test('a retained unsupported request is not replaced by a previous run’s mapped effort', async () => {
   modelsBody = { defaultRef: NARROW.ref, models: [NARROW], openrouter: { status: 'live' } }
   useGenerationOverrides.setState({ byThread: { [DRAFT]: { effort: 'max' } } })
   const { container } = await mount(<Harness text="Hello" sent={[]} messages={mapped('max', 'high')} />)
-  const trigger = await effortTrigger(container)
-  expect(trigger.textContent).toBe('High')
+  const trigger = await openEffort(container)
+  expect(trigger.textContent).toBe('Max')
   expect(generationTurnOptions().effort).toBe('max')
-  await act(() => trigger.click())
-  const items = await waitFor(() => {
-    const found = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-    return found.length ? found : undefined
-  })
-  expect(items.map((item) => item.textContent)).toEqual(['DefaultLow', 'Low', 'High', 'Max'])
+  expect(effortButtons().map((item) => item.textContent)).toEqual(['Low', 'High'])
+  expect(effortButtons().every((item) => item.getAttribute('aria-pressed') === 'false')).toBe(true)
+  expect(effortPanel()?.querySelector('[data-slot="effort-mapping-note"]')?.textContent).toContain('Max requested')
+  await act(() => effortButtons()[1]!.click())
+  expect(generationTurnOptions().effort).toBe('high')
+  expect(effortPanel()?.querySelector('[data-slot="effort-mapping-note"]')).toBeNull()
 })
 
-test('the account default effort stands in the menu until the conversation chooses its own', async () => {
+test('the account default stands until overridden; resetting effort preserves response limits', async () => {
   modelsBody = { defaultRef: NARROW.ref, models: [NARROW], openrouter: { status: 'live' } }
   useGenerationDefaults.setState({ defaults: { effort: 'high' } })
+  useGenerationOverrides.setState({ byThread: { [DRAFT]: { responseDetail: 'concise' } } })
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
-  const trigger = await effortTrigger(container)
+  const trigger = await openEffort(container)
   expect(trigger.textContent).toBe('High')
-  expect(useGenerationOverrides.getState().byThread[DRAFT]).toBeUndefined()
   expect(generationTurnOptions().effort).toBe('high')
+  await act(() => effortButtons()[0]!.click())
+  expect(generationTurnOptions().effort).toBe('low')
+  const reset = effortPanel()!.querySelector<HTMLButtonElement>('[data-slot="reasoning-effort-default"]')!
+  await act(() => reset.click())
+  expect(generationTurnOptions()).toEqual({ responseDetail: 'concise', effort: 'high' })
+  expect(useGenerationOverrides.getState().byThread[DRAFT]).toEqual({ responseDetail: 'concise' })
+  expect(reset.getAttribute('aria-pressed')).toBe('true')
+  await waitFor(() => effortNow()?.textContent === 'High')
 })
 
-test("a conversation's own response limits can be dropped from the effort menu, keeping its effort", async () => {
+test("a conversation's own response limits can be dropped, keeping its effort", async () => {
   modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
   useGenerationOverrides.setState({
     byThread: { [DRAFT]: { effort: 'high', responseDetail: 'concise', runBudget: { maxSteps: 4 } } },
   })
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
-  const trigger = await effortTrigger(container)
-  await act(() => trigger.click())
-  const reset = await waitFor(() =>
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (item) => item.textContent === 'Use account response limits',
-    ),
-  )
-  await act(() => reset.click())
+  await openEffort(container)
+  const reset = buttonNamed(effortPanel()!, 'Use account response limits')
+  expect(reset).toBeDefined()
+  await act(() => reset!.click())
   expect(useGenerationOverrides.getState().byThread[DRAFT]).toEqual({ effort: 'high' })
 })
 
-test('the effort menu offers no limits reset while the conversation has none of its own', async () => {
+test('the effort panel offers no limits reset while the conversation has none of its own', async () => {
   modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
   useGenerationOverrides.setState({ byThread: { [DRAFT]: { effort: 'high' } } })
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
-  const trigger = await effortTrigger(container)
-  await act(() => trigger.click())
-  await waitFor(() => document.querySelector('[role="menuitemradio"]'))
-  expect(document.querySelector('[role="menuitem"]')).toBeNull()
+  await openEffort(container)
+  expect(buttonNamed(effortPanel()!, 'Use account response limits')).toBeUndefined()
+})
+
+test('model selection and effort share one open popup; changing family does not change the model', async () => {
+  modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS, NARROW], openrouter: { status: 'live' } }
+  usePickedModels.getState().setStarred([FLASH.ref])
+  const sent: AppendMessage[] = []
+  const { container } = await mount(<Harness text="Keep this draft" sent={sent} />)
+  await openEffort(container)
+  const sidebar = document.querySelector('[data-model-picker-sidebar]')!
+  const favorite = sidebar.querySelector<HTMLButtonElement>('[aria-label="Favorites"]')!
+  expect(favorite.getAttribute('aria-pressed')).toBe('true')
+  await act(() => sidebar.querySelector<HTMLButtonElement>('[aria-label="anthropic"]')!.click())
+  expect(usePickedModels.getState().selected).toBeUndefined()
+  expect(effortButtons().map((item) => item.textContent)).toEqual(['Low', 'High', 'Max'])
+  const opus = await waitFor(() => [...document.querySelectorAll<HTMLElement>('[data-model-picker-option]')].find((item) => item.textContent.includes('Claude Opus 5')))
+  await act(() => opus.click())
+  expect(usePickedModels.getState().selected).toBe(OPUS.ref)
+  expect(effortPanel()?.textContent).toContain('No effort levels exposed')
+  expect(effortNow()).toBeNull()
+  const search = document.querySelector<HTMLInputElement>('[aria-label="Search models"]')!
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Narrow')
+    search.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'Narrow' }))
+  })
+  const narrow = await waitFor(() => [...document.querySelectorAll<HTMLElement>('[data-model-picker-option]')].find((item) => item.textContent.includes('Narrow')))
+  await act(() => narrow.click())
+  expect(usePickedModels.getState().selected).toBe(NARROW.ref)
+  expect(effortButtons().map((item) => item.textContent)).toEqual(['Low', 'High'])
+  await act(() => effortButtons()[1]!.click())
+  expect(generationTurnOptions().effort).toBe('high')
+  expect(effortNow()?.textContent).toBe('High')
+  expect(document.querySelectorAll('.appearance-model-popup')).toHaveLength(1)
+  expect(composerText()).toBe('Keep this draft')
+  expect(sent).toHaveLength(0)
 })
 
 test('output settings open only through a slash command and preserve conversation overrides', async () => {
@@ -727,4 +773,45 @@ test('output settings open only through a slash command and preserve conversatio
   await act(() => buttonNamed(panel, 'Reset')!.click())
   expect(useGenerationOverrides.getState().byThread[DRAFT]).toBeUndefined()
   await waitFor(() => !buttonNamed(panel, 'Reset'))
+})
+
+// Verify the real picker portal follows its opening composer rather than the
+// document theme or a synthetic glass pane. A scene can announce either tone.
+test('the combined picker inherits its floating composer glass through the portal', async () => {
+  const prior = useAppearance.getState()
+  try {
+    useAppearance.getState().setOverrides({ materials: { composer: 'liquid' } })
+    modelsBody = { defaultRef: FLASH.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
+    const { container } = await mount(<Harness text="Keep this draft" sent={[]} />)
+    await openEffort(container)
+    const popup = await waitFor(() => document.querySelector<HTMLElement>('.appearance-model-popup'))
+    expect(popup.classList.contains('glass-menu')).toBe(true)
+    expect(popup.dataset.glassBackdrop).toBeUndefined()
+    // The wrapper represents the existing composer float host in the shell.
+    await act(async () => {
+      container.dataset.composerFloat = ''
+      container.dataset.stageTone = 'dark'
+    })
+    // Opened before the host changed: close/reopen to observe the actual host.
+    // Host identity becomes relevant when the composer is floated.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-model-picker-trigger]')!.click()
+    })
+    await waitFor(() => !document.querySelector('.appearance-model-popup'))
+    await openEffort(container)
+    const floated = await waitFor(() => document.querySelector<HTMLElement>('.appearance-model-popup'))
+    expect(floated.dataset.glassBackdrop).toBe('live-backdrop')
+    expect(floated.dataset.stageTone).toBe('dark')
+    await act(async () => {
+      container.dataset.stageTone = 'light'
+    })
+    await waitFor(() => floated.dataset.stageTone === 'light')
+    expect(composerText()).toBe('Keep this draft')
+    await act(() => effortButtons()[1]!.click())
+    expect(generationTurnOptions().effort).toBe('high')
+    expect(floated.dataset.glassBackdrop).toBe('live-backdrop')
+  } finally {
+    await cleanup()
+    useAppearance.setState(prior, true)
+  }
 })

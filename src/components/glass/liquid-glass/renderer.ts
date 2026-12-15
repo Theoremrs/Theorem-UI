@@ -34,6 +34,13 @@ export interface Material {
    *  the pane's own blur there is the browser's backdrop-filter, which sees
    *  the conversation as well as the field. The rim stays the pane's. */
   show: number
+  /** Independent rim opacity (0 to 1); defaults to 1 on sheet mode and stays
+   *  matched to body transmission in live-backdrop mode so the bevel never
+   *  paints an opaque synthetic halo over an underlying artifact. */
+  rimAlpha: number
+  /** 'sheet' samples the sheet gradient + Life field; 'live-backdrop' relies on
+   *  the browser's backdrop-filter for real artifact transmission. */
+  backdropMode: 'sheet' | 'live-backdrop'
 }
 
 /** What a pane sits on: the sheet's gradient and the field drawn over it. */
@@ -99,6 +106,8 @@ const UNIFORMS = [
   'u_stroke',
   'u_shade',
   'u_show',
+  'u_rimAlpha',
+  'u_backdropMode',
 ] as const
 
 type Uniforms = Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>
@@ -192,6 +201,19 @@ export class GlassRenderer {
       gl.STATIC_DRAW,
     )
     this.sceneTexture = this.texture()
+    // A live-backdrop pane can be the first draw, before any sheet upload.
+    // Keep both shader samplers complete without sampling a synthetic sheet.
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      1,
+      1,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      new Uint8Array(4),
+    )
   }
 
   /** Shades one pane into its canvas. */
@@ -203,40 +225,45 @@ export class GlassRenderer {
     const height = Math.max(1, Math.round(rect.height))
     const sceneWidth = width + MARGIN * 2
     const sceneHeight = height + MARGIN * 2
-    this.paintScene(rect, sceneWidth, sceneHeight, scene)
+    const liveBackdrop = material.backdropMode === 'live-backdrop'
+    let blurTex: WebGLTexture = this.sceneTexture
+    if (!liveBackdrop) {
+      this.paintScene(rect, sceneWidth, sceneHeight, scene)
 
-    gl.bindTexture(gl.TEXTURE_2D, this.sceneTexture)
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.RGBA,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      this.crop,
-    )
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+      gl.bindTexture(gl.TEXTURE_2D, this.sceneTexture)
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        this.crop,
+      )
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
 
-    // The body's blur, on a smaller copy: cheaper, and smoother per tap.
-    const scale = material.blur > 10 ? 4 : 2
-    const blurWidth = Math.max(1, Math.ceil(sceneWidth / scale))
-    const blurHeight = Math.max(1, Math.ceil(sceneHeight / scale))
-    const [a, b] = this.pingPong(blurWidth, blurHeight)
-    gl.useProgram(this.copy.program)
-    gl.activeTexture(gl.TEXTURE0)
-    gl.uniform1i(this.copy.tex, 0)
-    this.draw(a, this.sceneTexture, this.copy.program)
-    // Each pass is a Gaussian of 1.7 taps; four passes add to 3.4 taps.
-    const spread = material.blur / scale / (1.7 * Math.sqrt(BLUR_PASSES))
-    if (spread > 0) {
-      gl.useProgram(this.blur.program)
-      gl.uniform1i(this.blur.tex, 0)
-      for (let i = 0; i < BLUR_PASSES; i++) {
-        gl.uniform2f(this.blur.dir, spread / blurWidth, 0)
-        this.draw(b, a.texture, this.blur.program)
-        gl.uniform2f(this.blur.dir, 0, spread / blurHeight)
-        this.draw(a, b.texture, this.blur.program)
+      // The body's blur, on a smaller copy: cheaper, and smoother per tap.
+      const scale = material.blur > 10 ? 4 : 2
+      const blurWidth = Math.max(1, Math.ceil(sceneWidth / scale))
+      const blurHeight = Math.max(1, Math.ceil(sceneHeight / scale))
+      const [a, b] = this.pingPong(blurWidth, blurHeight)
+      gl.useProgram(this.copy.program)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.uniform1i(this.copy.tex, 0)
+      this.draw(a, this.sceneTexture, this.copy.program)
+      // Each pass is a Gaussian of 1.7 taps; four passes add to 3.4 taps.
+      const spread = material.blur / scale / (1.7 * Math.sqrt(BLUR_PASSES))
+      if (spread > 0) {
+        gl.useProgram(this.blur.program)
+        gl.uniform1i(this.blur.tex, 0)
+        for (let i = 0; i < BLUR_PASSES; i++) {
+          gl.uniform2f(this.blur.dir, spread / blurWidth, 0)
+          this.draw(b, a.texture, this.blur.program)
+          gl.uniform2f(this.blur.dir, 0, spread / blurHeight)
+          this.draw(a, b.texture, this.blur.program)
+        }
       }
+      blurTex = a.texture
     }
 
     const outWidth = Math.max(1, Math.round(width * dpr))
@@ -253,7 +280,7 @@ export class GlassRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.sceneTexture)
     gl.uniform1i(u.u_scene, 0)
     gl.activeTexture(gl.TEXTURE1)
-    gl.bindTexture(gl.TEXTURE_2D, a.texture)
+    gl.bindTexture(gl.TEXTURE_2D, blurTex)
     gl.uniform1i(u.u_blur, 1)
     gl.uniform2f(u.u_size, width, height)
     gl.uniform2f(u.u_sceneSize, sceneWidth, sceneHeight)
@@ -292,6 +319,8 @@ export class GlassRenderer {
     gl.uniform1f(u.u_stroke, material.stroke)
     gl.uniform1f(u.u_shade, material.shade)
     gl.uniform1f(u.u_show, material.show)
+    gl.uniform1f(u.u_rimAlpha, material.rimAlpha)
+    gl.uniform1f(u.u_backdropMode, liveBackdrop ? 1 : 0)
     this.quadDraw(program)
     gl.activeTexture(gl.TEXTURE0)
 

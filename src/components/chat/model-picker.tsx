@@ -1,21 +1,25 @@
+// SOURCING: T3 Code ProviderModelPicker, ModelPickerContent and ModelPickerSidebar
+// at 5b581ee233492dc084833795b7ef4d48dc0670d6 (MIT): one popover with a
+// provider rail, inline Base UI combobox, and docked effort column. Theorem's
+// catalog, starred models, model selection and generation state remain the owners.
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { appearancePair } from '@/lib/appearance-policy'
-// SOURCING: coss ui Combobox over Base UI Combobox (input inside the popup, as coss's "With Input Inside Popup" example, drawn as coss's CommandInput draws a search on a menu), ./model-mark (Lobe Icons' provider marks), ./effort-picker in the popup's footer, lib/theorem/models (catalog, stars, pick)
-import { useEffect, useMemo } from 'react'
 import {
   Combobox,
   ComboboxEmpty,
-  ComboboxGroup,
-  ComboboxGroupLabel,
   ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-  ComboboxPopup,
-  ComboboxTrigger,
-  ComboboxCollection,
+  ComboboxPrimitive,
 } from '@/components/coss/combobox'
+import {
+  Popover,
+  PopoverPrimitive,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@/components/coss/popover'
 import { menuSearch } from '@/components/assistant-ui/elements/surfaces'
 import { useMenuGlass } from '@/components/glass/menu-glass'
-import { EffortPicker } from '@/components/chat/effort-picker'
+import { EffortColumn, useModelEffort } from '@/components/chat/effort-picker'
 import { ModelMark } from '@/components/chat/model-mark'
 import { Icon } from '@/components/icons'
 import {
@@ -28,179 +32,346 @@ import {
 import type { ModelOption } from '@/lib/theorem/models'
 import { cn } from '@/lib/utils'
 
-/** Theorem's configured choice unless the person picks another. */
 const DEFAULT_ITEM: ModelOption = modelStub('', 'Default model')
+const EMPTY_CATALOG: ModelOption[] = []
+type Scope = 'all' | 'starred' | `vendor:${string}`
 
-type Group = { label: string; items: ModelOption[] }
-
-function pickerGroups(
-  starred: readonly string[],
-  byRef: ReadonlyMap<string, ModelOption>,
-  catalog: readonly ModelOption[],
-): Group[] {
-  // A star can outlive its catalog row, and a row that's gone can't run.
-  const picks = starred.flatMap((ref) => byRef.get(ref) ?? [])
-  const listed = picks.length
-    ? { label: 'Starred', items: picks }
-    : { label: 'Models', items: [...catalog] }
-  return [
-    { label: 'Default', items: [DEFAULT_ITEM] },
-    ...(listed.items.length ? [listed] : []),
-  ]
-}
-
-function pickerSelection(
-  selectedRef: string | undefined,
-  byRef: ReadonlyMap<string, ModelOption>,
-) {
-  return selectedRef
-    ? (byRef.get(selectedRef) ?? modelStub(selectedRef))
-    : DEFAULT_ITEM
-}
-
-/** The model's full name, saying "(default)" when Theorem chose it. */
-function pickerLabel(
-  selected: ModelOption | undefined,
-  defaultName: string | undefined,
-) {
-  if (selected?.ref) return selected.name
-  if (!defaultName) return selected?.name ?? 'Model'
-  return `${defaultName} (default)`
+/** Keep the full model identity in accessible text and hover, not visible chrome. */
+function pickerLabel(selected: ModelOption, defaultName: string | undefined) {
+  if (selected.ref) return selected.name
+  return defaultName ? `${defaultName} (default)` : selected.name
 }
 
 function PickerOption({
   model,
-  defaultName,
+  defaultModel,
 }: {
   model: ModelOption
-  defaultName?: string
+  defaultModel: ModelOption | undefined
 }) {
   return (
-    <ComboboxItem value={model}>
-      <div className="flex items-center gap-2">
-        <ModelMark vendor={model.vendor} className="text-ink-muted" />
-        {/* The model the default stands for goes under its name, so the
-            name keeps the row's width and neither breaks inside a word. */}
-        <span className="flex min-w-0 flex-1 flex-col break-words">
-          {model.name}
-          {!model.ref && defaultName && (
-            <span className="text-xs text-ink-muted">{defaultName}</span>
-          )}
-        </span>
-        {model.contextLength && (
-          <span className="shrink-0 text-xs text-ink-muted tabular-nums">
-            {formatContext(model.contextLength)}
+    <ComboboxPrimitive.Item
+      value={model}
+      data-slot="combobox-item"
+      data-model-picker-option=""
+      className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-hover data-highlighted:bg-accent data-highlighted:text-accent-foreground [@media(pointer:coarse)]:min-h-11"
+    >
+      <ModelMark
+        vendor={model.ref ? model.vendor : (defaultModel?.vendor ?? '')}
+        className="text-ink-muted"
+      />
+      <span className="min-w-0 flex-1 break-words">
+        {model.name}
+        {!model.ref && defaultModel && (
+          <span className="block text-xs text-ink-muted">
+            {defaultModel.name}
           </span>
         )}
-      </div>
-    </ComboboxItem>
+      </span>
+      {model.contextLength !== undefined && (
+        <span className="shrink-0 text-xs text-ink-muted tabular-nums">
+          {formatContext(model.contextLength)}
+        </span>
+      )}
+      <span
+        className="flex size-4 shrink-0 items-center justify-center"
+        aria-hidden="true"
+      >
+        <ComboboxPrimitive.ItemIndicator>
+          <Icon.Check className="size-3.5" />
+        </ComboboxPrimitive.ItemIndicator>
+      </span>
+    </ComboboxPrimitive.Item>
   )
 }
-/**
- * The composer's model switch. It lists the models the person starred in
- * Settings, or every model Theorem can run until they star some, plus Theorem's
- * default; picking one sets the model the next turn runs on.
- */
+
 export function ModelPicker() {
-  const { data: catalog = [], list, error } = useModelCatalog()
+  const { data: catalog = EMPTY_CATALOG, list, error } = useModelCatalog()
   const issue = modelCatalogIssue(list, error)
   const starred = usePickedModels((s) => s.starred)
-  const glass = useMenuGlass('composer')
   const selectedRef = usePickedModels((s) => s.selected)
   const select = usePickedModels((s) => s.select)
-
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const { attach: attachGlass, className: glassClassName } = useMenuGlass(
+    'composer',
+    triggerRef,
+  )
+  const [open, setOpen] = useState(false)
+  const [scope, setScope] = useState<Scope>('all')
+  const [query, setQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const highlighted = useRef<ModelOption | undefined>(undefined)
   const byRef = useMemo(
     () => new Map(catalog.map((model) => [model.ref, model])),
     [catalog],
   )
-  const groups = useMemo(
-    () => pickerGroups(starred, byRef, catalog),
-    [starred, byRef, catalog],
+  const favorites = useMemo(
+    () => starred.flatMap((ref) => byRef.get(ref) ?? []),
+    [starred, byRef],
   )
-  // A pick this Theorem can no longer run would refuse every turn.
+  const vendors = useMemo(
+    () =>
+      [...new Set(catalog.map((model) => model.vendor).filter(Boolean))].sort(),
+    [catalog],
+  )
+  const selected = selectedRef
+    ? (byRef.get(selectedRef) ?? modelStub(selectedRef))
+    : DEFAULT_ITEM
+  const defaultModel = list?.defaultRef ? byRef.get(list.defaultRef) : undefined
+  const effective = selected.ref ? byRef.get(selected.ref) : defaultModel
+  const label = pickerLabel(selected, defaultModel?.name)
+  const effort = useModelEffort(effective)
   const pickIsGone = Boolean(list && selectedRef && !byRef.has(selectedRef))
   useEffect(() => {
     if (pickIsGone) select(undefined)
   }, [pickIsGone, select])
-  const selected = pickerSelection(selectedRef, byRef)
-  // What Theorem's choice resolves to, so the person knows what an unpinned turn runs on.
-  const defaultModel = list?.defaultRef ? byRef.get(list.defaultRef) : undefined
-  const defaultName = defaultModel?.name
-  const label = pickerLabel(selected, defaultName)
-  // The mark of the model a turn runs on: the pick, or what the default resolves to.
-  const vendor = selected.ref ? selected.vendor : (defaultModel?.vendor ?? '')
+
+  const allItems = useMemo(() => [DEFAULT_ITEM, ...catalog], [catalog])
+  const visible = useMemo(() => {
+    // Search spans the catalog even if a family or favorites is selected.
+    const term = query.trim().toLowerCase()
+    if (term)
+      return allItems.filter((model) =>
+        `${model.name} ${model.ref} ${model.vendor} ${model.ref ? '' : (defaultModel?.name ?? '')}`
+          .toLowerCase()
+          .includes(term),
+      )
+    const rows =
+      scope === 'starred'
+        ? favorites
+        : scope === 'all'
+          ? catalog
+          : catalog.filter((model) => `vendor:${model.vendor}` === scope)
+    // Keep the unpinned choice reachable in every view.
+    return [DEFAULT_ITEM, ...rows]
+  }, [allItems, catalog, favorites, scope, query, defaultModel?.name])
+
+  const choose = (model: ModelOption) => {
+    select(model.ref || undefined)
+  }
+  const changeScope = (next: Scope) => {
+    setScope(next)
+    setQuery('')
+    highlighted.current = undefined
+    searchRef.current?.focus()
+  }
+
+  const fullLabel = `Model: ${label}${effort.label ? `, reasoning effort: ${effort.label}${effort.unsupported ? ' requested' : ''}` : ''}`
 
   return (
-    <Combobox<ModelOption>
-      items={groups}
-      value={selected}
-      onValueChange={(model) => select(model?.ref || undefined)}
-      itemToStringLabel={(model) => model.name}
-      itemToStringValue={(model) => `${model.name} ${model.ref}`}
-      isItemEqualToValue={(a, b) => a.ref === b.ref}
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        setQuery('')
+        highlighted.current = undefined
+        if (next) {
+          setScope(
+            favorites.length && (!selectedRef || starred.includes(selectedRef))
+              ? 'starred'
+              : effective?.vendor && vendors.includes(effective.vendor)
+                ? `vendor:${effective.vendor}`
+                : 'all',
+          )
+        }
+      }}
     >
-      {/* The maker's mark alone; the full name is the button's name. */}
-      <ComboboxTrigger
-        aria-label={`Model: ${label}`}
+      <PopoverTrigger
+        ref={triggerRef}
+        type="button"
+        aria-label={fullLabel}
+        title={fullLabel}
         data-model-picker-trigger=""
         {...appearancePair('secondary', 'composer')}
-        className="flex size-8 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors duration-100 outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink"
+        className="flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 font-normal text-ink-muted transition-colors duration-100 outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover [@media(pointer:coarse)]:min-h-11"
       >
-        <ModelMark vendor={vendor} />
+        <ModelMark vendor={effective?.vendor ?? selected.vendor} />
         <span className="sr-only">{label}</span>
-      </ComboboxTrigger>
-      <ComboboxPopup
-        side="bottom"
-        align="end"
-        surfaceRef={glass.attach}
-        className={cn('w-56 appearance-model-popup', glass.className)}
-      >
-        <div className="border-b border-separator p-1">
-          <ComboboxInput
-            size="sm"
-            showTrigger={false}
-            placeholder="Find a model"
-            className={menuSearch}
-            data-appearance-recipe="ui.label"
-            {...appearancePair('secondary', 'popover')}
-            startAddon={<Icon.Search className="size-3.5" />}
-          />
-        </div>
-        {issue && (
-          <p role="alert" className="px-3 py-2 text-sm text-ink-muted">
-            {issue}
-          </p>
+        {effort.label && (
+          <span
+            data-slot="model-picker-effort-label"
+            className="text-ink-muted"
+          >
+            {effort.label}
+          </span>
         )}
-        <ComboboxEmpty className="px-3 py-4 text-sm text-ink-muted not-empty:block hidden">
-          No model matches.
-        </ComboboxEmpty>
-        <ComboboxList className="overflow-y-auto p-1">
-          {(group: Group) => (
-            <ComboboxGroup key={group.label} items={group.items}>
-              <ComboboxGroupLabel
-                data-appearance-recipe="metadata"
-                {...appearancePair('secondary', 'popover')}
-                className="px-2 pt-1 pb-0.5 text-xs text-ink-muted"
+      </PopoverTrigger>
+      {/* A docked panel has an explicit intrinsic width. Use the same Base UI
+          popover without its animated content-size viewport, which measures
+          the width of size-contained children as zero during transitions. */}
+      <PopoverPrimitive.Portal>
+        <PopoverPrimitive.Positioner
+          side="top"
+          align="end"
+          sideOffset={8}
+          data-slot="popover-positioner"
+          className="z-50"
+        >
+          <PopoverPrimitive.Popup
+            initialFocus={searchRef}
+            ref={attachGlass}
+            data-slot="popover-popup"
+            data-appearance-part="popover"
+            data-appearance-radius-role="field"
+            data-appearance-recipe="ui.label"
+            data-surface-role="popover"
+            {...appearancePair('primary', 'popover')}
+            className={cn(
+              'appearance-model-popup relative overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg/5 outline-none',
+              glassClassName,
+            )}
+          >
+            <PopoverTitle className="sr-only">
+              Model and reasoning effort
+            </PopoverTitle>
+            <div className="theorem-model-picker-frame">
+              <div
+                className="theorem-model-picker-layout"
+                data-slot="model-picker-layout"
               >
-                {group.label}
-              </ComboboxGroupLabel>
-              <ComboboxCollection>
-                {(model: ModelOption) => (
-                  <PickerOption
-                    key={model.ref}
-                    model={model}
-                    defaultName={defaultName}
-                  />
-                )}
-              </ComboboxCollection>
-            </ComboboxGroup>
-          )}
-        </ComboboxList>
-        {/* Only a model that takes an effort level has a footer. */}
-        <div className="flex items-center border-t border-separator p-1 empty:hidden">
-          <EffortPicker />
-        </div>
-      </ComboboxPopup>
-    </Combobox>
+                <div
+                  data-model-picker-sidebar=""
+                  role="group"
+                  aria-label="Model families"
+                  className="theorem-model-picker-rail flex min-h-0 flex-col items-center gap-1 overflow-y-auto overscroll-contain p-1.5"
+                >
+                  {(
+                    [
+                      {
+                        key: 'starred',
+                        label: 'Favorites',
+                        icon: <Icon.Star className="size-4" />,
+                      },
+                      {
+                        key: 'all',
+                        label: 'All models',
+                        icon: <Icon.Model className="size-4" />,
+                      },
+                      ...vendors.map((vendor) => ({
+                        key: `vendor:${vendor}`,
+                        label: vendor,
+                        icon: <ModelMark vendor={vendor} />,
+                      })),
+                    ] as { key: Scope; label: string; icon: ReactNode }[]
+                  ).map(({ key, label: family, icon }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-label={family}
+                      title={family}
+                      aria-pressed={!query.trim() && scope === key}
+                      onClick={() => changeScope(key)}
+                      className="relative flex min-h-9 w-full shrink-0 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink aria-pressed:bg-hover aria-pressed:text-ink aria-pressed:after:absolute aria-pressed:after:inset-y-2 aria-pressed:after:end-0 aria-pressed:after:w-0.5 aria-pressed:after:rounded-full aria-pressed:after:bg-current focus-visible:outline-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11"
+                    >
+                      {icon}
+                    </button>
+                  ))}
+                </div>
+                <div className="theorem-model-picker-list flex min-h-0 min-w-0 flex-col">
+                  <Combobox<ModelOption>
+                    inline
+                    open
+                    items={allItems}
+                    filteredItems={visible}
+                    filter={null}
+                    autoHighlight
+                    value={selected}
+                    inputValue={query}
+                    onInputValueChange={(value, details) => {
+                      if (
+                        details.reason === 'input-change' ||
+                        details.reason === 'input-clear' ||
+                        details.reason === 'clear-press'
+                      )
+                        setQuery(value)
+                    }}
+                    onItemHighlighted={(model) => {
+                      highlighted.current = model
+                    }}
+                    onValueChange={(model) => {
+                      if (model) choose(model)
+                    }}
+                    itemToStringLabel={(model) => model.name}
+                    itemToStringValue={(model) => model.ref}
+                    isItemEqualToValue={(a, b) => a.ref === b.ref}
+                  >
+                    <div className="shrink-0 border-b border-separator px-2 py-2">
+                      <ComboboxInput
+                        ref={searchRef}
+                        size="sm"
+                        showTrigger={false}
+                        placeholder="Search models…"
+                        aria-label="Search models"
+                        className={menuSearch}
+                        data-appearance-recipe="ui.label"
+                        {...appearancePair('secondary', 'popover')}
+                        startAddon={<Icon.Search className="size-3.5" />}
+                        onKeyDown={(event) => {
+                          // T3's inline picker deliberately keeps IME confirmation
+                          // and search keyboard events out of the composer form.
+                          if (
+                            event.nativeEvent.isComposing ||
+                            event.keyCode === 229
+                          ) {
+                            event.preventBaseUIHandler()
+                            event.stopPropagation()
+                            return
+                          }
+                          if (event.key === 'Escape' || event.key === 'Enter') {
+                            event.preventBaseUIHandler()
+                            event.preventDefault()
+                            event.stopPropagation()
+                            if (event.key === 'Escape') setOpen(false)
+                            else {
+                              const item = highlighted.current
+                              if (
+                                item &&
+                                visible.some((model) => model.ref === item.ref)
+                              )
+                                choose(item)
+                            }
+                          }
+                        }}
+                      />
+                    </div>
+                    {issue && (
+                      <p
+                        role="alert"
+                        className="shrink-0 px-3 py-2 text-xs text-ink-muted"
+                      >
+                        {issue}
+                      </p>
+                    )}
+                    {scope === 'starred' &&
+                      !query.trim() &&
+                      !favorites.length && (
+                        <p className="px-3 py-2 text-xs text-ink-muted">
+                          Star models in Settings to keep them here.
+                        </p>
+                      )}
+                    <ComboboxEmpty className="px-3 py-3 text-sm text-ink-muted empty:hidden">
+                      No model matches.
+                    </ComboboxEmpty>
+                    <ComboboxPrimitive.List
+                      data-slot="combobox-list"
+                      className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
+                    >
+                      {(model: ModelOption) => (
+                        <PickerOption
+                          key={model.ref}
+                          model={model}
+                          defaultModel={defaultModel}
+                        />
+                      )}
+                    </ComboboxPrimitive.List>
+                  </Combobox>
+                </div>
+                <EffortColumn model={effective} effort={effort} />
+              </div>
+            </div>
+          </PopoverPrimitive.Popup>
+        </PopoverPrimitive.Positioner>
+      </PopoverPrimitive.Portal>
+    </Popover>
   )
 }
