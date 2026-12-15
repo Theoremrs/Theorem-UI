@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, test } from 'bun:test'
 import type * as D3Array from 'd3-array'
 import * as esbuild from 'esbuild-wasm'
 import { bundleNotebookRuntime } from '@/lib/blocks/export'
@@ -58,6 +58,12 @@ afterEach(() => {
   document.body.innerHTML = ''
   delete (window as { theorem?: unknown }).theorem
 })
+
+// The runtime and its views put their stylesheets in the head, where they
+// would stay for every later file in bun's one process: a page snapshot counts
+// them toward its size (sandbox/display.test.ts). The head goes back as it was.
+const head = [...document.head.childNodes]
+afterAll(() => document.head.replaceChildren(...head))
 
 test('the sandbox import map carries the d3 bundle and the notebook runtime', () => {
   expect(importMap.imports.d3).toMatch(/^\/vendor\/d3@7\.9\.0\//)
