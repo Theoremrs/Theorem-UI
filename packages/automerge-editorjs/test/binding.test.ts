@@ -144,4 +144,27 @@ describe('mounted binding', () => {
     expect(blockView(session.doc, 'c').text).toBe('child edited')
     stray.remove()
   })
+
+  test("a remote edit to a block the person is typing in, before Editor.js reports it, keeps both", async () => {
+    const session = new PageSession(loadPage(bytes, 'person'))
+    const agent = new PageSession(loadPage(bytes, 'agent'))
+    const { holder, binding } = await mount(session)
+    const element = contentOf(holder, 'c') as HTMLElement
+    element.textContent = 'child typed'
+    expect(binding.hasPendingEdits()).toBe(true)
+    const since = agent.heads()
+    agent.insertText('c', 0, '» ')
+    session.importRemote(agent.exportSince(since))
+    expect(blockView(session.doc, 'c').text).toBe('» child typed')
+    expect(contentOf(holder, 'c')?.textContent).toBe('» child typed')
+    expect(binding.hasPendingEdits()).toBe(false)
+    // Editor.js's own report arrives later and finds nothing to write.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    binding.flush()
+    expect(blockView(session.doc, 'c').text).toBe('» child typed')
+    // The typing is the person's and undoes alone; the agent's insert stays.
+    expect(session.canUndo).toBe(true)
+    session.undo()
+    expect(blockView(session.doc, 'c').text).toBe('» child')
+  })
 })

@@ -9,7 +9,8 @@
 //   create/move/trash). Reading current DOM rather than the event payload makes every handler idempotent:
 //   an event for something the page already holds writes nothing, so a programmatic patch never echoes.
 // - Page -> person. Remote and undo changes patch only the blocks they touched, in place, keeping the
-//   caret where the person's text still is.
+//   caret where the person's text still is. Before remote bytes are applied, the person's unwritten edits
+//   are flushed (`PageSession.onBeforeRemote`), so the redraw merges with their typing, never over it.
 //
 // A block is never removed from the page: deleting it in Editor.js trashes it. Nesting is shown as indent
 // (Editor.js is flat); a new or moved block joins the level of the block after it when that block is a
@@ -80,6 +81,13 @@ export interface PageBinding {
    * whole-page reads is visible).
    */
   flushStats(): { incremental: number; full: number }
+  /**
+   * Whether the person has changed the DOM since the last flush (Editor.js reports typing up to 400 ms
+   * later): an undo control can read `session.canUndo || binding.hasPendingEdits()`. Reads the observer's
+   * marks, never the DOM's content. Conservative: it can say true when the next explicit flush then finds
+   * nothing to write, never false while something is unwritten.
+   */
+  hasPendingEdits(): boolean
   destroy(): void
 }
 
@@ -152,6 +160,12 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   }
   const observer = new MutationObserver(absorb)
   observer.observe(redactor, { childList: true, subtree: true, characterData: true })
+
+  /** Whether the DOM changed since the last flush, from the observer's marks alone. */
+  const pendingEdits = (): boolean => {
+    absorb(observer.takeRecords())
+    return pending.length > 0 || dirty.size > 0 || structureDirty || unplaced
+  }
 
   const editorOrder = (): string[] => {
     const ids: string[] = []
@@ -402,6 +416,12 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     }
   })
 
+  // Editor.js reports typing up to 400 ms late. Remote bytes arriving in that window would be drawn over
+  // the unreported typing and lose it, so it is written first and the remote change merges with it.
+  const unsubscribeBeforeRemote = session.onBeforeRemote(() => {
+    if (pendingEdits()) flush(true)
+  })
+
   // Undo and redo are the page's: a person's undo reverts that person's edits, never an agent's.
   const onKey = (event: KeyboardEvent) => {
     const mod = event.metaKey || event.ctrlKey
@@ -422,10 +442,12 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     editor,
     flush: () => flush(true),
     flushStats: () => ({ ...stats }),
+    hasPendingEdits: pendingEdits,
     destroy() {
       observer.disconnect()
       holder.removeEventListener('keydown', onKey, true)
       unsubscribe()
+      unsubscribeBeforeRemote()
       editor.destroy()
     },
   }

@@ -45,6 +45,13 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
   nothing else. It parses every block only when a change could not be placed in one, and counts that
   (`binding.flushStats()`: `incremental` / `full`). Drawing a remote or undo change reads the view's block
   order once, not per block.
+- Remote bytes never draw over unreported typing. Editor.js reports typing up to 400 ms late; a peer edit
+  to the same block in that window used to redraw the block from the page and lose the typing. The
+  session now runs `onBeforeRemote` listeners before it applies remote bytes, and the binding flushes
+  there when the observer has marked anything. The typing lands as the person's own operations (undoable
+  alone), and the remote change merges with it. `binding.hasPendingEdits()` reads the same marks without
+  parsing, so an undo control can show `session.canUndo || binding.hasPendingEdits()`. It can report true
+  when the next flush then finds nothing to write, never false while something is unwritten.
   The moved text is new characters, so comments anchored to it do not follow (OD-NC-03, undecided).
 - `projection.ts` (prototype, TR-NC-015): projection-first opening. `DeferredPage.subscribe` reports the
   phase, the revision and the refusal code while projected. `projectPage` reads a page's visible

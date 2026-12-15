@@ -8,7 +8,9 @@
 //   cursors (element identities), so undo still finds the person's characters after an agent typed around
 //   them or moved the block.
 // - Remote bytes go through `importRemote` only. They are never on the undo stack, and they close the open
-//   undo group, so a person's typing before and after an agent's commit undoes as two steps.
+//   undo group, so a person's typing before and after an agent's commit undoes as two steps. Before they
+//   are applied, `onBeforeRemote` listeners run: a view writes what the person typed but has not yet
+//   written, so that typing merges with the remote change instead of being drawn over by it.
 // - Redo re-performs what an undo step reverted, as the same named operations, resolved by cursor against
 //   the page as it is then; it is the person's again, so it lands on the undo stack. A new local edit
 //   empties the redo stack; remote bytes do not.
@@ -231,6 +233,7 @@ export class PageSession {
   private openGroup: Inverse[] | null = null
   private origin: 'local' | 'redo' = 'local'
   private readonly listeners = new Set<(change: PageChange) => void>()
+  private readonly beforeRemote = new Set<() => void>()
   private readonly now: () => string
 
   constructor(doc: PageDocument, options: { now?: () => string } = {}) {
@@ -260,6 +263,15 @@ export class PageSession {
     return () => this.listeners.delete(listener)
   }
 
+  /**
+   * Runs before remote bytes are applied. A view holding the person's unwritten edits writes them here, as
+   * local operations, so they are on the page (and the undo stack) before the remote change merges.
+   */
+  onBeforeRemote(listener: () => void): () => void {
+    this.beforeRemote.add(listener)
+    return () => this.beforeRemote.delete(listener)
+  }
+
   private emit(change: PageChange): void {
     for (const listener of this.listeners) listener(change)
   }
@@ -270,6 +282,7 @@ export class PageSession {
    */
   importRemote(bytes: Uint8Array): void {
     if (bytes.length === 0) return
+    for (const listener of this.beforeRemote) listener()
     const before = A.getHeads(this.current)
     this.current = A.loadIncremental(this.current, bytes)
     // Bytes this page already held (an echo, a repeated pull) change nothing and end no undo step.
