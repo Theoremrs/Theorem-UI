@@ -19,6 +19,11 @@ afterEach(() => {
   window.fetch = originalWindowFetch
 })
 
+// The machine URL a POST sent, compared whole rather than as a substring of
+// the request body.
+const postedUrl = (body?: string): unknown =>
+  body ? (JSON.parse(body) as { url?: unknown }).url : undefined
+
 describe('Settings -> API keys & Machines', () => {
   test('renders clean API keys without verbose paragraphs and manages generic compute machines via Add a machine', async () => {
     const credentials: Credential[] = [
@@ -89,7 +94,9 @@ describe('Settings -> API keys & Machines', () => {
       }
       if (url.endsWith('/api/chat/v1/machines') && method === 'POST') {
         const parsed = bodyText ? JSON.parse(bodyText) : {}
-        const isRunPod = String(parsed.url ?? '').includes('runpod.io')
+        const machineUrl = String(parsed.url ?? '')
+        const isRunPod =
+          URL.canParse(machineUrl) && new URL(machineUrl).hostname === 'api.runpod.io'
         const created: ComputeMachine = {
           id: isRunPod ? 'runpod' : 'gpu-studio',
           name: parsed.name || (isRunPod ? 'RunPod' : 'gpu-studio'),
@@ -184,7 +191,7 @@ describe('Settings -> API keys & Machines', () => {
       (req) =>
         req.method === 'POST' &&
         req.url.endsWith('/api/chat/v1/machines') &&
-        req.body?.includes('https://api.runpod.io/v2'),
+        postedUrl(req.body) === 'https://api.runpod.io/v2',
     )
     expect(runpodPost).toBeTruthy()
     expect(JSON.parse(runpodPost!.body!)).toEqual({
@@ -225,7 +232,9 @@ describe('Settings -> API keys & Machines', () => {
       () =>
         container.textContent?.includes('Studio Box') &&
         container.textContent?.includes('Connected · ····9876') &&
-        container.textContent?.includes('https://compute.example.net') &&
+        Array.from(container.querySelectorAll('span')).some(
+          (span) => span.textContent === 'https://compute.example.net',
+        ) &&
         container.textContent?.includes('spatial_conditioning') &&
         container.textContent?.includes('mitsuba'),
     )
@@ -237,7 +246,7 @@ describe('Settings -> API keys & Machines', () => {
       (req) =>
         req.method === 'POST' &&
         req.url.endsWith('/api/chat/v1/machines') &&
-        req.body?.includes('https://compute.example.net'),
+        postedUrl(req.body) === 'https://compute.example.net',
     )
     expect(postReq).toBeTruthy()
     expect(JSON.parse(postReq!.body!)).toEqual({
