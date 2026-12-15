@@ -374,6 +374,7 @@ test('X23/X27: participant bar shows same-family counts, distinct identities, di
       modelId: 'claude-sonnet',
       state: 'active',
       audience: 'margin_only',
+      placementId: 'pl_p',
     },
     {
       membershipId: 'm2',
@@ -398,6 +399,7 @@ test('X23/X27: participant bar shows same-family counts, distinct identities, di
     <XanaduParticipantBar
       participants={participants}
       selectedParticipantIds={['agent:q']}
+      scopePlacementId="pl_p"
       onToggleParticipant={(id) => toggled.push(id)}
     />,
   )
