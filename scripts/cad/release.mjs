@@ -173,6 +173,13 @@ export function r2Store(
     `${endpoint}/${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`
   const send = async (key, init) => {
     const request = await client.sign(url(key), init)
+    // Read the bytes as stored. R2's S3 endpoint sits behind Cloudflare's edge,
+    // which gzips JavaScript and text on the way out when the client accepts it,
+    // and fetch accepts gzip unless told otherwise: the body arrives decoded but
+    // `Content-Encoding: gzip` stays on the response, which the metadata check
+    // rightly refuses. Set after signing, so the edge may normalize the header
+    // without breaking the signature.
+    request.headers.set('accept-encoding', 'identity')
     try {
       return await fetchImpl(request)
     } catch (error) {
