@@ -313,6 +313,8 @@ export type XanaduMarginPanelProps = {
   onUndoPlacement?: (placement: MarginPlacement) => void
   onContinuePlacement?: (placement: MarginPlacement) => void
   onOpenPlacementInSplit?: (placement: MarginPlacement) => void
+  /** Invite a participant who can see only this margin note. */
+  onInviteToPlacement?: (placement: MarginPlacement) => void
   onExplorePlacement?: (placement: MarginPlacement) => void
   onOpenLinkedInstrument?: (objectId: string, placement?: MarginPlacement) => void
   onReintroducePlacement?: (placement: MarginPlacement) => void
@@ -457,6 +459,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   onUndoPlacement,
   onContinuePlacement,
   onOpenPlacementInSplit,
+  onInviteToPlacement,
   onExplorePlacement,
   onOpenLinkedInstrument,
   onReintroducePlacement,
@@ -741,6 +744,18 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                     >
                       Open in split
+                    </button>
+                  )}
+                  {!sideThread && onInviteToPlacement && (
+                    <button
+                      type="button"
+                      data-action="invite-to-placement"
+                      data-appearance-recipe="metadata"
+                      aria-label="Invite a participant to this note"
+                      onClick={() => onInviteToPlacement(placement)}
+                      className="inline-flex min-h-6 min-w-6 items-center rounded px-1 py-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                    >
+                      Invite
                     </button>
                   )}
                   {onExplorePlacement && (
@@ -1220,6 +1235,8 @@ export type XanaduParticipantBarProps = {
   onMuteParticipant?: (membershipId: string) => void
   onLeaveParticipant?: (membershipId: string) => void
   onCancelLane?: (laneId: string) => void
+  /** A control beside each chip that inspects the participant (its own popover). */
+  renderInspect?: (participant: ActiveParticipant) => React.ReactNode
 }
 
 export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
@@ -1230,6 +1247,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
   onMuteParticipant,
   onLeaveParticipant,
   onCancelLane,
+  renderInspect,
 }) => {
   const visibleParticipants = useMemo(
     () =>
@@ -1311,6 +1329,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
                 @{humanizePrincipalLabel(p.displayName)}
                 {p.state !== 'active' ? ` (${p.state})` : ''}
               </button>
+              {renderInspect?.(p)}
               {activeLane && (
                 <span
                   data-slot="xanadu-active-lane"

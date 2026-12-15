@@ -1,0 +1,362 @@
+// SOURCING: bun:test over the mounted XanaduThreadWorkspaceView, answered by stories/fake-theorem at the fetch boundary as xanadu-workspace.test does; a memory router because a lane's run is a link to the app's run page.
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { act } from 'react'
+import type { ReactNode } from 'react'
+import { click, cleanup, render, waitFor } from '../../../test/blocks/render'
+import { installFakeTheorem } from '@/stories/fake-theorem'
+import type { FakeRoutes } from '@/stories/fake-theorem'
+import type { ResponseBlock } from './response-blocks'
+import { XanaduThreadWorkspaceView } from './xanadu-workspace'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+beforeAll(() => page.setURL('http://localhost:3000/'))
+afterAll(() => page.setURL('about:blank'))
+
+const BLOCK: ResponseBlock = {
+  blockId: 'blk_alpha',
+  revisionId: 'rev_alpha',
+  contentDigest: 'sha256:alpha',
+  kind: 'paragraph',
+  markdown: 'Alpha claim settled.',
+  messageId: 'msg_1',
+  partId: 'part_1',
+  position: 0,
+}
+
+const CODEX = {
+  schema: 'theorem.xanadu.participant/1',
+  membershipId: 'mem_codex',
+  tenantId: 't1',
+  threadId: 'thread_a',
+  participantId: 'codex-1',
+  displayName: 'Codex',
+  kind: 'peer_agent',
+  modelFamily: 'codex',
+  modelId: 'codex',
+  provider: 'acp',
+  audience: { kind: 'whole_activity' },
+  capabilities: ['read_context'],
+  accessibleThreadIds: ['thread_a'],
+  budgetLimitMicros: 0,
+  budgetSpentMicros: 0,
+  invitedBy: 'alice',
+  runtimeBinding: {
+    agentId: 'codex',
+    sessionId: 'acpsession:alice-7',
+    host: 'local',
+    workspaceKind: 'local',
+    workspace: '/Users/me/Code/repo',
+  },
+  deliveryCursor: 14,
+  ackSeq: 12,
+  state: 'active',
+  revision: 3,
+  createdAtMs: 1,
+  updatedAtMs: 2,
+}
+
+const LANE = {
+  laneId: 'lane_1',
+  threadId: 'thread_a',
+  participantId: 'codex-1',
+  runId: 'run_codex_0001',
+  modelId: 'codex',
+  provider: 'acp',
+  state: 'running',
+  cursor: 3,
+  revision: 1,
+}
+
+const PLACEMENT = {
+  schema: 'theorem.chat/1',
+  placementId: 'place_1',
+  tenantId: 't1',
+  threadId: 'thread_a',
+  surface: { kind: 'margin' },
+  blockId: BLOCK.blockId,
+  revisionId: BLOCK.revisionId,
+  sourceThreadId: 'thread_a',
+  sourceMessageId: BLOCK.messageId,
+  ordinal: 0,
+  state: { status: 'active' },
+  revision: 1,
+  createdAtMs: 1,
+  updatedAtMs: 1,
+}
+
+type Seen = { method: string; path: string; body: any }
+let seen: Seen[] = []
+let restore: (() => void) | undefined
+
+const note = async (request: Request) => {
+  const text = await request.text()
+  seen.push({
+    method: request.method,
+    path: new URL(request.url).pathname,
+    body: text ? JSON.parse(text) : undefined,
+  })
+}
+
+function routes(
+  extra: FakeRoutes = {},
+  roster: unknown[] = [CODEX],
+  lanes: unknown[] = [LANE],
+): FakeRoutes {
+  return {
+    'GET /api/chat/v1/bootstrap': () => ({
+      contract: 'theorem.chat/1',
+      tenantId: 't1',
+      principalId: 'alice',
+      csrfToken: 'csrf_test_token',
+      sessionId: 'sess_1',
+      capabilities: [],
+    }),
+    'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+      placements: [PLACEMENT],
+    }),
+    'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+    'POST /api/xanadu/v1/lineage/traverse': () => ({
+      seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+      steps: [],
+      edges: [],
+      truncated: false,
+      snapshotMarker: '0',
+      nodesVisited: 0,
+      edgesVisited: 0,
+    }),
+    'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+      threadId: 'thread_a',
+      participants: roster,
+      activeFamilyCounts: {},
+    }),
+    'GET /api/xanadu/v1/threads/:threadId/lanes': () => ({ lanes }),
+    'GET /api/xanadu/v1/threads/:threadId/events': () => ({
+      threadId: 'thread_a',
+      events: [],
+      latestSeq: 0,
+    }),
+    'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({ terminals: [] }),
+    'GET /api/chat/v1/acp/agents': () => ({
+      agents: [{ agentId: 'codex', label: 'Codex', available: true }],
+    }),
+    'GET /api/chat/v1/models': () => ({
+      defaultRef: 'openrouter/anthropic/claude-sonnet-4.5',
+      openrouter: { status: 'live' },
+      models: [
+        {
+          ref: 'openrouter/anthropic/claude-sonnet-4.5',
+          name: 'Claude Sonnet',
+        },
+      ],
+    }),
+    ...extra,
+  }
+}
+
+afterEach(async () => {
+  await cleanup()
+  restore?.()
+  restore = undefined
+  seen = []
+})
+
+async function mountWorkspace(children: ReactNode = null) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const workspace = (
+    <QueryClientProvider client={client}>
+      <XanaduThreadWorkspaceView
+        threadId="thread_a"
+        projectId="proj_1"
+        currentPrincipal="alice"
+        settledBlocks={[BLOCK]}
+      >
+        {children}
+      </XanaduThreadWorkspaceView>
+    </QueryClientProvider>
+  )
+  const root = createRootRoute({ component: () => workspace })
+  const runPage = createRoute({
+    getParentRoute: () => root,
+    path: '/settings/observe/runs/$runId',
+    component: () => null,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([runPage]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  return render(<RouterProvider router={router} />)
+}
+
+const posts = (suffix: string) =>
+  seen.filter((r) => r.method === 'POST' && r.path.endsWith(suffix))
+
+describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
+  test('a runtime-bound peer is inspectable: session, folder, cursor and ack come from the roster', async () => {
+    restore = installFakeTheorem(routes())
+    const { container } = await mountWorkspace()
+    const trigger = await waitFor(() =>
+      container.querySelector('[aria-label="Inspect Codex"]'),
+    )
+    await click(trigger)
+    const panel = await waitFor(() =>
+      document.querySelector('[data-slot="xanadu-participant-inspect"]'),
+    )
+    expect(panel.textContent).toContain('acpsession:alice-7')
+    expect(panel.textContent).toContain('/Users/me/Code/repo')
+    expect(
+      panel.querySelector('[data-field="delivery-cursor"]')!.textContent,
+    ).toContain('14')
+    expect(
+      panel.querySelector('[data-field="ack-seq"]')!.textContent,
+    ).toContain('12')
+    // The chip still addresses the participant; inspecting is its own control.
+    const chip = container.querySelector(
+      '[data-participant-id="codex-1"] button[aria-pressed]',
+    )!
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  test('the lane list shows the running lane with a link to its run, and Stop cancels that lane', async () => {
+    restore = installFakeTheorem(
+      routes({
+        'POST /api/xanadu/v1/lanes/:laneId/cancel': async (_p, request) => {
+          await note(request)
+          return { record: { laneId: 'lane_1', state: 'cancelled' } }
+        },
+      }),
+    )
+    const { container } = await mountWorkspace()
+    const row = await waitFor(() =>
+      container.querySelector('[data-slot="xanadu-lane-row"]'),
+    )
+    expect(row.getAttribute('data-lane-state')).toBe('running')
+    expect(row.querySelector('a')!.getAttribute('href')).toContain(
+      '/settings/observe/runs/run_codex_0001',
+    )
+    await click(row.querySelector('[data-slot="xanadu-cancel-lane"]')!)
+    await waitFor(() => posts('/lanes/lane_1/cancel').length === 1)
+  })
+
+  test('an empty conversation offers Invite and reads nothing from the host until it opens', async () => {
+    restore = installFakeTheorem(routes({}, [], []))
+    const requested: string[] = []
+    const fake = window.fetch
+    window.fetch = Object.assign(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        requested.push(new URL(new Request(input, init).url).pathname)
+        return fake(input, init)
+      },
+      { preconnect: fake.preconnect },
+    )
+    try {
+      const { container } = await mountWorkspace()
+      const invite = await waitFor(() =>
+        container.querySelector<HTMLElement>(
+          '[data-slot="xanadu-invite-trigger"]',
+        ),
+      )
+      expect(
+        container.querySelector('[data-slot="xanadu-participants"]'),
+      ).toBeNull()
+      expect(requested.some((p) => p.includes('/acp/'))).toBe(false)
+      await click(invite)
+      await waitFor(() =>
+        document.querySelector('[data-slot="xanadu-invite-form"]'),
+      )
+      await waitFor(() =>
+        requested.some((p) => p === '/api/chat/v1/acp/agents'),
+      )
+      // Opening it started nothing and invited no one.
+      expect(requested.some((p) => p.endsWith('/participants/invite'))).toBe(
+        false,
+      )
+      expect(
+        requested.filter((p) => p === '/api/chat/v1/acp/sessions'),
+      ).toEqual([])
+    } finally {
+      window.fetch = fake
+    }
+  })
+
+  test('inviting from a margin note limits the audience to that note', async () => {
+    restore = installFakeTheorem(
+      routes(
+        {
+          'POST /api/xanadu/v1/threads/:threadId/participants/invite': async (
+            _p,
+            request,
+          ) => {
+            await note(request)
+            return Response.json(
+              {
+                record: {
+                  ...CODEX,
+                  participantId: 'rev-1',
+                  displayName: 'Rev',
+                },
+              },
+              { status: 201 },
+            )
+          },
+        },
+        [],
+        [],
+      ),
+    )
+    const { container } = await mountWorkspace()
+    const invite = await waitFor(() =>
+      container.querySelector<HTMLElement>(
+        '[data-action="invite-to-placement"]',
+      ),
+    )
+    await click(invite)
+    const form = await waitFor(() =>
+      document.querySelector<HTMLFormElement>(
+        '[data-slot="xanadu-invite-form"]',
+      ),
+    )
+    await waitFor(() => {
+      const select = form.querySelector<HTMLSelectElement>('[name="model"]')
+      return select && select.options.length > 0
+    })
+    const audience = form.querySelector<HTMLInputElement>(
+      'input[name="audience"][value="margin_only"]',
+    )!
+    expect(audience.checked).toBe(true)
+    await act(async () => {
+      form.dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      )
+    })
+    await waitFor(() => posts('/participants/invite').length === 1)
+    const [call] = posts('/participants/invite')
+    expect(call!.path).toBe(
+      '/api/xanadu/v1/threads/thread_a/participants/invite',
+    )
+    expect(call!.body.request.audience).toEqual({
+      kind: 'margin_only',
+      placementId: 'place_1',
+    })
+    expect(call!.body.runtimeSessionId).toBeUndefined()
+  })
+})

@@ -89,6 +89,13 @@ import { PinnedComments } from './pinned-comments'
 import { extractAllBlocks, parseSettledBlocksPayload } from './response-blocks'
 import type { ResponseBlock } from './response-blocks'
 import {
+  XanaduInviteButton,
+  XanaduInviteDialog,
+  XanaduLaneList,
+  XanaduParticipantInspect,
+} from './xanadu-participants'
+import type { InviteMarginPlacement } from './xanadu-participants'
+import {
   curvilinearTracePath,
   ExpressiveTerminalCard,
   XANADU_DRAG_MIME,
@@ -351,6 +358,11 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     participantId: string | null
   }>({ threadId, participantId: null })
   const [directDraft, setDirectDraft] = useState('')
+  // The invite dialog: closed, or open for the whole conversation or one margin note.
+  const [invite, setInvite] = useState<{
+    threadId: string
+    marginPlacement?: InviteMarginPlacement
+  } | null>(null)
   const [directNotice, setDirectNotice] = useState<string | null>(null)
   const [liveAnnouncement, setLiveAnnouncement] = useState('')
   const directInputId = useId()
@@ -1973,36 +1985,72 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             </span>
           </div>
         )}
-        {showParticipants && (
+        {(showParticipants || Boolean(threadId)) && (
           <div className="shrink-0 px-4 pt-2 pb-1">
-            <XanaduParticipantBar
-              participants={participants}
-              runningLanes={runningLanes}
-              addressedParticipantId={addressedParticipantId}
-              onAddressParticipant={setAddressedParticipantId}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <XanaduParticipantBar
+                participants={participants}
+                runningLanes={runningLanes}
+                addressedParticipantId={addressedParticipantId}
+                onAddressParticipant={setAddressedParticipantId}
+                onCancelLane={(laneId) => cancelLaneMutation.mutate(laneId)}
+                onMuteParticipant={(membershipId) => {
+                  const rec = participantRecords.find(
+                    (p) => p.membershipId === membershipId,
+                  )
+                  if (rec) {
+                    participantStateMutation.mutate({
+                      record: rec,
+                      state: 'muted',
+                    })
+                  }
+                }}
+                onLeaveParticipant={(membershipId) => {
+                  const rec = participantRecords.find(
+                    (p) => p.membershipId === membershipId,
+                  )
+                  if (rec) {
+                    participantStateMutation.mutate({
+                      record: rec,
+                      state: 'left',
+                    })
+                  }
+                }}
+                renderInspect={(participant) => {
+                  const rec = participantRecords.find(
+                    (p) => p.membershipId === participant.membershipId,
+                  )
+                  return rec ? (
+                    <XanaduParticipantInspect
+                      record={rec}
+                      lanes={laneRecords}
+                      onCancelLane={(laneId) => cancelLaneMutation.mutate(laneId)}
+                      onMute={() =>
+                        participantStateMutation.mutate({
+                          record: rec,
+                          state: 'muted',
+                        })
+                      }
+                      onLeave={() =>
+                        participantStateMutation.mutate({
+                          record: rec,
+                          state: 'left',
+                        })
+                      }
+                    />
+                  ) : null
+                }}
+              />
+              {threadId && (
+                <XanaduInviteButton
+                  onClick={() => setInvite({ threadId })}
+                />
+              )}
+            </div>
+            <XanaduLaneList
+              lanes={laneRecords}
+              participants={participantRecords}
               onCancelLane={(laneId) => cancelLaneMutation.mutate(laneId)}
-              onMuteParticipant={(membershipId) => {
-                const rec = participantRecords.find(
-                  (p) => p.membershipId === membershipId,
-                )
-                if (rec) {
-                  participantStateMutation.mutate({
-                    record: rec,
-                    state: 'muted',
-                  })
-                }
-              }}
-              onLeaveParticipant={(membershipId) => {
-                const rec = participantRecords.find(
-                  (p) => p.membershipId === membershipId,
-                )
-                if (rec) {
-                  participantStateMutation.mutate({
-                    record: rec,
-                    state: 'left',
-                  })
-                }
-              }}
             />
             {addressedParticipantId &&
               (() => {
@@ -2243,6 +2291,18 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                         openSplitPlacementMutation.mutate(placement)
                     : undefined
                 }
+                onInviteToPlacement={
+                  threadId
+                    ? (placement) =>
+                        setInvite({
+                          threadId,
+                          marginPlacement: {
+                            placementId: placement.placementId,
+                            label: placement.markdown.slice(0, 80),
+                          },
+                        })
+                    : undefined
+                }
                 onOpenSideThreadInSplit={handleOpenSideThreadInSplit}
                 onPromoteSideThread={
                   onNavigateThread
@@ -2409,6 +2469,21 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                 : 'Move to margin'}
             </p>
           </div>
+        )}
+        {invite && (
+          <XanaduInviteDialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setInvite(null)
+            }}
+            threadId={invite.threadId}
+            projectId={projectId}
+            marginPlacement={invite.marginPlacement}
+            onInvited={() => {
+              setLiveAnnouncement('Participant invited.')
+              invalidateThreadXanadu()
+            }}
+          />
         )}
       </div>
     </XanaduSurfaceProvider>
