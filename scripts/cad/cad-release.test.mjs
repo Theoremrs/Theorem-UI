@@ -104,7 +104,13 @@ async function candidate(root, unit, salt = '') {
 
 const COMMIT = 'a'.repeat(40)
 
-/** R2's S3 API, as far as these requests use it. */
+// R2's S3 endpoint sits behind Cloudflare's edge, which gzips compressible types
+// on the way out unless the client asks for identity. fetch asks for gzip when a
+// request names no encoding, and decodes the body itself, so the client sees
+// the stored bytes with `Content-Encoding: gzip` still on the response.
+const EDGE_COMPRESSES = /^(text\/|application\/(javascript|json))/
+
+/** R2's S3 API, as far as these requests use it, behind Cloudflare's edge. */
 function fakeS3({ failAfterPuts = Infinity } = {}) {
   const objects = new Map()
   let puts = 0
@@ -112,10 +118,10 @@ function fakeS3({ failAfterPuts = Infinity } = {}) {
     const url = new URL(request.url)
     const [, bucket, ...rest] = url.pathname.split('/')
     assert.equal(bucket, 'cad-test')
-    assert.match(
-      request.headers.get('authorization') ?? '',
-      /^AWS4-HMAC-SHA256 /,
-    )
+    const authorization = request.headers.get('authorization') ?? ''
+    assert.match(authorization, /^AWS4-HMAC-SHA256 /)
+    // The edge may rewrite Accept-Encoding, so the signature must not cover it.
+    assert.doesNotMatch(authorization, /SignedHeaders=[^,]*accept-encoding/)
     const key = rest.map(decodeURIComponent).join('/')
     if (request.method === 'PUT') {
       if (++puts > failAfterPuts) throw new Error('injected network failure')
@@ -135,11 +141,16 @@ function fakeS3({ failAfterPuts = Infinity } = {}) {
     }
     const object = objects.get(key)
     if (!object) return new Response('NoSuchKey', { status: 404 })
+    const edgeGzips =
+      !object.encoding &&
+      request.headers.get('accept-encoding') !== 'identity' &&
+      EDGE_COMPRESSES.test(object.type ?? '')
+    const encoding = object.encoding ?? (edgeGzips ? 'gzip' : null)
     const headers = {
       'content-type': object.type,
       'content-length': String(object.body.length),
       'x-amz-meta-sha256': object.sha256,
-      ...(object.encoding && { 'content-encoding': object.encoding }),
+      ...(encoding && { 'content-encoding': encoding }),
     }
     return new Response(request.method === 'HEAD' ? null : object.body, {
       headers,
