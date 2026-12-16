@@ -927,6 +927,64 @@ const press = (target: Element, selector: string) =>
   })
 
 describe('Xanadu expansion in the workspace', () => {
+  test('a recovered discussion opens saved messages without a new run or a write control', async () => {
+    const calls: ExpansionCall[] = []
+    const restore = installFakeTheorem(
+      expansionRoutes({
+        calls,
+        answer: (call) => expansionDispatched(call),
+        snapshots: {
+          recovered: () => ({
+            thread: {
+              threadId: 'recovered',
+              title: 'Tower study',
+              selectedBranchId: 'b',
+              revision: 1,
+            },
+            branches: [],
+            messages: [
+              {
+                messageId: 'm',
+                role: 'assistant',
+                parts: [
+                  { type: 'text', payload: { text: 'Earlier measurement' } },
+                ],
+              },
+            ],
+          }),
+        },
+      }),
+    )
+    const mounted = await render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_a"
+          projectId="proj_1"
+          settledBlocks={[]}
+          savedDiscussions={[
+            { threadId: 'recovered', title: 'Tower study', readOnly: true },
+          ]}
+        >
+          <ProbeThread />
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+    try {
+      const { container } = mounted
+      await press(container, 'nav[aria-label="Saved discussions"] button')
+      await waitFor(() =>
+        container.textContent?.includes('Earlier measurement'),
+      )
+      expect(
+        container.querySelector('[data-slot="xanadu-side-thread-composer"]'),
+      ).toBeNull()
+      expect(calls).toHaveLength(0)
+    } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
+
   test('only a release on Expand here expands: a move-zone drop places, hover, Escape and cancel do nothing, and a native drop is one more action', async () => {
     const calls: ExpansionCall[] = []
     let seeded = 0

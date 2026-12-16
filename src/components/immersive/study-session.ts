@@ -7,6 +7,7 @@ type Stored = {
   snapshot: { study: unknown; flange: Dimensions | null }
   projectId?: string
   threadId?: string
+  discussions?: { threadId: string; title: string; readOnly: boolean }[]
 }
 type Status =
   'On this device' | 'Saving…' | 'Saved' | 'Save failed' | 'Restore failed'

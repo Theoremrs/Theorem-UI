@@ -981,12 +981,18 @@ const LiveConversation: FC<{
     },
     [adapter, log, guest, onRefreshGuest],
   )
+  const restored = usePublicationDraft()?.study?.restored
   const workspace = (transcript: ReactNode) => (
     <XanaduThreadWorkspaceView
       threadId={threadId}
       projectId={projectId}
       settledBlocks={settledBlocks}
       outside={outside}
+      savedDiscussions={
+        restored?.threadId === threadId && restored?.projectId === projectId
+          ? restored.discussions
+          : undefined
+      }
       onExpansion={onExpansion}
       onNavigateThread={(id) => window.open(`/c/${id}`, '_blank', 'noopener')}
     >

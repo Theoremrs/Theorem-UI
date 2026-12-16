@@ -23,10 +23,6 @@ try {
     })
     const errors = [],
       posts = []
-    if (story)
-      await page.route('**/api/chat/v1/dictation/status', (r) =>
-        r.fulfill({ json: { available: false } }),
-      )
     page.setDefaultTimeout(18000)
     page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
     page.on('response', (r) => {
@@ -146,9 +142,10 @@ try {
         await page
           .locator('body')
           .innerText()
-          .then((t) => t.slice(0, 450)),
+          .then((t) => t.slice(0, 450))
+          .catch(() => 'Page unavailable'),
       )
-      await page.screenshot({ path: out + '/failure.png' })
+      await page.screenshot({ path: out + '/failure.png' }).catch(() => {})
       throw e
     } finally {
       await page.close()

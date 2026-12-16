@@ -26,6 +26,10 @@ const GUEST_UNSERVED_COMPOSER_READS = [
   /^\/api\/chat\/v1\/threads\/[^/]+\/reviews$/,
 ]
 
+export function isGuestSessionActive() {
+  return guestSessionActive
+}
+
 export function setGuestSessionActive(active: boolean) {
   guestSessionActive = active
 }

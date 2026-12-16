@@ -397,13 +397,17 @@ export function PublicationStage({
             Text version
           </a>
           <a
-            href={`/login?${new URLSearchParams({ returnTo })}`}
+            href={
+              state?.study?.account
+                ? '/'
+                : `/login?${new URLSearchParams({ returnTo })}`
+            }
             className={
               NAV_ACTION +
               (study ? ' max-sm:sr-only max-sm:focus:not-sr-only' : '')
             }
           >
-            Sign in
+            {state?.study?.account ? 'Workspace' : 'Sign in'}
           </a>
         </nav>
       </section>

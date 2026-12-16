@@ -62,6 +62,7 @@ import {
   mutateThread,
   pendingSendKey,
   pendingSendHasOwner,
+  isGuestSessionActive,
   pendingSendResponseStyle,
   recoverPendingSend,
   takeRefusedText,
@@ -1153,7 +1154,8 @@ function useTheoremThreadRuntime() {
   const speech = useMemo(() => speechAdapter(), [])
   // Dictation is Parakeet where its model is here, the browser's own
   // recognition otherwise; the composer's mic appears only where one can run.
-  const dictation = useMemo(() => dictationAdapter(), [])
+  const guest = isGuestSessionActive()
+  const dictation = useMemo(() => guest ? undefined : dictationAdapter(), [guest])
   const runtime = useLocalRuntime(adapter, { adapters: { speech, dictation } })
   useEffect(() => bindRunInput(runtime, {
     threadKey: aui.threadListItem.getState().id,

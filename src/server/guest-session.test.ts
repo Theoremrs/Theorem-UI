@@ -433,6 +433,11 @@ describe('proxy resolution and claim continuation', () => {
         )
       }
       if (url === `${API}/internal/guest/v1/transfer`) {
+        expect(JSON.parse(String(init?.body))).toMatchObject({
+          targetTenant: 'claude-e2e',
+          targetPrincipal: 'connector:claude-e2e',
+          targetUserId: 'identity:0123456789ab',
+        })
         if (failTransfer) {
           return Response.json(
             { code: 'guest_claim_runs_in_flight' },

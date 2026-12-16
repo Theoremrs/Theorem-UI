@@ -179,6 +179,12 @@ export type XanaduThreadWorkspaceViewProps = PropsWithChildren<{
    * operations are this workspace's either way; only the place changes.
    */
   outside?: XanaduOutsideRegions
+  /** Related discussions verified by the host when it reopens a study. */
+  savedDiscussions?: readonly {
+    threadId: string
+    title: string
+    readOnly: boolean
+  }[]
   /** Each expansion that dispatched or stayed pending, as Theorem answered it: for a host's scene events. */
   onExpansion?: (outcome: ExpansionOutcome) => void
 }>
@@ -209,6 +215,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   titleLookup,
   onNavigateThread,
   outside,
+  savedDiscussions,
   onExpansion,
   children,
 }) => {
@@ -1331,7 +1338,11 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       ? null
       : expansionStatus
 
+  const savedSide = savedDiscussions?.find(
+    (d) => d.threadId === openSideThreadId,
+  )
   const showSideRail =
+    Boolean(savedDiscussions?.length) ||
     openSideThreadId !== null ||
     placements.length > 0 ||
     ancestors.length > 0 ||
@@ -1518,6 +1529,32 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                     : 'xanadu-scroll-hidden flex w-80 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8'
                 }
               >
+                {Boolean(savedDiscussions?.length) && (
+                  <nav aria-label="Saved discussions" className="grid gap-1">
+                    <span className="text-xs text-ink-muted">
+                      Saved discussions
+                    </span>
+                    {savedDiscussions?.map((item, index) => (
+                      <button
+                        key={item.threadId}
+                        type="button"
+                        aria-pressed={item.threadId === openSideThreadId}
+                        onClick={() => setOpenSideThreadId(item.threadId)}
+                        className="truncate rounded-md px-2 py-2 text-left text-sm hover:bg-foreground/5 aria-pressed:bg-foreground/10"
+                      >
+                        {item.title || `Discussion ${index + 1}`}
+                      </button>
+                    ))}
+                    {savedSide?.readOnly && (
+                      <span className="text-xs text-ink-muted">
+                        Read only in this session
+                      </span>
+                    )}
+                    {savedSide && sideThreadSnapshotQuery.isError && (
+                      <span role="alert">Could not open this discussion.</span>
+                    )}
+                  </nav>
+                )}
                 <XanaduExpansionStatus
                   status={shownExpansionStatus}
                   pending={pendingExpansions}
@@ -1556,7 +1593,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                       : undefined
                   }
                   onSendSideMessage={
-                    openSideThreadId
+                    openSideThreadId && !savedSide?.readOnly
                       ? (text) => sendSideMessageMutation.mutate(text)
                       : undefined
                   }

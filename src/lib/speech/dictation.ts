@@ -292,7 +292,7 @@ export function theoremDictation(): DictationAdapter {
   }
 }
 
-void dictationServed()
+// Probe only when an eligible composer mounts. Public pages import this module too.
 function servedNow(): boolean {
   return servedCache
 }

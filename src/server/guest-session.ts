@@ -528,6 +528,7 @@ export async function redeemGuestClaimOnSignIn(params: {
           sourceProjectSlug,
           targetTenant: tenantSlug,
           targetPrincipal: principalId,
+          targetUserId: workosUserId,
         }),
         redirect: 'error',
       },
