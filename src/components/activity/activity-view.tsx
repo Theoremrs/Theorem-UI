@@ -499,7 +499,9 @@ function ActivityCompact({
 /**
  * Agent activity: the drawer and, expanded, the full agent workspace. The same arrangement,
  * selection and run keys show in both; expanding and restoring keep the saved placement and size.
- * It overlays the sheet without reflowing it, and always ends above the composer (DR-01).
+ * It overlays the sheet without reflowing it. The drawer ends above the composer (DR-01); the full
+ * workspace fills the content area (DR-03). The selected work owns the area; the work finder
+ * shows when asked for or when nothing is selected (DR-02).
  */
 export function ActivityView({
   projectId,
@@ -547,6 +549,15 @@ export function ActivityView({
     return () => observer.disconnect()
   }, [frame])
 
+  // The work finder is asked for. Opening onto selected work shows that work; opening with
+  // nothing selected shows the finder, which is then the drawer's only content (DR-02).
+  const [finderOpen, setFinderOpen] = useState(false)
+  const [openedOpen, setOpenedOpen] = useState(view.open)
+  if (view.open !== openedOpen) {
+    setOpenedOpen(view.open)
+    if (view.open) setFinderOpen(!view.selected)
+  }
+
   // Opening moves focus into the view's chrome once, never into a terminal or the composer.
   const wasOpen = useRef(false)
   useEffect(() => {
@@ -573,6 +584,7 @@ export function ActivityView({
   const selectedIndex = items.findIndex((i) => i.entry.key === view.selected)
   const selected = selectedIndex >= 0 ? items[selectedIndex] : undefined
   const entry = selected?.entry
+  const showFinder = finderOpen || !selected
   const workspaceEntry =
     view.open &&
     entry &&
@@ -641,7 +653,9 @@ export function ActivityView({
       data-activity-placement={placement}
       onKeyDown={onKeyDown}
       style={{
-        bottom: clearance,
+        // The optional drawer ends above the composer, which stays in use beside it (DR-01).
+        // The full workspace fills the content area and reserves no composer room (DR-03).
+        bottom: placement === 'full' ? 'var(--sheet-inset)' : clearance,
         ...(placement === 'bottom' ? { height: size } : {}),
         ...(placement === 'right' ? { width: size } : {}),
       }}
@@ -696,8 +710,11 @@ export function ActivityView({
         gaps={completeness.gaps}
         notice={notice}
         workMessage={workMessage}
+        finder={showFinder}
         onAction={(action, key, doubled) => {
           switch (action) {
+            case 'finder': if (selected) setFinderOpen(!finderOpen); return
+            case 'done': setFinderOpen(false); return
             case 'profile': return identity?.open()
             case 'close': return view.close()
             case 'expand':
