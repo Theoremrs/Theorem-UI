@@ -1,19 +1,48 @@
-// SOURCING: what a screen reader skips and what a person reading aloud skips: marks that are for the eye (Markdown's emphasis, headings, rules, table bars), and things nobody reads out (code, an address). A handful of replacements over the text, not a Markdown parser: a reply is spoken as it reads, and being a little wrong about an edge only says a word oddly. The choices are this app's.
+// SOURCING: what a screen reader skips and what a person reading aloud skips: marks that are for the eye (Markdown's emphasis, headings, rules, table bars), and things nobody reads out (code, an address). Updated for CDF 1.3 (C13-11) to describe Mermaid diagrams structurally instead of calling them "A block of code." Complete queued replies use `./projection`'s `buildSpokenProjection` without truncating at 4,000 characters.
 
-/** The most that is spoken of one message, in characters: a reply longer than this is cut at a sentence. */
+import { describeMermaidDiagram } from './mermaid-describe'
+import type { CodeSpeechPolicy, DiagramSpeechPolicy } from './projection'
+
+/** Legacy single-shot spoken cap; queued narration uses `buildSpokenProjection` without truncation. */
 export const SPOKEN_LIMIT = 4_000
+
+export interface SpeakableOptions {
+  /** Maximum characters to return. Defaults to `SPOKEN_LIMIT` for legacy callers; pass `Infinity` for unbounded text. */
+  maxChars?: number
+  diagramPolicy?: DiagramSpeechPolicy
+  codePolicy?: CodeSpeechPolicy
+}
 
 /**
  * A reply as it would be read aloud: its words, without the marks that are
- * only for the eye. Code blocks are named and not read; a link is its words;
- * a list item is a sentence.
+ * only for the eye. Mermaid blocks are described structurally; code blocks
+ * are named and not read; a link is its words; a list item is a sentence.
  */
-export function speakable(markdown: string): string {
+export function speakable(
+  markdown: string,
+  options?: SpeakableOptions,
+): string {
+  const diagramPolicy = options?.diagramPolicy ?? 'explain'
+  const codePolicy = options?.codePolicy ?? 'summarize'
+  const maxChars = options?.maxChars ?? SPOKEN_LIMIT
+
   let text = markdown
-    // Fenced code is said to be there, and not read out.
+    // Fenced code blocks: Mermaid diagrams are structurally explained (or skipped);
+    // other fenced code is named (or read if codePolicy === 'read').
     .replace(
-      /(^|\n)(```|~~~)[^\n]*\n[\s\S]*?(\n\2[^\n]*|$)/g,
-      '$1A block of code.\n',
+      /(^|\n)(```|~~~)([^\n]*)\n([\s\S]*?)(\n\2[^\n]*|$)/g,
+      (_match, lead: string, _fence: string, info: string, body: string) => {
+        const lang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+        if (lang === 'mermaid') {
+          if (diagramPolicy === 'skip') return `${lead}`
+          const described = describeMermaidDiagram(body).spokenText.trim()
+          return described ? `${lead}${described}\n` : `${lead}`
+        }
+        if (codePolicy === 'read') {
+          return `${lead}${body.trim()}\n`
+        }
+        return `${lead}A block of code.\n`
+      },
     )
     // Hidden marks and markup.
     .replace(/<!--[\s\S]*?-->/g, ' ')
@@ -50,15 +79,16 @@ export function speakable(markdown: string): string {
     .replace(/[ \t]*\n[ \t]*/g, '\n')
     .replace(/\n{2,}/g, '\n')
     .trim()
-  if (text.length > SPOKEN_LIMIT) {
-    const cut = text.slice(0, SPOKEN_LIMIT)
+
+  if (Number.isFinite(maxChars) && text.length > maxChars) {
+    const cut = text.slice(0, maxChars)
     const end = Math.max(
       cut.lastIndexOf('. '),
       cut.lastIndexOf('.\n'),
       cut.lastIndexOf('? '),
       cut.lastIndexOf('! '),
     )
-    text = end > SPOKEN_LIMIT / 2 ? cut.slice(0, end + 1) : cut
+    text = end > maxChars / 2 ? cut.slice(0, end + 1) : cut
   }
   return text
 }
