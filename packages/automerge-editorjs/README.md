@@ -48,6 +48,9 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
     flags that changed, as one undo step, and a box click writes at once. The list's first write is one
     value, so two concurrent first ticks keep one side's; later ticks merge per item. A list or checklist
     that still carries a stored `items` attribute is drawn read-only (`toolOf`).
+    The box is an empty `.page-check` span; the tool adds one `<style id="automerge-editorjs-checklist">`
+    per document (`ensureChecklistStyle`) that sizes it and draws the tick as `::after`. Its rules sit in
+    `:where()`, so a host's own `.page-check` rules override them.
 - Splitting and joining blocks are not their own operations. Enter in the middle of a paragraph is a
   `deleteText` of the tail plus a `createBlock` of a new block holding it; Backspace at the start is an
   `insertText` into the block before plus a `trashBlock`. Both go through the session, as one undo step.
