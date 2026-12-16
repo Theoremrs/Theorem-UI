@@ -1,0 +1,234 @@
+{
+  "ui": "http://localhost:3102",
+  "mounted_ms": 17610,
+  "settle_ms": 20000,
+  "modules": [
+    "review",
+    "editor",
+    "files",
+    "terminal"
+  ],
+  "files_requests": [
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 6395,
+      "done_ms": 6493,
+      "took_ms": 98,
+      "status": 200
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 6395,
+      "done_ms": 6750,
+      "took_ms": 355,
+      "status": 200
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/entries",
+      "query": {
+        "parent": "Modules"
+      },
+      "sent_ms": 6532,
+      "done_ms": 11335,
+      "took_ms": 4803,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/content",
+      "query": {
+        "path": "Modes/code.page.json"
+      },
+      "sent_ms": 6532,
+      "done_ms": 14652,
+      "took_ms": 8120,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 6532,
+      "done_ms": 14652,
+      "took_ms": 8120,
+      "status": 200
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/events",
+      "query": {
+        "after": "46642",
+        "waitMs": "25000"
+      },
+      "sent_ms": 6750,
+      "done_ms": 16134,
+      "took_ms": 9384,
+      "status": 200
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/content",
+      "query": {
+        "path": "Modes/ide.page.json"
+      },
+      "sent_ms": 14653,
+      "done_ms": 17302,
+      "took_ms": 2649,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/entries",
+      "query": {
+        "parent": "Modules"
+      },
+      "sent_ms": 14653,
+      "done_ms": 16701,
+      "took_ms": 2048,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/entries",
+      "query": {
+        "parent": "Modules"
+      },
+      "sent_ms": 14653,
+      "done_ms": 18496,
+      "took_ms": 3843,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/entries",
+      "query": {
+        "parent": "Modules"
+      },
+      "sent_ms": 14653,
+      "done_ms": 19083,
+      "took_ms": 4430,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/events",
+      "query": {
+        "after": "47254",
+        "waitMs": "25000"
+      },
+      "sent_ms": 14653,
+      "done_ms": 17923,
+      "took_ms": 3270,
+      "status": 200
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/events",
+      "query": {
+        "after": "47370",
+        "waitMs": "25000"
+      },
+      "sent_ms": 16137
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/events",
+      "query": {
+        "after": "47370",
+        "waitMs": "25000"
+      },
+      "sent_ms": 17925
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 39386,
+      "done_ms": 39558,
+      "took_ms": 172,
+      "status": 200
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 39386,
+      "done_ms": 39648,
+      "took_ms": 262,
+      "status": 200
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/events",
+      "query": {
+        "after": "47370",
+        "waitMs": "25000"
+      },
+      "sent_ms": 39648
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/entries",
+      "query": {},
+      "sent_ms": 39751,
+      "done_ms": 40583,
+      "took_ms": 832,
+      "status": 200
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 39751,
+      "done_ms": 40524,
+      "took_ms": 773,
+      "status": 200
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/graph",
+      "query": {},
+      "sent_ms": 39785,
+      "done_ms": 41392,
+      "took_ms": 1607,
+      "status": 200
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/events",
+      "query": {
+        "after": "47370",
+        "waitMs": "25000"
+      },
+      "sent_ms": 40525
+    }
+  ],
+  "whole_tree_reads": 0,
+  "control_whole_tree_reads": 1,
+  "page_errors": []
+}

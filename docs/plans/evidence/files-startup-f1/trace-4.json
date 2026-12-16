@@ -1,0 +1,208 @@
+{
+  "ui": "http://localhost:3102",
+  "mounted_ms": 4824,
+  "settle_ms": 20000,
+  "modules": [
+    "review",
+    "editor",
+    "files",
+    "terminal"
+  ],
+  "files_requests": [
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 2273,
+      "done_ms": 2443,
+      "took_ms": 170,
+      "status": 200
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 2274,
+      "done_ms": 2591,
+      "took_ms": 317,
+      "status": 200
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/entries",
+      "query": {
+        "parent": "Modules"
+      },
+      "sent_ms": 2463,
+      "done_ms": 3371,
+      "took_ms": 908,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/content",
+      "query": {
+        "path": "Modes/code.page.json"
+      },
+      "sent_ms": 2463,
+      "done_ms": 3960,
+      "took_ms": 1497,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 2463,
+      "done_ms": 3966,
+      "took_ms": 1503,
+      "status": 200
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/events",
+      "query": {
+        "after": "47370",
+        "waitMs": "25000"
+      },
+      "sent_ms": 2592
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/content",
+      "query": {
+        "path": "Modes/ide.page.json"
+      },
+      "sent_ms": 3961,
+      "done_ms": 4557,
+      "took_ms": 596,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/entries",
+      "query": {
+        "parent": "Modules"
+      },
+      "sent_ms": 3967,
+      "done_ms": 5199,
+      "took_ms": 1232,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/entries",
+      "query": {
+        "parent": "Modules"
+      },
+      "sent_ms": 3967,
+      "done_ms": 6175,
+      "took_ms": 2208,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/entries",
+      "query": {
+        "parent": "Modules"
+      },
+      "sent_ms": 3967,
+      "done_ms": 6776,
+      "took_ms": 2809,
+      "status": 404
+    },
+    {
+      "phase": "code",
+      "method": "GET",
+      "route": "/events",
+      "query": {
+        "after": "47370",
+        "waitMs": "25000"
+      },
+      "sent_ms": 3967
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 26767,
+      "done_ms": 26942,
+      "took_ms": 175,
+      "status": 200
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 26767,
+      "done_ms": 27252,
+      "took_ms": 485,
+      "status": 200
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/entries",
+      "query": {},
+      "sent_ms": 27214,
+      "done_ms": 28019,
+      "took_ms": 805,
+      "status": 200
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/vault",
+      "query": {},
+      "sent_ms": 27215,
+      "done_ms": 27959,
+      "took_ms": 744,
+      "status": 200
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/graph",
+      "query": {},
+      "sent_ms": 27260,
+      "done_ms": 28676,
+      "took_ms": 1416,
+      "status": 200
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/events",
+      "query": {
+        "after": "47370",
+        "waitMs": "25000"
+      },
+      "sent_ms": 27266
+    },
+    {
+      "phase": "control",
+      "method": "GET",
+      "route": "/events",
+      "query": {
+        "after": "47370",
+        "waitMs": "25000"
+      },
+      "sent_ms": 27959
+    }
+  ],
+  "whole_tree_reads": 0,
+  "control_whole_tree_reads": 1,
+  "page_errors": []
+}
