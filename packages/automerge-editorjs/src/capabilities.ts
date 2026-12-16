@@ -45,6 +45,8 @@ export interface KindCapability {
   kind: string
   /** This binding has an Editor.js tool for the kind. */
   editable: boolean
+  /** The kind keeps prose in the block's text (a divider, an image or an embed does not). */
+  textBearing: boolean
   /** Marks the registration declares for the kind and this binding renders, with their expansion. */
   marks: Array<{ key: string; expand: string }>
   conversions: KindConversion[]
@@ -66,6 +68,7 @@ export function pageCapabilities(registration: RegistrationLike): PageCapabiliti
     kinds.set(block.kind, {
       kind: block.kind,
       editable: toolFor(block.kind) !== 'pageUnknown',
+      textBearing: block.textBearing,
       marks: block.inlineTools
         .filter((tool) => MARK_KEYS.has(tool.markKey))
         .map((tool) => ({ key: tool.markKey, expand: tool.expand })),
@@ -99,7 +102,11 @@ export class PageEditError extends Error {
       | 'conversion_not_allowed'
       | 'field_not_editable'
       | 'field_required'
-      | 'field_type',
+      | 'field_type'
+      | 'block_not_text'
+      | 'block_trashed'
+      | 'join_into_own_subtree'
+      | 'offset_out_of_range',
     message: string,
   ) {
     super(message)

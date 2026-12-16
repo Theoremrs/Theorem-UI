@@ -14,8 +14,10 @@
 // - Redo re-performs what an undo step reverted, as the same named operations, resolved by cursor against
 //   the page as it is then; it is the person's again, so it lands on the undo stack. A new local edit
 //   empties the redo stack; remote bytes do not.
-//
-// Known limit: undoing a deletion restores the text but not marks that covered it.
+// - `batch` runs several named operations as one undo step and one `onChange`: a Markdown shortcut's text
+//   edit, kind change and mark undo together. A batch that throws is rolled back before the error leaves it.
+// - `splitBlock` and `joinBlocks` are the Enter and Backspace a controller performs itself, each one step.
+// - Undoing a deletion restores the text and the marks that covered it, unless the block's kind changed since.
 
 import * as A from '@automerge/automerge'
 import type {
@@ -44,7 +46,18 @@ import {
 import type { PageCapabilities } from './capabilities.ts'
 import { PageEditError, checkAttrs, conversionFor } from './capabilities.ts'
 
-export type Origin = 'local' | 'remote' | 'undo' | 'redo'
+/** `reset`: `replaceDocument` swapped in another page; nothing of the previous one is undoable. */
+export type Origin = 'local' | 'remote' | 'undo' | 'redo' | 'reset'
+
+/**
+ * A caret's place in a block's text that survives edits around it: the character to its left (none at the
+ * start). Plain JSON, so a selection layer can keep it anywhere. See `PageSession.captureCursor`.
+ */
+export interface CursorAnchor {
+  readonly block: string
+  /** The Automerge cursor of the character left of the caret; null when the caret is at the start. */
+  readonly cursor: string | null
+}
 
 export interface PageChange {
   origin: Origin
@@ -61,14 +74,23 @@ type Inverse = (doc: PageDocument) => {
   apply: (draft: PageRoot) => void
   blocks: string[]
   structure: boolean
+  /**
+   * Given the page right after this inverse ran (an undo or a batch's rollback): note what it re-created,
+   * so older steps that name the elements it replaced find the new ones (`PageSession.live`).
+   */
+  settle?: (after: PageDocument) => void
   /** Given the page after this inverse ran, how to redo the step; absent when it cannot be redone. */
   redo?: (after: PageDocument) => Redo | null
 }
 
+/** Maps a cursor to the cursor of the element that replaced it now (itself when none did). */
+type Live = (cursor: string) => string
+const same: Live = (cursor) => cursor
+
 /** A cursor's position now, or null when the element can no longer be found. */
-function positionOf(doc: PageDocument, id: string, cursor: string): number | null {
+function positionOf(doc: PageDocument, id: string, cursor: string, live: Live = same): number | null {
   try {
-    return A.getCursorPosition(doc, textPath(id), cursor)
+    return A.getCursorPosition(doc, textPath(id), live(cursor))
   } catch {
     return null
   }
@@ -93,10 +115,10 @@ const textPath = (id: string) => ['blocks', id, 'richText']
 const widthAt = (text: string, at: number): number => ((text.codePointAt(at) ?? 0) > 0xffff ? 2 : 1)
 
 /** The UTF-16 units of the elements these cursors name that are still in the block's text, each once. */
-function unitsOf(doc: PageDocument, id: string, cursors: Iterable<string>): number[] {
+function unitsOf(doc: PageDocument, id: string, cursors: Iterable<string>, live: Live = same): number[] {
   const text = blockView(doc, id).text
   const units = new Set<number>()
-  for (const cursor of new Set(cursors)) {
+  for (const cursor of new Set([...cursors].map(live))) {
     const at = positionOf(doc, id, cursor)
     // A cursor of a removed element resolves to a neighbour: only an element that is still there counts.
     if (at === null || at >= text.length || A.getCursor(doc, textPath(id), at) !== cursor) continue
@@ -168,8 +190,8 @@ function carry(intervals: Array<[number, number]>, patches: A.Patch[]): Array<[n
 }
 
 /** Where a written run's units are now, as `[start, length]` runs, highest first: one splice each. */
-function runsNow(doc: PageDocument, id: string, run: WrittenRun): Array<[number, number]> {
-  if (run.cursors !== null) return runsDescending(unitsOf(doc, id, run.cursors))
+function runsNow(doc: PageDocument, id: string, run: WrittenRun, live: Live = same): Array<[number, number]> {
+  if (run.cursors !== null) return runsDescending(unitsOf(doc, id, run.cursors, live))
   const patches = A.diffPath(doc, textPath(id), run.heads, A.getHeads(doc))
   return carry([[run.index, run.index + run.length]], patches)
     .filter(([start, end]) => end > start)
@@ -238,6 +260,37 @@ export class PageSession {
   private readonly listeners = new Set<(change: PageChange) => void>()
   private readonly beforeRemote = new Set<() => void>()
   private readonly now: () => string
+  /** Nesting depth of `batch` (and of a redo, which runs as one): above zero, no undo step closes. */
+  private depth = 0
+  /** The outermost batch's label, the message of every change it makes. */
+  private label: string | null = null
+  /** What the outermost batch changed so far: emitted once when it ends. */
+  private pending: PageChange | null = null
+  /**
+   * An undo that puts deleted text back, or a redo that types it again, writes new elements. Each old
+   * element's cursor maps to its replacement, so an older step (undo the typing, redo the bold) still finds
+   * the characters it named. Kept for short runs (`LONG_RUN`), as their cursors are.
+   */
+  private readonly aliases = new Map<string, string>()
+  private readonly live: Live = (cursor) => {
+    let current = cursor
+    for (let hops = 0; hops < 1024; hops += 1) {
+      const next = this.aliases.get(current)
+      if (next === undefined) break
+      current = next
+    }
+    return current
+  }
+
+  private alias(old: readonly string[] | null, now: readonly string[] | null): void {
+    if (old === null || now === null || old.length !== now.length) return
+    old.forEach((cursor, unit) => {
+      // From whatever stands for the old element now, so a chain (typed, put back, retyped) stays whole.
+      const from = this.live(cursor)
+      const replacement = now[unit] as string
+      if (from !== replacement) this.aliases.set(from, replacement)
+    })
+  }
 
   constructor(doc: PageDocument, options: { now?: () => string } = {}) {
     this.current = doc
@@ -276,7 +329,16 @@ export class PageSession {
   }
 
   private emit(change: PageChange): void {
+    if (this.pending !== null) {
+      for (const id of change.blocks) this.pending.blocks.add(id)
+      this.pending.structure ||= change.structure
+      return
+    }
     for (const listener of this.listeners) listener(change)
+  }
+
+  private refuseInBatch(what: string): void {
+    if (this.depth > 0) throw new Error(`${what} cannot run inside a batch`)
   }
 
   /**
@@ -284,6 +346,7 @@ export class PageSession {
    * stack; it closes the open undo group.
    */
   importRemote(bytes: Uint8Array): void {
+    this.refuseInBatch('importRemote')
     if (bytes.length === 0) return
     for (const listener of this.beforeRemote) listener()
     const before = A.getHeads(this.current)
@@ -307,8 +370,9 @@ export class PageSession {
     this.emit({ origin: 'remote', blocks, structure })
   }
 
-  /** Ends the current undo step: the next local edit starts a new one. */
+  /** Ends the current undo step: the next local edit starts a new one. Inside a batch, nothing closes. */
   closeGroup(): void {
+    if (this.depth > 0) return
     if (this.openGroup !== null && this.openGroup.length > 0) {
       this.undoStack.push(this.openGroup)
     }
@@ -328,7 +392,7 @@ export class PageSession {
     fn: (draft: PageRoot) => void,
     change: Omit<PageChange, 'origin'>,
   ): void {
-    this.current = A.change(this.current, { message }, fn)
+    this.current = A.change(this.current, { message: this.label ?? message }, fn)
     if (this.origin === 'local') this.redoStack = []
     this.emit({ origin: this.origin, ...change })
   }
@@ -343,18 +407,21 @@ export class PageSession {
     // Undo removes exactly the elements written here, wherever they are by then.
     const written = writtenRun(this.current, id, index, text.length)
     this.record((doc) => {
-      const runs = runsNow(doc, id, written)
+      const runs = runsNow(doc, id, written, this.live)
       return {
         apply: (draft) => {
           for (const [at, length] of runs) editText(draft, id, at, length, '')
         },
         blocks: [id],
         structure: false,
-        // Back after the character it followed (or first), wherever that is now.
+        // Back after the character it followed (or first), wherever that is now; the new characters
+        // stand for the old ones from then on.
         redo: () => (session) => {
           const size = blockView(session.doc, id).text.length
-          const after = left === null ? -1 : (positionOf(session.doc, id, left) ?? size - 1)
-          session.insertText(id, Math.min(after + 1, size), text)
+          const after = left === null ? -1 : (positionOf(session.doc, id, left, this.live) ?? size - 1)
+          const at = Math.min(after + 1, size)
+          session.insertText(id, at, text)
+          if (written.cursors !== null) this.alias(written.cursors, writtenRun(session.doc, id, at, text.length).cursors)
         },
       }
     })
@@ -362,40 +429,58 @@ export class PageSession {
 
   deleteText(id: string, index: number, length: number): void {
     if (length <= 0) return
-    const before = blockView(this.current, id).text
+    const was = blockView(this.current, id)
+    const before = was.text
     const removed = before.slice(index, index + length)
+    // The marks over the removed run, relative to it: the undo puts them back with the text.
+    const removedMarks = marksOf(this.current, id)
+      .filter((mark) => mark.end > index && mark.start < index + length)
+      .map((mark) => ({
+        name: mark.name,
+        value: mark.value,
+        start: Math.max(mark.start, index) - index,
+        end: Math.min(mark.end, index + length) - index,
+      }))
     // The restore goes back between the deleted run's neighbours: after the left one, or, when the run
     // started the text, before the right one, so text another origin later put at the start stays first.
     const left = index > 0 ? A.getCursor(this.current, textPath(id), index - 1) : null
     const right = index + length < before.length ? A.getCursor(this.current, textPath(id), index + length) : null
+    // The removed elements, so the ones an undo writes back stand for them (a short run only).
+    const gone = writtenRun(this.current, id, index, length).cursors
     this.local('delete text', (d) => editText(d, id, index, length, ''), {
       blocks: new Set([id]),
       structure: false,
     })
     this.record((doc) => {
-      const position = (cursor: string | null): number | null => {
-        if (cursor === null) return null
-        try {
-          return A.getCursorPosition(doc, textPath(id), cursor)
-        } catch {
-          return null
-        }
-      }
+      const position = (cursor: string | null): number | null =>
+        cursor === null ? null : positionOf(doc, id, cursor, this.live)
       const size = blockView(doc, id).text.length
       const afterLeft = position(left)
       const beforeRight = position(right)
       let at = afterLeft !== null ? afterLeft + 1 : (beforeRight ?? (left === null ? 0 : size))
       at = Math.min(at, size)
+      // Marks the kind held then; another origin's conversion since may not allow them (code allows none).
+      const sameKind = blockView(doc, id).kind === was.kind
+      let restored: WrittenRun | null = null
       return {
-        apply: (draft) => editText(draft, id, at, 0, removed),
+        apply: (draft) => {
+          editText(draft, id, at, 0, removed)
+          if (!sameKind) return
+          for (const mark of removedMarks) {
+            setMark(draft, id, at + mark.start, at + mark.end, mark.name, mark.value, expandOf(null, was.kind, mark.name))
+          }
+        },
         blocks: [id],
         structure: false,
-        // Delete exactly the characters the undo put back.
+        settle: (after) => {
+          restored = writtenRun(after, id, at, removed.length)
+          this.alias(gone, restored.cursors)
+        },
         // Delete exactly the elements the undo put back, run by run (one run when nothing came between).
         redo: (after) => {
-          const restored = writtenRun(after, id, at, removed.length)
+          const back = restored ?? writtenRun(after, id, at, removed.length)
           return (session) => {
-            for (const [from, count] of runsNow(session.doc, id, restored)) {
+            for (const [from, count] of runsNow(session.doc, id, back, this.live)) {
               session.deleteText(id, from, count)
             }
           }
@@ -433,7 +518,7 @@ export class PageSession {
       structure: false,
     })
     this.record((doc) => {
-      const position = (cursor: string) => A.getCursorPosition(doc, textPath(id), cursor)
+      const position = (cursor: string) => A.getCursorPosition(doc, textPath(id), this.live(cursor))
       return {
         apply: (draft) => {
           setMark(draft, id, position(span.from), position(span.to) + 1, name, null, expand)
@@ -444,8 +529,8 @@ export class PageSession {
         blocks: [id],
         structure: false,
         redo: () => (session) => {
-          const from = positionOf(session.doc, id, span.from)
-          const to = positionOf(session.doc, id, span.to)
+          const from = positionOf(session.doc, id, span.from, this.live)
+          const to = positionOf(session.doc, id, span.to, this.live)
           if (from !== null && to !== null && to >= from) session.setMark(id, from, to + 1, name, value, expand)
         },
       }
@@ -586,8 +671,8 @@ export class PageSession {
             if (sameValue(now.attrs[name], attrs[name])) setAttr(draft, id, name, value)
           }
           for (const mark of dropped) {
-            const from = positionOf(doc, id, mark.from)
-            const to = positionOf(doc, id, mark.to)
+            const from = positionOf(doc, id, mark.from, this.live)
+            const to = positionOf(doc, id, mark.to, this.live)
             if (from === null || to === null || to < from) continue
             setMark(draft, id, from, to + 1, mark.name, mark.value, expandOf(capabilities, view.kind, mark.name))
           }
@@ -678,6 +763,7 @@ export class PageSession {
 
   /** Revert this session's last undo step, and nothing another origin wrote. */
   undo(): boolean {
+    this.refuseInBatch('undo')
     this.closeGroup()
     const group = this.undoStack.pop()
     if (group === undefined) return false
@@ -689,6 +775,7 @@ export class PageSession {
     for (const step of [...group].reverse()) {
       const resolved = step(this.current)
       this.current = A.change(this.current, { message: 'undo' }, resolved.apply)
+      resolved.settle?.(this.current)
       const redo = resolved.redo?.(this.current)
       if (redo) redos.push(redo)
       resolved.blocks.forEach((id) => blocks.add(id))
@@ -702,16 +789,257 @@ export class PageSession {
 
   /** Re-perform the last undone step, as the person's own edit again (one undo step). */
   redo(): boolean {
+    this.refuseInBatch('redo')
     this.closeGroup()
     const group = this.redoStack.pop()
     if (group === undefined) return false
     this.origin = 'redo'
     try {
-      for (const step of group) step(this)
+      // As one group: a step that closes its own (a kind change) must not split the redo in two.
+      this.grouped(null, () => {
+        for (const step of group) step(this)
+      })
     } finally {
       this.origin = 'local'
     }
-    this.closeGroup()
     return true
   }
+
+  /**
+   * Run `fn`'s named operations as one undo step, reported as one `onChange` when the outermost batch ends.
+   * Every change it makes carries `label` as its message. Batches nest; only the outermost one closes the
+   * step. If `fn` throws, what it wrote is reverted (as further changes: history only grows) and the error
+   * is rethrown; the redo stack is left as it was. `fn` must be synchronous, and may not import remote
+   * bytes, undo, redo or replace the document.
+   */
+  batch<T>(label: string, fn: (session: PageSession) => T): T {
+    return this.grouped(label, () => {
+      const result = fn(this)
+      if (typeof (result as { then?: unknown } | null)?.then === 'function') {
+        throw new TypeError('a batch is synchronous: its function returned a promise')
+      }
+      return result
+    })
+  }
+
+  private grouped<T>(label: string | null, fn: () => T): T {
+    const outer = this.depth === 0
+    if (outer) {
+      this.closeGroup()
+      this.label = label
+      this.pending = { origin: this.origin, blocks: new Set(), structure: false }
+    }
+    const redoBefore = this.redoStack
+    const from = this.openGroup?.length ?? 0
+    this.depth += 1
+    let done = false
+    try {
+      const result = fn()
+      done = true
+      return result
+    } finally {
+      this.depth -= 1
+      if (!done) {
+        this.rollback(from)
+        if (outer) this.redoStack = redoBefore
+      }
+      if (outer) {
+        const change = this.pending as PageChange
+        this.pending = null
+        this.label = null
+        this.closeGroup()
+        if (change.blocks.size > 0 || change.structure) this.emit(change)
+      }
+    }
+  }
+
+  /** Revert the open group's steps from `from` on, newest first, and forget them. */
+  private rollback(from: number): void {
+    const steps = this.openGroup?.splice(from) ?? []
+    for (const step of steps.reverse()) {
+      const resolved = step(this.current)
+      this.current = A.change(this.current, { message: 'rollback' }, resolved.apply)
+      resolved.settle?.(this.current)
+      this.emit({ origin: this.origin, blocks: new Set(resolved.blocks), structure: resolved.structure })
+    }
+  }
+
+  /**
+   * Split a block's text at UTF-16 offset `at`: the text after it (with its marks, and a checklist's flags
+   * when the new block is a checklist too) becomes block `newId`, of `options.kind` (a paragraph unless
+   * named) with `options.attrs`, placed where Enter puts it: the first child when the block has children,
+   * otherwise its next sibling. One undo step. Refused (`PageEditError`) for a kind without text, a
+   * trashed block, an offset outside the text or inside a surrogate pair, and attributes the new kind does
+   * not accept.
+   */
+  splitBlock(
+    id: string,
+    at: number,
+    newId: string,
+    capabilities: PageCapabilities,
+    options: { kind?: string; attrs?: Record<string, unknown> } = {},
+  ): void {
+    const view = blockView(this.current, id)
+    if (view.trashed) throw new PageEditError('block_trashed', `${id} is in the trash`)
+    textKind(capabilities, view.kind)
+    const kind = options.kind ?? 'paragraph'
+    textKind(capabilities, kind)
+    const attrs = options.attrs ?? {}
+    checkAttrs(capabilities, kind, kind, attrs)
+    for (const field of capabilities.kinds.get(kind)?.fields ?? []) {
+      if (field.required && attrs[field.name] === undefined) {
+        throw new PageEditError('field_required', `${kind} needs ${field.name}`)
+      }
+    }
+    if (!Number.isInteger(at) || at < 0 || at > view.text.length || insidePair(view.text, at)) {
+      throw new PageEditError('offset_out_of_range', `${at} is not a place in ${id}'s text`)
+    }
+    if (this.current.blocks[newId] !== undefined) throw new Error(`block ${newId} exists`)
+    const tail = view.text.slice(at)
+    const tailMarks = marksOf(this.current, id)
+      .filter((mark) => mark.end > at && accepts(capabilities, kind, mark.name))
+      .map((mark) => ({ ...mark, start: Math.max(mark.start, at) - at, end: mark.end - at }))
+    const place: { parent: string | null; placement: Placement } = visibleChildren(this.current, id).length > 0
+      ? { parent: id, placement: { at: 'first' } }
+      : { parent: view.parent, placement: { at: 'after', block: id } }
+    const flags = view.kind === 'checklist' ? checkedFlags(view) : null
+    const line = view.text.slice(0, at).split('\n').length - 1
+    // At a line's start the whole line moves, flag and all; inside it, the moved part starts unchecked.
+    const lineStart = at === 0 || view.text[at - 1] === '\n'
+    this.grouped('split block', () => {
+      this.createBlock(newId, { kind, text: tail, attrs }, place.parent, place.placement)
+      for (const mark of tailMarks) {
+        this.setMark(newId, mark.start, mark.end, mark.name, mark.value, expandOf(capabilities, kind, mark.name))
+      }
+      if (flags !== null && kind === 'checklist') {
+        this.setChecked(newId, [lineStart ? (flags[line] ?? false) : false, ...flags.slice(line + 1)])
+      }
+      if (tail.length > 0) this.deleteText(id, at, tail.length)
+      if (flags !== null) {
+        const kept = flags.slice(0, line + 1)
+        if (lineStart) kept[line] = false
+        this.setChecked(id, kept)
+      }
+    })
+  }
+
+  /**
+   * Append block `id`'s text (with the marks `into`'s kind accepts, and a checklist's flags) to the end of
+   * `into`, move `id`'s children to its place, and trash it: Backspace at a block's start, as one undo step.
+   * Returns the UTF-16 offset in `into` where `id`'s text begins (where the caret goes). Refused for a
+   * kind without text, a trashed block, and an `into` inside `id`'s own subtree.
+   */
+  joinBlocks(id: string, into: string, capabilities: PageCapabilities): number {
+    if (id === into) throw new Error('a block cannot be joined into itself')
+    const source = blockView(this.current, id)
+    const target = blockView(this.current, into)
+    if (source.trashed || target.trashed) {
+      throw new PageEditError('block_trashed', `${source.trashed ? id : into} is in the trash`)
+    }
+    textKind(capabilities, source.kind)
+    textKind(capabilities, target.kind)
+    const bound = Object.keys(this.current.blocks).length
+    for (let cursor = target.parent, hops = 0; cursor !== null && hops <= bound; hops += 1) {
+      if (cursor === id) throw new PageEditError('join_into_own_subtree', `${into} is inside ${id}`)
+      cursor = scalar(this.current.blocks[cursor]?.parentId)
+    }
+    const offset = target.text.length
+    const end = offset + source.text.length
+    const marks = marksOf(this.current, id).filter((mark) => accepts(capabilities, target.kind, mark.name))
+    const children = visibleChildren(this.current, id)
+    this.grouped('join blocks', () => {
+      if (source.text.length > 0) {
+        this.insertText(into, offset, source.text)
+        // A mark that ends `into` and grows over what follows it is not the joined text's.
+        const grown = new Set(
+          marksOf(this.current, into)
+            .filter((mark) => mark.end > offset && mark.start < end)
+            .map((mark) => mark.name),
+        )
+        for (const name of grown) {
+          this.setMark(into, offset, end, name, null, expandOf(capabilities, target.kind, name))
+        }
+        for (const mark of marks) {
+          const expand = expandOf(capabilities, target.kind, mark.name)
+          this.setMark(into, offset + mark.start, offset + mark.end, mark.name, mark.value, expand)
+        }
+      }
+      if (target.kind === 'checklist') {
+        const intoFlags = checkedFlags(target)
+        const sourceFlags = source.kind === 'checklist' ? checkedFlags(source) : []
+        // The source's first line continues `into`'s last one, which keeps its own flag.
+        this.setChecked(into, intoFlags.length === 0 ? sourceFlags : [...intoFlags, ...sourceFlags.slice(1)])
+      }
+      for (const child of children) this.moveBlock(child, source.parent, { at: 'before', block: id })
+      this.trashBlock(id)
+    })
+    return offset
+  }
+
+  /** An anchor for the caret at UTF-16 offset `index` of `block`'s text (clamped to the text). */
+  captureCursor(block: string, index: number): CursorAnchor {
+    const text = blockView(this.current, block).text
+    const at = Math.max(0, Math.min(Math.trunc(index), text.length))
+    return { block, cursor: at === 0 ? null : A.getCursor(this.current, textPath(block), at - 1) }
+  }
+
+  /**
+   * Where an anchored caret is now: after its left character, or, when that character was deleted, where
+   * it stood. Text anyone inserts at the caret goes after it. Null when the block is gone or in the trash.
+   */
+  resolveCursor(anchor: CursorAnchor): { block: string; index: number } | null {
+    if (this.current.blocks[anchor.block] === undefined) return null
+    const view = blockView(this.current, anchor.block)
+    if (view.trashed) return null
+    if (anchor.cursor === null) return { block: anchor.block, index: 0 }
+    // A character an undo put back stands for the one the anchor named.
+    const cursor = this.live(anchor.cursor)
+    const at = positionOf(this.current, anchor.block, cursor)
+    if (at === null) return null
+    const present = at < view.text.length && A.getCursor(this.current, textPath(anchor.block), at) === cursor
+    return { block: anchor.block, index: present ? at + widthAt(view.text, at) : at }
+  }
+
+  /**
+   * Replace the page with another document, forgetting both undo stacks: re-importing a draft, which must
+   * not be undoable. Listeners get one `reset` change naming every block of both pages. For a page only
+   * this client holds: the new document is not a descendant of the old one, so a peer or the server that
+   * holds the old one cannot merge it.
+   */
+  replaceDocument(doc: PageDocument): void {
+    this.refuseInBatch('replaceDocument')
+    const blocks = new Set([...Object.keys(this.current.blocks), ...Object.keys(doc.blocks)])
+    this.current = doc
+    this.undoStack.length = 0
+    this.redoStack = []
+    this.openGroup = null
+    this.aliases.clear()
+    this.emit({ origin: 'reset', blocks, structure: true })
+  }
+}
+
+/** The kind's capability, refused unless the registration declares it with text this binding edits. */
+function textKind(capabilities: PageCapabilities, kind: string): void {
+  const capability = capabilities.kinds.get(kind)
+  if (capability === undefined) throw new PageEditError('kind_unregistered', `${kind} is not registered`)
+  if (!capability.textBearing || !capability.editable) {
+    throw new PageEditError('block_not_text', `${kind} has no text to split or join`)
+  }
+}
+
+const accepts = (capabilities: PageCapabilities, kind: string, mark: string): boolean =>
+  capabilities.kinds.get(kind)?.marks.some((declared) => declared.key === mark) ?? false
+
+/** Whether UTF-16 offset `at` falls between the two halves of a surrogate pair. */
+const insidePair = (text: string, at: number): boolean =>
+  at > 0 && at < text.length && (text.codePointAt(at - 1) ?? 0) > 0xffff
+
+/** A block's children that are not in the trash, in sibling order. */
+function visibleChildren(doc: PageDocument, id: string): string[] {
+  return Object.keys(doc.blocks)
+    .map((child) => ({ child, block: doc.blocks[child] as PageDocument['blocks'][string] }))
+    .filter(({ block }) => scalar(block.parentId) === id && scalar(block.trashedAt) === null)
+    .map(({ child, block }) => ({ child, key: scalar(block.orderKey) ?? '' }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.child < b.child ? -1 : a.child > b.child ? 1 : 0))
+    .map(({ child }) => child)
 }

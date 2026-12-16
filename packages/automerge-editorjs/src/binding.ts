@@ -15,13 +15,20 @@
 // A block is never removed from the page: deleting it in Editor.js trashes it. Nesting is shown as indent
 // (Editor.js is flat); a new or moved block joins the level of the block after it when that block is a
 // child of the one before it, otherwise it becomes the next sibling of the block before it.
+//
+// A host may replace a kind's tool (`tools`). A replacement that draws its own DOM (CodeMirror, chips)
+// attaches a `PageTextSurface` (`surface.ts`); the binding then reads and draws that block's text through
+// the surface, never through its DOM. In read-only mode (`readOnly`, `setReadOnly`) the binding draws the
+// page and writes nothing.
 
 import type { PageChange, PageSession } from './session.ts'
 import { blockView, checkedFlags, marksOf, outline } from './page.ts'
 import type { Placement } from './page.ts'
-import { fromElement, fromItems, itemsHtml, markEdits, textEdit, toHtml } from './html.ts'
+import { fromElement, fromItems, itemsHtml, markEdits, normalize, textEdit, toHtml } from './html.ts'
 import type { ParsedText } from './html.ts'
 import { editorBlock, toolOf } from './projection.ts'
+import { surfaceIn } from './surface.ts'
+import type { PageTextSurface } from './surface.ts'
 import {
   ChecklistTool,
   CodeTool,
@@ -62,6 +69,8 @@ interface BlocksApiLike {
 export interface EditorLike {
   readonly isReady: Promise<unknown>
   readonly blocks: BlocksApiLike
+  /** Editor.js's read-only API; `setReadOnly` needs it. */
+  readonly readOnly?: { toggle(state?: boolean): Promise<boolean>; readonly isEnabled: boolean }
   destroy(): void
 }
 
@@ -72,6 +81,26 @@ interface MutationEventLike {
 
 export type EditorFactory = new (config: Record<string, unknown>) => EditorLike
 
+/** An Editor.js tool setting (`{ class, config, inlineToolbar, ... }`), as the `tools` config takes it. */
+export interface ToolSettings {
+  class: unknown
+  [setting: string]: unknown
+}
+
+/** The tools that draw page kinds, which `tools` may replace. `pageUnknown` is not one: it stays verbatim. */
+export const PAGE_KIND_TOOLS: readonly string[] = [
+  'paragraph',
+  'header',
+  'pageQuote',
+  'pageCode',
+  'pageDivider',
+  'pageList',
+  'pageChecklist',
+]
+
+/** Editor.js settings the binding owns: `editorConfig` may not name them. */
+const OWNED_SETTINGS = ['holder', 'data', 'tools', 'onChange', 'readOnly']
+
 export interface MountPageOptions {
   session: PageSession
   holder: HTMLElement
@@ -81,6 +110,17 @@ export interface MountPageOptions {
   /** Indent per nesting level, in pixels. */
   indent?: number
   onError?: (error: unknown) => void
+  /**
+   * Replace a page kind's tool (named as in `PAGE_KIND_TOOLS`; the setting is merged over the binding's),
+   * or add an inline tool or block tune. A replacement gets the same data the built-in tool gets and must
+   * support read-only mode. One that draws its own DOM attaches a `PageTextSurface`. A block tool under any
+   * other name is refused: it would be no page kind.
+   */
+  tools?: Record<string, ToolSettings>
+  /** Further Editor.js settings (`placeholder`, `minHeight`, `inlineToolbar`, `autofocus`, ...). */
+  editorConfig?: Record<string, unknown>
+  /** Start read-only: the page is drawn and nothing is written. */
+  readOnly?: boolean
 }
 
 export interface PageBinding {
@@ -100,11 +140,26 @@ export interface PageBinding {
    * nothing to write, never false while something is unwritten.
    */
   hasPendingEdits(): boolean
+  /**
+   * Write the person's pending edits, then run `fn`'s session operations as one undo step
+   * (`PageSession.batch`): a controller's Markdown shortcut, split or join, reading the page as the person
+   * sees it.
+   */
+  batch<T>(label: string, fn: (session: PageSession) => T): T
+  /** Whether the binding is read-only now. */
+  isReadOnly(): boolean
+  /**
+   * Turn read-only mode on or off. Turning it on writes pending edits first. Editor.js redraws every block
+   * on a toggle; the binding then draws each from the page, so the view is the page's either way.
+   */
+  setReadOnly(readOnly: boolean): Promise<void>
+  /** The caret's block and UTF-16 offset in its text, or null when it is not in an editable block. */
+  caret(): { block: string; index: number } | null
+  /** Focus a block and put the caret at a UTF-16 offset of its text. False when the block is not shown. */
+  setCaret(block: string, index: number): boolean
   destroy(): void
 }
 
-/** The block's editable element, if its tool has one. */
-const editable = (holder: HTMLElement) => holder.querySelector<HTMLElement>('[contenteditable="true"]')
 
 /** A block's text and marks as the DOM shows them, read the way its tool draws them. */
 const readText = (tool: string, root: Node): ParsedText =>
@@ -115,11 +170,67 @@ function blockData(session: PageSession, id: string): { tool: string; data: Reco
   return { tool: type, data }
 }
 
+/** Where a block's text is drawn: a tool's own surface, or the contenteditable the binding's HTML is in. */
+interface TextSite {
+  element: HTMLElement
+  surface: PageTextSurface | null
+}
+
+/**
+ * Where `tool` draws a block's text in `holder`. The editable element in either mode: read-only tools draw
+ * it `contenteditable="false"`, and a remote change is still patched in place. An unknown kind and a
+ * divider have none (the unknown block's box is never written).
+ */
+function siteOf(holder: HTMLElement, tool: string): TextSite | null {
+  if (tool === 'pageUnknown' || tool === 'pageDivider') return null
+  const found = surfaceIn(holder)
+  if (found !== null) return found
+  const element = holder.querySelector<HTMLElement>('[contenteditable]')
+  return element === null ? null : { element, surface: null }
+}
+
+/** The Editor.js tools config: the binding's page tools, with the host's replacements and additions. */
+function toolsConfig(
+  overrides: Record<string, ToolSettings>,
+  inlineToolbar: unknown,
+): Record<string, Record<string, unknown>> {
+  const marked = { inlineToolbar: inlineToolbar ?? true }
+  const tools: Record<string, Record<string, unknown>> = {
+    header: { class: HeadingTool, ...marked },
+    pageQuote: { class: QuoteTool, ...marked },
+    pageCode: { class: CodeTool },
+    pageDivider: { class: DividerTool },
+    pageList: { class: ListTool, ...marked },
+    pageChecklist: { class: ChecklistTool, ...marked },
+    pageUnknown: { class: UnknownBlockTool },
+  }
+  for (const [name, setting] of Object.entries(overrides)) {
+    const kind = setting.class as { isInline?: boolean; isTune?: boolean } | null
+    if (PAGE_KIND_TOOLS.includes(name)) tools[name] = { ...(tools[name] ?? {}), ...setting }
+    else if (kind?.isInline === true || kind?.isTune === true) tools[name] = { ...setting }
+    else throw new Error(`tool ${name} is neither a page kind's tool (${PAGE_KIND_TOOLS.join(', ')}) nor inline`)
+  }
+  return tools
+}
+
+const sameMarks = (a: readonly { name: string; value: unknown; start: number; end: number }[], b: typeof a) =>
+  JSON.stringify(normalize(a as never)) === JSON.stringify(normalize(b as never))
+
 export async function mountPage(options: MountPageOptions): Promise<PageBinding> {
   const { session, holder, EditorJS } = options
   const undoPause = options.undoPauseMs ?? 1000
   const indent = options.indent ?? 24
   const report = options.onError ?? ((error: unknown) => console.error('[automerge-editorjs]', error))
+
+  const config = options.editorConfig ?? {}
+  for (const owned of OWNED_SETTINGS) {
+    if (owned in config) throw new Error(`editorConfig.${owned} is the binding's; use its own option`)
+  }
+  const tools = toolsConfig(options.tools ?? {}, config.inlineToolbar)
+  let readOnly = options.readOnly ?? false
+  // While Editor.js redraws for a read-only toggle: nothing the DOM does is the person's, and page changes
+  // are drawn once the redraw is over.
+  let toggling = false
 
   const initial = outline(session.doc).ordered.map(([id]) => {
     const { tool, data } = blockData(session, id)
@@ -139,17 +250,11 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   const stats = { incremental: 0, full: 0 }
 
   const editor: EditorLike = new EditorJS({
+    ...config,
     holder,
     data: { blocks: initial },
-    tools: {
-      header: { class: HeadingTool, inlineToolbar: true },
-      pageQuote: { class: QuoteTool, inlineToolbar: true },
-      pageCode: { class: CodeTool },
-      pageDivider: { class: DividerTool },
-      pageList: { class: ListTool, inlineToolbar: true },
-      pageChecklist: { class: ChecklistTool, inlineToolbar: true },
-      pageUnknown: { class: UnknownBlockTool },
-    },
+    tools,
+    readOnly,
     onChange: (_api: unknown, event: MutationEventLike | MutationEventLike[]) => {
       pending.push(...(Array.isArray(event) ? event : [event]))
       if (ready) flush(false)
@@ -247,9 +352,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     const tool = toolOf(blockView(session.doc, id))
     if (tool === 'pageUnknown') return
     // A divider has no editable element: nothing in it to read.
-    const element = editable(block.holder)
-    if (element === null) return
-    const parsed = readText(tool, element)
+    const site = siteOf(block.holder, tool)
+    if (site === null) return
+    const { element, surface } = site
+    const parsed = surface !== null ? surface.read() : readText(tool, element)
     const current = blockView(session.doc, id).text
     const edit = textEdit(current, parsed.text)
     if (edit !== null) {
@@ -260,7 +366,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     if (literalTool(tool)) {
       // Code keeps no marks. Markup that reached the DOM (a paste, a browser shortcut) is drawn away, so
       // what the person sees is what the page holds.
-      if (parsed.marks.length > 0) element.innerHTML = toHtml(parsed.text, [])
+      if (parsed.marks.length > 0) {
+        if (surface !== null) surface.write(blockView(session.doc, id).text, [], null)
+        else element.innerHTML = toHtml(parsed.text, [])
+      }
       return
     }
     const marks = markEdits(parsed.text.length, marksOf(session.doc, id), parsed.marks)
@@ -270,17 +379,20 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       session.setMark(id, mark.start, mark.end, mark.name, mark.value, linkLike ? 'none' : 'after')
     }
     if (!itemsTool(tool)) return
-    const items = parsed as ReturnType<typeof fromItems>
-    if (tool === 'pageChecklist') {
+    // A surface that shows no flags leaves them as the page holds them.
+    const items = parsed as Partial<ReturnType<typeof fromItems>>
+    if (tool === 'pageChecklist' && items.flags !== undefined) {
+      const read = items.flags
       const flags = checkedFlags(blockView(session.doc, id))
-      if (items.flags.some((flag, index) => flag !== (flags[index] ?? false))) {
+      if (read.some((flag, index) => flag !== (flags[index] ?? false))) {
         localStep()
-        session.setChecked(id, items.flags)
+        session.setChecked(id, read)
       }
     }
     // Markup a browser made that the page does not draw (content outside an item, an item split off
-    // without its box) is drawn the page's way, keeping the caret on the same text.
-    if (!items.canonical) {
+    // without its box) is drawn the page's way, keeping the caret on the same text. A surface's DOM is
+    // its own.
+    if (surface === null && items.canonical === false) {
       const view = blockView(session.doc, id)
       const flags = tool === 'pageChecklist' ? checkedFlags(view) : null
       patchInPlace(element, itemsHtml(view.text, marksOf(session.doc, id), flags), id, tool)
@@ -293,7 +405,20 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
    * DOM observer saw change, and reads only those blocks. It reads every block only when a change could
    * not be placed in one.
    */
+  /** Forget what the DOM did: in read-only mode, and while Editor.js redraws, it was not the person. */
+  function discard(): void {
+    observer.takeRecords()
+    pending = []
+    dirty.clear()
+    structureDirty = false
+    unplaced = false
+  }
+
   function flush(all: boolean): void {
+    if (readOnly || toggling) {
+      discard()
+      return
+    }
     absorb(observer.takeRecords())
     const events = pending
     pending = []
@@ -424,7 +549,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       const block = blocks.getById(id)
       if (block === null) continue
       const { tool, data } = blockData(session, id)
-      const element = editable(block.holder)
+      const site = siteOf(block.holder, block.name)
+      const element = site?.element ?? null
       // What an attribute shows on the element itself: a redraw that changes it redraws the block.
       const sameShape =
         block.name === tool &&
@@ -441,8 +567,21 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         void blocks.update(id, data).catch(report)
         continue
       }
-      patchInPlace(element, (itemsTool(tool) ? data.html : data.text) as string, id, tool)
+      if (site?.surface) paintSurface(site.surface, id, tool)
+      else patchInPlace(element, (itemsTool(tool) ? data.html : data.text) as string, id, tool)
     }
+  }
+
+  /** Draw the page's text, marks and flags through a tool's surface, when they differ from what it shows. */
+  function paintSurface(surface: PageTextSurface, id: string, tool: string): void {
+    const view = blockView(session.doc, id)
+    const marks = literalTool(tool) ? [] : marksOf(session.doc, id)
+    const flags = tool === 'pageChecklist' ? checkedFlags(view) : null
+    const shown = surface.read()
+    const sameFlags =
+      flags === null || shown.flags === undefined || JSON.stringify(shown.flags) === JSON.stringify(flags)
+    if (shown.text === view.text && sameMarks(shown.marks, marks) && sameFlags) return
+    surface.write(view.text, marks, flags)
   }
 
   /** Replace a contenteditable's markup and put the caret back where the person's text is. */
@@ -465,6 +604,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // operation a controller made directly, such as a kind change) is drawn from the page.
   const unsubscribe = session.onChange((change: PageChange) => {
     if (change.origin === 'local' && flushing) return
+    // Drawn whole once the read-only redraw is over.
+    if (toggling) return
     try {
       reconcile(change.blocks, change.structure)
     } catch (error) {
@@ -480,6 +621,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
 
   // Undo and redo are the page's: a person's undo reverts that person's edits, never an agent's.
   const onKey = (event: KeyboardEvent) => {
+    if (readOnly) return
     const mod = event.metaKey || event.ctrlKey
     const key = event.key.toLowerCase()
     const redo = mod && ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey))
@@ -502,6 +644,57 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     flush: () => flush(true),
     flushStats: () => ({ ...stats }),
     hasPendingEdits: pendingEdits,
+    batch<T>(label: string, fn: (session: PageSession) => T): T {
+      flush(true)
+      return session.batch(label, fn)
+    },
+    isReadOnly: () => readOnly,
+    async setReadOnly(on: boolean) {
+      if (on === readOnly) return
+      const api = editor.readOnly
+      if (api === undefined) throw new Error('this editor has no read-only mode')
+      if (on) flush(true)
+      toggling = true
+      try {
+        await api.toggle(on)
+        readOnly = on
+      } finally {
+        toggling = false
+        discard()
+      }
+      // Editor.js redrew every block from its own saved data: draw each from the page.
+      reconcile(new Set(outline(session.doc).ordered.map(([id]) => id)), true)
+    },
+    caret() {
+      const selection = holder.ownerDocument.getSelection()
+      if (selection === null || selection.rangeCount === 0) return null
+      const block = blockOf(selection.getRangeAt(0).startContainer)
+      if (block === null || !known(block)) return null
+      const holderOf = blocks.getById(block)?.holder
+      const tool = toolOf(blockView(session.doc, block))
+      const site = holderOf === undefined ? null : siteOf(holderOf, tool)
+      if (site === null) return null
+      const index = site.surface !== null ? (site.surface.caret?.() ?? null) : caretOffset(site.element, tool)
+      return index === null ? null : { block, index }
+    },
+    setCaret(block: string, index: number) {
+      // Asked for an id it does not hold, Editor.js logs a warning: the view's own order is read first.
+      if (!known(block) || !editorOrder().includes(block)) return false
+      const holderOf = blocks.getById(block)?.holder
+      const tool = toolOf(blockView(session.doc, block))
+      const site = holderOf === undefined ? null : siteOf(holderOf, tool)
+      if (site === null) return false
+      const length = blockView(session.doc, block).text.length
+      const at = Math.max(0, Math.min(Math.trunc(index), length))
+      if (site.surface !== null) {
+        if (site.surface.setCaret === undefined) return false
+        site.surface.setCaret(at)
+        return true
+      }
+      site.element.focus({ preventScroll: true })
+      placeCaret(site.element, at, tool)
+      return true
+    },
     destroy() {
       observer.disconnect()
       holder.removeEventListener('keydown', onKey, true)

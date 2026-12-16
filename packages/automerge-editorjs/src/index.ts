@@ -36,9 +36,17 @@ export {
   PageSession,
   decodeHeads,
   encodeHeads,
+  type CursorAnchor,
   type Origin,
   type PageChange,
 } from './session.ts'
+export {
+  SURFACE_ATTRIBUTE,
+  attachPageSurface,
+  textOfData,
+  type PageTextSurface,
+  type SurfaceText,
+} from './surface.ts'
 export {
   fromElement,
   fromItems,
@@ -68,7 +76,9 @@ export {
 } from './tools.ts'
 export type { EditorTool } from './tools.ts'
 export {
+  PAGE_KIND_TOOLS,
   mountPage,
+  type ToolSettings,
   type EditorFactory,
   type EditorLike,
   type MountPageOptions,

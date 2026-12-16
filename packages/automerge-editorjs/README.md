@@ -6,16 +6,49 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
 
 - `page.ts`: the page schema in JS, read and written exactly as the Rust page does it. Scalars are
   `ImmutableString`, integers `Int`, block text one `Text` object per block that is never replaced. A block
-  is never deleted; it is trashed.
+  is never deleted; it is trashed. A link mark's value is its href string; a Markdown link's title is not
+  kept, as the Rust import does not keep it (`theorem-doc-session` `import.rs`).
+  - An integer attribute is written as an `Int` key by key. Automerge's local view kept the `Int` wrapper
+    (`{ value: 2 }`) for an `Int` inside an object assigned whole or pushed into a list until a later change
+    touched it, so a heading created with `{ level: 2 }` read back as an object (the bytes were always an
+    integer). `page.ts` now creates containers empty and fills them, pushes plain numbers into lists, and
+    unwraps `Int`, `Uint`, `Float64` and `Counter` when it reads.
 - `fractional.ts`: a port of `loro_fractional_index`, so sibling order keys are byte-identical across
   runtimes.
 - `session.ts`: `PageSession`, the one place a page changes in the browser. Local edits record cursor-based
   inverses; remote bytes come in through `importRemote` only and are never undone (undo by origin).
   Operations: `insertText`, `deleteText`, `setMark`, `createBlock`, `moveBlock`, `trashBlock`,
-  `restoreBlock`, `changeKind`, `setAttrs`, `undo` and `redo`.
+  `restoreBlock`, `changeKind`, `setAttrs`, `setChecked`, `splitBlock`, `joinBlocks`, `batch`,
+  `replaceDocument`, `undo` and `redo`.
+  - `batch(label, fn)` runs `fn`'s operations as one undo step and one `onChange` (a Markdown shortcut: the
+    text edit, the kind change and the marks undo together). Batches nest. If `fn` throws, what it wrote is
+    reverted as further changes and the error is rethrown; the redo stack is left as it was. `fn` is
+    synchronous (a returned promise is refused) and may not import remote bytes, undo, redo or replace the
+    document. Redo of a step is itself one change.
+  - `splitBlock(id, at, newId, capabilities, { kind, attrs })` is Enter: the text after `at` (with the marks
+    the new kind accepts) becomes a new block, a paragraph unless named, placed as the first child when the
+    block has children and as its next sibling otherwise; a checklist's flags go with their lines.
+    `joinBlocks(id, into, capabilities)` is Backspace at a block's start: `id`'s text and accepted marks
+    are appended to `into` (a mark that grew from `into`'s end over the joined text is removed from it),
+    `id`'s children move to its place, `id` is trashed, and the offset where its text begins is returned.
+    Both are one undo step and refuse by name (`block_not_text`, `block_trashed`, `offset_out_of_range`,
+    `join_into_own_subtree`, plus the attribute codes below). They need a kind whose registration is
+    `textBearing` and editable.
+  - `captureCursor(block, index)` returns an anchor (`{ block, cursor }`, an Automerge cursor on the
+    character left of the caret) and `resolveCursor(anchor)` where it is now, after edits by anyone, undo
+    and redo; null when the block is gone or trashed. When the character was deleted it resolves to where
+    it stood; text inserted at the caret goes after it.
+  - `replaceDocument(doc)` swaps in another page and clears both stacks: an import that must not be
+    undoable (a composer's reset). Listeners get one change of origin `reset` naming every block of both
+    pages. Use it for a page only this client holds: the new document is not a descendant of the old one,
+    so a peer holding the old one cannot merge it. For a draft, `createPage` per reset is the intended use.
   - Redo re-performs an undone step through the same operations, resolved by cursor against the page as it
     is then. A new local edit empties the redo stack; remote bytes do not. Changes carry their origin
-    (`local`, `remote`, `undo`, `redo`) and the blocks they touched.
+    (`local`, `remote`, `undo`, `redo`, `reset`) and the blocks they touched.
+  - Undoing a deletion restores the text and the marks that covered it (unless the block's kind changed
+    since). The restored characters are new Automerge elements; the session maps the deleted characters'
+    cursors to them, so an older step (typing next to them, a mark over them), its redo, and a cursor
+    anchor still find them.
   - A short run of text (typing, up to 32 UTF-16 units) keeps a cursor per unit. A longer run (a paste)
     keeps its heads instead: undo and redo carry it through the block's text diff since then
     (`A.diffPath`), so what other origins inserted inside it stays and what they deleted is not deleted
@@ -51,9 +84,11 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
     The box is an empty `.page-check` span; the tool adds one `<style id="automerge-editorjs-checklist">`
     per document (`ensureChecklistStyle`) that sizes it and draws the tick as `::after`. Its rules sit in
     `:where()`, so a host's own `.page-check` rules override them.
-- Splitting and joining blocks are not their own operations. Enter in the middle of a paragraph is a
-  `deleteText` of the tail plus a `createBlock` of a new block holding it; Backspace at the start is an
-  `insertText` into the block before plus a `trashBlock`. Both go through the session, as one undo step.
+- The person's Enter and Backspace in Editor.js are written as the difference Editor.js leaves in the
+  DOM: Enter in the middle of a paragraph is a `deleteText` of the tail plus a `createBlock` of a new block
+  holding it; Backspace at the start is an `insertText` into the block before plus a `trashBlock`. Both go
+  through the session, as one undo step. A controller that handles those keys itself calls `splitBlock` and
+  `joinBlocks` inside `binding.batch` instead.
   Editor.js reports a removed block only after its 400 ms batch, so an explicit flush (before undo, redo
   or save) trashes every visible block the editor no longer holds without waiting for that event.
 - An explicit flush reads only what changed. A MutationObserver on the editor marks each block whose DOM
@@ -69,6 +104,26 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
   parsing, so an undo control can show `session.canUndo || binding.hasPendingEdits()`. It can report true
   when the next flush then finds nothing to write, never false while something is unwritten.
   The moved text is new characters, so comments anchored to it do not follow (OD-NC-03, undecided).
+- A host configures the editor through `mountPage`:
+  - `tools` replaces a page kind's tool (named as in `PAGE_KIND_TOOLS`: `paragraph`, `header`, `pageQuote`,
+    `pageCode`, `pageDivider`, `pageList`, `pageChecklist`; the setting is merged over the binding's), or
+    adds an inline tool or block tune. A block tool under any other name is refused: it would be no page
+    kind. A replacement gets the same data as the built-in tool and must support read-only mode.
+  - A tool that draws its own DOM (CodeMirror, directive chips) calls `attachPageSurface(element, surface)`
+    on its root (`surface.ts`). The binding then reads that block's text and marks through `surface.read()`
+    and draws page changes through `surface.write(text, marks, flags)`, and never parses or patches that
+    DOM; `surface.caret`/`setCaret` place the caret. `textOfData(data)` gives the tool its first state from
+    the data Editor.js passes it. The element carries the attribute the binding compares for a redraw
+    (`data-level`, `data-language`, `data-style`), as the built-in tool's does.
+  - `editorConfig` passes further Editor.js settings (`placeholder`, `minHeight`, `inlineToolbar`,
+    `autofocus`, ...). It may not name what the binding owns (`holder`, `data`, `tools`, `onChange`,
+    `readOnly`).
+  - `readOnly` starts read-only; `binding.setReadOnly(on)` toggles (turning it on writes pending edits
+    first; Editor.js redraws every block on a toggle and the binding then draws each from the page), and
+    `binding.isReadOnly()` reads it. Read-only writes nothing, keys included.
+  - `binding.batch(label, fn)` writes pending edits, then runs `session.batch`. `binding.caret()` and
+    `binding.setCaret(block, index)` read and place the caret by UTF-16 offset, through a surface when the
+    block has one.
 - `projection.ts` (prototype, TR-NC-015): projection-first opening. `DeferredPage.subscribe` reports the
   phase, the revision and the refusal code while projected. `projectPage` reads a page's visible
   blocks, marks and head cursor as plain JSON; `editorBlocks` turns that into the same Editor.js data the
@@ -113,7 +168,10 @@ The two-peer browser proof against a real server is `scripts/e2e/automerge-edito
 
 ## Known limits
 
-- Undoing a deletion restores the text, not marks that covered it.
+- Undoing a deletion does not restore marks when the block's kind changed in between (the marks the new
+  kind accepts may differ).
+- `tools` replaces the tools of the existing page kinds only. A new block kind needs its registration and a
+  tool in this package; a host-only block tool would write a kind the page refuses.
 - Nesting is drawn as indent; Editor.js has no nested blocks. A new or moved block joins the level of the
   block after it when that block is a child of the one before it.
 - Comments crossing blocks (OD-NC-03) are not implemented: that policy is undecided.
