@@ -262,7 +262,16 @@ const config = defineConfig({
   // desktop routes, and cannot pre-bundle these for the browser: rolldown
   // cannot load a .node file, and trash's globby needs unicorn-magic's Node
   // build. The client never imports them, so they are left out.
-  optimizeDeps: { exclude: serverOnlyPackages },
+  //
+  // The app database's worker (src/lib/blocks/app-db.worker.ts) is created
+  // with `new Worker(new URL(...))`, which that scan does not follow, so its
+  // dependency was discovered only when the first document opened, and the
+  // optimizer then reloaded the whole page mid-open. It is listed so it is
+  // pre-bundled with the rest at startup.
+  optimizeDeps: {
+    exclude: serverOnlyPackages,
+    include: ['@rustyreddb/browser/worker'],
+  },
   // The composer's language detector imports its model weights (a .bin) as
   // an inlined asset in the chunk it loads on first use (chat/code-language).
   assetsInclude: ['**/*.bin'],
