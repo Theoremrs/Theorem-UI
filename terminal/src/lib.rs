@@ -182,10 +182,7 @@ struct Palette {
     /// (`workbench::ansi_of`).
     #[serde(deserialize_with = "optional_ansi")]
     ansi: [Option<Color>; 16],
-    /// A tool call's block, the one ground besides a diff's and the selected row's.
-    #[serde(deserialize_with = "optional_colour")]
-    call: Option<Color>,
-    /// A tool call's target (its file or command) on its block.
+    /// A tool call's target (its file or command).
     #[serde(deserialize_with = "optional_colour")]
     call_ink: Option<Color>,
 }
@@ -209,9 +206,6 @@ impl Palette {
     }
     fn cursor(&self) -> Color {
         self.cursor.unwrap_or(self.sage)
-    }
-    fn call(&self) -> Color {
-        self.call.unwrap_or(self.raised)
     }
     fn call_ink(&self) -> Color {
         self.call_ink.unwrap_or(self.accent)
@@ -281,7 +275,6 @@ const SLATE: Palette = Palette {
     diff_removed_mark: None,
     cursor: None,
     ansi: [None; 16],
-    call: None,
     call_ink: None,
 };
 
@@ -1102,22 +1095,16 @@ impl Built {
         }
     }
 
-    /// Opens a tool call's block, as pi draws one: set apart by a blank row, then a
-    /// padding row on the call's ground. Returns where the block starts, for `close_call`.
-    fn open_call(&mut self) -> (usize, usize) {
+    /// Opens a tool call's block: set apart by one blank row, on the canvas like
+    /// everything else (owner, 2026-12-16: no ground under a call; a diff keeps its
+    /// own rows).
+    fn open_call(&mut self) {
         self.gap();
-        let at = (self.lines.len(), self.fills.len());
-        self.lines.push(Line::default());
-        at
     }
 
-    /// Closes the block `open_call` opened with a padding row, and lays the call's ground
-    /// under every row of it, beneath the fills already there so a diff keeps its own.
-    fn close_call(&mut self, (line, fill): (usize, usize)) {
-        self.lines.push(Line::default());
-        let ground = palette().call();
-        let rows: Vec<_> = (line..self.lines.len()).map(|row| (row, ground)).collect();
-        self.fills.splice(fill..fill, rows);
+    /// Closes the block `open_call` opened: whatever follows is set apart by one blank row.
+    fn close_call(&mut self) {
+        self.gap();
     }
 }
 
@@ -1387,7 +1374,7 @@ impl Session {
                 started_at_ms,
                 ended_at_ms,
             } => {
-                let call = out.open_call();
+                out.open_call();
                 if let Some(open) = open {
                     out.links.push((out.lines.len(), open.clone()));
                 }
@@ -1439,7 +1426,7 @@ impl Session {
                 if let Some(output) = output.as_ref().filter(|_| shown) {
                     out.filled(output_lines(output, usize::MAX));
                 }
-                out.close_call(call);
+                out.close_call();
             }
             _ => {}
         }
@@ -1447,9 +1434,9 @@ impl Session {
 
     /// Code the agent writes, in a call's block.
     fn diff_block(&self, part: &Part, at: (usize, &str, usize), width: u16, out: &mut Built) {
-        let call = out.open_call();
+        out.open_call();
         self.diff_rows(part, at, width, out);
-        out.close_call(call);
+        out.close_call();
     }
 
     /// Code the agent writes: its header (what wrote it, the file, the lines added and
@@ -1789,10 +1776,10 @@ impl Session {
                             let count = code.len();
                             let summary =
                                 format!("{count} line{}", if count == 1 { "" } else { "s" });
-                            let call = out.open_call();
+                            out.open_call();
                             out.lines
                                 .push(tool_row("program", &summary, "complete", false, width));
-                            out.close_call(call);
+                            out.close_call();
                         }
                     }
                     Part::Input(sent) => out.sent(sent),
@@ -3881,26 +3868,20 @@ mod tests {
     }
 
     #[test]
-    fn a_call_block_pads_its_row_above_and_below_on_its_ground_and_keeps_a_diffs_own() {
-        let mut laddered = palette();
-        laddered.call = Some(Color::Rgb(0x09, 0x20, 0x1b));
-        PALETTE.set(laddered);
+    fn a_call_block_sits_on_the_canvas_and_keeps_only_a_diffs_own_rows() {
         let diff = Color::Rgb(0x26, 0x2f, 0x26);
         let mut out = Built::default();
         out.lines.push(Line::raw("a thought"));
-        let at = out.open_call();
+        out.open_call();
         out.lines.push(Line::raw("✓ edit_file  src/parser.rs"));
         out.filled(vec![(Line::raw("+ fn fields()"), Some(diff))]);
-        out.close_call(at);
-        // A blank row sets the block apart, then pad, row, diff row, pad.
+        out.close_call();
+        // A blank row sets the block apart on each side: thought, gap, row, diff row, gap.
         assert!(blank(&out.lines[1]));
-        assert_eq!(out.lines.len(), 6);
-        let call = Color::Rgb(0x09, 0x20, 0x1b);
-        // The block's ground is laid first, so the diff row's own fill paints over it.
-        let fills: Vec<_> = out.fills.clone();
-        assert_eq!(&fills[..4], &[(2, call), (3, call), (4, call), (5, call)]);
-        assert_eq!(fills[4], (4, diff));
-        PALETTE.set(SLATE);
+        assert!(blank(&out.lines[4]));
+        assert_eq!(out.lines.len(), 5);
+        // No ground under the call: the diff's row is the only one painted.
+        assert_eq!(out.fills, vec![(3, diff)]);
     }
 
     /// The built transcript's rows as text, trimmed, and the session for its styles.
@@ -4001,28 +3982,26 @@ mod tests {
     }
 
     #[test]
-    fn a_block_ends_in_padding_yet_whatever_follows_it_is_set_apart() {
+    fn a_block_is_set_apart_by_one_blank_row_never_two() {
         let mut out = Built::default();
-        let at = out.open_call();
+        out.open_call();
         out.lines.push(Line::raw("✓ read_file  src/parser.rs"));
-        out.close_call(at);
+        out.close_call();
+        assert_eq!(out.lines.len(), 2);
+        assert!(blank(&out.lines[1]));
+        // The next block, or a gap, never doubles that blank row.
+        out.open_call();
         out.gap();
-        assert_eq!(out.lines.len(), 4);
-        assert!(blank(&out.lines[3]));
-        assert!(!out.fills.iter().any(|&(line, _)| line == 3));
-        // A gap never doubles a blank row of the canvas.
-        out.gap();
-        assert_eq!(out.lines.len(), 4);
+        assert_eq!(out.lines.len(), 2);
     }
 
     #[test]
-    fn the_call_roles_resolve_to_the_raised_surface_and_the_accent_when_the_page_sends_none() {
+    fn the_call_ink_resolves_to_the_accent_when_the_page_sends_none() {
         let p: Palette = serde_json::from_str("{}").unwrap();
-        assert_eq!(p.call(), p.raised);
         assert_eq!(p.call_ink(), p.accent);
+        // A page still sending a call ground is read and the ground ignored.
         let p: Palette =
             serde_json::from_str(r##"{"call":"#09201b","callInk":"#82a098"}"##).unwrap();
-        assert_eq!(p.call(), Color::Rgb(0x09, 0x20, 0x1b));
         assert_eq!(p.call_ink(), Color::Rgb(0x82, 0xa0, 0x98));
     }
 
@@ -4356,9 +4335,9 @@ mod tests {
             at("Looking first."),
             at("Found it."),
         );
-        // Each call is a three-row block with a blank row between blocks; the
+        // Each call is one row on the canvas with a blank row between calls; the
         // blank text and the unknown part add nothing.
-        assert_eq!(grep, read + 4, "{rows:#?}");
+        assert_eq!(grep, read + 2, "{rows:#?}");
         assert!(rows[read + 1..grep].iter().all(|row| row.trim().is_empty()), "{rows:#?}");
         // The text follows the calls, each part keeping a blank row from the next.
         assert!(first > grep, "{rows:#?}");
