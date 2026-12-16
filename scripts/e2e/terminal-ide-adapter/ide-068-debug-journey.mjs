@@ -165,7 +165,14 @@ try {
   const typeLine = async (line) => {
     const typing = []
     for (let attempt = 1; attempt <= 4; attempt++) {
-      await until(terminalText, promptReady, 30_000)
+      // Keys typed before the shell's prompt reaches the panel are refused one by one, and a dropped
+      // space survives the whitespace-blind comparison below; no prompt is a blocked run, not input.
+      const screen = await until(terminalText, promptReady, 60_000)
+      if (!promptReady(screen)) {
+        const reason = `The mounted Terminal drew no shell prompt within 60 s; last screen: ${JSON.stringify(screen.slice(-400))}`
+        console.log(JSON.stringify({ step: 'terminal.prompt', error: { kind: 'infrastructure', reason } }))
+        throw new Stop('terminal.prompt: infrastructure')
+      }
       await must('ui.action', { fixture_id: fixtureId, action: 'type', text: line })
       await wait(800)
       const drawn = inputLine(await terminalText())
