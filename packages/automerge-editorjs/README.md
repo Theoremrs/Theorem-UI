@@ -85,6 +85,19 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
   pinned by integrity in the app's `package.json`/`bun.lock`.
 - **peer** `@editorjs/editorjs@2.31.7`.
 
+### Loading Automerge's wasm
+
+The package imports the bare `@automerge/automerge` and never initialises the wasm itself; the host does.
+Under the `node`, `webpack` and default conditions that entry initialises itself. In a browser bundle, alias
+the exact specifier (`/^@automerge\/automerge$/`) to `@automerge/automerge/slim` and, before the first
+`loadPage`/`createPage`, `await initializeWasm(url)` with the URL of `@automerge/automerge/automerge.wasm`
+(Vite: `?url`). Every entry of the fork shares one `low_level.js`, so that one call initialises what the
+package uses. A Web Worker is a separate module graph and initialises its own copy. If nothing initialises it,
+the first call throws `RangeError("Automerge.use() not called …")`. The fork's `browser` entry imports its
+`.wasm` as an ES module and needs a bundler wasm plugin; the base64 entry adds about 4.9 MB of JavaScript.
+The browser E2E (`scripts/e2e/automerge-editorjs.mjs`) loads it this way and fails if any self-initialising
+entry reaches its bundle.
+
 ## Checks
 
 ```sh
