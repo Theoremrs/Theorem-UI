@@ -200,7 +200,18 @@ export function SettingsBox({
   )
 }
 
-/** One setting: its mark, what it is, and its control on the right. */
+/**
+ * One setting: its mark, its label, and its control on the right.
+ *
+ * Default to label + control without `description`:
+ * ```tsx
+ * <SettingsRow title="Theme">
+ *   <SegmentedControl size="sm" aria-label="Theme">...</SegmentedControl>
+ * </SettingsRow>
+ * ```
+ * Provide `description` only for non-obvious consequences, warnings, or
+ * fallback behavior that cannot be inferred from the label and control.
+ */
 export function SettingsRow({
   Mark,
   title,

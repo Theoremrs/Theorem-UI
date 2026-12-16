@@ -19,7 +19,8 @@ import {
   IndexPlaceContext,
   useIndexNavigate,
 } from '@/components/index/navigation'
-import { AppearanceSettings } from '@/routes/settings/appearance'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { WorkSettingsPage } from '@/routes/settings/work'
 import { createFixtureServer, fixtureFetch } from './fixture'
 import type { FixtureServer } from './fixture'
 import { CALCULATIONS_KEY, setCalculationsShown } from './calculations-setting'
@@ -356,8 +357,14 @@ test('the Calculate row is not there until the setting is on, then follows it', 
   expect(window.localStorage.getItem(CALCULATIONS_KEY)).toBe('off')
 })
 
-test('Settings, Appearance has the switch, off at first, kept on this device', async () => {
-  const { container } = await render(<AppearanceSettings />)
+test('Settings, Work tracker has the record table calculations switch, off at first, kept on this device', async () => {
+  const { container } = await render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <WorkSettingsPage />
+    </QueryClientProvider>,
+  )
   const toggle = container.querySelector<HTMLElement>(
     '[role="switch"][aria-label="Calculations under record tables"]',
   )!

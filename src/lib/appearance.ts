@@ -522,6 +522,7 @@ export const backgroundFieldCustomizationSchema = z.strictObject({
       'deep-vertical',
       'obsidian-dual-lobe',
       'porcelain-warm-field',
+      'dusk-violet-gold',
       'flat-calm',
       'custom',
     ])

@@ -38,11 +38,17 @@ function loadRenderer() {
 }
 
 const DIAGRAM_COLORS = {
-  bg: "var(--background)",
-  fg: "var(--ink, var(--foreground))",
-  muted: "var(--ink-muted, var(--muted-foreground))",
-  border: "var(--line-control, var(--border))",
-  accent: "var(--ink, var(--foreground))",
+  bg: "var(--diagram-field, var(--surface-code, var(--background)))",
+  fg: "var(--diagram-fg, var(--ink, var(--foreground)))",
+  line: "var(--diagram-line, var(--ink-muted, var(--muted-foreground)))",
+  accent: "var(--diagram-accent, var(--ochre, var(--ink, var(--foreground))))",
+  muted: "var(--diagram-muted, var(--ink-muted, var(--muted-foreground)))",
+  surface: "var(--diagram-surface, var(--surface-raised, var(--background)))",
+  border: "var(--diagram-border, var(--line-control, var(--border)))",
+  font: "IBM Plex Sans Variable, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif",
+  padding: 20,
+  nodeSpacing: 16,
+  layerSpacing: 26,
   transparent: true,
 };
 
@@ -260,6 +266,23 @@ export function injectSvgAccessibility(
   if (!openTagMatch) return svg;
 
   let openTag = openTagMatch[0];
+  const widthMatch = /\bwidth="([0-9.]+)"/i.exec(openTag);
+  const heightMatch = /\bheight="([0-9.]+)"/i.exec(openTag);
+  const naturalWidth = widthMatch ? Number(widthMatch[1]) : 0;
+  const naturalHeight = heightMatch ? Number(heightMatch[1]) : 0;
+  if (
+    naturalWidth > 0 &&
+    naturalHeight > 0 &&
+    !/\bviewBox=/i.test(openTag)
+  ) {
+    openTag = openTag.replace(
+      />$/,
+      ` viewBox="0 0 ${naturalWidth} ${naturalHeight}">`,
+    );
+  }
+  if (naturalWidth > 1040) {
+    openTag = openTag.replace(/>$/, ' data-mermaid-wide="true">');
+  }
   if (!/\brole=/i.test(openTag)) {
     openTag = openTag.replace(/>$/, ' role="img">');
   }
@@ -455,9 +478,10 @@ function MermaidSvg({ svg, ...props }: MermaidSvgProps) {
 type MermaidZoomProps = {
   svg: string;
   children: ReactNode;
+  extraActions?: ReactNode;
 };
 
-function MermaidZoom({ svg, children }: MermaidZoomProps) {
+function MermaidZoom({ svg, children, extraActions }: MermaidZoomProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -589,16 +613,22 @@ function MermaidZoom({ svg, children }: MermaidZoomProps) {
       className="aui-mermaid-zoom-wrap group/mermaid relative"
     >
       {children}
-      <button
-        ref={triggerRef}
-        type="button"
-        data-slot="mermaid-zoom-trigger"
-        aria-label="Expand diagram"
-        onClick={() => setIsOpen(true)}
-        className="aui-mermaid-zoom-trigger text-muted-foreground hover:text-foreground hover:border-muted-foreground/70 border-border bg-background absolute top-2 right-2 cursor-pointer rounded-md border p-1.5 opacity-0 transition group-hover/mermaid:opacity-100 focus-visible:opacity-100"
+      <div
+        data-slot="mermaid-inline-actions"
+        className="aui-mermaid-inline-actions absolute top-2 right-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover/mermaid:opacity-100 group-focus-within/mermaid:opacity-100 [@media(hover:none)]:opacity-100"
       >
-        <Icon.Expand className="size-3.5" />
-      </button>
+        {extraActions}
+        <button
+          ref={triggerRef}
+          type="button"
+          data-slot="mermaid-zoom-trigger"
+          aria-label="Expand diagram"
+          onClick={() => setIsOpen(true)}
+          className="aui-mermaid-zoom-trigger text-muted-foreground hover:text-foreground hover:border-muted-foreground/60 border-border/70 bg-background/85 cursor-pointer rounded-md border p-1.5 backdrop-blur-xs transition"
+        >
+          <Icon.Expand className="size-3.5" />
+        </button>
+      </div>
       {isOpen &&
         createPortal(
           <div
@@ -680,6 +710,7 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({
 }) => {
   const renderer = useRenderer();
   const scopedApp = useScopedAppearance();
+  const [sourceOpen, setSourceOpen] = useState(false);
   const themeKey = `${scopedApp.palette}:${scopedApp.preset}:${scopedApp.cdfProfileId}`;
   const description = useMemo(() => describeMermaidDiagram(code), [code]);
   const result = useMemo(() => {
@@ -743,32 +774,45 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({
     <figure
       data-mermaid-diagram=""
       aria-label={description.summary}
-      className="w-full max-w-(--cdf-diagram-max-width,57.5rem)"
+      className="aui-mermaid-figure w-full"
     >
-      <MermaidZoom svg={result.svg}>
+      <MermaidZoom
+        svg={result.svg}
+        extraActions={
+          <button
+            type="button"
+            data-slot="mermaid-source-toggle"
+            aria-label={sourceOpen ? "Hide diagram source" : "View diagram source"}
+            aria-expanded={sourceOpen}
+            onClick={() => setSourceOpen((cur) => !cur)}
+            className="text-muted-foreground hover:text-foreground hover:border-muted-foreground/60 border-border/70 bg-background/85 cursor-pointer rounded-md border p-1.5 backdrop-blur-xs transition"
+          >
+            <Icon.Code className="size-3.5" />
+          </button>
+        }
+      >
         <MermaidSvg
           data-slot="mermaid-diagram"
           role="img"
           aria-label={description.summary}
           className={cn(
-            "aui-mermaid-diagram bg-muted w-full max-w-(--cdf-diagram-max-width,57.5rem) overflow-x-auto rounded-b-lg p-2 [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-none",
+            "aui-mermaid-diagram w-full overflow-x-auto rounded-(--appearance-radius-artifact) px-4 py-3.5 [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto [&_svg:not([data-mermaid-wide])]:max-w-full [&_svg[data-mermaid-wide]]:max-w-none",
             className,
           )}
           svg={result.svg}
         />
       </MermaidZoom>
-      <details
-        data-slot="mermaid-source"
-        className="aui-mermaid-source border-border/60 text-muted-foreground mt-1.5 rounded-md border px-3 py-1.5 text-xs"
-      >
-        <summary className="hover:text-foreground cursor-pointer select-none font-medium">
-          View diagram source
-        </summary>
-        <p className="text-muted-foreground mt-1.5">{description.summary}</p>
-        <pre className="text-foreground mt-1.5 overflow-x-auto font-mono text-xs leading-relaxed">
-          <code>{code.trim()}</code>
-        </pre>
-      </details>
+      {sourceOpen ? (
+        <div
+          data-slot="mermaid-source"
+          className="aui-mermaid-source border-border/60 bg-popover/80 text-muted-foreground mt-2 rounded-(--appearance-radius-field) border px-3.5 py-2.5 text-xs"
+        >
+          <p className="text-muted-foreground">{description.summary}</p>
+          <pre className="text-foreground mt-1.5 overflow-x-auto font-mono text-xs leading-relaxed">
+            <code>{code.trim()}</code>
+          </pre>
+        </div>
+      ) : null}
     </figure>
   );
 };

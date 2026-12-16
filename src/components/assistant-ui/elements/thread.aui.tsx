@@ -364,6 +364,38 @@ const ThreadRoot: FC<{
   useAppearanceScrollAnchor(viewportRef)
   useSpeechAutoFollow(viewportRef)
   const surface = useComposerSurface()
+  const [tallDraft, setTallDraft] = useState(false)
+
+  // When a long draft grows past half the viewport height, release outer sticky pinning
+  // so the single enclosing workspace scroller can traverse the entire draft naturally
+  // while keeping the composer toolbar sticky at the foot, and follow growth when typing near the bottom.
+  useLayoutEffect(() => {
+    const footer = footerRef.current
+    const vp = viewportRef.current
+    if (!footer || !vp || typeof ResizeObserver === 'undefined') return
+    let prevFooterHeight = footer.offsetHeight
+    const check = () => {
+      const vpHeight = Math.max(320, vp.clientHeight)
+      const nextFooterHeight = footer.offsetHeight
+      const delta = nextFooterHeight - prevFooterHeight
+      const wasNearBottom =
+        vp.scrollHeight - vp.scrollTop - vpHeight < Math.max(96, delta + 48)
+      prevFooterHeight = nextFooterHeight
+      setTallDraft((cur) => {
+        const threshold = cur ? vpHeight * 0.44 : vpHeight * 0.52
+        return nextFooterHeight > threshold
+      })
+      if (delta > 2 && wasNearBottom && footer.contains(document.activeElement)) {
+        vp.scrollTop += delta
+      }
+    }
+    check()
+    const ro = new ResizeObserver(check)
+    ro.observe(footer)
+    ro.observe(vp)
+    return () => ro.disconnect()
+  }, [isEmpty])
+
   // C13-10: Monotone initial empty-chat -> bottom footer docking (<= 220 ms, zero overshoot).
   useLayoutEffect(() => {
     const origin = takeLaunch('composer-dock')
@@ -425,9 +457,11 @@ const ThreadRoot: FC<{
             ref={footerRef}
             // Covers the messages scrolling under it, a hosted App's included.
             data-runtime-occluder=""
+            data-tall-draft={tallDraft ? 'true' : undefined}
             className={cn(
               'appearance-composer-track aui-thread-viewport-footer flex flex-col overflow-visible pb-4 md:pb-6',
-              !isEmpty && 'sticky bottom-0 mt-auto',
+              !isEmpty && 'mt-auto',
+              !isEmpty && !tallDraft && 'sticky bottom-0',
               // Pinned to the sheet's bottom edge, it covers the messages
               // scrolling under it with the stretch of gradient it sits on;
               // under a glass composer it is clear, so the glass frosts them.

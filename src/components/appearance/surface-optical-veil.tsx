@@ -13,7 +13,7 @@
 //    (Firefox, Safari) or during silhouette diagnostics, while leaving foreground DOM text untouched.
 
 import { useTheme } from 'next-themes'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { isVisible, onLifeFrame } from '@/components/life/frames'
 import { useAppearance, useScopedAppearance } from '@/lib/appearance'
@@ -407,6 +407,24 @@ function sampleDomStackPremulLinearAtPoint(
             ? [0.25, 0.27, 0.3]
             : [0.76, 0.78, 0.82]
       layers.push({ encodedRgb: diagramRgb, alpha: 0.45 * elOpacity })
+    } else if (bgAlpha <= 0.03) {
+      let hasDirectText = false
+      for (let ci = 0; ci < hit.childNodes.length; ci++) {
+        const cn = hit.childNodes[ci]
+        if (cn && cn.nodeType === 3 && cn.textContent && cn.textContent.trim().length > 0) {
+          hasDirectText = true
+          break
+        }
+      }
+      if (hasDirectText) {
+        const parsedTextInk = parseCssColorRgba(cs.color)
+        if (parsedTextInk[3] > 0.05) {
+          layers.push({
+            encodedRgb: [parsedTextInk[0], parsedTextInk[1], parsedTextInk[2]],
+            alpha: 0.42 * parsedTextInk[3] * elOpacity,
+          })
+        }
+      }
     }
 
     if (opaqueStop) break
@@ -1186,6 +1204,7 @@ export function SurfaceOpticalLayer({
   backdropObstacles?: readonly BackdropObstacle[]
 }) {
   const { resolvedTheme } = useTheme()
+  const rimGradId = useId().replace(/[^A-Za-z0-9_-]/g, '')
   const appearance = useScopedAppearance()
   const nativeCornerShape = useAppearance(
     (s) => s.environment.nativeCornerShapeSupported,
@@ -1390,25 +1409,34 @@ export function SurfaceOpticalLayer({
     useSvgSquircleFallback && Boolean(outerPath) && !isLiquidSurface
 
   const shadowScale = roleTuning?.shadowScale ?? 1
+  const needsExternalClippedBackdrop =
+    useSvgSquircleFallback &&
+    Boolean(outerPath) &&
+    (material === 'glass' || material === 'liquid')
 
   useLayoutEffect(() => {
     const el = resolveHostElement()
-    if (!el || !clipHostToSuperellipse) return
+    if (!el || (!clipHostToSuperellipse && !needsExternalClippedBackdrop)) return
     const prevClipPath = el.style.clipPath
     const prevBorderRadius = el.style.borderRadius
     const prevBorderColor = el.style.borderColor
+    const prevBackdropFilter = el.style.backdropFilter
     const computedShadow = window.getComputedStyle(el).boxShadow
     const hadVisibleShadow =
+      clipHostToSuperellipse &&
       Boolean(computedShadow) &&
       computedShadow !== 'none' &&
       shadowScale > 0.01 &&
       (material === 'glass' || material === 'paper' || material === 'flat')
 
-    el.style.clipPath = `path("${outerPath}")`
-    el.style.borderRadius = '0px'
-    el.style.borderColor = 'transparent'
+    if (clipHostToSuperellipse) {
+      el.style.clipPath = `path("${outerPath}")`
+      el.style.borderRadius = '0px'
+      el.style.borderColor = 'transparent'
+    }
 
     let shadowUnderlay: SVGSVGElement | null = null
+    let backdropUnderlay: HTMLDivElement | null = null
     const parent = el.parentElement
     if (hadVisibleShadow && parent) {
       const svgNs = 'http://www.w3.org/2000/svg'
@@ -1418,9 +1446,9 @@ export function SurfaceOpticalLayer({
       shadowUnderlay.setAttribute('width', `${size.width}`)
       shadowUnderlay.setAttribute('height', `${size.height}`)
       shadowUnderlay.setAttribute('viewBox', `0 0 ${size.width} ${size.height}`)
-      const alpha = (mode === 'dark' ? 0.34 : 0.14) * shadowScale
-      const blur = Math.round(16 * Math.max(0.4, shadowScale))
-      const offsetY = Math.round(8 * Math.max(0.4, shadowScale))
+      const alpha = (mode === 'dark' ? 0.20 : 0.08) * shadowScale
+      const blur = Math.round(14 * Math.max(0.4, shadowScale))
+      const offsetY = Math.round(5 * Math.max(0.4, shadowScale))
       Object.assign(shadowUnderlay.style, {
         position: 'absolute',
         left: `${el.offsetLeft}px`,
@@ -1434,33 +1462,65 @@ export function SurfaceOpticalLayer({
       })
       const p = document.createElementNS(svgNs, 'path')
       p.setAttribute('d', outerPath)
-      p.setAttribute('fill', mode === 'dark' ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.06)')
+      p.setAttribute('fill', mode === 'dark' ? 'rgba(0,0,0,0.14)' : 'rgba(0,0,0,0.035)')
       shadowUnderlay.appendChild(p)
       parent.insertBefore(shadowUnderlay, el)
+    }
+
+    if (needsExternalClippedBackdrop && parent) {
+      // Mount backdrop-filter OUTSIDE `el`'s `isolation: isolate` Backdrop Root
+      // (W3C Filter Effects L2). Use `borderRadius: R` rather than `clip-path: path(...)`
+      // on the backdrop-filter element itself because Gecko WebRender skips backdrop
+      // blur when an SVG `path()` clip-path is attached directly to the blur node, and
+      // on [0, 1]^2 `u^2 + v^2 <= 1 => u^4 + v^4 <= 1` so circular radius R sits strictly
+      // inside the n=4 superellipse contour without leaking outside the corners.
+      backdropUnderlay = document.createElement('div')
+      backdropUnderlay.setAttribute('aria-hidden', 'true')
+      backdropUnderlay.setAttribute('data-squircle-liquid-backdrop', '')
+      const effectiveRadiusPx = Math.max(
+        0,
+        Number(cornerGeom.effectiveRadiiPx.topLeft.toFixed(2)),
+      )
+      const blurExpr =
+        material === 'liquid'
+          ? 'blur(var(--liquid-see-blur, 18px)) saturate(1.2)'
+          : 'blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 1.25))'
+      Object.assign(backdropUnderlay.style, {
+        position: 'absolute',
+        left: `${el.offsetLeft}px`,
+        top: `${el.offsetTop}px`,
+        width: `${size.width}px`,
+        height: `${size.height}px`,
+        pointerEvents: 'none',
+        zIndex: '0',
+        borderRadius: `${effectiveRadiusPx}px`,
+        backdropFilter: blurExpr,
+        WebkitBackdropFilter: blurExpr,
+      })
+      el.style.backdropFilter = 'none'
+      parent.insertBefore(backdropUnderlay, el)
     }
 
     return () => {
       el.style.clipPath = prevClipPath
       el.style.borderRadius = prevBorderRadius
       el.style.borderColor = prevBorderColor
+      el.style.backdropFilter = prevBackdropFilter
       shadowUnderlay?.remove()
+      backdropUnderlay?.remove()
     }
   }, [
     hostRef,
     clipHostToSuperellipse,
+    needsExternalClippedBackdrop,
     outerPath,
+    cornerGeom.effectiveRadiiPx.topLeft,
     size.width,
     size.height,
     material,
     mode,
     shadowScale,
   ])
-
-  // On live WebGL `liquid` glass when native `corner-shape: squircle` is absent, move CSS
-  // `backdrop-filter` onto a clipped inner plane so circular `border-radius` never leaks
-  // outside the WebGL n=4 superellipse corners while keeping outer ambient `box-shadow` unclipped.
-  const useClippedLiquidBackdrop =
-    isLiquidSurface && useSvgSquircleFallback && Boolean(outerPath)
 
   const initialGridDims = useMemo(
     () => resolveVeilGridDimensions(size.width, size.height),
@@ -1486,19 +1546,6 @@ export function SurfaceOpticalLayer({
         aria-hidden="true"
         style={{ display: 'none' }}
       />
-      {useClippedLiquidBackdrop ? (
-        <div
-          aria-hidden="true"
-          data-squircle-liquid-backdrop=""
-          className="pointer-events-none absolute inset-0"
-          style={{
-            zIndex: -2,
-            clipPath: `path("${outerPath}")`,
-            backdropFilter: 'blur(var(--liquid-see-blur, 6px))',
-            WebkitBackdropFilter: 'blur(var(--liquid-see-blur, 6px))',
-          }}
-        />
-      ) : null}
       {showVeil ? (
         <canvas
           ref={veilCanvasRef}
@@ -1526,6 +1573,29 @@ export function SurfaceOpticalLayer({
           className="pointer-events-none absolute inset-0 overflow-visible"
           style={{ zIndex: 0 }}
         >
+          <defs>
+            <linearGradient
+              id={`cdf-rim-${rimGradId}`}
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="1"
+            >
+              {mode === 'dark' ? (
+                <>
+                  <stop offset="0%" stopColor="rgba(255, 255, 255, 0.24)" />
+                  <stop offset="32%" stopColor="rgba(255, 255, 255, 0.13)" />
+                  <stop offset="100%" stopColor="rgba(255, 255, 255, 0.08)" />
+                </>
+              ) : (
+                <>
+                  <stop offset="0%" stopColor="rgba(15, 23, 42, 0.11)" />
+                  <stop offset="50%" stopColor="rgba(15, 23, 42, 0.14)" />
+                  <stop offset="100%" stopColor="rgba(15, 23, 42, 0.18)" />
+                </>
+              )}
+            </linearGradient>
+          </defs>
           {opticalDiagnostic === 'silhouette' ? (
             <path d={outerPath} fill="var(--surface-composer)" />
           ) : null}
@@ -1534,7 +1604,7 @@ export function SurfaceOpticalLayer({
               data-squircle-contour-stroke=""
               d={strokePath}
               fill="none"
-              stroke="var(--cdf-squircle-stroke, var(--line-control))"
+              stroke={`var(--cdf-squircle-stroke, url(#cdf-rim-${rimGradId}))`}
               strokeWidth={borderPx}
             />
           ) : null}

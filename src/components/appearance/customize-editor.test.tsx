@@ -41,7 +41,7 @@ describe('CDF 1.3 Three Entry Points, One Editor (C13-01, C13-02, C13-04, V11)',
     await cleanup()
   })
 
-  test('Settings -> Appearance renders all 9 mandatory C13-02 groups and runs volatile preview + save', async () => {
+  test('Settings -> Appearance renders all 9 mandatory C13-02 groups and previews automatically with Save and Cancel', async () => {
     const { container } = await render(<AppearanceSettings />)
 
     for (const groupId of [
@@ -61,23 +61,17 @@ describe('CDF 1.3 Three Entry Points, One Editor (C13-01, C13-02, C13-04, V11)',
     }
 
     const beforeStorage = window.localStorage.getItem(APPEARANCE_STORAGE_KEY)
-    const previewBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Preview edits safely'),
-    )!
-    expect(previewBtn).toBeDefined()
-    await click(previewBtn)
-    expect(useAppearance.getState().previewTransaction).not.toBeNull()
+    expect(useAppearance.getState().previewTransaction).toBeNull()
 
-    // Change corner shape to Round during preview: localStorage stays untouched until Save!
+    // Editing a control engages volatile preview automatically without writing to localStorage
     const cornersSection = container.querySelector(
       '[data-cdf-control-group="corners"]',
     )!
     const roundBtn = [...cornersSection.querySelectorAll('button')].find(
-      (b) =>
-        b.getAttribute('aria-label') === 'Round' ||
-        b.textContent?.trim() === 'Round',
+      (b) => b.getAttribute('aria-label') === 'Round',
     )!
     await click(roundBtn)
+    expect(useAppearance.getState().previewTransaction).not.toBeNull()
     expect(
       useAppearance.getState().appearance.corners.composerCornerRecipe.shape,
     ).toBe('round')
@@ -85,7 +79,19 @@ describe('CDF 1.3 Three Entry Points, One Editor (C13-01, C13-02, C13-04, V11)',
       beforeStorage,
     )
 
-    // Save commits the transaction to localStorage
+    // Cancel discards the automatic preview without touching localStorage
+    const cancelBtn = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === 'Cancel',
+    )!
+    await click(cancelBtn)
+    expect(useAppearance.getState().previewTransaction).toBeNull()
+    expect(
+      useAppearance.getState().appearance.corners.composerCornerRecipe.shape,
+    ).toBe('squircle')
+
+    // Edit again and click Save to commit to localStorage
+    await click(roundBtn)
+    expect(useAppearance.getState().previewTransaction).not.toBeNull()
     const saveBtn = [...container.querySelectorAll('button')].find(
       (b) => b.textContent?.trim() === 'Save',
     )!
@@ -95,6 +101,41 @@ describe('CDF 1.3 Three Entry Points, One Editor (C13-01, C13-02, C13-04, V11)',
       window.localStorage.getItem(APPEARANCE_STORAGE_KEY)!,
     )
     expect(committed.state.overrides.corners.shape).toBe('round')
+  })
+
+  test('Contextual right inspector exposes composer shape, radius, material and draft typeface above the fold', async () => {
+    Object.defineProperty(window, 'innerWidth', {
+      value: 1440,
+      configurable: true,
+      writable: true,
+    })
+    window.dispatchEvent(new Event('resize'))
+
+    const trigger = document.createElement('div')
+    trigger.setAttribute('data-appearance-part', 'composer')
+    document.body.appendChild(trigger)
+    useCustomizeUi.getState().openCustomizeForElement(trigger)
+
+    const { container } = await render(<CustomizeInspectorHost />)
+    const contextual = container.querySelector(
+      '[data-contextual-target-controls="composer"]',
+    )
+    expect(contextual).not.toBeNull()
+    expect(
+      contextual?.querySelector('button[aria-label="Squircle"]'),
+    ).not.toBeNull()
+    expect(
+      contextual?.querySelector('input[aria-label="Composer corner radius"]'),
+    ).not.toBeNull()
+    expect(
+      contextual?.querySelector('[aria-label="Composer material"]'),
+    ).not.toBeNull()
+    expect(contextual?.textContent).toContain('Draft typeface')
+    expect(contextual?.textContent).toContain('Manrope')
+    expect(contextual?.textContent).not.toContain('Smooth continuous curve')
+
+    useCustomizeUi.getState().closeCustomize()
+    trigger.remove()
   })
 
   test('Customize this docks on outer right on desktop, switches to temporary sheet at 320px, and restores focus', async () => {

@@ -240,12 +240,14 @@ function InteractiveCornerPad({
   exponent,
   onSelectShape,
   onChangeRadius,
+  compact = false,
 }: {
   shape: CornerShapeKind
   radiusPx: number
   exponent: number
   onSelectShape: (shape: CornerShapeKind) => void
   onChangeRadius: (radiusPx: number) => void
+  compact?: boolean
 }) {
   const padRef = useRef<HTMLDivElement | null>(null)
   const draggingRef = useRef(false)
@@ -253,17 +255,17 @@ function InteractiveCornerPad({
   const previewPath = useMemo(
     () =>
       buildSuperellipseBoxSvgPath(
-        220,
-        88,
+        164,
+        compact ? 56 : 68,
         {
           shape,
-          radiusPx: Math.min(36, effectiveRadius),
+          radiusPx: Math.min(28, effectiveRadius),
           exponent: shape === 'round' ? 2 : exponent,
         },
         1,
         14,
       ),
-    [shape, effectiveRadius, exponent],
+    [shape, effectiveRadius, exponent, compact],
   )
 
   const updateFromPointer = (clientX: number, clientY: number) => {
@@ -276,16 +278,16 @@ function InteractiveCornerPad({
     onChangeRadius(diagPx)
   }
 
-  const handleOffset = Math.min(36, Math.max(4, effectiveRadius * 0.85))
+  const handleOffset = Math.min(28, Math.max(4, effectiveRadius * 0.7))
 
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="grid grid-cols-3 gap-2">
+    <div className="flex flex-col gap-2">
+      <div className="grid grid-cols-3 gap-1.5">
         {(
           [
-            { id: 'squircle' as const, label: 'Squircle', desc: 'Smooth continuous curve' },
-            { id: 'round' as const, label: 'Round', desc: 'Classic circular arc' },
-            { id: 'square' as const, label: 'Square', desc: 'Crisp right angle' },
+            { id: 'squircle' as const, label: 'Squircle' },
+            { id: 'round' as const, label: 'Round' },
+            { id: 'square' as const, label: 'Square' },
           ] as const
         ).map((item) => {
           const active = shape === item.id
@@ -297,7 +299,7 @@ function InteractiveCornerPad({
               aria-label={item.label}
               aria-pressed={active}
               onClick={() => onSelectShape(item.id)}
-              className={`flex flex-col items-start gap-1.5 rounded-lg border p-2.5 text-left transition-colors ${
+              className={`flex flex-col items-center gap-1.5 rounded-lg border px-2 py-2 text-center transition-colors ${
                 active
                   ? 'border-focus bg-surface-selected text-ink shadow-xs'
                   : 'border-separator bg-background/70 text-ink-muted hover:bg-surface-hover hover:text-ink'
@@ -312,10 +314,7 @@ function InteractiveCornerPad({
                   strokeWidth="1.5"
                 />
               </svg>
-              <div>
-                <div className="text-xs font-medium text-ink">{item.label}</div>
-                <div className="text-[11px] text-ink-muted">{item.desc}</div>
-              </div>
+              <span className="text-xs font-medium text-ink">{item.label}</span>
             </button>
           )
         })}
@@ -323,6 +322,21 @@ function InteractiveCornerPad({
 
       <div
         ref={padRef}
+        role="slider"
+        tabIndex={0}
+        aria-label="Drag corner radius"
+        aria-valuemin={0}
+        aria-valuemax={40}
+        aria-valuenow={effectiveRadius}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+            e.preventDefault()
+            onChangeRadius(Math.min(40, effectiveRadius + 1))
+          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+            e.preventDefault()
+            onChangeRadius(Math.max(0, effectiveRadius - 1))
+          }
+        }}
         onPointerDown={(e) => {
           draggingRef.current = true
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -338,14 +352,16 @@ function InteractiveCornerPad({
         onPointerCancel={() => {
           draggingRef.current = false
         }}
-        className="relative flex h-24 w-full cursor-nwse-resize select-none items-center justify-between overflow-hidden rounded-lg border border-separator bg-surface-raised/50 px-4"
+        className={`relative flex w-full cursor-nwse-resize select-none items-center justify-between gap-2 overflow-hidden rounded-lg border border-separator bg-surface-raised/50 px-3 ${
+          compact ? 'h-16' : 'h-20'
+        }`}
       >
         <svg
-          width="220"
-          height="88"
-          viewBox="0 0 220 88"
+          width="164"
+          height={compact ? 56 : 68}
+          viewBox={`0 0 164 ${compact ? 56 : 68}`}
           aria-hidden="true"
-          className="pointer-events-none shrink-0"
+          className="pointer-events-none max-w-[68%] shrink"
         >
           <path
             d={previewPath}
@@ -357,18 +373,13 @@ function InteractiveCornerPad({
           <circle
             cx={6 + handleOffset * 0.55}
             cy={6 + handleOffset * 0.55}
-            r="5"
+            r="4.5"
             fill="var(--redwood, #c85a32)"
           />
         </svg>
-        <div className="pointer-events-none text-right text-xs">
-          <div className="font-medium text-ink">
-            Drag to shape corner · {effectiveRadius} px
-          </div>
-          <div className="mt-0.5 text-[11px] text-ink-muted">
-            Pull diagonally to round or sharpen
-          </div>
-        </div>
+        <span className="pointer-events-none shrink-0 text-xs font-medium tabular-nums text-ink">
+          {effectiveRadius} px
+        </span>
       </div>
     </div>
   )
@@ -443,6 +454,7 @@ function ControlRowHeader({
   onInspect,
   resetPath,
   scope,
+  onBeforeMutate,
 }: {
   title: string
   description?: string
@@ -450,6 +462,7 @@ function ControlRowHeader({
   onInspect: (controlId: string) => void
   resetPath?: string
   scope: AppearanceScopeTarget
+  onBeforeMutate?: () => void
 }) {
   const resetOverrideKey = useAppearance((s) => s.resetOverrideKey)
   return (
@@ -472,7 +485,10 @@ function ControlRowHeader({
           <button
             type="button"
             aria-label={`Reset ${title}`}
-            onClick={() => resetOverrideKey(resetPath, scope)}
+            onClick={() => {
+              onBeforeMutate?.()
+              resetOverrideKey(resetPath, scope)
+            }}
             className="rounded px-1.5 py-0.5 text-[11px] text-redwood-ink hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus"
           >
             Reset
@@ -683,18 +699,47 @@ export function AppearanceEditorControls({
     targetContext,
   ])
 
-  const applyOverrides = (patch: AppearanceOverrides) =>
+  const ensurePreview = () => {
+    if (!useAppearance.getState().previewTransaction) {
+      savedThemeBeforePreviewRef.current = theme
+      previewThemeCandidateRef.current = undefined
+      beginPreview()
+    }
+  }
+
+  const applyOverrides = (patch: AppearanceOverrides) => {
+    ensurePreview()
     rawSetOverrides(patch, activeScope)
+  }
 
   const applyTypographyParent = (
     parent: 'main' | 'human' | 'code',
     family: string,
-  ) => rawSetTypographyParent(parent, family, activeScope)
+  ) => {
+    ensurePreview()
+    rawSetTypographyParent(parent, family, activeScope)
+  }
 
   const applyTypographyLeafRole = (
     role: TypographyLeafRole,
     override: TypographyLeafOverride | null,
-  ) => rawSetTypographyLeafRole(role, override, activeScope)
+  ) => {
+    ensurePreview()
+    rawSetTypographyLeafRole(role, override, activeScope)
+  }
+
+  const handleResetOverrideKey = (path: string, scope: AppearanceScopeTarget) => {
+    ensurePreview()
+    resetOverrideKey(path, scope)
+  }
+
+  const handleResetControlGroup = (
+    group: CdfControlGroup,
+    scope: AppearanceScopeTarget,
+  ) => {
+    ensurePreview()
+    resetControlGroup(group, scope)
+  }
 
   const typo = appearance.cdfProfile.typographyHierarchy
 
@@ -783,129 +828,114 @@ export function AppearanceEditorControls({
 
   const scopeIdentitySummary =
     activeScope.level === 'this-workspace'
-      ? 'This project only'
+      ? 'This workspace'
       : activeScope.level === 'surface-family'
         ? targetDef.surfaceFamilyLabel
         : activeScope.level === 'this-view'
-          ? `Only this ${targetDef.label.toLowerCase()}`
-          : 'Everywhere'
+          ? 'This view'
+          : 'All workspaces'
 
   const currentRoleTuning = appearance.materialTuning[tuningSurfaceRole]
   const lobePadDraggingRef = useRef(false)
+  const [showAllCompactGroups, setShowAllCompactGroups] = useState(false)
 
   return (
     <div
       data-appearance-unified-editor=""
       data-active-scope-level={activeScope.level}
-      className="flex min-w-0 flex-col gap-4"
+      className="flex min-w-0 flex-col gap-3"
     >
-      {/* 1. Preview & Save Bar */}
-      <div
-        data-appearance-preview-bar=""
-        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-surface-raised/70 p-2.5"
-      >
-        <div className="min-w-0">
-          <p data-appearance-recipe="ui.label" className="font-medium text-ink">
-            {previewTx
-              ? previewTx.compareWithSaved
-                ? 'Comparing with your saved look'
-                : 'Previewing unsaved changes'
-              : 'Current look'}
-          </p>
-          <p data-appearance-recipe="metadata" className="text-ink-muted">
-            {previewTx
-              ? `${previewTx.undoStack.length} change(s) ready — other tabs stay on your saved look until you click Save.`
-              : `Saved style: ${activeProfileLabel}`}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {!previewTx ? (
+      {/* 1. Automatic Transactional Preview Bar (shown automatically when editing) */}
+      {previewTx ? (
+        <div
+          data-appearance-preview-bar=""
+          className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-focus/45 bg-surface-raised/95 p-2.5 shadow-xs backdrop-blur-sm"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              data-appearance-recipe="ui.label"
+              className="font-medium text-ink"
+            >
+              {previewTx.compareWithSaved ? 'Saved view' : 'Unsaved preview'}
+            </span>
+            <span
+              data-scope-target-badge={activeScope.level}
+              className="rounded bg-background px-1.5 py-0.5 text-[11px] font-medium text-ink-muted ring-1 ring-separator"
+            >
+              {scopeIdentitySummary}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={previewTx.undoStack.length === 0}
+              onClick={undoPreview}
+            >
+              Undo
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={previewTx.redoStack.length === 0}
+              onClick={redoPreview}
+            >
+              Redo
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-pressed={previewTx.compareWithSaved}
+              onClick={() => {
+                const nextCompare = !previewTx.compareWithSaved
+                setCompareWithSaved(nextCompare)
+                if (
+                  nextCompare &&
+                  savedThemeBeforePreviewRef.current &&
+                  previewThemeCandidateRef.current
+                ) {
+                  setTheme(savedThemeBeforePreviewRef.current)
+                } else if (
+                  !nextCompare &&
+                  previewThemeCandidateRef.current
+                ) {
+                  setTheme(previewThemeCandidateRef.current)
+                }
+              }}
+            >
+              {previewTx.compareWithSaved ? 'Preview' : 'Compare'}
+            </Button>
             <Button
               size="sm"
               variant="outline"
               onClick={() => {
-                savedThemeBeforePreviewRef.current = theme
+                if (
+                  savedThemeBeforePreviewRef.current &&
+                  previewThemeCandidateRef.current
+                ) {
+                  setTheme(savedThemeBeforePreviewRef.current)
+                }
+                savedThemeBeforePreviewRef.current = undefined
                 previewThemeCandidateRef.current = undefined
-                beginPreview()
+                cancelPreview()
               }}
             >
-              Preview edits safely
+              Cancel
             </Button>
-          ) : (
-            <>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={previewTx.undoStack.length === 0}
-                onClick={undoPreview}
-              >
-                Undo
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={previewTx.redoStack.length === 0}
-                onClick={redoPreview}
-              >
-                Redo
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                aria-pressed={previewTx.compareWithSaved}
-                onClick={() => {
-                  const nextCompare = !previewTx.compareWithSaved
-                  setCompareWithSaved(nextCompare)
-                  if (
-                    nextCompare &&
-                    savedThemeBeforePreviewRef.current &&
-                    previewThemeCandidateRef.current
-                  ) {
-                    setTheme(savedThemeBeforePreviewRef.current)
-                  } else if (
-                    !nextCompare &&
-                    previewThemeCandidateRef.current
-                  ) {
-                    setTheme(previewThemeCandidateRef.current)
-                  }
-                }}
-              >
-                {previewTx.compareWithSaved
-                  ? 'Resume preview'
-                  : 'Compare with saved'}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  if (
-                    savedThemeBeforePreviewRef.current &&
-                    previewThemeCandidateRef.current
-                  ) {
-                    setTheme(savedThemeBeforePreviewRef.current)
-                  }
+            <Button
+              size="sm"
+              onClick={() => {
+                if (commitPreview()) {
                   savedThemeBeforePreviewRef.current = undefined
                   previewThemeCandidateRef.current = undefined
-                  cancelPreview()
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  if (commitPreview()) {
-                    savedThemeBeforePreviewRef.current = undefined
-                    previewThemeCandidateRef.current = undefined
-                  }
-                }}
-              >
-                Save
-              </Button>
-            </>
-          )}
+                }
+              }}
+            >
+              Save
+            </Button>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* Concurrent cross-tab conflict alert (C13-04, V09) */}
       {conflictNotice ? (
@@ -991,25 +1021,17 @@ export function AppearanceEditorControls({
         </div>
       ) : null}
 
-      {/* 2. Search, Scope, Target Jump & Everyday/Advanced Controls Bar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          type="search"
-          aria-label="Search appearance controls"
-          placeholder="Search fonts, corners, glass, light, voice…"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.currentTarget.value)}
-          className="min-w-44 flex-1 rounded-md border border-control bg-background px-2.5 py-1.5 text-xs text-ink"
-        />
+      {/* 2. Scope, Search & Advanced Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="flex items-center gap-1.5 text-xs text-ink-muted">
-          <span>Apply to:</span>
+          <span>Scope</span>
           <select
             aria-label="Customization scope"
             value={scopeLevel}
             onChange={(e) =>
               setScopeLevel(e.currentTarget.value as CustomizeScopeLevel)
             }
-            className="rounded-md border border-control bg-background px-2 py-1 text-xs text-ink"
+            className="rounded-md border border-control bg-background px-2 py-1 text-xs font-medium text-ink"
           >
             <option value="all-workspaces">All workspaces</option>
             <option value="this-workspace">This workspace</option>
@@ -1019,13 +1041,6 @@ export function AppearanceEditorControls({
             <option value="this-view">This view</option>
           </select>
         </label>
-        <span
-          data-scope-target-badge={activeScope.level}
-          className="rounded bg-surface-raised px-2 py-1 text-[11px] text-ink-muted"
-          title={scopeIdentitySummary}
-        >
-          {scopeIdentitySummary}
-        </span>
         <label className="flex items-center gap-1.5 text-xs text-ink">
           <Switch
             aria-label="Show advanced controls"
@@ -1036,18 +1051,494 @@ export function AppearanceEditorControls({
         </label>
       </div>
 
+      {/* Above-the-fold Contextual Controls when opened in the right inspector */}
+      {compact && !searchQuery.trim() ? (
+        <section
+          data-contextual-target-controls={targetId}
+          aria-label={`${targetDef.label} primary controls`}
+          className="flex flex-col gap-3 rounded-lg border border-separator bg-background/50 p-3"
+        >
+          {targetId === 'composer' ? (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <ControlRowHeader
+                  title="Shape"
+                  inspectId="corners.shape"
+                  onInspect={handleInspect}
+                  resetPath="corners.shape"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <InteractiveCornerPad
+                  compact
+                  shape={appearance.corners.shape}
+                  radiusPx={appearance.corners.composerCornerRecipe.radiusPx}
+                  exponent={appearance.corners.composerCornerRecipe.exponent}
+                  onSelectShape={(sh) =>
+                    applyOverrides({ corners: { shape: sh } })
+                  }
+                  onChangeRadius={(composerRadiusPx) =>
+                    applyOverrides({
+                      corners: {
+                        shape:
+                          appearance.corners.shape === 'square' &&
+                          composerRadiusPx > 0
+                            ? 'squircle'
+                            : appearance.corners.shape,
+                        composerRadiusPx,
+                      },
+                    })
+                  }
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Radius"
+                  inspectId="corners.composerRadiusPx"
+                  onInspect={handleInspect}
+                  resetPath="corners.composerRadiusPx"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <RangeAndNumber
+                  id="contextual-composer-radius"
+                  label="Composer corner radius"
+                  value={appearance.corners.composerCornerRecipe.radiusPx}
+                  min={0}
+                  max={40}
+                  step={1}
+                  unit="px"
+                  onChange={(composerRadiusPx) =>
+                    applyOverrides({
+                      corners: {
+                        shape:
+                          appearance.corners.shape === 'square' &&
+                          composerRadiusPx > 0
+                            ? 'squircle'
+                            : appearance.corners.shape,
+                        composerRadiusPx,
+                      },
+                    })
+                  }
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Material"
+                  inspectId="material.surfaces"
+                  onInspect={handleInspect}
+                  resetPath="materials.composer"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <SegmentedControl size="sm" aria-label="Composer material">
+                  {MATERIALS.map((mat) => (
+                    <SegmentedControlItem
+                      key={mat}
+                      size="sm"
+                      aria-pressed={appearance.materials.composer === mat}
+                      data-pressed={
+                        appearance.materials.composer === mat ? '' : undefined
+                      }
+                      onClick={() =>
+                        applyOverrides({
+                          materials: { composer: mat as Material },
+                        })
+                      }
+                    >
+                      {mat[0]!.toUpperCase() + mat.slice(1)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <ControlRowHeader
+                  title="Draft typeface"
+                  inspectId="type.humanFamily"
+                  onInspect={handleInspect}
+                  resetPath="typography.humanFamily"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <div className="grid grid-cols-3 gap-1.5">
+                  {FONT_CHOICES_SANS.map((c) => {
+                    const active = typo.parentFamilies.human === c
+                    const stack =
+                      FONT_SPECIMEN_STACKS[c] ??
+                      resolveFontFamilyStack(c, 'sans').join(', ')
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => applyTypographyParent('human', c)}
+                        style={{ fontFamily: stack }}
+                        className={`flex flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left transition-colors ${
+                          active
+                            ? 'border-focus bg-surface-selected text-ink shadow-xs'
+                            : 'border-separator bg-background/70 text-ink-muted hover:bg-surface-hover hover:text-ink'
+                        }`}
+                      >
+                        <span className="text-sm font-medium leading-tight text-ink">
+                          Aa
+                        </span>
+                        <span className="w-full truncate text-[11px]">{c}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </>
+          ) : targetId === 'assistant-response' || targetId === 'notes-editor' ? (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <ControlRowHeader
+                  title="Reading typeface"
+                  inspectId="type.mainFamily"
+                  onInspect={handleInspect}
+                  resetPath="typography.mainFamily"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <div className="grid grid-cols-3 gap-1.5">
+                  {FONT_CHOICES_SANS.map((c) => {
+                    const active = typo.parentFamilies.main === c
+                    const stack =
+                      FONT_SPECIMEN_STACKS[c] ??
+                      resolveFontFamilyStack(c, 'sans').join(', ')
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => applyTypographyParent('main', c)}
+                        style={{ fontFamily: stack }}
+                        className={`flex flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left transition-colors ${
+                          active
+                            ? 'border-focus bg-surface-selected text-ink shadow-xs'
+                            : 'border-separator bg-background/70 text-ink-muted hover:bg-surface-hover hover:text-ink'
+                        }`}
+                      >
+                        <span className="text-sm font-medium leading-tight text-ink">
+                          Aa
+                        </span>
+                        <span className="w-full truncate text-[11px]">{c}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Reading width"
+                  inspectId="reading.measureMode"
+                  onInspect={handleInspect}
+                  resetPath="readingMeasure.mode"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <SegmentedControl size="sm" aria-label="Reading width">
+                  {(['comfortable', 'wide'] as const).map((m) => (
+                    <SegmentedControlItem
+                      key={m}
+                      size="sm"
+                      aria-pressed={appearance.readingMeasure.mode === m}
+                      data-pressed={
+                        appearance.readingMeasure.mode === m ? '' : undefined
+                      }
+                      onClick={() =>
+                        applyOverrides({
+                          reading: m,
+                          readingMeasure: { mode: m },
+                        })
+                      }
+                    >
+                      {m[0]!.toUpperCase() + m.slice(1)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Text scale"
+                  inspectId="type.scale.content"
+                  onInspect={handleInspect}
+                  resetPath="scales.content"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <RangeAndNumber
+                  id="contextual-content-scale"
+                  label="Content text scale"
+                  value={appearance.scales.content}
+                  min={0.75}
+                  max={2}
+                  step={0.05}
+                  unit="×"
+                  onChange={(v) => applyOverrides({ scales: { content: v } })}
+                />
+              </div>
+            </>
+          ) : targetId === 'navigation' || targetId === 'menus-popovers' ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Material"
+                  inspectId="material.surfaces"
+                  onInspect={handleInspect}
+                  resetPath="materials.navigation"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <SegmentedControl size="sm" aria-label="Sidebar material">
+                  {MATERIALS.map((mat) => (
+                    <SegmentedControlItem
+                      key={mat}
+                      size="sm"
+                      aria-pressed={appearance.materials.navigation === mat}
+                      data-pressed={
+                        appearance.materials.navigation === mat ? '' : undefined
+                      }
+                      onClick={() =>
+                        applyOverrides({
+                          materials: { navigation: mat as Material },
+                        })
+                      }
+                    >
+                      {mat[0]!.toUpperCase() + mat.slice(1)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Width"
+                  inspectId="geometry.paneWidths"
+                  onInspect={handleInspect}
+                  resetPath="geometry.navigationWidthPx"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <RangeAndNumber
+                  id="contextual-nav-width"
+                  label="Navigation sidebar width"
+                  value={appearance.geometry.navigationWidthPx}
+                  min={180}
+                  max={420}
+                  step={8}
+                  unit="px"
+                  onChange={(navigationWidthPx) =>
+                    applyOverrides({ geometry: { navigationWidthPx } })
+                  }
+                />
+              </div>
+            </>
+          ) : targetId === 'code-terminal' || targetId === 'charts-artifacts' ? (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <ControlRowHeader
+                  title="Code typeface"
+                  inspectId="type.codeFamily"
+                  onInspect={handleInspect}
+                  resetPath="typography.codeFamily"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <div className="grid grid-cols-3 gap-1.5">
+                  {FONT_CHOICES_MONO.map((c) => {
+                    const active = typo.parentFamilies.code === c
+                    const stack =
+                      FONT_SPECIMEN_STACKS[c] ??
+                      resolveFontFamilyStack(c, 'mono').join(', ')
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => applyTypographyParent('code', c)}
+                        style={{ fontFamily: stack }}
+                        className={`flex flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left transition-colors ${
+                          active
+                            ? 'border-focus bg-surface-selected text-ink shadow-xs'
+                            : 'border-separator bg-background/70 text-ink-muted hover:bg-surface-hover hover:text-ink'
+                        }`}
+                      >
+                        <span className="text-sm font-medium leading-tight text-ink">
+                          01
+                        </span>
+                        <span className="w-full truncate text-[11px]">{c}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Code scale"
+                  inspectId="type.scale.code"
+                  onInspect={handleInspect}
+                  resetPath="scales.code"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <RangeAndNumber
+                  id="contextual-code-scale"
+                  label="Code scale"
+                  value={appearance.scales.code}
+                  min={0.75}
+                  max={2}
+                  step={0.05}
+                  unit="×"
+                  onChange={(v) => applyOverrides({ scales: { code: v } })}
+                />
+              </div>
+            </>
+          ) : targetId === 'user-message' ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Material"
+                  inspectId="material.surfaces"
+                  onInspect={handleInspect}
+                  resetPath="materials.user-message"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <SegmentedControl size="sm" aria-label="Message bubble material">
+                  {MATERIALS.map((mat) => (
+                    <SegmentedControlItem
+                      key={mat}
+                      size="sm"
+                      aria-pressed={appearance.materials['user-message'] === mat}
+                      data-pressed={
+                        appearance.materials['user-message'] === mat
+                          ? ''
+                          : undefined
+                      }
+                      onClick={() =>
+                        applyOverrides({
+                          materials: { 'user-message': mat as Material },
+                        })
+                      }
+                    >
+                      {mat[0]!.toUpperCase() + mat.slice(1)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <ControlRowHeader
+                  title="Writing typeface"
+                  inspectId="type.humanFamily"
+                  onInspect={handleInspect}
+                  resetPath="typography.humanFamily"
+                  scope={activeScope}
+                  onBeforeMutate={ensurePreview}
+                />
+                <div className="grid grid-cols-3 gap-1.5">
+                  {FONT_CHOICES_SANS.map((c) => {
+                    const active = typo.parentFamilies.human === c
+                    const stack =
+                      FONT_SPECIMEN_STACKS[c] ??
+                      resolveFontFamilyStack(c, 'sans').join(', ')
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => applyTypographyParent('human', c)}
+                        style={{ fontFamily: stack }}
+                        className={`flex flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left transition-colors ${
+                          active
+                            ? 'border-focus bg-surface-selected text-ink shadow-xs'
+                            : 'border-separator bg-background/70 text-ink-muted hover:bg-surface-hover hover:text-ink'
+                        }`}
+                      >
+                        <span className="text-sm font-medium leading-tight text-ink">
+                          Aa
+                        </span>
+                        <span className="w-full truncate text-[11px]">{c}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="grid grid-cols-2 gap-1.5">
+              {Object.values(BUILTIN_THEME_FIELD_PRESETS).map((p) => {
+                const active = appearance.backgroundFields.presetId === p.id
+                const proj =
+                  PRESET_BG_SWATCHES[p.id]?.[editBgMode] ??
+                  themeFieldToCssProjection(p.light)
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      applyOverrides({
+                        backgroundField: {
+                          presetId: p.id as ThemeFieldPresetId,
+                        },
+                      })
+                    }
+                    className={`flex flex-col gap-1 rounded-lg border p-2 text-left transition-colors ${
+                      active
+                        ? 'border-focus bg-surface-selected shadow-xs'
+                        : 'border-separator bg-background/60 hover:bg-surface-hover'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        backgroundColor: proj.backgroundColor,
+                        backgroundImage:
+                          proj.backgroundImage === 'none'
+                            ? undefined
+                            : proj.backgroundImage,
+                      }}
+                      className="block h-8 w-full rounded border border-separator/60"
+                    />
+                    <span className="truncate text-xs font-medium text-ink">
+                      {p.label}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          aria-label="Search appearance controls"
+          placeholder="Search controls…"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.currentTarget.value)}
+          className="min-w-40 flex-1 rounded-md border border-control bg-background px-2.5 py-1.5 text-xs text-ink"
+        />
+        {compact && !searchQuery.trim() ? (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={showAllCompactGroups}
+            onClick={() => setShowAllCompactGroups((cur) => !cur)}
+          >
+            {showAllCompactGroups ? 'Fewer groups' : 'All groups'}
+          </Button>
+        ) : null}
+      </div>
+
       {/* Target jump from Settings -> live workspace */}
       {showTargetJump && !compact ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-background/60 p-2.5 text-xs">
-          <div>
-            <span className="font-medium text-ink">
-              Edit a surface in place:{' '}
-            </span>
-            <span className="text-ink-muted">
-              Outlines the surface you pick and opens these controls beside your
-              conversation.
-            </span>
-          </div>
+          <span className="font-medium text-ink">Edit in workspace</span>
           <div className="flex flex-wrap items-center gap-1.5">
             <select
               aria-label="Target element to customize"
@@ -1068,7 +1559,7 @@ export function AppearanceEditorControls({
               variant="outline"
               onClick={() => openCustomizeForTargetId(targetId)}
             >
-              Customize in workspace
+              Open inspector
             </Button>
           </div>
         </div>
@@ -1114,7 +1605,7 @@ export function AppearanceEditorControls({
                 <button
                   type="button"
                   aria-label={`Remove ${item.path} override from ${item.scopeBadge}`}
-                  onClick={() => resetOverrideKey(item.path, item.scope)}
+                  onClick={() => handleResetOverrideKey(item.path, item.scope)}
                   className="ml-0.5 font-semibold text-redwood-ink hover:underline"
                 >
                   ×
@@ -1133,8 +1624,8 @@ export function AppearanceEditorControls({
         />
       ) : null}
 
-      {/* Compact group tabs for outer-right Customize inspector */}
-      {compact && !searchQuery.trim() ? (
+      {/* Compact group tabs for outer-right Customize inspector when expanded */}
+      {compact && showAllCompactGroups && !searchQuery.trim() ? (
         <div
           role="tablist"
           aria-label="Appearance control groups"
@@ -1166,7 +1657,8 @@ export function AppearanceEditorControls({
       ) : null}
 
       {/* 3. All 9 Mandatory C13-02 Control Groups */}
-      {visibleGroups.map((group) => (
+      {(!compact || showAllCompactGroups || Boolean(searchQuery.trim())) &&
+        visibleGroups.map((group) => (
         <section
           key={group.id}
           data-cdf-control-group={group.id}
@@ -1174,26 +1666,18 @@ export function AppearanceEditorControls({
           className="flex flex-col gap-3 rounded-lg border border-separator bg-background/40 p-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator pb-2">
-            <div>
-              <h3
-                data-appearance-recipe="ui.label"
-                className="font-semibold text-ink"
-              >
-                {group.label}
-              </h3>
-              <p
-                data-appearance-recipe="metadata"
-                className="text-ink-muted"
-              >
-                {group.summary}
-              </p>
-            </div>
+            <h3
+              data-appearance-recipe="ui.label"
+              className="font-semibold text-ink"
+            >
+              {group.label}
+            </h3>
             <Button
               size="sm"
               variant="outline"
-              onClick={() => resetControlGroup(group.id, activeScope)}
+              onClick={() => handleResetControlGroup(group.id, activeScope)}
             >
-              Reset {group.label}
+              Reset
             </Button>
           </div>
 
@@ -1205,7 +1689,7 @@ export function AppearanceEditorControls({
                   {
                     role: 'main' as const,
                     controlId: 'type.mainFamily',
-                    title: 'Main font (UI, menus, Notes & responses)',
+                    title: 'Interface & response typeface',
                     choices: FONT_CHOICES_SANS,
                     customVal: customMainInput,
                     setCustomVal: setCustomMainInput,
@@ -1214,7 +1698,7 @@ export function AppearanceEditorControls({
                   {
                     role: 'human' as const,
                     controlId: 'type.humanFamily',
-                    title: 'Human font (Composer draft & sent messages)',
+                    title: 'Writing typeface',
                     choices: FONT_CHOICES_SANS,
                     customVal: customHumanInput,
                     setCustomVal: setCustomHumanInput,
@@ -1223,7 +1707,7 @@ export function AppearanceEditorControls({
                   {
                     role: 'code' as const,
                     controlId: 'type.codeFamily',
-                    title: 'Code font (Code blocks, diffs & terminal)',
+                    title: 'Code typeface',
                     choices: FONT_CHOICES_MONO,
                     customVal: customCodeInput,
                     setCustomVal: setCustomCodeInput,
@@ -1241,11 +1725,11 @@ export function AppearanceEditorControls({
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <ControlRowHeader
                         title={item.title}
-                        description={usage.summaryText}
                         inspectId={item.controlId}
                         onInspect={handleInspect}
                         resetPath={item.resetPath}
                         scope={activeScope}
+                        onBeforeMutate={ensurePreview}
                       />
                       <select
                         aria-label={item.title}
@@ -1660,11 +2144,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Reading measure"
-                  description="Calibrated character column width (separate from tool density)."
                   inspectId="reading.measureMode"
                   onInspect={handleInspect}
                   resetPath="readingMeasure.mode"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
                 <SegmentedControl size="sm" aria-label="Reading measure">
                   {(['comfortable', 'wide', 'custom'] as const).map((m) => (
@@ -1720,11 +2204,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Paragraph rhythm"
-                  description="Space between paragraphs relative to line height (default 0.75×)."
                   inspectId="reading.paragraphRhythm"
                   onInspect={handleInspect}
                   resetPath="readingMeasure.paragraphRhythm"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
                 <RangeAndNumber
                   id="reading-paragraph-rhythm"
@@ -1853,7 +2337,6 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Display mode"
-                  description="Light, dark, or follow system."
                   inspectId="color.mode"
                   onInspect={handleInspect}
                   scope={activeScope}
@@ -1866,12 +2349,11 @@ export function AppearanceEditorControls({
                       aria-pressed={theme === m}
                       data-pressed={theme === m ? '' : undefined}
                       onClick={() => {
-                        if (previewTx) {
-                          if (!savedThemeBeforePreviewRef.current) {
-                            savedThemeBeforePreviewRef.current = theme
-                          }
-                          previewThemeCandidateRef.current = m
+                        ensurePreview()
+                        if (!savedThemeBeforePreviewRef.current) {
+                          savedThemeBeforePreviewRef.current = theme
                         }
+                        previewThemeCandidateRef.current = m
                         setTheme(m)
                       }}
                     >
@@ -1918,11 +2400,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Text contrast"
-                  description="Minimum contrast between text and translucent surfaces."
                   inspectId="color.contrastTarget"
                   onInspect={handleInspect}
                   resetPath="contrastTarget"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
                 <RangeAndNumber
                   id="color-contrast-target"
@@ -2026,11 +2508,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Background style"
-                  description="Choose a quiet solid ground, classic vertical shading, or soft ambient light."
                   inspectId="background.presetId"
                   onInspect={handleInspect}
                   resetPath="backgroundField"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
                 <select
                   aria-label="Background field preset"
@@ -2101,11 +2583,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Light depth"
-                  description="Strength of background shading and ambient warmth (0 for a flat ground)."
                   inspectId="background.depth"
                   onInspect={handleInspect}
                   resetPath="backgroundField.depth"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
                 <RangeAndNumber
                   id="bg-field-depth"
@@ -2773,11 +3255,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Corner shape"
-                  description="Smooth squircle curve, classic circular arc, or crisp square corner."
                   inspectId="corners.shape"
                   onInspect={handleInspect}
                   resetPath="corners.shape"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
               </div>
 
@@ -2805,11 +3287,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Corner roundness"
-                  description="Corner radius in pixels (0 for a crisp right angle)."
                   inspectId="corners.composerRadiusPx"
                   onInspect={handleInspect}
                   resetPath="corners.composerRadiusPx"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
                 <RangeAndNumber
                   id="corners-composer-radius"
@@ -3063,15 +3545,11 @@ export function AppearanceEditorControls({
                 >
                   <ControlRowHeader
                     title={label}
-                    description={
-                      role === 'composer'
-                        ? 'Choose flat, textured paper, soft frosted glass, or refractive liquid glass.'
-                        : undefined
-                    }
                     inspectId="material.surfaces"
                     onInspect={handleInspect}
                     resetPath={`materials.${role}`}
                     scope={activeScope}
+                    onBeforeMutate={ensurePreview}
                   />
                   <SegmentedControl size="sm" aria-label={label}>
                     {MATERIALS.map((mat) => (
@@ -3327,11 +3805,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Interface density"
-                  description="Control spacing and button sizes without shrinking reading text."
                   inspectId="geometry.density"
                   onInspect={handleInspect}
                   resetPath="density"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
                 <SegmentedControl size="sm" aria-label="Interface density">
                   {(['compact', 'comfortable', 'touch'] as const).map((d) => (
@@ -3351,11 +3829,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Navigation sidebar width"
-                  description="Default width of the left navigation sidebar."
                   inspectId="geometry.paneWidths"
                   onInspect={handleInspect}
                   resetPath="geometry.navigationWidthPx"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
                 <RangeAndNumber
                   id="geom-nav-width"
@@ -3374,11 +3852,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Conversation layout"
-                  description="Standard centered conversation or side-by-side workspace."
                   inspectId="geometry.layout"
                   onInspect={handleInspect}
                   resetPath="layout"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
                 <SegmentedControl size="sm" aria-label="Conversation layout">
                   {(['conversation', 'sidecar'] as const).map((ly) => (
@@ -3510,11 +3988,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Motion tempo"
-                  description="Speed multiplier for interface transitions and animations (0.5×–1.5×)."
                   inspectId="motion.tempo"
                   onInspect={handleInspect}
                   resetPath="motionPolicy.tempo"
                   scope={activeScope}
+                  onBeforeMutate={ensurePreview}
                 />
                 <RangeAndNumber
                   id="motion-tempo"
@@ -3804,17 +4282,13 @@ export function AppearanceEditorControls({
         </summary>
         <div className="mt-3 flex flex-col gap-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="font-medium text-ink">Saved style</p>
-              <p className="text-ink-muted">
-                Switch styles or duplicate one to create your own.
-              </p>
-            </div>
+            <span className="font-medium text-ink">Saved style</span>
             <div className="flex flex-wrap items-center gap-1.5">
               <select
                 aria-label="Select saved style"
                 value={appearance.cdfProfileId}
                 onChange={(e) => {
+                  ensurePreview()
                   const id = e.currentTarget.value
                   const isGlobal = activeScope.level === 'all-workspaces'
                   if (

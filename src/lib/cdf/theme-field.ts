@@ -98,6 +98,7 @@ export type ThemeFieldPresetId =
   | 'deep-vertical'
   | 'obsidian-dual-lobe'
   | 'porcelain-warm-field'
+  | 'dusk-violet-gold'
   | 'flat-calm'
 
 export type ThemeFieldModePair = {
@@ -290,6 +291,86 @@ export const BUILTIN_THEME_FIELD_PRESETS: Readonly<
           falloff: 'smooth',
           color: '#25221f',
           opacity: 0.24,
+        },
+      ],
+    },
+  },
+  'dusk-violet-gold': {
+    id: 'dusk-violet-gold',
+    label: 'Dusk',
+    description:
+      'Violet-indigo dusk ramp with asymmetric warm gold and iris light sources.',
+    light: {
+      version: 1,
+      kind: 'layered',
+      angleDeg: 162,
+      interpolationSpace: 'oklab',
+      depth: 1,
+      solidColor: '#f2edf6',
+      stops: [
+        { position: 0, color: '#f7f2fa', opacity: 1 },
+        { position: 0.52, color: '#f3ede7', opacity: 1 },
+        { position: 1, color: '#e9e0ef', opacity: 1 },
+      ],
+      radialLobes: [
+        {
+          id: 'dusk-gold-left',
+          label: 'Warm amber horizon',
+          centerX: 0.24,
+          centerY: 0.80,
+          radiusX: 0.44,
+          radiusY: 0.36,
+          falloff: 'smooth',
+          color: '#ffe3a3',
+          opacity: 0.52,
+        },
+        {
+          id: 'dusk-plum-corner',
+          label: 'Asymmetric twilight shadow',
+          centerX: 0.80,
+          centerY: 0.84,
+          radiusX: 0.30,
+          radiusY: 0.24,
+          falloff: 'gaussian',
+          color: '#392652',
+          opacity: 0.46,
+        },
+      ],
+    },
+    dark: {
+      version: 1,
+      kind: 'layered',
+      angleDeg: 162,
+      interpolationSpace: 'oklab',
+      depth: 1,
+      solidColor: '#161321',
+      stops: [
+        { position: 0, color: '#1b162a', opacity: 1 },
+        { position: 0.54, color: '#14131e', opacity: 1 },
+        { position: 1, color: '#1d1723', opacity: 1 },
+      ],
+      radialLobes: [
+        {
+          id: 'dusk-iris-upper',
+          label: 'Upper violet counter-light',
+          centerX: 0.20,
+          centerY: 0.24,
+          radiusX: 0.46,
+          radiusY: 0.38,
+          falloff: 'smooth',
+          color: '#6e4bff',
+          opacity: 0.28,
+        },
+        {
+          id: 'dusk-gold-hotspot',
+          label: 'Asymmetric lower-right gold flare',
+          centerX: 0.80,
+          centerY: 0.84,
+          radiusX: 0.30,
+          radiusY: 0.24,
+          falloff: 'gaussian',
+          color: '#edb95e',
+          opacity: 0.56,
         },
       ],
     },

@@ -181,14 +181,15 @@ function TargetBoundaryHighlight() {
           12,
         )
 
-  // Place the target pill below-left (or top-center) so it never collides with a companion avatar perched at top-left.
+  // Position the target pill at 28% across the target border so it stays clear
+  // of left-aligned Theo eyes (0-10%), centered scroll-to-bottom (50%), and right-side Kit (66-82%).
   const badgeTop =
     box.top + box.height + 28 < window.innerHeight
       ? box.top + box.height + 6
-      : Math.max(6, box.top - 26)
-  const badgeLeft = Math.max(
-    6,
-    Math.min(box.left + 12, window.innerWidth - 220),
+      : Math.max(6, box.top - 24)
+  const badgeCenterX = Math.max(
+    80,
+    Math.min(box.left + box.width * 0.28, window.innerWidth - 80),
   )
 
   return (
@@ -212,7 +213,7 @@ function TargetBoundaryHighlight() {
             d={pathD}
             fill="none"
             stroke="var(--focus, #e0703a)"
-            strokeWidth={2}
+            strokeWidth={1.75}
             strokeDasharray="6 3"
           />
         </g>
@@ -221,11 +222,12 @@ function TargetBoundaryHighlight() {
         style={{
           position: 'fixed',
           top: `${badgeTop}px`,
-          left: `${badgeLeft}px`,
+          left: `${badgeCenterX}px`,
+          transform: 'translateX(-50%)',
         }}
-        className="rounded-md bg-redwood px-2 py-0.5 text-[11px] font-medium text-on-redwood shadow-sm"
+        className="rounded-full bg-surface-raised/95 px-2.5 py-0.5 text-[11px] font-medium text-ink ring-1 ring-separator backdrop-blur-xs shadow-xs"
       >
-        Target: {def.label}
+        {def.label}
       </div>
     </div>
   )
@@ -244,7 +246,6 @@ function InspectorBody({
   const openCustomizeForTargetId = useCustomizeUi(
     (s) => s.openCustomizeForTargetId,
   )
-  const targetDef = CUSTOMIZE_TARGETS[targetId]
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-background text-ink">
@@ -254,7 +255,7 @@ function InspectorBody({
             data-appearance-recipe="ui.label"
             className="font-semibold text-ink"
           >
-            Customize appearance
+            Customize
           </h2>
           <Button
             ref={closeButtonRef}
@@ -268,25 +269,22 @@ function InspectorBody({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
-            <span className="shrink-0 text-ink-muted">Target:</span>
-            <select
-              aria-label="Selected target element"
-              value={targetId}
-              onChange={(e) =>
-                openCustomizeForTargetId(
-                  e.currentTarget.value as CustomizeTargetId,
-                )
-              }
-              className="min-w-0 flex-1 truncate rounded-md border border-control bg-surface-raised px-2 py-1 text-xs text-ink"
-            >
-              {CUSTOMIZE_TARGET_LIST.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <select
+            aria-label="Selected target element"
+            value={targetId}
+            onChange={(e) =>
+              openCustomizeForTargetId(
+                e.currentTarget.value as CustomizeTargetId,
+              )
+            }
+            className="min-w-0 flex-1 truncate rounded-md border border-control bg-surface-raised px-2 py-1 text-xs font-medium text-ink"
+          >
+            {CUSTOMIZE_TARGET_LIST.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
+          </select>
 
           <div
             role="tablist"
@@ -321,10 +319,6 @@ function InspectorBody({
             </button>
           </div>
         </div>
-
-        <p data-appearance-recipe="metadata" className="text-ink-muted">
-          {targetDef.description}
-        </p>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-3">

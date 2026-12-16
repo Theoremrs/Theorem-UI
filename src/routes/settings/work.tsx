@@ -4,6 +4,10 @@ import { useQuery } from '@tanstack/react-query'
 import { Badge } from '@/components/coss/badge'
 import { Empty, EmptyDescription, EmptyTitle } from '@/components/coss/empty'
 import { Switch } from '@/components/coss/switch'
+import {
+  setCalculationsShown,
+  useCalculationsShown,
+} from '@/components/crm/calculations-setting'
 import { Icon } from '@/components/icons'
 import {
   SettingsBox,
@@ -24,16 +28,31 @@ export const Route = createFileRoute('/settings/work')({
   component: WorkSettingsPage,
 })
 
-function WorkSettingsPage() {
+export function WorkSettingsPage() {
   const tracker = useWorkTracker()
   const settings = useQuery(settingsQuery)
   const save = useSaveWorkSettings()
+  const calculations = useCalculationsShown()
 
   return (
     <SettingsPage
       title="Work tracker"
-      description="Issues, pull requests and projects in the Index, with an inbox of what needs you. Turn it off and the Work screens, their modules and their templates are not offered, and nothing is asked of the tracker."
+      description="Disabling the tracker hides Work screens, modules, and templates."
     >
+      <SettingsSection title="Record tables">
+        <SettingsBox>
+          <SettingsRow
+            title="Calculations under record tables"
+            description="Adds counts, percentages, sums, and date ranges beneath Index tables."
+          >
+            <Switch
+              aria-label="Calculations under record tables"
+              checked={calculations}
+              onCheckedChange={setCalculationsShown}
+            />
+          </SettingsRow>
+        </SettingsBox>
+      </SettingsSection>
       {tracker.state === 'off' && !tracker.served ? (
         <Empty className="rounded-lg border border-separator">
           <EmptyTitle>This Theorem does not serve the work tracker</EmptyTitle>

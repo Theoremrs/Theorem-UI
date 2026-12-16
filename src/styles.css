@@ -1388,24 +1388,23 @@
    reduced transparency), the CSS frost below shows instead. */
 :root {
   --lg-tone: var(--surface-composer);
-  --lg-blur: 11;
-  --lg-bevel: 23;
-  --lg-refract: 12;
-  --lg-clarity: 0.65;
-  --lg-body: 0.36;
-  --lg-rim-body: 0.16;
+  --lg-blur: 18;
+  --lg-bevel: 22;
+  --lg-refract: 11;
+  --lg-clarity: 0.55;
+  --lg-body: 0.68;
+  --lg-rim-body: 0.28;
   --lg-lift: 0;
-  --lg-saturate: 1.35;
-  /* Unlit and unstroked (owner, 2026-11-22): every liquid pane loses its
-     reflection, sheen and the light contour that drew a white line around
-     it. Its edge is the bevel's shade and the pane's shadow. */
-  --lg-light: 0;
-  --lg-sheen: 0;
-  --lg-stroke: 0;
-  --lg-shade: 0.12;
+  --lg-saturate: 1.25;
+  /* Subtle continuous top-lit specular reflection and perimeter hairline,
+     while side panels override these back to 0 in glass-panel-liquid. */
+  --lg-light: 0.2;
+  --lg-sheen: 0.045;
+  --lg-stroke: 0.14;
+  --lg-shade: 0.1;
   --liquid-fallback: color-mix(
     in oklab,
-    var(--surface-composer) 72%,
+    var(--surface-composer) 82%,
     transparent
   );
   --liquid-fallback-solid: color-mix(
@@ -1413,20 +1412,19 @@
     var(--surface-composer) 96%,
     transparent
   );
-  /* Where the composer meets the sheet: a tight shadow under its lower edge
-     that sets it down, below the wider lift of --liquid-elevation. */
+  /* Poised contact and ambient lift, softened so the lower edge floats cleanly. */
   --liquid-contact:
-    0 1px 1px rgb(var(--shadow-tint) / 0.08),
-    0 3px 6px -3px rgb(var(--shadow-tint) / 0.14);
+    0 1px 2px rgb(var(--shadow-tint) / 0.05),
+    0 3px 6px -3px rgb(var(--shadow-tint) / 0.08);
   --liquid-elevation:
-    0 0 0 1px rgb(var(--shadow-tint) / 0.08),
-    0 1px 2px rgb(var(--shadow-tint) / 0.06),
-    0 10px 24px -12px rgb(var(--shadow-tint) / 0.22),
-    0 32px 64px -32px rgb(var(--shadow-tint) / 0.28);
-  --glass-ink: color-mix(in oklab, var(--ink) 72%, #000);
+    0 0 0 1px rgb(var(--shadow-tint) / 0.09),
+    0 1px 2px rgb(var(--shadow-tint) / 0.04),
+    0 8px 20px -10px rgb(var(--shadow-tint) / 0.12),
+    0 20px 42px -22px rgb(var(--shadow-tint) / 0.14);
+  --glass-ink: color-mix(in oklab, var(--ink) 78%, #000);
   --glass-ink-muted: color-mix(
     in oklab,
-    var(--ink-muted) var(--glass-ink-muted-share, 38%),
+    var(--ink-muted) var(--glass-ink-muted-share, 55%),
     var(--glass-ink)
   );
   --glass-ink-faint: color-mix(
@@ -1434,22 +1432,22 @@
     var(--ink-faint) 40%,
     var(--ink-muted)
   );
-  --liquid-see-blur: 6px;
-  --lg-show: 0.55;
+  --liquid-see-blur: 18px;
+  --lg-show: 0.34;
 }
 
 .dark {
   color-scheme: dark;
-  --lg-body: 0.42;
-  --lg-rim-body: 0.22;
-  --lg-saturate: 1.25;
-  --lg-light: 0;
-  --lg-sheen: 0;
-  --lg-stroke: 0;
-  --lg-shade: 0.4;
+  --lg-body: 0.72;
+  --lg-rim-body: 0.34;
+  --lg-saturate: 1.2;
+  --lg-light: 0.18;
+  --lg-sheen: 0.04;
+  --lg-stroke: 0.18;
+  --lg-shade: 0.24;
   --liquid-fallback: color-mix(
     in oklab,
-    var(--surface-composer) 72%,
+    var(--surface-composer) 84%,
     transparent
   );
   --liquid-fallback-solid: color-mix(
@@ -1458,14 +1456,16 @@
     transparent
   );
   --liquid-contact:
-    0 1px 2px rgb(0 0 0 / 0.45), 0 4px 8px -4px rgb(0 0 0 / 0.6);
+    0 1px 2px rgb(0 0 0 / 0.22), 0 4px 10px -4px rgb(0 0 0 / 0.28);
   --liquid-elevation:
-    0 0 0 1px rgb(0 0 0 / 0.55), 0 1px 1px rgb(0 0 0 / 0.35),
-    0 10px 22px -8px rgb(0 0 0 / 0.55), 0 30px 60px -24px rgb(0 0 0 / 0.65);
-  --glass-ink: color-mix(in oklab, var(--ink) 55%, #fff);
+    0 0 0 1px rgb(255 255 255 / 0.12),
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 8px 20px -10px rgb(0 0 0 / 0.30),
+    0 22px 44px -22px rgb(0 0 0 / 0.36);
+  --glass-ink: color-mix(in oklab, var(--ink) 68%, #fff);
   --glass-ink-muted: color-mix(
     in oklab,
-    var(--ink-muted) var(--glass-ink-muted-share, 38%),
+    var(--ink-muted) var(--glass-ink-muted-share, 58%),
     var(--glass-ink)
   );
   --glass-ink-faint: color-mix(
@@ -1473,7 +1473,7 @@
     var(--ink-faint) 40%,
     var(--ink-muted)
   );
-  --lg-show: 0.5;
+  --lg-show: 0.32;
 }
 
 /* Dark-stage artifact overlay: establishes an explicit dark color-scheme and
@@ -1663,9 +1663,9 @@
   &::after {
     bottom: 0;
     height: calc(var(--liquid-gutter) + var(--spacing) * 2);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-    background: color-mix(in oklab, var(--sheet-shade) 88%, transparent);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    background: transparent;
     -webkit-mask-image:
       linear-gradient(to bottom, transparent, #000 calc(var(--spacing) * 2)),
       var(--liquid-feather);
@@ -3199,12 +3199,11 @@
 .theorem-note.note-engine.theorem-composer .theorem-composer-engine {
   font: var(--recipe-composer-content);
   letter-spacing: var(--recipe-composer-content-tracking, normal);
-  /* Two resting lines, growing continuously with content up to a generous
-     viewport ceiling with a single quiet scroller when exceeded. */
-  min-block-size: 3em;
-  max-block-size: min(52dvh, 26rem);
-  overflow-y: auto;
-  scrollbar-width: thin;
+  /* Comfortable ~100px resting composer height, growing continuously in the
+     single enclosing workspace scroller without a nested draft scrollbar. */
+  min-block-size: 1.75rem;
+  max-block-size: none;
+  overflow-y: visible;
   caret-color: var(--link);
   position: relative;
 }
@@ -3220,12 +3219,12 @@
   background: var(--redwood-container);
   color: var(--redwood-ink);
 }
-/* The placeholder is the sheet's hint, over the draft while it is empty. */
+/* Accessible recessive placeholder hint meeting >= 4.5:1 contrast across backdrops. */
 .theorem-note.note-engine.theorem-composer
   .theorem-composer-engine:not(:has([data-block-id]:not(:empty)))::before {
   content: attr(data-placeholder);
   position: absolute;
-  color: color-mix(in oklab, var(--ink-faint) 65%, transparent);
+  color: var(--composer-placeholder-ink, var(--ink-muted));
   pointer-events: none;
 }
 /* A directive the composer wrote (a / tool, a + skill, an @ record or

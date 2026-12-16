@@ -28,8 +28,17 @@
   --appearance-navigation-min: 2rem;
   --appearance-control-min: 2rem;
   --appearance-icon-size: 1rem;
-  --appearance-composer-padding: 0.75rem;
-  --appearance-editor-toolbar-gap: 0.5rem;
+  --appearance-composer-padding: 0.6875rem;
+  --appearance-editor-toolbar-gap: 0.375rem;
+  --composer-placeholder-ink: color-mix(in oklab, var(--ink-muted) 86%, var(--ink) 14%);
+  --diagram-field: color-mix(in oklab, var(--surface-code, #f5f3ef) 86%, #ede6d8);
+  --diagram-frame-border: color-mix(in oklab, #9a732a 24%, var(--line-separator));
+  --diagram-surface: color-mix(in oklab, #fdfbf7 92%, #f1e8d4);
+  --diagram-border: color-mix(in oklab, #9a732a 46%, var(--line-control));
+  --diagram-line: color-mix(in oklab, #8e6924 62%, var(--ink-muted));
+  --diagram-accent: #8a6420;
+  --diagram-fg: var(--ink);
+  --diagram-muted: var(--ink-muted);
   --appearance-radius-control: 0.375rem;
   --appearance-radius-field: 0.5rem;
   /* A bounded response block (chart, preview, file tree, terminal output):
@@ -51,6 +60,18 @@
   --appearance-measure-comfortable: 35.75em;
   --appearance-measure-wide: 44.75em;
   --appearance-prose-measure: var(--appearance-measure-comfortable);
+}
+
+.dark {
+  --composer-placeholder-ink: color-mix(in oklab, var(--ink-muted) 84%, #ffffff 16%);
+  --diagram-field: color-mix(in oklab, var(--surface-code, #181a1d) 82%, #23201a);
+  --diagram-frame-border: color-mix(in oklab, #d6ad60 22%, var(--line-separator));
+  --diagram-surface: color-mix(in oklab, #25221c 88%, #d6ad60 12%);
+  --diagram-border: color-mix(in oklab, #d6ad60 52%, var(--line-control));
+  --diagram-line: color-mix(in oklab, #d2b16a 68%, var(--ink-muted));
+  --diagram-accent: #e0c17b;
+  --diagram-fg: color-mix(in oklab, var(--ink) 90%, #fff7e4 10%);
+  --diagram-muted: var(--ink-muted);
 }
 
 :is(:root, [data-cdf-scope])[data-density='compact'] {
@@ -612,6 +633,49 @@
   --composer-radius: var(--appearance-radius-composer);
 }
 
+/* Distinguish dark composer material cleanly from dark surrounding sheets with a
+   subtle lifted surface tone and continuous top-lit hairline reflection, updating
+   --surface-composer and --appearance-surface-fill together so inner reading planes
+   never paint a darker seam rectangle inside the composer. */
+.dark .appearance-composer-box:not(.surface-liquid, .surface-glass) {
+  --surface-composer: color-mix(in oklab, var(--surface-raised) 93%, #ffffff 7%);
+  --appearance-surface-fill: var(--surface-composer);
+  background-color: var(--surface-composer);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    0 1px 2px rgb(0 0 0 / 0.20),
+    0 8px 20px -10px rgb(0 0 0 / 0.28);
+}
+.appearance-composer-box:is(.surface-glass, .surface-liquid)
+  .appearance-reading-plane {
+  background: transparent;
+}
+:root:not(.dark) .appearance-composer-box.surface-glass {
+  background-color: color-mix(in oklab, var(--surface-composer) 76%, transparent);
+}
+.dark .appearance-composer-box.surface-glass {
+  background-color: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--surface-composer) 92%, #ffffff 8%) 78%,
+    transparent
+  );
+}
+
+/* When a long draft grows into the single workspace scroll path, keep the composer
+   toolbar sticky and reachable at the foot of the viewport without trapping the draft. */
+.aui-thread-viewport-footer[data-tall-draft='true'] .appearance-composer-toolbar {
+  position: sticky;
+  bottom: 0.5rem;
+  z-index: 8;
+  padding-block-start: 0.375rem;
+  margin-inline: -0.25rem;
+  padding-inline: 0.25rem;
+  border-radius: calc(var(--appearance-radius-control) + 2px);
+  background: color-mix(in oklab, var(--surface-composer) 88%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
 .appearance-composer-context {
   display: flex;
   flex-direction: column;
@@ -699,30 +763,43 @@
 }
 .theorem-composer.theorem-note .milkdown .ProseMirror {
   color: var(--ink);
-  /* Two resting lines, growing continuously with content up to a generous
-     viewport ceiling with a single quiet scroller when exceeded. */
-  min-block-size: 3rem;
-  max-block-size: min(52dvh, 26rem);
+  /* Comfortable ~100px resting composer height, growing continuously in the
+     single enclosing workspace scroller without a nested draft scrollbar. */
+  min-block-size: 1.75rem;
+  max-block-size: none;
   padding: 0;
   overflow-wrap: anywhere;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  overflow-y: visible;
   caret-color: var(--link);
 }
 .theorem-composer.theorem-note .milkdown .ProseMirror p {
   padding: 0;
   margin: 0;
 }
-/* The placeholder is a hint, well behind what is typed: the faint ink let
-   through to the composer's ground, so it recedes on every palette and
-   surface (owner, 2026-11-25). */
+/* Accessible recessive placeholder hint meeting >= 4.5:1 contrast across backdrops. */
 .theorem-composer.theorem-note .milkdown .crepe-placeholder::before {
-  color: color-mix(in oklab, var(--ink-faint) 65%, transparent);
+  color: var(--composer-placeholder-ink);
+}
+:is(.surface-glass, .surface-liquid)
+  .theorem-composer.theorem-note
+  .milkdown
+  .crepe-placeholder::before,
+:is(.surface-glass, .surface-liquid)
+  .theorem-note.note-engine.theorem-composer
+  .theorem-composer-engine:not(:has([data-block-id]:not(:empty)))::before {
+  color: color-mix(in oklab, var(--glass-ink-muted) 88%, var(--glass-ink) 12%);
 }
 .theorem-composer.theorem-note .milkdown {
   --crepe-color-surface: var(--popover);
   --crepe-color-inline-area: var(--popover);
   --crepe-color-inline-code: var(--ink);
+}
+.theorem-composer.theorem-note .milkdown :is(ol, ul) li::marker,
+.theorem-composer.theorem-note
+  .milkdown
+  .milkdown-list-item-block
+  :is(.label, .label-wrapper) {
+  color: var(--ink-muted);
 }
 .theorem-composer.theorem-note .milkdown .ProseMirror code,
 .theorem-composer.theorem-note .milkdown .ProseMirror .cm-scroller,
@@ -730,13 +807,11 @@
   font: var(--recipe-code);
   letter-spacing: normal;
 }
-/* The larger composer (--composer-scale above) gives its text more room to
-   grow into before it scrolls; the text itself stays the recipe's size. */
 .appearance-composer-track
   .theorem-composer.theorem-note
   .milkdown
   .ProseMirror {
-  max-block-size: min(52dvh, 26rem);
+  max-block-size: none;
 }
 /* A fence being typed wears the code block it will be sent as
    (ui/code-block): the palette's code ground at the field radius, a compact
@@ -1090,13 +1165,13 @@
   );
   --appearance-heading-gap: var(
     --cdf-section-after-gap,
-    calc(0.4 * var(--appearance-markdown-line))
+    calc(0.45 * var(--appearance-markdown-line))
   );
-  --appearance-subsection-gap: var(--appearance-markdown-line);
-  --appearance-subheading-gap: calc(0.3 * var(--appearance-markdown-line));
+  --appearance-subsection-gap: calc(1.18 * var(--appearance-markdown-line));
+  --appearance-subheading-gap: calc(0.42 * var(--appearance-markdown-line));
   --appearance-item-gap: var(
     --cdf-list-item-gap,
-    calc(0.25 * var(--appearance-markdown-line))
+    calc(0.32 * var(--appearance-markdown-line))
   );
 }
 .aui-user-markdown {
@@ -1449,17 +1524,28 @@
   box-shadow: inset 2px 0 var(--line-control);
 }
 
-/* Code stays inside the prose column, as tables do, and scrolls sideways in
-   its own region. A code block is as wide as its longest row, so a short
-   snippet is a short panel; one wider than the column wraps or scrolls. */
+/* Inline diagrams sit on a quiet warm charcoal/stone field inside the reading column
+   with muted gold contours/connectors and legible IBM Plex Sans labels. */
+.aui-mermaid-diagram {
+  background: var(--diagram-field);
+  border: 1px solid var(--diagram-frame-border);
+}
+[data-aui-mermaid-svg] svg text {
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 450;
+}
+
+/* Code aligns flush-left with the prose column and may borrow the empty right
+   symmetry gutter (staying inside the composer's width) before scrolling sideways. */
 .appearance-assistant-prose
   .aui-md
-  > :is(.aui-code-block, .aui-md-pre, .aui-code-header-root) {
-  inline-size: 100%;
-  max-inline-size: 100%;
-}
-.appearance-assistant-prose .aui-md > .aui-code-block {
-  inline-size: fit-content;
+  :is(.aui-code-block, .aui-md-pre, .aui-code-header-root) {
+  inline-size: min(
+    calc(100% + var(--appearance-track-side)),
+    calc(100cqi - var(--appearance-track-side))
+  );
+  max-inline-size: calc(100cqi - var(--appearance-track-side));
 }
 
 [data-appearance-part='popover'],
@@ -1824,7 +1910,6 @@
 .appearance-assistant-prose
   :is(
     .appearance-artifact-card[data-appearance-expanded],
-    [data-mermaid-diagram],
     .aui-md-table-wrapper,
     [data-slot='data-table']
   ) {
@@ -1835,6 +1920,12 @@
   inline-size: max(100%, var(--appearance-expanded-width));
   max-inline-size: var(--appearance-expanded-width);
   margin-inline-start: min(0px, (100% - var(--appearance-expanded-width)) / 2);
+}
+/* Inline Mermaid diagrams stay centered cleanly within available column space
+   without overflowing past the right edge of the conversation grid. */
+.appearance-assistant-prose [data-mermaid-diagram] {
+  inline-size: 100%;
+  max-inline-size: min(var(--cdf-diagram-max-width, 48rem), 100%);
 }
 
 .appearance-composer-toolbar
@@ -2145,15 +2236,15 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     --liquid-elevation:
-      0 1px 2px rgb(var(--shadow-tint) / calc(0.06 * var(--glass-depth, 1))),
-      0 10px 24px -12px rgb(var(--shadow-tint) / calc(0.22 * var(--glass-depth, 1))),
-      0 32px 64px -32px rgb(var(--shadow-tint) / calc(0.28 * var(--glass-depth, 1)));
+      0 1px 2px rgb(var(--shadow-tint) / calc(0.04 * var(--glass-depth, 1))),
+      0 8px 20px -10px rgb(var(--shadow-tint) / calc(0.12 * var(--glass-depth, 1))),
+      0 20px 42px -22px rgb(var(--shadow-tint) / calc(0.14 * var(--glass-depth, 1)));
   }
   .dark .surface-liquid[data-liquid='live'][data-corner-shape='squircle'] {
     --liquid-elevation:
-      0 1px 1px rgb(0 0 0 / calc(0.35 * var(--glass-depth, 1))),
-      0 10px 22px -8px rgb(0 0 0 / calc(0.55 * var(--glass-depth, 1))),
-      0 30px 60px -24px rgb(0 0 0 / calc(0.65 * var(--glass-depth, 1)));
+      0 1px 2px rgb(0 0 0 / calc(0.22 * var(--glass-depth, 1))),
+      0 8px 20px -10px rgb(0 0 0 / calc(0.28 * var(--glass-depth, 1))),
+      0 22px 44px -22px rgb(0 0 0 / calc(0.34 * var(--glass-depth, 1)));
   }
 }
 
@@ -2167,9 +2258,13 @@
   display: none !important;
 }
 
-/* C13-09: Focus ring color on SVG superellipse stroke when native `corner-shape` is absent. */
-.appearance-composer-box:focus-within [data-squircle-contour-stroke] {
-  stroke: var(--cdf-squircle-stroke, var(--focus));
+/* C13-09: Keep the continuous top-lit specular hairline while focused inside the composer
+   (the blinking caret indicates active typing; a bright blue perimeter ring overwhelmed dark & glass surfaces). */
+.dark .appearance-composer-box:focus-within [data-squircle-contour-stroke] {
+  stroke: var(--cdf-squircle-stroke, rgba(255, 255, 255, 0.24));
+}
+:root:not(.dark) .appearance-composer-box:focus-within [data-squircle-contour-stroke] {
+  stroke: var(--cdf-squircle-stroke, rgba(15, 23, 42, 0.22));
 }
 
 /* Reversible C13-06 optical isolation diagnostic switches (never active in normal mode). */
