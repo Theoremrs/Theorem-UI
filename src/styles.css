@@ -1243,9 +1243,9 @@
    told from paper by its edges: a dark hairline outside, a bright inner top
    edge, a faint shade along the bottom. On a dark sheet white light glares,
    so the rim, sheen and glow there are barely above the pane.
-   The element keeps its own border and sets its colour: --glass-edge at
-   rest, --glass-edge-focus while focused (the composer is focused nearly
-   always, so the focus ring is quiet). An engine with no backdrop-filter
+   The element keeps its own border and sets its colour, --glass-edge, the
+   same at rest and focused (the composer is focused nearly always, and the
+   caret is its focus mark). An engine with no backdrop-filter
    gets a near opaque pane instead of a see-through one. */
 :root {
   --glass-blur: 5px;
@@ -1266,7 +1266,6 @@
   --glass-specular: transparent;
   --glass-depth: 1;
   --glass-edge: rgb(0 0 0 / 0.1);
-  --glass-edge-focus: rgb(0 0 0 / 0.2);
 }
 
 .dark {
@@ -1280,7 +1279,6 @@
   --glass-specular: transparent;
   --glass-depth: 2.5;
   --glass-edge: rgb(255 255 255 / 0.06);
-  --glass-edge-focus: rgb(255 255 255 / 0.12);
 }
 
 @utility surface-glass {
@@ -1418,11 +1416,14 @@
   --liquid-contact:
     0 1px 1px rgb(var(--shadow-tint) / 0.08),
     0 3px 6px -3px rgb(var(--shadow-tint) / 0.14);
-  --liquid-elevation:
-    0 0 0 1px rgb(var(--shadow-tint) / 0.08),
+  /* The hairline ring is kept apart from the lift so a surface can draw its
+     edge wider without restating the lift (appearance.css, the composer). */
+  --liquid-ring: rgb(var(--shadow-tint) / 0.08);
+  --liquid-lift:
     0 1px 2px rgb(var(--shadow-tint) / 0.06),
     0 10px 24px -12px rgb(var(--shadow-tint) / 0.22),
     0 32px 64px -32px rgb(var(--shadow-tint) / 0.28);
+  --liquid-elevation: 0 0 0 1px var(--liquid-ring), var(--liquid-lift);
   --glass-ink: color-mix(in oklab, var(--ink) 72%, #000);
   --glass-ink-muted: color-mix(
     in oklab,
@@ -1459,9 +1460,11 @@
   );
   --liquid-contact:
     0 1px 2px rgb(0 0 0 / 0.45), 0 4px 8px -4px rgb(0 0 0 / 0.6);
-  --liquid-elevation:
-    0 0 0 1px rgb(0 0 0 / 0.55), 0 1px 1px rgb(0 0 0 / 0.35),
-    0 10px 22px -8px rgb(0 0 0 / 0.55), 0 30px 60px -24px rgb(0 0 0 / 0.65);
+  --liquid-ring: rgb(0 0 0 / 0.55);
+  --liquid-lift:
+    0 1px 1px rgb(0 0 0 / 0.35), 0 10px 22px -8px rgb(0 0 0 / 0.55),
+    0 30px 60px -24px rgb(0 0 0 / 0.65);
+  --liquid-elevation: 0 0 0 1px var(--liquid-ring), var(--liquid-lift);
   --glass-ink: color-mix(in oklab, var(--ink) 55%, #fff);
   --glass-ink-muted: color-mix(
     in oklab,
@@ -1517,9 +1520,11 @@
   --liquid-fallback-solid: rgb(15 23 38 / 0.96);
   --liquid-contact:
     0 1px 2px rgb(0 0 0 / 0.55), 0 4px 10px -4px rgb(0 0 0 / 0.65);
-  --liquid-elevation:
-    0 0 0 1px rgb(255 255 255 / 0.12), 0 2px 4px rgb(0 0 0 / 0.45),
-    0 14px 28px -10px rgb(0 0 0 / 0.65), 0 32px 64px -24px rgb(0 0 0 / 0.72);
+  --liquid-ring: rgb(255 255 255 / 0.12);
+  --liquid-lift:
+    0 2px 4px rgb(0 0 0 / 0.45), 0 14px 28px -10px rgb(0 0 0 / 0.65),
+    0 32px 64px -24px rgb(0 0 0 / 0.72);
+  --liquid-elevation: 0 0 0 1px var(--liquid-ring), var(--liquid-lift);
   color: var(--ink);
 }
 

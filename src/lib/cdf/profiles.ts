@@ -326,7 +326,7 @@ export const BUILTIN_CDF_PROFILES: Readonly<
       materials: { ...flatMaterials, chart: 'glass' },
       cornerCharacter: 'continuous-squircle',
       cornerShape: 'squircle',
-      composerRadiusPx: 22,
+      composerRadiusPx: 30,
       motion: 'system',
       motionTempo: 1,
       composerLineBudget: 6,
@@ -363,7 +363,7 @@ export const BUILTIN_CDF_PROFILES: Readonly<
       materials: { ...flatMaterials, chart: 'glass' },
       cornerCharacter: 'continuous-squircle',
       cornerShape: 'squircle',
-      composerRadiusPx: 22,
+      composerRadiusPx: 30,
       backgroundFieldPreset: 'deep-vertical',
       unitCssPx: 4,
       minMainCssPx: 320,
@@ -406,7 +406,7 @@ export const BUILTIN_CDF_PROFILES: Readonly<
       },
       cornerCharacter: 'continuous-squircle',
       cornerShape: 'squircle',
-      composerRadiusPx: 22,
+      composerRadiusPx: 30,
       backgroundFieldPreset: 'deep-vertical',
       glassAlpha: 0.86,
     },
@@ -427,7 +427,7 @@ export const BUILTIN_CDF_PROFILES: Readonly<
     values: {
       backgroundFieldPreset: 'porcelain-warm-field',
       cornerShape: 'squircle',
-      composerRadiusPx: 22,
+      composerRadiusPx: 30,
       proseTargetContrast: 7,
     },
     relationships: buildStandardRhythmRelationships(
@@ -456,7 +456,7 @@ export const BUILTIN_CDF_PROFILES: Readonly<
         chart: 'glass',
       },
       cornerShape: 'squircle',
-      composerRadiusPx: 22,
+      composerRadiusPx: 30,
       proseTargetContrast: 7,
     },
     relationships: buildStandardRhythmRelationships(
@@ -587,7 +587,7 @@ export function resolveCdfProfile(
     cornerCharacter: (compat.values.cornerCharacter ??
       'continuous-squircle') as CornerCurveKind,
     cornerShape: (compat.values.cornerShape ?? 'squircle') as CornerShapeKind,
-    composerRadiusPx: compat.values.composerRadiusPx ?? 22,
+    composerRadiusPx: compat.values.composerRadiusPx ?? 30,
     motion: (compat.values.motion ?? 'system') as CdfMotionMode,
     motionTempo: compat.values.motionTempo ?? 1,
     composerLineBudget: compat.values.composerLineBudget ?? 6,

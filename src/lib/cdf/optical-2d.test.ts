@@ -1,15 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { act, createElement, useRef } from 'react'
-import {
-  SurfaceOpticalLayer,
-  samplePhysicalBackdropRgb,
-} from '@/components/appearance/surface-optical-veil'
-import type { BackdropObstacle } from '@/components/appearance/surface-optical-veil'
+import { act, createElement } from 'react'
 import { ThemeFieldBackdrop } from '@/components/appearance/theme-field-backdrop'
 import { MenuGlass, useMenuGlass } from '@/components/glass/menu-glass'
 import type { MenuGlassSurface } from '@/components/glass/menu-glass'
 import { DEFAULT_APPEARANCE, useAppearance } from '@/lib/appearance'
-import type { Material } from '@/lib/appearance-policy'
 import { cleanup, render } from '../../../test/blocks/render'
 import {
   BUILTIN_THEME_FIELD_PRESETS,
@@ -20,7 +14,7 @@ import {
   sampleThemeFieldAt,
   srgbEncodedChannelToLinear,
 } from './index'
-import type { CornerRecipe, EncodedRgb, LinearRgb } from './index'
+import type { EncodedRgb, LinearRgb } from './index'
 
 function cellAtNormalized(
   grid: Float32Array,
@@ -280,150 +274,7 @@ describe('CDF 1.3 Continuous 2D Spatial Optical Contrast Compensation (C13-07..0
     expect(f2UR).toBeGreaterThan(0.08)
   })
 
-  test('SurfaceOpticalLayer compensates a localized physical backdrop obstacle in 2D and emits 2D canvas diagnostics', async () => {
-    const recipe: CornerRecipe = {
-      shape: 'squircle',
-      radiusPx: 20,
-      exponent: 4,
-    }
-    const obstacles: BackdropObstacle[] = [
-      {
-        left: 280,
-        top: 0,
-        width: 120,
-        height: 45,
-        encodedRgb: hexToEncodedRgb('#f6eadb'),
-        alpha: 1,
-      },
-    ]
-
-    function OpticalHostHarness({
-      material,
-      obs,
-    }: {
-      material: Material
-      obs?: readonly BackdropObstacle[]
-    }) {
-      const hostRef = useRef<HTMLDivElement | null>(null)
-      return createElement(
-        'div',
-        {
-          className: 'sheet',
-          style: { width: '800px', height: '600px' },
-          ref: (node: HTMLDivElement | null) => {
-            if (node) {
-              node.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600)
-              node.style.setProperty('--sheet-top', '#121418')
-              node.style.setProperty('--sheet-shade', '#0b0d11')
-            }
-          },
-        },
-        createElement(
-          'div',
-          {
-            ref: (node: HTMLDivElement | null) => {
-              hostRef.current = node
-              if (node) {
-                node.getBoundingClientRect = () => new DOMRect(0, 0, 400, 140)
-              }
-            },
-            style: { color: '#f2f5f9', position: 'relative' },
-          },
-          createElement(SurfaceOpticalLayer, {
-            hostRef,
-            material,
-            cornerRecipe: recipe,
-            surfaceRole: 'composer',
-            baseTintAlpha: 0.08,
-            backdropObstacles: obs,
-          }),
-          createElement('span', { className: 'relative z-10' }, 'Draft text'),
-        ),
-      )
-    }
-
-    const { container } = await render(
-      createElement(OpticalHostHarness, {
-        material: 'glass',
-        obs: obstacles,
-      }),
-    )
-
-    const canvas = container.querySelector<HTMLCanvasElement>(
-      'canvas[data-surface-contrast-veil="glass"]',
-    )
-    expect(canvas).not.toBeNull()
-    expect(canvas?.dataset.surfaceContrastVeil2d).toBe('20x10')
-    expect(canvas?.dataset.veilCols).toBe('20')
-    expect(canvas?.dataset.veilRows).toBe('10')
-
-    const minAlpha = Number.parseFloat(canvas?.dataset.veilMinAlpha ?? 'NaN')
-    const maxAlpha = Number.parseFloat(canvas?.dataset.veilMaxAlpha ?? 'NaN')
-    const postContrast = Number.parseFloat(
-      canvas?.dataset.veilPostContrast ?? 'NaN',
-    )
-
-    // Non-overlapping cells stay light near base tint; obstacle corner elevates locally to repair contrast >= 7:1
-    expect(minAlpha).toBeLessThan(0.12)
-    expect(maxAlpha).toBeGreaterThan(0.8)
-    expect(postContrast).toBeGreaterThanOrEqual(7)
-  })
-
-  test('samplePhysicalBackdropRgb reads underlying DOM elements via elementsFromPoint only where hit', () => {
-    const sheet = document.createElement('div')
-    sheet.className = 'sheet'
-    const underlyingCode = document.createElement('pre')
-    underlyingCode.style.backgroundColor = 'rgb(246, 234, 219)'
-    const host = document.createElement('div')
-    sheet.append(underlyingCode, host)
-    document.body.append(sheet)
-
-    const origElementsFromPoint = document.elementsFromPoint
-    document.elementsFromPoint = (x: number, y: number) =>
-      x >= 280 && y <= 50 ? [host, underlyingCode, sheet] : [host, sheet]
-
-    try {
-      const darkField = BUILTIN_THEME_FIELD_PRESETS['flat-calm'].dark
-      const hostRect = new DOMRect(0, 0, 400, 140)
-      const sheetRect = new DOMRect(0, 0, 800, 600)
-      const fromRgb = hexToEncodedRgb('#121418')
-      const shadeRgb = hexToEncodedRgb('#0b0d11')
-
-      const sampleUR = samplePhysicalBackdropRgb({
-        hostEl: host,
-        hostRect,
-        sheetEl: sheet,
-        sheetRect,
-        field: darkField,
-        fromRgb,
-        shadeRgb,
-        uSurface: 0.9,
-        vSurface: 0.15,
-        foregroundLuminance: 0.9,
-      })
-      const sampleLR = samplePhysicalBackdropRgb({
-        hostEl: host,
-        hostRect,
-        sheetEl: sheet,
-        sheetRect,
-        field: darkField,
-        fromRgb,
-        shadeRgb,
-        uSurface: 0.9,
-        vSurface: 0.85,
-        foregroundLuminance: 0.9,
-      })
-
-      // Upper-right sees the bright underlying <pre>; lower-right sees the dark theme field
-      expect(sampleUR[0]).toBeGreaterThan(0.9)
-      expect(sampleLR[0]).toBeLessThan(0.18)
-    } finally {
-      document.elementsFromPoint = origElementsFromPoint
-      sheet.remove()
-    }
-  })
-
-  test('useMenuGlass honors unowned popover glass/liquid/paper materials, mounts 2D veil canvas, lifts children above z-index 0, and cleans up', async () => {
+  test('useMenuGlass makes an unowned glass or liquid popover a liquid pane, honors paper, and draws no veil', async () => {
     useAppearance.getState().setOverrides({
       materials: { popover: 'glass' },
     })
@@ -434,15 +285,11 @@ describe('CDF 1.3 Continuous 2D Spatial Optical Contrast Compensation (C13-07..0
         'div',
         {
           ref: (node: HTMLDivElement | null) => {
-            if (node) {
-              node.getBoundingClientRect = () => new DOMRect(0, 0, 220, 180)
-            }
             glass.attach(node)
           },
           'data-testid': 'menu-popup',
           'data-resolved-material': glass.material,
           className: glass.className,
-          style: { position: 'relative' },
         },
         createElement('div', { 'data-testid': 'menu-content' }, 'Menu Item'),
       )
@@ -452,38 +299,23 @@ describe('CDF 1.3 Continuous 2D Spatial Optical Contrast Compensation (C13-07..0
       createElement(MenuHarness, {}),
     )
 
+    // Both glass choices run the liquid renderer, as the composer's do.
     const popup = container.querySelector<HTMLElement>('[data-testid="menu-popup"]')!
-    const content = container.querySelector<HTMLElement>('[data-testid="menu-content"]')!
     expect(popup.dataset.resolvedMaterial).toBe('glass')
-    expect(popup.className).toContain('surface-glass')
-    expect(popup.className).toContain('glass-menu')
+    expect(popup.className).toBe('surface-liquid glass-menu')
+    expect(popup.querySelector('canvas[data-surface-contrast-veil]')).toBeNull()
 
-    // Managed 2D optical veil canvas is mounted as first child at z-index 0
-    const veilCanvas = popup.firstElementChild as HTMLCanvasElement | null
-    expect(veilCanvas?.tagName).toBe('CANVAS')
-    expect(veilCanvas?.dataset.surfaceContrastVeil).toBe('glass')
-    expect(veilCanvas?.dataset.surfaceContrastVeil2d).toBe('12x6')
-    expect(veilCanvas?.style.zIndex).toBe('0')
-    expect(veilCanvas?.style.pointerEvents).toBe('none')
-
-    // Sibling content child is lifted above z-index 0 so menu items stay legible
-    expect(content.style.position).toBe('relative')
-    expect(content.style.zIndex).toBe('1')
-
-    // Unowned popover with 'liquid' material also gets surface-liquid glass-menu and managed 2D veil canvas
     await act(async () => {
       useAppearance.getState().setOverrides({
         materials: { popover: 'liquid' },
       })
     })
-    const popupLiquid = container.querySelector<HTMLElement>('[data-testid="menu-popup"]')!
-    expect(popupLiquid.dataset.resolvedMaterial).toBe('liquid')
-    expect(popupLiquid.className).toBe('surface-liquid glass-menu')
     expect(
-      popupLiquid.querySelector('canvas[data-surface-contrast-veil="liquid"]'),
-    ).not.toBeNull()
+      container.querySelector<HTMLElement>('[data-testid="menu-popup"]')!
+        .className,
+    ).toBe('surface-liquid glass-menu')
 
-    // Explicit popover override wins even inside a MenuGlass owner, and switching to 'paper' removes veil + restores child styles
+    // An explicit popover override wins even inside a MenuGlass owner.
     await act(async () => {
       useAppearance.getState().setOverrides({
         materials: { composer: 'liquid', popover: 'paper' },
@@ -495,16 +327,9 @@ describe('CDF 1.3 Continuous 2D Spatial Optical Contrast Compensation (C13-07..0
         { surface: 'composer', children: createElement(MenuHarness, {}) },
       ),
     )
-
     const popupAfter = container.querySelector<HTMLElement>('[data-testid="menu-popup"]')!
-    const contentAfter = container.querySelector<HTMLElement>('[data-testid="menu-content"]')!
     expect(popupAfter.dataset.resolvedMaterial).toBe('paper')
     expect(popupAfter.className).toBe('surface-paper')
-    expect(
-      popupAfter.querySelector('canvas[data-surface-contrast-veil]'),
-    ).toBeNull()
-    expect(contentAfter.style.position).toBe('')
-    expect(contentAfter.style.zIndex).toBe('')
   })
 
   test('ThemeFieldBackdrop respects flat Calm and custom palette defaults unless overrides.backgroundField is explicitly set', async () => {

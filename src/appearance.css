@@ -49,9 +49,11 @@
      (15px, owner's choice 2026-11-17). */
   --appearance-radius-message: 0.9375rem;
   --appearance-radius-artifact: 0.9375rem;
-  /* CDF 1.3 (C13-09): Public composer radius equals visible unconstrained radius (default 22px squircle). */
-  --appearance-radius-composer: 22px;
-  --composer-radius: 22px;
+  /* CDF 1.3 (C13-09): the public composer radius is the visible unconstrained
+     radius: 30px on the n=4 squircle (diagonal inset 0.1591 x 30 = 4.77px),
+     chosen from 22/26/28/30px renders (owner review, 2026-12-16). */
+  --appearance-radius-composer: 30px;
+  --composer-radius: 30px;
   --appearance-border: 1px;
   --appearance-expanded-measure: 67.5rem;
   --appearance-page-padding: 1rem;
@@ -421,14 +423,11 @@
   border-color: var(--line-control);
 }
 /* The composer is focused nearly always (it takes focus on load and after
-   every send), so its focus edge is a quiet step up from rest rather than the
-   accent: the caret is the focus mark, and an accent ring that never goes
-   away reads as decoration. Glass and liquid keep their own edges (styles.css
-   --glass-edge-focus). Forced colors still draws Highlight below. */
-.appearance-surface[data-surface-role='composer']:focus-within {
-  border-color: color-mix(in oklab, var(--line-control), var(--ink) 22%);
-}
-/* The draft uses its caret and the shell's focus edge, not a ring around
+   every send), so it has no focus edge at all: its edge is the same at rest
+   and focused, in every material, and the caret is the focus mark (owner,
+   2026-12-16). Its buttons keep their keyboard rings, and forced colors
+   still draws Highlight below. */
+/* The draft uses its caret, not a ring around
    each contenteditable line or the embedded code editor. Keep keyboard
    rings on the controls. */
 .theorem-composer.note-engine .theorem-composer-engine:focus-visible,
@@ -438,18 +437,10 @@
   outline: none;
 }
 /* Flat (every Calm surface) has no hard outline either: a separator hairline
-   and the composer's lift (owner, 2026-11-25). Focus, which it holds nearly
-   always, firms the hairline by a step, well short of the control line. */
+   and the composer's lift (owner, 2026-11-25). */
 .appearance-surface[data-surface-role='composer'][data-material='flat'] {
   border-color: var(--line-separator);
   box-shadow: var(--shadow-composer);
-}
-.appearance-surface[data-surface-role='composer'][data-material='flat']:focus-within {
-  border-color: color-mix(
-    in oklab,
-    var(--line-separator),
-    var(--line-control) 30%
-  );
 }
 /* Calm's composer in dark mode, when the person has not chosen its material,
    takes the tone of the sheet beneath it instead of standing on it as a grey
@@ -472,19 +463,12 @@
   .appearance-reading-plane {
   background: transparent;
 }
-/* In dark mode the composer's edge is the dark ring of --liquid-elevation,
-   never a light hairline, at rest or focused: focus shows as the caret, as it
-   did when the composer's glass was drawn live (styles.css surface-liquid),
-   and forced colors still draw the border. This holds for glass and for
-   Calm's unchosen flat composer above. */
-.dark
-  .appearance-surface[data-surface-role='composer'][data-material='glass'],
-.dark
-  .appearance-surface[data-surface-role='composer'][data-material='glass']:focus-within,
+/* In dark mode Calm's unchosen flat composer takes its edge from the dark
+   ring of --liquid-elevation, as the live glass composer does (styles.css
+   surface-liquid), never a light hairline; forced colors still draw the
+   border. */
 :root.dark[data-material-composer-source='default']:not([data-palette='custom'])
-  .appearance-surface[data-surface-role='composer'][data-material='flat'],
-:root.dark[data-material-composer-source='default']:not([data-palette='custom'])
-  .appearance-surface[data-surface-role='composer'][data-material='flat']:focus-within {
+  .appearance-surface[data-surface-role='composer'][data-material='flat'] {
   border-color: transparent;
   --squircle-edge: transparent;
 }
@@ -493,12 +477,6 @@
     [data-material='liquid']
   ) {
   border-color: var(--glass-edge);
-}
-.appearance-surface[data-surface-role='composer']:is(
-    [data-material='glass'],
-    [data-material='liquid']
-  ):focus-within {
-  border-color: var(--glass-edge-focus);
 }
 /* The person's turn is a soft fill with no outline: the reply beside it is
    the heavier of the two. The border stays, transparent, so the box keeps its
@@ -703,17 +681,19 @@
   --composer-radius: var(--appearance-radius-composer);
 }
 
-/* The composer's glass sits on the sheet as the composer always has: a frost
-   whose tint settles close to the sheet beneath it, separated by the dark
-   hairline ring and the soft directional lift of --liquid-elevation rather
-   than by a lighter fill or a lit rim (owner, 2026-11-22; recovery,
-   2026-12-16). The reading plane inside it stays clear so no inner plate
-   shows. */
-.appearance-composer-box.surface-glass {
-  box-shadow: var(--liquid-elevation), var(--liquid-contact);
+/* The composer's edge is the dark ring of --liquid-elevation drawn wider
+   than the 1px hairline other glass panes keep, so its contour holds at the
+   corners (owner review, 2026-12-16). The composer restates its elevation
+   with its own ring width over the theme's ring colour and lift. */
+[data-surface-role='composer'] {
+  --composer-edge-width: 2px;
+  --liquid-elevation:
+    0 0 0 var(--composer-edge-width) var(--liquid-ring), var(--liquid-lift);
 }
-.appearance-composer-box:is(.surface-glass, .surface-liquid)
-  .appearance-reading-plane {
+
+/* The reading plane inside the composer's glass stays clear so no inner
+   plate shows over the pane. */
+.appearance-composer-box.surface-liquid .appearance-reading-plane {
   background: transparent;
 }
 
@@ -2288,33 +2268,14 @@
   corner-shape: round;
 }
 
-/* C13-06 & C13-09: Reconcile live WebGL liquid glass into one coherent physical object:
-   - Skip redundant browser backdrop-filter blur when see-through transmission is zero.
-   - When SVG/SDF superellipse fallback is active (`!@supports (corner-shape: squircle)`),
-     `[data-squircle-liquid-backdrop]` clips the backdrop blur to the exact n=4 superellipse
-     contour, so suppress circular border-radius backdrop-filter and the 1px circular CSS
-     box-shadow ring on the outer box while preserving soft ambient elevation scaled by
-     `--cdf-composer-shadow-scale`. */
+/* Live liquid glass whose body shows nothing through needs no browser blur.
+   Where the engine has no native squircle, the surface is clipped to the
+   contour (surface-optical-veil.tsx), its ring and shadows are drawn again
+   around it, and its blur sits in `[data-squircle-liquid-backdrop]` outside
+   the clip. */
 .surface-liquid[data-liquid='live'][data-liquid-see='none'] {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-}
-
-@supports not (corner-shape: squircle) {
-  .surface-liquid[data-liquid='live'][data-corner-shape='squircle'] {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    --liquid-elevation:
-      0 1px 2px rgb(var(--shadow-tint) / calc(0.04 * var(--glass-depth, 1))),
-      0 8px 20px -10px rgb(var(--shadow-tint) / calc(0.12 * var(--glass-depth, 1))),
-      0 20px 42px -22px rgb(var(--shadow-tint) / calc(0.14 * var(--glass-depth, 1)));
-  }
-  .dark .surface-liquid[data-liquid='live'][data-corner-shape='squircle'] {
-    --liquid-elevation:
-      0 1px 2px rgb(0 0 0 / calc(0.22 * var(--glass-depth, 1))),
-      0 8px 20px -10px rgb(0 0 0 / calc(0.28 * var(--glass-depth, 1))),
-      0 22px 44px -22px rgb(0 0 0 / calc(0.34 * var(--glass-depth, 1)));
-  }
 }
 
 [data-squircle-liquid-backdrop] {
@@ -2337,25 +2298,17 @@
 }
 [data-surface-role='composer'][data-material='flat'] {
   --squircle-edge: var(--line-separator);
-  &:focus-within {
-    --squircle-edge: color-mix(
-      in oklab,
-      var(--line-separator),
-      var(--line-control) 30%
-    );
-  }
 }
 [data-surface-role='composer'][data-material='paper'] {
   --squircle-edge: var(--paper-edge);
-  &:focus-within {
-    --squircle-edge: var(--line-control);
-  }
 }
 .appearance-surface:is([data-material='glass'], [data-material='liquid']) {
   --squircle-edge: var(--glass-edge);
-  &:focus-within {
-    --squircle-edge: var(--glass-edge-focus);
-  }
+}
+/* Once the liquid pane draws, its border is transparent (styles.css
+   surface-liquid) and the pane's own contour is the edge. */
+.surface-liquid[data-liquid='live'] {
+  --squircle-edge: transparent;
 }
 
 /* Reversible C13-06 optical isolation diagnostic switches (never active in normal mode). */

@@ -476,7 +476,7 @@ export const CDF13_PUBLIC_CONTROLS: readonly CdfControlDescriptor[] = [
     group: 'corners',
     tier: 'everyday',
     label: 'Composer corner radius',
-    description: 'Effective visible logical radius in CSS pixels (0–40 px; default 22 px squircle, never double-multiplied).',
+    description: 'Effective visible logical radius in CSS pixels (0–40 px; default 30 px squircle, never double-multiplied).',
     valueType: 'number',
     units: 'px',
     range: [0, 40],

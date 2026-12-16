@@ -142,7 +142,6 @@ const ComposerBody: FC<{
   const preferredLayout = appearance.layout
   const composerCornerRecipe = appearance.corners.composerCornerRecipe
   const borderPx = appearance.corners.resolvedRoles.composer.borderPx
-  const baseTintAlpha = appearance.materialTuning.composer?.tintAlpha ?? 0.08
 
   const artifactContextBar = useArtifactComposerSlot((s) => s.contextBar)
   const hasArtifactTools = useArtifactComposerSlot((s) => s.tools !== null)
@@ -152,8 +151,8 @@ const ComposerBody: FC<{
     actions: Actions = ComposerPrimaryActions,
     context: Context = ComposerContext,
   } = slots ?? {}
-  // Distinct painting paths: 'liquid' runs WebGL refraction, 'glass' runs frosted CSS + local veil.
-  useLiquidGlass(shellRef, surface === 'liquid')
+  // Both glass choices run the WebGL liquid renderer (glass/liquid-glass).
+  useLiquidGlass(shellRef, surface === 'liquid' || surface === 'glass')
   const busyInput = useBusyComposerInput({
     hasReferences: () => useComposerReferences.getState().references.length > 0,
     onError: (description) =>
@@ -232,7 +231,7 @@ const ComposerBody: FC<{
               data-kit-perch="composer"
               data-face-perch="composer"
               className={cn(
-                composerSurface(surface),
+                composerSurface(surface === 'glass' ? 'liquid' : surface),
                 'appearance-surface appearance-composer-box relative data-[dragging=true]:border-focus w-full cursor-text rounded-(--composer-radius) border transition-[border-color] duration-100 data-[dragging=true]:border-dashed',
               )}
             />
@@ -240,10 +239,9 @@ const ComposerBody: FC<{
         >
           <SurfaceOpticalLayer
             hostRef={shellRef}
-            material={surface}
+            material={surface === 'glass' ? 'liquid' : surface}
             cornerRecipe={composerCornerRecipe}
             borderPx={borderPx}
-            baseTintAlpha={baseTintAlpha}
           />
           {recipient?.selected && !review && (
             <button
@@ -307,20 +305,19 @@ const ComposerBody: FC<{
 }
 
 /**
- * The composer's material (Settings, Appearance): paper with its grain,
- * or glass. Both persisted glass choices use the existing library renderer
- * (glass/liquid-glass). Each sets the shell's border colour at rest and while
- * focused; live glass draws its own
- * contour over the border instead (styles.css surface-liquid).
+ * The composer's material (Settings, Appearance): paper with its grain, or
+ * glass. Its edge is the same at rest and while focused: the composer holds
+ * focus nearly always, so the caret is the focus mark. Live glass draws its
+ * own contour over the border (styles.css surface-liquid).
  */
 export const composerSurface = (surface: ComposerSurface) =>
   surface === 'liquid'
-    ? 'surface-liquid border-(color:--glass-edge) focus-within:border-(color:--glass-edge-focus)'
+    ? 'surface-liquid border-(color:--glass-edge)'
     : surface === 'glass'
-      ? 'surface-glass border-(color:--glass-edge) focus-within:border-(color:--glass-edge-focus)'
+      ? 'surface-glass border-(color:--glass-edge)'
       : surface === 'paper'
-        ? 'surface-paper border-(color:--paper-edge) focus-within:border-control'
-        : 'border-control focus-within:border-focus'
+        ? 'surface-paper border-(color:--paper-edge)'
+        : 'border-control'
 
 export const ComposerContext: FC<{ review: ComposerReview | undefined }> = ({
   review,

@@ -701,7 +701,7 @@ export type AppearanceScopeTarget =
     }
 
 const DEFAULT_ROLE_RADII_PX: Readonly<Record<CornerRoleKey, number>> = {
-  composer: 22,
+  composer: 30,
   navigation: 15,
   popover: 8,
   artifact: 15,

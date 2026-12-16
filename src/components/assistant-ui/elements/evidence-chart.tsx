@@ -157,11 +157,10 @@ function ChartFrameBody({
 }: ChartFrameProps) {
   const appearance = useScopedAppearance()
   const material = useSurfaceMaterial('chart')
-  const liquid = material === 'liquid'
-  const frostedGlass = material === 'glass'
+  // Both glass choices run the WebGL liquid renderer, as the composer's do.
+  const liquid = material === 'liquid' || material === 'glass'
   const paper = material === 'paper'
   const artifactCorner = appearance.corners.resolvedRoles.artifact
-  const baseTintAlpha = appearance.materialTuning.chart?.tintAlpha ?? 0.08
   const frameRef = useRef<HTMLElement>(null)
   useLiquidGlass(frameRef, liquid)
   const sourceHref = safeHref(props.sourceUrl)
@@ -178,21 +177,18 @@ function ChartFrameBody({
       className={cn(
         'appearance-surface response-frame evidence-chart relative my-2',
         liquid && 'surface-liquid',
-        frostedGlass && 'surface-glass',
         paper && 'surface-paper',
       )}
     >
       <SurfaceOpticalLayer
         hostRef={frameRef}
-        material={material}
-        surfaceRole="chart"
+        material={liquid ? 'liquid' : material}
         cornerRecipe={{
           shape: artifactCorner.shape,
           radiusPx: artifactCorner.radiusPx,
           exponent: artifactCorner.exponent,
         }}
         borderPx={artifactCorner.borderPx}
-        baseTintAlpha={baseTintAlpha}
       />
       <div className={responseToolbar}>
         <span

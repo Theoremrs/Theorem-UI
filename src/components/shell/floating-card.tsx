@@ -38,12 +38,9 @@ export function FloatingCard({
   const chosen = useSurfaceMaterial('navigation')
   const appearance = useScopedAppearance()
   const navCorner = appearance.corners.resolvedRoles.navigation
-  const baseTintAlpha =
-    appearance.materialTuning.navigation?.tintAlpha ?? 0.08
   const material = grounded ? 'flat' : chosen
-  // Distinct painting paths (C13-06, C13-08): 'liquid' uses WebGL refraction; 'glass' uses frosted CSS + local veil.
-  const liquid = material === 'liquid'
-  const frostedGlass = material === 'glass'
+  // Both glass choices run the liquid renderer, as the composer's do.
+  const liquid = material === 'liquid' || material === 'glass'
   useLiquidGlass(ref, liquid, EDGES)
   return (
     <div data-panel-float="" className="h-full pe-(--panel-float)">
@@ -64,21 +61,18 @@ export function FloatingCard({
           className={cn(
             'appearance-surface relative h-full overflow-hidden rounded-e-(--panel-radius)',
             liquid && 'surface-liquid',
-            frostedGlass && 'surface-glass',
             material === 'paper' && 'surface-paper',
           )}
         >
           <SurfaceOpticalLayer
             hostRef={ref}
-            material={material}
-            surfaceRole="navigation"
+            material={liquid ? 'liquid' : material}
             cornerRecipe={{
               shape: navCorner.shape,
               radiusPx: navCorner.radiusPx,
               exponent: navCorner.exponent,
             }}
             borderPx={0}
-            baseTintAlpha={baseTintAlpha}
           />
           {/* Its menus are panes of its glass (glass/menu-glass). */}
           <MenuGlass surface="navigation">

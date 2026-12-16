@@ -344,8 +344,8 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
       ]?.corners?.composerRadiusPx,
     ).toBe(17)
     expect(compAlpha1.getAttribute('data-resolved-radius')).toBe('17')
-    expect(compAlpha2.getAttribute('data-resolved-radius')).toBe('22')
-    expect(compBeta1.getAttribute('data-resolved-radius')).toBe('22')
+    expect(compAlpha2.getAttribute('data-resolved-radius')).toBe('30')
+    expect(compBeta1.getAttribute('data-resolved-radius')).toBe('30')
 
     // Reset "This view" and test 2. Scope: "All composers" (surface-family) -> 17px
     await act(async () => {
@@ -369,10 +369,10 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
     expect(compAlpha1.getAttribute('data-resolved-radius')).toBe('17')
     expect(compAlpha2.getAttribute('data-resolved-radius')).toBe('17')
     expect(compBeta1.getAttribute('data-resolved-radius')).toBe('17')
-    // Unscoped root appearance (non-composer family) stays at 22px
+    // Unscoped root appearance (non-composer family) stays at the 30px default
     expect(
       useAppearance.getState().appearance.corners.composerCornerRecipe.radiusPx,
-    ).toBe(22)
+    ).toBe(30)
 
     // Reset "surface-family" and test 3. Scope: "This workspace" -> 17px
     await act(async () => {
@@ -396,7 +396,7 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
     ).toBe(17)
     expect(compAlpha1.getAttribute('data-resolved-radius')).toBe('17')
     expect(compAlpha2.getAttribute('data-resolved-radius')).toBe('17')
-    expect(compBeta1.getAttribute('data-resolved-radius')).toBe('22')
+    expect(compBeta1.getAttribute('data-resolved-radius')).toBe('30')
 
     // Verify root activeWorkspaceId switch reflects workspace isolation
     expect(
@@ -407,7 +407,7 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
     })
     expect(
       useAppearance.getState().appearance.corners.composerCornerRecipe.radiusPx,
-    ).toBe(22)
+    ).toBe(30)
     await act(async () => {
       useAppearance.getState().setActiveWorkspaceId('project:alpha')
     })

@@ -1155,7 +1155,6 @@ const UserMessageBody: FC = () => {
   const material = useSurfaceMaterial('user-message')
   const sendMotion = appearance.motionPolicy.sendMotion
   const userCorner = appearance.corners.resolvedRoles['user-message']
-  const userTint = appearance.materialTuning['user-message']?.tintAlpha ?? 0.08
   const live = useArrivedLive()
   const contentRef = useRef<HTMLDivElement>(null)
   const surface = useKitSurface()
@@ -1201,14 +1200,12 @@ const UserMessageBody: FC = () => {
           <SurfaceOpticalLayer
             hostRef={contentRef}
             material={material}
-            surfaceRole="user-message"
             cornerRecipe={{
               shape: userCorner.shape,
               radiusPx: userCorner.radiusPx,
               exponent: userCorner.exponent,
             }}
             borderPx={0}
-            baseTintAlpha={userTint}
           />
           <div className="relative z-10">
             <MessagePrimitive.Parts
@@ -1288,9 +1285,8 @@ const EditComposerBody: FC = () => {
   const appearance = useScopedAppearance()
   const composerCornerRecipe = appearance.corners.composerCornerRecipe
   const borderPx = appearance.corners.resolvedRoles.composer.borderPx
-  const baseTintAlpha = appearance.materialTuning.composer?.tintAlpha ?? 0.08
   const rootRef = useRef<HTMLFormElement>(null)
-  useLiquidGlass(rootRef, surface === 'liquid')
+  useLiquidGlass(rootRef, surface === 'liquid' || surface === 'glass')
   return (
     // No content-visibility here, unlike the message rows: its paint
     // containment would clip the composer's shadow and glow, and only the
@@ -1314,15 +1310,14 @@ const EditComposerBody: FC = () => {
             data-material={surface}
             className={cn(
               'appearance-surface aui-edit-composer-root relative flex w-full cursor-text flex-col rounded-(--composer-radius) border transition-[border-color] duration-100',
-              composerSurface(surface),
+              composerSurface(surface === 'glass' ? 'liquid' : surface),
             )}
           >
             <SurfaceOpticalLayer
               hostRef={rootRef}
-              material={surface}
+              material={surface === 'glass' ? 'liquid' : surface}
               cornerRecipe={composerCornerRecipe}
               borderPx={borderPx}
-              baseTintAlpha={baseTintAlpha}
             />
             <ComposerToolTrigger />
             <ComposerEditor

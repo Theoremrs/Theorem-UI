@@ -2,7 +2,10 @@
 // real composer and sidebar (recovery, 2026-12-16):
 //   field     the sheet falls from its top toward near-black (no flat slab);
 //   composer  the composer's body sits within a few levels of the sheet beside
-//             it at the same height, and its top edge is no lit rim;
+//             it at the same height, and its top edge is no lit rim. The tone
+//             is read on the empty new chat, where the backdrop is even: over
+//             a transcript the glass shows the text behind it by design
+//             (--lg-show), which a plate check must not count;
 //   selection exactly one primary row, and the sidebar's highlight rests on it.
 // Each is a diagnostic of the owner's live reference, not a beauty score. It
 // fails on the regressions it was written for (a flat sheet, a grey composer
@@ -15,6 +18,7 @@ import { launchReviewBrowser } from './review-browser.mjs'
 
 const base = process.env.ORACLE_BASE ?? 'http://127.0.0.1:3117'
 const story = process.env.ORACLE_STORY ?? 'reading-narrated-long'
+const toneStory = process.env.ORACLE_TONE_STORY ?? 'new-chat'
 const expectedThread = process.env.ORACLE_THREAD ?? 'thread-narrated-long'
 const engine = process.env.ORACLE_ENGINE ?? 'chromium'
 
@@ -137,10 +141,26 @@ try {
     const bodyY = Math.round((box.y + box.h * 0.42) * s)
     const bodyX = Math.round((box.x + box.w / 2) * s)
     const body = sample(bodyX, bodyY)
-    const besideBody = sample(clearX, bodyY)
-    const composerTone = Math.max(
-      ...body.map((v, i) => Math.abs(v - besideBody[i])),
-    )
+    // The composer's tone against the sheet beside it, on the even backdrop
+    // of the empty new chat.
+    const composerTone = await (async () => {
+      await page.goto(`${base}/story/${toneStory}`, { waitUntil: 'load' })
+      await page.locator('.appearance-composer-box').first().waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      await page.waitForTimeout(1500)
+      await page.mouse.move(0, 0)
+      const r = await page.evaluate(() => {
+        const b = document
+          .querySelector('.appearance-composer-box')
+          .getBoundingClientRect()
+        return { x: b.x, y: b.y, w: b.width, h: b.height }
+      })
+      const at = sampler(PNG.sync.read(await page.screenshot()))
+      const y = Math.round((r.y + r.h * 0.42) * s)
+      const inside = at(Math.round((r.x + r.w / 2) * s), y)
+      const beside = at(clearX, y)
+      return Math.max(...inside.map((v, i) => Math.abs(v - beside[i])))
+    })()
     // The top edge's own pixel rows (one CSS pixel at the box's top), wide.
     const topRow = Math.round(box.y * s)
     const edge = Math.max(
