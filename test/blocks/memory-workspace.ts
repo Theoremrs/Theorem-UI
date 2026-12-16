@@ -3,6 +3,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { WorkspaceRequestError } from '#/lib/workspace/desktop-client'
 import type {
   WorkspaceClient,
   WorkspaceEntry,
@@ -69,7 +70,13 @@ export function memoryWorkspace(
   const read = async (p: string) => {
     reads.push(p)
     const bytes = files.get(p)
-    if (!bytes) throw new Error(`${p} is not in this folder`)
+    // As both real clients refuse a missing file.
+    if (!bytes)
+      throw new WorkspaceRequestError(
+        404,
+        'not_found',
+        `${p} is not in this folder`,
+      )
     return { bytes, hash: await sha256(bytes) }
   }
   return {
@@ -80,6 +87,25 @@ export function memoryWorkspace(
     },
     edit: (p, text) => store(p, encoder.encode(text), 'external'),
     tree: async () => [...files.keys()].map(entry),
+    // Folders are implicit in the paths, as they are in a vault's listing.
+    children: async (dir) => {
+      const prefix = dir ? `${dir}/` : ''
+      const out = new Map<string, WorkspaceEntry>()
+      for (const p of files.keys()) {
+        if (!p.startsWith(prefix)) continue
+        const [name, ...rest] = p.slice(prefix.length).split('/')
+        const at = `${prefix}${name}`
+        out.set(
+          at,
+          rest.length
+            ? { ...entry(at), kind: 'directory', size: 0 }
+            : entry(at),
+        )
+      }
+      if (dir && out.size === 0)
+        throw new WorkspaceRequestError(404, 'not_found', `${dir} not found`)
+      return [...out.values()]
+    },
     read,
     readText: async (p) => {
       const { bytes, hash } = await read(p)

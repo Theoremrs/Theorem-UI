@@ -71,6 +71,11 @@ export async function listDesktopWorkspaces(
   return (await response.json()) as Array<WorkspaceSummary>
 }
 
+const parentOf = (path: string) => {
+  const slash = path.lastIndexOf('/')
+  return slash < 0 ? '' : path.slice(0, slash)
+}
+
 /** A `WorkspaceClient` over the local server's workspace routes. */
 export function createDesktopWorkspaceClient(
   workspace: WorkspaceSummary,
@@ -134,6 +139,13 @@ export function createDesktopWorkspaceClient(
       return current
     },
     tree: () => json<Array<WorkspaceEntry>>('tree'),
+    // A local folder lists in one read; its tree is the listing.
+    children: async (dir) => {
+      const entries = await json<Array<WorkspaceEntry>>('tree')
+      if (dir && !entries.some((e) => e.path === dir && e.kind === 'directory'))
+        throw new WorkspaceRequestError(404, 'not_found', `${dir} not found`)
+      return entries.filter((e) => parentOf(e.path) === dir)
+    },
     read,
     async readText(path) {
       const { bytes, hash } = await read(path)

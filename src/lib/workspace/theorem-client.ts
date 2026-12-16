@@ -262,6 +262,21 @@ export function createTheoremWorkspaceClient(
       const page = await call(() => files().entries({ schema: SCHEMA }))
       return page.entries.map(toEntry)
     },
+    async children(dir) {
+      // `parent` scopes the listing to one directory, so the vault's notes
+      // are not read (docs/plans/files-namespace/PLAN.md, F1). The SDK's
+      // typed field arrives with its next cut; until then it rides as an
+      // additional query parameter.
+      const page = await call(
+        () =>
+          files().entries(
+            { schema: SCHEMA },
+            { queryParams: { parent: dir } },
+          ),
+        dir,
+      )
+      return page.entries.map(toEntry)
+    },
     async read(path) {
       const { content, hash } = await read(path)
       const bytes =

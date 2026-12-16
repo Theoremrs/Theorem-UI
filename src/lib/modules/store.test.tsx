@@ -62,6 +62,40 @@ test('a module arriving later does not make the catalog pending again', async ()
   expect(seen.slice(ready - 1)).not.toContain(true)
 })
 
+// docs/plans/files-namespace/PLAN.md (F1): opening /code read the whole
+// vault, every note included, to find one layout file and the module
+// manifests. The mode reads its page by path and lists Modules/ only.
+test('a mode and its modules load without listing the whole workspace', async () => {
+  const page = { ...newPage('Code mode'), title: 'Code mode' }
+  const notes = Object.fromEntries(
+    Array.from({ length: 50 }, (_, n) => [
+      `Notes/Governor dispatch ${n + 2}.md`,
+      '# Governor dispatch\n',
+    ]),
+  )
+  const fake = fakeWorkspace({
+    ...notes,
+    'Modes/code.page.json': pageText(page),
+    'Modules/first/module.json': newModuleFiles('vault.first', 'First')
+      .manifest,
+  })
+  let seen: ModePageSource | undefined
+  let pending = true
+  function Probe({ client }: { client: WorkspaceClient }) {
+    pending = useInstalledModules(client).isPending
+    seen = useModePage(client, 'code').data
+    return null
+  }
+  await render(<Probe client={fake.client} />)
+  await waitFor(() => seen && !pending)
+  expect(seen).toMatchObject({ template: false, path: 'Modes/code.page.json' })
+  expect(seen!.page).toEqual(page)
+  expect(
+    useModuleCatalog.getState().installed.some((m) => m.id === 'vault.first'),
+  ).toBe(true)
+  expect(fake.treeReads()).toBe(0)
+})
+
 test("a mode's page is its template until the vault has one, and the template again for a file that does not parse", async () => {
   const fake = fakeWorkspace({})
   let seen: ModePageSource | undefined

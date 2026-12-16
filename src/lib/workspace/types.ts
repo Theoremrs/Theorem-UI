@@ -182,6 +182,12 @@ export class WorkspaceConflictError extends Error {
 export interface WorkspaceClient {
   readonly workspace: WorkspaceSummary
   tree(): Promise<Array<WorkspaceEntry>>
+  /**
+   * The entries directly inside `dir` ('' is the root), without listing the
+   * rest of the workspace. Rejects with a 404 `WorkspaceRequestError` when
+   * `dir` does not exist.
+   */
+  children(dir: string): Promise<Array<WorkspaceEntry>>
   read(path: string): Promise<FileContent>
   readText(path: string): Promise<{ text: string; hash: string }>
   /**

@@ -41,6 +41,8 @@ export function uploadClient(embed: EmbedRef) {
       policy: 'ConnectedLive',
     },
     tree: () => Promise.resolve([entry]),
+    // One uploaded file at the root, nothing else.
+    children: (dir) => Promise.resolve(dir === '' ? [entry] : []),
     read,
     readText: async () => {
       const { bytes, hash } = await read()

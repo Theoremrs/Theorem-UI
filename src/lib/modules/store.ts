@@ -21,6 +21,7 @@ import type { RestorePageRequest } from '@/lib/pages/contract'
 import { patchOps } from '@/lib/pages/patch'
 import { isTheoremWorkspace } from '@/lib/workspace/theorem-client'
 import type { VaultAbsence } from '@/lib/workspace/theorem-client'
+import { WorkspaceRequestError } from '@/lib/workspace/desktop-client'
 import { WorkspaceConflictError } from '@/lib/workspace/types'
 import type { WorkspaceClient, WorkspaceEntry } from '@/lib/workspace/types'
 import {
@@ -132,13 +133,24 @@ const manifestKey = (workspaceId: string, path: string) =>
 
 const modeKey = (workspaceId: string, path: string) =>
   ['modules', 'mode', workspaceId, path] as const
+const moduleFoldersKey = (workspaceId: string) =>
+  ['modules', 'folders', workspaceId] as const
 const historyKey = (workspaceId: string, path: string) =>
   ['modules', 'history', workspaceId, path] as const
 const revisionKey = (workspaceId: string, path: string, revision?: string) =>
   ['modules', 'revision', workspaceId, path, revision] as const
 
-/** A mode's file as read: its page, or why it is not one. */
-type ModeRead = { page?: PageDocument; hash: string; problem?: string }
+/**
+ * A mode's file as read: its page, or why it is not one. `at` is the path it
+ * was read from when that was a legacy path; `missing` means no file exists.
+ */
+type ModeRead =
+  | { page?: PageDocument; hash: string; problem?: string; at?: string }
+  | { missing: true }
+
+/** Both workspace clients refuse a path that does not exist with a 404. */
+const isMissing = (error: unknown) =>
+  error instanceof WorkspaceRequestError && error.status === 404
 
 /**
  * Reads a file's query again when the file changes in the vault, by its own
@@ -158,6 +170,9 @@ function useRefetchOnChange(
       client.subscribe((event) => {
         if (event.type === 'resync')
           void queryClient.invalidateQueries({ queryKey: ['modules'] })
+        // A file that went is read again, so what was read of it goes too.
+        else if (event.type === 'deleted' && matches(event.path))
+          void queryClient.invalidateQueries({ queryKey: key(event.path) })
         // A file made where one was before is read again, not taken from
         // what was read of the one before it.
         else if (
@@ -617,22 +632,11 @@ export interface ModePageSource {
 export function useModePage(client: WorkspaceClient, mode: PageMode) {
   const path = modePagePath(mode)
   const legacyPaths = useMemo(() => legacyModePagePaths(mode), [mode])
-  const tree = useWorkspaceTree(client)
-  const canonicalEntry = tree.data?.find(
-    (e) => e.path === path && e.kind === 'file',
-  )
-  const legacyEntry = !canonicalEntry
-    ? legacyPaths
-        .map((legacy) =>
-          tree.data?.find((e) => e.path === legacy && e.kind === 'file'),
-        )
-        .find((found) => found !== undefined)
-    : undefined
-  const readPath = canonicalEntry?.path ?? legacyEntry?.path ?? path
-  const entry = canonicalEntry ?? legacyEntry
+  // The canonical page and its legacy paths share one read, so a change at
+  // any of them reads the mode again; nothing else in the vault is listed.
   const key = useCallback(
-    (at: string) => modeKey(client.workspace.id, at),
-    [client],
+    () => modeKey(client.workspace.id, path),
+    [client, path],
   )
   const matches = useCallback(
     (at: string) => at === path || legacyPaths.includes(at),
@@ -640,65 +644,45 @@ export function useModePage(client: WorkspaceClient, mode: PageMode) {
   )
   useRefetchOnChange(client, key, matches)
   const query = useQuery({
-    queryKey: key(readPath),
-    queryFn: async (): Promise<ModeRead> => {
-      const { text, hash } = await client.readText(readPath)
-      try {
-        const parsed = parsePage(readPath, text)
-        return {
-          page: {
-            ...parsed,
-            layout: migrateLayoutAliases(parsed.layout),
-          },
-          hash,
-        }
-      } catch (error) {
-        return { hash, problem: (error as Error).message }
-      }
-    },
-    enabled: !!entry,
+    queryKey: key(),
+    queryFn: () => readModePage(client, [path, ...legacyPaths]),
     staleTime: Infinity,
     retry: false,
   })
   const { refetch } = query
   const sourceOf = useCallback(
-    (data: ModeRead | undefined): ModePageSource | undefined => {
-      if (!entry)
+    (data: ModeRead): ModePageSource => {
+      if ('missing' in data)
         return {
           path,
           page: modeTemplatePage(mode),
           hash: null,
           template: true,
         }
-      if (!data) return undefined
-      const fromLegacy = legacyEntry !== undefined && !canonicalEntry
+      const fromLegacy = data.at !== undefined && data.at !== path
+      const legacy = fromLegacy ? { migratedFrom: data.at } : {}
+      const hash = fromLegacy ? null : data.hash
       return data.page
-        ? {
-            path,
-            ...(fromLegacy ? { migratedFrom: legacyEntry.path } : {}),
-            page: data.page,
-            hash: fromLegacy ? null : data.hash,
-            template: false,
-          }
+        ? { path, ...legacy, page: data.page, hash, template: false }
         : {
             path,
-            ...(fromLegacy ? { migratedFrom: legacyEntry.path } : {}),
+            ...legacy,
             page: modeTemplatePage(mode),
-            hash: fromLegacy ? null : data.hash,
+            hash,
             template: true,
             problem: data.problem,
           }
     },
-    [entry, legacyEntry, canonicalEntry, path, mode],
+    [path, mode],
   )
   const data = useMemo(
-    () => (tree.data ? sourceOf(query.data) : undefined),
-    [tree.data, sourceOf, query.data],
+    () => (query.data ? sourceOf(query.data) : undefined),
+    [query.data, sourceOf],
   )
   const reload = useCallback(async () => {
-    if (!entry) return { data: sourceOf(undefined) }
-    return { data: sourceOf((await refetch()).data) }
-  }, [entry, refetch, sourceOf])
+    const read = (await refetch()).data
+    return { data: read && sourceOf(read) }
+  }, [refetch, sourceOf])
   // While a file that has just appeared is read (one written elsewhere), the
   // mode keeps what it had, so an editor over it stays where it was.
   const [last, setLast] = useState(data)
@@ -707,8 +691,35 @@ export function useModePage(client: WorkspaceClient, mode: PageMode) {
     data: data ?? (last?.path === path ? last : undefined),
     error: query.error,
     reload,
-    isPending: tree.isPending || (!!entry && query.isPending),
+    isPending: query.isPending,
   }
+}
+
+/** The first of `paths` that exists, parsed; `missing` when none does. */
+async function readModePage(
+  client: WorkspaceClient,
+  paths: ReadonlyArray<string>,
+): Promise<ModeRead> {
+  for (const at of paths) {
+    let read: { text: string; hash: string }
+    try {
+      read = await client.readText(at)
+    } catch (error) {
+      if (isMissing(error)) continue
+      throw error
+    }
+    try {
+      const parsed = parsePage(at, read.text)
+      return {
+        page: { ...parsed, layout: migrateLayoutAliases(parsed.layout) },
+        hash: read.hash,
+        at,
+      }
+    } catch (error) {
+      return { hash: read.hash, problem: (error as Error).message, at }
+    }
+  }
+  return { missing: true }
 }
 
 /**
@@ -748,26 +759,61 @@ export function useResetModePage(client: WorkspaceClient) {
   })
 }
 
-/** Reads every module in the vault into the catalog, again on each change. */
+/** Something directly in `Modules/` or one of its folders' manifests. */
+const inModulesFolder = (path: string) => {
+  const parts = path.split('/')
+  return parts[0] === MODULES_FOLDER && parts.length <= 3
+}
+
+/**
+ * Reads every module in the vault into the catalog, again on each change.
+ * It lists `Modules/` and reads one manifest per folder; nothing else in the
+ * vault is read.
+ */
 export function useInstalledModules(client: WorkspaceClient) {
-  const tree = useWorkspaceTree(client)
-  const entries = useMemo(
-    () =>
-      (tree.data ?? [])
-        .filter((e) => e.kind === 'file' && isManifestPath(e.path))
-        .sort((a, b) => a.path.localeCompare(b.path)),
-    [tree.data],
+  const foldersKey = useMemo(
+    () => moduleFoldersKey(client.workspace.id),
+    [client],
   )
+  const folders = useQuery({
+    queryKey: foldersKey,
+    queryFn: async () => {
+      try {
+        return (await client.children(MODULES_FOLDER))
+          .filter((e) => e.kind === 'directory')
+          .map((e) => `${e.path}/${MANIFEST_NAME}`)
+          .filter(isManifestPath)
+          .sort((a, b) => a.localeCompare(b))
+      } catch (error) {
+        if (isMissing(error)) return []
+        throw error
+      }
+    },
+    staleTime: Infinity,
+  })
+  useRefetchOnChange(
+    client,
+    useCallback(() => foldersKey, [foldersKey]),
+    inModulesFolder,
+  )
+  const paths = useMemo(() => folders.data ?? [], [folders.data])
   const key = useMemo(
     () => (path: string) => manifestKey(client.workspace.id, path),
     [client],
   )
   useRefetchOnChange(client, key, isManifestPath)
   const results = useQueries({
-    queries: entries.map((entry) => ({
-      queryKey: key(entry.path),
-      queryFn: async () =>
-        parseManifest(entry.path, (await client.readText(entry.path)).text),
+    queries: paths.map((path) => ({
+      queryKey: key(path),
+      // A folder without a manifest is not a module.
+      queryFn: async () => {
+        try {
+          return parseManifest(path, (await client.readText(path)).text)
+        } catch (error) {
+          if (isMissing(error)) return null
+          throw error
+        }
+      },
       staleTime: Infinity,
       retry: false,
     })),
@@ -781,9 +827,9 @@ export function useInstalledModules(client: WorkspaceClient) {
     const installed: ModuleDefinition[] = []
     const problems: Array<{ path: string; message: string }> = []
     results.forEach((result, i) => {
-      const path = entries[i]!.path
+      const path = paths[i]!
       if (result.data) installed.push(fromManifest(result.data, path))
-      else
+      else if (result.error)
         problems.push({
           path,
           message:
@@ -795,13 +841,13 @@ export function useInstalledModules(client: WorkspaceClient) {
     setInstalled(installed, problems)
     // `signature` changes exactly when a result does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settled, signature, entries])
+  }, [settled, signature, paths])
   // Pending only until the first full read. A manifest that arrives later
   // (a module saved from a page, or written by an agent) joins the catalog
   // without making the catalog pending again: an open page would otherwise
   // be swapped for its loading state and lose what was being arranged.
   const [read, setRead] = useState(false)
-  if (!read && !tree.isPending && settled) setRead(true)
+  if (!read && !folders.isPending && settled) setRead(true)
   return { isPending: !read }
 }
 

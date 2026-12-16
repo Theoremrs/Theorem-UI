@@ -34,6 +34,8 @@ export interface FakeWorkspace {
   emit: (event: WorkspaceEvent) => void
   /** Every write the client was asked to make, in order. */
   writes: Array<{ path: string; expectedHash: string | null | undefined }>
+  /** How many times the whole workspace was listed. */
+  treeReads: () => number
 }
 
 export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
@@ -93,7 +95,11 @@ export function fakeWorkspace(
 
   function read(p: string) {
     const bytes = store.get(p)
-    if (!bytes) return Promise.reject(new Error(`${p} not found`))
+    // As both real clients refuse a missing file.
+    if (!bytes)
+      return Promise.reject(
+        new WorkspaceRequestError(404, 'not_found', `${p} not found`),
+      )
     return Promise.resolve({ bytes, hash: sha256(bytes) })
   }
 
@@ -113,6 +119,9 @@ export function fakeWorkspace(
     }))
   }
 
+  let treeReads = 0
+  const everything = () => [...directories(), ...[...store.keys()].map(entry)]
+
   // A name already in use is refused as the server refuses it.
   const taken = (p: string) =>
     store.has(p) || directories().some((dir) => dir.path === p)
@@ -129,8 +138,16 @@ export function fakeWorkspace(
       trusted: false,
       policy: 'LocalOnly',
     },
-    tree: () =>
-      Promise.resolve([...directories(), ...[...store.keys()].map(entry)]),
+    tree: () => {
+      treeReads++
+      return Promise.resolve(everything())
+    },
+    children: (dir) =>
+      Promise.resolve(
+        everything().filter(
+          (e) => (e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '') === dir,
+        ),
+      ),
     read,
     readText: async (p) => {
       const { bytes, hash } = await read(p)
@@ -224,6 +241,7 @@ export function fakeWorkspace(
     },
     emit: (event) => act(() => emit(event)),
     writes,
+    treeReads: () => treeReads,
   }
 }
 
