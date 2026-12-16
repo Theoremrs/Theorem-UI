@@ -2291,6 +2291,18 @@
             "bun test src/lib/workbench/ide-retirement-matrix.test.ts"
           ],
           "observed_result": "6 pass. 20 Theia workflows: 3 replaced, 10 partial, 5 still supported elsewhere (call hierarchy, grammars, VS Code extensions/Markdown preview, debugging, providers). No workflow retired; entry points untouched. The test checks cited files exist, not that their tests pass."
+        },
+        {
+          "implementation_revision": "ca8836e6",
+          "verified_at": "ca8836e6",
+          "runtime_profile": "bun test (macOS arm64); production build journey on the built e2e stack; HTTPS probe of the deployed Worker",
+          "fixture": "docs/plans/evidence/ide-retirement-matrix.md; docs/plans/evidence/ide-061-live/no-theia-journey/; docs/plans/evidence/ide-068-live/debug-journey/",
+          "commands": [
+            "bun test src/lib/workbench/ide-retirement-matrix.test.ts",
+            "node scripts/e2e/terminal-ide-adapter/ide-061-no-theia-journey.mjs",
+            "curl https://theorem.rs/theia https://theorem.rs/theia/ https://theorem.rs/theia/index.html"
+          ],
+          "observed_result": "6 pass. 20 workflows: 19 replaced, 1 partial (keyboard and semantic access, pending a human screen-reader check with IDE-066). Theia's source, route, frame and @theia dependencies are deleted; the no-Theia journey held 7/7 on the production build (no /theia asset, request or frame). Deployed theorem.rs/theia answers 404 and /theia/ 307 to it (2026-12-15). Debugging is replaced by the native DAP panel; its live journey held 10/10 on its first revision, the committed revision not yet rerun. The matrix test checks that cited files exist, not that their tests pass."
         }
       ],
       "exercise": "Attempt retirement of an old IDE workflow",
