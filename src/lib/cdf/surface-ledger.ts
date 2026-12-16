@@ -351,7 +351,97 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     notes:
       'Inventoried Toasts & AnchoredToasts portals in src/components/coss/toast.tsx with CDF profile scope propagation; their own popover look is kept.',
   },
+  // Newly discovered CDF 1.3 surfaces added beyond the 20 baseline entries (C13-12, V15):
+  {
+    id: 'code-terminal-ide',
+    routeOrOverlay: '/code (TerminalIdeSurface & CodeSearchEverywhere)',
+    category: 'route',
+    semanticRoles: ['canvas', 'code', 'ui.label', 'popover'],
+    componentOwner:
+      'src/components/code/terminal-ide-surface.tsx & search-everywhere.tsx',
+    appearanceConsumer:
+      'src/lib/workbench/terminal-appearance.ts & src/appearance.css',
+    stateOwner: 'src/components/code/code-page-context.tsx & terminal session owner',
+    disposition: 'migrated',
+    acceptanceCases: ['V10', 'V15'],
+    notes:
+      'Native WASM TerminalIdeSurface consumes resolved terminal lookProperties, Paper Mono code metrics, and CDF-scoped CodeSearchEverywhere dialog without restarting terminal sessions on theme edits.',
+  },
+  {
+    id: 'vault-knowledge-graph',
+    routeOrOverlay: '/vault (VaultWorkspace & cosmos.gl graph)',
+    category: 'route',
+    semanticRoles: ['canvas', 'ui.label', 'metadata'],
+    componentOwner: 'src/components/vault/vault-workspace.tsx',
+    appearanceConsumer: 'src/styles.css (--graph-active, bg-sheet)',
+    stateOwner: 'src/lib/theorem/notes.ts',
+    disposition: 'migrated',
+    acceptanceCases: ['V10', 'V15'],
+    notes:
+      'Vault sheet inherits resolved palette, --graph-active accent, and main UI typography while remaining mounted across mode switches.',
+  },
+  {
+    id: 'projects-home',
+    routeOrOverlay: '/projects/$projectId (ProjectHome)',
+    category: 'route',
+    semanticRoles: ['canvas', 'heading.section', 'ui.label', 'metadata'],
+    componentOwner: 'src/components/projects/project-home.tsx',
+    appearanceConsumer: 'src/appearance.css',
+    stateOwner: 'src/lib/theorem/organization.ts',
+    disposition: 'migrated',
+    acceptanceCases: ['V10', 'V15'],
+    notes:
+      'Project workspace overview consumes resolved section heading, UI label, and metadata typography tokens.',
+  },
+  {
+    id: 'editorcn-block-editor',
+    routeOrOverlay: '/pages/$pageId & packages/editorjs-cn (Editorcn, BubbleMenu)',
+    category: 'presentation',
+    semanticRoles: ['canvas', 'notes.body', 'ui.menu', 'popover'],
+    componentOwner:
+      'packages/editorjs-cn/src/editor.tsx, bubble-menu.tsx & src/lib/pages/editorcn-owner.ts',
+    appearanceConsumer:
+      'packages/editorjs-cn/src/style.css (--editorcn-* bound by src/lib/appearance.ts)',
+    stateOwner: 'src/lib/pages/editorcn-owner.ts (Loro/Automerge page owner)',
+    disposition: 'migrated',
+    acceptanceCases: ['V02', 'V10', 'V15'],
+    notes:
+      'Editorcn consumes live --editorcn-surface, --editorcn-foreground, --editorcn-accent, --editorcn-ring, and --editorcn-font tokens without remounting Editor.js on appearance changes.',
+  },
+  {
+    id: 'customize-inspector-and-recovery',
+    routeOrOverlay:
+      'CustomizeInspectorHost, PropertyInspectPanel, TargetBoundaryHighlight & SafeAppearanceBanner',
+    category: 'overlay',
+    semanticRoles: ['canvas', 'popover', 'ui.label', 'metadata', 'focus-indicator'],
+    componentOwner:
+      'src/components/appearance/customize-inspector.tsx, property-inspect-panel.tsx & safe-appearance-banner.tsx',
+    appearanceConsumer: 'src/appearance.css & inline Safe Mode fallback styles',
+    stateOwner:
+      'src/lib/appearance.ts (settings) & src/components/appearance/customize-store.ts (transient UI target)',
+    disposition: 'migrated',
+    acceptanceCases: ['V01', 'V08', 'V09', 'V11', 'V15'],
+    notes:
+      'Shares AppearanceEditorControls with Settings -> Appearance, docks outer-right when >= minMainCssPx remains, switches to temporary sheet at 320px, and exposes unstyled Safe Appearance recovery.',
+  },
+  {
+    id: 'auth-and-published-sites',
+    routeOrOverlay:
+      '/login, /auth/*, /s/$shareId/$entryId, /site/$slug/$, /story/$id & /app-host',
+    category: 'route',
+    semanticRoles: ['canvas', 'prose', 'ui.label', 'primary-action'],
+    componentOwner:
+      'src/routes/login.tsx, s.$shareId.$entryId.tsx, site.$slug.$.tsx & app-host.tsx',
+    appearanceConsumer: 'src/styles.css & appearanceScript early paint',
+    stateOwner: 'Auth session & independent artifact/site owners',
+    disposition: 'compat-retained',
+    acceptanceCases: ['V15', 'V17'],
+    notes:
+      'Auth routes consume root palette/typography tokens; published sites and standalone app-host iframes preserve their independently authored themes per C13-12.',
+  },
 ] as const
+
+export const CDF13_SURFACE_LEDGER = CDF12_SURFACE_LEDGER
 
 export function summarizeSurfaceLedger(
   entries: readonly CdfSurfaceLedgerEntry[] = CDF12_SURFACE_LEDGER,

@@ -43,8 +43,13 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { useComposerSurface } from '@/lib/surfaces'
-import { useSurfaceMaterial } from '@/lib/appearance'
+import { useAppearance, useSurfaceMaterial } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
+import { SurfaceOpticalLayer } from '@/components/appearance/surface-optical-veil'
+import {
+  SpeechBackToCurrentBar,
+  useSpeechAutoFollow,
+} from '@/lib/speech/highlight-store'
 import { ConversationMapAui } from './conversation-map.aui'
 import { useMessageView } from './view-actions'
 import { cn } from '@/lib/utils'
@@ -81,7 +86,11 @@ import type { ComponentType, FC, PropsWithChildren, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 import { useArrivedLive } from '@/components/motion'
-import { flyFrom, takeLaunch } from '@/lib/motion'
+import {
+  dockComposerMonotone,
+  fadeInSentMessage,
+  takeLaunch,
+} from '@/lib/motion'
 
 import { answerBody } from '@/lib/theorem/reviews'
 import { useStartThreadFrom } from '@/lib/theorem/thread-tree'
@@ -352,14 +361,13 @@ const ThreadRoot: FC<{
   const viewportRef = useRef<HTMLDivElement>(null)
   const viewport = useComposedRefs(viewportRef, unseen.ref)
   useAppearanceScrollAnchor(viewportRef)
+  useSpeechAutoFollow(viewportRef)
   const surface = useComposerSurface()
-  // The first send hands the composer from the middle of the page down to
-  // the bottom, on a spring rather than a jump. It lands against the bottom
-  // edge, so it glides rather than overshooting past it.
+  // C13-10: Monotone initial empty-chat -> bottom footer docking (<= 220 ms, zero overshoot).
   useLayoutEffect(() => {
     const origin = takeLaunch('composer-dock')
     if (!isEmpty && origin && footerRef.current)
-      flyFrom(footerRef.current, origin, { fade: false, ease: 'glide' })
+      dockComposerMonotone(footerRef.current, origin)
   }, [isEmpty])
 
   return (
@@ -431,6 +439,7 @@ const ThreadRoot: FC<{
                 }[surface],
             )}
           >
+            <SpeechBackToCurrentBar scrollContainerRef={viewportRef} />
             <ThreadScrollToBottom />
             <ComposerSlot
               autoFocus={autoFocus}
@@ -915,7 +924,7 @@ const AssistantMessage: FC = () => {
       data-live={live || undefined}
       className={cn(
         MESSAGE_GRID,
-        'data-live:animate-in data-live:fade-in data-live:slide-in-from-bottom-3 data-live:ease-settle data-live:duration-(--duration-settle) relative -mb-7.5 pb-7.5',
+        'data-live:animate-in data-live:fade-in data-live:[animation-duration:130ms] data-live:ease-out relative -mb-7.5 pb-7.5',
       )}
     >
       <div
@@ -1083,19 +1092,16 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
 
 const UserMessage: FC = () => {
   const material = useSurfaceMaterial('user-message')
+  const sendMotion = useAppearance((s) => s.appearance.motionPolicy.sendMotion)
+  const live = useArrivedLive()
   const contentRef = useRef<HTMLDivElement>(null)
   const surface = useKitSurface()
-  // A message just sent from the composer flies up from where it was typed.
+  // C13-10: Send at final geometry with 130 ms opacity entry (no cross-column flight or spring overshoot).
   useLayoutEffect(() => {
-    const origin = takeLaunch()
-    const content = contentRef.current
-    if (!origin || !content) return
-    // The message starts where the composer's text does, so it rises straight
-    // up rather than swinging across.
-    const { width } = content.getBoundingClientRect()
-    const start = new DOMRect(origin.left, origin.top, width, origin.height)
-    void flyFrom(content, start)
-  }, [])
+    takeLaunch()
+    if (!live || !contentRef.current) return
+    void fadeInSentMessage(contentRef.current, { sendMotion })
+  }, [live, sendMotion])
 
   return (
     // The person speaks from the right of the column, across from the agent,
@@ -1187,8 +1193,12 @@ const UserActionBar: FC = () => {
 
 const EditComposer: FC = () => {
   const surface = useComposerSurface()
+  const composerCornerRecipe = useAppearance(
+    (s) => s.appearance.corners.composerCornerRecipe,
+  )
+  const borderPx = useAppearance((s) => s.appearance.corners.borderPx)
   const rootRef = useRef<HTMLFormElement>(null)
-  useLiquidGlass(rootRef, surface === 'liquid' || surface === 'glass')
+  useLiquidGlass(rootRef, surface === 'liquid')
   return (
     // No content-visibility here, unlike the message rows: its paint
     // containment would clip the composer's shadow and glow, and only the
@@ -1210,10 +1220,16 @@ const EditComposer: FC = () => {
             data-surface-role="composer"
             data-material={surface}
             className={cn(
-              'appearance-surface aui-edit-composer-root flex w-full cursor-text flex-col rounded-(--composer-radius) border transition-[border-color] duration-100',
-              composerSurface(surface === 'glass' ? 'liquid' : surface),
+              'appearance-surface aui-edit-composer-root relative flex w-full cursor-text flex-col rounded-(--composer-radius) border transition-[border-color] duration-100',
+              composerSurface(surface),
             )}
           >
+            <SurfaceOpticalLayer
+              hostRef={rootRef}
+              material={surface}
+              cornerRecipe={composerCornerRecipe}
+              borderPx={borderPx}
+            />
             <ComposerToolTrigger />
             <ComposerEditor
               label="Edit message"

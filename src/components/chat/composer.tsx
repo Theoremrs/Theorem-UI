@@ -9,13 +9,15 @@ import {
   useAuiState,
 } from '@assistant-ui/react'
 import type { AssistantState } from '@assistant-ui/react'
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type {
   ComponentType,
   FC,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from 'react'
+import { Maximize2, Minimize2 } from 'lucide-react'
+import { SurfaceOpticalLayer } from '@/components/appearance/surface-optical-veil'
 import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
 import {
   ComposerAddAttachment,
@@ -53,7 +55,7 @@ import { useConversationRecipient } from '@/lib/theorem/conversation-recipient'
 import { useAppearance } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
 import { attendKit } from '@/lib/kit/store'
-import { kick, recordLaunch } from '@/lib/motion'
+import { recordLaunch } from '@/lib/motion'
 import { useComposerSurface } from '@/lib/surfaces'
 import { useSavedSendStatus } from '@/lib/theorem/runtime'
 import { ComposerSavedSend } from './composer-saved-send'
@@ -106,8 +108,25 @@ export const Composer: FC<{
   const recipient = layout === 'sidecar' ? null : boundRecipient
   const openAgents = useOrganizationAgentsDialog((state) => state.setOpen)
   const shellRef = useRef<HTMLDivElement>(null)
+  const editorTrackRef = useRef<HTMLDivElement>(null)
+  const isComposingRef = useRef(false)
+  const pendingAutoExpandRef = useRef(false)
+  const userCollapsedLongDraftRef = useRef(false)
+
   const surface = useComposerSurface()
-  const preferredLayout = useAppearance((state) => state.appearance.layout)
+  const appearance = useAppearance((state) => state.appearance)
+  const preferredLayout = appearance.layout
+  const lineBudget = appearance.geometry.composerLineBudget
+  const composerCornerRecipe = appearance.corners.composerCornerRecipe
+  const borderPx = appearance.corners.borderPx
+  const baseTintAlpha = appearance.materialTuning.composer?.tintAlpha ?? 0.08
+
+  const draftText = useAuiState((s) => s.composer.text)
+  const [writingViewMode, setWritingViewMode] = useState<
+    'compact' | 'full' | 'excerpt'
+  >('compact')
+  const [visualLines, setVisualLines] = useState(1)
+
   const artifactContextBar = useArtifactComposerSlot((s) => s.contextBar)
   const hasArtifactTools = useArtifactComposerSlot((s) => s.tools !== null)
   const {
@@ -116,7 +135,8 @@ export const Composer: FC<{
     actions: Actions = ComposerPrimaryActions,
     context: Context = ComposerContext,
   } = slots ?? {}
-  useLiquidGlass(shellRef, surface === 'liquid' || surface === 'glass')
+  // C13-06 & C13-08: Distinct painting paths — 'liquid' runs WebGL refraction, 'glass' runs frosted CSS + local veil.
+  useLiquidGlass(shellRef, surface === 'liquid')
   const busyInput = useBusyComposerInput({
     hasReferences: () => useComposerReferences.getState().references.length > 0,
     onError: (description) =>
@@ -126,21 +146,99 @@ export const Composer: FC<{
         description,
       }),
   })
-  // Where the text was, for the new user message to fly up from. Recorded on
-  // submit because the composer.send event arrives a microtask after the
-  // message has already mounted.
+
+  // Measure visual line count of the live editor to auto-transition before internal overflow (C13-10, V11).
+  useEffect(() => {
+    const track = editorTrackRef.current
+    if (!track || typeof window === 'undefined') return
+    const measure = () => {
+      const ed =
+        track.querySelector<HTMLElement>('.ProseMirror, .ce-redactor') ?? track
+      const lh =
+        Number.parseFloat(window.getComputedStyle(ed).lineHeight) || 24
+      const h = ed.scrollHeight
+      const lines = Math.max(
+        draftText ? draftText.split('\n').length : 1,
+        Math.round(h / Math.max(16, lh)),
+      )
+      setVisualLines(lines)
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(track)
+    return () => ro.disconnect()
+  }, [draftText])
+
+  const usableHeightBudget =
+    typeof window === 'undefined'
+      ? lineBudget
+      : Math.max(3, Math.min(lineBudget, Math.floor((window.innerHeight * 0.36) / 24)))
+  const exceedsCompactBudget =
+    draftText.trim().length > 0 && visualLines > usableHeightBudget
+
+  useEffect(() => {
+    if (!draftText.trim()) {
+      userCollapsedLongDraftRef.current = false
+      pendingAutoExpandRef.current = false
+      if (writingViewMode === 'excerpt') {
+        setWritingViewMode('compact')
+      }
+      return
+    }
+    if (
+      exceedsCompactBudget &&
+      writingViewMode === 'compact' &&
+      !userCollapsedLongDraftRef.current
+    ) {
+      if (isComposingRef.current) {
+        pendingAutoExpandRef.current = true
+      } else {
+        setWritingViewMode('full')
+      }
+    }
+  }, [draftText, exceedsCompactBudget, writingViewMode])
+
+  const focusLiveEditor = () => {
+    requestAnimationFrame(() => {
+      const target = editorTrackRef.current?.querySelector<HTMLElement>(
+        '[contenteditable="true"], textarea, input',
+      )
+      target?.focus({ preventScroll: true })
+    })
+  }
+
+  const expandToFullWriting = () => {
+    if (isComposingRef.current) return
+    userCollapsedLongDraftRef.current = false
+    setWritingViewMode('full')
+    focusLiveEditor()
+  }
+
+  const returnToCompactChat = () => {
+    if (isComposingRef.current) return
+    if (exceedsCompactBudget) {
+      userCollapsedLongDraftRef.current = true
+      setWritingViewMode('excerpt')
+    } else {
+      setWritingViewMode('compact')
+      focusLiveEditor()
+    }
+  }
+
+  // Record ONLY initial empty-chat footer docking position (no composer kick or cross-column message flight, C13-10).
   const recordLaunches = () => {
     const shell = shellRef.current
     if (!shell || !aui.composer.getState().canSend) return
-    const input = shell.querySelector('.aui-composer-input') ?? shell
-    recordLaunch(input.getBoundingClientRect())
-    const footer = shell.closest('.aui-thread-viewport-footer')
-    if (footer) recordLaunch(footer.getBoundingClientRect(), 'composer-dock')
+    if (aui.thread.getState().messages.length === 0) {
+      const footer = shell.closest('.aui-thread-viewport-footer')
+      if (footer) recordLaunch(footer.getBoundingClientRect(), 'composer-dock')
+    }
   }
-  // The composer gives a small kick once the send goes through.
-  useAuiEvent('composer.send', (event) => {
-    if (event.messageId === undefined && shellRef.current)
-      kick(shellRef.current)
+
+  useAuiEvent('composer.send', () => {
+    userCollapsedLongDraftRef.current = false
+    pendingAutoExpandRef.current = false
+    setWritingViewMode('compact')
   })
 
   return (
@@ -165,9 +263,37 @@ export const Composer: FC<{
           }
           recordLaunches()
         }}
-        onKeyDown={busyInput.onKeyDown}
+        onKeyDown={(event) => {
+          // Cmd+Shift+E / Ctrl+Shift+E toggles full writing view outside active IME composition (C13-10).
+          if (
+            !event.nativeEvent.isComposing &&
+            !isComposingRef.current &&
+            (event.metaKey || event.ctrlKey) &&
+            event.shiftKey &&
+            event.key.toLowerCase() === 'e'
+          ) {
+            event.preventDefault()
+            if (writingViewMode === 'full') returnToCompactChat()
+            else expandToFullWriting()
+            return
+          }
+          busyInput.onKeyDown(event)
+        }}
+        onCompositionStart={() => {
+          isComposingRef.current = true
+        }}
+        onCompositionEnd={() => {
+          isComposingRef.current = false
+          if (pendingAutoExpandRef.current) {
+            pendingAutoExpandRef.current = false
+            if (!userCollapsedLongDraftRef.current) {
+              setWritingViewMode('full')
+            }
+          }
+        }}
         className="aui-composer-root relative flex w-full min-w-0 flex-col"
         data-composer-layout={layout ?? preferredLayout}
+        data-writing-view={writingViewMode}
         data-appearance-role="composer-form"
       >
         <ComposerToolTrigger />
@@ -201,12 +327,41 @@ export const Composer: FC<{
               data-kit-perch="composer"
               data-face-perch="composer"
               className={cn(
-                composerSurface(surface === 'glass' ? 'liquid' : surface),
-                'appearance-surface appearance-composer-box data-[dragging=true]:border-focus w-full cursor-text rounded-(--composer-radius) border transition-[border-color] duration-100 data-[dragging=true]:border-dashed',
+                composerSurface(surface),
+                'appearance-surface appearance-composer-box relative data-[dragging=true]:border-focus w-full cursor-text rounded-(--composer-radius) border transition-[border-color] duration-100 data-[dragging=true]:border-dashed',
               )}
             />
           }
         >
+          <SurfaceOpticalLayer
+            hostRef={shellRef}
+            material={surface}
+            cornerRecipe={composerCornerRecipe}
+            borderPx={borderPx}
+            baseTintAlpha={baseTintAlpha}
+          />
+          {writingViewMode === 'full' ? (
+            <div
+              data-composer-writing-header=""
+              className="relative z-10 flex items-center justify-between gap-2 border-b border-separator pb-2 text-xs"
+            >
+              <span className="font-medium text-ink">
+                Full writing view · {visualLines}{' '}
+                {visualLines === 1 ? 'line' : 'lines'}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={returnToCompactChat}
+                aria-label="Return to compact chat"
+                aria-keyshortcuts="Control+Shift+E Meta+Shift+E"
+              >
+                <Minimize2 className="mr-1.5 size-3.5" />
+                Return to chat
+              </Button>
+            </div>
+          ) : null}
           {recipient?.selected && !review && (
             <button
               type="button"
@@ -221,14 +376,44 @@ export const Composer: FC<{
             <Context review={review} />
           </div>
           <div
-            className="appearance-composer-editor appearance-reading-plane"
+            ref={editorTrackRef}
+            className="appearance-composer-editor appearance-reading-plane relative z-10"
             data-appearance-part="editor-track"
           >
+            {writingViewMode === 'excerpt' ? (
+              <div
+                data-composer-long-draft-excerpt=""
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-surface-raised/60 px-3 py-2 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-ink">
+                    Long draft ({visualLines} lines)
+                  </p>
+                  <p className="mt-0.5 line-clamp-2 text-ink-muted">
+                    {draftText.trim().slice(0, 200)}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={expandToFullWriting}
+                  aria-label="Continue writing long draft in full writing view"
+                >
+                  Continue writing
+                </Button>
+              </div>
+            ) : null}
             <ComposerEditor
               key={recipient?.draftKey}
               label="Message input"
               placeholder="Write a message…"
-              className={cn('aui-composer-input w-full', dictating && 'hidden')}
+              className={cn(
+                'aui-composer-input w-full',
+                dictating && 'hidden',
+                writingViewMode === 'excerpt' &&
+                  'sr-only max-h-0 overflow-hidden',
+              )}
               autoFocus={autoFocus}
               onFocus={() => attendKit(true)}
               onBlur={() => attendKit(false)}
@@ -238,13 +423,42 @@ export const Composer: FC<{
             <ComposerVoice />
           </div>
           <div
-            className="appearance-composer-toolbar aui-composer-action-wrapper"
+            className="appearance-composer-toolbar aui-composer-action-wrapper relative z-10"
             data-appearance-part="composer-actions"
             data-appearance-spacing-role="related-controls"
             data-artifact-tools={hasArtifactTools ? 'true' : undefined}
           >
             <div className="appearance-composer-tools appearance-reading-plane">
               <Tools />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                data-composer-writing-toggle=""
+                onClick={
+                  writingViewMode === 'full'
+                    ? returnToCompactChat
+                    : expandToFullWriting
+                }
+                aria-label={
+                  writingViewMode === 'full'
+                    ? 'Return to compact chat'
+                    : 'Expand to full writing view'
+                }
+                aria-keyshortcuts="Control+Shift+E Meta+Shift+E"
+                title={
+                  writingViewMode === 'full'
+                    ? 'Return to compact chat (⌘⇧E)'
+                    : 'Expand to full writing view (⌘⇧E)'
+                }
+                className="size-8 rounded-lg text-ink-muted hover:text-ink"
+              >
+                {writingViewMode === 'full' ? (
+                  <Minimize2 className="size-4" />
+                ) : (
+                  <Maximize2 className="size-4" />
+                )}
+              </Button>
             </div>
             <div
               className={cn(
@@ -560,13 +774,14 @@ export const ComposerPrimaryActions: FC<{
         }
       >
         <Magnet>
-          <Button
-            type="submit"
-            disabled={sendDisabled}
-            variant="default"
-            size="icon"
-            // No tile: the plane itself carries the accent, under an ink outline.
-            className="aui-composer-send text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
+            <Button
+              type="submit"
+              disabled={sendDisabled}
+              variant="default"
+              size="icon"
+              data-press="off"
+              // No tile: the plane itself carries the accent, under an ink outline.
+              className="aui-composer-send text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
             data-appearance-part="composer-primary-action"
             data-appearance-radius-role="control"
             {...appearancePair('primary', 'composer')}
@@ -591,6 +806,7 @@ export const ComposerPrimaryActions: FC<{
                 type="button"
                 variant="default"
                 size="icon"
+                data-press="off"
                 // No tile, as Send: the arrows carry the accent under an ink outline.
                 className="aui-composer-resume text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
                 data-appearance-part="composer-primary-action"
@@ -600,7 +816,7 @@ export const ComposerPrimaryActions: FC<{
               />
             }
           >
-            <Icon.Refresh className="aui-composer-resume-icon size-5 animate-in fade-in zoom-in-50 -spin-in-180 ease-lift duration-(--duration-lift)" />
+            <Icon.Refresh className="aui-composer-resume-icon size-5 animate-in fade-in duration-150" />
           </ComposerPrimitive.Resume>
         </Magnet>
       </AuiIf>
@@ -617,6 +833,7 @@ export const ComposerPrimaryActions: FC<{
                 type="button"
                 variant="default"
                 size="icon"
+                data-press="off"
                 className="aui-composer-cancel appearance-destructive-action size-9 rounded-lg disabled:opacity-40"
                 data-appearance-part="composer-primary-action"
                 data-appearance-radius-role="control"

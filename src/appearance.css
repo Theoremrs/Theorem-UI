@@ -674,13 +674,18 @@
 }
 .theorem-composer.theorem-note .milkdown .ProseMirror {
   color: var(--ink);
-  /* Two lines of room before anything is written, so the empty composer
-     stands about 110px with its action row and invites a longer message. */
-  min-block-size: 3em;
-  max-block-size: min(24rem, 40dvh);
+  /* Two resting lines (C13-10), growing cleanly up to the configurable compact
+     line budget (--cdf-composer-line-budget, default 6 lines * 1.5rem) before
+     transitioning into the full single-scroller writing view. */
+  min-block-size: 3rem;
+  max-block-size: min(
+    calc(var(--cdf-composer-line-budget, 6) * 1.5rem + 0.5rem),
+    38dvh
+  );
   padding: 0;
   overflow-wrap: anywhere;
-  scrollbar-width: thin;
+  overflow-y: hidden;
+  scrollbar-width: none;
   caret-color: var(--link);
 }
 .theorem-composer.theorem-note .milkdown .ProseMirror p {
@@ -710,7 +715,10 @@
   .theorem-composer.theorem-note
   .milkdown
   .ProseMirror {
-  max-block-size: min(calc(24rem * var(--composer-scale)), 40dvh);
+  max-block-size: min(
+    calc(var(--cdf-composer-line-budget, 6) * 1.5rem + 0.5rem),
+    38dvh
+  );
 }
 /* A fence being typed wears the code block it will be sent as
    (ui/code-block): the palette's code ground at the field radius, a compact
@@ -2057,4 +2065,64 @@
     transparent
   );
   border-radius: 0.375rem;
+}
+
+/* C13-10 Full Single-Scroller Writing View: keeps the exact same live editor DOM node,
+   caret, selection, IME session, and undo stack mounted without nested inner scrollbars. */
+.aui-composer-root[data-writing-view='full'] {
+  position: fixed;
+  inset-block: 1rem;
+  inset-inline: max(1rem, calc(50% - 28rem));
+  z-index: 38;
+  max-block-size: calc(100dvh - 2rem);
+}
+.aui-composer-root[data-writing-view='full'] > .appearance-composer-box {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  block-size: 100%;
+  overflow-y: auto;
+  background-color: var(--surface-composer);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.28);
+}
+.aui-composer-root[data-writing-view='full'] .appearance-composer-editor {
+  flex: 1 1 auto;
+}
+.aui-composer-root[data-writing-view='full']
+  .theorem-composer.theorem-note
+  .milkdown
+  .ProseMirror,
+.aui-composer-root[data-writing-view='full'] .ce-redactor {
+  min-block-size: 16rem;
+  max-block-size: none !important;
+  overflow-y: visible !important;
+}
+.aui-composer-root[data-writing-view='full'] .appearance-composer-toolbar {
+  position: sticky;
+  bottom: 0;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--line-separator);
+  background-color: var(--surface-composer);
+}
+
+/* Draft headings in composer use the dedicated draftHeading recipe (17/24 weight 600, C13-05)
+   without importing full Notes page margins. */
+.theorem-composer.theorem-note
+  .milkdown
+  .ProseMirror
+  :is(h1, h2, h3, h4, h5, h6),
+.theorem-composer .ce-header {
+  font: var(--recipe-composer-heading, 600 1.0625rem / 1.4117647059 var(--font-human));
+  margin-block: 0.25rem 0.125rem;
+}
+
+/* C13-10: Motion Off removes decorative CSS animations & transitions cleanly. */
+:root[data-appearance-motion='off'] *,
+:root[data-appearance-motion='off'] *::before,
+:root[data-appearance-motion='off'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }

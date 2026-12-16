@@ -34,10 +34,25 @@ const reduceQuery =
     ? undefined
     : window.matchMedia('(prefers-reduced-motion: reduce)')
 
-/** Reduced motion keeps crossfades and drops movement, scale and bounce. */
+/** True when the user explicitly disabled decorative motion (`motion: 'off'`, C13-10). */
+export const isMotionOff = () =>
+  typeof document !== 'undefined' &&
+  document.documentElement.dataset.appearanceMotion === 'off'
+
+/** Reduced motion keeps crossfades and drops movement, scale and bounce; 'off' drops decorative motion completely. */
 export const prefersReducedMotion = () =>
+  isMotionOff() ||
   (reduceQuery?.matches ?? true) ||
-  document.documentElement.dataset.appearanceMotion === 'reduced'
+  (typeof document !== 'undefined' &&
+    document.documentElement.dataset.appearanceMotion === 'reduced')
+
+function currentMotionTempo(): number {
+  if (typeof document === 'undefined') return 1
+  const raw = Number.parseFloat(
+    document.documentElement.style.getPropertyValue('--cdf-motion-tempo') || '1',
+  )
+  return Number.isFinite(raw) && raw > 0 ? raw : 1
+}
 
 /**
  * Publishes each spring as `--ease-<name>` (a CSS linear() curve) and
@@ -88,6 +103,7 @@ export function popIn(
     delay = 0,
   }: { from?: number; rotate?: number; ease?: SpringName; delay?: number } = {},
 ) {
+  if (isMotionOff()) return undefined
   if (prefersReducedMotion())
     return animate(target, {
       opacity: [0, 1],
@@ -198,6 +214,7 @@ export function riseIn(
     delay?: number | FunctionValue
   } = {},
 ) {
+  if (isMotionOff()) return undefined
   if (prefersReducedMotion())
     return animate(target, {
       opacity: [0, 1],
@@ -210,6 +227,40 @@ export function riseIn(
     y: { from: y, to: 0 },
     ease: springs[ease],
     delay,
+    onComplete: clean,
+  })
+}
+
+/**
+ * C13-10 Sent message opacity entry (120–140 ms, default 130 ms) at final geometry:
+ * NO cross-column flight, NO spring overshoot, NO glyph scale. Instant when motion is off.
+ */
+export function fadeInSentMessage(
+  target: HTMLElement,
+  options?: { sendMotion?: 'subtle' | 'off' },
+) {
+  if (isMotionOff() || options?.sendMotion === 'off') return undefined
+  const duration = Math.round(130 * currentMotionTempo())
+  return animate(target, {
+    opacity: { from: 0, to: 1, duration, ease: 'out(2)' },
+    onComplete: clean,
+  })
+}
+
+/**
+ * C13-10 Monotone initial empty-chat -> docked footer transition (<= 220 ms):
+ * NO horizontal swing, NO spring overshoot, NO glyph scale. Instant under reduced/off motion.
+ */
+export function dockComposerMonotone(target: HTMLElement, origin: DOMRect) {
+  if (prefersReducedMotion()) return undefined
+  const rect = target.getBoundingClientRect()
+  const dy = origin.top - rect.top
+  if (Math.abs(dy) < 1) return undefined
+  const duration = Math.min(220, Math.round(200 * currentMotionTempo()))
+  return animate(target, {
+    y: { from: dy, to: 0 },
+    duration,
+    ease: 'out(3)',
     onComplete: clean,
   })
 }
