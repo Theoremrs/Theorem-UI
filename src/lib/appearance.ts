@@ -2535,6 +2535,8 @@ export function textRecipeProperties(
     properties['--font-mono'] = monoStack
     properties['--font-notes-body'] = notesStack
     properties['--font-notes-display'] = headingsStack
+    properties['--cdf-font-notes-body'] = notesStack
+    properties['--cdf-font-notes-display'] = headingsStack
     properties['--editorcn-font'] = menuStack
   }
 

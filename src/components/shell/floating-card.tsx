@@ -4,7 +4,8 @@ import type { ReactNode } from 'react'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { MenuGlass } from '@/components/glass/menu-glass'
 import type { LiquidEdges } from '@/components/glass/liquid-glass/use-liquid-glass'
-import { useSurfaceMaterial } from '@/lib/appearance'
+import { SurfaceOpticalLayer } from '@/components/appearance/surface-optical-veil'
+import { useAppearance, useSurfaceMaterial } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
 import { cn } from '@/lib/utils'
 
@@ -35,9 +36,11 @@ export function FloatingCard({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const chosen = useSurfaceMaterial('navigation')
+  const cornerShape = useAppearance((s) => s.appearance.corners.shape)
   const material = grounded ? 'flat' : chosen
-  // Both glass choices run the liquid renderer, as the composer's do.
-  const liquid = material === 'liquid' || material === 'glass'
+  // Distinct painting paths (C13-06, C13-08): 'liquid' uses WebGL refraction; 'glass' uses frosted CSS + local veil.
+  const liquid = material === 'liquid'
+  const frostedGlass = material === 'glass'
   useLiquidGlass(ref, liquid, EDGES)
   return (
     <div data-panel-float="" className="h-full pe-(--panel-float)">
@@ -56,14 +59,26 @@ export function FloatingCard({
           data-material={material}
           {...appearancePair('primary', 'navigation')}
           className={cn(
-            'appearance-surface h-full overflow-hidden rounded-e-(--panel-radius)',
-            // The composer's glass (styles.css), so the two read as one material.
+            'appearance-surface relative h-full overflow-hidden rounded-e-(--panel-radius)',
             liquid && 'surface-liquid',
+            frostedGlass && 'surface-glass',
           )}
         >
+          <SurfaceOpticalLayer
+            hostRef={ref}
+            material={material}
+            cornerRecipe={{
+              shape: cornerShape,
+              radiusPx: cornerShape === 'square' ? 0 : 15,
+              exponent: cornerShape === 'squircle' ? 4 : 2,
+            }}
+            borderPx={0}
+          />
           {/* Its menus are panes of its glass (glass/menu-glass). */}
           <MenuGlass surface="navigation">
-            <div className="appearance-reading-plane h-full">{children}</div>
+            <div className="appearance-reading-plane relative z-10 h-full">
+              {children}
+            </div>
           </MenuGlass>
         </div>
       </div>

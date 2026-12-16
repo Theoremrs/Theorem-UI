@@ -36,13 +36,18 @@ export function useMenuGlass(surface?: MenuGlassSurface) {
   const owner = surface ?? nearest
   // Every role has a material; an unowned menu asks for one it then ignores.
   const material = useSurfaceMaterial(owner ?? 'popover')
-  const liquid =
-    owner !== undefined && (material === 'liquid' || material === 'glass')
+  // Distinct painting paths (C13-06, C13-08): 'liquid' runs WebGL refraction, 'glass' runs frosted CSS.
+  const liquid = owner !== undefined && material === 'liquid'
+  const frostedGlass = owner !== undefined && material === 'glass'
   const [node, setNode] = useState<HTMLElement | null>(null)
   const ref = useMemo(() => ({ current: node }), [node])
   useLiquidGlass(ref, liquid)
   return {
     attach: setNode,
-    className: liquid ? 'surface-liquid glass-menu' : undefined,
+    className: liquid
+      ? 'surface-liquid glass-menu'
+      : frostedGlass
+        ? 'surface-glass glass-menu'
+        : undefined,
   }
 }

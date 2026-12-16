@@ -61,6 +61,7 @@ uniform vec2 u_size;
 uniform vec2 u_sceneSize;
 uniform float u_margin;
 uniform float u_radius;
+uniform float u_cornerExponent;
 uniform vec4 u_extend;
 // The box the light sweeps across: centre offset and half size, CSS pixels.
 uniform vec4 u_lightBox;
@@ -87,9 +88,17 @@ uniform float u_show;
 
 varying vec2 v_uv;
 
-float rrSDF(vec2 p, vec2 b, float r) {
+float superellipseSDF(vec2 p, vec2 b, float r, float n) {
+  if (r <= 0.0) {
+    vec2 d = abs(p) - b;
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2(0.0)));
+  }
   vec2 q = abs(p) - b + vec2(r);
-  return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - r;
+  vec2 mq = max(q, vec2(0.0));
+  float cornerDist = (n <= 2.01)
+    ? length(mq)
+    : pow(pow(mq.x / r, n) + pow(mq.y / r, n), 1.0 / n) * r;
+  return min(max(q.x, q.y), 0.0) + cornerDist - r;
 }
 
 // A half-circle profile: flat across the body, steepest at the very edge.
@@ -120,7 +129,7 @@ vec2 outline(vec2 local, vec2 half_) {
   vec2 c = (lo + hi) * 0.5 + vec2(0.0, 0.5 * (u_fillet.x - u_fillet.y));
   vec2 b = (hi - lo) * 0.5;
   float r = min(u_radius, min(inner.x, inner.y));
-  float own = -rrSDF(local - c, b, r);
+  float own = -superellipseSDF(local - c, b, r, max(u_cornerExponent, 2.0));
   if (u_fillet.x <= 0.0 && u_fillet.y <= 0.0) return vec2(own, 0.0);
 
   float top = -half_.y + u_fillet.x;

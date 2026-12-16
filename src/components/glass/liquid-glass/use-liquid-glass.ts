@@ -8,6 +8,7 @@ import {
 } from '@/components/life/frames'
 import { GlassRenderer } from './renderer'
 import type { Material, Rgb, Scene } from './renderer'
+import { useAppearance } from '@/lib/appearance'
 
 export interface LiquidEdges {
   top: boolean
@@ -48,6 +49,7 @@ interface Entry {
   fillet: number
   material: Material
   radius: number
+  cornerExponent: number
   /** The sheet's gradient ends, --sheet-top and --sheet-shade. */
   from: Rgb
   shade: Rgb
@@ -83,23 +85,44 @@ function readMaterial(element: Element) {
   // A pane over something other than the sheet (the rail's tab, over the
   // rail) has nothing of its own to show through: --lg-backdrop: none, and
   // it draws what the thinned body would show, the field over the sheet.
-  const seen = backdropBlur ? number('--lg-show', 0) : 0
+  const diag =
+    typeof document !== 'undefined'
+      ? document.documentElement.dataset.cdfOpticalDiagnostic
+      : undefined
+  const seen =
+    diag === 'webgl-only'
+      ? 0
+      : backdropBlur
+        ? number('--lg-show', 0)
+        : 0
   const thin = value('--lg-backdrop') === 'none' ? 1 - seen : 1
   const show = thin === 1 ? seen : 0
-  const body = number('--lg-body', 0.7) * thin
+  const rawBody = number('--lg-body-override', number('--lg-body', 0.7))
+  const body = rawBody * thin
+  const shapeAttr =
+    element.getAttribute('data-corner-shape') ||
+    (typeof document !== 'undefined'
+      ? document.documentElement.dataset.cornerShape
+      : '') ||
+    'squircle'
+  const defaultExp = shapeAttr === 'round' ? 2 : 4
   return {
     // A pane attached on one side squares those corners; the others carry
     // its radius.
-    radius: Math.max(
-      Number.parseFloat(style.borderTopLeftRadius) || 0,
-      Number.parseFloat(style.borderTopRightRadius) || 0,
-    ),
+    radius:
+      shapeAttr === 'square'
+        ? 0
+        : Math.max(
+            Number.parseFloat(style.borderTopLeftRadius) || 0,
+            Number.parseFloat(style.borderTopRightRadius) || 0,
+          ),
+    cornerExponent: number('--cdf-composer-corner-exponent', defaultExp),
     from: rgb(value('--sheet-top')),
     shade: rgb(value('--sheet-shade')),
     material: {
-      blur: number('--lg-blur', 12),
+      blur: number('--lg-blur-override', number('--lg-blur', 12)),
       bevel: number('--lg-bevel', 14),
-      refract: number('--lg-refract', 8),
+      refract: number('--lg-refract-override', number('--lg-refract', 8)),
       clarity: number('--lg-clarity', 0.8),
       tone: rgb(value('--lg-tone')),
       body,
@@ -122,6 +145,9 @@ function readMaterial(element: Element) {
 function available() {
   if (typeof window === 'undefined') return false
   if (window.matchMedia('(prefers-reduced-transparency: reduce)').matches)
+    return false
+  const diag = document.documentElement.dataset.cdfOpticalDiagnostic
+  if (diag === 'neither' || diag === 'css-only' || diag === 'silhouette')
     return false
   return true
 }
@@ -250,6 +276,11 @@ class Glass {
         'data-palette',
         'data-appearance-preset',
         'data-glass-study',
+        'data-corner-shape',
+        'data-composer-corner-shape',
+        'data-background-field-preset',
+        'data-cdf-optical-diagnostic',
+        'data-cdf-legacy-gradient',
       ],
     })
     const scroll = () => {
@@ -440,19 +471,29 @@ class Glass {
         )?.getBoundingClientRect() ??
         fieldRect ??
         new DOMRect(0, 0, window.innerWidth, window.innerHeight)
+      const isDark = document.documentElement.classList.contains('dark')
+      const appBg = useAppearance.getState().appearance.backgroundFields
+      const activeThemeField = isDark ? appBg.dark : appBg.light
+      const legacyGradientComparison =
+        document.documentElement.dataset.cdfLegacyGradient === 'true'
       const scene: Scene = {
         field,
         fieldRect,
+        sheetLeft: sheet.left,
         sheetTop: sheet.top,
+        sheetWidth: sheet.width,
         sheetHeight: sheet.height,
         from: entry.from,
         shade: entry.shade,
+        themeField: activeThemeField,
+        legacyGradientComparison,
       }
       const { edges } = entry
       renderer.render(
         {
           rect,
           radius: entry.radius,
+          cornerExponent: entry.cornerExponent,
           extend: [
             edges.left ? 0 : RUN_ON,
             edges.top ? 0 : RUN_ON,
@@ -493,6 +534,14 @@ let glass: Glass | undefined
 /** Re-read computed CSS material tokens for every live liquid glass pane. */
 export function refreshLiquidGlass() {
   glass?.refreshMaterials()
+}
+
+if (typeof window !== 'undefined') {
+  useAppearance.subscribe((state, prev) => {
+    if (state.appearance !== prev.appearance) {
+      refreshLiquidGlass()
+    }
+  })
 }
 
 /**

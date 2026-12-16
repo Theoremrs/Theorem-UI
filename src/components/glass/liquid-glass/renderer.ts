@@ -1,5 +1,7 @@
 // SOURCING: adapted from ybouane/liquidglass (MIT, src/GlassRenderer.ts): one offscreen WebGL context shared by every pane, a texture uploaded from a 2D crop of the scene, ping-pong framebuffers for the separable blur, the pane shaded into the shared canvas and copied into the pane's own canvas with drawImage, and context-loss handling. Changed here: the scene is the Life field's canvas over the sheet's own gradient, cropped with a margin and never captured from the DOM (no html-to-image); the blur runs at a half or quarter of the scene and its strength is a CSS-pixel radius; the pane renders at the display's density while the scene stays at CSS pixels.
 import { FS_BLUR, FS_COPY, FS_GLASS, VS_QUAD } from './shaders'
+import { paintThemeFieldToCanvas } from '@/lib/cdf/theme-field'
+import type { ThemeFieldDescription } from '@/lib/cdf/theme-field'
 
 export type Rgb = readonly [number, number, number]
 
@@ -42,17 +44,25 @@ export interface Scene {
   field: HTMLCanvasElement | null
   fieldRect: DOMRect | null
   /** The sheet the gradient spans, in client pixels. */
+  sheetLeft?: number
   sheetTop: number
+  sheetWidth?: number
   sheetHeight: number
   /** --sheet-top and --sheet-shade. */
   from: Rgb
   shade: Rgb
+  /** Shared resolved CDF 1.3 theme field description (C13-07). */
+  themeField?: ThemeFieldDescription
+  /** Migration comparison flag preserving the legacy 2-endpoint 8-stop reconstruction. */
+  legacyGradientComparison?: boolean
 }
 
 export interface Pane {
   /** The pane's border box, in client pixels. */
   rect: DOMRect
   radius: number
+  /** Superellipse corner exponent: 4 for squircle, 2 for circular round (C13-09). */
+  cornerExponent?: number
   /** How far the bevel runs past each side, CSS pixels: left, top, right, bottom. */
   extend: readonly [number, number, number, number]
   /** The box the light sweeps across, in client pixels: the pane's own, or
@@ -80,6 +90,7 @@ const UNIFORMS = [
   'u_sceneSize',
   'u_margin',
   'u_radius',
+  'u_cornerExponent',
   'u_extend',
   'u_lightBox',
   'u_fillet',
@@ -259,6 +270,7 @@ export class GlassRenderer {
     gl.uniform2f(u.u_sceneSize, sceneWidth, sceneHeight)
     gl.uniform1f(u.u_margin, MARGIN)
     gl.uniform1f(u.u_radius, pane.radius)
+    gl.uniform1f(u.u_cornerExponent, pane.cornerExponent ?? 4)
     gl.uniform4f(u.u_extend, ...pane.extend)
     // In the shader's pane coordinates: the pane's centre at 0, y down the
     // screen.
@@ -328,16 +340,43 @@ export class GlassRenderer {
     if (crop.height !== height) crop.height = height
     const left = rect.left - MARGIN
     const top = rect.top - MARGIN
-    const gradient = context.createLinearGradient(
-      0,
-      scene.sheetTop - top,
-      0,
-      scene.sheetTop - top + scene.sheetHeight,
-    )
-    for (const [at, weight] of SHEET_STOPS)
-      gradient.addColorStop(at, css(scene.from, weight, scene.shade))
-    context.fillStyle = gradient
-    context.fillRect(0, 0, width, height)
+    if (scene.themeField && !scene.legacyGradientComparison) {
+      paintThemeFieldToCanvas({
+        context,
+        field: scene.themeField,
+        cropLeft: left,
+        cropTop: top,
+        cropWidth: width,
+        cropHeight: height,
+        sheetLeft: scene.sheetLeft ?? 0,
+        sheetTop: scene.sheetTop,
+        sheetWidth: Math.max(1, scene.sheetWidth ?? width),
+        sheetHeight: Math.max(1, scene.sheetHeight),
+        sheetOverrides: {
+          fromRgb: [
+            scene.from[0] / 255,
+            scene.from[1] / 255,
+            scene.from[2] / 255,
+          ],
+          shadeRgb: [
+            scene.shade[0] / 255,
+            scene.shade[1] / 255,
+            scene.shade[2] / 255,
+          ],
+        },
+      })
+    } else {
+      const gradient = context.createLinearGradient(
+        0,
+        scene.sheetTop - top,
+        0,
+        scene.sheetTop - top + scene.sheetHeight,
+      )
+      for (const [at, weight] of SHEET_STOPS)
+        gradient.addColorStop(at, css(scene.from, weight, scene.shade))
+      context.fillStyle = gradient
+      context.fillRect(0, 0, width, height)
+    }
 
     const { field, fieldRect } = scene
     if (!field || !fieldRect || fieldRect.width < 1 || fieldRect.height < 1)

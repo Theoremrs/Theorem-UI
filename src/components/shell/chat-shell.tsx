@@ -4,6 +4,7 @@ import type { SplitviewApi, SplitviewReadyEvent } from 'dockview-react'
 import { useParams } from '@tanstack/react-router'
 import { AgentComposer } from '@/components/canvas/agent-composer'
 import { CustomizeInspectorHost } from '@/components/appearance/customize-inspector'
+import { ThemeFieldBackdrop } from '@/components/appearance/theme-field-backdrop'
 import { contextMenuHandlers } from '@/components/context-actions/context-actions'
 import { ContextActionsMenu } from '@/components/context-actions/context-menu'
 import { ContextPanel } from './sidebar'
@@ -553,6 +554,7 @@ function DesktopShell(route: DockRoute) {
             data-active-surface={full ? undefined : ''}
             className="sheet relative h-full overflow-hidden rounded-xl bg-sheet shadow-sheet"
           >
+            <ThemeFieldBackdrop />
             {/* Dockview layers its panels with z-index; isolate keeps them under the Vault. */}
             <div inert={vault} className="isolate h-full">
               {/* The field runs under the panel as well as the conversation,
