@@ -42,8 +42,9 @@ import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
+import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { useComposerSurface } from '@/lib/surfaces'
-import { useAppearance, useSurfaceMaterial } from '@/lib/appearance'
+import { useScopedAppearance, useSurfaceMaterial } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
 import { SurfaceOpticalLayer } from '@/components/appearance/surface-optical-veil'
 import {
@@ -907,6 +908,7 @@ function useKitSurface() {
 }
 
 const AssistantMessage: FC = () => {
+  const messageId = useAuiState((s) => s.message.id)
   const live = useArrivedLive()
   const { MessageActions = AssistantActionBar } = useContext(
     ThreadComponentsContext,
@@ -917,38 +919,46 @@ const AssistantMessage: FC = () => {
   const ACTION_BAR_HEIGHT = `min-h-7.5 ${ACTION_BAR_PT}`
 
   return (
-    <MessagePrimitive.Root
-      data-slot="aui_assistant-message-root"
-      {...surface}
-      data-role="assistant"
-      data-live={live || undefined}
-      className={cn(
-        MESSAGE_GRID,
-        'data-live:animate-in data-live:fade-in data-live:[animation-duration:130ms] data-live:ease-out relative -mb-7.5 pb-7.5',
-      )}
+    <CdfProfileScope
+      asContents
+      surfaceFamily="assistant-reading"
+      surfaceFamilyLabel="All reading views"
+      instanceId={`assistant-message:${messageId}`}
     >
-      <div
-        data-appearance-part="avatar-gutter"
-        className="appearance-avatar-gutter"
+      <MessagePrimitive.Root
+        data-slot="aui_assistant-message-root"
+        data-appearance-part="assistant-message"
+        {...surface}
+        data-role="assistant"
+        data-live={live || undefined}
+        className={cn(
+          MESSAGE_GRID,
+          'data-live:animate-in data-live:fade-in data-live:[animation-duration:130ms] data-live:ease-out relative -mb-7.5 pb-7.5',
+        )}
       >
-        <FaceSlot />
-      </div>
-      <div className="appearance-message-prose min-w-0">
-        <AssistantMessageContent speaker="Theorem" />
-
         <div
-          data-slot="aui_assistant-message-footer"
-          className={cn(
-            'appearance-reading-plane flex items-center',
-            ACTION_BAR_HEIGHT,
-          )}
+          data-appearance-part="avatar-gutter"
+          className="appearance-avatar-gutter"
         >
-          <BranchPicker />
-          <MessageActions />
+          <FaceSlot />
         </div>
-        <ResponseDetailsDialog />
-      </div>
-    </MessagePrimitive.Root>
+        <div className="appearance-message-prose min-w-0">
+          <AssistantMessageContent speaker="Theorem" />
+
+          <div
+            data-slot="aui_assistant-message-footer"
+            className={cn(
+              'appearance-reading-plane flex items-center',
+              ACTION_BAR_HEIGHT,
+            )}
+          >
+            <BranchPicker />
+            <MessageActions />
+          </div>
+          <ResponseDetailsDialog />
+        </div>
+      </MessagePrimitive.Root>
+    </CdfProfileScope>
   )
 }
 
@@ -1091,11 +1101,29 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
 )
 
 const UserMessage: FC = () => {
+  const messageId = useAuiState((s) => s.message.id)
+  return (
+    <CdfProfileScope
+      asContents
+      surfaceFamily="user-message"
+      surfaceFamilyLabel="All human messages"
+      instanceId={`user-message:${messageId}`}
+    >
+      <UserMessageBody />
+    </CdfProfileScope>
+  )
+}
+
+const UserMessageBody: FC = () => {
+  const appearance = useScopedAppearance()
   const material = useSurfaceMaterial('user-message')
-  const sendMotion = useAppearance((s) => s.appearance.motionPolicy.sendMotion)
+  const sendMotion = appearance.motionPolicy.sendMotion
+  const userCorner = appearance.corners.resolvedRoles['user-message']
+  const userTint = appearance.materialTuning['user-message']?.tintAlpha ?? 0.08
   const live = useArrivedLive()
   const contentRef = useRef<HTMLDivElement>(null)
   const surface = useKitSurface()
+  useLiquidGlass(contentRef, material === 'liquid')
   // C13-10: Send at final geometry with 130 ms opacity entry (no cross-column flight or spring overshoot).
   useLayoutEffect(() => {
     takeLaunch()
@@ -1129,19 +1157,33 @@ const UserMessage: FC = () => {
           data-material={material}
           {...appearancePair('primary', 'user-message')}
           className={cn(
-            'appearance-surface aui-user-message-content text-ink min-w-0 border px-3.5 py-2 whitespace-pre-wrap wrap-break-word empty:hidden',
+            'appearance-surface aui-user-message-content relative text-ink min-w-0 border px-3.5 py-2 whitespace-pre-wrap wrap-break-word empty:hidden',
             composerSurface(material),
-            'border-transparent',
+            material !== 'glass' && material !== 'liquid' && 'border-transparent',
           )}
         >
-          <MessagePrimitive.Parts
-            components={{
-              File: UserFilePart,
-              Image: UserImagePart,
-              Text: UserTextPart,
-              Quote: QuoteBlock,
+          <SurfaceOpticalLayer
+            hostRef={contentRef}
+            material={material}
+            surfaceRole="user-message"
+            cornerRecipe={{
+              shape: userCorner.shape,
+              radiusPx: userCorner.radiusPx,
+              exponent: userCorner.exponent,
             }}
+            borderPx={0}
+            baseTintAlpha={userTint}
           />
+          <div className="relative z-10">
+            <MessagePrimitive.Parts
+              components={{
+                File: UserFilePart,
+                Image: UserImagePart,
+                Text: UserTextPart,
+                Quote: QuoteBlock,
+              }}
+            />
+          </div>
         </div>
       </div>
       <BranchPicker data-slot="aui_user-branch-picker" className="px-1" />
@@ -1192,11 +1234,25 @@ const UserActionBar: FC = () => {
 }
 
 const EditComposer: FC = () => {
-  const surface = useComposerSurface()
-  const composerCornerRecipe = useAppearance(
-    (s) => s.appearance.corners.composerCornerRecipe,
+  const messageId = useAuiState((s) => s.message.id)
+  return (
+    <CdfProfileScope
+      asContents
+      surfaceFamily="composer"
+      surfaceFamilyLabel="All composers"
+      instanceId={`edit-composer:${messageId}`}
+    >
+      <EditComposerBody />
+    </CdfProfileScope>
   )
-  const borderPx = useAppearance((s) => s.appearance.corners.borderPx)
+}
+
+const EditComposerBody: FC = () => {
+  const surface = useComposerSurface()
+  const appearance = useScopedAppearance()
+  const composerCornerRecipe = appearance.corners.composerCornerRecipe
+  const borderPx = appearance.corners.resolvedRoles.composer.borderPx
+  const baseTintAlpha = appearance.materialTuning.composer?.tintAlpha ?? 0.08
   const rootRef = useRef<HTMLFormElement>(null)
   useLiquidGlass(rootRef, surface === 'liquid')
   return (
@@ -1217,6 +1273,7 @@ const EditComposer: FC = () => {
         <ComposerPrimitive.TriggerPopoverRoot>
           <ComposerPrimitive.Root
             ref={rootRef}
+            data-appearance-part="composer"
             data-surface-role="composer"
             data-material={surface}
             className={cn(
@@ -1229,6 +1286,7 @@ const EditComposer: FC = () => {
               material={surface}
               cornerRecipe={composerCornerRecipe}
               borderPx={borderPx}
+              baseTintAlpha={baseTintAlpha}
             />
             <ComposerToolTrigger />
             <ComposerEditor

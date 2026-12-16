@@ -6,6 +6,8 @@
 // `useAppearance` (`@/lib/appearance`).
 
 import { create } from 'zustand'
+import { useAppearance } from '@/lib/appearance'
+import type { AppearanceScopeTarget } from '@/lib/appearance'
 import type { CdfControlGroup } from '@/lib/cdf/controls-registry'
 import type { SurfaceRole } from '@/lib/appearance-policy'
 
@@ -223,6 +225,7 @@ export interface CustomizeUiState {
   inspectControlId: string | null
   scopeLevel: CustomizeScopeLevel
   workspaceScopeKey: string
+  surfaceFamilyScopeKey: string
   instanceScopeKey: string
   searchQuery: string
   showAdvanced: boolean
@@ -248,6 +251,7 @@ export interface CustomizeUiState {
       group?: CdfControlGroup
     },
   ) => void
+  setTargetId: (targetId: CustomizeTargetId) => void
   inspectControl: (controlId: string) => void
   closeCustomize: () => void
   setActiveTab: (tab: 'controls' | 'inspect' | 'profiles') => void
@@ -277,6 +281,115 @@ function syncDiagnosticAttributes(
   }
 }
 
+function extractScopeIdentities(
+  element: Element | null,
+  def: CustomizeTargetDefinition,
+) {
+  const activeWs = useAppearance.getState().activeWorkspaceId || 'default'
+  const wsAttr =
+    element
+      ?.closest('[data-cdf-workspace-id]')
+      ?.getAttribute('data-cdf-workspace-id') || undefined
+  const famAttr =
+    element
+      ?.closest('[data-cdf-surface-family]')
+      ?.getAttribute('data-cdf-surface-family') || undefined
+  const instAttr =
+    element
+      ?.closest('[data-cdf-instance-id]')
+      ?.getAttribute('data-cdf-instance-id') || undefined
+
+  const workspaceScopeKey = wsAttr ?? activeWs
+  const surfaceFamilyScopeKey =
+    famAttr ?? (def.id === 'notes-editor' ? 'notes-editor' : def.surfaceRole)
+  const instanceScopeKey =
+    instAttr ?? `${def.id}:${workspaceScopeKey}:primary`
+
+  return {
+    workspaceScopeKey,
+    surfaceFamilyScopeKey,
+    instanceScopeKey,
+  }
+}
+
+export function resolveActiveCustomizeScope(params: {
+  scopeLevel: CustomizeScopeLevel
+  targetId: CustomizeTargetId
+  workspaceScopeKey: string
+  surfaceFamilyScopeKey: string
+  instanceScopeKey: string
+  activeWorkspaceId: string
+}): AppearanceScopeTarget {
+  const def = CUSTOMIZE_TARGETS[params.targetId]
+  const wsKey =
+    params.workspaceScopeKey && params.workspaceScopeKey !== 'default'
+      ? params.workspaceScopeKey
+      : params.activeWorkspaceId || 'default'
+  const famKey =
+    params.surfaceFamilyScopeKey ||
+    (def.id === 'notes-editor' ? 'notes-editor' : def.surfaceRole)
+  const instKey =
+    params.instanceScopeKey && params.instanceScopeKey !== 'primary'
+      ? params.instanceScopeKey
+      : `${def.id}:${wsKey}:primary`
+
+  switch (params.scopeLevel) {
+    case 'this-workspace':
+      return {
+        level: 'this-workspace',
+        workspaceId: wsKey,
+        label: 'This workspace',
+      }
+    case 'surface-family':
+      return {
+        level: 'surface-family',
+        surfaceFamily: famKey,
+        label: def.surfaceFamilyLabel,
+      }
+    case 'this-view':
+      return {
+        level: 'this-view',
+        instanceId: instKey,
+        surfaceFamily: famKey,
+        workspaceId: wsKey,
+        label: 'This view',
+      }
+    case 'all-workspaces':
+    default:
+      return {
+        level: 'all-workspaces',
+        label: 'All workspaces',
+      }
+  }
+}
+
+export function resolveCustomizeTargetContext(params: {
+  targetId: CustomizeTargetId
+  workspaceScopeKey: string
+  surfaceFamilyScopeKey: string
+  instanceScopeKey: string
+  activeWorkspaceId: string
+}) {
+  const def = CUSTOMIZE_TARGETS[params.targetId]
+  const workspaceId =
+    params.workspaceScopeKey && params.workspaceScopeKey !== 'default'
+      ? params.workspaceScopeKey
+      : params.activeWorkspaceId || 'default'
+  const surfaceFamily =
+    params.surfaceFamilyScopeKey ||
+    (def.id === 'notes-editor' ? 'notes-editor' : def.surfaceRole)
+  const instanceId =
+    params.instanceScopeKey && params.instanceScopeKey !== 'primary'
+      ? params.instanceScopeKey
+      : `${def.id}:${workspaceId}:primary`
+  return {
+    workspaceId,
+    surfaceFamily,
+    surfaceFamilyLabel: def.surfaceFamilyLabel,
+    instanceId,
+  }
+}
+
 export const useCustomizeUi = create<CustomizeUiState>()((set, get) => ({
   open: false,
   activeTab: 'controls',
@@ -287,7 +400,8 @@ export const useCustomizeUi = create<CustomizeUiState>()((set, get) => ({
   inspectControlId: 'corners.shape',
   scopeLevel: 'all-workspaces',
   workspaceScopeKey: 'default',
-  instanceScopeKey: 'primary',
+  surfaceFamilyScopeKey: 'composer',
+  instanceScopeKey: 'composer:default:primary',
   searchQuery: '',
   showAdvanced: false,
   opticalDiagnostic: 'normal',
@@ -299,6 +413,7 @@ export const useCustomizeUi = create<CustomizeUiState>()((set, get) => ({
       element instanceof HTMLElement
         ? ((element.closest(def.domSelector) as HTMLElement | null) ?? element)
         : null
+    const ids = extractScopeIdentities(matchedEl ?? element, def)
     const fallbackReturn =
       options?.returnFocus ??
       (typeof document !== 'undefined' &&
@@ -313,6 +428,7 @@ export const useCustomizeUi = create<CustomizeUiState>()((set, get) => ({
       returnFocusElement: fallbackReturn,
       activeGroup: def.defaultGroup,
       inspectControlId: options?.controlId ?? get().inspectControlId,
+      ...ids,
     })
   },
 
@@ -322,6 +438,7 @@ export const useCustomizeUi = create<CustomizeUiState>()((set, get) => ({
       typeof document !== 'undefined'
         ? (document.querySelector(def.domSelector) as HTMLElement | null)
         : null
+    const ids = extractScopeIdentities(queried, def)
     const fallbackReturn =
       options?.returnFocus ??
       (typeof document !== 'undefined' &&
@@ -336,6 +453,21 @@ export const useCustomizeUi = create<CustomizeUiState>()((set, get) => ({
       returnFocusElement: fallbackReturn,
       activeGroup: options?.group ?? def.defaultGroup,
       inspectControlId: options?.controlId ?? get().inspectControlId,
+      ...ids,
+    })
+  },
+
+  setTargetId: (targetId) => {
+    const def = CUSTOMIZE_TARGETS[targetId]
+    const queried =
+      typeof document !== 'undefined'
+        ? (document.querySelector(def.domSelector) as HTMLElement | null)
+        : null
+    const ids = extractScopeIdentities(queried, def)
+    set({
+      targetId,
+      targetElement: queried,
+      ...ids,
     })
   },
 

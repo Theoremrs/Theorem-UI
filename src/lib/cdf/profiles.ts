@@ -504,9 +504,11 @@ export type ResolveCdfProfileOptions = {
   workspaceOverrides?: CdfProfileValues
   applicationOverrides?: CdfProfileValues
   instanceOverrides?: CdfProfileValues
-  /** Global personal preferences + optional sub-scope overrides (`role` -> `surfaceFamily` -> `targetedInstance`). */
+  /** Global personal preferences + optional sub-scope overrides (`All workspaces` -> `This workspace` -> `All <surfaces>` -> `This view`). */
   personalPreferences?: CdfProfileValues
+  personalWorkspacePreferences?: CdfProfileValues
   personalSurfaceFamilyPreferences?: CdfProfileValues
+  personalSurfaceFamilyLabel?: string
   personalInstancePreferences?: CdfProfileValues
   environment?: CdfEnvironmentCapabilities
   contentWidthCssPx?: number
@@ -926,7 +928,7 @@ export function resolveCdfProfile(
     'local',
     'This view',
   )
-  // Inside personal preferences: global ("All workspaces") -> surface family ("All composers") -> targeted instance ("This view")
+  // Inside personal preferences: global ("All workspaces") -> personal workspace ("This workspace") -> surface family ("All composers") -> targeted instance ("This view")
   applyLayer(
     options.personalPreferences,
     'personal-preference',
@@ -935,11 +937,18 @@ export function resolveCdfProfile(
     'All workspaces',
   )
   applyLayer(
+    options.personalWorkspacePreferences,
+    'personal-preference',
+    'personal-workspace',
+    'local',
+    'This workspace',
+  )
+  applyLayer(
     options.personalSurfaceFamilyPreferences,
     'personal-preference',
     'personal-surface-family',
     'local',
-    'All matching surfaces',
+    options.personalSurfaceFamilyLabel ?? 'All matching surfaces',
   )
   applyLayer(
     options.personalInstancePreferences,

@@ -277,12 +277,22 @@ export function AppearanceSettings() {
               <Choice
                 label="Comfortable"
                 pressed={appearance.reading === 'comfortable'}
-                onPress={() => setOverrides({ reading: 'comfortable' })}
+                onPress={() =>
+                  setOverrides({
+                    reading: 'comfortable',
+                    readingMeasure: { mode: 'comfortable' },
+                  })
+                }
               />
               <Choice
                 label="Wide"
                 pressed={appearance.reading === 'wide'}
-                onPress={() => setOverrides({ reading: 'wide' })}
+                onPress={() =>
+                  setOverrides({
+                    reading: 'wide',
+                    readingMeasure: { mode: 'wide' },
+                  })
+                }
               />
             </SegmentedControl>
           </SettingsRow>

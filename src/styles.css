@@ -2535,7 +2535,7 @@
 }
 .theorem-note.note-engine .ce-block__content,
 .theorem-note.note-engine .ce-toolbar__content {
-  max-width: calc(var(--container-note) + 96px);
+  max-width: calc(var(--appearance-prose-measure, var(--container-note)) + 96px);
   margin-inline: auto;
   padding-inline: 48px;
 }
@@ -2566,8 +2566,11 @@
   font-size: 18px;
 }
 .theorem-note.note-engine {
-  font-size: 16px;
+  font-size: calc(1rem * var(--appearance-scale-content, 1));
   line-height: 1.6;
+}
+[data-notes-workspace] .theorem-note.note-page.note-engine .ce-block + .ce-block {
+  margin-block-start: var(--cdf-paragraph-gap, 0.5rem);
 }
 /* A block's children are drawn in a region at its foot, as a view of their own
    (`[data-block-children]`, the binding's). The region sits inside the parent's
@@ -2613,7 +2616,7 @@
   line-height: 1.25;
 }
 .theorem-note.note-engine [data-kind='heading'][data-level='1'] {
-  margin-block: 24px 0;
+  margin-block: var(--cdf-section-before-gap, 24px) 0;
   font-size: 2.375em;
   line-height: 1.184;
   letter-spacing: -0.04em;
@@ -3195,13 +3198,17 @@
 }
 .theorem-note.note-engine.theorem-composer .theorem-composer-engine {
   font: var(--recipe-composer-content);
-  letter-spacing: normal;
-  /* Two lines of room before anything is written, as the text area had, and
-     the text area's old limit before it scrolls. */
+  letter-spacing: var(--recipe-composer-content-tracking, normal);
+  /* Two resting lines (C13-10), growing cleanly up to the configurable compact
+     line budget (--cdf-composer-line-budget, default 6 lines * 1.5rem) before
+     transitioning into the full single-scroller writing view. */
   min-block-size: 3em;
-  max-block-size: min(24rem, 40dvh);
-  overflow-y: auto;
-  scrollbar-width: thin;
+  max-block-size: min(
+    calc(var(--cdf-composer-line-budget, 6) * 1.5rem + 0.5rem),
+    38dvh
+  );
+  overflow-y: hidden;
+  scrollbar-width: none;
   caret-color: var(--link);
   position: relative;
 }

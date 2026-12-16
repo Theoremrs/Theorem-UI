@@ -1,33 +1,59 @@
 // SOURCING: CDF 1.2 §3 & §8 + CDF 1.3 §3 (C13-03; CDF12-R06, CDF12-R30, CDF12-A09).
-// Propagates effective CDF 1.3 profile scope (including personal global/role/surface preferences,
-// typography families, corner shape, and Editorcn tokens) across nested containers and portaled
-// overlays (menus, popovers, dialogs, detached panels) so a portal never falls back to an unscoped
-// default when a local profile or personal override is active.
+// Propagates effective CDF 1.3 profile & appearance scope (`All workspaces`, `This workspace`,
+// `All matching surfaces`, `This view`) across nested containers and portaled overlays (menus,
+// popovers, dialogs, detached panels) so a local surface or portal always resolves its exact
+// workspace, surface-family, and instance overrides.
 
 import { createContext, useContext, useMemo } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import { textRecipeProperties, useAppearance } from '@/lib/appearance'
-import { resolveCdfProfile } from '@/lib/cdf/profiles'
+import {
+  ScopedAppearanceContext,
+  appearanceScopeDataAttributes,
+  appearanceScopeProperties,
+  resolveAppearance,
+  textRecipeProperties,
+  useAppearance,
+  useScopedAppearance,
+} from '@/lib/appearance'
+import type { ResolvedAppearance } from '@/lib/appearance'
 import type { CdfProfileValues, ResolvedCdfProfile } from '@/lib/cdf/profiles'
 
 type CdfScope = {
+  appearance: ResolvedAppearance | null
   profile: ResolvedCdfProfile
-  /** The scope's variables, for overlays portaled out of its subtree. */
+  workspaceId?: string
+  surfaceFamily?: string
+  surfaceFamilyLabel?: string
+  instanceId?: string
+  /** The scope's CSS custom properties, for overlays portaled out of its subtree. */
   style: CSSProperties
-  dataAttributes: {
-    'data-cdf-profile': string
-    'data-cdf-profile-revision': string
-    'data-density': ResolvedCdfProfile['density']
-    'data-corner-shape': ResolvedCdfProfile['cornerShape']
-  }
+  dataAttributes: Record<string, string>
 }
 
 const CdfProfileScopeContext = createContext<CdfScope | null>(null)
+
+export { useScopedAppearance }
 
 export function useScopedCdfProfile(): ResolvedCdfProfile {
   const scoped = useContext(CdfProfileScopeContext)
   const rootProfile = useAppearance((s) => s.appearance.cdfProfile)
   return scoped?.profile ?? rootProfile
+}
+
+export function useScopedCdfIdentity(): {
+  workspaceId: string
+  surfaceFamily?: string
+  surfaceFamilyLabel?: string
+  instanceId?: string
+} {
+  const scoped = useContext(CdfProfileScopeContext)
+  const activeWorkspaceId = useAppearance((s) => s.activeWorkspaceId)
+  return {
+    workspaceId: scoped?.workspaceId ?? activeWorkspaceId,
+    surfaceFamily: scoped?.surfaceFamily,
+    surfaceFamilyLabel: scoped?.surfaceFamilyLabel,
+    instanceId: scoped?.instanceId,
+  }
 }
 
 export function useCdfPortalScopeStyle(): CSSProperties | undefined {
@@ -56,7 +82,7 @@ export function mergeCdfPortalStyle<State = unknown>(
 const NO_SCOPE = { dataAttributes: {}, scopeStyle: undefined } as const
 
 export function useCdfPortalAttributes(): {
-  dataAttributes: Partial<CdfScope['dataAttributes']>
+  dataAttributes: Record<string, string>
   scopeStyle: CSSProperties | undefined
 } {
   const scoped = useContext(CdfProfileScopeContext)
@@ -67,7 +93,15 @@ export function useCdfPortalAttributes(): {
 export function cdfScopeVariables(
   profile: ResolvedCdfProfile,
   font: Parameters<typeof textRecipeProperties>[0],
+  appearance?: ResolvedAppearance | null,
 ): CSSProperties {
+  if (appearance) {
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(appearanceScopeProperties(appearance))) {
+      if (v !== undefined && v !== '') out[k] = v
+    }
+    return out as CSSProperties
+  }
   const vars: Record<string, string> = {
     '--cdf-unit': `${profile.unitCssPx}px`,
     '--cdf-track-gap': `${profile.trackGapPx}px`,
@@ -87,87 +121,146 @@ export function cdfScopeVariables(
 }
 
 export function CdfProfileScope({
+  workspaceId,
+  surfaceFamily,
+  surfaceFamilyLabel,
+  instanceId,
   profileId,
   workspaceOverrides,
   instanceOverrides,
   resolved: explicitResolved,
+  asContents = false,
   className,
   children,
 }: {
+  workspaceId?: string
+  surfaceFamily?: string
+  surfaceFamilyLabel?: string
+  instanceId?: string
   profileId?: string
   workspaceOverrides?: CdfProfileValues
   instanceOverrides?: CdfProfileValues
   resolved?: ResolvedCdfProfile
+  asContents?: boolean
   className?: string
   children: ReactNode
 }) {
-  const customProfiles = useAppearance((s) => s.customProfiles)
-  const rootProfile = useAppearance((s) => s.appearance.cdfProfile)
-  const environment = useAppearance((s) => s.environment)
+  const parent = useContext(CdfProfileScopeContext)
+  const preset = useAppearance((s) => s.preset)
   const overrides = useAppearance((s) => s.overrides)
-  const font = useAppearance((s) => s.appearance.font)
+  const customProfiles = useAppearance((s) => s.customProfiles)
+  const environment = useAppearance((s) => s.environment)
+  const safeMode = useAppearance((s) => s.safeMode)
+  const activeWorkspaceId = useAppearance((s) => s.activeWorkspaceId)
+  const rootAppearance = useAppearance((s) => s.appearance)
 
-  const resolved = useMemo(() => {
-    if (explicitResolved) return explicitResolved
-    if (!profileId && !workspaceOverrides && !instanceOverrides)
-      return rootProfile
-    return resolveCdfProfile({
-      profileId: profileId ?? rootProfile.profileId,
-      registry: customProfiles,
+  const effWorkspaceId = workspaceId ?? parent?.workspaceId ?? activeWorkspaceId
+  const effSurfaceFamily = surfaceFamily ?? parent?.surfaceFamily
+  const effSurfaceFamilyLabel =
+    surfaceFamilyLabel ?? parent?.surfaceFamilyLabel
+  const effInstanceId = instanceId ?? parent?.instanceId
+
+  const resolvedAppearance = useMemo<ResolvedAppearance | null>(() => {
+    if (explicitResolved) return null
+    if (
+      !profileId &&
+      !workspaceOverrides &&
+      !instanceOverrides &&
+      !effSurfaceFamily &&
+      !effInstanceId &&
+      effWorkspaceId === activeWorkspaceId
+    ) {
+      return rootAppearance
+    }
+    return resolveAppearance({ preset, overrides }, customProfiles, {
       environment,
+      safeMode,
+      workspaceId: effWorkspaceId,
+      surfaceFamily: effSurfaceFamily,
+      surfaceFamilyLabel: effSurfaceFamilyLabel,
+      instanceId: effInstanceId,
+      profileIdOverride: profileId,
       workspaceOverrides,
       instanceOverrides,
-      personalPreferences: {
-        palette: overrides.palette,
-        density: overrides.density,
-        scales: overrides.scales,
-        materials: overrides.materials,
-        cornerShape: overrides.corners?.shape,
-        composerRadiusPx: overrides.corners?.composerRadiusPx,
-        motion: overrides.motionPolicy?.mode ?? overrides.motion,
-        motionTempo: overrides.motionPolicy?.tempo,
-        typography: overrides.typography,
-      },
     })
   }, [
     explicitResolved,
     profileId,
     workspaceOverrides,
     instanceOverrides,
-    customProfiles,
-    rootProfile,
-    environment,
+    effWorkspaceId,
+    effSurfaceFamily,
+    effSurfaceFamilyLabel,
+    effInstanceId,
+    activeWorkspaceId,
+    rootAppearance,
+    preset,
     overrides,
+    customProfiles,
+    environment,
+    safeMode,
   ])
 
-  const scope = useMemo<CdfScope>(
-    () => ({
-      profile: resolved,
-      style: cdfScopeVariables(resolved, font),
-      dataAttributes: {
-        'data-cdf-profile': resolved.profileId,
-        'data-cdf-profile-revision': resolved.profileRevision,
-        'data-density': resolved.density,
-        'data-corner-shape': resolved.cornerShape,
-      },
-    }),
-    [resolved, font],
+  const profile =
+    explicitResolved ??
+    resolvedAppearance?.cdfProfile ??
+    rootAppearance.cdfProfile
+  const font = resolvedAppearance?.font ?? rootAppearance.font
+
+  const scope = useMemo<CdfScope>(() => {
+    const baseStyle = cdfScopeVariables(profile, font, resolvedAppearance)
+    const dataAttributes: Record<string, string> = resolvedAppearance
+      ? appearanceScopeDataAttributes(resolvedAppearance)
+      : {
+          'data-cdf-profile': profile.profileId,
+          'data-cdf-profile-revision': profile.profileRevision,
+          'data-density': profile.density,
+          'data-corner-shape': profile.cornerShape,
+        }
+    if (effWorkspaceId) dataAttributes['data-cdf-workspace-id'] = effWorkspaceId
+    if (effSurfaceFamily)
+      dataAttributes['data-cdf-surface-family'] = effSurfaceFamily
+    if (effInstanceId) dataAttributes['data-cdf-instance-id'] = effInstanceId
+
+    return {
+      appearance: resolvedAppearance,
+      profile,
+      workspaceId: effWorkspaceId,
+      surfaceFamily: effSurfaceFamily,
+      surfaceFamilyLabel: effSurfaceFamilyLabel,
+      instanceId: effInstanceId,
+      style: baseStyle,
+      dataAttributes,
+    }
+  }, [
+    profile,
+    font,
+    resolvedAppearance,
+    effWorkspaceId,
+    effSurfaceFamily,
+    effSurfaceFamilyLabel,
+    effInstanceId,
+  ])
+
+  const wrapperStyle = useMemo<CSSProperties>(
+    () => (asContents ? { display: 'contents', ...scope.style } : scope.style),
+    [asContents, scope.style],
   )
-  const { style } = scope
 
   return (
     <CdfProfileScopeContext.Provider value={scope}>
-      <div
-        data-cdf-scope=""
-        data-cdf-profile={resolved.profileId}
-        data-cdf-profile-revision={resolved.profileRevision}
-        data-density={resolved.density}
-        data-corner-shape={resolved.cornerShape}
-        style={style}
-        className={className}
+      <ScopedAppearanceContext.Provider
+        value={resolvedAppearance ?? rootAppearance}
       >
-        {children}
-      </div>
+        <div
+          data-cdf-scope=""
+          {...scope.dataAttributes}
+          style={wrapperStyle}
+          className={className}
+        >
+          {children}
+        </div>
+      </ScopedAppearanceContext.Provider>
     </CdfProfileScopeContext.Provider>
   )
 }

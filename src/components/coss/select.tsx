@@ -13,6 +13,7 @@ import {
   ChevronUpIcon,
 } from "lucide-react";
 import type * as React from "react";
+import { useMenuGlass } from "@/components/glass/menu-glass";
 import { Icon } from "@/components/icons";
 import {
   mergeCdfPortalStyle,
@@ -133,6 +134,7 @@ export function SelectPopup({
   alignItemWithTrigger?: SelectPrimitive.Positioner.Props["alignItemWithTrigger"];
   anchor?: SelectPrimitive.Positioner.Props["anchor"];
 }): React.ReactElement {
+  const { attach: glassRef, className: glassClass } = useMenuGlass();
   const { dataAttributes, scopeStyle } = useCdfPortalAttributes();
   return (
     <SelectPrimitive.Portal {...portalProps}>
@@ -164,7 +166,13 @@ export function SelectPopup({
           >
             <ChevronUpIcon className="relative size-4.5 sm:size-4" />
           </SelectPrimitive.ScrollUpArrow>
-          <div className="relative h-full min-w-(--anchor-width) rounded-lg border bg-popover not-dark:bg-clip-padding shadow-lg/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)]">
+          <div
+            ref={glassRef}
+            className={cn(
+              "relative h-full min-w-(--anchor-width) rounded-lg border bg-popover not-dark:bg-clip-padding shadow-lg/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)]",
+              glassClass,
+            )}
+          >
             <SelectPrimitive.List
               className={cn(
                 "max-h-(--available-height) overflow-y-auto p-1",

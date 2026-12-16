@@ -60,14 +60,22 @@ function currentMotionTempo(): number {
  * same curves as anime.js. Base UI only waits for animations the browser can
  * see, which a CSS transition is and an anime.js JS-engine tween is not.
  */
-export function installMotionTokens(root: HTMLElement) {
+export function installMotionTokens(root: HTMLElement, tempo?: number) {
+  const scale =
+    tempo !== undefined && Number.isFinite(tempo) && tempo > 0
+      ? tempo
+      : currentMotionTempo()
   for (const [name, curve] of Object.entries(springs)) {
     root.style.setProperty(`--ease-${name}`, waapi.convertEase(curve.ease))
     root.style.setProperty(
       `--duration-${name}`,
-      `${Math.round(curve.settlingDuration)}ms`,
+      `${Math.round(curve.settlingDuration * scale)}ms`,
     )
   }
+  root.style.setProperty(
+    '--duration-exit',
+    `${Math.round(exit.duration * scale)}ms`,
+  )
 }
 
 /**
@@ -109,15 +117,16 @@ export function popIn(
       duration: 0,
       onComplete: clean,
     })
+  const tempo = currentMotionTempo()
   if (prefersReducedMotion())
     return animate(target, {
       opacity: [0, 1],
-      duration: 120,
+      duration: Math.round(120 * tempo),
       delay,
       onComplete: clean,
     })
   return animate(target, {
-    opacity: { from: 0, to: 1, duration: 120, ease: 'out(2)' },
+    opacity: { from: 0, to: 1, duration: Math.round(120 * tempo), ease: 'out(2)' },
     scale: { from, to: 1 },
     rotate: { from: rotate, to: 0 },
     ease: springs[ease],
@@ -133,11 +142,13 @@ export function popIn(
 export function popOut(target: Element, { to = 0.8 }: { to?: number } = {}) {
   // An entrance still turning would keep writing the transform after this.
   utils.remove(target)
+  const tempo = currentMotionTempo()
   return animate(target, {
     // From wherever an interrupted entrance left it.
     opacity: 0,
     ...(prefersReducedMotion() ? {} : { scale: to }),
-    ...exit,
+    ease: exit.ease,
+    duration: isMotionOff() ? 0 : Math.round(exit.duration * tempo),
     onComplete: clean,
   })
 }
@@ -225,15 +236,16 @@ export function riseIn(
       duration: 0,
       onComplete: clean,
     })
+  const tempo = currentMotionTempo()
   if (prefersReducedMotion())
     return animate(target, {
       opacity: [0, 1],
-      duration: 160,
+      duration: Math.round(160 * tempo),
       delay,
       onComplete: clean,
     })
   return animate(target, {
-    opacity: { from: 0, to: 1, duration: 160, ease: 'out(2)' },
+    opacity: { from: 0, to: 1, duration: Math.round(160 * tempo), ease: 'out(2)' },
     y: { from: y, to: 0 },
     ease: springs[ease],
     delay,
@@ -249,7 +261,14 @@ export function fadeInSentMessage(
   target: HTMLElement,
   options?: { sendMotion?: 'subtle' | 'off' },
 ) {
-  if (isMotionOff() || options?.sendMotion === 'off') return undefined
+  if (
+    isMotionOff() ||
+    options?.sendMotion === 'off' ||
+    (typeof document !== 'undefined' &&
+      document.documentElement.dataset.sendMotion === 'off')
+  ) {
+    return undefined
+  }
   const duration = Math.round(130 * currentMotionTempo())
   return animate(target, {
     opacity: { from: 0, to: 1, duration, ease: 'out(2)' },
@@ -262,7 +281,13 @@ export function fadeInSentMessage(
  * NO horizontal swing, NO spring overshoot, NO glyph scale. Instant under reduced/off motion.
  */
 export function dockComposerMonotone(target: HTMLElement, origin: DOMRect) {
-  if (prefersReducedMotion()) return undefined
+  if (
+    prefersReducedMotion() ||
+    (typeof document !== 'undefined' &&
+      document.documentElement.dataset.sendMotion === 'off')
+  ) {
+    return undefined
+  }
   const rect = target.getBoundingClientRect()
   const dy = origin.top - rect.top
   if (Math.abs(dy) < 1) return undefined

@@ -2,15 +2,18 @@
 // Single shared appearance editor mounted in BOTH `Settings → Appearance` and the
 // `Customize this` outer-right inspector / narrow-screen sheet.
 // - Never duplicates settings state: every read and write goes through `useAppearance`.
-// - Exposes all 9 mandatory C13-02 control groups (Everyday + Advanced), search, scope selector,
-//   numeric inputs paired with native `<input type="range">` sliders, per-property & per-group
-//   reset, reversible factory reset, transactional preview (Undo, Redo, Compare with saved,
-//   Cancel, Save), profile gallery (Duplicate, Rename, Delete, Import with Rederive diff,
-//   Export in profile-only / palette-only / full-backup formats), revision history restore,
-//   pin-conflict one-click repair, and authorized agent proposal review.
+// - Wires all 4 customization scopes (`All workspaces`, `This workspace`, `All <surface family>`,
+//   `This view`) end-to-end into `useAppearance` scoped overrides and live `<CdfProfileScope>` views.
+// - Exposes all 9 mandatory C13-02 control groups (36 public controls across Everyday + Advanced),
+//   search, scope selector, numeric inputs paired with native `<input type="range">` sliders,
+//   per-property & per-group reset, reversible factory reset, transactional preview (Undo, Redo,
+//   Compare with saved, Cancel, Save), profile gallery (Duplicate, Rename, Delete, Import with
+//   Rederive diff, Export in profile-only / palette-only / full-backup formats), revision history
+//   restore, pin-conflict one-click repair, and authorized agent proposal review.
 
 import { useTheme } from 'next-themes'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { PaletteColors } from '@/components/settings/palette-colors'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/coss/switch'
 import { Textarea } from '@/components/coss/textarea'
@@ -23,9 +26,15 @@ import { MATERIALS, PALETTES } from '@/lib/appearance-policy'
 import type { Material, SurfaceRole } from '@/lib/appearance-policy'
 import {
   detectPalettePinConflicts,
+  listPersonalChanges,
+  resolveAppearance,
   useAppearance,
 } from '@/lib/appearance'
-import type { CornerRoleKey } from '@/lib/appearance'
+import type {
+  AppearanceOverrides,
+  AppearanceScopeTarget,
+  CornerRoleKey,
+} from '@/lib/appearance'
 import {
   BUILTIN_CDF_PROFILES,
   BUILTIN_THEME_FIELD_PRESETS,
@@ -41,11 +50,14 @@ import type {
   CornerShapeKind,
   ThemeFieldDescription,
   ThemeFieldPresetId,
+  TypographyLeafOverride,
   TypographyLeafRole,
 } from '@/lib/cdf'
 import {
   CUSTOMIZE_TARGET_LIST,
   CUSTOMIZE_TARGETS,
+  resolveActiveCustomizeScope,
+  resolveCustomizeTargetContext,
   useCustomizeUi,
 } from './customize-store'
 import type {
@@ -55,26 +67,39 @@ import type {
 } from './customize-store'
 import { PropertyInspectPanel } from './property-inspect-panel'
 
-const FONT_CHOICES_SANS = [
-  'IBM Plex Sans',
-  'Manrope',
-  'Inter',
+const FONT_CHOICES_SANS = ['IBM Plex Sans', 'Manrope', 'Inter'] as const
+
+const FONT_CHOICES_MONO = [
+  'Paper Mono',
+  'JetBrains Mono',
+  'SF Mono',
 ] as const
 
-const FONT_CHOICES_MONO = ['Paper Mono'] as const
+const TUNABLE_SURFACE_ROLES: ReadonlyArray<{
+  role: SurfaceRole
+  label: string
+}> = [
+  { role: 'composer', label: 'Composer' },
+  { role: 'navigation', label: 'Navigation sidebar' },
+  { role: 'popover', label: 'Menus & popovers' },
+  { role: 'artifact', label: 'Artifacts & code cards' },
+  { role: 'user-message', label: 'Human message bubble' },
+  { role: 'chart', label: 'Charts & figures' },
+  { role: 'canvas', label: 'Workspace canvas' },
+]
 
 const GROUP_SEARCH_KEYWORDS: Readonly<Record<CdfControlGroup, string>> = {
-  type: 'font typeface family ibm plex manrope inter paper mono scale size weight line height tracking detach link role notes menu draft response sent code',
+  type: 'font typeface family ibm plex manrope inter paper mono jetbrains scale size weight line height tracking detach link role notes menu draft response sent code',
   reading:
     'reading width measure comfortable wide custom characters paragraph rhythm section spacing list indent code wrap diagram width',
   color:
     'color theme light dark system palette accent contrast ink pin semantic roles',
   background:
-    'background gradient solid vertical oklab multistop layered radial lobe glow angle depth stops',
+    'background gradient solid vertical oklab multistop layered radial lobe glow angle depth stops interpolation',
   corners:
-    'corners shape square round squircle radius exponent curvature border composer',
+    'corners shape square round squircle radius exponent curvature border composer navigation popover',
   material:
-    'material surface flat paper glass liquid frosted blur refraction tint transmission grain shadow',
+    'material surface flat paper glass liquid frosted blur refraction tint transmission grain shadow readability',
   geometry:
     'geometry density compact comfortable touch layout sidecar composer lines budget width navigation sidebar inspector control icon',
   motion:
@@ -116,7 +141,7 @@ function RangeAndNumber({
           const v = Number(e.currentTarget.value)
           if (Number.isFinite(v)) onChange(v)
         }}
-        className="h-2 w-28 accent-redwood cursor-pointer"
+        className="h-2 w-28 cursor-pointer accent-redwood"
       />
       <input
         id={`${id}-number`}
@@ -151,12 +176,14 @@ function ControlRowHeader({
   inspectId,
   onInspect,
   resetPath,
+  scope,
 }: {
   title: string
   description?: string
   inspectId?: string
   onInspect: (controlId: string) => void
   resetPath?: string
+  scope: AppearanceScopeTarget
 }) {
   const resetOverrideKey = useAppearance((s) => s.resetOverrideKey)
   return (
@@ -179,7 +206,7 @@ function ControlRowHeader({
           <button
             type="button"
             aria-label={`Reset ${title}`}
-            onClick={() => resetOverrideKey(resetPath)}
+            onClick={() => resetOverrideKey(resetPath, scope)}
             className="rounded px-1.5 py-0.5 text-[11px] text-redwood-ink hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus"
           >
             Reset
@@ -203,9 +230,12 @@ export function AppearanceEditorControls({
   showTargetJump?: boolean
 }) {
   const { theme, resolvedTheme, setTheme } = useTheme()
-  const appearance = useAppearance((s) => s.appearance)
+  const preset = useAppearance((s) => s.preset)
   const overrides = useAppearance((s) => s.overrides)
   const customProfiles = useAppearance((s) => s.customProfiles)
+  const environment = useAppearance((s) => s.environment)
+  const safeMode = useAppearance((s) => s.safeMode)
+  const activeWorkspaceId = useAppearance((s) => s.activeWorkspaceId)
   const previewTx = useAppearance((s) => s.previewTransaction)
   const conflictNotice = useAppearance((s) => s.conflictNotice)
   const storageError = useAppearance((s) => s.storageError)
@@ -214,9 +244,9 @@ export function AppearanceEditorControls({
 
   const selectPreset = useAppearance((s) => s.selectPreset)
   const selectCdfProfile = useAppearance((s) => s.selectCdfProfile)
-  const setOverrides = useAppearance((s) => s.setOverrides)
-  const setTypographyParent = useAppearance((s) => s.setTypographyParent)
-  const setTypographyLeafRole = useAppearance((s) => s.setTypographyLeafRole)
+  const rawSetOverrides = useAppearance((s) => s.setOverrides)
+  const rawSetTypographyParent = useAppearance((s) => s.setTypographyParent)
+  const rawSetTypographyLeafRole = useAppearance((s) => s.setTypographyLeafRole)
   const resetOverrideKey = useAppearance((s) => s.resetOverrideKey)
   const resetControlGroup = useAppearance((s) => s.resetControlGroup)
   const factoryReset = useAppearance((s) => s.factoryReset)
@@ -241,6 +271,9 @@ export function AppearanceEditorControls({
   const searchQuery = useCustomizeUi((s) => s.searchQuery)
   const showAdvanced = useCustomizeUi((s) => s.showAdvanced)
   const scopeLevel = useCustomizeUi((s) => s.scopeLevel)
+  const workspaceScopeKey = useCustomizeUi((s) => s.workspaceScopeKey)
+  const surfaceFamilyScopeKey = useCustomizeUi((s) => s.surfaceFamilyScopeKey)
+  const instanceScopeKey = useCustomizeUi((s) => s.instanceScopeKey)
   const opticalDiagnostic = useCustomizeUi((s) => s.opticalDiagnostic)
   const legacyGradientComparison = useCustomizeUi(
     (s) => s.legacyGradientComparison,
@@ -249,6 +282,7 @@ export function AppearanceEditorControls({
   const setSearchQuery = useCustomizeUi((s) => s.setSearchQuery)
   const setShowAdvanced = useCustomizeUi((s) => s.setShowAdvanced)
   const setScopeLevel = useCustomizeUi((s) => s.setScopeLevel)
+  const setTargetId = useCustomizeUi((s) => s.setTargetId)
   const openCustomizeForTargetId = useCustomizeUi(
     (s) => s.openCustomizeForTargetId,
   )
@@ -260,6 +294,10 @@ export function AppearanceEditorControls({
   const [inlineInspectId, setInlineInspectId] = useState<string | null>(null)
   const [customMainInput, setCustomMainInput] = useState('')
   const [customHumanInput, setCustomHumanInput] = useState('')
+  const [customCodeInput, setCustomCodeInput] = useState('')
+  const [tuningSurfaceRole, setTuningSurfaceRole] =
+    useState<SurfaceRole>('composer')
+  const [selectedLobeIdx, setSelectedLobeIdx] = useState(0)
   const [dupLabel, setDupLabel] = useState('')
   const [renameLabel, setRenameLabel] = useState('')
   const [exportFormat, setExportFormat] = useState<
@@ -270,9 +308,95 @@ export function AppearanceEditorControls({
   const [editBgMode, setEditBgMode] = useState<'light' | 'dark'>(
     resolvedTheme === 'dark' ? 'dark' : 'light',
   )
+  // Remember pre-preview display mode (`next-themes`) so Cancel / Compare rolls it back cleanly!
+  const savedThemeBeforePreviewRef = useRef<string | undefined>(undefined)
+  const previewThemeCandidateRef = useRef<string | undefined>(undefined)
 
   const { isCopied, copyToClipboard } = useCopyToClipboard()
   const targetDef = CUSTOMIZE_TARGETS[targetId]
+
+  // Active 4-level scope target (`All workspaces`, `This workspace`, `All <surfaces>`, `This view`)
+  const activeScope = useMemo(
+    () =>
+      resolveActiveCustomizeScope({
+        scopeLevel,
+        targetId,
+        workspaceScopeKey,
+        surfaceFamilyScopeKey,
+        instanceScopeKey,
+        activeWorkspaceId,
+      }),
+    [
+      scopeLevel,
+      targetId,
+      workspaceScopeKey,
+      surfaceFamilyScopeKey,
+      instanceScopeKey,
+      activeWorkspaceId,
+    ],
+  )
+
+  const targetContext = useMemo(
+    () =>
+      resolveCustomizeTargetContext({
+        targetId,
+        workspaceScopeKey,
+        surfaceFamilyScopeKey,
+        instanceScopeKey,
+        activeWorkspaceId,
+      }),
+    [
+      targetId,
+      workspaceScopeKey,
+      surfaceFamilyScopeKey,
+      instanceScopeKey,
+      activeWorkspaceId,
+    ],
+  )
+
+  // Resolve appearance at the currently selected scope so every slider/segmented control
+  // displays and mutates the exact scope layer being edited!
+  const appearance = useMemo(() => {
+    const scopeOptions =
+      scopeLevel === 'all-workspaces'
+        ? {}
+        : scopeLevel === 'this-workspace'
+          ? { workspaceId: targetContext.workspaceId }
+          : scopeLevel === 'surface-family'
+            ? {
+                workspaceId: targetContext.workspaceId,
+                surfaceFamily: targetContext.surfaceFamily,
+                surfaceFamilyLabel: targetContext.surfaceFamilyLabel,
+              }
+            : targetContext
+    return resolveAppearance({ preset, overrides }, customProfiles, {
+      environment,
+      safeMode,
+      ...scopeOptions,
+    })
+  }, [
+    preset,
+    overrides,
+    customProfiles,
+    environment,
+    safeMode,
+    scopeLevel,
+    targetContext,
+  ])
+
+  const applyOverrides = (patch: AppearanceOverrides) =>
+    rawSetOverrides(patch, activeScope)
+
+  const applyTypographyParent = (
+    parent: 'main' | 'human' | 'code',
+    family: string,
+  ) => rawSetTypographyParent(parent, family, activeScope)
+
+  const applyTypographyLeafRole = (
+    role: TypographyLeafRole,
+    override: TypographyLeafOverride | null,
+  ) => rawSetTypographyLeafRole(role, override, activeScope)
+
   const typo = appearance.cdfProfile.typographyHierarchy
 
   const handleInspect = (controlId: string) => {
@@ -283,25 +407,11 @@ export function AppearanceEditorControls({
     }
   }
 
-  // Personal changes summary list (`C13-01`: "a visible list of personal changes")
-  const personalChanges = useMemo(() => {
-    const entries: Array<{ path: string; summary: string }> = []
-    for (const [k, v] of Object.entries(overrides)) {
-      if (v === undefined) continue
-      if (v && typeof v === 'object' && !Array.isArray(v)) {
-        const subKeys = Object.keys(v as object)
-        if (subKeys.length > 0) {
-          entries.push({
-            path: k,
-            summary: `${k} (${subKeys.join(', ')})`,
-          })
-        }
-      } else {
-        entries.push({ path: k, summary: `${k}: ${String(v)}` })
-      }
-    }
-    return entries
-  }, [overrides])
+  // Personal changes summary list across ALL 4 scopes (`C13-01`)
+  const personalChanges = useMemo(
+    () => listPersonalChanges(overrides),
+    [overrides],
+  )
 
   // Pin conflict diagnostics (`C13-03`, `V09`)
   const pinConflicts = useMemo(() => {
@@ -310,7 +420,6 @@ export function AppearanceEditorControls({
     return detectPalettePinConflicts(pins)
   }, [overrides.customPalette])
 
-  // Profile gallery entries
   const allProfiles = useMemo<Record<string, CdfProfileRecord>>(
     () => ({
       ...BUILTIN_CDF_PROFILES,
@@ -321,7 +430,6 @@ export function AppearanceEditorControls({
   const activeProfileLabel =
     allProfiles[appearance.cdfProfileId]?.label ?? appearance.cdfProfileId
 
-  // Rederive diff preview for importDraft if valid JSON profile
   const importDiffPreview = useMemo(() => {
     if (!importDraft.trim()) return null
     try {
@@ -357,9 +465,10 @@ export function AppearanceEditorControls({
     appearance.backgroundFields[editBgMode]
 
   const updateActiveBgField = (next: ThemeFieldDescription) => {
-    setOverrides({
+    applyOverrides({
       backgroundField: {
         presetId: 'custom',
+        depth: next.depth,
         [editBgMode]: next,
       },
     })
@@ -369,9 +478,21 @@ export function AppearanceEditorControls({
     (p) => p.status === 'pending' || p.status === 'previewing',
   )
 
+  const scopeIdentitySummary =
+    activeScope.level === 'this-workspace'
+      ? `Workspace: ${activeScope.workspaceId}`
+      : activeScope.level === 'surface-family'
+        ? `Surface family: ${activeScope.surfaceFamily}`
+        : activeScope.level === 'this-view'
+          ? `View: ${activeScope.instanceId}`
+          : 'Global across all workspaces'
+
+  const currentRoleTuning = appearance.materialTuning[tuningSurfaceRole]
+
   return (
     <div
       data-appearance-unified-editor=""
+      data-active-scope-level={activeScope.level}
       className="flex min-w-0 flex-col gap-4"
     >
       {/* 1. Transactional Preview Bar (C13-04: volatile preview, undo/redo, compare, cancel, save) */}
@@ -398,7 +519,11 @@ export function AppearanceEditorControls({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => beginPreview()}
+              onClick={() => {
+                savedThemeBeforePreviewRef.current = theme
+                previewThemeCandidateRef.current = undefined
+                beginPreview()
+              }}
             >
               Preview edits safely
             </Button>
@@ -424,18 +549,53 @@ export function AppearanceEditorControls({
                 size="sm"
                 variant="outline"
                 aria-pressed={previewTx.compareWithSaved}
-                onClick={() =>
-                  setCompareWithSaved(!previewTx.compareWithSaved)
-                }
+                onClick={() => {
+                  const nextCompare = !previewTx.compareWithSaved
+                  setCompareWithSaved(nextCompare)
+                  if (
+                    nextCompare &&
+                    savedThemeBeforePreviewRef.current &&
+                    previewThemeCandidateRef.current
+                  ) {
+                    setTheme(savedThemeBeforePreviewRef.current)
+                  } else if (
+                    !nextCompare &&
+                    previewThemeCandidateRef.current
+                  ) {
+                    setTheme(previewThemeCandidateRef.current)
+                  }
+                }}
               >
                 {previewTx.compareWithSaved
                   ? 'Resume preview'
                   : 'Compare with saved'}
               </Button>
-              <Button size="sm" variant="outline" onClick={cancelPreview}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  if (
+                    savedThemeBeforePreviewRef.current &&
+                    previewThemeCandidateRef.current
+                  ) {
+                    setTheme(savedThemeBeforePreviewRef.current)
+                  }
+                  savedThemeBeforePreviewRef.current = undefined
+                  previewThemeCandidateRef.current = undefined
+                  cancelPreview()
+                }}
+              >
                 Cancel
               </Button>
-              <Button size="sm" onClick={() => commitPreview()}>
+              <Button
+                size="sm"
+                onClick={() => {
+                  if (commitPreview()) {
+                    savedThemeBeforePreviewRef.current = undefined
+                    previewThemeCandidateRef.current = undefined
+                  }
+                }}
+              >
                 Save
               </Button>
             </>
@@ -557,6 +717,13 @@ export function AppearanceEditorControls({
             <option value="this-view">This view</option>
           </select>
         </label>
+        <span
+          data-scope-target-badge={activeScope.level}
+          className="rounded bg-surface-raised px-2 py-1 text-[11px] text-ink-muted"
+          title={scopeIdentitySummary}
+        >
+          {scopeIdentitySummary}
+        </span>
         <label className="flex items-center gap-1.5 text-xs text-ink">
           <Switch
             aria-label="Show advanced controls"
@@ -584,9 +751,7 @@ export function AppearanceEditorControls({
               aria-label="Target element to customize"
               value={targetId}
               onChange={(e) =>
-                useCustomizeUi.setState({
-                  targetId: e.currentTarget.value as CustomizeTargetId,
-                })
+                setTargetId(e.currentTarget.value as CustomizeTargetId)
               }
               className="rounded-md border border-control bg-background px-2 py-1 text-xs text-ink"
             >
@@ -607,7 +772,7 @@ export function AppearanceEditorControls({
         </div>
       ) : null}
 
-      {/* Personal changes list + Reversible Factory Reset (C13-01, C13-03) */}
+      {/* Personal changes list across all 4 scopes + Reversible Factory Reset (C13-01, C13-03) */}
       {personalChanges.length > 0 ? (
         <div
           data-personal-changes-list=""
@@ -637,14 +802,17 @@ export function AppearanceEditorControls({
           <div className="mt-2 flex flex-wrap gap-1.5">
             {personalChanges.map((item) => (
               <span
-                key={item.path}
+                key={item.id}
                 className="inline-flex items-center gap-1 rounded-full border border-separator bg-surface-raised px-2 py-0.5 text-[11px]"
               >
+                <span className="font-medium text-ink-muted">
+                  [{item.scopeBadge}]
+                </span>
                 <span>{item.summary}</span>
                 <button
                   type="button"
-                  aria-label={`Remove ${item.path} override`}
-                  onClick={() => resetOverrideKey(item.path)}
+                  aria-label={`Remove ${item.path} override from ${item.scopeBadge}`}
+                  onClick={() => resetOverrideKey(item.path, item.scope)}
                   className="ml-0.5 font-semibold text-redwood-ink hover:underline"
                 >
                   ×
@@ -682,7 +850,7 @@ export function AppearanceEditorControls({
                 onClick={() => setActiveGroup(g.id)}
                 className={`rounded-md border px-2 py-1 text-xs transition-colors ${
                   active
-                    ? 'border-redwood bg-redwood text-on-redwood font-medium'
+                    ? 'border-redwood bg-redwood font-medium text-on-redwood'
                     : recommended
                       ? 'border-control bg-surface-raised text-ink hover:bg-surface-hover'
                       : 'border-separator bg-background/60 text-ink-muted hover:text-ink'
@@ -721,7 +889,7 @@ export function AppearanceEditorControls({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => resetControlGroup(group.id)}
+              onClick={() => resetControlGroup(group.id, activeScope)}
             >
               Reset {group.label}
             </Button>
@@ -755,8 +923,8 @@ export function AppearanceEditorControls({
                     controlId: 'type.codeFamily',
                     title: 'Code font (Code blocks, diffs & terminal)',
                     choices: FONT_CHOICES_MONO,
-                    customVal: '',
-                    setCustomVal: undefined,
+                    customVal: customCodeInput,
+                    setCustomVal: setCustomCodeInput,
                     resetPath: 'typography.codeFamily',
                   },
                 ] as const
@@ -775,6 +943,7 @@ export function AppearanceEditorControls({
                         inspectId={item.controlId}
                         onInspect={handleInspect}
                         resetPath={item.resetPath}
+                        scope={activeScope}
                       />
                       <select
                         aria-label={item.title}
@@ -788,7 +957,7 @@ export function AppearanceEditorControls({
                         onChange={(e) => {
                           const val = e.currentTarget.value
                           if (val !== '__custom__') {
-                            setTypographyParent(item.role, val)
+                            applyTypographyParent(item.role, val)
                           }
                         }}
                         className="rounded-md border border-control bg-background px-2.5 py-1 text-xs text-ink"
@@ -808,7 +977,6 @@ export function AppearanceEditorControls({
                       </select>
                     </div>
 
-                    {/* Navigable consumer pills ("Used in X places, overridden in Y" + masked warning) */}
                     <div className="flex flex-wrap items-center gap-1 text-[11px]">
                       {usage.activeConsumers.map((leaf) => (
                         <button
@@ -832,10 +1000,7 @@ export function AppearanceEditorControls({
                       ))}
                     </div>
                     {usage.allTargetsMasked ? (
-                      <p
-                        role="status"
-                        className="text-xs text-ochre-ink"
-                      >
+                      <p role="status" className="text-xs text-ochre-ink">
                         All child roles are currently overridden. Relink{' '}
                         {usage.overriddenConsumers
                           .map((r) => TYPOGRAPHY_LEAF_METADATA[r].label)
@@ -844,7 +1009,7 @@ export function AppearanceEditorControls({
                       </p>
                     ) : null}
 
-                    {showAdvanced && item.setCustomVal ? (
+                    {showAdvanced ? (
                       <div className="flex items-center gap-1.5 pt-1">
                         <input
                           type="text"
@@ -852,7 +1017,7 @@ export function AppearanceEditorControls({
                           placeholder="Installed device family (e.g. SF Pro Text)"
                           value={item.customVal}
                           onChange={(e) =>
-                            item.setCustomVal!(e.currentTarget.value)
+                            item.setCustomVal(e.currentTarget.value)
                           }
                           className="min-w-0 flex-1 rounded border border-control bg-background px-2 py-1 text-xs"
                         />
@@ -862,8 +1027,8 @@ export function AppearanceEditorControls({
                           onClick={() => {
                             const trimmed = item.customVal.trim()
                             if (trimmed) {
-                              setTypographyParent(item.role, trimmed)
-                              item.setCustomVal!('')
+                              applyTypographyParent(item.role, trimmed)
+                              item.setCustomVal('')
                             }
                           }}
                         >
@@ -904,6 +1069,7 @@ export function AppearanceEditorControls({
                     inspectId={sc.id}
                     onInspect={handleInspect}
                     resetPath={`scales.${sc.key}`}
+                    scope={activeScope}
                   />
                   <RangeAndNumber
                     id={sc.id}
@@ -913,100 +1079,239 @@ export function AppearanceEditorControls({
                     max={2}
                     step={0.05}
                     unit="×"
-                    onChange={(v) => setOverrides({ scales: { [sc.key]: v } })}
+                    onChange={(v) => applyOverrides({ scales: { [sc.key]: v } })}
                   />
                 </div>
               ))}
 
-              {/* Advanced per-leaf Detach / Override / Link / Relink table */}
+              {/* Advanced per-leaf Detach / Override / Link / Relink + per-role metrics */}
               {showAdvanced ? (
                 <div className="mt-1 flex flex-col gap-2 rounded-md border border-separator p-2.5">
-                  <p
-                    data-appearance-recipe="ui.label"
-                    className="font-medium text-ink"
-                  >
-                    Per-role typography links &amp; detachments
-                  </p>
+                  <ControlRowHeader
+                    title="Per-role typography links, detachments & metrics"
+                    description="Detach any leaf role, link to a parent or sibling role, or tune size, weight, line height and tracking."
+                    inspectId="type.roles"
+                    onInspect={handleInspect}
+                    resetPath="typography.roles"
+                    scope={activeScope}
+                  />
                   {(
                     Object.keys(
                       TYPOGRAPHY_LEAF_METADATA,
                     ) as TypographyLeafRole[]
                   ).map((leaf) => {
                     const summary = typo.leaves[leaf]
+                    const selectValue =
+                      summary.mode === 'link'
+                        ? `link:${summary.inheritedFrom}`
+                        : summary.mode === 'override'
+                          ? `override:${summary.effectiveFamily}`
+                          : 'inherit'
+
+                    const updateMetric = (
+                      metricPatch: Partial<TypographyLeafOverride>,
+                    ) => {
+                      applyTypographyLeafRole(leaf, {
+                        mode:
+                          summary.mode === 'link' ? 'link' : 'override',
+                        ...(summary.mode === 'link'
+                          ? { linkedTo: summary.inheritedFrom }
+                          : { family: summary.effectiveFamily }),
+                        sizeRem: summary.sizeRem,
+                        weight: summary.weight,
+                        lineHeightRatio: summary.lineHeightRatio,
+                        trackingEm: summary.trackingEm,
+                        ...metricPatch,
+                      })
+                    }
+
                     return (
                       <div
                         key={leaf}
                         data-typography-leaf-row={leaf}
-                        className="flex flex-wrap items-center justify-between gap-2 border-t border-separator/50 pt-2 text-xs"
+                        className="flex flex-col gap-2 border-t border-separator/50 pt-2 text-xs"
                       >
-                        <div>
-                          <span className="font-medium text-ink">
-                            {summary.label}
-                          </span>
-                          <span className="ml-2 text-ink-muted">
-                            {summary.detached
-                              ? `Detached (${summary.effectiveFamily})`
-                              : `Linked to ${summary.inheritedFrom} (${summary.effectiveFamily})`}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <select
-                            aria-label={`${summary.label} font role binding`}
-                            value={
-                              summary.detached
-                                ? `override:${summary.effectiveFamily}`
-                                : 'inherit'
-                            }
-                            onChange={(e) => {
-                              const v = e.currentTarget.value
-                              if (v === 'inherit') {
-                                setTypographyLeafRole(leaf, null)
-                              } else if (v.startsWith('link:')) {
-                                const target = v.slice(5) as
-                                  | 'main'
-                                  | 'human'
-                                  | 'code'
-                                setTypographyLeafRole(leaf, {
-                                  mode: 'link',
-                                  linkedTo: target,
-                                })
-                              } else if (v.startsWith('override:')) {
-                                setTypographyLeafRole(leaf, {
-                                  mode: 'override',
-                                  family: v.slice(9),
-                                })
-                              }
-                            }}
-                            className="rounded border border-control bg-background px-2 py-1 text-xs"
-                          >
-                            <option value="inherit">
-                              Inherit ({TYPOGRAPHY_LEAF_METADATA[leaf].defaultParent})
-                            </option>
-                            <option value="link:main">Link to Main</option>
-                            <option value="link:human">Link to Human</option>
-                            <option value="link:code">Link to Code</option>
-                            <option value="override:IBM Plex Sans">
-                              Detach: IBM Plex Sans
-                            </option>
-                            <option value="override:Manrope">
-                              Detach: Manrope
-                            </option>
-                            <option value="override:Inter">
-                              Detach: Inter
-                            </option>
-                            <option value="override:Paper Mono">
-                              Detach: Paper Mono
-                            </option>
-                          </select>
-                          {summary.detached ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setTypographyLeafRole(leaf, null)}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="font-medium text-ink">
+                              {summary.label}
+                            </span>
+                            <span className="ml-2 text-ink-muted">
+                              {summary.mode === 'link'
+                                ? `Linked to ${summary.inheritedFrom} (${summary.effectiveFamily})`
+                                : summary.detached
+                                  ? `Detached (${summary.effectiveFamily})`
+                                  : `Inherited from ${summary.inheritedFrom} (${summary.effectiveFamily})`}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <select
+                              aria-label={`${summary.label} font role binding`}
+                              value={selectValue}
+                              onChange={(e) => {
+                                const v = e.currentTarget.value
+                                if (v === 'inherit') {
+                                  applyTypographyLeafRole(leaf, null)
+                                } else if (v.startsWith('link:')) {
+                                  const target = v.slice(
+                                    5,
+                                  ) as TypographyLeafOverride['linkedTo']
+                                  applyTypographyLeafRole(leaf, {
+                                    mode: 'link',
+                                    linkedTo: target,
+                                  })
+                                } else if (v.startsWith('override:')) {
+                                  applyTypographyLeafRole(leaf, {
+                                    mode: 'override',
+                                    family: v.slice(9),
+                                  })
+                                }
+                              }}
+                              className="rounded border border-control bg-background px-2 py-1 text-xs"
                             >
-                              Relink
-                            </Button>
-                          ) : null}
+                              <option value="inherit">
+                                Inherit ({TYPOGRAPHY_LEAF_METADATA[leaf].defaultParent})
+                              </option>
+                              <option value="link:main">Link to Main</option>
+                              <option value="link:human">Link to Human</option>
+                              <option value="link:code">Link to Code</option>
+                              {(
+                                Object.keys(
+                                  TYPOGRAPHY_LEAF_METADATA,
+                                ) as TypographyLeafRole[]
+                              )
+                                .filter((other) => other !== leaf)
+                                .map((other) => (
+                                  <option key={other} value={`link:${other}`}>
+                                    Link to {TYPOGRAPHY_LEAF_METADATA[other].label}
+                                  </option>
+                                ))}
+                              <option value="override:IBM Plex Sans">
+                                Detach: IBM Plex Sans
+                              </option>
+                              <option value="override:Manrope">
+                                Detach: Manrope
+                              </option>
+                              <option value="override:Inter">
+                                Detach: Inter
+                              </option>
+                              <option value="override:Paper Mono">
+                                Detach: Paper Mono
+                              </option>
+                              {![
+                                'IBM Plex Sans',
+                                'Manrope',
+                                'Inter',
+                                'Paper Mono',
+                              ].includes(summary.effectiveFamily) &&
+                              summary.mode === 'override' ? (
+                                <option
+                                  value={`override:${summary.effectiveFamily}`}
+                                >
+                                  Detach: {summary.effectiveFamily}
+                                </option>
+                              ) : null}
+                            </select>
+                            {summary.detached || summary.mode !== 'inherit' ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  applyTypographyLeafRole(leaf, null)
+                                }
+                              >
+                                Relink
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {/* Per-role size, weight, line-height & tracking metrics */}
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-[11px] text-ink-muted">
+                              Size (rem)
+                            </span>
+                            <input
+                              type="number"
+                              aria-label={`${summary.label} size rem`}
+                              min={0.625}
+                              max={3}
+                              step={0.0625}
+                              value={Number(summary.sizeRem.toFixed(4))}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (Number.isFinite(v) && v >= 0.625 && v <= 3) {
+                                  updateMetric({ sizeRem: v })
+                                }
+                              }}
+                              className="rounded border border-control bg-background px-1.5 py-1 text-xs"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-[11px] text-ink-muted">
+                              Weight
+                            </span>
+                            <input
+                              type="number"
+                              aria-label={`${summary.label} weight`}
+                              min={summary.capability.weightRange[0]}
+                              max={summary.capability.weightRange[1]}
+                              step={50}
+                              value={summary.weight}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (Number.isFinite(v) && v >= 100 && v <= 900) {
+                                  updateMetric({ weight: Math.round(v) })
+                                }
+                              }}
+                              className="rounded border border-control bg-background px-1.5 py-1 text-xs"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-[11px] text-ink-muted">
+                              Line height
+                            </span>
+                            <input
+                              type="number"
+                              aria-label={`${summary.label} line height`}
+                              min={1.1}
+                              max={2.4}
+                              step={0.05}
+                              value={Number(summary.lineHeightRatio.toFixed(3))}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (Number.isFinite(v) && v >= 1.1 && v <= 2.5) {
+                                  updateMetric({ lineHeightRatio: v })
+                                }
+                              }}
+                              className="rounded border border-control bg-background px-1.5 py-1 text-xs"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-[11px] text-ink-muted">
+                              Tracking (em)
+                            </span>
+                            <input
+                              type="number"
+                              aria-label={`${summary.label} tracking em`}
+                              min={-0.1}
+                              max={0.25}
+                              step={0.005}
+                              value={Number(summary.trackingEm.toFixed(3))}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (
+                                  Number.isFinite(v) &&
+                                  v >= -0.1 &&
+                                  v <= 0.25
+                                ) {
+                                  updateMetric({ trackingEm: v })
+                                }
+                              }}
+                              className="rounded border border-control bg-background px-1.5 py-1 text-xs"
+                            />
+                          </label>
                         </div>
                       </div>
                     )
@@ -1026,6 +1331,7 @@ export function AppearanceEditorControls({
                   inspectId="reading.measureMode"
                   onInspect={handleInspect}
                   resetPath="readingMeasure.mode"
+                  scope={activeScope}
                 />
                 <SegmentedControl size="sm" aria-label="Reading measure">
                   {(['comfortable', 'wide', 'custom'] as const).map((m) => (
@@ -1037,7 +1343,7 @@ export function AppearanceEditorControls({
                         appearance.readingMeasure.mode === m ? '' : undefined
                       }
                       onClick={() =>
-                        setOverrides({
+                        applyOverrides({
                           reading: m,
                           readingMeasure: { mode: m },
                         })
@@ -1054,10 +1360,11 @@ export function AppearanceEditorControls({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <ControlRowHeader
                     title="Custom character target"
-                    description="Target characters per line (45–120 ch)."
+                    description="Target characters per line (45–120 ch), calibrated to active font advance."
                     inspectId="reading.customChars"
                     onInspect={handleInspect}
                     resetPath="readingMeasure.customChars"
+                    scope={activeScope}
                   />
                   <RangeAndNumber
                     id="reading-custom-chars"
@@ -1068,7 +1375,7 @@ export function AppearanceEditorControls({
                     step={1}
                     unit="ch"
                     onChange={(customChars) =>
-                      setOverrides({
+                      applyOverrides({
                         reading: 'custom',
                         readingMeasure: { mode: 'custom', customChars },
                       })
@@ -1084,6 +1391,7 @@ export function AppearanceEditorControls({
                   inspectId="reading.paragraphRhythm"
                   onInspect={handleInspect}
                   resetPath="readingMeasure.paragraphRhythm"
+                  scope={activeScope}
                 />
                 <RangeAndNumber
                   id="reading-paragraph-rhythm"
@@ -1094,7 +1402,7 @@ export function AppearanceEditorControls({
                   step={0.05}
                   unit="H"
                   onChange={(paragraphRhythm) =>
-                    setOverrides({ readingMeasure: { paragraphRhythm } })
+                    applyOverrides({ readingMeasure: { paragraphRhythm } })
                   }
                 />
               </div>
@@ -1108,6 +1416,7 @@ export function AppearanceEditorControls({
                       inspectId="reading.sectionSpacing"
                       onInspect={handleInspect}
                       resetPath="readingMeasure.sectionSpacing"
+                      scope={activeScope}
                     />
                     <RangeAndNumber
                       id="reading-section-spacing"
@@ -1118,7 +1427,29 @@ export function AppearanceEditorControls({
                       step={0.05}
                       unit="H"
                       onChange={(sectionSpacing) =>
-                        setOverrides({ readingMeasure: { sectionSpacing } })
+                        applyOverrides({ readingMeasure: { sectionSpacing } })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="List indentation"
+                      description="Inline start indentation of bulleted and numbered lists (0.75–3 em)."
+                      inspectId="reading.listIndent"
+                      onInspect={handleInspect}
+                      resetPath="readingMeasure.listIndentEm"
+                      scope={activeScope}
+                    />
+                    <RangeAndNumber
+                      id="reading-list-indent"
+                      label="List indentation"
+                      value={appearance.readingMeasure.listIndentEm}
+                      min={0.75}
+                      max={3}
+                      step={0.125}
+                      unit="em"
+                      onChange={(listIndentEm) =>
+                        applyOverrides({ readingMeasure: { listIndentEm } })
                       }
                     />
                   </div>
@@ -1126,9 +1457,10 @@ export function AppearanceEditorControls({
                     <ControlRowHeader
                       title="Diagram & comparison width ceiling"
                       description="Wider ceiling for Mermaid diagrams and tables without widening prose."
-                      inspectId="reading.diagramMaxWidth"
+                      inspectId="reading.diagramMaxWidthPx"
                       onInspect={handleInspect}
                       resetPath="readingMeasure.diagramMaxWidthPx"
+                      scope={activeScope}
                     />
                     <RangeAndNumber
                       id="reading-diagram-width"
@@ -1139,7 +1471,9 @@ export function AppearanceEditorControls({
                       step={20}
                       unit="px"
                       onChange={(diagramMaxWidthPx) =>
-                        setOverrides({ readingMeasure: { diagramMaxWidthPx } })
+                        applyOverrides({
+                          readingMeasure: { diagramMaxWidthPx },
+                        })
                       }
                     />
                   </div>
@@ -1149,6 +1483,7 @@ export function AppearanceEditorControls({
                       inspectId="reading.codeWrapping"
                       onInspect={handleInspect}
                       resetPath="readingMeasure.codeWrapping"
+                      scope={activeScope}
                     />
                     <SegmentedControl size="sm" aria-label="Code block wrapping">
                       {(['nowrap', 'wrap'] as const).map((cw) => (
@@ -1164,7 +1499,7 @@ export function AppearanceEditorControls({
                               : undefined
                           }
                           onClick={() =>
-                            setOverrides({
+                            applyOverrides({
                               readingMeasure: { codeWrapping: cw },
                             })
                           }
@@ -1188,6 +1523,7 @@ export function AppearanceEditorControls({
                   description="Light, dark, or follow system."
                   inspectId="color.mode"
                   onInspect={handleInspect}
+                  scope={activeScope}
                 />
                 <SegmentedControl size="sm" aria-label="Display mode">
                   {(['light', 'dark', 'system'] as const).map((m) => (
@@ -1196,7 +1532,15 @@ export function AppearanceEditorControls({
                       size="sm"
                       aria-pressed={theme === m}
                       data-pressed={theme === m ? '' : undefined}
-                      onClick={() => setTheme(m)}
+                      onClick={() => {
+                        if (previewTx) {
+                          if (!savedThemeBeforePreviewRef.current) {
+                            savedThemeBeforePreviewRef.current = theme
+                          }
+                          previewThemeCandidateRef.current = m
+                        }
+                        setTheme(m)
+                      }}
                     >
                       {m[0]!.toUpperCase() + m.slice(1)}
                     </SegmentedControlItem>
@@ -1211,6 +1555,7 @@ export function AppearanceEditorControls({
                   inspectId="color.palette"
                   onInspect={handleInspect}
                   resetPath="palette"
+                  scope={activeScope}
                 />
                 <select
                   aria-label="Foundation palette"
@@ -1218,9 +1563,9 @@ export function AppearanceEditorControls({
                   onChange={(e) => {
                     const val = e.currentTarget.value
                     const found = PALETTES.find((p) => p.value === val)
-                    if (found) setOverrides({ palette: found.value })
+                    if (found) applyOverrides({ palette: found.value })
                     else if (val === 'custom' && appearance.customPalette)
-                      setOverrides({ palette: 'custom' })
+                      applyOverrides({ palette: 'custom' })
                   }}
                   className="rounded-md border border-control bg-background px-2.5 py-1 text-xs text-ink"
                 >
@@ -1240,10 +1585,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Target prose contrast"
-                  description="Minimum linear-light contrast target for adaptive surface veils (4.5:1–9:1)."
+                  description="Minimum linear-light contrast target for 2D adaptive surface veils (4.5:1–9:1)."
                   inspectId="color.contrastTarget"
                   onInspect={handleInspect}
                   resetPath="contrastTarget"
+                  scope={activeScope}
                 />
                 <RangeAndNumber
                   id="color-contrast-target"
@@ -1254,10 +1600,38 @@ export function AppearanceEditorControls({
                   step={0.5}
                   unit=":1"
                   onChange={(contrastTarget) =>
-                    setOverrides({ contrastTarget })
+                    applyOverrides({ contrastTarget })
                   }
                 />
               </div>
+
+              {showAdvanced ? (
+                <div className="flex flex-col gap-2 rounded-md border border-separator p-2.5">
+                  <ControlRowHeader
+                    title="Custom semantic palette & pinned role colors"
+                    description="Tune hue, tint, depth, contrast and 37 semantic light/dark color roles with contrast verification."
+                    inspectId="color.customPalette"
+                    onInspect={handleInspect}
+                    resetPath="customPalette"
+                    scope={activeScope}
+                  />
+                  {compact ? (
+                    <details className="mt-1 text-xs">
+                      <summary className="cursor-pointer font-medium text-ink">
+                        Open custom palette &amp; role pin studio
+                      </summary>
+                      <div className="mt-2">
+                        <PaletteColors />
+                      </div>
+                    </details>
+                  ) : (
+                    <p data-appearance-recipe="metadata" className="text-ink-muted">
+                      Use the full Custom Palette studio directly below to craft
+                      semantic color recipes and pin individual role tokens.
+                    </p>
+                  )}
+                </div>
+              ) : null}
 
               {pinConflicts.length > 0 ? (
                 <div
@@ -1291,7 +1665,7 @@ export function AppearanceEditorControls({
                                   | Record<string, unknown>
                                   | undefined
                               )?.[fix.unpinToken]
-                              setOverrides({
+                              applyOverrides({
                                 customPalette: {
                                   ...overrides.customPalette,
                                   recipe: {
@@ -1319,10 +1693,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Reference field preset"
-                  description="Shared OKLab & premultiplied linear-light field sampled by both the sheet and liquid glass."
-                  inspectId="background.preset"
+                  description="Shared OKLab & premultiplied linear-light field sampled by the sheet, liquid glass, and 2D optical veil."
+                  inspectId="background.presetId"
                   onInspect={handleInspect}
                   resetPath="backgroundField"
+                  scope={activeScope}
                 />
                 <select
                   aria-label="Background field preset"
@@ -1332,7 +1707,7 @@ export function AppearanceEditorControls({
                       | ThemeFieldPresetId
                       | 'custom'
                     if (presetId !== 'custom') {
-                      setOverrides({ backgroundField: { presetId } })
+                      applyOverrides({ backgroundField: { presetId } })
                     }
                   }}
                   className="rounded-md border border-control bg-background px-2.5 py-1 text-xs text-ink"
@@ -1353,6 +1728,7 @@ export function AppearanceEditorControls({
                   inspectId="background.depth"
                   onInspect={handleInspect}
                   resetPath="backgroundField.depth"
+                  scope={activeScope}
                 />
                 <RangeAndNumber
                   id="bg-field-depth"
@@ -1362,7 +1738,7 @@ export function AppearanceEditorControls({
                   max={2}
                   step={0.05}
                   onChange={(depth) =>
-                    setOverrides({ backgroundField: { depth } })
+                    applyOverrides({ backgroundField: { depth } })
                   }
                 />
               </div>
@@ -1370,9 +1746,13 @@ export function AppearanceEditorControls({
               {showAdvanced ? (
                 <div className="flex flex-col gap-2.5 rounded-md border border-separator p-2.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium text-ink">
-                      Edit mode variant
-                    </span>
+                    <ControlRowHeader
+                      title="Spatial field structure, stops & radial lobes"
+                      inspectId="background.layers"
+                      onInspect={handleInspect}
+                      resetPath={`backgroundField.${editBgMode}`}
+                      scope={activeScope}
+                    />
                     <SegmentedControl size="sm" aria-label="Edit background mode">
                       {(['light', 'dark'] as const).map((m) => (
                         <SegmentedControlItem
@@ -1416,22 +1796,170 @@ export function AppearanceEditorControls({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span>Gradient angle</span>
-                    <RangeAndNumber
-                      id="bg-angle"
-                      label="Gradient angle"
-                      value={activeBgField.angleDeg}
-                      min={0}
-                      max={360}
-                      step={5}
-                      unit="°"
-                      onChange={(angleDeg) =>
-                        updateActiveBgField({ ...activeBgField, angleDeg })
+                    <span>Color interpolation space</span>
+                    <select
+                      aria-label="Background interpolation color space"
+                      value={activeBgField.interpolationSpace}
+                      onChange={(e) =>
+                        updateActiveBgField({
+                          ...activeBgField,
+                          interpolationSpace: e.currentTarget
+                            .value as ThemeFieldDescription['interpolationSpace'],
+                        })
                       }
-                    />
+                      className="rounded border border-control bg-background px-2 py-1 text-xs"
+                    >
+                      <option value="oklab">OKLab (perceptually uniform)</option>
+                      <option value="linear-srgb">Linear sRGB</option>
+                      <option value="srgb">Encoded sRGB</option>
+                    </select>
                   </div>
 
-                  {/* Radial lobes numeric & 2D point controls */}
+                  {activeBgField.kind === 'solid' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>Solid field color</span>
+                      <input
+                        type="color"
+                        aria-label="Solid background color"
+                        value={
+                          typeof activeBgField.solidColor === 'string'
+                            ? activeBgField.solidColor
+                            : '#14161a'
+                        }
+                        onChange={(e) =>
+                          updateActiveBgField({
+                            ...activeBgField,
+                            solidColor: e.currentTarget.value,
+                          })
+                        }
+                        className="h-7 w-16 cursor-pointer rounded border border-control"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>Gradient angle</span>
+                      <RangeAndNumber
+                        id="bg-angle"
+                        label="Gradient angle"
+                        value={activeBgField.angleDeg}
+                        min={0}
+                        max={360}
+                        step={5}
+                        unit="°"
+                        onChange={(angleDeg) =>
+                          updateActiveBgField({ ...activeBgField, angleDeg })
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {/* Linear gradient stops editor */}
+                  {(activeBgField.kind === 'multistop-linear' ||
+                    activeBgField.kind === 'layered') && (
+                    <div className="flex flex-col gap-2 border-t border-separator/60 pt-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium">
+                          Linear gradient stops ({activeBgField.stops.length})
+                        </span>
+                        {activeBgField.stops.length < 10 ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              updateActiveBgField({
+                                ...activeBgField,
+                                stops: [
+                                  ...activeBgField.stops,
+                                  {
+                                    position: 0.5,
+                                    color:
+                                      editBgMode === 'dark'
+                                        ? '#1d2430'
+                                        : '#f2ece4',
+                                    opacity: 1,
+                                  },
+                                ].sort((a, b) => a.position - b.position),
+                              })
+                            }
+                          >
+                            Add stop
+                          </Button>
+                        ) : null}
+                      </div>
+                      {activeBgField.stops.map((stop, sIdx) => (
+                        <div
+                          key={sIdx}
+                          className="flex flex-wrap items-center gap-2 rounded border border-separator/50 p-1.5"
+                        >
+                          <input
+                            type="color"
+                            aria-label={`Gradient stop ${sIdx + 1} color`}
+                            value={
+                              typeof stop.color === 'string'
+                                ? stop.color
+                                : '#1d2430'
+                            }
+                            onChange={(e) => {
+                              const nextStops = [...activeBgField.stops]
+                              nextStops[sIdx] = {
+                                ...stop,
+                                color: e.currentTarget.value,
+                              }
+                              updateActiveBgField({
+                                ...activeBgField,
+                                stops: nextStops,
+                              })
+                            }}
+                            className="h-6 w-10 cursor-pointer rounded border border-control"
+                          />
+                          <label className="flex items-center gap-1">
+                            <span className="text-ink-muted">Pos</span>
+                            <input
+                              type="number"
+                              aria-label={`Gradient stop ${sIdx + 1} position`}
+                              min={0}
+                              max={1}
+                              step={0.05}
+                              value={Number(stop.position.toFixed(3))}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (!Number.isFinite(v)) return
+                                const nextStops = [...activeBgField.stops]
+                                nextStops[sIdx] = {
+                                  ...stop,
+                                  position: Math.min(1, Math.max(0, v)),
+                                }
+                                updateActiveBgField({
+                                  ...activeBgField,
+                                  stops: nextStops,
+                                })
+                              }}
+                              className="w-16 rounded border border-control bg-background px-1.5 py-0.5"
+                            />
+                          </label>
+                          {activeBgField.stops.length > 2 ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label={`Remove gradient stop ${sIdx + 1}`}
+                              onClick={() =>
+                                updateActiveBgField({
+                                  ...activeBgField,
+                                  stops: activeBgField.stops.filter(
+                                    (_, i) => i !== sIdx,
+                                  ),
+                                })
+                              }
+                            >
+                              Remove
+                            </Button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Radial lobes interactive 2D point pad + full numeric controls */}
                   {activeBgField.kind === 'layered' ? (
                     <div className="flex flex-col gap-2 border-t border-separator/60 pt-2">
                       <div className="flex items-center justify-between">
@@ -1448,7 +1976,7 @@ export function AppearanceEditorControls({
                                 radialLobes: [
                                   ...activeBgField.radialLobes,
                                   {
-                                    id: `lobe-${activeBgField.radialLobes.length + 1}`,
+                                    id: `lobe-${Date.now().toString(36).slice(-4)}`,
                                     centerX: 0.5,
                                     centerY: 0.35,
                                     radiusX: 0.45,
@@ -1468,104 +1996,270 @@ export function AppearanceEditorControls({
                           </Button>
                         ) : null}
                       </div>
+
+                      {activeBgField.radialLobes.length > 0 ? (
+                        <div
+                          role="application"
+                          aria-label="2D radial lobe position pad"
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect()
+                            if (rect.width <= 0 || rect.height <= 0) return
+                            const cx = Number(
+                              Math.min(
+                                1.5,
+                                Math.max(
+                                  -0.5,
+                                  (e.clientX - rect.left) / rect.width,
+                                ),
+                              ).toFixed(2),
+                            )
+                            const cy = Number(
+                              Math.min(
+                                1.5,
+                                Math.max(
+                                  -0.5,
+                                  (e.clientY - rect.top) / rect.height,
+                                ),
+                              ).toFixed(2),
+                            )
+                            const idx = Math.min(
+                              selectedLobeIdx,
+                              activeBgField.radialLobes.length - 1,
+                            )
+                            const target = activeBgField.radialLobes[idx]
+                            if (!target) return
+                            const next = [...activeBgField.radialLobes]
+                            next[idx] = { ...target, centerX: cx, centerY: cy }
+                            updateActiveBgField({
+                              ...activeBgField,
+                              radialLobes: next,
+                            })
+                          }}
+                          className="relative h-24 w-full cursor-crosshair overflow-hidden rounded-md border border-control bg-surface-raised/80"
+                        >
+                          {activeBgField.radialLobes.map((lobe, idx) => (
+                            <button
+                              key={lobe.id}
+                              type="button"
+                              aria-label={`Select lobe ${idx + 1} (${lobe.centerX}, ${lobe.centerY})`}
+                              onClick={(ev) => {
+                                ev.stopPropagation()
+                                setSelectedLobeIdx(idx)
+                              }}
+                              style={{
+                                left: `${Math.min(100, Math.max(0, lobe.centerX * 100))}%`,
+                                top: `${Math.min(100, Math.max(0, lobe.centerY * 100))}%`,
+                                backgroundColor:
+                                  typeof lobe.color === 'string'
+                                    ? lobe.color
+                                    : '#2f4d7a',
+                              }}
+                              className={`absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow ${
+                                idx === selectedLobeIdx
+                                  ? 'border-focus ring-2 ring-focus/40'
+                                  : 'border-white/80'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+
                       {activeBgField.radialLobes.map((lobe, idx) => (
                         <div
                           key={lobe.id}
-                          className="grid grid-cols-2 gap-2 rounded border border-separator/60 p-2 sm:grid-cols-4"
+                          className="flex flex-col gap-2 rounded border border-separator/60 p-2"
                         >
-                          <label className="flex flex-col gap-0.5">
-                            <span className="text-ink-muted">Color</span>
-                            <input
-                              type="color"
-                              aria-label={`Lobe ${idx + 1} color`}
-                              value={
-                                typeof lobe.color === 'string'
-                                  ? lobe.color
-                                  : '#2f4d7a'
+                          <div className="flex items-center justify-between">
+                            <span className="font-medium text-ink">
+                              Lobe {idx + 1}
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label={`Remove lobe ${idx + 1}`}
+                              onClick={() =>
+                                updateActiveBgField({
+                                  ...activeBgField,
+                                  radialLobes: activeBgField.radialLobes.filter(
+                                    (_, i) => i !== idx,
+                                  ),
+                                })
                               }
-                              onChange={(e) => {
-                                const next = [...activeBgField.radialLobes]
-                                next[idx] = {
-                                  ...lobe,
-                                  color: e.currentTarget.value,
+                            >
+                              Remove lobe
+                            </Button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-ink-muted">Color</span>
+                              <input
+                                type="color"
+                                aria-label={`Lobe ${idx + 1} color`}
+                                value={
+                                  typeof lobe.color === 'string'
+                                    ? lobe.color
+                                    : '#2f4d7a'
                                 }
-                                updateActiveBgField({
-                                  ...activeBgField,
-                                  radialLobes: next,
-                                })
-                              }}
-                              className="h-7 w-full cursor-pointer rounded border border-control"
-                            />
-                          </label>
-                          <label className="flex flex-col gap-0.5">
-                            <span className="text-ink-muted">Center X</span>
-                            <input
-                              type="number"
-                              aria-label={`Lobe ${idx + 1} center X`}
-                              min={-0.5}
-                              max={1.5}
-                              step={0.05}
-                              value={lobe.centerX}
-                              onChange={(e) => {
-                                const v = Number(e.currentTarget.value)
-                                if (!Number.isFinite(v)) return
-                                const next = [...activeBgField.radialLobes]
-                                next[idx] = { ...lobe, centerX: v }
-                                updateActiveBgField({
-                                  ...activeBgField,
-                                  radialLobes: next,
-                                })
-                              }}
-                              className="rounded border border-control bg-background px-1.5 py-1"
-                            />
-                          </label>
-                          <label className="flex flex-col gap-0.5">
-                            <span className="text-ink-muted">Center Y</span>
-                            <input
-                              type="number"
-                              aria-label={`Lobe ${idx + 1} center Y`}
-                              min={-0.5}
-                              max={1.5}
-                              step={0.05}
-                              value={lobe.centerY}
-                              onChange={(e) => {
-                                const v = Number(e.currentTarget.value)
-                                if (!Number.isFinite(v)) return
-                                const next = [...activeBgField.radialLobes]
-                                next[idx] = { ...lobe, centerY: v }
-                                updateActiveBgField({
-                                  ...activeBgField,
-                                  radialLobes: next,
-                                })
-                              }}
-                              className="rounded border border-control bg-background px-1.5 py-1"
-                            />
-                          </label>
-                          <label className="flex flex-col gap-0.5">
-                            <span className="text-ink-muted">Opacity</span>
-                            <input
-                              type="number"
-                              aria-label={`Lobe ${idx + 1} opacity`}
-                              min={0}
-                              max={1}
-                              step={0.05}
-                              value={lobe.opacity}
-                              onChange={(e) => {
-                                const v = Number(e.currentTarget.value)
-                                if (!Number.isFinite(v)) return
-                                const next = [...activeBgField.radialLobes]
-                                next[idx] = {
-                                  ...lobe,
-                                  opacity: Math.min(1, Math.max(0, v)),
-                                }
-                                updateActiveBgField({
-                                  ...activeBgField,
-                                  radialLobes: next,
-                                })
-                              }}
-                              className="rounded border border-control bg-background px-1.5 py-1"
-                            />
-                          </label>
+                                onChange={(e) => {
+                                  const next = [...activeBgField.radialLobes]
+                                  next[idx] = {
+                                    ...lobe,
+                                    color: e.currentTarget.value,
+                                  }
+                                  updateActiveBgField({
+                                    ...activeBgField,
+                                    radialLobes: next,
+                                  })
+                                }}
+                                className="h-7 w-full cursor-pointer rounded border border-control"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-ink-muted">Center X</span>
+                              <input
+                                type="number"
+                                aria-label={`Lobe ${idx + 1} center X`}
+                                min={-0.5}
+                                max={1.5}
+                                step={0.05}
+                                value={lobe.centerX}
+                                onChange={(e) => {
+                                  const v = Number(e.currentTarget.value)
+                                  if (!Number.isFinite(v)) return
+                                  const next = [...activeBgField.radialLobes]
+                                  next[idx] = { ...lobe, centerX: v }
+                                  updateActiveBgField({
+                                    ...activeBgField,
+                                    radialLobes: next,
+                                  })
+                                }}
+                                className="rounded border border-control bg-background px-1.5 py-1"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-ink-muted">Center Y</span>
+                              <input
+                                type="number"
+                                aria-label={`Lobe ${idx + 1} center Y`}
+                                min={-0.5}
+                                max={1.5}
+                                step={0.05}
+                                value={lobe.centerY}
+                                onChange={(e) => {
+                                  const v = Number(e.currentTarget.value)
+                                  if (!Number.isFinite(v)) return
+                                  const next = [...activeBgField.radialLobes]
+                                  next[idx] = { ...lobe, centerY: v }
+                                  updateActiveBgField({
+                                    ...activeBgField,
+                                    radialLobes: next,
+                                  })
+                                }}
+                                className="rounded border border-control bg-background px-1.5 py-1"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-ink-muted">Opacity</span>
+                              <input
+                                type="number"
+                                aria-label={`Lobe ${idx + 1} opacity`}
+                                min={0}
+                                max={1}
+                                step={0.05}
+                                value={lobe.opacity}
+                                onChange={(e) => {
+                                  const v = Number(e.currentTarget.value)
+                                  if (!Number.isFinite(v)) return
+                                  const next = [...activeBgField.radialLobes]
+                                  next[idx] = {
+                                    ...lobe,
+                                    opacity: Math.min(1, Math.max(0, v)),
+                                  }
+                                  updateActiveBgField({
+                                    ...activeBgField,
+                                    radialLobes: next,
+                                  })
+                                }}
+                                className="rounded border border-control bg-background px-1.5 py-1"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-ink-muted">Radius X</span>
+                              <input
+                                type="number"
+                                aria-label={`Lobe ${idx + 1} radius X`}
+                                min={0.05}
+                                max={2}
+                                step={0.05}
+                                value={lobe.radiusX}
+                                onChange={(e) => {
+                                  const v = Number(e.currentTarget.value)
+                                  if (!Number.isFinite(v)) return
+                                  const next = [...activeBgField.radialLobes]
+                                  next[idx] = {
+                                    ...lobe,
+                                    radiusX: Math.min(2, Math.max(0.05, v)),
+                                  }
+                                  updateActiveBgField({
+                                    ...activeBgField,
+                                    radialLobes: next,
+                                  })
+                                }}
+                                className="rounded border border-control bg-background px-1.5 py-1"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-ink-muted">Radius Y</span>
+                              <input
+                                type="number"
+                                aria-label={`Lobe ${idx + 1} radius Y`}
+                                min={0.05}
+                                max={2}
+                                step={0.05}
+                                value={lobe.radiusY}
+                                onChange={(e) => {
+                                  const v = Number(e.currentTarget.value)
+                                  if (!Number.isFinite(v)) return
+                                  const next = [...activeBgField.radialLobes]
+                                  next[idx] = {
+                                    ...lobe,
+                                    radiusY: Math.min(2, Math.max(0.05, v)),
+                                  }
+                                  updateActiveBgField({
+                                    ...activeBgField,
+                                    radialLobes: next,
+                                  })
+                                }}
+                                className="rounded border border-control bg-background px-1.5 py-1"
+                              />
+                            </label>
+                            <label className="col-span-2 flex flex-col gap-0.5">
+                              <span className="text-ink-muted">Falloff</span>
+                              <select
+                                aria-label={`Lobe ${idx + 1} falloff`}
+                                value={lobe.falloff}
+                                onChange={(e) => {
+                                  const next = [...activeBgField.radialLobes]
+                                  next[idx] = {
+                                    ...lobe,
+                                    falloff: e.currentTarget.value as
+                                      | 'smooth'
+                                      | 'gaussian'
+                                      | 'quadratic',
+                                  }
+                                  updateActiveBgField({
+                                    ...activeBgField,
+                                    radialLobes: next,
+                                  })
+                                }}
+                                className="rounded border border-control bg-background px-1.5 py-1"
+                              >
+                                <option value="smooth">Smooth cubic</option>
+                                <option value="gaussian">Gaussian</option>
+                                <option value="quadratic">Quadratic</option>
+                              </select>
+                            </label>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1585,22 +2279,19 @@ export function AppearanceEditorControls({
                   inspectId="corners.shape"
                   onInspect={handleInspect}
                   resetPath="corners.shape"
+                  scope={activeScope}
                 />
                 <SegmentedControl size="sm" aria-label="Corner shape">
                   {(['squircle', 'round', 'square'] as const).map((sh) => (
                     <SegmentedControlItem
                       key={sh}
                       size="sm"
-                      aria-pressed={
-                        appearance.corners.composerCornerRecipe.shape === sh
-                      }
+                      aria-pressed={appearance.corners.shape === sh}
                       data-pressed={
-                        appearance.corners.composerCornerRecipe.shape === sh
-                          ? ''
-                          : undefined
+                        appearance.corners.shape === sh ? '' : undefined
                       }
                       onClick={() =>
-                        setOverrides({
+                        applyOverrides({
                           corners: { shape: sh as CornerShapeKind },
                         })
                       }
@@ -1615,9 +2306,10 @@ export function AppearanceEditorControls({
                 <ControlRowHeader
                   title="Composer corner radius"
                   description="Logical visible radius in CSS pixels (default 22 px; explicit 0 px survives)."
-                  inspectId="corners.composerRadius"
+                  inspectId="corners.composerRadiusPx"
                   onInspect={handleInspect}
                   resetPath="corners.composerRadiusPx"
+                  scope={activeScope}
                 />
                 <RangeAndNumber
                   id="corners-composer-radius"
@@ -1628,7 +2320,7 @@ export function AppearanceEditorControls({
                   step={1}
                   unit="px"
                   onChange={(composerRadiusPx) =>
-                    setOverrides({
+                    applyOverrides({
                       corners: {
                         shape:
                           appearance.corners.shape === 'square' &&
@@ -1648,9 +2340,10 @@ export function AppearanceEditorControls({
                     <ControlRowHeader
                       title="Superellipse curvature exponent (n)"
                       description="n = 2 is a circle; n = 4 is Theorem's default continuous squircle."
-                      inspectId="corners.exponent"
+                      inspectId="corners.roleCorners"
                       onInspect={handleInspect}
                       resetPath="corners.exponent"
+                      scope={activeScope}
                     />
                     <RangeAndNumber
                       id="corners-exponent"
@@ -1660,35 +2353,41 @@ export function AppearanceEditorControls({
                       max={8}
                       step={0.5}
                       onChange={(exponent) =>
-                        setOverrides({ corners: { exponent } })
+                        applyOverrides({ corners: { exponent } })
                       }
                     />
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <ControlRowHeader
                       title="Border stroke width"
-                      inspectId="corners.borderPx"
+                      inspectId="corners.roleCorners"
                       onInspect={handleInspect}
                       resetPath="corners.borderPx"
+                      scope={activeScope}
                     />
                     <RangeAndNumber
                       id="corners-border"
                       label="Border stroke width"
                       value={appearance.corners.borderPx}
                       min={0}
-                      max={3}
+                      max={4}
                       step={0.5}
                       unit="px"
                       onChange={(borderPx) =>
-                        setOverrides({ corners: { borderPx } })
+                        applyOverrides({ corners: { borderPx } })
                       }
                     />
                   </div>
-                  {/* Per-role corner overrides */}
-                  <div className="flex flex-col gap-1.5 border-t border-separator/60 pt-2 text-xs">
-                    <span className="font-medium text-ink">
-                      Per-role corner overrides
-                    </span>
+                  {/* Per-role corner overrides (shape, radius, exponent, border) */}
+                  <div className="flex flex-col gap-2 border-t border-separator/60 pt-2 text-xs">
+                    <ControlRowHeader
+                      title="Per-role corner overrides"
+                      description="Override shape, radius, superellipse exponent and border thickness per surface role."
+                      inspectId="corners.roleCorners"
+                      onInspect={handleInspect}
+                      resetPath="corners.roleCorners"
+                      scope={activeScope}
+                    />
                     {(
                       [
                         'composer',
@@ -1700,12 +2399,13 @@ export function AppearanceEditorControls({
                       ] as CornerRoleKey[]
                     ).map((rk) => {
                       const roleOv = appearance.corners.roleCorners[rk]
+                      const resolvedRole = appearance.corners.resolvedRoles[rk]
                       return (
                         <div
                           key={rk}
-                          className="flex flex-wrap items-center justify-between gap-2"
+                          className="grid grid-cols-2 items-center gap-2 rounded border border-separator/50 p-2 sm:grid-cols-5"
                         >
-                          <span className="capitalize text-ink-muted">
+                          <span className="font-medium capitalize text-ink">
                             {rk.replace('-', ' ')}
                           </span>
                           <select
@@ -1714,9 +2414,12 @@ export function AppearanceEditorControls({
                             onChange={(e) => {
                               const v = e.currentTarget.value
                               if (v === 'inherit') {
-                                resetOverrideKey(`corners.roleCorners.${rk}`)
+                                resetOverrideKey(
+                                  `corners.roleCorners.${rk}`,
+                                  activeScope,
+                                )
                               } else {
-                                setOverrides({
+                                applyOverrides({
                                   corners: {
                                     roleCorners: {
                                       [rk]: {
@@ -1728,13 +2431,87 @@ export function AppearanceEditorControls({
                                 })
                               }
                             }}
-                            className="rounded border border-control bg-background px-2 py-0.5 text-xs"
+                            className="rounded border border-control bg-background px-2 py-1 text-xs"
                           >
-                            <option value="inherit">Inherit ({appearance.corners.shape})</option>
+                            <option value="inherit">
+                              Inherit ({appearance.corners.shape})
+                            </option>
                             <option value="squircle">Squircle</option>
                             <option value="round">Round</option>
                             <option value="square">Square</option>
                           </select>
+                          <label className="flex items-center gap-1">
+                            <span className="text-[11px] text-ink-muted">R</span>
+                            <input
+                              type="number"
+                              aria-label={`${rk} corner radius px`}
+                              min={0}
+                              max={48}
+                              step={1}
+                              value={resolvedRole.radiusPx}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (Number.isFinite(v) && v >= 0 && v <= 48) {
+                                  applyOverrides({
+                                    corners: {
+                                      roleCorners: {
+                                        [rk]: { ...roleOv, radiusPx: v },
+                                      },
+                                    },
+                                  })
+                                }
+                              }}
+                              className="w-16 rounded border border-control bg-background px-1.5 py-0.5 text-xs"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1">
+                            <span className="text-[11px] text-ink-muted">n</span>
+                            <input
+                              type="number"
+                              aria-label={`${rk} superellipse exponent`}
+                              min={2}
+                              max={8}
+                              step={0.5}
+                              value={resolvedRole.exponent}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (Number.isFinite(v) && v >= 2 && v <= 12) {
+                                  applyOverrides({
+                                    corners: {
+                                      roleCorners: {
+                                        [rk]: { ...roleOv, exponent: v },
+                                      },
+                                    },
+                                  })
+                                }
+                              }}
+                              className="w-14 rounded border border-control bg-background px-1.5 py-0.5 text-xs"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1">
+                            <span className="text-[11px] text-ink-muted">B</span>
+                            <input
+                              type="number"
+                              aria-label={`${rk} border width px`}
+                              min={0}
+                              max={4}
+                              step={0.5}
+                              value={resolvedRole.borderPx}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (Number.isFinite(v) && v >= 0 && v <= 4) {
+                                  applyOverrides({
+                                    corners: {
+                                      roleCorners: {
+                                        [rk]: { ...roleOv, borderPx: v },
+                                      },
+                                    },
+                                  })
+                                }
+                              }}
+                              className="w-14 rounded border border-control bg-background px-1.5 py-0.5 text-xs"
+                            />
+                          </label>
                         </div>
                       )
                     })}
@@ -1754,13 +2531,30 @@ export function AppearanceEditorControls({
                     role: 'navigation' as SurfaceRole,
                     label: 'Navigation sidebar material',
                   },
-                  { role: 'popover' as SurfaceRole, label: 'Menus & popovers material' },
-                  { role: 'canvas' as SurfaceRole, label: 'Canvas sheet material' },
+                  {
+                    role: 'popover' as SurfaceRole,
+                    label: 'Menus & popovers material',
+                  },
+                  {
+                    role: 'canvas' as SurfaceRole,
+                    label: 'Canvas sheet material',
+                  },
                   {
                     role: 'user-message' as SurfaceRole,
                     label: 'Human message bubble material',
                   },
-                  { role: 'chart' as SurfaceRole, label: 'Charts & cards material' },
+                  {
+                    role: 'chart' as SurfaceRole,
+                    label: 'Charts & figures material',
+                  },
+                  {
+                    role: 'artifact' as SurfaceRole,
+                    label: 'Artifacts & code cards material',
+                  },
+                  {
+                    role: 'status' as SurfaceRole,
+                    label: 'Status & notice material',
+                  },
                 ] as const
               ).map(({ role, label }) => (
                 <div
@@ -1771,12 +2565,13 @@ export function AppearanceEditorControls({
                     title={label}
                     description={
                       role === 'composer'
-                        ? 'Glass uses frosted CSS + local contrast veil; Liquid uses WebGL refractive bevel over the shared field.'
+                        ? 'Glass uses frosted CSS + 2D spatial contrast veil; Liquid uses WebGL refractive bevel over the shared field.'
                         : undefined
                     }
-                    inspectId="material.surfaceRole"
+                    inspectId="material.surfaces"
                     onInspect={handleInspect}
                     resetPath={`materials.${role}`}
+                    scope={activeScope}
                   />
                   <SegmentedControl size="sm" aria-label={label}>
                     {MATERIALS.map((mat) => (
@@ -1788,7 +2583,7 @@ export function AppearanceEditorControls({
                           appearance.materials[role] === mat ? '' : undefined
                         }
                         onClick={() =>
-                          setOverrides({
+                          applyOverrides({
                             materials: { [role]: mat as Material },
                           })
                         }
@@ -1802,25 +2597,48 @@ export function AppearanceEditorControls({
 
               {showAdvanced ? (
                 <div className="flex flex-col gap-2.5 rounded-md border border-separator p-2.5 text-xs">
-                  <span className="font-medium text-ink">
-                    Composer optical tuning &amp; C13-06 reversible paint
-                    isolation
-                  </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="Surface optical tuning & C13-06 reversible paint isolation"
+                      description="Tunes blur, refraction, tint floor, transmission, paper grain, shadow scale and local readability target per surface role."
+                      inspectId="material.tuning"
+                      onInspect={handleInspect}
+                      resetPath={`materialTuning.${tuningSurfaceRole}`}
+                      scope={activeScope}
+                    />
+                    <select
+                      aria-label="Surface role to tune"
+                      value={tuningSurfaceRole}
+                      onChange={(e) =>
+                        setTuningSurfaceRole(
+                          e.currentTarget.value as SurfaceRole,
+                        )
+                      }
+                      className="rounded border border-control bg-background px-2 py-1 text-xs"
+                    >
+                      {TUNABLE_SURFACE_ROLES.map((r) => (
+                        <option key={r.role} value={r.role}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span>Blur radius</span>
                     <RangeAndNumber
                       id="mat-blur"
-                      label="Composer blur radius"
-                      value={appearance.materialTuning.composer?.blurPx ?? 16}
+                      label="Surface blur radius"
+                      value={currentRoleTuning?.blurPx ?? 16}
                       min={0}
                       max={40}
                       step={1}
                       unit="px"
                       onChange={(blurPx) =>
-                        setOverrides({
+                        applyOverrides({
                           materialTuning: {
-                            composer: {
-                              ...appearance.materialTuning.composer,
+                            [tuningSurfaceRole]: {
+                              ...currentRoleTuning,
                               blurPx,
                             },
                           },
@@ -1832,19 +2650,17 @@ export function AppearanceEditorControls({
                     <span>Refraction depth</span>
                     <RangeAndNumber
                       id="mat-refraction"
-                      label="Composer refraction depth"
-                      value={
-                        appearance.materialTuning.composer?.refractionPx ?? 10
-                      }
+                      label="Surface refraction depth"
+                      value={currentRoleTuning?.refractionPx ?? 10}
                       min={0}
                       max={24}
                       step={1}
                       unit="px"
                       onChange={(refractionPx) =>
-                        setOverrides({
+                        applyOverrides({
                           materialTuning: {
-                            composer: {
-                              ...appearance.materialTuning.composer,
+                            [tuningSurfaceRole]: {
+                              ...currentRoleTuning,
                               refractionPx,
                             },
                           },
@@ -1856,18 +2672,16 @@ export function AppearanceEditorControls({
                     <span>Base tint floor</span>
                     <RangeAndNumber
                       id="mat-tint"
-                      label="Composer base tint floor"
-                      value={
-                        appearance.materialTuning.composer?.tintAlpha ?? 0.08
-                      }
+                      label="Surface base tint floor"
+                      value={currentRoleTuning?.tintAlpha ?? 0.08}
                       min={0}
                       max={0.85}
                       step={0.02}
                       onChange={(tintAlpha) =>
-                        setOverrides({
+                        applyOverrides({
                           materialTuning: {
-                            composer: {
-                              ...appearance.materialTuning.composer,
+                            [tuningSurfaceRole]: {
+                              ...currentRoleTuning,
                               tintAlpha,
                             },
                           },
@@ -1875,6 +2689,96 @@ export function AppearanceEditorControls({
                       }
                     />
                   </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Optical transmission</span>
+                    <RangeAndNumber
+                      id="mat-transmission"
+                      label="Optical transmission"
+                      value={currentRoleTuning?.transmission ?? 0.85}
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      onChange={(transmission) =>
+                        applyOverrides({
+                          materialTuning: {
+                            [tuningSurfaceRole]: {
+                              ...currentRoleTuning,
+                              transmission,
+                            },
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Paper perimeter grain</span>
+                    <RangeAndNumber
+                      id="mat-grain"
+                      label="Paper perimeter grain"
+                      value={currentRoleTuning?.grainAlpha ?? 0.1}
+                      min={0}
+                      max={0.25}
+                      step={0.01}
+                      onChange={(grainAlpha) =>
+                        applyOverrides({
+                          materialTuning: {
+                            [tuningSurfaceRole]: {
+                              ...currentRoleTuning,
+                              grainAlpha,
+                            },
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Elevation shadow scale</span>
+                    <RangeAndNumber
+                      id="mat-shadow"
+                      label="Elevation shadow scale"
+                      value={currentRoleTuning?.shadowScale ?? 1}
+                      min={0}
+                      max={2}
+                      step={0.1}
+                      unit="×"
+                      onChange={(shadowScale) =>
+                        applyOverrides({
+                          materialTuning: {
+                            [tuningSurfaceRole]: {
+                              ...currentRoleTuning,
+                              shadowScale,
+                            },
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Surface readability target</span>
+                    <RangeAndNumber
+                      id="mat-readability"
+                      label="Surface readability target"
+                      value={
+                        currentRoleTuning?.readabilityTarget ??
+                        appearance.cdfProfile.proseTargetContrast
+                      }
+                      min={4.5}
+                      max={9}
+                      step={0.5}
+                      unit=":1"
+                      onChange={(readabilityTarget) =>
+                        applyOverrides({
+                          materialTuning: {
+                            [tuningSurfaceRole]: {
+                              ...currentRoleTuning,
+                              readabilityTarget,
+                            },
+                          },
+                        })
+                      }
+                    />
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator/60 pt-2">
                     <span>Paint isolation diagnostic (reversible)</span>
                     <select
@@ -1922,6 +2826,7 @@ export function AppearanceEditorControls({
                   inspectId="geometry.density"
                   onInspect={handleInspect}
                   resetPath="density"
+                  scope={activeScope}
                 />
                 <SegmentedControl size="sm" aria-label="Interface density">
                   {(['compact', 'comfortable', 'touch'] as const).map((d) => (
@@ -1930,7 +2835,7 @@ export function AppearanceEditorControls({
                       size="sm"
                       aria-pressed={appearance.density === d}
                       data-pressed={appearance.density === d ? '' : undefined}
-                      onClick={() => setOverrides({ density: d })}
+                      onClick={() => applyOverrides({ density: d })}
                     >
                       {d[0]!.toUpperCase() + d.slice(1)}
                     </SegmentedControlItem>
@@ -1945,6 +2850,7 @@ export function AppearanceEditorControls({
                   inspectId="geometry.composerLineBudget"
                   onInspect={handleInspect}
                   resetPath="geometry.composerLineBudget"
+                  scope={activeScope}
                 />
                 <RangeAndNumber
                   id="geom-line-budget"
@@ -1955,7 +2861,7 @@ export function AppearanceEditorControls({
                   step={1}
                   unit="lines"
                   onChange={(composerLineBudget) =>
-                    setOverrides({
+                    applyOverrides({
                       geometry: {
                         composerLineBudget: Math.round(composerLineBudget),
                       },
@@ -1968,9 +2874,10 @@ export function AppearanceEditorControls({
                 <ControlRowHeader
                   title="Composer width scale"
                   description="Width of the bottom composer relative to reading measure (never inflates corner radius)."
-                  inspectId="geometry.composerWidthScale"
+                  inspectId="geometry.paneWidths"
                   onInspect={handleInspect}
                   resetPath="geometry.composerWidthScale"
+                  scope={activeScope}
                 />
                 <RangeAndNumber
                   id="geom-composer-width"
@@ -1981,7 +2888,7 @@ export function AppearanceEditorControls({
                   step={0.05}
                   unit="×"
                   onChange={(composerWidthScale) =>
-                    setOverrides({ geometry: { composerWidthScale } })
+                    applyOverrides({ geometry: { composerWidthScale } })
                   }
                 />
               </div>
@@ -1990,10 +2897,32 @@ export function AppearanceEditorControls({
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <ControlRowHeader
+                      title="Navigation sidebar width"
+                      inspectId="geometry.paneWidths"
+                      onInspect={handleInspect}
+                      resetPath="geometry.navigationWidthPx"
+                      scope={activeScope}
+                    />
+                    <RangeAndNumber
+                      id="geom-nav-width"
+                      label="Navigation sidebar width"
+                      value={appearance.geometry.navigationWidthPx}
+                      min={180}
+                      max={420}
+                      step={8}
+                      unit="px"
+                      onChange={(navigationWidthPx) =>
+                        applyOverrides({ geometry: { navigationWidthPx } })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
                       title="Customize inspector width"
-                      inspectId="geometry.inspectorWidthPx"
+                      inspectId="geometry.paneWidths"
                       onInspect={handleInspect}
                       resetPath="geometry.inspectorWidthPx"
+                      scope={activeScope}
                     />
                     <RangeAndNumber
                       id="geom-inspector-width"
@@ -2004,16 +2933,69 @@ export function AppearanceEditorControls({
                       step={10}
                       unit="px"
                       onChange={(inspectorWidthPx) =>
-                        setOverrides({ geometry: { inspectorWidthPx } })
+                        applyOverrides({ geometry: { inspectorWidthPx } })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="Minimum control hit height"
+                      inspectId="geometry.paneWidths"
+                      onInspect={handleInspect}
+                      resetPath="geometry.controlMinPx"
+                      scope={activeScope}
+                    />
+                    <RangeAndNumber
+                      id="geom-control-min"
+                      label="Minimum control hit height"
+                      value={
+                        appearance.geometry.controlMinPx ??
+                        (appearance.density === 'compact'
+                          ? 28
+                          : appearance.density === 'touch'
+                            ? 44
+                            : 32)
+                      }
+                      min={24}
+                      max={52}
+                      step={2}
+                      unit="px"
+                      onChange={(controlMinPx) =>
+                        applyOverrides({ geometry: { controlMinPx } })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="Interface icon size"
+                      inspectId="geometry.paneWidths"
+                      onInspect={handleInspect}
+                      resetPath="geometry.iconSizePx"
+                      scope={activeScope}
+                    />
+                    <RangeAndNumber
+                      id="geom-icon-size"
+                      label="Interface icon size"
+                      value={
+                        appearance.geometry.iconSizePx ??
+                        (appearance.density === 'touch' ? 18 : 16)
+                      }
+                      min={12}
+                      max={24}
+                      step={1}
+                      unit="px"
+                      onChange={(iconSizePx) =>
+                        applyOverrides({ geometry: { iconSizePx } })
                       }
                     />
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <ControlRowHeader
                       title="Conversation layout"
-                      inspectId="geometry.layout"
+                      inspectId="geometry.paneWidths"
                       onInspect={handleInspect}
                       resetPath="layout"
+                      scope={activeScope}
                     />
                     <SegmentedControl size="sm" aria-label="Conversation layout">
                       {(['conversation', 'sidecar'] as const).map((ly) => (
@@ -2022,7 +3004,7 @@ export function AppearanceEditorControls({
                           size="sm"
                           aria-pressed={appearance.layout === ly}
                           data-pressed={appearance.layout === ly ? '' : undefined}
-                          onClick={() => setOverrides({ layout: ly })}
+                          onClick={() => applyOverrides({ layout: ly })}
                         >
                           {ly[0]!.toUpperCase() + ly.slice(1)}
                         </SegmentedControlItem>
@@ -2044,6 +3026,7 @@ export function AppearanceEditorControls({
                   inspectId="motion.mode"
                   onInspect={handleInspect}
                   resetPath="motion"
+                  scope={activeScope}
                 />
                 <SegmentedControl size="sm" aria-label="Motion policy">
                   {(['system', 'reduced', 'off'] as const).map((mo) => (
@@ -2053,7 +3036,7 @@ export function AppearanceEditorControls({
                       aria-pressed={appearance.motion === mo}
                       data-pressed={appearance.motion === mo ? '' : undefined}
                       onClick={() =>
-                        setOverrides({
+                        applyOverrides({
                           motion: mo,
                           motionPolicy: { mode: mo },
                         })
@@ -2068,10 +3051,11 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Motion tempo"
-                  description="Duration multiplier for non-instant transitions (0.5×–1.5×)."
+                  description="Duration multiplier for non-instant transitions and CSS spring durations (0.5×–1.5×)."
                   inspectId="motion.tempo"
                   onInspect={handleInspect}
                   resetPath="motionPolicy.tempo"
+                  scope={activeScope}
                 />
                 <RangeAndNumber
                   id="motion-tempo"
@@ -2082,55 +3066,104 @@ export function AppearanceEditorControls({
                   step={0.1}
                   unit="×"
                   onChange={(tempo) =>
-                    setOverrides({ motionPolicy: { tempo } })
+                    applyOverrides({ motionPolicy: { tempo } })
                   }
                 />
               </div>
 
               {showAdvanced ? (
-                <div className="grid grid-cols-1 gap-2 rounded-md border border-separator p-2.5 text-xs sm:grid-cols-2">
-                  <label className="flex items-center justify-between gap-2">
-                    <span>Send entry (130 ms opacity)</span>
-                    <select
-                      aria-label="Send motion policy"
-                      value={appearance.motionPolicy.sendMotion}
-                      onChange={(e) =>
-                        setOverrides({
-                          motionPolicy: {
-                            sendMotion: e.currentTarget.value as
-                              | 'subtle'
-                              | 'off',
-                          },
-                        })
-                      }
-                      className="rounded border border-control bg-background px-2 py-0.5"
-                    >
-                      <option value="subtle">Subtle (no flight/kick)</option>
-                      <option value="off">Off</option>
-                    </select>
-                  </label>
-                  <label className="flex items-center justify-between gap-2">
-                    <span>Surface opening</span>
-                    <select
-                      aria-label="Opening motion policy"
-                      value={appearance.motionPolicy.openMotion}
-                      onChange={(e) =>
-                        setOverrides({
-                          motionPolicy: {
-                            openMotion: e.currentTarget.value as
-                              | 'standard'
-                              | 'subtle'
-                              | 'off',
-                          },
-                        })
-                      }
-                      className="rounded border border-control bg-background px-2 py-0.5"
-                    >
-                      <option value="standard">Standard</option>
-                      <option value="subtle">Subtle</option>
-                      <option value="off">Off</option>
-                    </select>
-                  </label>
+                <div className="flex flex-col gap-2 rounded-md border border-separator p-2.5 text-xs">
+                  <ControlRowHeader
+                    title="Per-interaction motion policies"
+                    inspectId="motion.interactions"
+                    onInspect={handleInspect}
+                    resetPath="motionPolicy"
+                    scope={activeScope}
+                  />
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="flex items-center justify-between gap-2">
+                      <span>Reading &amp; live reply arrival</span>
+                      <select
+                        aria-label="Reading motion policy"
+                        value={appearance.motionPolicy.readingMotion}
+                        onChange={(e) =>
+                          applyOverrides({
+                            motionPolicy: {
+                              readingMotion: e.currentTarget.value as
+                                | 'subtle'
+                                | 'off',
+                            },
+                          })
+                        }
+                        className="rounded border border-control bg-background px-2 py-0.5"
+                      >
+                        <option value="subtle">Subtle fade</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center justify-between gap-2">
+                      <span>Send entry (130 ms opacity)</span>
+                      <select
+                        aria-label="Send motion policy"
+                        value={appearance.motionPolicy.sendMotion}
+                        onChange={(e) =>
+                          applyOverrides({
+                            motionPolicy: {
+                              sendMotion: e.currentTarget.value as
+                                | 'subtle'
+                                | 'off',
+                            },
+                          })
+                        }
+                        className="rounded border border-control bg-background px-2 py-0.5"
+                      >
+                        <option value="subtle">Subtle (no flight/kick)</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center justify-between gap-2">
+                      <span>Surface &amp; menu opening</span>
+                      <select
+                        aria-label="Opening motion policy"
+                        value={appearance.motionPolicy.openMotion}
+                        onChange={(e) =>
+                          applyOverrides({
+                            motionPolicy: {
+                              openMotion: e.currentTarget.value as
+                                | 'standard'
+                                | 'subtle'
+                                | 'off',
+                            },
+                          })
+                        }
+                        className="rounded border border-control bg-background px-2 py-0.5"
+                      >
+                        <option value="standard">Standard</option>
+                        <option value="subtle">Subtle</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center justify-between gap-2">
+                      <span>Composer drag repositioning</span>
+                      <select
+                        aria-label="Drag motion policy"
+                        value={appearance.motionPolicy.dragMotion}
+                        onChange={(e) =>
+                          applyOverrides({
+                            motionPolicy: {
+                              dragMotion: e.currentTarget.value as
+                                | 'standard'
+                                | 'off',
+                            },
+                          })
+                        }
+                        className="rounded border border-control bg-background px-2 py-0.5"
+                      >
+                        <option value="standard">Standard</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </label>
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -2146,12 +3179,13 @@ export function AppearanceEditorControls({
                   inspectId="readingAloud.follow"
                   onInspect={handleInspect}
                   resetPath="readingAloud.follow"
+                  scope={activeScope}
                 />
                 <Switch
                   aria-label="Auto-follow spoken passage"
                   checked={appearance.readingAloud.follow}
                   onCheckedChange={(follow) =>
-                    setOverrides({ readingAloud: { follow } })
+                    applyOverrides({ readingAloud: { follow } })
                   }
                 />
               </div>
@@ -2163,6 +3197,7 @@ export function AppearanceEditorControls({
                   inspectId="readingAloud.emphasis"
                   onInspect={handleInspect}
                   resetPath="readingAloud.emphasis"
+                  scope={activeScope}
                 />
                 <SegmentedControl size="sm" aria-label="Spoken highlight emphasis">
                   {(['sentence', 'word', 'subtle', 'none'] as const).map(
@@ -2177,7 +3212,7 @@ export function AppearanceEditorControls({
                             : undefined
                         }
                         onClick={() =>
-                          setOverrides({ readingAloud: { emphasis: em } })
+                          applyOverrides({ readingAloud: { emphasis: em } })
                         }
                       >
                         {em[0]!.toUpperCase() + em.slice(1)}
@@ -2193,6 +3228,7 @@ export function AppearanceEditorControls({
                   inspectId="readingAloud.speed"
                   onInspect={handleInspect}
                   resetPath="readingAloud.speed"
+                  scope={activeScope}
                 />
                 <RangeAndNumber
                   id="speech-speed"
@@ -2203,53 +3239,95 @@ export function AppearanceEditorControls({
                   step={0.05}
                   unit="×"
                   onChange={(speed) =>
-                    setOverrides({ readingAloud: { speed } })
+                    applyOverrides({ readingAloud: { speed } })
                   }
                 />
               </div>
 
               {showAdvanced ? (
-                <div className="grid grid-cols-1 gap-2 rounded-md border border-separator p-2.5 text-xs sm:grid-cols-2">
-                  <label className="flex items-center justify-between gap-2">
-                    <span>Mermaid diagram narration</span>
-                    <select
-                      aria-label="Diagram narration policy"
-                      value={appearance.readingAloud.diagramPolicy}
-                      onChange={(e) =>
-                        setOverrides({
-                          readingAloud: {
-                            diagramPolicy: e.currentTarget.value as
-                              | 'explain'
-                              | 'skip',
-                          },
+                <div className="flex flex-col gap-2.5 rounded-md border border-separator p-2.5 text-xs">
+                  <ControlRowHeader
+                    title="Narration & highlight policies"
+                    inspectId="readingAloud.policies"
+                    onInspect={handleInspect}
+                    resetPath="readingAloud"
+                    scope={activeScope}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Highlight tint opacity</span>
+                    <RangeAndNumber
+                      id="speech-highlight-opacity"
+                      label="Highlight tint opacity"
+                      value={appearance.readingAloud.highlightOpacity}
+                      min={0.08}
+                      max={0.6}
+                      step={0.02}
+                      onChange={(highlightOpacity) =>
+                        applyOverrides({
+                          readingAloud: { highlightOpacity },
                         })
                       }
-                      className="rounded border border-control bg-background px-2 py-0.5"
-                    >
-                      <option value="explain">Read diagram explanation</option>
-                      <option value="skip">Skip diagrams</option>
-                    </select>
-                  </label>
-                  <label className="flex items-center justify-between gap-2">
-                    <span>Code block narration</span>
-                    <select
-                      aria-label="Code block narration policy"
-                      value={appearance.readingAloud.codePolicy}
-                      onChange={(e) =>
-                        setOverrides({
-                          readingAloud: {
-                            codePolicy: e.currentTarget.value as
-                              | 'summarize'
-                              | 'read',
-                          },
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Auto-follow viewport margin</span>
+                    <RangeAndNumber
+                      id="speech-follow-margin"
+                      label="Auto-follow viewport margin"
+                      value={appearance.readingAloud.autoFollowMarginPx}
+                      min={24}
+                      max={240}
+                      step={8}
+                      unit="px"
+                      onChange={(autoFollowMarginPx) =>
+                        applyOverrides({
+                          readingAloud: { autoFollowMarginPx },
                         })
                       }
-                      className="rounded border border-control bg-background px-2 py-0.5"
-                    >
-                      <option value="summarize">Summarize code blocks</option>
-                      <option value="read">Read code lines</option>
-                    </select>
-                  </label>
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="flex items-center justify-between gap-2">
+                      <span>Mermaid diagram narration</span>
+                      <select
+                        aria-label="Diagram narration policy"
+                        value={appearance.readingAloud.diagramPolicy}
+                        onChange={(e) =>
+                          applyOverrides({
+                            readingAloud: {
+                              diagramPolicy: e.currentTarget.value as
+                                | 'explain'
+                                | 'skip',
+                            },
+                          })
+                        }
+                        className="rounded border border-control bg-background px-2 py-0.5"
+                      >
+                        <option value="explain">Read diagram explanation</option>
+                        <option value="skip">Skip diagrams</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center justify-between gap-2">
+                      <span>Code block narration</span>
+                      <select
+                        aria-label="Code block narration policy"
+                        value={appearance.readingAloud.codePolicy}
+                        onChange={(e) =>
+                          applyOverrides({
+                            readingAloud: {
+                              codePolicy: e.currentTarget.value as
+                                | 'summarize'
+                                | 'read',
+                            },
+                          })
+                        }
+                        className="rounded border border-control bg-background px-2 py-0.5"
+                      >
+                        <option value="summarize">Summarize code blocks</option>
+                        <option value="read">Read code lines</option>
+                      </select>
+                    </label>
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -2266,7 +3344,6 @@ export function AppearanceEditorControls({
           Profiles, Portable Export / Import &amp; Revision History
         </summary>
         <div className="mt-3 flex flex-col gap-3 text-xs">
-          {/* Profile gallery */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="font-medium text-ink">Active design profile</p>
@@ -2281,17 +3358,22 @@ export function AppearanceEditorControls({
                 value={appearance.cdfProfileId}
                 onChange={(e) => {
                   const id = e.currentTarget.value
-                  if (id === 'theorem-calm-v12' || id === 'theorem-calm-v13') {
+                  const isGlobal = activeScope.level === 'all-workspaces'
+                  if (
+                    isGlobal &&
+                    (id === 'theorem-calm-v12' || id === 'theorem-calm-v13')
+                  ) {
                     selectPreset('calm')
-                    selectCdfProfile(id)
+                    selectCdfProfile(id, activeScope)
                   } else if (
-                    id === 'theorem-expressive-v12' ||
-                    id === 'theorem-expressive-v13'
+                    isGlobal &&
+                    (id === 'theorem-expressive-v12' ||
+                      id === 'theorem-expressive-v13')
                   ) {
                     selectPreset('expressive')
-                    selectCdfProfile(id)
+                    selectCdfProfile(id, activeScope)
                   } else {
-                    selectCdfProfile(id)
+                    selectCdfProfile(id, activeScope)
                   }
                 }}
                 className="rounded border border-control bg-background px-2.5 py-1 text-xs"
@@ -2305,7 +3387,6 @@ export function AppearanceEditorControls({
             </div>
           </div>
 
-          {/* Duplicate / Rename / Delete personal profile */}
           <div className="flex flex-wrap items-center gap-1.5">
             <input
               type="text"
@@ -2319,9 +3400,7 @@ export function AppearanceEditorControls({
               size="sm"
               variant="outline"
               onClick={() => {
-                const label =
-                  dupLabel.trim() ||
-                  `${activeProfileLabel} Copy`
+                const label = dupLabel.trim() || `${activeProfileLabel} Copy`
                 const slug = `personal-${label
                   .toLowerCase()
                   .replace(/[^a-z0-9]+/g, '-')
@@ -2368,7 +3447,6 @@ export function AppearanceEditorControls({
             ) : null}
           </div>
 
-          {/* Versioned Portable Export (profile-only, palette-only, full-backup) */}
           <div className="rounded border border-separator/70 p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium text-ink">
@@ -2422,7 +3500,6 @@ export function AppearanceEditorControls({
             </p>
           </div>
 
-          {/* Portable Import with Rederive Diff */}
           <div className="flex flex-col gap-2 rounded border border-separator/70 p-2.5">
             <span className="font-medium text-ink">
               Import profile or portable bundle (with diff preview)
@@ -2467,12 +3544,12 @@ export function AppearanceEditorControls({
                         parsed.palette.selected === 'custom' &&
                         parsed.palette.customPalette
                       ) {
-                        setOverrides({
+                        applyOverrides({
                           palette: 'custom',
                           customPalette: parsed.palette.customPalette,
                         })
                       } else if (typeof parsed.palette.selected === 'string') {
-                        setOverrides({ palette: parsed.palette.selected })
+                        applyOverrides({ palette: parsed.palette.selected })
                       }
                       setImportStatus(
                         'Palette imported without changing fonts, materials, corners or geometry.',
@@ -2505,7 +3582,6 @@ export function AppearanceEditorControls({
             </div>
           </div>
 
-          {/* Bounded Revision History Restore */}
           <div className="flex flex-col gap-1.5 rounded border border-separator/70 p-2.5">
             <span className="font-medium text-ink">
               Recent committed revisions ({revisionHistory.length})

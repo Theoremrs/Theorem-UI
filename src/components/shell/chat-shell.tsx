@@ -34,6 +34,8 @@ import { WorkbenchDock } from '@/components/workbench/workbench-dock'
 import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { WorkspaceCommands } from '@/components/workspace/workspace-commands'
+import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
+import { useAppearance } from '@/lib/appearance'
 import { cn } from '@/lib/utils'
 import { useWorkspaceRole } from '@/lib/workspace-role'
 import {
@@ -136,7 +138,14 @@ function NavigationDrawer({
               <Rail />
             </div>
             <div className="min-w-0 flex-1 py-(--sheet-inset)">
-              <GlassPanel />
+              <CdfProfileScope
+                asContents
+                surfaceFamily="navigation"
+                surfaceFamilyLabel="All navigation panels"
+                instanceId="navigation:drawer"
+              >
+                <GlassPanel />
+              </CdfProfileScope>
             </div>
           </Drawer.Popup>
         </Drawer.Viewport>
@@ -223,11 +232,20 @@ const PANEL = 'panel'
 function GlassPanel() {
   // Writing in Notes sets the navigation on the ground beside the page.
   const writing = useWorkspaceRole((s) => s.role) === 'writing'
-  const grounded = useShellMode() === 'notes' && writing
+  const shellMode = useShellMode()
+  const grounded = shellMode === 'notes' && writing
+  const route = useContext(DockRouteContext)
   return (
-    <FloatingCard grounded={grounded}>
-      <ContextPanel />
-    </FloatingCard>
+    <CdfProfileScope
+      asContents
+      surfaceFamily="navigation"
+      surfaceFamilyLabel="All navigation panels"
+      instanceId={`navigation:${route?.projectId ?? 'default'}:${shellMode}`}
+    >
+      <FloatingCard grounded={grounded}>
+        <ContextPanel />
+      </FloatingCard>
+    </CdfProfileScope>
   )
 }
 
@@ -258,6 +276,21 @@ function SheetSplit({
     null,
   )
   const preferredWidth = useShell((s) => s.panelWidth)
+  const customNavWidth = useAppearance(
+    (s) => s.overrides.geometry?.navigationWidthPx,
+  )
+  useEffect(() => {
+    if (customNavWidth === undefined) return
+    const clamped = Math.min(
+      PANEL_WIDTH.max,
+      Math.max(PANEL_WIDTH.min, Math.round(customNavWidth)),
+    )
+    useShell.getState().setPanelWidth(clamped)
+    const panel = split?.getPanel(PANEL)
+    if (panel?.api.isVisible) {
+      panel.api.setSize({ size: clamped })
+    }
+  }, [customNavWidth, split])
   const [overlay, setOverlay] = useState(false)
   useEffect(() => {
     const remember = (event: FocusEvent) => {
@@ -658,22 +691,29 @@ export function ChatShell({
   projectId: string
   threadId: string | undefined
 }) {
+  const workspaceScopeId = `project:${projectId}`
+  useEffect(() => {
+    useAppearance.getState().setActiveWorkspaceId(workspaceScopeId)
+  }, [workspaceScopeId])
+
   return (
-    <div
-      className="flex h-dvh w-full overflow-hidden bg-rail text-ink"
-      {...shellSurfaceContextHandlers}
-    >
-      <DesktopShell projectId={projectId} threadId={threadId} />
-      <CustomizeInspectorHost />
-      {/* The real composer's element moves here (composer-float.tsx) while a
-          focused artifact owns the workspace: above the runtime stage, below
-          menus and drawers, at the workspace's foot. Outside the conversation's
-          isolated column, which is what traps the composer under the scene. */}
-      <ComposerFloatHost />
-      <AgentComposer projectId={projectId} />
-      <ContextActionsMenu />
-      <WorkspaceCommands />
-      <SideTerminal />
-    </div>
+    <CdfProfileScope asContents workspaceId={workspaceScopeId}>
+      <div
+        className="flex h-dvh w-full overflow-hidden bg-rail text-ink"
+        {...shellSurfaceContextHandlers}
+      >
+        <DesktopShell projectId={projectId} threadId={threadId} />
+        <CustomizeInspectorHost />
+        {/* The real composer's element moves here (composer-float.tsx) while a
+            focused artifact owns the workspace: above the runtime stage, below
+            menus and drawers, at the workspace's foot. Outside the conversation's
+            isolated column, which is what traps the composer under the scene. */}
+        <ComposerFloatHost />
+        <AgentComposer projectId={projectId} />
+        <ContextActionsMenu />
+        <WorkspaceCommands />
+        <SideTerminal />
+      </div>
+    </CdfProfileScope>
   )
 }

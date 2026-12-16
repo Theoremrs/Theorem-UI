@@ -149,7 +149,7 @@ export function markdownElements(voice: MarkdownVoice) {
     ul: ({ node: _node, className, ...props }: Props<'ul'>) => (
       <ul
         className={cn(
-          'aui-md-ul marker:text-ink-faint ms-5 list-disc',
+          'aui-md-ul marker:text-ink-faint ms-(--cdf-list-indent,1.5em) list-disc',
           className,
         )}
         {...props}
@@ -158,7 +158,7 @@ export function markdownElements(voice: MarkdownVoice) {
     ol: ({ node: _node, className, ...props }: Props<'ol'>) => (
       <ol
         className={cn(
-          'aui-md-ol marker:text-ink-faint ms-5 list-decimal',
+          'aui-md-ol marker:text-ink-faint ms-(--cdf-list-indent,1.5em) list-decimal',
           className,
         )}
         {...props}

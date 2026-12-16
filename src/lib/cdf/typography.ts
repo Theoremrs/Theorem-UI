@@ -811,6 +811,11 @@ export function resolveTypographyHierarchy(
     const clampWeight = (w: number) =>
       Math.min(cap.weightRange[1], Math.max(cap.weightRange[0], w))
 
+    const sizeScale =
+      entry?.sizeRem !== undefined && basePrimary.sizeRem > 0
+        ? entry.sizeRem / basePrimary.sizeRem
+        : 1
+
     for (const rKey of meta.recipeKeys) {
       const existing = nextRecipes[rKey] ?? CDF13_DEFAULT_TYPE_RECIPES[rKey]
       if (!existing) continue
@@ -819,20 +824,20 @@ export function resolveTypographyHierarchy(
         ...existing,
         familyStack: stack,
         sizeRem:
-          isPrimary && entry?.sizeRem !== undefined
-            ? entry.sizeRem
+          entry?.sizeRem !== undefined
+            ? isPrimary
+              ? entry.sizeRem
+              : Number((existing.sizeRem * sizeScale).toFixed(4))
             : existing.sizeRem,
         lineHeightRatio:
-          isPrimary && entry?.lineHeightRatio !== undefined
+          entry?.lineHeightRatio !== undefined
             ? entry.lineHeightRatio
             : existing.lineHeightRatio,
         weight: clampWeight(
-          isPrimary && entry?.weight !== undefined
-            ? entry.weight
-            : existing.weight,
+          entry?.weight !== undefined ? entry.weight : existing.weight,
         ),
         trackingEm:
-          isPrimary && entry?.trackingEm !== undefined
+          entry?.trackingEm !== undefined
             ? entry.trackingEm
             : existing.trackingEm,
         opticalSizing: 'none',

@@ -50,9 +50,13 @@ import {
 } from '@/components/review/review-target'
 import type { ComposerReview } from '@/components/review/review-target'
 import { Button } from '@/components/ui/button'
+import {
+  CdfProfileScope,
+  useScopedCdfIdentity,
+} from '@/components/ui/cdf-profile-scope'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
 import { useConversationRecipient } from '@/lib/theorem/conversation-recipient'
-import { useAppearance } from '@/lib/appearance'
+import { useScopedAppearance } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
 import { attendKit } from '@/lib/kit/store'
 import { recordLaunch } from '@/lib/motion'
@@ -94,6 +98,31 @@ export const Composer: FC<{
   autoFocus: boolean
   layout?: ComposerLayout | undefined
   slots?: ComposerSlots | undefined
+  instanceId?: string | undefined
+}> = (props) => {
+  const identity = useScopedCdfIdentity()
+  const threadKey = useAuiState(
+    (s) => s.threadListItem?.remoteId ?? s.threadListItem?.id ?? 'active',
+  )
+  const resolvedInstanceId =
+    props.instanceId ??
+    `composer:${identity.workspaceId}:${props.layout ?? 'conversation'}:${threadKey}`
+  return (
+    <CdfProfileScope
+      asContents
+      surfaceFamily="composer"
+      surfaceFamilyLabel="All composers"
+      instanceId={resolvedInstanceId}
+    >
+      <ComposerBody {...props} />
+    </CdfProfileScope>
+  )
+}
+
+const ComposerBody: FC<{
+  autoFocus: boolean
+  layout?: ComposerLayout | undefined
+  slots?: ComposerSlots | undefined
 }> = ({ autoFocus, layout, slots }) => {
   const aui = useAui()
   const recovery = useSavedSendStatus()
@@ -114,11 +143,11 @@ export const Composer: FC<{
   const userCollapsedLongDraftRef = useRef(false)
 
   const surface = useComposerSurface()
-  const appearance = useAppearance((state) => state.appearance)
+  const appearance = useScopedAppearance()
   const preferredLayout = appearance.layout
   const lineBudget = appearance.geometry.composerLineBudget
   const composerCornerRecipe = appearance.corners.composerCornerRecipe
-  const borderPx = appearance.corners.borderPx
+  const borderPx = appearance.corners.resolvedRoles.composer.borderPx
   const baseTintAlpha = appearance.materialTuning.composer?.tintAlpha ?? 0.08
 
   const draftText = useAuiState((s) => s.composer.text)
@@ -545,6 +574,7 @@ function currentComposerOffset(): { x: number; y: number } {
 
 const ComposerDragHandle: FC = () => {
   const draggable = useArtifactComposerSlot((s) => s.draggable)
+  const dragMotion = useScopedAppearance().motionPolicy.dragMotion
   const dragOffset = useArtifactComposerSlot((s) => s.dragOffset)
   const dragging = useArtifactComposerSlot((s) => s.dragging)
   const setDragOffset = useArtifactComposerSlot((s) => s.setDragOffset)
@@ -559,7 +589,7 @@ const ComposerDragHandle: FC = () => {
     moved: boolean
   } | null>(null)
 
-  if (!draggable) return null
+  if (!draggable || dragMotion === 'off') return null
 
   const getTrack = (node: HTMLElement) =>
     node.closest<HTMLElement>('[data-composer-float-track]') ??

@@ -5,7 +5,7 @@ import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass
 import { MenuGlass } from '@/components/glass/menu-glass'
 import type { LiquidEdges } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { SurfaceOpticalLayer } from '@/components/appearance/surface-optical-veil'
-import { useAppearance, useSurfaceMaterial } from '@/lib/appearance'
+import { useScopedAppearance, useSurfaceMaterial } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
 import { cn } from '@/lib/utils'
 
@@ -36,7 +36,10 @@ export function FloatingCard({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const chosen = useSurfaceMaterial('navigation')
-  const cornerShape = useAppearance((s) => s.appearance.corners.shape)
+  const appearance = useScopedAppearance()
+  const navCorner = appearance.corners.resolvedRoles.navigation
+  const baseTintAlpha =
+    appearance.materialTuning.navigation?.tintAlpha ?? 0.08
   const material = grounded ? 'flat' : chosen
   // Distinct painting paths (C13-06, C13-08): 'liquid' uses WebGL refraction; 'glass' uses frosted CSS + local veil.
   const liquid = material === 'liquid'
@@ -62,17 +65,20 @@ export function FloatingCard({
             'appearance-surface relative h-full overflow-hidden rounded-e-(--panel-radius)',
             liquid && 'surface-liquid',
             frostedGlass && 'surface-glass',
+            material === 'paper' && 'surface-paper',
           )}
         >
           <SurfaceOpticalLayer
             hostRef={ref}
             material={material}
+            surfaceRole="navigation"
             cornerRecipe={{
-              shape: cornerShape,
-              radiusPx: cornerShape === 'square' ? 0 : 15,
-              exponent: cornerShape === 'squircle' ? 4 : 2,
+              shape: navCorner.shape,
+              radiusPx: navCorner.radiusPx,
+              exponent: navCorner.exponent,
             }}
             borderPx={0}
+            baseTintAlpha={baseTintAlpha}
           />
           {/* Its menus are panes of its glass (glass/menu-glass). */}
           <MenuGlass surface="navigation">

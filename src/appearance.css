@@ -53,15 +53,16 @@
   --appearance-prose-measure: var(--appearance-measure-comfortable);
 }
 
-:root[data-density='compact'] {
+:is(:root, [data-cdf-scope])[data-density='compact'] {
   --appearance-gap-related: 0.375rem;
   --appearance-gap-group: 0.75rem;
   --appearance-navigation-min: 1.75rem;
+  --appearance-control-min: 1.75rem;
   --appearance-composer-padding: 0.5rem;
   --appearance-editor-toolbar-gap: 0.375rem;
 }
 
-:root[data-density='touch'] {
+:is(:root, [data-cdf-scope])[data-density='touch'] {
   --appearance-gap-within: 0.5rem;
   --appearance-gap-related: 0.75rem;
   --appearance-gap-group: 1.5rem;
@@ -81,10 +82,13 @@
   }
 }
 
-:root[data-reading-width='wide'] {
+:is(:root, [data-cdf-scope])[data-reading-width='comfortable'] {
+  --appearance-prose-measure: var(--appearance-measure-comfortable);
+}
+:is(:root, [data-cdf-scope])[data-reading-width='wide'] {
   --appearance-prose-measure: var(--appearance-measure-wide);
 }
-:root[data-reading-width='custom'] {
+:is(:root, [data-cdf-scope])[data-reading-width='custom'] {
   --appearance-prose-measure: var(
     --appearance-measure-custom,
     var(--appearance-measure-comfortable)
@@ -174,31 +178,40 @@
 
 [data-appearance-recipe='prose'] {
   font: var(--recipe-prose);
-  letter-spacing: normal;
+  letter-spacing: var(--recipe-prose-tracking, normal);
+  font-variation-settings: var(--recipe-prose-axes, normal);
 }
 [data-appearance-recipe='prose.human'] {
   font: var(--recipe-prose-human);
-  letter-spacing: normal;
+  letter-spacing: var(--recipe-prose-human-tracking, normal);
+  font-variation-settings: var(--recipe-prose-human-axes, normal);
 }
 [data-appearance-recipe='prose.table'] {
   font: var(--recipe-prose-table);
-  letter-spacing: normal;
+  letter-spacing: var(--recipe-prose-table-tracking, normal);
 }
 [data-appearance-recipe='prose.table-header'] {
   font: var(--recipe-prose-table-header);
-  letter-spacing: normal;
+  letter-spacing: var(--recipe-prose-table-header-tracking, normal);
 }
 [data-appearance-recipe='composer.content'] {
   font: var(--recipe-composer-content);
   letter-spacing: var(--recipe-composer-content-tracking, normal);
+  font-variation-settings: var(--recipe-composer-content-axes, normal);
 }
 [data-appearance-recipe='composer.heading'] {
   font: var(--recipe-composer-heading, var(--recipe-composer-content));
   letter-spacing: var(--recipe-composer-heading-tracking, -0.01em);
+  font-variation-settings: var(--recipe-composer-heading-axes, normal);
 }
 [data-appearance-recipe='ui.label'] {
   font: var(--recipe-ui-label);
   letter-spacing: var(--recipe-ui-label-tracking, 0.01em);
+  font-variation-settings: var(--recipe-ui-label-axes, normal);
+}
+[data-appearance-recipe='ui.nav-title'] {
+  font: var(--recipe-ui-nav-title, var(--recipe-ui-section));
+  letter-spacing: var(--recipe-ui-nav-title-tracking, 0.005em);
 }
 [data-appearance-recipe='ui.menu'],
 [role='menuitem'],
@@ -207,10 +220,12 @@
 [role='option'] {
   font: var(--recipe-ui-menu, var(--recipe-ui-label));
   letter-spacing: var(--recipe-ui-menu-tracking, 0.005em);
+  font-variation-settings: var(--recipe-ui-menu-axes, normal);
 }
 [data-appearance-recipe='notes.body'] {
   font: var(--recipe-notes-body, 400 1rem / 1.625 var(--font-notes-body));
   letter-spacing: var(--recipe-notes-body-tracking, normal);
+  font-variation-settings: var(--recipe-notes-body-axes, normal);
 }
 [data-appearance-recipe='notes.heading'] {
   font: var(--recipe-notes-heading, var(--recipe-heading-medium));
@@ -218,34 +233,44 @@
 }
 [data-appearance-recipe='ui.section'] {
   font: var(--recipe-ui-section);
-  letter-spacing: 0.01em;
+  letter-spacing: var(--recipe-ui-section-tracking, 0.01em);
 }
 [data-appearance-recipe='ui.group'] {
   font: var(--recipe-ui-group);
-  letter-spacing: normal;
+  letter-spacing: var(--recipe-ui-group-tracking, normal);
 }
 [data-appearance-recipe='metadata'] {
   font: var(--recipe-metadata);
-  letter-spacing: 0.01em;
+  letter-spacing: var(--recipe-metadata-tracking, 0.01em);
+  font-variation-settings: var(--recipe-metadata-axes, normal);
   /* Counts and times line up from row to row. */
   font-variant-numeric: tabular-nums;
 }
 [data-appearance-recipe='code'] {
   font: var(--recipe-code);
-  letter-spacing: normal;
+  letter-spacing: var(--recipe-code-tracking, normal);
+  font-variation-settings: var(--recipe-code-axes, normal);
   font-variant-numeric: slashed-zero;
+}
+[data-appearance-recipe='heading.section'] {
+  font: var(--recipe-heading-section, var(--recipe-heading-medium));
+  letter-spacing: var(--recipe-heading-section-tracking, -0.012em);
+}
+[data-appearance-recipe='heading.page'] {
+  font: var(--recipe-heading-page, var(--recipe-heading-large));
+  letter-spacing: var(--recipe-heading-page-tracking, -0.018em);
 }
 [data-appearance-recipe='heading.small'] {
   font: var(--recipe-heading-small);
-  letter-spacing: normal;
+  letter-spacing: var(--recipe-heading-small-tracking, normal);
 }
 [data-appearance-recipe='heading.medium'] {
   font: var(--recipe-heading-medium);
-  letter-spacing: normal;
+  letter-spacing: var(--recipe-heading-medium-tracking, normal);
 }
 [data-appearance-recipe='heading.large'] {
   font: var(--recipe-heading-large);
-  letter-spacing: normal;
+  letter-spacing: var(--recipe-heading-large-tracking, normal);
 }
 
 /* Surface roles provide the solid fallback paint for their reading planes. */
@@ -352,7 +377,7 @@
   --paper-grain-opacity: 0;
 }
 .appearance-surface[data-material='paper']::before {
-  opacity: 0.1;
+  opacity: var(--cdf-role-grain-alpha, 0.1);
   inset: 0;
   /* Keep the grain in the perimeter where it cannot affect text. */
   clip-path: polygon(
@@ -1340,7 +1365,7 @@
 .aui-shiki :is(pre, code),
 .aui-user-markdown :is(pre, pre code) {
   font: var(--recipe-code);
-  letter-spacing: normal;
+  letter-spacing: var(--recipe-code-tracking, normal);
 }
 
 .aui-shiki :is(pre, pre *)::selection {
@@ -1359,8 +1384,9 @@
   margin: 0;
   background-color: transparent !important;
   tab-size: 4;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: var(--cdf-code-white-space, pre);
+  overflow-wrap: var(--cdf-code-overflow-wrap, normal);
+  overflow-x: auto;
 }
 .aui-shiki pre[data-line-numbers] {
   --numbers: calc(var(--digits, 3) * 1ch + 0.75rem);
@@ -1500,21 +1526,11 @@
   scroll-margin-block-end: 0;
 }
 
-:root[data-appearance-motion='reduced']
-  :is(
-    .aui-thread-root,
-    [data-appearance-part='popover'],
-    [data-appearance-part='drawer']
-  )
-  *,
-:root[data-appearance-motion='reduced']
-  :is(
-    .aui-thread-root,
-    [data-appearance-part='popover'],
-    [data-appearance-part='drawer']
-  ) {
-  animation-duration: 0s !important;
-  transition-duration: 0s !important;
+:is(:root, [data-cdf-scope])[data-appearance-motion='reduced'] *,
+:is(:root, [data-cdf-scope])[data-appearance-motion='reduced'] *::before,
+:is(:root, [data-cdf-scope])[data-appearance-motion='reduced'] *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
 }
 
@@ -1572,16 +1588,24 @@
    side panel is the exception: as glass it is the sheet frosted over the Life
    field (styles.css glass-panel draws its veil), unless a custom palette asks
    for its validated solid fill. */
-.appearance-surface[data-surface-role='user-message'],
+.appearance-surface[data-surface-role='user-message']:not(
+    [data-material='glass'],
+    [data-material='liquid']
+  ),
 .appearance-surface[data-surface-role='navigation']:not(
     [data-material='glass'],
     [data-material='liquid']
   ),
 :root[data-palette='custom']
   .appearance-surface[data-surface-role='navigation'],
-[data-appearance-part='popover']:not(.glass-menu, .glass-menu *),
+[data-appearance-part='popover']:not(
+    .glass-menu,
+    .glass-menu *,
+    .surface-glass,
+    .surface-liquid
+  ),
 [data-appearance-part='tooltip'],
-[data-appearance-part='artifact'],
+[data-appearance-part='artifact']:not(.surface-glass, .surface-liquid),
 [data-surface-role='status'] {
   --appearance-rim: none;
   background-color: var(--appearance-surface-fill);
@@ -1805,12 +1829,18 @@
   background: var(--surface-selected);
 }
 .appearance-assistant-prose
-  .appearance-artifact-card[data-appearance-expanded] {
+  :is(
+    .appearance-artifact-card[data-appearance-expanded],
+    [data-mermaid-diagram],
+    .aui-md-table-wrapper,
+    [data-slot='data-table']
+  ) {
   --appearance-expanded-width: min(
-    var(--appearance-expanded-measure),
+    var(--cdf-diagram-max-width, var(--appearance-expanded-measure)),
     100cqi - 2rem
   );
   inline-size: max(100%, var(--appearance-expanded-width));
+  max-inline-size: var(--appearance-expanded-width);
   margin-inline-start: min(0px, (100% - var(--appearance-expanded-width)) / 2);
 }
 
@@ -2017,20 +2047,91 @@
   }
 }
 
+/* Per-role corner radii, borders, and square/round/squircle bindings */
+[data-appearance-part='popover'] {
+  border-radius: var(--appearance-radius-popover, var(--radius-lg));
+  border-width: var(--appearance-border-popover, var(--appearance-border));
+}
+[data-appearance-part='artifact'],
+[data-surface-role='artifact'] {
+  border-radius: var(--appearance-radius-artifact, 0.9375rem);
+  border-width: var(--appearance-border-artifact, var(--appearance-border));
+}
+[data-surface-role='user-message'] {
+  border-radius: var(--appearance-radius-user-message, var(--appearance-radius-message));
+  border-width: var(--appearance-border-user-message, var(--appearance-border));
+}
+
+:is(:root, [data-cdf-scope])[data-corner-shape='square'] {
+  --appearance-radius-control: 0px;
+  --appearance-radius-field: 0px;
+  --appearance-radius-popover: 0px;
+  --appearance-radius-response: 0px;
+  --appearance-radius-message: 0px;
+  --appearance-radius-user-message: 0px;
+  --appearance-radius-artifact: 0px;
+  --panel-radius: 0px;
+  --editorcn-radius: 0px;
+  --editorcn-control-radius: 0px;
+}
+
+/* Per-role optical material tuning bindings for CSS frosted glass & paper */
+[data-surface-role='composer'] {
+  --glass-blur: var(--cdf-composer-blur-css, 18px);
+  --cdf-role-grain-alpha: var(--cdf-composer-grain-alpha, 0.1);
+  --glass-depth: var(--cdf-composer-shadow-scale, 1);
+  --paper-depth: var(--cdf-composer-shadow-scale, 1);
+}
+[data-surface-role='navigation'] {
+  --glass-blur: var(--cdf-navigation-blur-css, 18px);
+  --cdf-role-grain-alpha: var(--cdf-navigation-grain-alpha, 0.1);
+  --glass-depth: var(--cdf-navigation-shadow-scale, 1);
+  --paper-depth: var(--cdf-navigation-shadow-scale, 1);
+}
+[data-surface-role='popover'] {
+  --glass-blur: var(--cdf-popover-blur-css, 16px);
+  --cdf-role-grain-alpha: var(--cdf-popover-grain-alpha, 0.1);
+  --glass-depth: var(--cdf-popover-shadow-scale, 1);
+  --paper-depth: var(--cdf-popover-shadow-scale, 1);
+}
+[data-surface-role='artifact'] {
+  --glass-blur: var(--cdf-artifact-blur-css, 16px);
+  --cdf-role-grain-alpha: var(--cdf-artifact-grain-alpha, 0.1);
+  --glass-depth: var(--cdf-artifact-shadow-scale, 1);
+  --paper-depth: var(--cdf-artifact-shadow-scale, 1);
+}
+[data-surface-role='user-message'] {
+  --glass-blur: var(--cdf-user-message-blur-css, 16px);
+  --cdf-role-grain-alpha: var(--cdf-user-message-grain-alpha, 0.1);
+  --glass-depth: var(--cdf-user-message-shadow-scale, 1);
+  --paper-depth: var(--cdf-user-message-shadow-scale, 1);
+}
+[data-surface-role='chart'] {
+  --glass-blur: var(--cdf-chart-blur-css, 16px);
+  --cdf-role-grain-alpha: var(--cdf-chart-grain-alpha, 0.1);
+  --glass-depth: var(--cdf-chart-shadow-scale, 1);
+  --paper-depth: var(--cdf-chart-shadow-scale, 1);
+}
+
 /* Native CSS `corner-shape: squircle` progressive enhancement where supported
    (Chromium 139+); Firefox/Safari use SurfaceOpticalLayer's exact SVG superellipse
    contour + WebGL n=4 SDF (C13-09). */
 @supports (corner-shape: squircle) {
-  :root[data-composer-corner-shape='squircle'] .appearance-composer-box,
+  :is(:root, [data-cdf-scope])[data-composer-corner-shape='squircle'] .appearance-composer-box,
   [data-corner-shape='squircle'].appearance-composer-box,
-  :root[data-corner-shape='squircle'] [data-surface-role='user-message'],
-  :root[data-corner-shape='squircle'] [data-surface-role='popover'] {
+  :is(:root, [data-cdf-scope])[data-corner-shape-navigation='squircle'] [data-surface-role='navigation'],
+  :is(:root, [data-cdf-scope])[data-corner-shape-user-message='squircle'] [data-surface-role='user-message'],
+  :is(:root, [data-cdf-scope])[data-corner-shape-popover='squircle'] [data-surface-role='popover'],
+  :is(:root, [data-cdf-scope])[data-corner-shape-artifact='squircle'] [data-surface-role='artifact'] {
     corner-shape: squircle;
   }
 }
 
-:root[data-composer-corner-shape='round'] .appearance-composer-box,
-[data-corner-shape='round'].appearance-composer-box {
+:is(:root, [data-cdf-scope])[data-composer-corner-shape='round'] .appearance-composer-box,
+[data-corner-shape='round'].appearance-composer-box,
+:is(:root, [data-cdf-scope])[data-corner-shape-navigation='round'] [data-surface-role='navigation'],
+:is(:root, [data-cdf-scope])[data-corner-shape-user-message='round'] [data-surface-role='user-message'],
+:is(:root, [data-cdf-scope])[data-corner-shape-popover='round'] [data-surface-role='popover'] {
   corner-shape: round;
 }
 
@@ -2058,13 +2159,22 @@
   color: inherit;
   text-decoration: underline solid var(--teal-ink, #0f766e);
 }
-[data-speech-active-block='true'] {
+:root[data-speech-emphasis='subtle'] ::highlight(theorem-speech) {
+  background-color: transparent;
+  text-decoration: underline solid var(--teal-ink, #0f766e);
+}
+[data-speech-active-block] {
   background-color: color-mix(
     in oklab,
     var(--teal-container, #d2f4ea) calc(var(--cdf-speech-highlight-opacity, 0.22) * 55%),
     transparent
   );
   border-radius: 0.375rem;
+}
+[data-speech-active-block][data-speech-emphasis='subtle'],
+:root[data-speech-emphasis='subtle'] [data-speech-active-block] {
+  background-color: transparent;
+  outline: 1px solid color-mix(in oklab, var(--teal-ink, #0f766e) 45%, transparent);
 }
 
 /* C13-10 Full Single-Scroller Writing View: keeps the exact same live editor DOM node,
@@ -2089,15 +2199,16 @@
 .aui-composer-root[data-writing-view='full'] .appearance-composer-editor {
   flex: 1 1 auto;
 }
-.aui-composer-root[data-writing-view='full']
-  .theorem-composer.theorem-note
-  .milkdown
-  .ProseMirror,
-.aui-composer-root[data-writing-view='full'] .ce-redactor {
-  min-block-size: 16rem;
-  max-block-size: none !important;
-  overflow-y: visible !important;
-}
+  .aui-composer-root[data-writing-view='full']
+    .theorem-composer.theorem-note
+    .milkdown
+    .ProseMirror,
+  .aui-composer-root[data-writing-view='full'] .theorem-composer-engine,
+  .aui-composer-root[data-writing-view='full'] .ce-redactor {
+    min-block-size: 16rem;
+    max-block-size: none !important;
+    overflow-y: visible !important;
+  }
 .aui-composer-root[data-writing-view='full'] .appearance-composer-toolbar {
   position: sticky;
   bottom: 0;
@@ -2117,10 +2228,38 @@
   margin-block: 0.25rem 0.125rem;
 }
 
+/* Per-interaction motion policies (readingMotion, openMotion, motion off) */
+:is(:root, [data-cdf-scope])[data-reading-motion='off']
+  [data-role='assistant'][data-live] {
+  animation: none !important;
+}
+:is(:root, [data-cdf-scope])[data-open-motion='off']
+  :is(
+    [data-appearance-part='popover'],
+    [role='dialog'],
+    [role='menu'],
+    [data-slot='select-popup'],
+    [data-slot='combobox-popup']
+  ) {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+}
+:is(:root, [data-cdf-scope])[data-open-motion='subtle']
+  :is(
+    [data-appearance-part='popover'],
+    [role='dialog'],
+    [role='menu'],
+    [data-slot='select-popup'],
+    [data-slot='combobox-popup']
+  ) {
+  --tw-enter-scale: 1;
+  --tw-exit-scale: 1;
+}
+
 /* C13-10: Motion Off removes decorative CSS animations & transitions cleanly. */
-:root[data-appearance-motion='off'] *,
-:root[data-appearance-motion='off'] *::before,
-:root[data-appearance-motion='off'] *::after {
+:is(:root, [data-cdf-scope])[data-appearance-motion='off'] *,
+:is(:root, [data-cdf-scope])[data-appearance-motion='off'] *::before,
+:is(:root, [data-cdf-scope])[data-appearance-motion='off'] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;

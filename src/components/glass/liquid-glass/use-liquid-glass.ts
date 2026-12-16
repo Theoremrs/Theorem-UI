@@ -85,6 +85,8 @@ function readMaterial(element: Element) {
   // A pane over something other than the sheet (the rail's tab, over the
   // rail) has nothing of its own to show through: --lg-backdrop: none, and
   // it draws what the thinned body would show, the field over the sheet.
+  const surfaceRole =
+    element.getAttribute('data-surface-role') || 'composer'
   const diag =
     typeof document !== 'undefined'
       ? document.documentElement.dataset.cdfOpticalDiagnostic
@@ -93,16 +95,24 @@ function readMaterial(element: Element) {
     diag === 'webgl-only'
       ? 0
       : backdropBlur
-        ? number('--lg-show', 0)
+        ? number(
+            `--cdf-${surfaceRole}-transmission`,
+            number('--lg-show', 0),
+          )
         : 0
   const thin = value('--lg-backdrop') === 'none' ? 1 - seen : 1
   const show = thin === 1 ? seen : 0
-  const rawBody = number('--lg-body-override', number('--lg-body', 0.7))
+  const rawBody = number(
+    `--cdf-${surfaceRole}-tint-alpha`,
+    number('--lg-body-override', number('--lg-body', 0.7)),
+  )
   const body = rawBody * thin
   const shapeAttr =
     element.getAttribute('data-corner-shape') ||
     (typeof document !== 'undefined'
-      ? document.documentElement.dataset.cornerShape
+      ? document.documentElement.getAttribute(
+          `data-corner-shape-${surfaceRole}`,
+        ) || document.documentElement.dataset.cornerShape
       : '') ||
     'squircle'
   const defaultExp = shapeAttr === 'round' ? 2 : 4
@@ -116,13 +126,22 @@ function readMaterial(element: Element) {
             Number.parseFloat(style.borderTopLeftRadius) || 0,
             Number.parseFloat(style.borderTopRightRadius) || 0,
           ),
-    cornerExponent: number('--cdf-composer-corner-exponent', defaultExp),
+    cornerExponent: number(
+      `--cdf-${surfaceRole}-corner-exponent`,
+      number('--cdf-composer-corner-exponent', defaultExp),
+    ),
     from: rgb(value('--sheet-top')),
     shade: rgb(value('--sheet-shade')),
     material: {
-      blur: number('--lg-blur-override', number('--lg-blur', 12)),
+      blur: number(
+        `--cdf-${surfaceRole}-blur-px`,
+        number('--lg-blur-override', number('--lg-blur', 12)),
+      ),
       bevel: number('--lg-bevel', 14),
-      refract: number('--lg-refract-override', number('--lg-refract', 8)),
+      refract: number(
+        `--cdf-${surfaceRole}-refract-px`,
+        number('--lg-refract-override', number('--lg-refract', 8)),
+      ),
       clarity: number('--lg-clarity', 0.8),
       tone: rgb(value('--lg-tone')),
       body,

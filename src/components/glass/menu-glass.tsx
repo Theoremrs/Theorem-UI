@@ -1,8 +1,10 @@
-// SOURCING: glass/liquid-glass (useLiquidGlass, the renderer the composer and the navigation panel run), the surface materials from lib/appearance, and a React context so the menus a surface opens follow it through their portals; a callback ref because Base UI and Floating UI mount a popup only while it is open, after the menu's own component has mounted.
+// SOURCING: glass/liquid-glass (useLiquidGlass, the renderer the composer and the navigation panel run), the surface materials from lib/appearance, surface-optical-veil (useSurfaceOpticalVeil for managed 2D spatial contrast protection on portaled popups), and a React context so the menus a surface opens follow it through their portals; a callback ref because Base UI and Floating UI mount a popup only while it is open, after the menu's own component has mounted.
 import { createContext, useContext, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useSurfaceOpticalVeil } from '@/components/appearance/surface-optical-veil'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
-import { useSurfaceMaterial } from '@/lib/appearance'
+import { useAppearance, useSurfaceMaterial } from '@/lib/appearance'
+import type { SurfaceRole } from '@/lib/appearance-policy'
 
 /** The surfaces whose menus wear their glass. */
 export type MenuGlassSurface = 'composer' | 'navigation'
@@ -24,30 +26,41 @@ export function MenuGlass({
 }
 
 /**
- * A menu a surface opens wears that surface's glass: while the surface is
- * glass, the popup is a liquid pane in the shared glass tone, with what lies
- * behind showing through its thinned body as it does through the surface's
- * (styles.css glass-menu). Without `surface` it follows the nearest
- * MenuGlass, and stays as it is outside one. Pass `attach` as the ref of the
- * element that paints the popup's box and add `className` to it.
+ * A menu or popover wears the effective material for its surface role:
+ * when `overrides.materials.popover` is explicitly customized, popovers honor
+ * that choice directly; otherwise they follow the nearest owning `MenuGlass`
+ * surface (or `'popover'` when unowned). Distinct painting paths (C13-06,
+ * C13-08): `'liquid'` runs WebGL refraction + 2D optical veil, `'glass'` runs
+ * frosted CSS + 2D optical veil, `'paper'` runs textured paper, `'flat'` stays
+ * opaque.
  */
 export function useMenuGlass(surface?: MenuGlassSurface) {
   const nearest = useContext(MenuGlassContext)
   const owner = surface ?? nearest
-  // Every role has a material; an unowned menu asks for one it then ignores.
-  const material = useSurfaceMaterial(owner ?? 'popover')
-  // Distinct painting paths (C13-06, C13-08): 'liquid' runs WebGL refraction, 'glass' runs frosted CSS.
-  const liquid = owner !== undefined && material === 'liquid'
-  const frostedGlass = owner !== undefined && material === 'glass'
+  const popoverExplicit = useAppearance((s) => s.overrides.materials?.popover)
+  const effectiveRole: SurfaceRole =
+    popoverExplicit !== undefined ? 'popover' : (owner ?? 'popover')
+  const material = useSurfaceMaterial(effectiveRole)
+
+  const liquid = material === 'liquid'
+  const frostedGlass = material === 'glass'
+  const paper = material === 'paper'
+
   const [node, setNode] = useState<HTMLElement | null>(null)
   const ref = useMemo(() => ({ current: node }), [node])
+
   useLiquidGlass(ref, liquid)
+  useSurfaceOpticalVeil(ref, material, { surfaceRole: effectiveRole })
+
   return {
     attach: setNode,
+    material,
     className: liquid
       ? 'surface-liquid glass-menu'
       : frostedGlass
         ? 'surface-glass glass-menu'
-        : undefined,
+        : paper
+          ? 'surface-paper'
+          : undefined,
   }
 }

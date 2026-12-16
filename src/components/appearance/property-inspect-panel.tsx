@@ -14,9 +14,14 @@ import {
   resolveEffectiveCornerGeometry,
 } from '@/lib/cdf'
 import type { CdfControlDescriptor } from '@/lib/cdf'
-import { useAppearance } from '@/lib/appearance'
+import { resolveAppearance, useAppearance } from '@/lib/appearance'
 import type { ResolvedAppearance } from '@/lib/appearance'
-import { CUSTOMIZE_TARGETS, useCustomizeUi } from './customize-store'
+import {
+  CUSTOMIZE_TARGETS,
+  resolveActiveCustomizeScope,
+  resolveCustomizeTargetContext,
+  useCustomizeUi,
+} from './customize-store'
 
 type LiveDomMeasurement = {
   matchedSelector: string
@@ -149,7 +154,8 @@ function describeControlResolution(
     }
 
     case 'corners.shape':
-    case 'corners.composerRadius': {
+    case 'corners.composerRadiusPx':
+    case 'corners.roleCorners': {
       const recipe = appearance.corners.composerCornerRecipe
       const origin =
         profile.origins[
@@ -157,23 +163,32 @@ function describeControlResolution(
         ]
       const cornersOv = overrides.corners as Record<string, unknown> | undefined
       const isShape = control.id === 'corners.shape'
-      const rawReq = isShape
-        ? (cornersOv?.shape as string | undefined)
-        : (cornersOv?.composerRadiusPx as number | undefined)
+      const isRoleCorners = control.id === 'corners.roleCorners'
+      const rawReq = isRoleCorners
+        ? cornersOv?.roleCorners
+        : isShape
+          ? (cornersOv?.shape as string | undefined)
+          : (cornersOv?.composerRadiusPx as number | undefined)
 
       requestedValue =
         rawReq !== undefined
           ? formatVal(rawReq)
           : formatVal(origin?.requestedValue ?? (isShape ? recipe.shape : recipe.radiusPx))
       inheritedValue = formatVal(origin?.inheritedValue ?? (isShape ? 'squircle' : 22))
-      resolvedValue = isShape
-        ? `${recipe.shape} (superellipse n = ${recipe.exponent})`
-        : `${recipe.radiusPx} px`
+      resolvedValue = isRoleCorners
+        ? `composer ${recipe.radiusPx}px (${recipe.shape}), nav ${appearance.corners.resolvedRoles.navigation.radiusPx}px, popover ${appearance.corners.resolvedRoles.popover.radiusPx}px`
+        : isShape
+          ? `${recipe.shape} (superellipse n = ${recipe.exponent})`
+          : `${recipe.radiusPx} px`
       if (origin) {
         sourceLabel = `${origin.sourceLayer} (${origin.sourceProfileId})`
         scopeLabel = origin.scopeLabel ?? 'All workspaces'
       }
-      resetPath = isShape ? 'corners.shape' : 'corners.composerRadiusPx'
+      resetPath = isRoleCorners
+        ? 'corners.roleCorners'
+        : isShape
+          ? 'corners.shape'
+          : 'corners.composerRadiusPx'
 
       rendererSupport = env.nativeCornerShapeSupported
         ? 'Native CSS `corner-shape: squircle` + WebGL superellipse SDF active.'
@@ -199,25 +214,36 @@ function describeControlResolution(
       break
     }
 
-    case 'material.surfaceRole': {
+    case 'material.surfaces':
+    case 'material.tuning': {
       const targetDef = CUSTOMIZE_TARGETS[useCustomizeUi.getState().targetId]
       const role = targetDef.surfaceRole
       const reqMat = appearance.requestedMaterials[role]
       const effMat = appearance.materials[role]
+      const matOrigin = profile.origins[`materials.${role}`]
       const matOv = overrides.materials as Record<string, string> | undefined
       requestedValue = matOv?.[role] ?? reqMat
       inheritedValue = appearance.preset === 'expressive' ? reqMat : 'flat'
-      resolvedValue = effMat
-      if (matOv?.[role]) {
-        sourceLabel = 'Personal surface material override'
-        resetPath = `materials.${role}`
+      resolvedValue =
+        control.id === 'material.tuning'
+          ? `${effMat} (blur ${appearance.materialTuning[role]?.blurPx ?? 'auto'}px, tint ${appearance.materialTuning[role]?.tintAlpha ?? 0.08})`
+          : effMat
+      if (matOrigin) {
+        sourceLabel = `${matOrigin.sourceLayer} (${matOrigin.sourceProfileId})`
+        scopeLabel = matOrigin.scopeLabel ?? 'All workspaces'
+      }
+      if (matOv?.[role] || control.id === 'material.tuning') {
+        resetPath =
+          control.id === 'material.tuning'
+            ? `materialTuning.${role}`
+            : `materials.${role}`
       }
       rendererSupport =
         effMat === 'liquid'
-          ? 'WebGL refractive bevel + shared theme field sampling + foreground DOM glyph isolation.'
+          ? 'WebGL refractive bevel + shared theme field sampling + 2D spatial contrast veil + foreground DOM glyph isolation.'
           : effMat === 'glass'
             ? env.backdropFilterSupported !== false
-              ? 'CSS frosted backdrop blur + linear-light local contrast compensation veil (WebGL refractive shader off).'
+              ? 'CSS frosted backdrop blur + 2D linear-light spatial contrast compensation veil (WebGL refractive shader off).'
               : 'Backdrop blur unsupported; adapted to opaque surface.'
             : 'Opaque / paper surface tokens.'
 
@@ -250,18 +276,25 @@ function describeControlResolution(
       break
     }
 
-    case 'background.kind':
-    case 'background.preset': {
+    case 'background.layers':
+    case 'background.depth':
+    case 'background.presetId': {
       const bf = appearance.backgroundFields
-      requestedValue = bf.presetId
+      requestedValue =
+        control.id === 'background.depth'
+          ? `${bf.dark.depth}`
+          : bf.presetId
       inheritedValue = 'deep-vertical'
-      resolvedValue = `${bf.presetId} (dark: ${bf.dark.kind}, light: ${bf.light.kind}, ${bf.dark.interpolationSpace})`
+      resolvedValue = `${bf.presetId} (dark: ${bf.dark.kind} @ depth ${bf.dark.depth}, light: ${bf.light.kind}, ${bf.dark.interpolationSpace})`
       if (overrides.backgroundField) {
         sourceLabel = 'Personal background field override'
-        resetPath = 'backgroundField'
+        resetPath =
+          control.id === 'background.depth'
+            ? 'backgroundField.depth'
+            : 'backgroundField'
       }
       rendererSupport =
-        'Shared field description sampled identically by the workspace sheet, WebGL liquid glass, and local contrast compensation.'
+        'Shared field description sampled identically by the workspace sheet, WebGL liquid glass, and 2D local contrast compensation.'
       break
     }
 
@@ -304,14 +337,70 @@ export function PropertyInspectPanel({
   selectedControlId?: string | null
   onSelectControl?: (controlId: string) => void
 }) {
-  const appearance = useAppearance((s) => s.appearance)
+  const preset = useAppearance((s) => s.preset)
   const overrides = useAppearance((s) => s.overrides)
+  const customProfiles = useAppearance((s) => s.customProfiles)
+  const environment = useAppearance((s) => s.environment)
+  const safeMode = useAppearance((s) => s.safeMode)
+  const activeWorkspaceId = useAppearance((s) => s.activeWorkspaceId)
   const resetOverrideKey = useAppearance((s) => s.resetOverrideKey)
 
   const targetId = useCustomizeUi((s) => s.targetId)
   const targetElement = useCustomizeUi((s) => s.targetElement)
+  const scopeLevel = useCustomizeUi((s) => s.scopeLevel)
+  const workspaceScopeKey = useCustomizeUi((s) => s.workspaceScopeKey)
+  const surfaceFamilyScopeKey = useCustomizeUi((s) => s.surfaceFamilyScopeKey)
+  const instanceScopeKey = useCustomizeUi((s) => s.instanceScopeKey)
   const storeControlId = useCustomizeUi((s) => s.inspectControlId)
   const setInspectControl = useCustomizeUi((s) => s.inspectControl)
+
+  const activeScope = useMemo(
+    () =>
+      resolveActiveCustomizeScope({
+        scopeLevel,
+        targetId,
+        workspaceScopeKey,
+        surfaceFamilyScopeKey,
+        instanceScopeKey,
+        activeWorkspaceId,
+      }),
+    [
+      scopeLevel,
+      targetId,
+      workspaceScopeKey,
+      surfaceFamilyScopeKey,
+      instanceScopeKey,
+      activeWorkspaceId,
+    ],
+  )
+
+  const targetContext = useMemo(
+    () =>
+      resolveCustomizeTargetContext({
+        targetId,
+        workspaceScopeKey,
+        surfaceFamilyScopeKey,
+        instanceScopeKey,
+        activeWorkspaceId,
+      }),
+    [
+      targetId,
+      workspaceScopeKey,
+      surfaceFamilyScopeKey,
+      instanceScopeKey,
+      activeWorkspaceId,
+    ],
+  )
+
+  const appearance = useMemo(
+    () =>
+      resolveAppearance({ preset, overrides }, customProfiles, {
+        environment,
+        safeMode,
+        ...targetContext,
+      }),
+    [preset, overrides, customProfiles, environment, safeMode, targetContext],
+  )
 
   const activeControlId = selectedControlId ?? storeControlId ?? 'type.humanFamily'
   const control =
@@ -469,9 +558,9 @@ export function PropertyInspectPanel({
           <Button
             size="sm"
             variant="outline"
-            onClick={() => resetOverrideKey(details.resetPath!)}
+            onClick={() => resetOverrideKey(details.resetPath!, activeScope)}
           >
-            Reset property to parent
+            Reset property ({activeScope.label ?? activeScope.level})
           </Button>
         ) : null}
       </div>

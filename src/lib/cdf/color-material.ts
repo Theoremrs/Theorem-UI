@@ -440,6 +440,13 @@ export function contrastRatioSrgb(a: EncodedRgb, b: EncodedRgb): number {
   )
 }
 
+export function linearContrastRatio(a: LinearRgb, b: LinearRgb): number {
+  return contrastRatioLuminance(
+    relativeLuminanceLinear(a),
+    relativeLuminanceLinear(b),
+  )
+}
+
 export function quantizeEncodedRgb8([r, g, b]: EncodedRgb): EncodedRgb {
   return [
     Math.round(Math.min(1, Math.max(0, r)) * 255) / 255,
@@ -675,6 +682,269 @@ export function stepAdaptiveVeilHysteresis(params: {
   }
   const eased = previousAlpha - (previousAlpha - floor) * relaxFactor
   return Math.abs(eased - floor) < 0.004 ? floor : eased
+}
+
+export type ContrastVeil2DInput = {
+  cols: number
+  rows: number
+  foregroundEncodedSrgb: EncodedRgb
+  veilEncodedSrgb: EncodedRgb
+  targetContrast?: number
+  minimumContrast?: number
+  minAlpha: number
+  maxAlpha?: number
+  previousAlphas?: Float32Array | readonly number[]
+  smoothingSigmaCells?: number
+  dilationRadiusCells?: number
+  sampleBackdropAt: (
+    uSurface: number,
+    vSurface: number,
+    col: number,
+    row: number,
+  ) => EncodedRgb
+}
+
+export type ContrastVeil2DResult = {
+  cols: number
+  rows: number
+  requiredAlphas: Float32Array
+  smoothedAlphas: Float32Array
+  appliedAlphas: Float32Array
+  minAppliedAlpha: number
+  maxAppliedAlpha: number
+  meanAppliedAlpha: number
+  worstPostRepairContrast: number
+  isUniform: boolean
+}
+
+/**
+ * Continuous two-dimensional spatial optical contrast compensation solver (C13-07, C13-08):
+ * 1. Samples the 2D local backdrop at `(col, row)` over `[0, 1]^2` and solves exact linear-light
+ *    per-cell required alpha `alpha_req(x, y)`.
+ * 2. Applies 2D Chebyshev max-dilation of radius `dilationRadiusCells` so bright/clashing edges
+ *    never bleed under adjacent glyph strokes.
+ * 3. Applies separable 2D Gaussian convolution (`sigma = smoothingSigmaCells`, clamped edges).
+ * 4. Enforces a monotone contrast-preserving clamp `max(alpha_req, alpha_gauss)` so spatial
+ *    smoothing never reduces protection below any cell's contrast floor while smoothly tapering
+ *    in both X and Y into safe regions.
+ * 5. Applies per-cell temporal hysteresis (`stepAdaptiveVeilHysteresis`) when `previousAlphas`
+ *    is supplied, preserving immediate protection and steady-state contrast targets.
+ */
+export function compute2dContrastVeilGrid(
+  input: ContrastVeil2DInput,
+): ContrastVeil2DResult {
+  const cols = Math.max(2, Math.min(64, Math.round(input.cols)))
+  const rows = Math.max(2, Math.min(64, Math.round(input.rows)))
+  const count = cols * rows
+  const targetContrast = input.targetContrast ?? 7
+  const minimumContrast = input.minimumContrast ?? 4.5
+  const minAlpha = Math.min(1, Math.max(0, input.minAlpha))
+  const maxAlpha = Math.min(1, Math.max(minAlpha, input.maxAlpha ?? 0.94))
+  const sigma = Math.max(0, input.smoothingSigmaCells ?? 1.15)
+  const dilationRadius = Math.max(
+    0,
+    Math.min(4, Math.round(input.dilationRadiusCells ?? 1)),
+  )
+
+  const fgLin: LinearRgb = [
+    srgbEncodedChannelToLinear(input.foregroundEncodedSrgb[0]),
+    srgbEncodedChannelToLinear(input.foregroundEncodedSrgb[1]),
+    srgbEncodedChannelToLinear(input.foregroundEncodedSrgb[2]),
+  ]
+
+  const requiredAlphas = new Float32Array(count)
+  const backdrops: EncodedRgb[] = new Array<EncodedRgb>(count)
+
+  for (let row = 0; row < rows; row++) {
+    const vSurface = rows === 1 ? 0.5 : row / (rows - 1)
+    const rowOffset = row * cols
+    for (let col = 0; col < cols; col++) {
+      const uSurface = cols === 1 ? 0.5 : col / (cols - 1)
+      const idx = rowOffset + col
+      const backdrop = input.sampleBackdropAt(uSurface, vSurface, col, row)
+      backdrops[idx] = backdrop
+      const repair = computeLocalContrastRepair({
+        foregroundEncodedSrgb: input.foregroundEncodedSrgb,
+        backdropEncodedSrgb: backdrop,
+        veilEncodedSrgb: input.veilEncodedSrgb,
+        targetContrast,
+        minimumContrast,
+        minAlpha,
+      })
+      let req = Math.min(maxAlpha, Math.max(minAlpha, repair.appliedAlpha))
+      // Protect against Float32 downward rounding on borderline target-contrast cells.
+      if (!repair.infeasible && repair.requiredAlpha > minAlpha && req < maxAlpha) {
+        const rounded = Math.fround(req)
+        const comp = compositeLinearPremultiplied(
+          input.veilEncodedSrgb,
+          rounded,
+          backdrop,
+        )
+        if (linearContrastRatio(fgLin, comp.linearSrgb) < targetContrast) {
+          req = Math.min(maxAlpha, req + 1e-4)
+        }
+      }
+      requiredAlphas[idx] = req
+    }
+  }
+
+  // Step 2: Separable 2D Chebyshev max-dilation of radius `dilationRadius`
+  let dilated: Float32Array
+  if (dilationRadius > 0) {
+    const dilH = new Float32Array(count)
+    for (let row = 0; row < rows; row++) {
+      const rowOffset = row * cols
+      for (let col = 0; col < cols; col++) {
+        let best = requiredAlphas[rowOffset + col] ?? minAlpha
+        const cStart = Math.max(0, col - dilationRadius)
+        const cEnd = Math.min(cols - 1, col + dilationRadius)
+        for (let cc = cStart; cc <= cEnd; cc++) {
+          const val = requiredAlphas[rowOffset + cc] ?? minAlpha
+          if (val > best) best = val
+        }
+        dilH[rowOffset + col] = best
+      }
+    }
+    dilated = new Float32Array(count)
+    for (let row = 0; row < rows; row++) {
+      const rStart = Math.max(0, row - dilationRadius)
+      const rEnd = Math.min(rows - 1, row + dilationRadius)
+      for (let col = 0; col < cols; col++) {
+        let best = dilH[row * cols + col] ?? minAlpha
+        for (let rr = rStart; rr <= rEnd; rr++) {
+          const val = dilH[rr * cols + col] ?? minAlpha
+          if (val > best) best = val
+        }
+        dilated[row * cols + col] = best
+      }
+    }
+  } else {
+    dilated = requiredAlphas
+  }
+
+  // Step 3: Separable 2D Gaussian convolution with clamped-edge boundaries
+  let gauss: Float32Array
+  if (sigma > 1e-4) {
+    const radius = Math.max(1, Math.ceil(2.5 * sigma))
+    const kLen = 2 * radius + 1
+    const kernel = new Float64Array(kLen)
+    const invTwoSigmaSq = 1 / (2 * sigma * sigma)
+    let sum = 0
+    for (let d = -radius; d <= radius; d++) {
+      const w = Math.exp(-(d * d) * invTwoSigmaSq)
+      kernel[d + radius] = w
+      sum += w
+    }
+    for (let i = 0; i < kLen; i++) {
+      kernel[i] = (kernel[i] ?? 0) / sum
+    }
+
+    const temp = new Float32Array(count)
+    for (let row = 0; row < rows; row++) {
+      const rowOffset = row * cols
+      for (let col = 0; col < cols; col++) {
+        let acc = 0
+        for (let d = -radius; d <= radius; d++) {
+          const cc = col + d < 0 ? 0 : col + d >= cols ? cols - 1 : col + d
+          acc += (dilated[rowOffset + cc] ?? minAlpha) * (kernel[d + radius] ?? 0)
+        }
+        temp[rowOffset + col] = acc
+      }
+    }
+
+    gauss = new Float32Array(count)
+    for (let row = 0; row < rows; row++) {
+      const rowOffset = row * cols
+      for (let col = 0; col < cols; col++) {
+        let acc = 0
+        for (let d = -radius; d <= radius; d++) {
+          const rr = row + d < 0 ? 0 : row + d >= rows ? rows - 1 : row + d
+          acc += (temp[rr * cols + col] ?? minAlpha) * (kernel[d + radius] ?? 0)
+        }
+        gauss[rowOffset + col] = acc
+      }
+    }
+  } else {
+    gauss = dilated
+  }
+
+  // Step 4: Monotone contrast-preserving clamp (`smoothed >= required` everywhere)
+  const smoothedAlphas = new Float32Array(count)
+  for (let i = 0; i < count; i++) {
+    const req = requiredAlphas[i] ?? minAlpha
+    const sm = gauss[i] ?? minAlpha
+    smoothedAlphas[i] = Math.min(maxAlpha, Math.max(req, sm))
+  }
+
+  // Step 5: Per-cell temporal hysteresis when `previousAlphas` length matches
+  const appliedAlphas = new Float32Array(count)
+  const hasPrev =
+    input.previousAlphas !== undefined && input.previousAlphas.length === count
+
+  if (!hasPrev) {
+    appliedAlphas.set(smoothedAlphas)
+  } else {
+    const prevArr = input.previousAlphas!
+    for (let i = 0; i < count; i++) {
+      const req = requiredAlphas[i] ?? minAlpha
+      const target = smoothedAlphas[i] ?? req
+      const prev = Math.min(maxAlpha, Math.max(minAlpha, prevArr[i] ?? minAlpha))
+      const hyst = stepAdaptiveVeilHysteresis({
+        previousAlpha: prev,
+        targetAlpha: target,
+        hardMinimumAlpha: req,
+      })
+      let applied = Math.min(maxAlpha, Math.max(minAlpha, hyst))
+      if (applied < req) {
+        const comp = compositeLinearPremultiplied(
+          input.veilEncodedSrgb,
+          applied,
+          backdrops[i]!,
+        )
+        const cr = linearContrastRatio(fgLin, comp.linearSrgb)
+        if (cr < minimumContrast || cr < targetContrast - 0.15) {
+          applied = req
+        }
+      }
+      appliedAlphas[i] = Math.max(req, applied)
+    }
+  }
+
+  // Step 6: Compute summary statistics and exact worst post-repair linear contrast
+  let minAppliedAlpha = Number.POSITIVE_INFINITY
+  let maxAppliedAlpha = Number.NEGATIVE_INFINITY
+  let sumApplied = 0
+  let worstPostRepairContrast = Number.POSITIVE_INFINITY
+
+  for (let i = 0; i < count; i++) {
+    const a = appliedAlphas[i] ?? minAlpha
+    if (a < minAppliedAlpha) minAppliedAlpha = a
+    if (a > maxAppliedAlpha) maxAppliedAlpha = a
+    sumApplied += a
+
+    const comp = compositeLinearPremultiplied(
+      input.veilEncodedSrgb,
+      a,
+      backdrops[i]!,
+    )
+    const cr = linearContrastRatio(fgLin, comp.linearSrgb)
+    if (cr < worstPostRepairContrast) {
+      worstPostRepairContrast = cr
+    }
+  }
+
+  return {
+    cols,
+    rows,
+    requiredAlphas,
+    smoothedAlphas,
+    appliedAlphas,
+    minAppliedAlpha,
+    maxAppliedAlpha,
+    meanAppliedAlpha: sumApplied / count,
+    worstPostRepairContrast,
+    isUniform: maxAppliedAlpha - minAppliedAlpha < 0.004,
+  }
 }
 
 export type CornerCurveKind =

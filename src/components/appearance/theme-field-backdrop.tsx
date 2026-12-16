@@ -29,16 +29,24 @@ export function ThemeFieldBackdrop() {
   const palette = useAppearance((s) => s.appearance.palette)
   const preset = useAppearance((s) => s.appearance.preset)
   const safeMode = useAppearance((s) => s.appearance.safeMode)
+  const canvasMaterial = useAppearance((s) => s.appearance.materials.canvas)
+  const hasExplicitBgOverride = useAppearance(
+    (s) => s.overrides.backgroundField !== undefined,
+  )
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
   const mode = resolvedTheme === 'dark' ? 'dark' : 'light'
   const field = backgroundFields[mode]
 
-  // Paint canvas whenever the field uses OKLab multistop, radial glow lobes, custom angles, or non-1 depth.
+  // Paint canvas when not in safe mode, respecting flat Calm and custom palette defaults unless
+  // the user explicitly configured `overrides.backgroundField`, and whenever the field uses
+  // OKLab multistop, radial glow lobes, solid fills, non-default presets, or non-1 depth.
   const needsCanvasPaint =
     !safeMode &&
-    palette !== 'custom' &&
-    (field.kind === 'layered' ||
+    !(canvasMaterial === 'flat' && !hasExplicitBgOverride) &&
+    !(palette === 'custom' && !hasExplicitBgOverride) &&
+    (hasExplicitBgOverride ||
+      field.kind === 'layered' ||
       field.kind === 'multistop-linear' ||
       field.kind === 'solid' ||
       backgroundFields.presetId !== 'deep-vertical' ||
