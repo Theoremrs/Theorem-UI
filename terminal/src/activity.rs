@@ -1,5 +1,6 @@
 //! Ratatui presentation for Activity. Layout also supplies the browser's semantic overlay.
 use super::*;
+use ratatui::widgets::Padding;
 use serde::Serialize;
 
 const MIN_SPLIT_COLUMNS: u16 = 80;
@@ -110,12 +111,8 @@ impl Paint<'_, '_> {
         } else {
             theme.ink
         };
-        let ground = if control.pressed == Some(true) {
-            theme.selection
-        } else {
-            theme.raised
-        };
-        self.text(rect, text, foreground, ground);
+        // One ground for the whole drawer: a control is told by its brackets and ink, not a band.
+        self.text(rect, text, foreground, theme.bg);
         if rect.width > 0 && rect.height > 0 {
             self.layout.controls.push(Control {
                 bounds: self.bounds(rect),
@@ -148,7 +145,7 @@ fn draw_header(paint: &mut Paint<'_, '_>, rect: Rect, drawer: &Drawer) {
     ])
     .areas(top);
     let theme = paint.theme;
-    paint.text(title, " Agent activity", theme.heading, theme.raised);
+    paint.text(title, " Agent activity", theme.heading, theme.bg);
     if !drawer.expanded {
         let label = if drawer.right {
             "Show at the bottom"
@@ -221,16 +218,17 @@ fn draw_header(paint: &mut Paint<'_, '_>, rect: Rect, drawer: &Drawer) {
             control("profile", &identity.label, "header"),
         );
     } else {
-        paint.text(remainder, "", theme.ink, theme.raised);
+        paint.text(remainder, "", theme.ink, theme.bg);
     }
 }
 
 fn draw_index(paint: &mut Paint<'_, '_>, rect: Rect, drawer: &Drawer, scroll: usize) -> usize {
     let theme = paint.theme;
+    // No outline: the title row and a one-cell inset keep the inner area a border gave.
     let block = Block::new()
-        .title(" Work ")
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.line));
+        .title(Line::styled(" Work ", Style::new().fg(theme.muted)))
+        .padding(Padding::new(1, 1, 0, 1))
+        .style(Style::new().bg(theme.bg));
     let area = block.inner(rect);
     paint.frame.render_widget(block, rect);
     if drawer.rows.is_empty() {
@@ -260,11 +258,8 @@ fn draw_index(paint: &mut Paint<'_, '_>, rect: Rect, drawer: &Drawer, scroll: us
         let [name, action] =
             Layout::horizontal([Constraint::Fill(1), Constraint::Length(area.width.min(10))])
                 .areas(row_rect);
-        let ground = if row.selected {
-            theme.selection
-        } else {
-            theme.bg
-        };
+        // The selected row is told by its › and accent ink, on the same ground as the rest.
+        let ground = theme.bg;
         let mut lines = vec![
             Line::styled(
                 format!(
@@ -318,8 +313,8 @@ fn draw_index(paint: &mut Paint<'_, '_>, rect: Rect, drawer: &Drawer, scroll: us
 fn draw_work(paint: &mut Paint<'_, '_>, rect: Rect, selected: Option<&Selected>) {
     let theme = paint.theme;
     let block = Block::new()
-        .borders(Borders::ALL)
-        .border_style(Style::new().fg(theme.line));
+        .padding(Padding::uniform(1))
+        .style(Style::new().bg(theme.bg));
     let area = block.inner(rect);
     paint.frame.render_widget(block, rect);
     let Some(selected) = selected else {
@@ -383,7 +378,7 @@ fn draw_work(paint: &mut Paint<'_, '_>, rect: Rect, selected: Option<&Selected>)
         " [Remove]",
         control("remove", "Remove from view", "work"),
     );
-    paint.text(rest, "", theme.ink, theme.raised);
+    paint.text(rest, "", theme.ink, theme.bg);
     paint.layout.work = paint.bounds(work);
     if let Some(message) = &selected.message {
         paint.text(work, &format!(" {message}"), theme.muted, theme.bg);
@@ -465,7 +460,7 @@ impl Drawn for Activity {
             // The page lifts the drawer with a shadow, so the outer edge is a one-cell inset
             // rather than a drawn outline. The inset keeps the same inner area a border did.
             let block = Block::new()
-                .padding(ratatui::widgets::Padding::uniform(1))
+                .padding(Padding::uniform(1))
                 .style(Style::new().bg(theme.bg).fg(theme.ink));
             let inner = block.inner(area);
             frame.render_widget(block, area);
