@@ -3,6 +3,8 @@ import { useThreadDisplayTitle } from '@/lib/theorem/thread-title'
 import type { SplitviewApi, SplitviewReadyEvent } from 'dockview-react'
 import { useParams } from '@tanstack/react-router'
 import { AgentComposer } from '@/components/canvas/agent-composer'
+import { CustomizeInspectorHost } from '@/components/appearance/customize-inspector'
+import { contextMenuHandlers } from '@/components/context-actions/context-actions'
 import { ContextActionsMenu } from '@/components/context-actions/context-menu'
 import { ContextPanel } from './sidebar'
 import { DockShell } from './dock'
@@ -521,7 +523,7 @@ function DesktopShell(route: DockRoute) {
       data-workspace-role={
         mode === 'notes' && !full ? workspaceRole : undefined
       }
-      className={`appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`}
+      className={`appearance-shell flex h-full min-w-0 flex-1 ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`}
     >
       <div className="appearance-docked-rail" data-appearance-width-role="rail">
         <Rail collapsible workspaceFull={full} />
@@ -629,6 +631,23 @@ function DesktopShell(route: DockRoute) {
     </div>
   )
 }
+const shellSurfaceContextHandlers = contextMenuHandlers((element) => {
+  if (element.closest('[data-customize-dock], [data-context-actions]')) {
+    return undefined
+  }
+  const selectedText =
+    typeof window !== 'undefined'
+      ? window.getSelection()?.toString().trim() || undefined
+      : undefined
+  return {
+    origin: 'surface',
+    sources: [],
+    records: [],
+    quote: selectedText,
+    domElement: element,
+  }
+})
+
 /** Rail, panel, conversation and artifacts. Mounted inside TheoremRuntimeProvider. */
 export function ChatShell({
   projectId,
@@ -638,8 +657,12 @@ export function ChatShell({
   threadId: string | undefined
 }) {
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-rail text-ink">
+    <div
+      className="flex h-dvh w-full overflow-hidden bg-rail text-ink"
+      {...shellSurfaceContextHandlers}
+    >
       <DesktopShell projectId={projectId} threadId={threadId} />
+      <CustomizeInspectorHost />
       {/* The real composer's element moves here (composer-float.tsx) while a
           focused artifact owns the workspace: above the runtime stage, below
           menus and drawers, at the workspace's foot. Outside the conversation's

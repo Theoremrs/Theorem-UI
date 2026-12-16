@@ -12,6 +12,7 @@ import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 
 import { SignInReturn } from '@/components/connections/sign-in-return'
+import { SafeAppearanceBanner } from '@/components/appearance/safe-appearance-banner'
 import { MotionRoot } from '@/components/motion'
 import { getDesktopHost, isDesktopDocument } from '@/lib/desktop/host'
 import { reportUnsaved } from '@/lib/desktop/unsaved'
@@ -95,6 +96,7 @@ function RootDocument({ children }: { children: ReactNode }) {
           disableTransitionOnChange
         >
           <MotionRoot />
+          <SafeAppearanceBanner />
           {/* A sign-in the person was sent back from is finished on whatever page they return to. */}
           <SignInReturn />
           {children}

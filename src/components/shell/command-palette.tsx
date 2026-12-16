@@ -36,6 +36,8 @@ import { cn } from '@/lib/utils'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
 import { useAgentProfileDialog } from '@/components/agent/agent-profile-dialog'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
+import { useCustomizeUi } from '@/components/appearance/customize-store'
+import { useAppearance } from '@/lib/appearance'
 import { useShell } from './shell-state'
 import {
   displayKey,
@@ -331,6 +333,101 @@ function useGroups(
               run: go(path),
             })),
           ),
+        ],
+      },
+      {
+        label: 'Appearance',
+        items: [
+          {
+            id: 'appearance:customize-this',
+            label: 'Customize this',
+            hint: 'Focused element',
+            keywords:
+              'customize this appearance inspector corners squircle font glass liquid gradient',
+            Mark: Icon.Layout,
+            run: () => {
+              const origin = useCommandPalette.getState().origin
+              useCommandPalette.setState({
+                afterClose: () =>
+                  useCustomizeUi.getState().openCustomizeForElement(origin, {
+                    returnFocus: origin,
+                    tab: 'controls',
+                  }),
+              })
+              close()
+            },
+          },
+          {
+            id: 'appearance:customize-composer',
+            label: 'Customize composer & draft',
+            keywords:
+              'composer draft squircle round square radius glass liquid lines budget manrope',
+            Mark: Icon.Layout,
+            run: () => {
+              const origin = useCommandPalette.getState().origin
+              useCommandPalette.setState({
+                afterClose: () =>
+                  useCustomizeUi
+                    .getState()
+                    .openCustomizeForTargetId('composer', {
+                      returnFocus: origin,
+                      tab: 'controls',
+                    }),
+              })
+              close()
+            },
+          },
+          {
+            id: 'appearance:customize-typography',
+            label: 'Customize typography & fonts',
+            keywords:
+              'fonts typography ibm plex sans manrope inter paper mono measure rhythm detach link',
+            Mark: Icon.Article,
+            run: () => {
+              const origin = useCommandPalette.getState().origin
+              useCommandPalette.setState({
+                afterClose: () =>
+                  useCustomizeUi
+                    .getState()
+                    .openCustomizeForTargetId('assistant-response', {
+                      returnFocus: origin,
+                      tab: 'controls',
+                      group: 'type',
+                    }),
+              })
+              close()
+            },
+          },
+          {
+            id: 'appearance:inspect',
+            label: 'Inspect appearance property',
+            keywords:
+              'inspect appearance provenance inherited resolved font italic capability',
+            Mark: Icon.Layout,
+            run: () => {
+              const origin = useCommandPalette.getState().origin
+              useCommandPalette.setState({
+                afterClose: () =>
+                  useCustomizeUi.getState().openCustomizeForElement(origin, {
+                    returnFocus: origin,
+                    tab: 'inspect',
+                  }),
+              })
+              close()
+            },
+          },
+          {
+            id: 'appearance:safe-mode',
+            label: 'Toggle Safe Appearance Mode',
+            hint: 'Ctrl+Shift+Alt+R',
+            keywords: 'safe appearance recovery reset broken css',
+            Mark: Icon.Layout,
+            run: () => {
+              const cur = useAppearance.getState().safeMode
+              useAppearance.getState().setSafeAppearanceMode(!cur)
+              close()
+            },
+          },
         ],
       },
       {

@@ -10,8 +10,8 @@ import type { ObjectEntry } from '@/lib/objects/library'
  * action needs to act on the same thing.
  */
 export type ContextTarget = {
-  /** Where it was opened: `page` text, a `collection` record in a page, a `library` record, a `canvas` card or the canvas itself. */
-  origin: 'page' | 'collection' | 'library' | 'canvas'
+  /** Where it was opened: `page` text, a `collection` record in a page, a `library` record, a `canvas` card or the canvas itself, or a `surface` element for Customize/Inspect. */
+  origin: 'page' | 'collection' | 'library' | 'canvas' | 'surface'
   /** Documents, each at the revision it was seen at, narrowed to a quote when text was selected. */
   sources: CanvasSource[]
   /** Records, each at the revision it was seen at. */
@@ -26,14 +26,17 @@ export type ContextTarget = {
   scope?: { collection: string; view: string }
   /** A canvas point, where a canvas result is placed. */
   at?: { x: number; y: number }
+  /** The specific DOM element under the pointer or keyboard focus (for Customize this & Inspect). */
+  domElement?: Element | null
 }
 
-export type ContextGroup = 'edit' | 'connect' | 'theorem'
+export type ContextGroup = 'edit' | 'connect' | 'theorem' | 'appearance'
 
 export const GROUP_LABEL: Record<ContextGroup, string> = {
   edit: 'Edit',
   connect: 'Connect',
   theorem: 'Work with Theorem',
+  appearance: 'Appearance',
 }
 
 /** What a menu item does, given the request it was opened with. */
@@ -88,7 +91,7 @@ export function registerContextAction(action: ContextAction) {
     })
 }
 
-/** The actions offered for a target, by group in Edit, Connect, Theorem order. */
+/** The actions offered for a target, by group in Edit, Connect, Theorem, Appearance order. */
 export function actionsFor(
   actions: ReadonlyMap<string, ContextAction>,
   target: ContextTarget,
@@ -97,6 +100,7 @@ export function actionsFor(
     edit: [],
     connect: [],
     theorem: [],
+    appearance: [],
   }
   for (const action of actions.values())
     if (action.applies(target)) groups[action.group].push(action)
@@ -161,7 +165,7 @@ export function contextMenuHandlers(
     const active = document.activeElement
     useContextMenu.getState().open({
       anchor: anchor ?? keyboardAnchor(element),
-      target,
+      target: target.domElement !== undefined ? target : { ...target, domElement: element },
       restore: active instanceof HTMLElement ? active : null,
     })
     return true

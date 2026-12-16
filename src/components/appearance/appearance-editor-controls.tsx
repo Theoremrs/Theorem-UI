@@ -1,0 +1,2540 @@
+// SOURCING: SPEC-THEOREM-UI-CUSTOMIZATION-1.3 §3 (C13-01, C13-02, C13-03, C13-04).
+// Single shared appearance editor mounted in BOTH `Settings → Appearance` and the
+// `Customize this` outer-right inspector / narrow-screen sheet.
+// - Never duplicates settings state: every read and write goes through `useAppearance`.
+// - Exposes all 9 mandatory C13-02 control groups (Everyday + Advanced), search, scope selector,
+//   numeric inputs paired with native `<input type="range">` sliders, per-property & per-group
+//   reset, reversible factory reset, transactional preview (Undo, Redo, Compare with saved,
+//   Cancel, Save), profile gallery (Duplicate, Rename, Delete, Import with Rederive diff,
+//   Export in profile-only / palette-only / full-backup formats), revision history restore,
+//   pin-conflict one-click repair, and authorized agent proposal review.
+
+import { useTheme } from 'next-themes'
+import { useMemo, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/coss/switch'
+import { Textarea } from '@/components/coss/textarea'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/coss/segmented-control'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { MATERIALS, PALETTES } from '@/lib/appearance-policy'
+import type { Material, SurfaceRole } from '@/lib/appearance-policy'
+import {
+  detectPalettePinConflicts,
+  useAppearance,
+} from '@/lib/appearance'
+import type { CornerRoleKey } from '@/lib/appearance'
+import {
+  BUILTIN_CDF_PROFILES,
+  BUILTIN_THEME_FIELD_PRESETS,
+  CDF13_CONTROL_GROUPS,
+  TYPOGRAPHY_LEAF_METADATA,
+  computeResolvedProfileDiff,
+  exportPortableCdfProfileBundle,
+  resolveCdfProfile,
+} from '@/lib/cdf'
+import type {
+  CdfControlGroup,
+  CdfProfileRecord,
+  CornerShapeKind,
+  ThemeFieldDescription,
+  ThemeFieldPresetId,
+  TypographyLeafRole,
+} from '@/lib/cdf'
+import {
+  CUSTOMIZE_TARGET_LIST,
+  CUSTOMIZE_TARGETS,
+  useCustomizeUi,
+} from './customize-store'
+import type {
+  CustomizeScopeLevel,
+  CustomizeTargetId,
+  OpticalDiagnosticMode,
+} from './customize-store'
+import { PropertyInspectPanel } from './property-inspect-panel'
+
+const FONT_CHOICES_SANS = [
+  'IBM Plex Sans',
+  'Manrope',
+  'Inter',
+] as const
+
+const FONT_CHOICES_MONO = ['Paper Mono'] as const
+
+const GROUP_SEARCH_KEYWORDS: Readonly<Record<CdfControlGroup, string>> = {
+  type: 'font typeface family ibm plex manrope inter paper mono scale size weight line height tracking detach link role notes menu draft response sent code',
+  reading:
+    'reading width measure comfortable wide custom characters paragraph rhythm section spacing list indent code wrap diagram width',
+  color:
+    'color theme light dark system palette accent contrast ink pin semantic roles',
+  background:
+    'background gradient solid vertical oklab multistop layered radial lobe glow angle depth stops',
+  corners:
+    'corners shape square round squircle radius exponent curvature border composer',
+  material:
+    'material surface flat paper glass liquid frosted blur refraction tint transmission grain shadow',
+  geometry:
+    'geometry density compact comfortable touch layout sidecar composer lines budget width navigation sidebar inspector control icon',
+  motion:
+    'motion animation reduced system off tempo send reading open drag',
+  'reading-aloud':
+    'reading aloud speech voice narration follow highlight sentence word speed opacity margin mermaid diagram code',
+}
+
+function RangeAndNumber({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step,
+  unit,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: number
+  min: number
+  max: number
+  step: number
+  unit?: string
+  onChange: (next: number) => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <input
+        id={`${id}-range`}
+        type="range"
+        aria-label={`${label} slider`}
+        min={min}
+        max={max}
+        step={step}
+        value={Number.isFinite(value) ? value : min}
+        onChange={(e) => {
+          const v = Number(e.currentTarget.value)
+          if (Number.isFinite(v)) onChange(v)
+        }}
+        className="h-2 w-28 accent-redwood cursor-pointer"
+      />
+      <input
+        id={`${id}-number`}
+        type="number"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={Number.isFinite(value) ? Number(value.toFixed(3)) : min}
+        onChange={(e) => {
+          const raw = e.currentTarget.value
+          if (raw === '') return
+          const v = Number(raw)
+          if (Number.isFinite(v)) {
+            onChange(Math.min(max, Math.max(min, v)))
+          }
+        }}
+        className="w-20 rounded-md border border-control bg-background px-2 py-1 text-right text-xs text-ink"
+      />
+      {unit ? (
+        <span data-appearance-recipe="metadata" className="text-ink-muted">
+          {unit}
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+function ControlRowHeader({
+  title,
+  description,
+  inspectId,
+  onInspect,
+  resetPath,
+}: {
+  title: string
+  description?: string
+  inspectId?: string
+  onInspect: (controlId: string) => void
+  resetPath?: string
+}) {
+  const resetOverrideKey = useAppearance((s) => s.resetOverrideKey)
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span data-appearance-recipe="ui.label" className="font-medium text-ink">
+          {title}
+        </span>
+        {inspectId ? (
+          <button
+            type="button"
+            aria-label={`Inspect ${title}`}
+            onClick={() => onInspect(inspectId)}
+            className="rounded px-1.5 py-0.5 text-[11px] text-ink-muted hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            Inspect
+          </button>
+        ) : null}
+        {resetPath ? (
+          <button
+            type="button"
+            aria-label={`Reset ${title}`}
+            onClick={() => resetOverrideKey(resetPath)}
+            className="rounded px-1.5 py-0.5 text-[11px] text-redwood-ink hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            Reset
+          </button>
+        ) : null}
+      </div>
+      {description ? (
+        <p data-appearance-recipe="metadata" className="mt-0.5 text-ink-muted">
+          {description}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+export function AppearanceEditorControls({
+  compact = false,
+  showTargetJump = true,
+}: {
+  compact?: boolean
+  showTargetJump?: boolean
+}) {
+  const { theme, resolvedTheme, setTheme } = useTheme()
+  const appearance = useAppearance((s) => s.appearance)
+  const overrides = useAppearance((s) => s.overrides)
+  const customProfiles = useAppearance((s) => s.customProfiles)
+  const previewTx = useAppearance((s) => s.previewTransaction)
+  const conflictNotice = useAppearance((s) => s.conflictNotice)
+  const storageError = useAppearance((s) => s.storageError)
+  const revisionHistory = useAppearance((s) => s.revisionHistory)
+  const agentProposals = useAppearance((s) => s.agentProposals)
+
+  const selectPreset = useAppearance((s) => s.selectPreset)
+  const selectCdfProfile = useAppearance((s) => s.selectCdfProfile)
+  const setOverrides = useAppearance((s) => s.setOverrides)
+  const setTypographyParent = useAppearance((s) => s.setTypographyParent)
+  const setTypographyLeafRole = useAppearance((s) => s.setTypographyLeafRole)
+  const resetOverrideKey = useAppearance((s) => s.resetOverrideKey)
+  const resetControlGroup = useAppearance((s) => s.resetControlGroup)
+  const factoryReset = useAppearance((s) => s.factoryReset)
+  const beginPreview = useAppearance((s) => s.beginPreview)
+  const undoPreview = useAppearance((s) => s.undoPreview)
+  const redoPreview = useAppearance((s) => s.redoPreview)
+  const setCompareWithSaved = useAppearance((s) => s.setCompareWithSaved)
+  const commitPreview = useAppearance((s) => s.commitPreview)
+  const cancelPreview = useAppearance((s) => s.cancelPreview)
+  const restoreRevision = useAppearance((s) => s.restoreRevision)
+  const restoreLastKnownGood = useAppearance((s) => s.restoreLastKnownGood)
+  const duplicateProfile = useAppearance((s) => s.duplicateProfile)
+  const renameCustomProfile = useAppearance((s) => s.renameCustomProfile)
+  const deleteCustomProfile = useAppearance((s) => s.deleteCustomProfile)
+  const importCdfProfile = useAppearance((s) => s.importCdfProfile)
+  const previewAgentProposal = useAppearance((s) => s.previewAgentProposal)
+  const applyAgentProposal = useAppearance((s) => s.applyAgentProposal)
+  const rejectAgentProposal = useAppearance((s) => s.rejectAgentProposal)
+
+  const targetId = useCustomizeUi((s) => s.targetId)
+  const activeGroup = useCustomizeUi((s) => s.activeGroup)
+  const searchQuery = useCustomizeUi((s) => s.searchQuery)
+  const showAdvanced = useCustomizeUi((s) => s.showAdvanced)
+  const scopeLevel = useCustomizeUi((s) => s.scopeLevel)
+  const opticalDiagnostic = useCustomizeUi((s) => s.opticalDiagnostic)
+  const legacyGradientComparison = useCustomizeUi(
+    (s) => s.legacyGradientComparison,
+  )
+  const setActiveGroup = useCustomizeUi((s) => s.setActiveGroup)
+  const setSearchQuery = useCustomizeUi((s) => s.setSearchQuery)
+  const setShowAdvanced = useCustomizeUi((s) => s.setShowAdvanced)
+  const setScopeLevel = useCustomizeUi((s) => s.setScopeLevel)
+  const openCustomizeForTargetId = useCustomizeUi(
+    (s) => s.openCustomizeForTargetId,
+  )
+  const setOpticalDiagnostic = useCustomizeUi((s) => s.setOpticalDiagnostic)
+  const setLegacyGradientComparison = useCustomizeUi(
+    (s) => s.setLegacyGradientComparison,
+  )
+
+  const [inlineInspectId, setInlineInspectId] = useState<string | null>(null)
+  const [customMainInput, setCustomMainInput] = useState('')
+  const [customHumanInput, setCustomHumanInput] = useState('')
+  const [dupLabel, setDupLabel] = useState('')
+  const [renameLabel, setRenameLabel] = useState('')
+  const [exportFormat, setExportFormat] = useState<
+    'profile-only' | 'palette-only' | 'full-backup'
+  >('profile-only')
+  const [importDraft, setImportDraft] = useState('')
+  const [importStatus, setImportStatus] = useState<string | null>(null)
+  const [editBgMode, setEditBgMode] = useState<'light' | 'dark'>(
+    resolvedTheme === 'dark' ? 'dark' : 'light',
+  )
+
+  const { isCopied, copyToClipboard } = useCopyToClipboard()
+  const targetDef = CUSTOMIZE_TARGETS[targetId]
+  const typo = appearance.cdfProfile.typographyHierarchy
+
+  const handleInspect = (controlId: string) => {
+    if (compact) {
+      useCustomizeUi.getState().inspectControl(controlId)
+    } else {
+      setInlineInspectId((cur) => (cur === controlId ? null : controlId))
+    }
+  }
+
+  // Personal changes summary list (`C13-01`: "a visible list of personal changes")
+  const personalChanges = useMemo(() => {
+    const entries: Array<{ path: string; summary: string }> = []
+    for (const [k, v] of Object.entries(overrides)) {
+      if (v === undefined) continue
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const subKeys = Object.keys(v as object)
+        if (subKeys.length > 0) {
+          entries.push({
+            path: k,
+            summary: `${k} (${subKeys.join(', ')})`,
+          })
+        }
+      } else {
+        entries.push({ path: k, summary: `${k}: ${String(v)}` })
+      }
+    }
+    return entries
+  }, [overrides])
+
+  // Pin conflict diagnostics (`C13-03`, `V09`)
+  const pinConflicts = useMemo(() => {
+    const pins = overrides.customPalette?.recipe?.pins
+    if (!pins) return []
+    return detectPalettePinConflicts(pins)
+  }, [overrides.customPalette])
+
+  // Profile gallery entries
+  const allProfiles = useMemo<Record<string, CdfProfileRecord>>(
+    () => ({
+      ...BUILTIN_CDF_PROFILES,
+      ...customProfiles,
+    }),
+    [customProfiles],
+  )
+  const activeProfileLabel =
+    allProfiles[appearance.cdfProfileId]?.label ?? appearance.cdfProfileId
+
+  // Rederive diff preview for importDraft if valid JSON profile
+  const importDiffPreview = useMemo(() => {
+    if (!importDraft.trim()) return null
+    try {
+      const parsed = JSON.parse(importDraft)
+      const candRecord = parsed?.profile ?? parsed
+      if (!candRecord || typeof candRecord.id !== 'string') return null
+      const nextResolved = resolveCdfProfile({
+        profileId: candRecord.id,
+        registry: { ...allProfiles, [candRecord.id]: candRecord },
+      })
+      return computeResolvedProfileDiff(appearance.cdfProfile, nextResolved)
+    } catch {
+      return null
+    }
+  }, [importDraft, allProfiles, appearance.cdfProfile])
+
+  const visibleGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) {
+      return compact
+        ? CDF13_CONTROL_GROUPS.filter((g) => g.id === activeGroup)
+        : CDF13_CONTROL_GROUPS
+    }
+    return CDF13_CONTROL_GROUPS.filter(
+      (g) =>
+        g.label.toLowerCase().includes(q) ||
+        g.summary.toLowerCase().includes(q) ||
+        GROUP_SEARCH_KEYWORDS[g.id].includes(q),
+    )
+  }, [searchQuery, compact, activeGroup])
+
+  const activeBgField: ThemeFieldDescription =
+    appearance.backgroundFields[editBgMode]
+
+  const updateActiveBgField = (next: ThemeFieldDescription) => {
+    setOverrides({
+      backgroundField: {
+        presetId: 'custom',
+        [editBgMode]: next,
+      },
+    })
+  }
+
+  const pendingProposals = agentProposals.filter(
+    (p) => p.status === 'pending' || p.status === 'previewing',
+  )
+
+  return (
+    <div
+      data-appearance-unified-editor=""
+      className="flex min-w-0 flex-col gap-4"
+    >
+      {/* 1. Transactional Preview Bar (C13-04: volatile preview, undo/redo, compare, cancel, save) */}
+      <div
+        data-appearance-preview-bar=""
+        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-surface-raised/70 p-2.5"
+      >
+        <div className="min-w-0">
+          <p data-appearance-recipe="ui.label" className="font-medium text-ink">
+            {previewTx
+              ? previewTx.compareWithSaved
+                ? 'Comparing saved workspace appearance'
+                : 'Live preview transaction (uncommitted — safe from crashes)'
+              : 'Live workspace appearance'}
+          </p>
+          <p data-appearance-recipe="metadata" className="text-ink-muted">
+            {previewTx
+              ? `${previewTx.undoStack.length} staged step(s). Other tabs keep your saved revision until Save.`
+              : `Active profile: ${activeProfileLabel} (${appearance.cdfProfileRevision})`}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!previewTx ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => beginPreview()}
+            >
+              Preview edits safely
+            </Button>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={previewTx.undoStack.length === 0}
+                onClick={undoPreview}
+              >
+                Undo
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={previewTx.redoStack.length === 0}
+                onClick={redoPreview}
+              >
+                Redo
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-pressed={previewTx.compareWithSaved}
+                onClick={() =>
+                  setCompareWithSaved(!previewTx.compareWithSaved)
+                }
+              >
+                {previewTx.compareWithSaved
+                  ? 'Resume preview'
+                  : 'Compare with saved'}
+              </Button>
+              <Button size="sm" variant="outline" onClick={cancelPreview}>
+                Cancel
+              </Button>
+              <Button size="sm" onClick={() => commitPreview()}>
+                Save
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Concurrent cross-tab conflict alert (C13-04, V09) */}
+      {conflictNotice ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-ochre-ink/40 bg-ochre-container/40 p-3 text-xs text-ink"
+        >
+          <p className="font-semibold text-ochre-ink">
+            Concurrent edit detected in another tab
+          </p>
+          <p className="mt-1">
+            Conflicting setting(s):{' '}
+            <code>{conflictNotice.conflictingKeys.join(', ')}</code>. Theorem
+            preserved the newer committed revision instead of silently
+            overwriting it.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={() =>
+                commitPreview({ forceOverwriteConflicts: true })
+              }
+            >
+              Keep my preview values
+            </Button>
+            <Button size="sm" variant="outline" onClick={cancelPreview}>
+              Adopt other tab’s saved revision
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {storageError ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-error-ink/40 bg-error-container/40 p-2.5 text-xs text-ink"
+        >
+          Storage warning: {storageError}
+        </div>
+      ) : null}
+
+      {/* Authorized Agent Appearance Proposals (C13-12, V17) */}
+      {pendingProposals.length > 0 ? (
+        <div
+          role="region"
+          aria-label="Agent appearance proposals"
+          className="rounded-lg border border-action-ink/30 bg-action-container/30 p-3 text-xs"
+        >
+          <p className="font-semibold text-ink">
+            Pending agent appearance proposal
+          </p>
+          {pendingProposals.map((prop) => (
+            <div
+              key={prop.id}
+              className="mt-2 flex flex-wrap items-center justify-between gap-2"
+            >
+              <span>
+                <strong>{prop.actorId}</strong> ({prop.scope}):{' '}
+                {prop.description}
+              </span>
+              <div className="flex gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => previewAgentProposal(prop.id)}
+                >
+                  Preview
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => applyAgentProposal(prop.id)}
+                >
+                  Apply
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => rejectAgentProposal(prop.id)}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {/* 2. Search, Scope, Target Jump & Everyday/Advanced Controls Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          aria-label="Search appearance controls"
+          placeholder="Search fonts, squircle, gradient, measure, speech…"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.currentTarget.value)}
+          className="min-w-44 flex-1 rounded-md border border-control bg-background px-2.5 py-1.5 text-xs text-ink"
+        />
+        <label className="flex items-center gap-1.5 text-xs text-ink-muted">
+          <span>Scope:</span>
+          <select
+            aria-label="Customization scope"
+            value={scopeLevel}
+            onChange={(e) =>
+              setScopeLevel(e.currentTarget.value as CustomizeScopeLevel)
+            }
+            className="rounded-md border border-control bg-background px-2 py-1 text-xs text-ink"
+          >
+            <option value="all-workspaces">All workspaces</option>
+            <option value="this-workspace">This workspace</option>
+            <option value="surface-family">
+              {targetDef.surfaceFamilyLabel}
+            </option>
+            <option value="this-view">This view</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-xs text-ink">
+          <Switch
+            aria-label="Show advanced controls"
+            checked={showAdvanced}
+            onCheckedChange={setShowAdvanced}
+          />
+          <span>Advanced</span>
+        </label>
+      </div>
+
+      {/* Accessible target jump from Settings -> Customize this in live workspace (C13-01 item 2) */}
+      {showTargetJump && !compact ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-background/60 p-2.5 text-xs">
+          <div>
+            <span className="font-medium text-ink">
+              Customize target in live workspace:{' '}
+            </span>
+            <span className="text-ink-muted">
+              Highlights the target boundary without changing its geometry and
+              docks this editor at the outer right.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              aria-label="Target element to customize"
+              value={targetId}
+              onChange={(e) =>
+                useCustomizeUi.setState({
+                  targetId: e.currentTarget.value as CustomizeTargetId,
+                })
+              }
+              className="rounded-md border border-control bg-background px-2 py-1 text-xs text-ink"
+            >
+              {CUSTOMIZE_TARGET_LIST.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => openCustomizeForTargetId(targetId)}
+            >
+              Open Customize inspector
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Personal changes list + Reversible Factory Reset (C13-01, C13-03) */}
+      {personalChanges.length > 0 ? (
+        <div
+          data-personal-changes-list=""
+          className="rounded-lg border border-separator bg-background/50 p-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-ink">
+              Personal changes ({personalChanges.length})
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => restoreLastKnownGood()}
+              >
+                Restore previous revision
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => factoryReset()}
+              >
+                Factory reset (reversible)
+              </Button>
+            </div>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {personalChanges.map((item) => (
+              <span
+                key={item.path}
+                className="inline-flex items-center gap-1 rounded-full border border-separator bg-surface-raised px-2 py-0.5 text-[11px]"
+              >
+                <span>{item.summary}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${item.path} override`}
+                  onClick={() => resetOverrideKey(item.path)}
+                  className="ml-0.5 font-semibold text-redwood-ink hover:underline"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Inline Inspect Drawer when triggered in Settings -> Appearance */}
+      {!compact && inlineInspectId ? (
+        <PropertyInspectPanel
+          selectedControlId={inlineInspectId}
+          onSelectControl={setInlineInspectId}
+        />
+      ) : null}
+
+      {/* Compact group tabs for outer-right Customize inspector */}
+      {compact && !searchQuery.trim() ? (
+        <div
+          role="tablist"
+          aria-label="Appearance control groups"
+          className="flex flex-wrap gap-1"
+        >
+          {CDF13_CONTROL_GROUPS.map((g) => {
+            const active = g.id === activeGroup
+            const recommended = targetDef.recommendedGroups.includes(g.id)
+            return (
+              <button
+                key={g.id}
+                role="tab"
+                type="button"
+                aria-selected={active}
+                onClick={() => setActiveGroup(g.id)}
+                className={`rounded-md border px-2 py-1 text-xs transition-colors ${
+                  active
+                    ? 'border-redwood bg-redwood text-on-redwood font-medium'
+                    : recommended
+                      ? 'border-control bg-surface-raised text-ink hover:bg-surface-hover'
+                      : 'border-separator bg-background/60 text-ink-muted hover:text-ink'
+                }`}
+              >
+                {g.label}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+
+      {/* 3. All 9 Mandatory C13-02 Control Groups */}
+      {visibleGroups.map((group) => (
+        <section
+          key={group.id}
+          data-cdf-control-group={group.id}
+          aria-label={`${group.label} controls`}
+          className="flex flex-col gap-3 rounded-lg border border-separator bg-background/40 p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator pb-2">
+            <div>
+              <h3
+                data-appearance-recipe="ui.label"
+                className="font-semibold text-ink"
+              >
+                {group.label}
+              </h3>
+              <p
+                data-appearance-recipe="metadata"
+                className="text-ink-muted"
+              >
+                {group.summary}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => resetControlGroup(group.id)}
+            >
+              Reset {group.label}
+            </Button>
+          </div>
+
+          {/* GROUP 1: TYPE */}
+          {group.id === 'type' ? (
+            <div className="flex flex-col gap-3">
+              {(
+                [
+                  {
+                    role: 'main' as const,
+                    controlId: 'type.mainFamily',
+                    title: 'Main font (UI, menus, Notes & responses)',
+                    choices: FONT_CHOICES_SANS,
+                    customVal: customMainInput,
+                    setCustomVal: setCustomMainInput,
+                    resetPath: 'typography.mainFamily',
+                  },
+                  {
+                    role: 'human' as const,
+                    controlId: 'type.humanFamily',
+                    title: 'Human font (Composer draft & sent messages)',
+                    choices: FONT_CHOICES_SANS,
+                    customVal: customHumanInput,
+                    setCustomVal: setCustomHumanInput,
+                    resetPath: 'typography.humanFamily',
+                  },
+                  {
+                    role: 'code' as const,
+                    controlId: 'type.codeFamily',
+                    title: 'Code font (Code blocks, diffs & terminal)',
+                    choices: FONT_CHOICES_MONO,
+                    customVal: '',
+                    setCustomVal: undefined,
+                    resetPath: 'typography.codeFamily',
+                  },
+                ] as const
+              ).map((item) => {
+                const currentFamily = typo.parentFamilies[item.role]
+                const usage = typo.parentUsage[item.role]
+                return (
+                  <div
+                    key={item.role}
+                    className="flex flex-col gap-2 rounded-md border border-separator/70 p-2.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <ControlRowHeader
+                        title={item.title}
+                        description={usage.summaryText}
+                        inspectId={item.controlId}
+                        onInspect={handleInspect}
+                        resetPath={item.resetPath}
+                      />
+                      <select
+                        aria-label={item.title}
+                        value={
+                          (item.choices as readonly string[]).includes(
+                            currentFamily,
+                          )
+                            ? currentFamily
+                            : '__custom__'
+                        }
+                        onChange={(e) => {
+                          const val = e.currentTarget.value
+                          if (val !== '__custom__') {
+                            setTypographyParent(item.role, val)
+                          }
+                        }}
+                        className="rounded-md border border-control bg-background px-2.5 py-1 text-xs text-ink"
+                      >
+                        {item.choices.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                        {!(item.choices as readonly string[]).includes(
+                          currentFamily,
+                        ) ? (
+                          <option value="__custom__">
+                            Custom: {currentFamily}
+                          </option>
+                        ) : null}
+                      </select>
+                    </div>
+
+                    {/* Navigable consumer pills ("Used in X places, overridden in Y" + masked warning) */}
+                    <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                      {usage.activeConsumers.map((leaf) => (
+                        <button
+                          key={leaf}
+                          type="button"
+                          onClick={() => setShowAdvanced(true)}
+                          className="rounded bg-surface-raised px-1.5 py-0.5 text-ink-muted hover:text-ink"
+                        >
+                          {TYPOGRAPHY_LEAF_METADATA[leaf].label}
+                        </button>
+                      ))}
+                      {usage.overriddenConsumers.map((leaf) => (
+                        <button
+                          key={leaf}
+                          type="button"
+                          onClick={() => setShowAdvanced(true)}
+                          className="rounded border border-ochre-ink/40 bg-ochre-container/30 px-1.5 py-0.5 text-ochre-ink"
+                        >
+                          {TYPOGRAPHY_LEAF_METADATA[leaf].label} (detached)
+                        </button>
+                      ))}
+                    </div>
+                    {usage.allTargetsMasked ? (
+                      <p
+                        role="status"
+                        className="text-xs text-ochre-ink"
+                      >
+                        All child roles are currently overridden. Relink{' '}
+                        {usage.overriddenConsumers
+                          .map((r) => TYPOGRAPHY_LEAF_METADATA[r].label)
+                          .join(', ')}{' '}
+                        below for changes here to take effect.
+                      </p>
+                    ) : null}
+
+                    {showAdvanced && item.setCustomVal ? (
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <input
+                          type="text"
+                          aria-label={`Installed font family for ${item.role}`}
+                          placeholder="Installed device family (e.g. SF Pro Text)"
+                          value={item.customVal}
+                          onChange={(e) =>
+                            item.setCustomVal!(e.currentTarget.value)
+                          }
+                          className="min-w-0 flex-1 rounded border border-control bg-background px-2 py-1 text-xs"
+                        />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const trimmed = item.customVal.trim()
+                            if (trimmed) {
+                              setTypographyParent(item.role, trimmed)
+                              item.setCustomVal!('')
+                            }
+                          }}
+                        >
+                          Use installed font
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })}
+
+              {/* Content / UI / Code scales */}
+              {(
+                [
+                  {
+                    key: 'content' as const,
+                    label: 'Content text scale',
+                    id: 'type.scale.content',
+                  },
+                  {
+                    key: 'ui' as const,
+                    label: 'Interface & menu scale',
+                    id: 'type.scale.ui',
+                  },
+                  {
+                    key: 'code' as const,
+                    label: 'Code scale',
+                    id: 'type.scale.code',
+                  },
+                ] as const
+              ).map((sc) => (
+                <div
+                  key={sc.key}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <ControlRowHeader
+                    title={sc.label}
+                    inspectId={sc.id}
+                    onInspect={handleInspect}
+                    resetPath={`scales.${sc.key}`}
+                  />
+                  <RangeAndNumber
+                    id={sc.id}
+                    label={sc.label}
+                    value={appearance.scales[sc.key]}
+                    min={0.75}
+                    max={2}
+                    step={0.05}
+                    unit="×"
+                    onChange={(v) => setOverrides({ scales: { [sc.key]: v } })}
+                  />
+                </div>
+              ))}
+
+              {/* Advanced per-leaf Detach / Override / Link / Relink table */}
+              {showAdvanced ? (
+                <div className="mt-1 flex flex-col gap-2 rounded-md border border-separator p-2.5">
+                  <p
+                    data-appearance-recipe="ui.label"
+                    className="font-medium text-ink"
+                  >
+                    Per-role typography links &amp; detachments
+                  </p>
+                  {(
+                    Object.keys(
+                      TYPOGRAPHY_LEAF_METADATA,
+                    ) as TypographyLeafRole[]
+                  ).map((leaf) => {
+                    const summary = typo.leaves[leaf]
+                    return (
+                      <div
+                        key={leaf}
+                        data-typography-leaf-row={leaf}
+                        className="flex flex-wrap items-center justify-between gap-2 border-t border-separator/50 pt-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-medium text-ink">
+                            {summary.label}
+                          </span>
+                          <span className="ml-2 text-ink-muted">
+                            {summary.detached
+                              ? `Detached (${summary.effectiveFamily})`
+                              : `Linked to ${summary.inheritedFrom} (${summary.effectiveFamily})`}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            aria-label={`${summary.label} font role binding`}
+                            value={
+                              summary.detached
+                                ? `override:${summary.effectiveFamily}`
+                                : 'inherit'
+                            }
+                            onChange={(e) => {
+                              const v = e.currentTarget.value
+                              if (v === 'inherit') {
+                                setTypographyLeafRole(leaf, null)
+                              } else if (v.startsWith('link:')) {
+                                const target = v.slice(5) as
+                                  | 'main'
+                                  | 'human'
+                                  | 'code'
+                                setTypographyLeafRole(leaf, {
+                                  mode: 'link',
+                                  linkedTo: target,
+                                })
+                              } else if (v.startsWith('override:')) {
+                                setTypographyLeafRole(leaf, {
+                                  mode: 'override',
+                                  family: v.slice(9),
+                                })
+                              }
+                            }}
+                            className="rounded border border-control bg-background px-2 py-1 text-xs"
+                          >
+                            <option value="inherit">
+                              Inherit ({TYPOGRAPHY_LEAF_METADATA[leaf].defaultParent})
+                            </option>
+                            <option value="link:main">Link to Main</option>
+                            <option value="link:human">Link to Human</option>
+                            <option value="link:code">Link to Code</option>
+                            <option value="override:IBM Plex Sans">
+                              Detach: IBM Plex Sans
+                            </option>
+                            <option value="override:Manrope">
+                              Detach: Manrope
+                            </option>
+                            <option value="override:Inter">
+                              Detach: Inter
+                            </option>
+                            <option value="override:Paper Mono">
+                              Detach: Paper Mono
+                            </option>
+                          </select>
+                          {summary.detached ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setTypographyLeafRole(leaf, null)}
+                            >
+                              Relink
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* GROUP 2: READING */}
+          {group.id === 'reading' ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Reading measure"
+                  description="Calibrated character column width (separate from tool density)."
+                  inspectId="reading.measureMode"
+                  onInspect={handleInspect}
+                  resetPath="readingMeasure.mode"
+                />
+                <SegmentedControl size="sm" aria-label="Reading measure">
+                  {(['comfortable', 'wide', 'custom'] as const).map((m) => (
+                    <SegmentedControlItem
+                      key={m}
+                      size="sm"
+                      aria-pressed={appearance.readingMeasure.mode === m}
+                      data-pressed={
+                        appearance.readingMeasure.mode === m ? '' : undefined
+                      }
+                      onClick={() =>
+                        setOverrides({
+                          reading: m,
+                          readingMeasure: { mode: m },
+                        })
+                      }
+                    >
+                      {m[0]!.toUpperCase() + m.slice(1)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+
+              {(appearance.readingMeasure.mode === 'custom' ||
+                showAdvanced) && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <ControlRowHeader
+                    title="Custom character target"
+                    description="Target characters per line (45–120 ch)."
+                    inspectId="reading.customChars"
+                    onInspect={handleInspect}
+                    resetPath="readingMeasure.customChars"
+                  />
+                  <RangeAndNumber
+                    id="reading-custom-chars"
+                    label="Custom character target"
+                    value={appearance.readingMeasure.customChars}
+                    min={45}
+                    max={120}
+                    step={1}
+                    unit="ch"
+                    onChange={(customChars) =>
+                      setOverrides({
+                        reading: 'custom',
+                        readingMeasure: { mode: 'custom', customChars },
+                      })
+                    }
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Paragraph rhythm"
+                  description="Space between paragraphs in multiples of body line height H (default 0.75 H)."
+                  inspectId="reading.paragraphRhythm"
+                  onInspect={handleInspect}
+                  resetPath="readingMeasure.paragraphRhythm"
+                />
+                <RangeAndNumber
+                  id="reading-paragraph-rhythm"
+                  label="Paragraph rhythm"
+                  value={appearance.readingMeasure.paragraphRhythm}
+                  min={0.35}
+                  max={1.5}
+                  step={0.05}
+                  unit="H"
+                  onChange={(paragraphRhythm) =>
+                    setOverrides({ readingMeasure: { paragraphRhythm } })
+                  }
+                />
+              </div>
+
+              {showAdvanced ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="Section heading spacing"
+                      description="Space before section titles in multiples of H (default 1.25 H)."
+                      inspectId="reading.sectionSpacing"
+                      onInspect={handleInspect}
+                      resetPath="readingMeasure.sectionSpacing"
+                    />
+                    <RangeAndNumber
+                      id="reading-section-spacing"
+                      label="Section heading spacing"
+                      value={appearance.readingMeasure.sectionSpacing}
+                      min={0.6}
+                      max={2.5}
+                      step={0.05}
+                      unit="H"
+                      onChange={(sectionSpacing) =>
+                        setOverrides({ readingMeasure: { sectionSpacing } })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="Diagram & comparison width ceiling"
+                      description="Wider ceiling for Mermaid diagrams and tables without widening prose."
+                      inspectId="reading.diagramMaxWidth"
+                      onInspect={handleInspect}
+                      resetPath="readingMeasure.diagramMaxWidthPx"
+                    />
+                    <RangeAndNumber
+                      id="reading-diagram-width"
+                      label="Diagram width ceiling"
+                      value={appearance.readingMeasure.diagramMaxWidthPx}
+                      min={480}
+                      max={1440}
+                      step={20}
+                      unit="px"
+                      onChange={(diagramMaxWidthPx) =>
+                        setOverrides({ readingMeasure: { diagramMaxWidthPx } })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="Code block wrapping"
+                      inspectId="reading.codeWrapping"
+                      onInspect={handleInspect}
+                      resetPath="readingMeasure.codeWrapping"
+                    />
+                    <SegmentedControl size="sm" aria-label="Code block wrapping">
+                      {(['nowrap', 'wrap'] as const).map((cw) => (
+                        <SegmentedControlItem
+                          key={cw}
+                          size="sm"
+                          aria-pressed={
+                            appearance.readingMeasure.codeWrapping === cw
+                          }
+                          data-pressed={
+                            appearance.readingMeasure.codeWrapping === cw
+                              ? ''
+                              : undefined
+                          }
+                          onClick={() =>
+                            setOverrides({
+                              readingMeasure: { codeWrapping: cw },
+                            })
+                          }
+                        >
+                          {cw === 'nowrap' ? 'Scroll horizontally' : 'Soft wrap'}
+                        </SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* GROUP 3: COLOR */}
+          {group.id === 'color' ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Display mode"
+                  description="Light, dark, or follow system."
+                  inspectId="color.mode"
+                  onInspect={handleInspect}
+                />
+                <SegmentedControl size="sm" aria-label="Display mode">
+                  {(['light', 'dark', 'system'] as const).map((m) => (
+                    <SegmentedControlItem
+                      key={m}
+                      size="sm"
+                      aria-pressed={theme === m}
+                      data-pressed={theme === m ? '' : undefined}
+                      onClick={() => setTheme(m)}
+                    >
+                      {m[0]!.toUpperCase() + m.slice(1)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Foundation palette"
+                  description="Applies colors only — leaves fonts, materials, corners, motion and density untouched."
+                  inspectId="color.palette"
+                  onInspect={handleInspect}
+                  resetPath="palette"
+                />
+                <select
+                  aria-label="Foundation palette"
+                  value={appearance.palette}
+                  onChange={(e) => {
+                    const val = e.currentTarget.value
+                    const found = PALETTES.find((p) => p.value === val)
+                    if (found) setOverrides({ palette: found.value })
+                    else if (val === 'custom' && appearance.customPalette)
+                      setOverrides({ palette: 'custom' })
+                  }}
+                  className="rounded-md border border-control bg-background px-2.5 py-1 text-xs text-ink"
+                >
+                  {PALETTES.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                  {appearance.customPalette ? (
+                    <option value="custom">
+                      {appearance.customPalette.name}
+                    </option>
+                  ) : null}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Target prose contrast"
+                  description="Minimum linear-light contrast target for adaptive surface veils (4.5:1–9:1)."
+                  inspectId="color.contrastTarget"
+                  onInspect={handleInspect}
+                  resetPath="contrastTarget"
+                />
+                <RangeAndNumber
+                  id="color-contrast-target"
+                  label="Target prose contrast"
+                  value={appearance.cdfProfile.proseTargetContrast}
+                  min={4.5}
+                  max={9}
+                  step={0.5}
+                  unit=":1"
+                  onChange={(contrastTarget) =>
+                    setOverrides({ contrastTarget })
+                  }
+                />
+              </div>
+
+              {pinConflicts.length > 0 ? (
+                <div
+                  role="alert"
+                  className="rounded-md border border-error-ink/40 bg-error-container/30 p-2.5 text-xs"
+                >
+                  <p className="font-semibold text-error-ink">
+                    Pinned color contrast conflict
+                  </p>
+                  {pinConflicts.map((c, idx) => (
+                    <div key={idx} className="mt-1.5">
+                      <p>
+                        In <strong>{c.mode}</strong> mode, pinned{' '}
+                        <code>{c.foregroundRole}</code> ({c.foregroundHex}) on{' '}
+                        <code>{c.backgroundRole}</code> ({c.backgroundHex}) is{' '}
+                        {c.measuredContrast}:1 (requires {c.requiredContrast}:1).
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {c.oneClickFixes.map((fix) => (
+                          <Button
+                            key={fix.unpinToken}
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              if (!overrides.customPalette?.recipe?.pins) return
+                              const nextPins = structuredClone(
+                                overrides.customPalette.recipe.pins,
+                              )
+                              delete (
+                                nextPins[c.mode] as
+                                  | Record<string, unknown>
+                                  | undefined
+                              )?.[fix.unpinToken]
+                              setOverrides({
+                                customPalette: {
+                                  ...overrides.customPalette,
+                                  recipe: {
+                                    ...overrides.customPalette.recipe,
+                                    pins: nextPins,
+                                  },
+                                },
+                              })
+                            }}
+                          >
+                            {fix.label}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* GROUP 4: BACKGROUND */}
+          {group.id === 'background' ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Reference field preset"
+                  description="Shared OKLab & premultiplied linear-light field sampled by both the sheet and liquid glass."
+                  inspectId="background.preset"
+                  onInspect={handleInspect}
+                  resetPath="backgroundField"
+                />
+                <select
+                  aria-label="Background field preset"
+                  value={appearance.backgroundFields.presetId}
+                  onChange={(e) => {
+                    const presetId = e.currentTarget.value as
+                      | ThemeFieldPresetId
+                      | 'custom'
+                    if (presetId !== 'custom') {
+                      setOverrides({ backgroundField: { presetId } })
+                    }
+                  }}
+                  className="rounded-md border border-control bg-background px-2.5 py-1 text-xs text-ink"
+                >
+                  {Object.values(BUILTIN_THEME_FIELD_PRESETS).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                  <option value="custom">Custom field</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Field depth & intensity"
+                  description="Scales gradient contrast and radial glow opacity (0 = calm solid)."
+                  inspectId="background.depth"
+                  onInspect={handleInspect}
+                  resetPath="backgroundField.depth"
+                />
+                <RangeAndNumber
+                  id="bg-field-depth"
+                  label="Field depth"
+                  value={activeBgField.depth}
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  onChange={(depth) =>
+                    setOverrides({ backgroundField: { depth } })
+                  }
+                />
+              </div>
+
+              {showAdvanced ? (
+                <div className="flex flex-col gap-2.5 rounded-md border border-separator p-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-ink">
+                      Edit mode variant
+                    </span>
+                    <SegmentedControl size="sm" aria-label="Edit background mode">
+                      {(['light', 'dark'] as const).map((m) => (
+                        <SegmentedControlItem
+                          key={m}
+                          size="sm"
+                          aria-pressed={editBgMode === m}
+                          data-pressed={editBgMode === m ? '' : undefined}
+                          onClick={() => setEditBgMode(m)}
+                        >
+                          {m === 'light' ? 'Light field' : 'Dark field'}
+                        </SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Field structure</span>
+                    <select
+                      aria-label="Field structure kind"
+                      value={activeBgField.kind}
+                      onChange={(e) =>
+                        updateActiveBgField({
+                          ...activeBgField,
+                          kind: e.currentTarget
+                            .value as ThemeFieldDescription['kind'],
+                        })
+                      }
+                      className="rounded border border-control bg-background px-2 py-1 text-xs"
+                    >
+                      <option value="solid">Solid</option>
+                      <option value="legacy-vertical">
+                        Legacy 8-stop vertical curve
+                      </option>
+                      <option value="multistop-linear">
+                        Multistop OKLab linear
+                      </option>
+                      <option value="layered">
+                        Layered linear + radial glow lobes
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Gradient angle</span>
+                    <RangeAndNumber
+                      id="bg-angle"
+                      label="Gradient angle"
+                      value={activeBgField.angleDeg}
+                      min={0}
+                      max={360}
+                      step={5}
+                      unit="°"
+                      onChange={(angleDeg) =>
+                        updateActiveBgField({ ...activeBgField, angleDeg })
+                      }
+                    />
+                  </div>
+
+                  {/* Radial lobes numeric & 2D point controls */}
+                  {activeBgField.kind === 'layered' ? (
+                    <div className="flex flex-col gap-2 border-t border-separator/60 pt-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium">
+                          Radial glow lobes ({activeBgField.radialLobes.length})
+                        </span>
+                        {activeBgField.radialLobes.length < 6 ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              updateActiveBgField({
+                                ...activeBgField,
+                                radialLobes: [
+                                  ...activeBgField.radialLobes,
+                                  {
+                                    id: `lobe-${activeBgField.radialLobes.length + 1}`,
+                                    centerX: 0.5,
+                                    centerY: 0.35,
+                                    radiusX: 0.45,
+                                    radiusY: 0.4,
+                                    falloff: 'smooth',
+                                    color:
+                                      editBgMode === 'dark'
+                                        ? '#2f4d7a'
+                                        : '#f5dec9',
+                                    opacity: 0.35,
+                                  },
+                                ],
+                              })
+                            }
+                          >
+                            Add lobe
+                          </Button>
+                        ) : null}
+                      </div>
+                      {activeBgField.radialLobes.map((lobe, idx) => (
+                        <div
+                          key={lobe.id}
+                          className="grid grid-cols-2 gap-2 rounded border border-separator/60 p-2 sm:grid-cols-4"
+                        >
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-ink-muted">Color</span>
+                            <input
+                              type="color"
+                              aria-label={`Lobe ${idx + 1} color`}
+                              value={
+                                typeof lobe.color === 'string'
+                                  ? lobe.color
+                                  : '#2f4d7a'
+                              }
+                              onChange={(e) => {
+                                const next = [...activeBgField.radialLobes]
+                                next[idx] = {
+                                  ...lobe,
+                                  color: e.currentTarget.value,
+                                }
+                                updateActiveBgField({
+                                  ...activeBgField,
+                                  radialLobes: next,
+                                })
+                              }}
+                              className="h-7 w-full cursor-pointer rounded border border-control"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-ink-muted">Center X</span>
+                            <input
+                              type="number"
+                              aria-label={`Lobe ${idx + 1} center X`}
+                              min={-0.5}
+                              max={1.5}
+                              step={0.05}
+                              value={lobe.centerX}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (!Number.isFinite(v)) return
+                                const next = [...activeBgField.radialLobes]
+                                next[idx] = { ...lobe, centerX: v }
+                                updateActiveBgField({
+                                  ...activeBgField,
+                                  radialLobes: next,
+                                })
+                              }}
+                              className="rounded border border-control bg-background px-1.5 py-1"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-ink-muted">Center Y</span>
+                            <input
+                              type="number"
+                              aria-label={`Lobe ${idx + 1} center Y`}
+                              min={-0.5}
+                              max={1.5}
+                              step={0.05}
+                              value={lobe.centerY}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (!Number.isFinite(v)) return
+                                const next = [...activeBgField.radialLobes]
+                                next[idx] = { ...lobe, centerY: v }
+                                updateActiveBgField({
+                                  ...activeBgField,
+                                  radialLobes: next,
+                                })
+                              }}
+                              className="rounded border border-control bg-background px-1.5 py-1"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-ink-muted">Opacity</span>
+                            <input
+                              type="number"
+                              aria-label={`Lobe ${idx + 1} opacity`}
+                              min={0}
+                              max={1}
+                              step={0.05}
+                              value={lobe.opacity}
+                              onChange={(e) => {
+                                const v = Number(e.currentTarget.value)
+                                if (!Number.isFinite(v)) return
+                                const next = [...activeBgField.radialLobes]
+                                next[idx] = {
+                                  ...lobe,
+                                  opacity: Math.min(1, Math.max(0, v)),
+                                }
+                                updateActiveBgField({
+                                  ...activeBgField,
+                                  radialLobes: next,
+                                })
+                              }}
+                              className="rounded border border-control bg-background px-1.5 py-1"
+                            />
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* GROUP 5: CORNERS */}
+          {group.id === 'corners' ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Corner shape"
+                  description="Continuous superellipse squircle (n = 4), circular round (n = 2), or crisp square (0 px). Independent of surface material."
+                  inspectId="corners.shape"
+                  onInspect={handleInspect}
+                  resetPath="corners.shape"
+                />
+                <SegmentedControl size="sm" aria-label="Corner shape">
+                  {(['squircle', 'round', 'square'] as const).map((sh) => (
+                    <SegmentedControlItem
+                      key={sh}
+                      size="sm"
+                      aria-pressed={
+                        appearance.corners.composerCornerRecipe.shape === sh
+                      }
+                      data-pressed={
+                        appearance.corners.composerCornerRecipe.shape === sh
+                          ? ''
+                          : undefined
+                      }
+                      onClick={() =>
+                        setOverrides({
+                          corners: { shape: sh as CornerShapeKind },
+                        })
+                      }
+                    >
+                      {sh[0]!.toUpperCase() + sh.slice(1)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Composer corner radius"
+                  description="Logical visible radius in CSS pixels (default 22 px; explicit 0 px survives)."
+                  inspectId="corners.composerRadius"
+                  onInspect={handleInspect}
+                  resetPath="corners.composerRadiusPx"
+                />
+                <RangeAndNumber
+                  id="corners-composer-radius"
+                  label="Composer corner radius"
+                  value={appearance.corners.composerCornerRecipe.radiusPx}
+                  min={0}
+                  max={40}
+                  step={1}
+                  unit="px"
+                  onChange={(composerRadiusPx) =>
+                    setOverrides({
+                      corners: {
+                        shape:
+                          appearance.corners.shape === 'square' &&
+                          composerRadiusPx > 0
+                            ? 'squircle'
+                            : appearance.corners.shape,
+                        composerRadiusPx,
+                      },
+                    })
+                  }
+                />
+              </div>
+
+              {showAdvanced ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="Superellipse curvature exponent (n)"
+                      description="n = 2 is a circle; n = 4 is Theorem's default continuous squircle."
+                      inspectId="corners.exponent"
+                      onInspect={handleInspect}
+                      resetPath="corners.exponent"
+                    />
+                    <RangeAndNumber
+                      id="corners-exponent"
+                      label="Superellipse exponent"
+                      value={appearance.corners.composerCornerRecipe.exponent}
+                      min={2}
+                      max={8}
+                      step={0.5}
+                      onChange={(exponent) =>
+                        setOverrides({ corners: { exponent } })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="Border stroke width"
+                      inspectId="corners.borderPx"
+                      onInspect={handleInspect}
+                      resetPath="corners.borderPx"
+                    />
+                    <RangeAndNumber
+                      id="corners-border"
+                      label="Border stroke width"
+                      value={appearance.corners.borderPx}
+                      min={0}
+                      max={3}
+                      step={0.5}
+                      unit="px"
+                      onChange={(borderPx) =>
+                        setOverrides({ corners: { borderPx } })
+                      }
+                    />
+                  </div>
+                  {/* Per-role corner overrides */}
+                  <div className="flex flex-col gap-1.5 border-t border-separator/60 pt-2 text-xs">
+                    <span className="font-medium text-ink">
+                      Per-role corner overrides
+                    </span>
+                    {(
+                      [
+                        'composer',
+                        'navigation',
+                        'popover',
+                        'artifact',
+                        'user-message',
+                        'control',
+                      ] as CornerRoleKey[]
+                    ).map((rk) => {
+                      const roleOv = appearance.corners.roleCorners[rk]
+                      return (
+                        <div
+                          key={rk}
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <span className="capitalize text-ink-muted">
+                            {rk.replace('-', ' ')}
+                          </span>
+                          <select
+                            aria-label={`${rk} corner shape`}
+                            value={roleOv?.shape ?? 'inherit'}
+                            onChange={(e) => {
+                              const v = e.currentTarget.value
+                              if (v === 'inherit') {
+                                resetOverrideKey(`corners.roleCorners.${rk}`)
+                              } else {
+                                setOverrides({
+                                  corners: {
+                                    roleCorners: {
+                                      [rk]: {
+                                        ...roleOv,
+                                        shape: v as CornerShapeKind,
+                                      },
+                                    },
+                                  },
+                                })
+                              }
+                            }}
+                            className="rounded border border-control bg-background px-2 py-0.5 text-xs"
+                          >
+                            <option value="inherit">Inherit ({appearance.corners.shape})</option>
+                            <option value="squircle">Squircle</option>
+                            <option value="round">Round</option>
+                            <option value="square">Square</option>
+                          </select>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* GROUP 6: MATERIAL */}
+          {group.id === 'material' ? (
+            <div className="flex flex-col gap-3">
+              {(
+                [
+                  { role: 'composer' as SurfaceRole, label: 'Composer material' },
+                  {
+                    role: 'navigation' as SurfaceRole,
+                    label: 'Navigation sidebar material',
+                  },
+                  { role: 'popover' as SurfaceRole, label: 'Menus & popovers material' },
+                  { role: 'canvas' as SurfaceRole, label: 'Canvas sheet material' },
+                  {
+                    role: 'user-message' as SurfaceRole,
+                    label: 'Human message bubble material',
+                  },
+                  { role: 'chart' as SurfaceRole, label: 'Charts & cards material' },
+                ] as const
+              ).map(({ role, label }) => (
+                <div
+                  key={role}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <ControlRowHeader
+                    title={label}
+                    description={
+                      role === 'composer'
+                        ? 'Glass uses frosted CSS + local contrast veil; Liquid uses WebGL refractive bevel over the shared field.'
+                        : undefined
+                    }
+                    inspectId="material.surfaceRole"
+                    onInspect={handleInspect}
+                    resetPath={`materials.${role}`}
+                  />
+                  <SegmentedControl size="sm" aria-label={label}>
+                    {MATERIALS.map((mat) => (
+                      <SegmentedControlItem
+                        key={mat}
+                        size="sm"
+                        aria-pressed={appearance.materials[role] === mat}
+                        data-pressed={
+                          appearance.materials[role] === mat ? '' : undefined
+                        }
+                        onClick={() =>
+                          setOverrides({
+                            materials: { [role]: mat as Material },
+                          })
+                        }
+                      >
+                        {mat[0]!.toUpperCase() + mat.slice(1)}
+                      </SegmentedControlItem>
+                    ))}
+                  </SegmentedControl>
+                </div>
+              ))}
+
+              {showAdvanced ? (
+                <div className="flex flex-col gap-2.5 rounded-md border border-separator p-2.5 text-xs">
+                  <span className="font-medium text-ink">
+                    Composer optical tuning &amp; C13-06 reversible paint
+                    isolation
+                  </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Blur radius</span>
+                    <RangeAndNumber
+                      id="mat-blur"
+                      label="Composer blur radius"
+                      value={appearance.materialTuning.composer?.blurPx ?? 16}
+                      min={0}
+                      max={40}
+                      step={1}
+                      unit="px"
+                      onChange={(blurPx) =>
+                        setOverrides({
+                          materialTuning: {
+                            composer: {
+                              ...appearance.materialTuning.composer,
+                              blurPx,
+                            },
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Refraction depth</span>
+                    <RangeAndNumber
+                      id="mat-refraction"
+                      label="Composer refraction depth"
+                      value={
+                        appearance.materialTuning.composer?.refractionPx ?? 10
+                      }
+                      min={0}
+                      max={24}
+                      step={1}
+                      unit="px"
+                      onChange={(refractionPx) =>
+                        setOverrides({
+                          materialTuning: {
+                            composer: {
+                              ...appearance.materialTuning.composer,
+                              refractionPx,
+                            },
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>Base tint floor</span>
+                    <RangeAndNumber
+                      id="mat-tint"
+                      label="Composer base tint floor"
+                      value={
+                        appearance.materialTuning.composer?.tintAlpha ?? 0.08
+                      }
+                      min={0}
+                      max={0.85}
+                      step={0.02}
+                      onChange={(tintAlpha) =>
+                        setOverrides({
+                          materialTuning: {
+                            composer: {
+                              ...appearance.materialTuning.composer,
+                              tintAlpha,
+                            },
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator/60 pt-2">
+                    <span>Paint isolation diagnostic (reversible)</span>
+                    <select
+                      aria-label="Paint isolation diagnostic mode"
+                      value={opticalDiagnostic}
+                      onChange={(e) =>
+                        setOpticalDiagnostic(
+                          e.currentTarget.value as OpticalDiagnosticMode,
+                        )
+                      }
+                      className="rounded border border-control bg-background px-2 py-1 text-xs"
+                    >
+                      <option value="normal">Normal product rendering</option>
+                      <option value="neither">
+                        Both CSS blur &amp; WebGL off
+                      </option>
+                      <option value="css-only">CSS backdrop blur alone</option>
+                      <option value="webgl-only">WebGL shader alone</option>
+                      <option value="both">Both CSS blur &amp; WebGL on</option>
+                      <option value="silhouette">
+                        Plain high-contrast silhouette diagnostic
+                      </option>
+                    </select>
+                  </div>
+                  <label className="flex items-center justify-between gap-2">
+                    <span>Compare legacy 2-stop glass gradient</span>
+                    <Switch
+                      aria-label="Compare legacy 2-stop glass gradient"
+                      checked={legacyGradientComparison}
+                      onCheckedChange={setLegacyGradientComparison}
+                    />
+                  </label>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* GROUP 7: GEOMETRY */}
+          {group.id === 'geometry' ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Interface density"
+                  description="Control insets and gaps — never shrinks reading prose."
+                  inspectId="geometry.density"
+                  onInspect={handleInspect}
+                  resetPath="density"
+                />
+                <SegmentedControl size="sm" aria-label="Interface density">
+                  {(['compact', 'comfortable', 'touch'] as const).map((d) => (
+                    <SegmentedControlItem
+                      key={d}
+                      size="sm"
+                      aria-pressed={appearance.density === d}
+                      data-pressed={appearance.density === d ? '' : undefined}
+                      onClick={() => setOverrides({ density: d })}
+                    >
+                      {d[0]!.toUpperCase() + d.slice(1)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Compact composer line budget"
+                  description="Lines shown in compact chat before smoothly opening the full single-scroller writing view (default 6)."
+                  inspectId="geometry.composerLineBudget"
+                  onInspect={handleInspect}
+                  resetPath="geometry.composerLineBudget"
+                />
+                <RangeAndNumber
+                  id="geom-line-budget"
+                  label="Compact composer line budget"
+                  value={appearance.geometry.composerLineBudget}
+                  min={3}
+                  max={14}
+                  step={1}
+                  unit="lines"
+                  onChange={(composerLineBudget) =>
+                    setOverrides({
+                      geometry: {
+                        composerLineBudget: Math.round(composerLineBudget),
+                      },
+                    })
+                  }
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Composer width scale"
+                  description="Width of the bottom composer relative to reading measure (never inflates corner radius)."
+                  inspectId="geometry.composerWidthScale"
+                  onInspect={handleInspect}
+                  resetPath="geometry.composerWidthScale"
+                />
+                <RangeAndNumber
+                  id="geom-composer-width"
+                  label="Composer width scale"
+                  value={appearance.geometry.composerWidthScale}
+                  min={0.85}
+                  max={1.35}
+                  step={0.05}
+                  unit="×"
+                  onChange={(composerWidthScale) =>
+                    setOverrides({ geometry: { composerWidthScale } })
+                  }
+                />
+              </div>
+
+              {showAdvanced ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="Customize inspector width"
+                      inspectId="geometry.inspectorWidthPx"
+                      onInspect={handleInspect}
+                      resetPath="geometry.inspectorWidthPx"
+                    />
+                    <RangeAndNumber
+                      id="geom-inspector-width"
+                      label="Customize inspector width"
+                      value={appearance.geometry.inspectorWidthPx}
+                      min={260}
+                      max={480}
+                      step={10}
+                      unit="px"
+                      onChange={(inspectorWidthPx) =>
+                        setOverrides({ geometry: { inspectorWidthPx } })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ControlRowHeader
+                      title="Conversation layout"
+                      inspectId="geometry.layout"
+                      onInspect={handleInspect}
+                      resetPath="layout"
+                    />
+                    <SegmentedControl size="sm" aria-label="Conversation layout">
+                      {(['conversation', 'sidecar'] as const).map((ly) => (
+                        <SegmentedControlItem
+                          key={ly}
+                          size="sm"
+                          aria-pressed={appearance.layout === ly}
+                          data-pressed={appearance.layout === ly ? '' : undefined}
+                          onClick={() => setOverrides({ layout: ly })}
+                        >
+                          {ly[0]!.toUpperCase() + ly.slice(1)}
+                        </SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* GROUP 8: MOTION */}
+          {group.id === 'motion' ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Motion policy"
+                  description="Off removes decorative motion; OS reduced-motion always wins."
+                  inspectId="motion.mode"
+                  onInspect={handleInspect}
+                  resetPath="motion"
+                />
+                <SegmentedControl size="sm" aria-label="Motion policy">
+                  {(['system', 'reduced', 'off'] as const).map((mo) => (
+                    <SegmentedControlItem
+                      key={mo}
+                      size="sm"
+                      aria-pressed={appearance.motion === mo}
+                      data-pressed={appearance.motion === mo ? '' : undefined}
+                      onClick={() =>
+                        setOverrides({
+                          motion: mo,
+                          motionPolicy: { mode: mo },
+                        })
+                      }
+                    >
+                      {mo[0]!.toUpperCase() + mo.slice(1)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Motion tempo"
+                  description="Duration multiplier for non-instant transitions (0.5×–1.5×)."
+                  inspectId="motion.tempo"
+                  onInspect={handleInspect}
+                  resetPath="motionPolicy.tempo"
+                />
+                <RangeAndNumber
+                  id="motion-tempo"
+                  label="Motion tempo"
+                  value={appearance.motionPolicy.tempo}
+                  min={0.5}
+                  max={1.5}
+                  step={0.1}
+                  unit="×"
+                  onChange={(tempo) =>
+                    setOverrides({ motionPolicy: { tempo } })
+                  }
+                />
+              </div>
+
+              {showAdvanced ? (
+                <div className="grid grid-cols-1 gap-2 rounded-md border border-separator p-2.5 text-xs sm:grid-cols-2">
+                  <label className="flex items-center justify-between gap-2">
+                    <span>Send entry (130 ms opacity)</span>
+                    <select
+                      aria-label="Send motion policy"
+                      value={appearance.motionPolicy.sendMotion}
+                      onChange={(e) =>
+                        setOverrides({
+                          motionPolicy: {
+                            sendMotion: e.currentTarget.value as
+                              | 'subtle'
+                              | 'off',
+                          },
+                        })
+                      }
+                      className="rounded border border-control bg-background px-2 py-0.5"
+                    >
+                      <option value="subtle">Subtle (no flight/kick)</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center justify-between gap-2">
+                    <span>Surface opening</span>
+                    <select
+                      aria-label="Opening motion policy"
+                      value={appearance.motionPolicy.openMotion}
+                      onChange={(e) =>
+                        setOverrides({
+                          motionPolicy: {
+                            openMotion: e.currentTarget.value as
+                              | 'standard'
+                              | 'subtle'
+                              | 'off',
+                          },
+                        })
+                      }
+                      className="rounded border border-control bg-background px-2 py-0.5"
+                    >
+                      <option value="standard">Standard</option>
+                      <option value="subtle">Subtle</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </label>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* GROUP 9: READING ALOUD */}
+          {group.id === 'reading-aloud' ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Auto-follow spoken passage"
+                  description="Scrolls smoothly with narration; pauses automatically on manual scroll and offers Back to current."
+                  inspectId="readingAloud.follow"
+                  onInspect={handleInspect}
+                  resetPath="readingAloud.follow"
+                />
+                <Switch
+                  aria-label="Auto-follow spoken passage"
+                  checked={appearance.readingAloud.follow}
+                  onCheckedChange={(follow) =>
+                    setOverrides({ readingAloud: { follow } })
+                  }
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Spoken highlight emphasis"
+                  description="Visually distinct from text selection; word cues activate only when genuine word alignment exists."
+                  inspectId="readingAloud.emphasis"
+                  onInspect={handleInspect}
+                  resetPath="readingAloud.emphasis"
+                />
+                <SegmentedControl size="sm" aria-label="Spoken highlight emphasis">
+                  {(['sentence', 'word', 'subtle', 'none'] as const).map(
+                    (em) => (
+                      <SegmentedControlItem
+                        key={em}
+                        size="sm"
+                        aria-pressed={appearance.readingAloud.emphasis === em}
+                        data-pressed={
+                          appearance.readingAloud.emphasis === em
+                            ? ''
+                            : undefined
+                        }
+                        onClick={() =>
+                          setOverrides({ readingAloud: { emphasis: em } })
+                        }
+                      >
+                        {em[0]!.toUpperCase() + em.slice(1)}
+                      </SegmentedControlItem>
+                    ),
+                  )}
+                </SegmentedControl>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ControlRowHeader
+                  title="Narration speed"
+                  inspectId="readingAloud.speed"
+                  onInspect={handleInspect}
+                  resetPath="readingAloud.speed"
+                />
+                <RangeAndNumber
+                  id="speech-speed"
+                  label="Narration speed"
+                  value={appearance.readingAloud.speed}
+                  min={0.75}
+                  max={2}
+                  step={0.05}
+                  unit="×"
+                  onChange={(speed) =>
+                    setOverrides({ readingAloud: { speed } })
+                  }
+                />
+              </div>
+
+              {showAdvanced ? (
+                <div className="grid grid-cols-1 gap-2 rounded-md border border-separator p-2.5 text-xs sm:grid-cols-2">
+                  <label className="flex items-center justify-between gap-2">
+                    <span>Mermaid diagram narration</span>
+                    <select
+                      aria-label="Diagram narration policy"
+                      value={appearance.readingAloud.diagramPolicy}
+                      onChange={(e) =>
+                        setOverrides({
+                          readingAloud: {
+                            diagramPolicy: e.currentTarget.value as
+                              | 'explain'
+                              | 'skip',
+                          },
+                        })
+                      }
+                      className="rounded border border-control bg-background px-2 py-0.5"
+                    >
+                      <option value="explain">Read diagram explanation</option>
+                      <option value="skip">Skip diagrams</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center justify-between gap-2">
+                    <span>Code block narration</span>
+                    <select
+                      aria-label="Code block narration policy"
+                      value={appearance.readingAloud.codePolicy}
+                      onChange={(e) =>
+                        setOverrides({
+                          readingAloud: {
+                            codePolicy: e.currentTarget.value as
+                              | 'summarize'
+                              | 'read',
+                          },
+                        })
+                      }
+                      className="rounded border border-control bg-background px-2 py-0.5"
+                    >
+                      <option value="summarize">Summarize code blocks</option>
+                      <option value="read">Read code lines</option>
+                    </select>
+                  </label>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      ))}
+
+      {/* 4. Profile Gallery, Portable Export/Import & Revision History (C13-01, C13-04) */}
+      <details className="rounded-lg border border-separator bg-background/40 p-3">
+        <summary
+          data-appearance-recipe="ui.label"
+          className="cursor-pointer font-semibold text-ink"
+        >
+          Profiles, Portable Export / Import &amp; Revision History
+        </summary>
+        <div className="mt-3 flex flex-col gap-3 text-xs">
+          {/* Profile gallery */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-medium text-ink">Active design profile</p>
+              <p className="text-ink-muted">
+                Switch presets or personal profiles, or duplicate to customize
+                your own revision.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                aria-label="Select CDF design profile"
+                value={appearance.cdfProfileId}
+                onChange={(e) => {
+                  const id = e.currentTarget.value
+                  if (id === 'theorem-calm-v12' || id === 'theorem-calm-v13') {
+                    selectPreset('calm')
+                    selectCdfProfile(id)
+                  } else if (
+                    id === 'theorem-expressive-v12' ||
+                    id === 'theorem-expressive-v13'
+                  ) {
+                    selectPreset('expressive')
+                    selectCdfProfile(id)
+                  } else {
+                    selectCdfProfile(id)
+                  }
+                }}
+                className="rounded border border-control bg-background px-2.5 py-1 text-xs"
+              >
+                {Object.values(allProfiles).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label} ({p.revision})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Duplicate / Rename / Delete personal profile */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              type="text"
+              aria-label="New duplicate profile name"
+              placeholder="New personal profile name…"
+              value={dupLabel}
+              onChange={(e) => setDupLabel(e.currentTarget.value)}
+              className="w-48 rounded border border-control bg-background px-2 py-1"
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const label =
+                  dupLabel.trim() ||
+                  `${activeProfileLabel} Copy`
+                const slug = `personal-${label
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-')
+                  .replace(/^-|-$/g, '')
+                  .slice(0, 32)}-${Date.now().toString(36).slice(-4)}`
+                duplicateProfile(appearance.cdfProfileId, slug, label)
+                setDupLabel('')
+              }}
+            >
+              Duplicate active profile
+            </Button>
+
+            {appearance.cdfProfileId in customProfiles ? (
+              <>
+                <input
+                  type="text"
+                  aria-label="Rename personal profile"
+                  placeholder="Rename active…"
+                  value={renameLabel}
+                  onChange={(e) => setRenameLabel(e.currentTarget.value)}
+                  className="w-40 rounded border border-control bg-background px-2 py-1"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (
+                      renameCustomProfile(appearance.cdfProfileId, renameLabel)
+                    ) {
+                      setRenameLabel('')
+                    }
+                  }}
+                >
+                  Rename
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => deleteCustomProfile(appearance.cdfProfileId)}
+                >
+                  Delete personal profile
+                </Button>
+              </>
+            ) : null}
+          </div>
+
+          {/* Versioned Portable Export (profile-only, palette-only, full-backup) */}
+          <div className="rounded border border-separator/70 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-ink">
+                Portable export bundle
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  aria-label="Portable export format"
+                  value={exportFormat}
+                  onChange={(e) =>
+                    setExportFormat(
+                      e.currentTarget.value as
+                        | 'profile-only'
+                        | 'palette-only'
+                        | 'full-backup',
+                    )
+                  }
+                  className="rounded border border-control bg-background px-2 py-1"
+                >
+                  <option value="profile-only">Profile only</option>
+                  <option value="palette-only">Palette only</option>
+                  <option value="full-backup">Full appearance backup</option>
+                </select>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const activeRec =
+                      allProfiles[appearance.cdfProfileId] ??
+                      BUILTIN_CDF_PROFILES['theorem-calm-v13']
+                    const bundle = exportPortableCdfProfileBundle({
+                      profile: activeRec,
+                      resolved: appearance.cdfProfile,
+                      format: exportFormat,
+                      customPalette: overrides.customPalette,
+                      mode: (theme as 'light' | 'dark' | 'system') ?? 'system',
+                    })
+                    void copyToClipboard(JSON.stringify(bundle, null, 2))
+                  }}
+                >
+                  {isCopied ? 'Bundle copied' : 'Copy portable bundle'}
+                </Button>
+              </div>
+            </div>
+            <p className="mt-1 text-ink-muted">
+              {exportFormat === 'palette-only'
+                ? 'Replaces only the color palette (leaves fonts, materials, corners, motion, density and geometry untouched).'
+                : exportFormat === 'profile-only'
+                  ? 'Imports and selects this design profile without overwriting unrelated device preferences.'
+                  : 'Full appearance backup: replaces preset, profile selection, personal overrides, custom palette and display mode.'}
+            </p>
+          </div>
+
+          {/* Portable Import with Rederive Diff */}
+          <div className="flex flex-col gap-2 rounded border border-separator/70 p-2.5">
+            <span className="font-medium text-ink">
+              Import profile or portable bundle (with diff preview)
+            </span>
+            <Textarea
+              aria-label="Import CDF profile JSON"
+              placeholder='Paste a "theorem.cdf-profile/1.3" or "theorem.cdf-export-bundle/1.3" JSON payload…'
+              value={importDraft}
+              onChange={(e) => setImportDraft(e.currentTarget.value)}
+              className="w-full [&_textarea]:min-h-24"
+            />
+            {importDiffPreview && importDiffPreview.length > 0 ? (
+              <div className="rounded bg-surface-raised p-2 text-[11px]">
+                <p className="font-medium">
+                  Rederive / replacement diff ({importDiffPreview.length}{' '}
+                  change(s)):
+                </p>
+                <ul className="mt-1 list-disc pl-4 text-ink-muted">
+                  {importDiffPreview.slice(0, 8).map((d) => (
+                    <li key={d.field}>
+                      <code>{d.field}</code>: {JSON.stringify(d.before)} →{' '}
+                      {JSON.stringify(d.after)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                onClick={() => {
+                  let raw = importDraft
+                  try {
+                    const parsed = JSON.parse(importDraft)
+                    if (
+                      parsed?.bundleSchema ===
+                        'theorem.cdf-export-bundle/1.3' &&
+                      parsed.format === 'palette-only' &&
+                      parsed.palette
+                    ) {
+                      if (
+                        parsed.palette.selected === 'custom' &&
+                        parsed.palette.customPalette
+                      ) {
+                        setOverrides({
+                          palette: 'custom',
+                          customPalette: parsed.palette.customPalette,
+                        })
+                      } else if (typeof parsed.palette.selected === 'string') {
+                        setOverrides({ palette: parsed.palette.selected })
+                      }
+                      setImportStatus(
+                        'Palette imported without changing fonts, materials, corners or geometry.',
+                      )
+                      return
+                    }
+                    if (parsed?.profile) {
+                      raw = JSON.stringify(parsed.profile)
+                    }
+                  } catch {
+                    // Let importCdfProfile handle invalid JSON error cleanly
+                  }
+                  const receipt = importCdfProfile(raw, {
+                    allowRevisionOverwrite: true,
+                  })
+                  setImportStatus(
+                    receipt.accepted
+                      ? `Imported profile "${receipt.profileId}" (${receipt.profileRevision}).`
+                      : `Import refused: ${receipt.rejectedReason}`,
+                  )
+                }}
+              >
+                Validate &amp; import
+              </Button>
+              {importStatus ? (
+                <span role="status" className="text-ink-muted">
+                  {importStatus}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Bounded Revision History Restore */}
+          <div className="flex flex-col gap-1.5 rounded border border-separator/70 p-2.5">
+            <span className="font-medium text-ink">
+              Recent committed revisions ({revisionHistory.length})
+            </span>
+            <div className="flex max-h-36 flex-col gap-1 overflow-y-auto">
+              {[...revisionHistory].reverse().map((rev) => (
+                <div
+                  key={rev.revisionId}
+                  className="flex items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-surface-hover"
+                >
+                  <span className="truncate">
+                    <strong>{rev.label}</strong> ·{' '}
+                    <span className="text-ink-muted">
+                      {rev.revisionId.slice(0, 12)}
+                    </span>
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => restoreRevision(rev.revisionId)}
+                  >
+                    Restore
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
+  )
+}

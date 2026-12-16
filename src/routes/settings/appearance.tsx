@@ -53,6 +53,7 @@ import type {
 import { LATIN_PROSE_V1_PARAGRAPHS } from '@/lib/appearance-corpus.mjs'
 import { PaletteColors } from '@/components/settings/palette-colors'
 import { TerminalAppearanceSettings } from '@/components/settings/terminal-appearance-settings'
+import { AppearanceEditorControls } from '@/components/appearance/appearance-editor-controls'
 
 export const Route = createFileRoute('/settings/appearance')({
   component: AppearanceSettings,
@@ -296,6 +297,12 @@ export function AppearanceSettings() {
             />
           </SettingsRow>
         </SettingsBox>
+      </SettingsSection>
+      <SettingsSection
+        title="Customization & Design Framework"
+        description="Unified editor shared with Customize this (right-click or ⌘K). Preview changes safely in place, inspect resolved property provenance, detach or link typography roles, tune squircle corners, materials, OKLab background fields, and speech narration."
+      >
+        <AppearanceEditorControls />
       </SettingsSection>
       <PaletteColors />
       <TerminalAppearanceSettings />
