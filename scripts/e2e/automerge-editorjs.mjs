@@ -325,7 +325,7 @@ try {
       { at: 'last' },
     )
     const refusal = await probe.pushRaw(probe.session.exportSince(heads))
-    const reason = refusal ? `${refusal.code ?? ''} ${refusal.reason}: ${refusal.detail ?? ''}` : 'admitted'
+    const reason = refusal ? `${refusal.code ?? ''} ${refusal.reason} admission=${refusal.admission ?? '-'}: ${refusal.detail ?? ''}` : 'admitted'
     blocked(
       'an unknown custom block (theorem.future_widget) written by a client',
       `The page admission refuses a client-created unregistered kind (${reason}). Only a server-side writer (conversion, or a registered extension) can place one; whether a newer client may write an unregistered kind with its payload is an open decision.`,
@@ -362,7 +362,8 @@ try {
       const next = A.change(doc, (d) => edit(d))
       const refusal = await probe.pushRaw(A.saveSince(next, heads))
       const text = refusal ? `${refusal.code ?? ''} ${refusal.reason}: ${refusal.detail ?? ''}` : 'admitted'
-      step(`${name} is refused (${code})`, refusal !== undefined && text.includes(code), text)
+      // The reason is read from the problem's structured `admission` field.
+      step(`${name} is refused (${code})`, refusal !== undefined && refusal.admission === code, { text, admission: refusal?.admission })
     }
     const foreign = A.change(A.init(), (d) => {
       d.format = new A.ImmutableString('theorem.page')
@@ -370,7 +371,7 @@ try {
     })
     const foreignRefusal = await probe.pushRaw(A.save(foreign))
     const foreignText = foreignRefusal ? `${foreignRefusal.code ?? ''} ${foreignRefusal.reason}: ${foreignRefusal.detail ?? ''}` : 'admitted'
-    step('a foreign history is refused', foreignRefusal !== undefined && foreignText.includes('foreign_history'), foreignText)
+    step('a foreign history is refused', foreignRefusal?.admission === 'foreign_history', { text: foreignText, admission: foreignRefusal?.admission })
     await probe.pull()
     step('the committed revision is unchanged by the refusals', same(probe.revision(), revision), {
       before: revision,

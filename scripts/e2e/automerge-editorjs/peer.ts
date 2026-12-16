@@ -81,7 +81,7 @@ export async function openPeer(
   }
 
   /** Send raw bytes as a transaction on the current head, outside the session: refusal probes. */
-  async function pushRaw(bytes: Uint8Array): Promise<(SyncRefusal & { detail?: string }) | undefined> {
+  async function pushRaw(bytes: Uint8Array): Promise<(SyncRefusal & { detail?: string; admission?: string }) | undefined> {
     try {
       const result = await adapter.push({
         key: crypto.randomUUID(),
@@ -92,11 +92,16 @@ export async function openPeer(
       revision = result.revision ?? revision
       return undefined
     } catch (error) {
-      // The server's problem `detail` carries the admission code (`page_admission[<code>]`); the
-      // transport's refusal sentence is the problem title, so the probe keeps the detail as evidence.
-      const body = (error as { body?: { detail?: unknown } }).body
+      // A page admission refusal keeps `code: projection_mismatch` and names its reason in
+      // `admission` (servers before it carried the reason only in `detail`, as
+      // `page_admission[<code>]`). The probe keeps both as evidence.
+      const body = (error as { body?: { detail?: unknown; admission?: unknown } }).body
       const detail = typeof body?.detail === 'string' ? body.detail : undefined
-      return { ...adapter.classify(error, 'push'), detail }
+      const admission =
+        typeof body?.admission === 'string'
+          ? body.admission
+          : detail?.match(/^page_admission\[([a-z_]+)\]/)?.[1]
+      return { ...adapter.classify(error, 'push'), detail, admission }
     }
   }
 
