@@ -46,6 +46,8 @@ interface BlockApiLike {
   readonly id: string
   readonly name: string
   readonly holder: HTMLElement
+  /** Calls a method of the block's tool instance (Editor.js `BlockAPI.call`). */
+  call?(method: string, param?: unknown): void
 }
 
 interface BlocksApiLike {
@@ -143,9 +145,10 @@ export interface PageBinding {
   /**
    * Write the person's pending edits, then run `fn`'s session operations as one undo step
    * (`PageSession.batch`): a controller's Markdown shortcut, split or join, reading the page as the person
-   * sees it.
+   * sees it. `joinPrevious` joins the person's typing still in the open undo step (`PageSession.batch`);
+   * the step closes after a pause of `undoPauseMs`.
    */
-  batch<T>(label: string, fn: (session: PageSession) => T): T
+  batch<T>(label: string, fn: (session: PageSession) => T, options?: { joinPrevious?: boolean }): T
   /** Whether the binding is read-only now. */
   isReadOnly(): boolean
   /**
@@ -560,15 +563,30 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       if (block.name !== tool) {
         // A kind change: `update` keeps a block's tool, so the block is replaced in place under its own id.
         blocks.insert(tool, data, undefined, editorOrder().indexOf(id), false, true, id)
+        retire(block)
         continue
       }
       if (tool === 'pageDivider') continue
       if (!sameShape || element === null) {
-        void blocks.update(id, data).catch(report)
+        blocks.update(id, data).then(() => retire(block), report)
         continue
       }
       if (site?.surface) paintSurface(site.surface, id, tool)
       else patchInPlace(element, (itemsTool(tool) ? data.html : data.text) as string, id, tool)
+    }
+  }
+
+  /**
+   * Editor.js destroys a tool instance when its block is deleted, not when `insert(..., replace)` or
+   * `update` puts a new instance in its place (2.31.7 `Blocks.replace` swaps the holder only). The binding
+   * replaces blocks itself, so it calls the replaced instance's `destroy` (a tool releasing its editor or
+   * listeners). Editor.js's own bookkeeping for that block is not reachable through its API.
+   */
+  function retire(old: BlockApiLike): void {
+    try {
+      old.call?.('destroy')
+    } catch (error) {
+      report(error)
     }
   }
 
@@ -644,9 +662,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     flush: () => flush(true),
     flushStats: () => ({ ...stats }),
     hasPendingEdits: pendingEdits,
-    batch<T>(label: string, fn: (session: PageSession) => T): T {
+    batch<T>(label: string, fn: (session: PageSession) => T, options?: { joinPrevious?: boolean }): T {
       flush(true)
-      return session.batch(label, fn)
+      return session.batch(label, fn, options)
     },
     isReadOnly: () => readOnly,
     async setReadOnly(on: boolean) {

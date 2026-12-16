@@ -109,6 +109,7 @@ export {
   type KindConversion,
   type KindField,
   type PageCapabilities,
+  type FieldValue,
   type RegistrationLike,
 } from './capabilities.ts'
 export { MARK_KEYS } from './html.ts'

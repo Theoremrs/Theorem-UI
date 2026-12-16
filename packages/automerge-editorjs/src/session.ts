@@ -796,7 +796,7 @@ export class PageSession {
     this.origin = 'redo'
     try {
       // As one group: a step that closes its own (a kind change) must not split the redo in two.
-      this.grouped(null, () => {
+      this.grouped(null, false, () => {
         for (const step of group) step(this)
       })
     } finally {
@@ -811,9 +811,14 @@ export class PageSession {
    * step. If `fn` throws, what it wrote is reverted (as further changes: history only grows) and the error
    * is rethrown; the redo stack is left as it was. `fn` must be synchronous, and may not import remote
    * bytes, undo, redo or replace the document.
+   *
+   * With `joinPrevious`, the batch joins the undo step still open (the typing just before a grammar step,
+   * until a pause, `closeGroup` or remote bytes close it), so one undo reverts both; with no step open it
+   * starts its own. Either way the step closes when the batch ends. A failed batch reverts only its own
+   * writes; the step it joined keeps what it had.
    */
-  batch<T>(label: string, fn: (session: PageSession) => T): T {
-    return this.grouped(label, () => {
+  batch<T>(label: string, fn: (session: PageSession) => T, options: { joinPrevious?: boolean } = {}): T {
+    return this.grouped(label, options.joinPrevious === true, () => {
       const result = fn(this)
       if (typeof (result as { then?: unknown } | null)?.then === 'function') {
         throw new TypeError('a batch is synchronous: its function returned a promise')
@@ -822,10 +827,10 @@ export class PageSession {
     })
   }
 
-  private grouped<T>(label: string | null, fn: () => T): T {
+  private grouped<T>(label: string | null, join: boolean, fn: () => T): T {
     const outer = this.depth === 0
     if (outer) {
-      this.closeGroup()
+      if (!join) this.closeGroup()
       this.label = label
       this.pending = { origin: this.origin, blocks: new Set(), structure: false }
     }
@@ -906,7 +911,7 @@ export class PageSession {
     const line = view.text.slice(0, at).split('\n').length - 1
     // At a line's start the whole line moves, flag and all; inside it, the moved part starts unchecked.
     const lineStart = at === 0 || view.text[at - 1] === '\n'
-    this.grouped('split block', () => {
+    this.grouped('split block', false, () => {
       this.createBlock(newId, { kind, text: tail, attrs }, place.parent, place.placement)
       for (const mark of tailMarks) {
         this.setMark(newId, mark.start, mark.end, mark.name, mark.value, expandOf(capabilities, kind, mark.name))
@@ -947,7 +952,7 @@ export class PageSession {
     const end = offset + source.text.length
     const marks = marksOf(this.current, id).filter((mark) => accepts(capabilities, target.kind, mark.name))
     const children = visibleChildren(this.current, id)
-    this.grouped('join blocks', () => {
+    this.grouped('join blocks', false, () => {
       if (source.text.length > 0) {
         this.insertText(into, offset, source.text)
         // A mark that ends `into` and grows over what follows it is not the joined text's.

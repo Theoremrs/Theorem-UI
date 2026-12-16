@@ -12,6 +12,7 @@ import { pageCapabilities, type RegistrationLike } from '../src/capabilities.ts'
 import { blockView, createBlock, createPage, loadPage, marksOf } from '../src/page.ts'
 import { PageSession } from '../src/session.ts'
 import { attachPageSurface, textOfData } from '../src/surface.ts'
+import { HeadingTool } from '../src/tools.ts'
 
 const bytes = new Uint8Array(readFileSync(new URL('./fixtures/rust-page.am', import.meta.url)))
 const registration = JSON.parse(
@@ -266,6 +267,48 @@ describe('controller operations', () => {
     expect(binding.setCaret('c', 2)).toBe(true)
     expect(binding.caret()).toEqual({ block: 'c', index: 2 })
     expect(binding.setCaret('missing', 0)).toBe(false)
+  })
+
+  test("binding.batch with joinPrevious joins the person's typing: one undo reverts both", async () => {
+    const session = open()
+    const { holder, binding } = await mount(session)
+    const element = blockEl(holder, 'c')?.querySelector('[contenteditable="true"]') as HTMLElement
+    element.textContent = '```child'
+    binding.batch(
+      'code fence',
+      (tx) => {
+        tx.deleteText('c', 0, 3)
+        tx.changeKind('c', 'code', caps)
+      },
+      { joinPrevious: true },
+    )
+    expect(blockView(session.doc, 'c')).toMatchObject({ kind: 'code', text: 'child' })
+    expect(session.undo()).toBe(true)
+    expect(blockView(session.doc, 'c')).toMatchObject({ kind: 'paragraph', text: 'child' })
+    expect(session.canUndo).toBe(false)
+  })
+
+  test("a block's replaced tool instance is destroyed: on a kind change and on a redraw for an attribute", async () => {
+    const destroyed: string[] = []
+    class CountingHeading extends HeadingTool {
+      destroy() {
+        destroyed.push('header')
+      }
+    }
+    const session = open()
+    const { holder } = await mount(session, { tools: { header: { class: CountingHeading } } })
+    session.changeKind('a', 'heading', caps, { level: 1 })
+    expect(blockEl(holder, 'a')?.querySelector('[data-level="1"]')).not.toBeNull()
+    expect(destroyed).toEqual([])
+    // A level change redraws the block through `update`, a new instance in the old one's place.
+    session.setAttrs('a', { level: 2 }, caps)
+    await settle()
+    expect(blockEl(holder, 'a')?.querySelector('[data-level="2"]')).not.toBeNull()
+    expect(destroyed).toEqual(['header'])
+    // Back to a paragraph: the heading instance is replaced by another tool's.
+    session.changeKind('a', 'paragraph', caps)
+    await settle()
+    expect(destroyed).toEqual(['header', 'header'])
   })
 
   test('a replaced document is drawn whole', async () => {

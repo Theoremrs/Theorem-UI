@@ -12,6 +12,12 @@ import { MARK_KEYS } from './html.ts'
 import { toolFor } from './tools.ts'
 
 /**
+ * What a declared field holds, as the SDK's `BlockFieldType` has it: a type name, or a reference field with
+ * the targets it accepts.
+ */
+export type FieldValue = string | { reference: { target: string } }
+
+/**
  * The parts of the registration this package reads: a structural subset of the SDK's `DocumentBlocks`,
  * so the package takes no SDK dependency.
  */
@@ -21,7 +27,7 @@ export interface RegistrationLike {
     textBearing: boolean
     inlineTools: ReadonlyArray<{ markKey: string; expand: string }>
     conversion: ReadonlyArray<{ to: string; keeps_marks?: boolean; keepsMarks?: boolean }>
-    dataSchema: { fields: ReadonlyArray<{ name: string; class: string; value: string; required?: boolean }> }
+    dataSchema: { fields: ReadonlyArray<{ name: string; class: string; value: FieldValue; required?: boolean }> }
   }>
 }
 
@@ -37,7 +43,7 @@ export interface KindField {
   name: string
   /** `editable` fields only may be written by an editor (admission). */
   class: string
-  value: string
+  value: FieldValue
   required: boolean
 }
 
@@ -116,14 +122,17 @@ export class PageEditError extends Error {
 
 /** Checks an attribute value against the field's declared type, as far as the page can hold it. */
 function checkValue(kind: string, field: KindField, value: unknown): void {
+  const type = field.value
+  // A reference field, or a type this binding does not model, is left to the page's admission.
+  if (typeof type !== 'string') return
   const ok =
     value === null ||
-    (field.value === 'integer' && Number.isInteger(value)) ||
-    (field.value === 'boolean' && typeof value === 'boolean') ||
-    ((field.value === 'text' || field.value === 'url') && typeof value === 'string') ||
-    !['integer', 'boolean', 'text', 'url'].includes(field.value)
+    (type === 'integer' && Number.isInteger(value)) ||
+    (type === 'boolean' && typeof value === 'boolean') ||
+    ((type === 'text' || type === 'url') && typeof value === 'string') ||
+    !['integer', 'boolean', 'text', 'url'].includes(type)
   if (!ok) {
-    throw new PageEditError('field_type', `${kind}.${field.name} is ${field.value}, not ${JSON.stringify(value)}`)
+    throw new PageEditError('field_type', `${kind}.${field.name} is ${type}, not ${JSON.stringify(value)}`)
   }
 }
 

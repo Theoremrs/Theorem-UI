@@ -129,6 +129,79 @@ describe('batch', () => {
     expect(() => session.batch('reset', (tx) => tx.replaceDocument(createPage('x')))).toThrow('inside a batch')
     expect(text(session, 'a')).toBe('alpha!')
   })
+
+  test('joinPrevious: the grammar step joins the typing still open, and one undo reverts both', () => {
+    const session = open()
+    // The person types a fence opener; the grammar turns the block into code at once.
+    session.insertText('a', 0, '```')
+    const seen = changes(session)
+    session.batch(
+      'code fence',
+      (tx) => {
+        tx.deleteText('a', 0, 3)
+        tx.changeKind('a', 'code', caps)
+      },
+      { joinPrevious: true },
+    )
+    expect(seen).toHaveLength(1)
+    expect(blockView(session.doc, 'a')).toMatchObject({ kind: 'code', text: 'alpha!' })
+    expect(session.undo()).toBe(true)
+    expect(blockView(session.doc, 'a')).toMatchObject({ kind: 'paragraph', text: 'alpha!' })
+    expect(marks(session, 'a')).toEqual([['link', 'alpha', 'https://example.test/a']])
+    expect(session.canUndo).toBe(false)
+    // Redo puts the typing and the step back together.
+    expect(session.redo()).toBe(true)
+    expect(blockView(session.doc, 'a')).toMatchObject({ kind: 'code', text: 'alpha!' })
+    // The step closed when the batch ended: later typing is a step of its own.
+    session.insertText('a', 6, '?')
+    expect(session.undo()).toBe(true)
+    expect(blockView(session.doc, 'a')).toMatchObject({ kind: 'code', text: 'alpha!' })
+  })
+
+  test('without joinPrevious the same edits undo as two steps', () => {
+    const session = open()
+    session.insertText('a', 0, '```')
+    session.batch('code fence', (tx) => {
+      tx.deleteText('a', 0, 3)
+      tx.changeKind('a', 'code', caps)
+    })
+    expect(session.undo()).toBe(true)
+    expect(blockView(session.doc, 'a')).toMatchObject({ kind: 'paragraph', text: '```alpha!' })
+    expect(session.undo()).toBe(true)
+    expect(text(session, 'a')).toBe('alpha!')
+  })
+
+  test('joinPrevious with no step open starts its own; after a closed step it does not reach back', () => {
+    const session = open()
+    session.insertText('a', 0, '```')
+    session.closeGroup()
+    session.batch('code fence', (tx) => tx.deleteText('a', 0, 3), { joinPrevious: true })
+    expect(session.undo()).toBe(true)
+    expect(text(session, 'a')).toBe('```alpha!')
+    expect(session.undo()).toBe(true)
+    expect(text(session, 'a')).toBe('alpha!')
+  })
+
+  test('a refused joinPrevious batch reverts only its own writes; the typing it joined stays one step', () => {
+    const session = open()
+    session.insertText('a', 0, '# ')
+    expect(
+      code(() =>
+        session.batch(
+          'bad heading',
+          (tx) => {
+            tx.deleteText('a', 0, 2)
+            tx.changeKind('a', 'heading', caps)
+          },
+          { joinPrevious: true },
+        ),
+      ),
+    ).toBe('field_required')
+    expect(text(session, 'a')).toBe('# alpha!')
+    expect(session.undo()).toBe(true)
+    expect(text(session, 'a')).toBe('alpha!')
+    expect(session.canUndo).toBe(false)
+  })
 })
 
 describe('splitBlock', () => {

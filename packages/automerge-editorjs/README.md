@@ -24,7 +24,10 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
     text edit, the kind change and the marks undo together). Batches nest. If `fn` throws, what it wrote is
     reverted as further changes and the error is rethrown; the redo stack is left as it was. `fn` is
     synchronous (a returned promise is refused) and may not import remote bytes, undo, redo or replace the
-    document. Redo of a step is itself one change.
+    document. Redo of a step is itself one change. With `{ joinPrevious: true }` the batch joins the undo
+    step still open (the typing just before a grammar step, until a pause, `closeGroup` or remote bytes
+    close it), so one undo reverts both; with none open it starts its own, and it never reopens a closed
+    step. The step closes when the batch ends. A refused batch reverts only its own writes.
   - `splitBlock(id, at, newId, capabilities, { kind, attrs })` is Enter: the text after `at` (with the marks
     the new kind accepts) becomes a new block, a paragraph unless named, placed as the first child when the
     block has children and as its next sibling otherwise; a checklist's flags go with their lines.
@@ -60,7 +63,9 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
     a declared conversion, and `editable` fields of the declared type. Otherwise they refuse by name
     (`kind_unregistered`, `conversion_not_allowed`, `field_not_editable`, `field_required`, `field_type`).
     A conversion to a literal kind (code) clears the block's marks, and undo puts them back.
-- `capabilities.ts`: `pageCapabilities(registration)`, what a page editor may do. It is derived from the
+- `capabilities.ts`: `pageCapabilities(registration)`, what a page editor may do. It takes the SDK's
+  `DocumentBlocks` as it is (a field's `value` is a type name or `{ reference: { target } }`: `FieldValue`);
+  a type test holds it to the vendored SDK. It is derived from the
   native block registration (`GET /api/documents/v2/blocks`, `client.documents.blocks`) and this binding's
   tools and markup: editable kinds, marks, conversions and fields. A controller derives its actions from it.
 - `html.ts`, `tools.ts`, `binding.ts`: Editor.js as a view of the page. The binding diffs the DOM against
@@ -115,13 +120,17 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
     DOM; `surface.caret`/`setCaret` place the caret. `textOfData(data)` gives the tool its first state from
     the data Editor.js passes it. The element carries the attribute the binding compares for a redraw
     (`data-level`, `data-language`, `data-style`), as the built-in tool's does.
+  - The binding replaces a block itself on a kind change or an attribute redraw (Editor.js 2.31.7
+    `insert(..., replace)` / `update`), and Editor.js destroys a tool instance only on delete, so the
+    binding calls the replaced instance's `destroy()` through `BlockAPI.call`. Editor.js's own listener
+    for that block stays registered; its API does not reach it.
   - `editorConfig` passes further Editor.js settings (`placeholder`, `minHeight`, `inlineToolbar`,
     `autofocus`, ...). It may not name what the binding owns (`holder`, `data`, `tools`, `onChange`,
     `readOnly`).
   - `readOnly` starts read-only; `binding.setReadOnly(on)` toggles (turning it on writes pending edits
     first; Editor.js redraws every block on a toggle and the binding then draws each from the page), and
     `binding.isReadOnly()` reads it. Read-only writes nothing, keys included.
-  - `binding.batch(label, fn)` writes pending edits, then runs `session.batch`. `binding.caret()` and
+  - `binding.batch(label, fn, options)` writes pending edits, then runs `session.batch`. `binding.caret()` and
     `binding.setCaret(block, index)` read and place the caret by UTF-16 offset, through a surface when the
     block has one.
 - `projection.ts` (prototype, TR-NC-015): projection-first opening. `DeferredPage.subscribe` reports the
