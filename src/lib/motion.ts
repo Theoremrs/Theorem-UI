@@ -253,6 +253,20 @@ export function riseIn(
   })
 }
 
+function isElementMotionOff(el?: Element | null): boolean {
+  if (isMotionOff()) return true
+  if (typeof document === 'undefined' || !el) return false
+  const scope = el.closest('[data-cdf-scope]')
+  return scope?.getAttribute('data-appearance-motion') === 'off'
+}
+
+function isElementReducedMotion(el?: Element | null): boolean {
+  if (isElementMotionOff(el) || prefersReducedMotion()) return true
+  if (typeof document === 'undefined' || !el) return false
+  const scope = el.closest('[data-cdf-scope]')
+  return scope?.getAttribute('data-appearance-motion') === 'reduced'
+}
+
 /**
  * C13-10 Sent message opacity entry (120–140 ms, default 130 ms) at final geometry:
  * NO cross-column flight, NO spring overshoot, NO glyph scale. Instant when motion is off.
@@ -261,15 +275,22 @@ export function fadeInSentMessage(
   target: HTMLElement,
   options?: { sendMotion?: 'subtle' | 'off' },
 ) {
+  const scopeSendOff =
+    target.closest('[data-cdf-scope]')?.getAttribute('data-send-motion') ===
+    'off'
   if (
-    isMotionOff() ||
+    isElementMotionOff(target) ||
     options?.sendMotion === 'off' ||
+    scopeSendOff ||
     (typeof document !== 'undefined' &&
       document.documentElement.dataset.sendMotion === 'off')
   ) {
     return undefined
   }
-  const duration = Math.round(130 * currentMotionTempo())
+  const duration = Math.min(
+    140,
+    Math.max(120, Math.round(130 * currentMotionTempo())),
+  )
   return animate(target, {
     opacity: { from: 0, to: 1, duration, ease: 'out(2)' },
     onComplete: clean,
@@ -281,8 +302,12 @@ export function fadeInSentMessage(
  * NO horizontal swing, NO spring overshoot, NO glyph scale. Instant under reduced/off motion.
  */
 export function dockComposerMonotone(target: HTMLElement, origin: DOMRect) {
+  const scopeSendOff =
+    target.closest('[data-cdf-scope]')?.getAttribute('data-send-motion') ===
+    'off'
   if (
-    prefersReducedMotion() ||
+    isElementReducedMotion(target) ||
+    scopeSendOff ||
     (typeof document !== 'undefined' &&
       document.documentElement.dataset.sendMotion === 'off')
   ) {

@@ -10,12 +10,13 @@ import { Dialog } from '@base-ui/react/dialog'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
-import { useAppearance } from '@/lib/appearance'
+import { resolveAppearance, useAppearance } from '@/lib/appearance'
 import { buildSuperellipseBoxSvgPath } from '@/lib/cdf'
 import { AppearanceEditorControls } from './appearance-editor-controls'
 import {
   CUSTOMIZE_TARGET_LIST,
   CUSTOMIZE_TARGETS,
+  resolveCustomizeTargetContext,
   useCustomizeUi,
 } from './customize-store'
 import type { CustomizeTargetId } from './customize-store'
@@ -32,9 +33,32 @@ function TargetBoundaryHighlight() {
   const open = useCustomizeUi((s) => s.open)
   const targetId = useCustomizeUi((s) => s.targetId)
   const targetElement = useCustomizeUi((s) => s.targetElement)
-  const composerCornerRecipe = useAppearance(
-    (s) => s.appearance.corners.composerCornerRecipe,
+  const workspaceScopeKey = useCustomizeUi((s) => s.workspaceScopeKey)
+  const surfaceFamilyScopeKey = useCustomizeUi((s) => s.surfaceFamilyScopeKey)
+  const instanceScopeKey = useCustomizeUi((s) => s.instanceScopeKey)
+  const preset = useAppearance((s) => s.preset)
+  const overrides = useAppearance((s) => s.overrides)
+  const customProfiles = useAppearance((s) => s.customProfiles)
+  const environment = useAppearance((s) => s.environment)
+  const safeMode = useAppearance((s) => s.safeMode)
+  const activeWorkspaceId = useAppearance((s) => s.activeWorkspaceId)
+
+  const targetAppearance = resolveAppearance(
+    { preset, overrides },
+    customProfiles,
+    {
+      environment,
+      safeMode,
+      ...resolveCustomizeTargetContext({
+        targetId,
+        workspaceScopeKey,
+        surfaceFamilyScopeKey,
+        instanceScopeKey,
+        activeWorkspaceId,
+      }),
+    },
   )
+  const composerCornerRecipe = targetAppearance.corners.composerCornerRecipe
   const [box, setBox] = useState<HighlightBox | null>(null)
 
   useLayoutEffect(() => {
@@ -44,6 +68,7 @@ function TargetBoundaryHighlight() {
     }
     const def = CUSTOMIZE_TARGETS[targetId]
     let raf = 0
+    let settleRaf = 0
 
     const resolveNode = (): HTMLElement | null => {
       if (targetElement && targetElement.isConnected) return targetElement
@@ -55,29 +80,49 @@ function TargetBoundaryHighlight() {
       const el = resolveNode()
       if (!el) {
         setBox(null)
-        return
+        return null
       }
       const rect = el.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) {
         setBox(null)
-        return
+        return null
       }
-      setBox({
+      const next = {
         left: rect.left,
         top: rect.top,
         width: rect.width,
         height: rect.height,
-      })
+      }
+      setBox((cur) =>
+        cur &&
+        Math.abs(cur.left - next.left) < 0.25 &&
+        Math.abs(cur.top - next.top) < 0.25 &&
+        Math.abs(cur.width - next.width) < 0.25 &&
+        Math.abs(cur.height - next.height) < 0.25
+          ? cur
+          : next,
+      )
+      return next
     }
 
     const schedule = () => {
       if (!raf) raf = requestAnimationFrame(measure)
     }
 
-    measure()
-    const rafAfterDock = requestAnimationFrame(measure)
-    const settleTimer1 = window.setTimeout(measure, 180)
-    const settleTimer2 = window.setTimeout(measure, 380)
+    // Track target geometry across 36 animation frames (~600ms) after opening/switching
+    // so multi-stage flex + Dockview Splitview/DockShell reflows always settle cleanly.
+    let framesRemaining = 36
+    const settleStep = () => {
+      settleRaf = 0
+      measure()
+      framesRemaining--
+      if (framesRemaining > 0) {
+        settleRaf = requestAnimationFrame(settleStep)
+      }
+    }
+    settleRaf = requestAnimationFrame(settleStep)
+    const lateSettleTimer = window.setTimeout(measure, 650)
+
     const ro = new ResizeObserver(schedule)
     const node = resolveNode()
     if (node) {
@@ -99,16 +144,22 @@ function TargetBoundaryHighlight() {
     document.addEventListener('theorem-appearance-reflow', schedule)
 
     return () => {
-      cancelAnimationFrame(rafAfterDock)
-      window.clearTimeout(settleTimer1)
-      window.clearTimeout(settleTimer2)
+      if (settleRaf) cancelAnimationFrame(settleRaf)
+      window.clearTimeout(lateSettleTimer)
       ro.disconnect()
       if (raf) cancelAnimationFrame(raf)
       window.removeEventListener('scroll', schedule, { capture: true })
       window.removeEventListener('resize', schedule)
       document.removeEventListener('theorem-appearance-reflow', schedule)
     }
-  }, [open, targetId, targetElement, composerCornerRecipe])
+  }, [
+    open,
+    targetId,
+    targetElement,
+    composerCornerRecipe.shape,
+    composerCornerRecipe.radiusPx,
+    composerCornerRecipe.exponent,
+  ])
 
   if (!open || !box) return null
 
@@ -130,8 +181,15 @@ function TargetBoundaryHighlight() {
           12,
         )
 
-  const badgeTop = Math.max(6, box.top - 26)
-  const badgeLeft = Math.max(6, Math.min(box.left, window.innerWidth - 220))
+  // Place the target pill below-left (or top-center) so it never collides with a companion avatar perched at top-left.
+  const badgeTop =
+    box.top + box.height + 28 < window.innerHeight
+      ? box.top + box.height + 6
+      : Math.max(6, box.top - 26)
+  const badgeLeft = Math.max(
+    6,
+    Math.min(box.left + 12, window.innerWidth - 220),
+  )
 
   return (
     <div

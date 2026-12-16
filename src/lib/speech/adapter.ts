@@ -172,6 +172,8 @@ export function speechAdapter(
 
           let currentRate = settings.speed
           let pendingSeekSegment: number | null = null
+          let pendingSeekStartSec = 0
+          let activePlayingSegment: number | null = null
           const activeProvider = provider()
 
           sessionRevision = useSpeechHighlightStore.getState().startSession({
@@ -183,11 +185,31 @@ export function speechAdapter(
             clock: sound.clock,
             callbacks: {
               onRateChange: (nextRate) => {
+                if (Math.abs(nextRate - currentRate) < 1e-3) return
+                const elapsedSec =
+                  useSpeechHighlightStore.getState().status === 'speaking'
+                    ? (() => {
+                        const timeline =
+                          useSpeechHighlightStore.getState().getActiveTimeline()
+                        const cue =
+                          useSpeechHighlightStore.getState().activeCue
+                        return (
+                          timeline.find((e) => e.cue.cueIndex === cue?.cueIndex)
+                            ?.startSec ?? 0
+                        )
+                      })()
+                    : 0
                 currentRate = nextRate
+                if (activePlayingSegment !== null && !abort.signal.aborted) {
+                  pendingSeekSegment = activePlayingSegment
+                  pendingSeekStartSec = elapsedSec
+                  segmentAbort?.abort()
+                }
               },
-              onSeek: (targetSegmentIndex) => {
+              onSeek: (targetSegmentIndex, _cueIdx, startSec = 0) => {
                 if (abort.signal.aborted) return
                 pendingSeekSegment = targetSegmentIndex
+                pendingSeekStartSec = Math.max(0, startSec)
                 segmentAbort?.abort()
               },
             },
@@ -267,13 +289,27 @@ export function speechAdapter(
 
             const capturedSegIndex = segIndex
             const baseSampleRate = rawStream.sampleRate
+            const skipAudioSec = Math.max(0, pendingSeekStartSec)
+            pendingSeekStartSec = 0
+            let skipSamplesRemaining = Math.round(skipAudioSec * baseSampleRate)
             let segSamples = 0
             let segActivated = false
+            activePlayingSegment = capturedSegIndex
 
             async function* trackedBlocks(): AsyncGenerator<Float32Array> {
               for await (const block of rawStream.blocks) {
                 if (abort.signal.aborted || localAbort.signal.aborted) return
-                if (!segActivated && block.length > 0) {
+                segSamples += block.length
+                let outBlock = block
+                if (skipSamplesRemaining > 0) {
+                  if (block.length <= skipSamplesRemaining) {
+                    skipSamplesRemaining -= block.length
+                    continue
+                  }
+                  outBlock = block.subarray(skipSamplesRemaining)
+                  skipSamplesRemaining = 0
+                }
+                if (!segActivated && outBlock.length > 0) {
                   segActivated = true
                   if (!runningNotified) {
                     runningNotified = true
@@ -283,10 +319,10 @@ export function speechAdapter(
                     .getState()
                     .activateSegment(capturedSegIndex, {
                       wordMarks: effectiveMarks,
+                      startAudioSec: skipAudioSec,
                     })
                 }
-                segSamples += block.length
-                yield block
+                yield outBlock
               }
               if (segSamples > 0 && baseSampleRate > 0) {
                 useSpeechHighlightStore
@@ -307,6 +343,7 @@ export function speechAdapter(
               { signal: localAbort.signal },
             )
             const ending = await playback.done
+            activePlayingSegment = null
 
             if (abort.signal.aborted) return end('cancelled')
             if (pendingSeekSegment !== null) {

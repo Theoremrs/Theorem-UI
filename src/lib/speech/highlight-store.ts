@@ -38,7 +38,11 @@ export interface CueTimelineEntry {
 
 export interface SpeechSessionCallbacks {
   onRateChange?: (rate: number) => void
-  onSeek?: (segmentIndex: number, cueIndex: number) => void
+  onSeek?: (
+    segmentIndex: number,
+    cueIndex: number,
+    startAudioSec?: number,
+  ) => void
   onPause?: () => void
   onResume?: () => void
   onStop?: () => void
@@ -295,18 +299,26 @@ function findDomRangeForCue(
   }
 
   // Fallback: try matching without trailing synthesized period (headings/list items)
+  // or without spoken URL / footnote substitutions (`a link`, `[1]`).
   let matchLen = needle.length
-  if (matchIdx === -1 && needle.endsWith('.')) {
-    const trimmedNeedle = needle.slice(0, -1)
-    if (trimmedNeedle.length > 0) {
+  if (matchIdx === -1) {
+    const candidates = [
+      needle.endsWith('.') ? needle.slice(0, -1) : '',
+      needle.replace(/\ba link\b/gi, '').replace(/\s+/g, ' ').trim(),
+      needle.split(/\s+/).slice(0, 6).join(' '),
+    ].filter((cand) => cand.length >= 3)
+
+    for (const cand of candidates) {
       searchFrom = 0
-      for (let seen = 0; seen <= priorCount; seen++) {
-        const found = flat.indexOf(trimmedNeedle, searchFrom)
+      const candPrior = countPriorOccurrences(segments, cue, cand)
+      for (let seen = 0; seen <= candPrior; seen++) {
+        const found = flat.indexOf(cand, searchFrom)
         if (found === -1) break
         matchIdx = found
-        matchLen = trimmedNeedle.length
-        searchFrom = found + Math.max(1, trimmedNeedle.length)
+        matchLen = cand.length
+        searchFrom = found + Math.max(1, cand.length)
       }
+      if (matchIdx !== -1) break
     }
   }
 
@@ -972,9 +984,10 @@ export const useSpeechHighlightStore = create<SpeechHighlightState>((set, get) =
       if (!targetSegment || !targetCue) return
 
       cancelScheduledTimer()
-      const nextRevision = state.revision + 1
+      // Keep `state.revision` tied to the utterance session (`cancelScheduledTimer` already
+      // increments `runtime.scheduleToken` to cancel pending timers) so `adapter.ts`'s
+      // `stop(sessionRevision)` always cleans up highlights when playback finishes or cancels.
       set({
-        revision: nextRevision,
         activeSegmentIndex: targetSegment.segmentIndex,
         activeCue: targetCue,
       })
@@ -986,7 +999,8 @@ export const useSpeechHighlightStore = create<SpeechHighlightState>((set, get) =
           (e.cue.spokenStart >= targetCue.spokenStart &&
             e.cue.spokenStart < targetCue.spokenEnd),
       )
-      runtime.baseAudioSec = matchedEntry?.startSec ?? 0
+      const startSec = matchedEntry?.startSec ?? 0
+      runtime.baseAudioSec = startSec
       runtime.clockAnchorSec = runtime.clock.nowSec()
 
       applySpeechHighlightToDom(
@@ -995,10 +1009,14 @@ export const useSpeechHighlightStore = create<SpeechHighlightState>((set, get) =
         matchedEntry?.cue ?? targetCue,
         state.emphasis,
       )
-      runtime.callbacks.onSeek?.(targetSegment.segmentIndex, targetCue.cueIndex)
+      runtime.callbacks.onSeek?.(
+        targetSegment.segmentIndex,
+        targetCue.cueIndex,
+        startSec,
+      )
 
       if (get().status === 'speaking') {
-        scheduleNextTransition(nextRevision)
+        scheduleNextTransition(state.revision)
       }
     },
 
@@ -1095,13 +1113,28 @@ export function useSpeechAutoFollow(
       onManualIntent()
     }
 
+    const onPointerDown = (event: PointerEvent) => {
+      const rect = container.getBoundingClientRect()
+      const onVerticalScrollbar =
+        container.offsetWidth > container.clientWidth &&
+        event.clientX - rect.left >= container.clientWidth
+      const onHorizontalScrollbar =
+        container.offsetHeight > container.clientHeight &&
+        event.clientY - rect.top >= container.clientHeight
+      if (onVerticalScrollbar || onHorizontalScrollbar) {
+        onManualIntent()
+      }
+    }
+
     container.addEventListener('wheel', onManualIntent, { passive: true })
     container.addEventListener('touchmove', onManualIntent, { passive: true })
+    container.addEventListener('pointerdown', onPointerDown, { passive: true })
     container.addEventListener('keydown', onKeyDown)
 
     return () => {
       container.removeEventListener('wheel', onManualIntent)
       container.removeEventListener('touchmove', onManualIntent)
+      container.removeEventListener('pointerdown', onPointerDown)
       container.removeEventListener('keydown', onKeyDown)
       if (registeredScrollContainer === container) {
         registeredScrollContainer = null

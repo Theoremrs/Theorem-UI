@@ -3,6 +3,7 @@ import { createContext, useContext, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useSurfaceOpticalVeil } from '@/components/appearance/surface-optical-veil'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
+import { useScopedCdfIdentity } from '@/components/ui/cdf-profile-scope'
 import { useAppearance, useSurfaceMaterial } from '@/lib/appearance'
 import type { SurfaceRole } from '@/lib/appearance-policy'
 
@@ -37,7 +38,21 @@ export function MenuGlass({
 export function useMenuGlass(surface?: MenuGlassSurface) {
   const nearest = useContext(MenuGlassContext)
   const owner = surface ?? nearest
-  const popoverExplicit = useAppearance((s) => s.overrides.materials?.popover)
+  const scopeCtx = useScopedCdfIdentity()
+  const popoverExplicit = useAppearance((s) => {
+    const sc = s.overrides.scopedOverrides
+    const inst = scopeCtx.instanceId
+      ? sc?.instances?.[scopeCtx.instanceId]?.materials?.popover
+      : undefined
+    const fam = scopeCtx.surfaceFamily
+      ? sc?.surfaceFamilies?.[scopeCtx.surfaceFamily]?.materials?.popover
+      : sc?.surfaceFamilies?.popover?.materials?.popover
+    const wsKey = scopeCtx.workspaceId || s.activeWorkspaceId || undefined
+    const ws = wsKey
+      ? sc?.workspaces?.[wsKey]?.materials?.popover
+      : undefined
+    return inst ?? fam ?? ws ?? s.overrides.materials?.popover
+  })
   const effectiveRole: SurfaceRole =
     popoverExplicit !== undefined ? 'popover' : (owner ?? 'popover')
   const material = useSurfaceMaterial(effectiveRole)

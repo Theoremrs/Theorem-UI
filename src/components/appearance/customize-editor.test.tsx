@@ -73,7 +73,9 @@ describe('CDF 1.3 Three Entry Points, One Editor (C13-01, C13-02, C13-04, V11)',
       '[data-cdf-control-group="corners"]',
     )!
     const roundBtn = [...cornersSection.querySelectorAll('button')].find(
-      (b) => b.textContent?.trim() === 'Round',
+      (b) =>
+        b.getAttribute('aria-label') === 'Round' ||
+        b.textContent?.trim() === 'Round',
     )!
     await click(roundBtn)
     expect(

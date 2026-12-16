@@ -1020,8 +1020,8 @@ const AssistantActionBar: FC = () => {
       autohide="not-last"
       className={cn(
         'aui-assistant-action-bar-root text-muted-foreground col-start-3 row-start-2 -ms-1 flex gap-1',
-        // When a live reply finishes, its actions pop in one after another.
-        'in-data-live:[&>*]:animate-in in-data-live:[&>*]:fade-in in-data-live:[&>*]:zoom-in-50 in-data-live:[&>*]:fill-mode-both in-data-live:[&>*]:ease-snap in-data-live:[&>*]:duration-(--duration-snap)',
+        // C13-10: Quiet opacity entry when a live reply finishes — no scale bounce or overshoot.
+        'in-data-live:[&>*]:animate-in in-data-live:[&>*]:fade-in in-data-live:[&>*]:fill-mode-both in-data-live:[&>*]:ease-out in-data-live:[&>*]:duration-150',
         'in-data-live:[&>*:nth-child(2)]:[animation-delay:50ms] in-data-live:[&>*:nth-child(3)]:[animation-delay:100ms] in-data-live:[&>*:nth-child(4)]:[animation-delay:150ms]',
       )}
     >

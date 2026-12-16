@@ -6,7 +6,7 @@
 
 import { useTheme } from 'next-themes'
 import { useEffect, useRef, useState } from 'react'
-import { useAppearance } from '@/lib/appearance'
+import { useAppearance, useScopedAppearance } from '@/lib/appearance'
 import { paintThemeFieldToCanvas } from '@/lib/cdf'
 import type { Rgb } from '@/components/glass/liquid-glass/renderer'
 
@@ -45,31 +45,51 @@ function resolveCssColorToRgb255(cssValue: string): Rgb | undefined {
 
 export function ThemeFieldBackdrop() {
   const { resolvedTheme } = useTheme()
-  const backgroundFields = useAppearance((s) => s.appearance.backgroundFields)
-  const palette = useAppearance((s) => s.appearance.palette)
-  const preset = useAppearance((s) => s.appearance.preset)
-  const safeMode = useAppearance((s) => s.appearance.safeMode)
-  const canvasMaterial = useAppearance((s) => s.appearance.materials.canvas)
-  const hasExplicitBgOverride = useAppearance(
-    (s) => s.overrides.backgroundField !== undefined,
-  )
+  const appearance = useScopedAppearance()
+  const backgroundFields = appearance.backgroundFields
+  const palette = appearance.palette
+  const preset = appearance.preset
+  const safeMode = appearance.safeMode
+  const canvasMaterial = appearance.materials.canvas
+  const hasExplicitBgOverride = useAppearance((s) => {
+    if (s.overrides.backgroundField !== undefined) return true
+    const sc = s.overrides.scopedOverrides
+    if (!sc) return false
+    const ws = s.activeWorkspaceId
+    if (ws && sc.workspaces?.[ws]?.backgroundField !== undefined) return true
+    return (
+      Object.values(sc.surfaceFamilies ?? {}).some(
+        (p) => p?.backgroundField !== undefined,
+      ) ||
+      Object.values(sc.instances ?? {}).some(
+        (p) => p?.backgroundField !== undefined,
+      )
+    )
+  })
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
   const mode = useDocumentColorMode(resolvedTheme)
   const field = backgroundFields[mode]
+  const hasProfileLayeredField =
+    field.kind === 'layered' ||
+    field.kind === 'multistop-linear' ||
+    (backgroundFields.presetId !== 'deep-vertical' &&
+      backgroundFields.presetId !== 'flat-calm')
 
-  // Paint canvas when not in safe mode, respecting flat Calm and custom palette defaults unless
-  // the user explicitly configured `overrides.backgroundField`, and whenever the field uses
-  // OKLab multistop, radial glow lobes, solid fills, non-default presets, or non-1 depth.
+  // Paint canvas when not in safe mode:
+  // - Respects flat Calm default (`preset === 'calm'`, `canvasMaterial === 'flat'`, default `deep-vertical`)
+  //   and Custom palette default unless `backgroundField` or a multi-lobe/multistop profile field is active.
   const needsCanvasPaint =
     !safeMode &&
-    !(canvasMaterial === 'flat' && !hasExplicitBgOverride) &&
+    !(
+      canvasMaterial === 'flat' &&
+      !hasExplicitBgOverride &&
+      !hasProfileLayeredField
+    ) &&
     !(palette === 'custom' && !hasExplicitBgOverride) &&
     (hasExplicitBgOverride ||
-      field.kind === 'layered' ||
-      field.kind === 'multistop-linear' ||
+      hasProfileLayeredField ||
       field.kind === 'solid' ||
-      backgroundFields.presetId !== 'deep-vertical' ||
       Math.abs(field.depth - 1) > 0.001)
 
   useEffect(() => {

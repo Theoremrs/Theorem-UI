@@ -178,7 +178,11 @@ function describeControlResolution(
       resolvedValue = isRoleCorners
         ? `composer ${recipe.radiusPx}px (${recipe.shape}), nav ${appearance.corners.resolvedRoles.navigation.radiusPx}px, popover ${appearance.corners.resolvedRoles.popover.radiusPx}px`
         : isShape
-          ? `${recipe.shape} (superellipse n = ${recipe.exponent})`
+          ? recipe.shape === 'squircle'
+            ? 'Smooth squircle curve'
+            : recipe.shape === 'round'
+              ? 'Classic circular arc'
+              : 'Crisp square corner'
           : `${recipe.radiusPx} px`
       if (origin) {
         sourceLabel =
@@ -232,7 +236,10 @@ function describeControlResolution(
           ? `${effMat} (blur ${appearance.materialTuning[role]?.blurPx ?? 'auto'}px, tint ${appearance.materialTuning[role]?.tintAlpha ?? 0.08})`
           : effMat
       if (matOrigin) {
-        sourceLabel = `${matOrigin.sourceLayer} (${matOrigin.sourceProfileId})`
+        sourceLabel =
+          matOrigin.sourceLayer === 'personal-preference'
+            ? 'Your custom setting'
+            : 'Saved style default'
         scopeLabel = matOrigin.scopeLabel ?? 'All workspaces'
       }
       if (matOv?.[role] || control.id === 'material.tuning') {
@@ -243,12 +250,12 @@ function describeControlResolution(
       }
       rendererSupport =
         effMat === 'liquid'
-          ? 'WebGL refractive bevel + shared theme field sampling + 2D spatial contrast veil + foreground DOM glyph isolation.'
+          ? 'Refractive liquid glass with automatic local contrast protection and crisp text rendering.'
           : effMat === 'glass'
             ? env.backdropFilterSupported !== false
-              ? 'CSS frosted backdrop blur + 2D linear-light spatial contrast compensation veil (WebGL refractive shader off).'
-              : 'Backdrop blur unsupported; adapted to opaque surface.'
-            : 'Opaque / paper surface tokens.'
+              ? 'Soft frosted backdrop blur with automatic local contrast protection.'
+              : 'Backdrop blur unavailable on this display; adapted to a solid surface.'
+            : 'Solid or paper surface finish.'
 
       if (reqMat !== effMat) {
         const why = env.forcedColorsActive
@@ -297,7 +304,7 @@ function describeControlResolution(
             : 'backgroundField'
       }
       rendererSupport =
-        'Shared field description sampled identically by the workspace sheet, WebGL liquid glass, and 2D local contrast compensation.'
+        'Shared background light sampled consistently across the workspace sheet, glass surfaces, and contrast protection.'
       break
     }
 
@@ -308,14 +315,18 @@ function describeControlResolution(
       inheritedValue = origin ? formatVal(origin.inheritedValue ?? 'Baseline') : 'Baseline'
       resolvedValue = origin ? formatVal(origin.effectiveValue) : 'Active'
       if (origin) {
-        sourceLabel = `${origin.sourceLayer} (${origin.sourceProfileId})`
+        sourceLabel =
+          origin.sourceLayer === 'personal-preference'
+            ? 'Your custom setting'
+            : 'Saved style default'
         scopeLabel = origin.scopeLabel ?? 'All workspaces'
       }
       const matchReset = /^resetOverrideKey\("([^"]+)"\)$/.exec(
         control.recoveryOperation,
       )
       if (matchReset?.[1]) resetPath = matchReset[1]
-      rendererSupport = `Hosts: ${control.supportedHosts.join(', ')}. Invalidates: ${control.invalidationDependencies.join(', ')}.`
+      rendererSupport =
+        'Supported in browser and desktop views; updates live without reloading.'
       break
     }
   }
@@ -419,16 +430,64 @@ export function PropertyInspectPanel({
     setMeasurement(measureMountedElement(targetElement, targetDef.domSelector))
   }, [targetElement, targetDef.domSelector, appearance, activeControlId])
 
-  const details = useMemo(
-    () =>
-      describeControlResolution(
-        control,
-        appearance,
-        overrides as Record<string, unknown>,
-        measurement,
-      ),
-    [control, appearance, overrides, measurement],
-  )
+  const effectiveScopedOverrides = useMemo(() => {
+    const sc = overrides.scopedOverrides
+    const wsPatch =
+      targetContext.workspaceId && sc?.workspaces?.[targetContext.workspaceId]
+        ? sc.workspaces[targetContext.workspaceId]
+        : undefined
+    const famPatch =
+      targetContext.surfaceFamily &&
+      sc?.surfaceFamilies?.[targetContext.surfaceFamily]
+        ? sc.surfaceFamilies[targetContext.surfaceFamily]
+        : undefined
+    const instPatch =
+      targetContext.instanceId && sc?.instances?.[targetContext.instanceId]
+        ? sc.instances[targetContext.instanceId]
+        : undefined
+    return {
+      ...overrides,
+      ...wsPatch,
+      ...famPatch,
+      ...instPatch,
+      materials: {
+        ...overrides.materials,
+        ...wsPatch?.materials,
+        ...famPatch?.materials,
+        ...instPatch?.materials,
+      },
+      corners: {
+        ...overrides.corners,
+        ...wsPatch?.corners,
+        ...famPatch?.corners,
+        ...instPatch?.corners,
+      },
+      typography: {
+        ...overrides.typography,
+        ...wsPatch?.typography,
+        ...famPatch?.typography,
+        ...instPatch?.typography,
+      },
+    } as Record<string, unknown>
+  }, [overrides, targetContext])
+
+  const details = useMemo(() => {
+    const base = describeControlResolution(
+      control,
+      appearance,
+      effectiveScopedOverrides,
+      measurement,
+    )
+    const scopeLabel =
+      activeScope.level === 'this-view'
+        ? activeScope.label ?? 'This view'
+        : activeScope.level === 'surface-family'
+          ? activeScope.label ?? 'All matching surfaces'
+          : activeScope.level === 'this-workspace'
+            ? activeScope.label ?? 'This workspace'
+            : base.scopeLabel
+    return { ...base, scopeLabel }
+  }, [control, appearance, effectiveScopedOverrides, measurement, activeScope])
 
   const choose = (id: string) => {
     if (onSelectControl) onSelectControl(id)

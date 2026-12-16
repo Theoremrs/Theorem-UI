@@ -8,7 +8,7 @@ import {
 } from '@/components/life/frames'
 import { GlassRenderer } from './renderer'
 import type { Material, Rgb, Scene } from './renderer'
-import { useAppearance } from '@/lib/appearance'
+import { resolveAppearance, useAppearance } from '@/lib/appearance'
 
 export interface LiquidEdges {
   top: boolean
@@ -119,19 +119,25 @@ function readMaterial(element: Element) {
   const effectiveRadiusAttr = Number.parseFloat(
     element.getAttribute('data-effective-radius') || '',
   )
+  const requestedZero =
+    element.getAttribute('data-requested-radius') === '0'
+  const cssRadius = Math.max(
+    Number.parseFloat(style.borderTopLeftRadius) || 0,
+    Number.parseFloat(style.borderTopRightRadius) || 0,
+  )
   return {
     // A pane attached on one side squares those corners; the others carry
-    // its radius. Prefer `data-effective-radius` when present so SVG squircle
-    // fallback zeroing `border-radius` never zeroes the WebGL SDF radius.
+    // its radius. Prefer `data-effective-radius` when positive (or when 0 was
+    // explicitly requested) so SVG squircle fallback zeroing `border-radius`
+    // never zeroes the WebGL SDF radius, while unmeasured 0 attributes fall back
+    // to CSS radius.
     radius:
       shapeAttr === 'square'
         ? 0
-        : Number.isFinite(effectiveRadiusAttr)
+        : Number.isFinite(effectiveRadiusAttr) &&
+            (effectiveRadiusAttr > 0 || requestedZero)
           ? effectiveRadiusAttr
-          : Math.max(
-              Number.parseFloat(style.borderTopLeftRadius) || 0,
-              Number.parseFloat(style.borderTopRightRadius) || 0,
-            ),
+          : cssRadius,
     cornerExponent: number(
       `--cdf-${surfaceRole}-corner-exponent`,
       number('--cdf-composer-corner-exponent', defaultExp),
@@ -369,7 +375,17 @@ class Glass {
     for (const target of targets)
       mutation.observe(target, {
         attributes: true,
-        attributeFilter: ['class', 'style', 'hidden'],
+        attributeFilter:
+          target === element
+            ? [
+                'class',
+                'style',
+                'hidden',
+                'data-effective-radius',
+                'data-requested-radius',
+                'data-corner-shape',
+              ]
+            : ['class', 'style', 'hidden', 'data-cdf-scope'],
         ...(target === element ? {} : { childList: true }),
       })
     // Structure and attributes alone miss a container that grows in place:
@@ -498,7 +514,25 @@ class Glass {
         fieldRect ??
         new DOMRect(0, 0, window.innerWidth, window.innerHeight)
       const isDark = document.documentElement.classList.contains('dark')
-      const appBg = useAppearance.getState().appearance.backgroundFields
+      const scopeEl = element.closest<HTMLElement>('[data-cdf-scope]')
+      const appState = useAppearance.getState()
+      const scopedApp = scopeEl
+        ? resolveAppearance(
+            { preset: appState.preset, overrides: appState.overrides },
+            appState.customProfiles,
+            {
+              environment: appState.environment,
+              safeMode: appState.safeMode,
+              workspaceId:
+                scopeEl.dataset.cdfWorkspace ||
+                appState.activeWorkspaceId ||
+                undefined,
+              surfaceFamily: scopeEl.dataset.cdfSurfaceFamily || undefined,
+              instanceId: scopeEl.dataset.cdfInstance || undefined,
+            },
+          )
+        : appState.appearance
+      const appBg = scopedApp.backgroundFields
       const activeThemeField = isDark ? appBg.dark : appBg.light
       const legacyGradientComparison =
         document.documentElement.dataset.cdfLegacyGradient === 'true'

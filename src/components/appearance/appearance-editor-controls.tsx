@@ -294,6 +294,7 @@ function InteractiveCornerPad({
             <button
               key={item.id}
               type="button"
+              aria-label={item.label}
               aria-pressed={active}
               onClick={() => onSelectShape(item.id)}
               className={`flex flex-col items-start gap-1.5 rounded-lg border p-2.5 text-left transition-colors ${
@@ -424,7 +425,7 @@ function RangeAndNumber({
             onChange(Math.min(max, Math.max(min, v)))
           }
         }}
-        className="w-20 rounded-md border border-control bg-background px-2 py-1 text-right text-xs text-ink"
+        className="w-16 rounded-md border border-control bg-background px-2 py-1 text-right text-xs tabular-nums text-ink [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />
       {unit ? (
         <span data-appearance-recipe="metadata" className="text-ink-muted">
@@ -1719,7 +1720,7 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Paragraph rhythm"
-                  description="Space between paragraphs in multiples of body line height H (default 0.75 H)."
+                  description="Space between paragraphs relative to line height (default 0.75×)."
                   inspectId="reading.paragraphRhythm"
                   onInspect={handleInspect}
                   resetPath="readingMeasure.paragraphRhythm"
@@ -1732,7 +1733,7 @@ export function AppearanceEditorControls({
                   min={0.35}
                   max={1.5}
                   step={0.05}
-                  unit="H"
+                  unit="×"
                   onChange={(paragraphRhythm) =>
                     applyOverrides({ readingMeasure: { paragraphRhythm } })
                   }
@@ -1744,7 +1745,7 @@ export function AppearanceEditorControls({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <ControlRowHeader
                       title="Section heading spacing"
-                      description="Space before section titles in multiples of H (default 1.25 H)."
+                      description="Space before section titles relative to line height (default 1.25×)."
                       inspectId="reading.sectionSpacing"
                       onInspect={handleInspect}
                       resetPath="readingMeasure.sectionSpacing"
@@ -2778,25 +2779,6 @@ export function AppearanceEditorControls({
                   resetPath="corners.shape"
                   scope={activeScope}
                 />
-                <SegmentedControl size="sm" aria-label="Corner shape">
-                  {(['squircle', 'round', 'square'] as const).map((sh) => (
-                    <SegmentedControlItem
-                      key={sh}
-                      size="sm"
-                      aria-pressed={appearance.corners.shape === sh}
-                      data-pressed={
-                        appearance.corners.shape === sh ? '' : undefined
-                      }
-                      onClick={() =>
-                        applyOverrides({
-                          corners: { shape: sh as CornerShapeKind },
-                        })
-                      }
-                    >
-                      {sh[0]!.toUpperCase() + sh.slice(1)}
-                    </SegmentedControlItem>
-                  ))}
-                </SegmentedControl>
               </div>
 
               <InteractiveCornerPad
@@ -3393,7 +3375,7 @@ export function AppearanceEditorControls({
                 <ControlRowHeader
                   title="Conversation layout"
                   description="Standard centered conversation or side-by-side workspace."
-                  inspectId="geometry.paneWidths"
+                  inspectId="geometry.layout"
                   onInspect={handleInspect}
                   resetPath="layout"
                   scope={activeScope}
@@ -3528,7 +3510,7 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Motion tempo"
-                  description="Duration multiplier for non-instant transitions and CSS spring durations (0.5×–1.5×)."
+                  description="Speed multiplier for interface transitions and animations (0.5×–1.5×)."
                   inspectId="motion.tempo"
                   onInspect={handleInspect}
                   resetPath="motionPolicy.tempo"
@@ -3830,7 +3812,7 @@ export function AppearanceEditorControls({
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <select
-                aria-label="Select CDF design profile"
+                aria-label="Select saved style"
                 value={appearance.cdfProfileId}
                 onChange={(e) => {
                   const id = e.currentTarget.value
@@ -3981,7 +3963,7 @@ export function AppearanceEditorControls({
               Import a shared style or backup
             </span>
             <Textarea
-              aria-label="Import CDF profile JSON"
+              aria-label="Import style JSON"
               placeholder="Paste a saved Theorem style or appearance backup…"
               value={importDraft}
               onChange={(e) => setImportDraft(e.currentTarget.value)}
@@ -3990,7 +3972,7 @@ export function AppearanceEditorControls({
             {importDiffPreview && importDiffPreview.length > 0 ? (
               <div className="rounded bg-surface-raised p-2 text-[11px]">
                 <p className="font-medium">
-                  Rederive / replacement diff ({importDiffPreview.length}{' '}
+                  Changes in this style ({importDiffPreview.length}{' '}
                   change(s)):
                 </p>
                 <ul className="mt-1 list-disc pl-4 text-ink-muted">

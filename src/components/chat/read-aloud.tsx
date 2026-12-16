@@ -66,7 +66,6 @@ export function ReadAloud() {
   const cycleSpeed = () => {
     const next = nextSpeedPreset(speed)
     setOverrides({ readingAloud: { speed: next } })
-    useSpeechHighlightStore.getState().setPlaybackRate(next)
   }
 
   return (

@@ -100,9 +100,9 @@ export const CUSTOMIZE_TARGETS: Readonly<
   },
   'sheet-background': {
     id: 'sheet-background',
-    label: 'Workspace Sheet & Background Field',
+    label: 'Workspace Sheet & Background Light',
     description:
-      'Shared OKLab linear & layered radial background field, Life backdrop, and canvas palette.',
+      'Workspace gradient shading, ambient light warmth, Life backdrop, and canvas palette.',
     surfaceRole: 'canvas',
     surfaceFamilyLabel: 'All workspace sheets',
     defaultGroup: 'background',
@@ -125,7 +125,7 @@ export const CUSTOMIZE_TARGETS: Readonly<
     id: 'notes-editor',
     label: 'Notes & Pages Editor',
     description:
-      'Notes prose & Editor.js block editor typography (linked to Main by default), measure, and spacing.',
+      'Notes & page document typography (linked to Main by default), reading width, and paragraph spacing.',
     surfaceRole: 'canvas',
     surfaceFamilyLabel: 'All notes & pages',
     defaultGroup: 'type',

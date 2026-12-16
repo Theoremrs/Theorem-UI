@@ -433,7 +433,7 @@ const CSS_EXAMPLE = `/* Applied after Theorem's own styles. Examples: */
 :root {
   --appearance-scale-ui: 1.1;     /* sidebar and controls, 1 = 14px */
   --appearance-scale-code: 0.95;  /* code, 1 = 13px */
-  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --font-sans: 'IBM Plex Sans Variable', system-ui, sans-serif;
 }
 :root.dark {
   --redwood: #e0703a;             /* the accent, in dark */

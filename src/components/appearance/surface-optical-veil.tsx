@@ -759,6 +759,8 @@ function paint2dSurfaceVeil(params: {
   // already composited by `GlassRenderer` so we never double-veil regions that already pass contrast.
   const isLiveLiquid =
     material === 'liquid' && hostEl.getAttribute('data-liquid') === 'live'
+  const surfaceRoleAttr =
+    hostEl.getAttribute('data-surface-role') || 'composer'
   const liquidToneRgb = isLiveLiquid
     ? readComputedEncodedRgb(
         cs.getPropertyValue('--lg-tone') || cs.getPropertyValue('--surface-composer'),
@@ -766,10 +768,16 @@ function paint2dSurfaceVeil(params: {
       )
     : null
   const liquidBodyRaw = isLiveLiquid
-    ? Number.parseFloat(cs.getPropertyValue('--lg-body')) || (mode === 'dark' ? 0.42 : 0.36)
+    ? Number.parseFloat(
+        cs.getPropertyValue(`--cdf-${surfaceRoleAttr}-tint-alpha`) ||
+          cs.getPropertyValue('--lg-body'),
+      ) || (mode === 'dark' ? 0.42 : 0.36)
     : 0
   const liquidShowRaw = isLiveLiquid
-    ? Number.parseFloat(cs.getPropertyValue('--lg-show')) || (mode === 'dark' ? 0.5 : 0.55)
+    ? Number.parseFloat(
+        cs.getPropertyValue(`--cdf-${surfaceRoleAttr}-transmission`) ||
+          cs.getPropertyValue('--lg-show'),
+      ) || (mode === 'dark' ? 0.5 : 0.55)
     : 0
   const effectiveLiquidBodyAlpha = isLiveLiquid
     ? clamp01(liquidBodyRaw * (1 - clamp01(liquidShowRaw) * 0.5))
@@ -1231,16 +1239,29 @@ export function SurfaceOpticalLayer({
     [size.width, size.height, cornerRecipe],
   )
 
-  // Write requested/effective radius & corner-shape diagnostics onto host element
+  // Write requested/effective radius & corner-shape diagnostics onto host element.
+  // Never write `data-effective-radius="0"` before initial geometry is measured (`size.width <= 0`)
+  // unless `square` or `radiusPx === 0` was explicitly requested, so WebGL liquid glass never
+  // locks a 0px radius on mount.
   useLayoutEffect(() => {
     const el = resolveHostElement()
     if (!el) return
     el.dataset.cornerShape = cornerRecipe.shape
-    el.dataset.requestedRadius = `${cornerGeom.requestedRadiiPx.topLeft}`
-    el.dataset.effectiveRadius = `${Number(cornerGeom.effectiveRadiiPx.topLeft.toFixed(2))}`
-    if (cornerGeom.clampedBySize) el.dataset.cornerClamped = 'true'
-    else delete el.dataset.cornerClamped
-  }, [hostRef, cornerRecipe.shape, cornerGeom])
+    const requested =
+      cornerRecipe.shape === 'square' ? 0 : cornerRecipe.radiusPx
+    el.dataset.requestedRadius = `${requested}`
+    if (size.width > 0 && size.height > 0) {
+      el.dataset.effectiveRadius = `${Number(cornerGeom.effectiveRadiiPx.topLeft.toFixed(2))}`
+      if (cornerGeom.clampedBySize) el.dataset.cornerClamped = 'true'
+      else delete el.dataset.cornerClamped
+    } else if (requested === 0) {
+      el.dataset.effectiveRadius = '0'
+      delete el.dataset.cornerClamped
+    } else {
+      el.dataset.effectiveRadius = `${Number(requested.toFixed(2))}`
+      delete el.dataset.cornerClamped
+    }
+  }, [hostRef, cornerRecipe.shape, cornerRecipe.radiusPx, size.width, size.height, cornerGeom])
 
   const showVeil = material === 'glass' || material === 'liquid'
 
@@ -1381,7 +1402,7 @@ export function SurfaceOpticalLayer({
       Boolean(computedShadow) &&
       computedShadow !== 'none' &&
       shadowScale > 0.01 &&
-      (material === 'glass' || material === 'paper')
+      (material === 'glass' || material === 'paper' || material === 'flat')
 
     el.style.clipPath = `path("${outerPath}")`
     el.style.borderRadius = '0px'

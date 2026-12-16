@@ -276,9 +276,19 @@ function SheetSplit({
     null,
   )
   const preferredWidth = useShell((s) => s.panelWidth)
-  const customNavWidth = useAppearance(
-    (s) => s.overrides.geometry?.navigationWidthPx,
-  )
+  const customNavWidth = useAppearance((s) => {
+    const ws = s.activeWorkspaceId
+    const wsNav = ws
+      ? s.overrides.scopedOverrides?.workspaces?.[ws]?.geometry
+          ?.navigationWidthPx
+      : undefined
+    return (
+      wsNav ??
+      s.overrides.scopedOverrides?.surfaceFamilies?.navigation?.geometry
+        ?.navigationWidthPx ??
+      s.overrides.geometry?.navigationWidthPx
+    )
+  })
   useEffect(() => {
     if (customNavWidth === undefined) return
     const clamped = Math.min(

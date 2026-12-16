@@ -427,6 +427,8 @@ describe('queued >4,500-char playback, speed & seek in speechAdapter', () => {
     })
 
     expect(doneReason).toBe('finished')
+    // Highlight store MUST clean up back to idle even after an in-session seek!
+    expect(useSpeechHighlightStore.getState().status).toBe('idle')
     // Segment 0 was started, segment 1 was skipped, segment 2 was played!
     expect(asked[0]).toContain('First segment')
     expect(asked[1]).toContain('Third segment')

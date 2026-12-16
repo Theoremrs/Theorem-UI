@@ -736,10 +736,7 @@
   .theorem-composer.theorem-note
   .milkdown
   .ProseMirror {
-  max-block-size: min(
-    calc(var(--cdf-composer-line-budget, 6) * 1.5rem + 0.5rem),
-    38dvh
-  );
+  max-block-size: min(52dvh, 26rem);
 }
 /* A fence being typed wears the code block it will be sent as
    (ui/code-block): the palette's code ground at the field radius, a compact

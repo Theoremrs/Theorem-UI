@@ -2806,46 +2806,47 @@ function createAppearanceStore() {
 
       renameCustomProfile: (profileId, newLabel) => {
         const state = get()
-        const target = state.committedCustomProfiles[profileId]
+        const target = state.customProfiles[profileId]
         if (!target || !newLabel.trim()) return false
-        const updated: CdfProfileRecord = {
-          ...target,
-          label: newLabel.trim(),
-        }
-        const nextProfiles = {
-          ...state.committedCustomProfiles,
-          [profileId]: updated,
-        }
-        return commitDurableSelection({
-          label: `Renamed profile ${updated.label}`,
-          baseRevisionId: state.activeRevisionId,
-          baseSelection: state.committedSelection,
-          candidateSelection: state.committedSelection,
-          candidateProfiles: nextProfiles,
-          fromPreview: null,
-        })
+        const trimmed = newLabel.trim()
+        mutateSelection(
+          `Renamed profile ${trimmed}`,
+          (current, activeProfiles) => ({
+            selection: current,
+            profiles: {
+              ...activeProfiles,
+              [profileId]: {
+                ...target,
+                label: trimmed,
+              },
+            },
+          }),
+        )
+        return state.storageError === null || Boolean(state.previewTransaction)
       },
 
       deleteCustomProfile: (profileId) => {
         const state = get()
-        if (!(profileId in state.committedCustomProfiles)) return false
-        const nextProfiles = { ...state.committedCustomProfiles }
-        delete nextProfiles[profileId]
-        const nextOverrides = { ...state.committedSelection.overrides }
-        if (nextOverrides.cdfProfileId === profileId) {
-          delete nextOverrides.cdfProfileId
-        }
-        return commitDurableSelection({
-          label: `Deleted profile ${profileId}`,
-          baseRevisionId: state.activeRevisionId,
-          baseSelection: state.committedSelection,
-          candidateSelection: {
-            preset: state.committedSelection.preset,
-            overrides: nextOverrides,
+        if (!(profileId in state.customProfiles)) return false
+        mutateSelection(
+          `Deleted profile ${profileId}`,
+          (current, activeProfiles) => {
+            const nextProfiles = { ...activeProfiles }
+            delete nextProfiles[profileId]
+            const nextOverrides = { ...current.overrides }
+            if (nextOverrides.cdfProfileId === profileId) {
+              delete nextOverrides.cdfProfileId
+            }
+            return {
+              selection: {
+                preset: current.preset,
+                overrides: nextOverrides,
+              },
+              profiles: nextProfiles,
+            }
           },
-          candidateProfiles: nextProfiles,
-          fromPreview: null,
-        })
+        )
+        return state.storageError === null || Boolean(state.previewTransaction)
       },
 
       proposeAgentAppearancePatch: (input) => {
@@ -2937,10 +2938,28 @@ function createAppearanceStore() {
         ) {
           return false
         }
-        const merged = deepMergeOverrides(
-          state.committedSelection.overrides,
-          prop.patch as AppearanceOverrides,
-        )
+        const scopeTarget: AppearanceScopeTarget | undefined =
+          prop.scope === 'this-workspace' && prop.scopeKey
+            ? { level: 'this-workspace', workspaceId: prop.scopeKey }
+            : prop.scope === 'surface-family' && prop.scopeKey
+              ? { level: 'surface-family', surfaceFamily: prop.scopeKey }
+              : prop.scope === 'this-view' && prop.scopeKey
+                ? { level: 'this-view', instanceId: prop.scopeKey }
+                : undefined
+        const merged = scopeTarget
+          ? transformOverridesAtScope(
+              state.committedSelection.overrides,
+              scopeTarget,
+              (leaf) =>
+                mergeTwoScopedPatches(
+                  leaf,
+                  stripScopedWrapper(prop.patch as AppearanceOverrides),
+                ),
+            )
+          : deepMergeOverrides(
+              state.committedSelection.overrides,
+              prop.patch as AppearanceOverrides,
+            )
         state.beginPreview({
           preset: state.committedSelection.preset,
           overrides: merged,
@@ -2973,10 +2992,28 @@ function createAppearanceStore() {
           }))
           return false
         }
-        const merged = deepMergeOverrides(
-          state.committedSelection.overrides,
-          prop.patch as AppearanceOverrides,
-        )
+        const scopeTarget: AppearanceScopeTarget | undefined =
+          prop.scope === 'this-workspace' && prop.scopeKey
+            ? { level: 'this-workspace', workspaceId: prop.scopeKey }
+            : prop.scope === 'surface-family' && prop.scopeKey
+              ? { level: 'surface-family', surfaceFamily: prop.scopeKey }
+              : prop.scope === 'this-view' && prop.scopeKey
+                ? { level: 'this-view', instanceId: prop.scopeKey }
+                : undefined
+        const merged = scopeTarget
+          ? transformOverridesAtScope(
+              state.committedSelection.overrides,
+              scopeTarget,
+              (leaf) =>
+                mergeTwoScopedPatches(
+                  leaf,
+                  stripScopedWrapper(prop.patch as AppearanceOverrides),
+                ),
+            )
+          : deepMergeOverrides(
+              state.committedSelection.overrides,
+              prop.patch as AppearanceOverrides,
+            )
         if (state.previewTransaction) state.cancelPreview()
         state.loadSelection({
           preset: state.committedSelection.preset,

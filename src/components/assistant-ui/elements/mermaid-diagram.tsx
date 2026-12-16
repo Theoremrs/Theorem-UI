@@ -16,7 +16,7 @@ import {
 import type { FC, ReactNode, ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
-import { useAppearance } from "@/lib/appearance";
+import { useScopedAppearance } from "@/lib/appearance";
 import { describeMermaidDiagram } from "@/lib/speech/mermaid-describe";
 
 type RenderMermaidSVG = typeof renderMermaidSVG;
@@ -39,10 +39,10 @@ function loadRenderer() {
 
 const DIAGRAM_COLORS = {
   bg: "var(--background)",
-  fg: "var(--foreground)",
-  muted: "var(--muted-foreground)",
-  border: "var(--border)",
-  accent: "var(--foreground)",
+  fg: "var(--ink, var(--foreground))",
+  muted: "var(--ink-muted, var(--muted-foreground))",
+  border: "var(--line-control, var(--border))",
+  accent: "var(--ink, var(--foreground))",
   transparent: true,
 };
 
@@ -679,10 +679,8 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({
   streaming = false,
 }) => {
   const renderer = useRenderer();
-  const themeKey = useAppearance(
-    (s) =>
-      `${s.appearance.palette}:${s.appearance.preset}:${s.appearance.cdfProfileId}`,
-  );
+  const scopedApp = useScopedAppearance();
+  const themeKey = `${scopedApp.palette}:${scopedApp.preset}:${scopedApp.cdfProfileId}`;
   const description = useMemo(() => describeMermaidDiagram(code), [code]);
   const result = useMemo(() => {
     if (renderer.error) return { svg: null, error: renderer.error };
