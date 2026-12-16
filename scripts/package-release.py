@@ -67,8 +67,8 @@ def main() -> None:
     (assets / "build-manifest.json").write_text(json.dumps(metadata, indent=2) + "\n")
     (assets / "RELEASE-NOTES.md").write_text(
         f"Built from `{metadata['repository']}@{revision}`.\n\n"
-        "Contains the Cloudflare Worker, browser assets, production Theia frontend, "
-        "terminal WebAssembly, and generated deploy config in one archive. "
+        "Contains the Cloudflare Worker, browser assets, terminal WebAssembly, "
+        "and generated deploy config in one archive. "
         "The separate source archive contains tracked source only.\n\n"
         "No Cloudflare deployment, Fly deployment, runtime credentials or database data "
         "are included. Restore secrets in the destination account separately. "

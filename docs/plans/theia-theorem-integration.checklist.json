@@ -1,5 +1,8 @@
 {
   "plan": "docs/plans/theia-theorem-integration.md",
+  "status": "closed_by_retirement",
+  "closed_at": "2026-12-15",
+  "closed_reason": "Theia was retired under SPEC-THEOREM-IDE-0.1 IDE-034 (docs/plans/evidence/ide-retirement-matrix.md). Open items were not completed in Theia; each names where its obligation now lives.",
   "items": [
     {
       "id": "1.1",
@@ -18,7 +21,8 @@
       "phase": 1,
       "item": "Host and product server build and their tests pass on the new base",
       "status": "partial",
-      "note": "Host and server build; host tests pass except coding_loop a11 (tests/common/mod.rs:126, undiagnosed). Base gaps: runtime intellij_live and host document_transactions tests do not compile on PR 880."
+      "note": "Host and server build; host tests pass except coding_loop a11 (tests/common/mod.rs:126, undiagnosed). Base gaps: runtime intellij_live and host document_transactions tests do not compile on PR 880.",
+      "disposition": "Not carried forward: the Theia-era base. Host and server builds are covered by the terminal IDE branches' own checks."
     },
     {
       "id": "2.1",
@@ -122,7 +126,8 @@
       "phase": 2,
       "item": "Acceptance: concurrent edit through the authority and the checkout, reconnect without duplicates",
       "status": "pending",
-      "note": "Needs the host, the product server and the UI running together; not run in this session (the SSD had about 1 GB free)."
+      "note": "Needs the host, the product server and the UI running together; not run in this session (the SSD had about 1 GB free).",
+      "disposition": "Moved to the terminal IDE: IDE-068 save/conflict/undo journeys in /code (scripts/e2e/terminal-ide-adapter/ide-068-editing-journey.mjs)."
     },
     {
       "id": "3.1",
@@ -197,25 +202,29 @@
       "id": "5.1",
       "phase": 5,
       "item": "Capability search and invocation through owner dispatch",
-      "status": "pending"
+      "status": "pending",
+      "disposition": "Moved to the native capability registry and owner dispatch (theorem), not an IDE concern."
     },
     {
       "id": "5.2",
       "phase": 5,
       "item": "Debugging and testing adapters",
-      "status": "pending"
+      "status": "pending",
+      "disposition": "Moved to the terminal IDE's native DAP controller (src/lib/workbench/debug/debug.ts) over theorem-ide-host debug-adapter; IDE-068 launch/debug row."
     },
     {
       "id": "5.3",
       "phase": 5,
       "item": "Extension contributions: language, debugger, tree or commands, webview or custom editor",
-      "status": "pending"
+      "status": "pending",
+      "disposition": "Moved to the terminal IDE: providers/registry.ts and the workbench Markdown panel (retirement matrix rows 'VS Code extensions / Markdown preview' and 'Other providers')."
     },
     {
       "id": "5.4",
       "phase": 5,
       "item": "Agent edits through a native documents.edit operation with run attribution",
-      "status": "pending"
+      "status": "pending",
+      "disposition": "Moved to the documents port the terminal IDE's Editor writes through; run attribution belongs to the document authority."
     }
   ]
 }

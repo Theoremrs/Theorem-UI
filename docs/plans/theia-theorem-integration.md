@@ -1,5 +1,10 @@
 # Theia on Theorem: integration plan
 
+> **Closed 2026-12-15.** Theia was retired under SPEC-THEOREM-IDE-0.1 IDE-034
+> (`docs/plans/evidence/ide-retirement-matrix.md`); the IDE is the terminal IDE
+> at `/code`. This plan is history. Each open checklist item names where its
+> obligation now lives.
+
 Theia becomes the editing surface of the Theorem UI. Theorem owns documents,
 execution, terminals and agent activity. Theia runs browser-only and reaches
 Theorem through `@theoremharness/sdk`. Nothing runs in a Theia Node backend.

@@ -46,7 +46,7 @@ bun run lint
 
 ### Cloudflare
 
-`bun run build:cloudflare` installs the IDE's locked dependencies, builds the terminal WebAssembly and Theia for production, then builds the app with Nitro's `cloudflare_module` preset. `bun run deploy:cloudflare` runs that complete build and deploys the `theorem-ui` Worker on `theorem.rs`. The Worker's name and domain are in `vite.config.ts`; its plain variables (`THEOREM_API_URL`, the sign-in authority, OAuth client id and resource) are in `theorem-vars.ts`. Theia's source maps are left out, because Workers cap a static asset at 25 MiB.
+`bun run build:cloudflare` builds the terminal WebAssembly and stages the browser Q8 producer's code assets, then builds the app with Nitro's `cloudflare_module` preset. `bun run deploy:cloudflare` runs that complete build and deploys the `theorem-ui` Worker on `theorem.rs`. The Worker's name and domain are in `vite.config.ts`; its plain variables (`THEOREM_API_URL`, the sign-in authority, OAuth client id and resource) are in `theorem-vars.ts`. Workers cap a static asset at 25 MiB, so the producer's weights are streamed by the Worker rather than shipped as assets.
 
 For Workers Builds, use `bun run build` as the build command and `bunx wrangler deploy` as the deploy command. Cloudflare's `WORKERS_CI=1` selects the complete Worker build automatically. The root `packageManager` field pins Bun 1.4.3 for Workers Builds and both lockfiles; do not override it with an older `BUN_VERSION`. In Workers CI the build provisions the pinned Rust toolchain and the wasm-bindgen CLI version declared in `terminal/Cargo.toml`; local builds use the installed tools. The generated Worker config is discovered through `.wrangler/deploy/config.json`.
 
@@ -103,7 +103,7 @@ src/
 
 `mobile/` holds the iOS app: Expo and React Native with native assistant-ui over the Theorem SDK. It is its own Bun workspace, and the root typecheck, lint, format and tests leave it out; see `mobile/README.md`. `/.well-known/apple-app-site-association` names that app for its sign-in callback on theorem.rs once `THEOREM_IOS_APP_IDS` is set (`mobile/docs/sign-in.md`).
 
-`ide/` holds the IDE: an Eclipse Theia app on Bun with a Zed look. It installs, builds and runs on its own; see `ide/README.md`. The rail's IDE mode shows it in the sheet, served at `/theia`. Until `ide/` is built, `/theia` answers 503 with the build command. `patches/` carries nitro's merged dev fix (nitrojs/nitro#4159), which stops the dev server brotli-compressing Theia's bundle on every load. Drop it once a nitro release includes that fix.
+The IDE is the terminal IDE at `/code`: Ratzilla panels compiled from `terminal/` to WebAssembly, over the workbench owners in `src/lib/workbench`. The Eclipse Theia app that used to live in `ide/` and be served at `/theia` is retired (IDE-034, `docs/plans/evidence/ide-retirement-matrix.md`); nothing builds or serves it. `/ide` resolves to `/code`, and a saved `/theia/...` link or layout is rewritten to the terminal IDE target on load (`src/lib/workbench/routing/resource-routing.ts`). `patches/` carries nitro's merged dev fix (nitrojs/nitro#4159), which stops the dev server brotli-compressing large bundles on every load. Drop it once a nitro release includes that fix.
 
 ## Observe
 
