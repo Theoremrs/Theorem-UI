@@ -53,6 +53,8 @@ export {
 } from './html.ts'
 export {
   ChecklistTool,
+  CHECKLIST_STYLE_ID,
+  ensureChecklistStyle,
   CodeTool,
   DividerTool,
   HeadingTool,

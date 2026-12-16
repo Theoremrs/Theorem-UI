@@ -240,6 +240,31 @@ interface ChecklistData {
   html?: string
 }
 
+/** The id of the one `<style>` the checklist adds to a document. */
+export const CHECKLIST_STYLE_ID = 'automerge-editorjs-checklist'
+
+/**
+ * The box is an empty span (its text would be item text), so without a rule it has no size and a person
+ * sees nothing to press. These defaults give it a box and a mark; `:where()` keeps their specificity at
+ * zero, so any rule the host writes for `.page-check` wins.
+ */
+const CHECKLIST_CSS = [
+  ':where(.page-checklist){list-style:none;padding-left:0}',
+  ':where(.page-checklist .page-check){display:inline-block;box-sizing:border-box;width:1em;height:1em;' +
+    'margin-right:.5em;vertical-align:-.15em;border:1px solid currentColor;border-radius:.2em;' +
+    'cursor:pointer;user-select:none;text-align:center;line-height:.9em;font-size:inherit}',
+  ':where(.page-checklist .page-check[aria-checked="true"])::after{content:"\\2713"}',
+].join('\n')
+
+/** Add the checklist's default rules to `doc` once. */
+export function ensureChecklistStyle(doc: Document): void {
+  if (doc.getElementById(CHECKLIST_STYLE_ID) !== null) return
+  const style = doc.createElement('style')
+  style.id = CHECKLIST_STYLE_ID
+  style.textContent = CHECKLIST_CSS
+  ;(doc.head ?? doc.documentElement).appendChild(style)
+}
+
 /**
  * A checklist: a list whose `<li>`s each start with a check box (`.page-check`, not editable). Clicking
  * one flips it and announces `page-check` (bubbling) so the binding writes the flag at once; the flag
@@ -262,6 +287,7 @@ export class ChecklistTool {
   private readonly element: HTMLElement
 
   constructor({ data, readOnly }: { data: ChecklistData; readOnly?: boolean }) {
+    ensureChecklistStyle(document)
     this.element = document.createElement('ul')
     this.element.className = 'page-checklist'
     this.element.contentEditable = readOnly === true ? 'false' : 'true'

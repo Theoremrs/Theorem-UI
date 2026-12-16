@@ -10,6 +10,7 @@ import { pageCapabilities, type RegistrationLike } from '../src/capabilities.ts'
 import { fromItems, itemsHtml } from '../src/html.ts'
 import { blockView, checkedFlags, loadPage, marksOf } from '../src/page.ts'
 import { editorBlock } from '../src/projection.ts'
+import { CHECKLIST_STYLE_ID, ChecklistTool, ensureChecklistStyle } from '../src/tools.ts'
 import { PageSession } from '../src/session.ts'
 
 const bytes = new Uint8Array(readFileSync(new URL('./fixtures/rust-page.am', import.meta.url)))
@@ -231,5 +232,29 @@ describe('mounted binding', () => {
     binding.editor.blocks.insert('pageChecklist', {}, undefined, at, false, false, 'nt')
     binding.flush()
     expect(blockView(session.doc, 'nt')).toMatchObject({ kind: 'checklist', text: '' })
+  })
+})
+
+describe('the checklist box without host styles', () => {
+  test('a checklist adds one default stylesheet that sizes the box and marks a ticked one', () => {
+    document.getElementById(CHECKLIST_STYLE_ID)?.remove()
+    new ChecklistTool({ data: {} })
+    new ChecklistTool({ data: {} })
+    ensureChecklistStyle(document)
+    const styles = document.querySelectorAll(`#${CHECKLIST_STYLE_ID}`)
+    expect(styles.length).toBe(1)
+    const css = styles[0]?.textContent ?? ''
+    // The box is an empty span; without a size it is invisible and cannot be pressed in a browser.
+    expect(css).toContain(':where(.page-checklist .page-check){display:inline-block')
+    expect(css).toContain('width:1em;height:1em')
+    expect(css).toContain(':where(.page-checklist .page-check[aria-checked="true"])::after{content:"\\2713"}')
+  })
+
+  test('the mark is drawn by the stylesheet, so a ticked item reads back with its text alone', () => {
+    const holder = document.createElement('ul')
+    holder.innerHTML = itemsHtml('done', [], [true])
+    const parsed = fromItems(holder, true)
+    expect(parsed.text).toBe('done')
+    expect(parsed.flags).toEqual([true])
   })
 })
