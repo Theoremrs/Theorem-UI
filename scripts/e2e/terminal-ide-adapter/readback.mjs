@@ -49,6 +49,16 @@ export const OBSERVATION_READBACK = Object.freeze({
     requires: 'browser',
     source: "mounted /code module's semantic overlay (the hosted panel's own tree: its presentation description, the open chooser and its rows, alerts) and Chrome's accessibility tree (descriptions and focus)",
   },
+  'observe.debug': {
+    classes: ['dom'],
+    requires: 'browser',
+    source: 'mounted /code Debug panel (theorem.code.debug): data-debug-state, its status line, form, notice, threads, call stack frames, scopes and variables',
+  },
+  'observe.debug_host': {
+    classes: ['owner'],
+    requires: 'host',
+    source: "workspace host debug.request with the host credential: threads with the session's DAP event list, then stackTrace, scopes and variables (reads only)",
+  },
   'observe.preview': { classes: ['synthetic'], requires: 'browser', source: 'none: no mounted Markdown preview readback is wired' },
   'observe.network': {
     classes: ['network', 'dom'],

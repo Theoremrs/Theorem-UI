@@ -1,0 +1,212 @@
+{
+  "observed_at": "2026-12-16T04:18:21.083Z",
+  "readback_class": [
+    "dom",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3102/code",
+  "raw": {
+    "mounts": [
+      {
+        "module": "review",
+        "instance": "review",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "runtime": "claude-e2e:sha256:2dfaef3bbbb63d024eb9f43f8b96ee4d0d8366f88821e751cee74466b9088df2\u0000chatproj_sha256:5787ec26b434a0dc36df989f6",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": null,
+        "hidden_panels": [],
+        "continuity_key": null,
+        "input_label": null,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": null,
+        "module_text": "Working treedbg-38a6d4d2/prog.c+13-0Edit fileStageDiscard1+#include <stdio.h>2+3+int add(int a, int b) {4+  int sum = a + b;5+  return sum;6+}7+8+int main(void) {9+  int total = add(2, 3);10+  printf(\"sum=%d\\n\", total);11+  fflush(stdout);12+  return total;13+}",
+        "writable_inputs": [],
+        "readonly_marks": 0,
+        "text_fields": []
+      },
+      {
+        "module": "editor",
+        "instance": "editor",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "runtime": "claude-e2e:sha256:2dfaef3bbbb63d024eb9f43f8b96ee4d0d8366f88821e751cee74466b9088df2\u0000chatproj_sha256:5787ec26b434a0dc36df989f6",
+        "editor_path": "",
+        "editor_modified": "false",
+        "editor_historical": "false",
+        "panel_kind": null,
+        "hidden_panels": [
+          "document"
+        ],
+        "continuity_key": null,
+        "input_label": null,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": null,
+        "module_text": "",
+        "writable_inputs": [],
+        "readonly_marks": 0,
+        "text_fields": []
+      },
+      {
+        "module": "files",
+        "instance": "files",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "runtime": "claude-e2e:sha256:2dfaef3bbbb63d024eb9f43f8b96ee4d0d8366f88821e751cee74466b9088df2\u0000chatproj_sha256:5787ec26b434a0dc36df989f6",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": null,
+        "hidden_panels": [
+          "files"
+        ],
+        "continuity_key": null,
+        "input_label": null,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": null,
+        "module_text": "",
+        "writable_inputs": [],
+        "readonly_marks": 0,
+        "text_fields": []
+      },
+      {
+        "module": "terminal",
+        "instance": "terminal",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "runtime": "claude-e2e:sha256:2dfaef3bbbb63d024eb9f43f8b96ee4d0d8366f88821e751cee74466b9088df2\u0000chatproj_sha256:5787ec26b434a0dc36df989f6",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": "shell",
+        "hidden_panels": [],
+        "continuity_key": "terminal",
+        "input_label": "Terminal input",
+        "rect": {
+          "x": 768.84375,
+          "y": 35,
+          "width": 668.15625,
+          "height": 459.15625
+        },
+        "shown": true,
+        "focused": true,
+        "rendered_text": "Terminal                                                                [End process]\n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \n                                                                                     \nStarted in this pane as program 1.                                                   ",
+        "module_text": null,
+        "writable_inputs": [
+          {
+            "tag": "textarea",
+            "label": "Terminal input",
+            "role": null
+          }
+        ],
+        "readonly_marks": 0,
+        "text_fields": [
+          {
+            "label": "Terminal input",
+            "read_only": false,
+            "value": ""
+          }
+        ]
+      },
+      {
+        "module": "debug",
+        "instance": "debug",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "runtime": "claude-e2e:sha256:2dfaef3bbbb63d024eb9f43f8b96ee4d0d8366f88821e751cee74466b9088df2\u0000chatproj_sha256:5787ec26b434a0dc36df989f6",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": null,
+        "hidden_panels": [],
+        "continuity_key": null,
+        "input_label": null,
+        "rect": {
+          "x": 768.84375,
+          "y": 527.15625,
+          "width": 668.15625,
+          "height": 369.84375
+        },
+        "shown": true,
+        "focused": false,
+        "rendered_text": null,
+        "module_text": "Debug adapter\nProgram\nBreakpoints (path:line)\nStop on entry\ncwd: /Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui\nStart\nNo session started from this panel\nRefresh\nContinue\nPause\nStep over\nStep in\nStep out\nStop",
+        "writable_inputs": [
+          {
+            "tag": "input",
+            "label": null,
+            "role": null
+          },
+          {
+            "tag": "input",
+            "label": null,
+            "role": null
+          },
+          {
+            "tag": "textarea",
+            "label": null,
+            "role": null
+          }
+        ],
+        "readonly_marks": 0,
+        "text_fields": [
+          {
+            "label": null,
+            "read_only": false,
+            "value": ""
+          }
+        ]
+      },
+      {
+        "module": "diagnostics",
+        "instance": "diagnostics",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "runtime": "claude-e2e:sha256:2dfaef3bbbb63d024eb9f43f8b96ee4d0d8366f88821e751cee74466b9088df2\u0000chatproj_sha256:5787ec26b434a0dc36df989f6",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": null,
+        "hidden_panels": [
+          "diagnostics"
+        ],
+        "continuity_key": null,
+        "input_label": null,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": null,
+        "module_text": "",
+        "writable_inputs": [],
+        "readonly_marks": 0,
+        "text_fields": []
+      }
+    ],
+    "focused_accessible": {
+      "role": "textbox",
+      "name": "Terminal input"
+    }
+  }
+}

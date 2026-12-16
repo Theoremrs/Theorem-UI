@@ -40,6 +40,27 @@ const FAULT_SCRIPTS = {
     }
     new MutationObserver(dup).observe(document, { childList: true, subtree: true })
   },
+  // A stack frame that opens the wrong line: a press on the Debug panel's top frame is turned into a press
+  // on the frame below it (its caller, at another line), so the Editor reveals the caller's line. The
+  // IDE-068 debug journey must fail on its frame-opens-in-the-Editor row alone.
+  'debug-frame-wrong-line': () => {
+    document.addEventListener(
+      'click',
+      (event) => {
+        const target = event.target instanceof Element ? event.target.closest('[data-debug-frame]') : null
+        if (!target || target.hasAttribute('data-fault-redirected')) return
+        const frames = [...(target.closest('ul')?.querySelectorAll('[data-debug-frame]') ?? [])]
+        const other = frames[frames.indexOf(target) + 1]
+        if (!other) return
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        other.setAttribute('data-fault-redirected', '')
+        other.click()
+        other.removeAttribute('data-fault-redirected')
+      },
+      true,
+    )
+  },
   'wrong-focus': () => {
     document.addEventListener(
       'focusin',
@@ -345,6 +366,68 @@ export function readPreparedEvidenceInPage() {
     diagnostics: diagnostics
       ? { holds_evidence: Boolean(diagnostics.querySelector('[data-prepared-evidence], [data-watch]')), text: diagnostics.innerText }
       : null,
+  }
+}
+
+/**
+ * The mounted Debug panel (theorem.code.debug) as the page shows it: its state, the stopped reason and
+ * status line, the form, the notice, the threads, the call stack (name, line, source, which is current),
+ * the scopes and the variables. Runs in the page.
+ */
+export function readDebugInPage() {
+  const module = document.querySelector('[data-code-module="debug"]')
+  if (!module) return { mounted: false }
+  const panel = module.querySelector('[data-debug-state]')
+  const field = (name) => {
+    const el = module.querySelector(`[data-debug-field=${JSON.stringify(name)}]`)
+    if (!el) return null
+    return el.type === 'checkbox' ? el.checked : el.value
+  }
+  const rect = module.getBoundingClientRect()
+  return {
+    mounted: true,
+    instance: module.getAttribute('data-module-instance'),
+    workspace_id: module.getAttribute('data-workspace-id'),
+    shown: rect.width > 0 && rect.height > 0 && (typeof module.checkVisibility !== 'function' || module.checkVisibility()),
+    state: panel?.getAttribute('data-debug-state') ?? null,
+    stopped_reason: panel?.getAttribute('data-debug-stopped-reason') ?? null,
+    busy: panel?.getAttribute('data-debug-busy') === 'true',
+    cwd: panel?.getAttribute('data-debug-cwd') ?? null,
+    status: module.querySelector('[data-debug-status]')?.textContent ?? null,
+    notice: (() => {
+      const el = module.querySelector('[data-debug-notice]')
+      return el ? { code: el.getAttribute('data-debug-notice'), text: el.textContent } : null
+    })(),
+    form: {
+      adapter: field('adapter'),
+      program: field('program'),
+      breakpoints: field('breakpoints'),
+      stop_on_entry: field('stopOnEntry'),
+    },
+    actions: Object.fromEntries(
+      [...module.querySelectorAll('[data-debug-action]')].map((b) => [b.getAttribute('data-debug-action'), !b.disabled]),
+    ),
+    threads: [...module.querySelectorAll('[data-debug-thread]')].map((b) => ({
+      id: Number(b.getAttribute('data-debug-thread')),
+      name: b.textContent,
+      current: b.getAttribute('aria-current') === 'true',
+    })),
+    frames: [...module.querySelectorAll('[data-debug-frame]')].map((b) => ({
+      name: b.getAttribute('data-debug-frame'),
+      line: Number(b.getAttribute('data-debug-line')),
+      source: b.getAttribute('data-debug-source'),
+      current: b.getAttribute('aria-current') === 'true',
+      text: b.textContent,
+    })),
+    scopes: [...module.querySelectorAll('[data-debug-scope]')].map((b) => ({
+      name: b.getAttribute('data-debug-scope'),
+      pressed: b.getAttribute('aria-pressed') === 'true',
+    })),
+    variables: [...module.querySelectorAll('[data-debug-variable]')].map((li) => ({
+      name: li.getAttribute('data-debug-variable'),
+      value: li.getAttribute('data-debug-value'),
+      text: li.textContent,
+    })),
   }
 }
 
@@ -718,6 +801,89 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
           }
         },
         { query, variables, mutation },
+      )
+    },
+    /** The Debug panel, read from the page. */
+    async debug() {
+      return page.evaluate(readDebugInPage)
+    },
+    /** Shows the Debug module: its tab when /code arranges it as one. */
+    async showDebug() {
+      const debug = page.locator('[data-code-module="debug"]').first()
+      if (!(await debug.isVisible().catch(() => false))) {
+        const tab = page.getByRole('tab', { name: /^Debug/ })
+        if (await tab.count()) await tab.first().click()
+      }
+      await debug.waitFor({ state: 'visible', timeout: 30_000 })
+    },
+    /** Types into the Debug panel's form fields as a person does (select all, then type). */
+    async debugConfigure(fields) {
+      await session.showDebug()
+      const debug = page.locator('[data-code-module="debug"]').first()
+      for (const [name, value] of Object.entries(fields)) {
+        const el = debug.locator(`[data-debug-field=${JSON.stringify(name)}]`).first()
+        if (typeof value === 'boolean') {
+          if ((await el.isChecked()) !== value) await el.click()
+          continue
+        }
+        await el.click()
+        await page.keyboard.press('ControlOrMeta+a')
+        await page.keyboard.press('Backspace')
+        await page.keyboard.type(String(value), { delay: 5 })
+      }
+    },
+    /**
+     * Presses one of the Debug panel's controls (data-debug-action) and waits until the panel is no longer
+     * busy; false when the control is disabled, so whether the press was possible is the answer.
+     */
+    async debugPress(action, timeout = 60_000) {
+      await session.showDebug()
+      const debug = page.locator('[data-code-module="debug"]').first()
+      const button = debug.locator(`[data-debug-action=${JSON.stringify(action)}]`).first()
+      if (!(await button.isEnabled())) return false
+      await button.click()
+      await debug.locator('[data-debug-busy="false"]').first().waitFor({ state: 'attached', timeout })
+      return true
+    },
+    /** Presses a frame in the Debug panel's call stack (the nth, or the one with this name). */
+    async debugPressFrame({ index, name }) {
+      await session.showDebug()
+      const debug = page.locator('[data-code-module="debug"]').first()
+      const frame =
+        name !== undefined
+          ? debug.locator(`[data-debug-frame=${JSON.stringify(name)}]`).first()
+          : debug.locator('[data-debug-frame]').nth(Number(index ?? 0))
+      await frame.waitFor({ state: 'visible', timeout: 30_000 })
+      const text = (await frame.innerText()).trim()
+      await frame.click()
+      return text
+    },
+    /**
+     * One request to Theorem from the signed-in page, the way the product's own clients send one: same
+     * origin, the session cookie, and for a write the CSRF token from the session bootstrap and an
+     * idempotency key. The answer's status and body, never thrown.
+     */
+    async signedInFetch(method, path, body, extraHeaders = {}) {
+      return page.evaluate(
+        async ({ method, path, body, extraHeaders }) => {
+          const headers = { Accept: 'application/json', ...extraHeaders }
+          if (method !== 'GET') {
+            const boot = await (await fetch('/api/chat/v1/bootstrap', { headers: { Accept: 'application/json' } })).json()
+            headers['X-CSRF-Token'] = boot.csrfToken
+            headers['Idempotency-Key'] = crypto.randomUUID()
+          }
+          if (body !== undefined) headers['Content-Type'] = 'application/json'
+          const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+          const text = await res.text()
+          let parsed = null
+          try {
+            parsed = text ? JSON.parse(text) : null
+          } catch {
+            parsed = { raw: text.slice(0, 2000) }
+          }
+          return { status: res.status, ok: res.ok, body: parsed }
+        },
+        { method, path, body, extraHeaders },
       )
     },
     async location() {

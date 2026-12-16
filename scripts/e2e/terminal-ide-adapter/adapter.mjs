@@ -343,6 +343,122 @@ function mountedView(fx, viewId) {
   return viewId.slice('code:'.length)
 }
 
+/** The /code mode page as the product's own template makes it (src/lib/modules/templates.ts), and its vault path. */
+function codeModeTemplate() {
+  const script =
+    "import { modePagePath, modeTemplatePage } from './src/lib/modules/templates.ts';" +
+    "console.log(JSON.stringify({ path: modePagePath('code'), page: modeTemplatePage('code') }))"
+  return JSON.parse(execFileSync(process.env.E2E_BUN ?? 'bun', ['-e', script], { cwd: UI_REPO, encoding: 'utf8' }))
+}
+
+/**
+ * The /code arrangement with a Debug panel: the tab group `code-panels` (Review, Editor, Files, Terminal)
+ * stacked over a second tab group holding Debug and Diagnostics. Debug's `opened` (a stack frame) is routed
+ * to the Editor's `open`, as Files' is. Everything else in the page is kept as it was.
+ */
+function withDebugGroup(page) {
+  const debugGroup = {
+    type: 'theorem.tabs',
+    props: {
+      id: 'debug-panels',
+      labelA: 'Debug',
+      labelB: 'Diagnostics',
+      labelC: 'Third',
+      labelD: 'Fourth',
+      height: 560,
+      tabA: [
+        {
+          type: 'theorem.code.debug',
+          props: { id: 'debug', title: 'Debug', v: 1, adapter: '', program: '', stopOnEntry: false, on: { opened: [{ to: { instance: 'editor', action: 'open' } }] } },
+        },
+      ],
+      tabB: [{ type: 'theorem.code.diagnostics', props: { id: 'diagnostics', title: 'Diagnostics', v: 1 } }],
+      tabC: [],
+      tabD: [],
+    },
+  }
+  let replaced = 0
+  const walk = (list) =>
+    list.map((item) => {
+      if (item?.props?.id === 'code-panels') {
+        replaced += 1
+        return {
+          type: 'theorem.split',
+          props: { id: 'code-debug-split', direction: 'column', ratio: 55, fixed: 'none', size: 400, fold: false, height: 560, first: [item], second: [debugGroup] },
+        }
+      }
+      if (!item?.props) return item
+      const props = { ...item.props }
+      for (const [key, value] of Object.entries(props)) {
+        if (Array.isArray(value) && value.every((v) => v && typeof v === 'object' && 'type' in v)) props[key] = walk(value)
+      }
+      return { ...item, props }
+    })
+  const content = walk(page.layout?.content ?? [])
+  if (replaced !== 1) throw new BlockedError(`The /code page holds ${replaced} tab groups with id code-panels; the Debug arrangement needs exactly one`)
+  return { ...page, layout: { ...page.layout, content } }
+}
+
+/**
+ * Arranges /code with a Debug panel by writing the mode page file, Modes/code.page.json, into the vault
+ * through the Files API from the signed-in page (the write the product's page store makes when it saves a
+ * page without the page owner; the page owner, /api/pages/v1, refuses this e2e session's credential with
+ * 403 page_operation_forbidden because its client holds no pages:* scope), then reloads /code. What was
+ * saved before (or that nothing was) is kept for release to put back. Not a person's gesture: the drag
+ * in the Arrange editor is not driven.
+ */
+const FILES_SCHEMA = 'theorem-files/1'
+const filesQuery = (pagePath) => `schema=${encodeURIComponent(FILES_SCHEMA)}&path=${encodeURIComponent(pagePath)}`
+const pageFileText = (page) => `${JSON.stringify(page, null, 2)}\n`
+
+async function arrangeDebug(fx) {
+  const { path: pagePath, page: template } = codeModeTemplate()
+  const current = await fx.mounted.signedInFetch('GET', `/api/files/v1/content?${filesQuery(pagePath)}`)
+  let original = null
+  if (current.ok) {
+    const { encoding, data } = current.body.content
+    original = { text: encoding === 'utf8' ? data : Buffer.from(data, 'base64').toString('utf8'), hash: current.body.hash }
+  } else if (current.status !== 404) {
+    throw new BlockedError(`Reading ${pagePath} from the Files vault answered ${current.status}: ${JSON.stringify(current.body).slice(0, 300)}`)
+  }
+  const arranged = withDebugGroup(original ? JSON.parse(original.text) : template)
+  const saved = await fx.mounted.signedInFetch(
+    'PUT',
+    '/api/files/v1/content',
+    { schema: FILES_SCHEMA, path: pagePath, encoding: 'utf8', data: pageFileText(arranged) },
+    original ? { 'If-Match': original.hash } : { 'If-None-Match': '*' },
+  )
+  if (!saved.ok) throw new BlockedError(`Writing the Debug arrangement to ${pagePath} answered ${saved.status}: ${JSON.stringify(saved.body).slice(0, 300)}`)
+  const revision = saved.body.contentHash ?? saved.body.content_hash ?? null
+  fx.arrangement = { path: pagePath, original, revision }
+  await fx.mounted.page.reload({ waitUntil: 'domcontentloaded' })
+  // The reloaded /code lists the vault before it mounts its modules (the e2e vault's listing alone has
+  // taken 46 s on a loaded store), so this waits as long as the first mount may.
+  await fx.mounted.page
+    .locator('[data-code-module="debug"]')
+    .first()
+    .waitFor({ state: 'attached', timeout: Number(process.env.THEOREM_IDE_UI_MOUNT_TIMEOUT_MS ?? 240_000) })
+  return { path: pagePath, revision, replaced_saved_page: Boolean(original) }
+}
+
+/** Puts the /code page back as it was before arrangeDebug: the earlier file written again, or the file removed. */
+async function restoreArrangement(fx) {
+  const { path: pagePath, original, revision } = fx.arrangement
+  const ifMatch = revision ? { 'If-Match': revision } : {}
+  const answer = original
+    ? await fx.mounted.signedInFetch('PUT', '/api/files/v1/content', { schema: FILES_SCHEMA, path: pagePath, encoding: 'utf8', data: original.text }, ifMatch)
+    : await fx.mounted.signedInFetch('DELETE', `/api/files/v1/entries?${filesQuery(pagePath)}`)
+  if (!answer.ok) return `${answer.status} ${JSON.stringify(answer.body).slice(0, 300)}`
+  fx.arrangement = null
+  return true
+}
+
+/** The host's own answer for one debug.request on the session, sent with the host credential (no browser). */
+async function hostDebug(fx, session, command, args = {}) {
+  const answer = await hostOp(fx, fx.workspaceId, 'debug.request', { command, arguments: args, session }, fx.principalId)
+  return { status: answer.status, ok: answer.ok, body: answer.body }
+}
+
 async function handle(method, params) {
   if (method === 'hello') {
     for (const [name, p] of [
@@ -574,8 +690,24 @@ async function handle(method, params) {
       return { checkout, refs }
     }
 
+    // Paths the fixture's own program will write in the checkout (a build's binary and debug symbols):
+    // refused when something is already there, and removed with the fixture's files at release.
+    const outputs = (params.outputs ?? []).map(String)
+    if (outputs.length && !mounted) throw new BlockedError('outputs are for the mounted sandbox clone')
     let primary
     try {
+      if (outputs.length) {
+        const described = await hostOp({ origin, hostToken, tenant }, workspaceId, 'workspace.describe', {}, principalId)
+        const checkout = (described.body?.roots ?? []).find((r) => r.kind === 'primary')?.path
+        if (!described.ok || !checkout) throw new BlockedError(`workspace.describe for ${workspaceId} names no primary root for the outputs`)
+        assertSandboxed(checkout, [UI_HOST_ROOT, UI_SANDBOX_ROOT])
+        for (const name of outputs) {
+          const dest = within(checkout, name)
+          if (fs.existsSync(dest)) throw new Error(`Refusing output ${dest}: something is already there in the shared stack workspace`)
+        }
+        // Registered first, so they are removed last (release removes in reverse), after the files inside them.
+        createdPaths.push(...outputs.map((name) => within(checkout, name)))
+      }
       primary = await openWs(workspaceId, params.files || {})
     } catch (error) {
       // A setup that fails part way leaves nothing behind in the shared sandbox.
@@ -723,6 +855,14 @@ async function handle(method, params) {
         stopHerdr(fx.herdr)
       } else {
         // Shared stack: remove only what this fixture made.
+        if (fx.arrangement) {
+          const undone = await restoreArrangement(fx).catch((error) => `${error}`)
+          if (undone !== true) leftover.push(`arrangement:${fx.arrangement.path} not restored: ${String(undone).slice(0, 300)}`)
+        }
+        if (fx.debugSession) {
+          // The host's debug session this fixture started ends with it (a terminate the panel did not send).
+          await hostOp(fx, fx.workspaceId, 'debug.request', { command: 'disconnect', arguments: { terminateDebuggee: true }, session: fx.debugSession }, fx.principalId).catch(() => {})
+        }
         if (fx.terminal) {
           await hostOp(fx, fx.workspaceId, 'terminal.kill', { session: fx.terminal.sessionId }, fx.principalId).catch(() => {})
         }
@@ -1418,7 +1558,94 @@ async function handle(method, params) {
       return { outcome: 'accepted', operation_id: `review-commit-${randomUUID()}`, path: "mounted:Review's Commit staged" }
     }
 
+    // Adapter extensions (not contract actions) for the IDE-068 launch/debug journey. The arrangement is
+    // setup through the page owner; every other action presses a control of the mounted Debug panel, and
+    // what results is read back through observe.debug / observe.debug_host / observe.view, never assumed.
+    if (act === 'code.arrange_debug') {
+      if (!fx.mounted) throw new BlockedError(`ui.action code.arrange_debug ${MOUNT_ONLY}`)
+      const arranged = await arrangeDebug(fx)
+      fx.issuedViews.add('code:debug')
+      return { outcome: 'accepted', operation_id: `arrange-${randomUUID()}`, view_id: 'code:debug', ...arranged, path: 'files-api:PUT /api/files/v1/content of Modes/code.page.json from the signed-in page, then reload' }
+    }
+    if (act === 'debug.configure') {
+      if (!fx.mounted) throw new BlockedError(`ui.action debug.configure ${MOUNT_ONLY}`)
+      const allowed = ['adapter', 'program', 'breakpoints', 'stopOnEntry']
+      const fields = Object.fromEntries(Object.entries(params.fields ?? {}).filter(([k]) => allowed.includes(k)))
+      await fx.mounted.debugConfigure(fields)
+      return { outcome: 'accepted', operation_id: `debug-form-${randomUUID()}`, path: "mounted:typing into the Debug panel's form" }
+    }
+    if (act === 'debug.press') {
+      if (!fx.mounted) throw new BlockedError(`ui.action debug.press ${MOUNT_ONLY}`)
+      const control = String(params.control)
+      const pressed = await fx.mounted.debugPress(control, Number(params.timeout_ms ?? 60_000))
+      // The session a Start names on the host (debug:<adapter profile>), ended at release if still open.
+      if (pressed && control === 'start' && params.session) fx.debugSession = String(params.session)
+      if (pressed && control === 'stop') fx.debugSession = null
+      if (!pressed) return { outcome: 'refused', code: 'control_disabled', path: `mounted:Debug ${control}` }
+      return { outcome: 'accepted', operation_id: `debug-${control}-${randomUUID()}`, path: `mounted:Debug ${control}` }
+    }
+    if (act === 'debug.frame') {
+      if (!fx.mounted) throw new BlockedError(`ui.action debug.frame ${MOUNT_ONLY}`)
+      const pressed = await fx.mounted.debugPressFrame({ index: params.index, name: params.name })
+      return { outcome: 'accepted', operation_id: `debug-frame-${randomUUID()}`, pressed, path: "mounted:press on a Debug call stack frame" }
+    }
+    // The refusal control: the signed-in page asks the server to load a debug adapter by naming an
+    // executable (command/args) instead of a profile id. The server's answer is returned as it came.
+    if (act === 'debug.attach_command') {
+      if (!fx.mounted) throw new BlockedError(`ui.action debug.attach_command ${MOUNT_ONLY}`)
+      const body = { command: String(params.command), args: params.args ?? [] }
+      const answer = await fx.mounted.signedInFetch('POST', `/api/environment/v1/workspaces/${encodeURIComponent(fx.mounted.workspaceId)}/debug-adapter`, body)
+      return { outcome: answer.ok ? 'accepted' : 'refused', status: answer.status, answer: answer.body, sent: body, path: 'mounted:signed-in page POST debug-adapter' }
+    }
+
     throw new BlockedError(`ui.action "${act}" is not wired to a mounted interaction`)
+  }
+
+  if (method === 'observe.debug') {
+    if (!fx.mounted) throw new BlockedError(`observe.debug ${MOUNT_ONLY}`)
+    const shown = await fx.mounted.debug()
+    if (!shown.mounted) throw new BlockedError('observe.debug: no Debug panel is mounted on /code')
+    return { ...shown, evidence: evidenceOf(['dom'], `mounted:${UI_ORIGIN}/code Debug panel`, 'debug', shown) }
+  }
+
+  // The host's debug session, read with the host credential and no browser: its threads and DAP event
+  // list, and for the stopped thread (or `thread_id`) the stack, the top frame's scopes and the first
+  // scope's variables. Only reads are sent (threads, stackTrace, scopes, variables).
+  if (method === 'observe.debug_host') {
+    const session = String(params.session)
+    const threads = await hostDebug(fx, session, 'threads')
+    const raw = { threads }
+    const out = { session, status: threads.status, ok: threads.ok }
+    if (threads.ok) {
+      const events = Array.isArray(threads.body?.events) ? threads.body.events : []
+      out.threads = threads.body?.body?.threads ?? []
+      out.event_names = events.map((e) => e?.event)
+      out.process = events.filter((e) => e?.event === 'process').map((e) => e.body ?? {})
+      out.stopped = events.filter((e) => e?.event === 'stopped').map((e) => e.body ?? {})
+      out.exited = events.filter((e) => e?.event === 'exited').map((e) => e.body ?? {})
+      out.output = events.filter((e) => e?.event === 'output').map((e) => ({ category: e.body?.category ?? null, output: e.body?.output ?? '' }))
+      const threadId = params.thread_id ?? out.stopped.at(-1)?.threadId ?? out.threads[0]?.id
+      if (threadId !== undefined && out.threads.length > 0) {
+        const stack = await hostDebug(fx, session, 'stackTrace', { threadId })
+        raw.stack = stack
+        out.frames = (stack.body?.body?.stackFrames ?? []).map((f) => ({ name: f.name, line: f.line, source: f.source?.path ?? null }))
+        const top = stack.body?.body?.stackFrames?.[0]
+        if (top) {
+          const scopes = await hostDebug(fx, session, 'scopes', { frameId: top.id })
+          raw.scopes = scopes
+          const first = scopes.body?.body?.scopes?.[0]
+          if (first) {
+            const vars = await hostDebug(fx, session, 'variables', { variablesReference: first.variablesReference })
+            raw.variables = vars
+            out.scope = first.name
+            out.variables = (vars.body?.body?.variables ?? []).map((v) => ({ name: v.name, value: v.value }))
+          }
+        }
+      }
+    } else {
+      out.refusal = threads.body
+    }
+    return { ...out, evidence: evidenceOf(['owner'], `owner-api:${fx.origin} debug.request (threads, stackTrace, scopes, variables)`, 'debug-host', raw) }
   }
 
   if (method === 'observe.review') {

@@ -1,0 +1,372 @@
+{
+  "observed_at": "2026-12-16T04:32:00.220Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner-api:http://127.0.0.1:8790 debug.request (threads, stackTrace, scopes, variables)",
+  "raw": {
+    "threads": {
+      "status": 200,
+      "ok": true,
+      "body": {
+        "accepted": true,
+        "body": {
+          "threads": [
+            {
+              "id": 74761521,
+              "name": "Thread 1"
+            }
+          ]
+        },
+        "command": "threads",
+        "events": [
+          {
+            "body": {
+              "category": "console",
+              "output": "Setting source map:\n"
+            },
+            "event": "output",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "category": "console",
+              "output": "(lldb) settings set target.source-map \"/var/folders\" \"/private/var/folders\" \n"
+            },
+            "event": "output",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "module": {
+                "addressRange": "0x100000000",
+                "debugInfoSize": "1.0KB",
+                "id": "3AF116E0-BED9-4E43-82CE-47BA209EB897",
+                "name": "prog",
+                "path": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/dbg-44e07cfc/prog",
+                "symbolFilePath": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/dbg-44e07cfc/prog.dSYM/Contents/Resources/DWARF/prog",
+                "symbolStatus": "Symbols loaded."
+              },
+              "reason": "new"
+            },
+            "event": "module",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "module": {
+                "addressRange": "0x10000c000",
+                "id": "D341DDCB-7969-3A9C-8E03-0CF4751398A9",
+                "name": "dyld",
+                "path": "/usr/lib/dyld",
+                "symbolStatus": "Symbols not found."
+              },
+              "reason": "new"
+            },
+            "event": "module",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "event": "initialized",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "breakpoint": {
+                "column": 13,
+                "id": 1,
+                "instructionReference": "0x10000046C",
+                "line": 4,
+                "verified": true
+              },
+              "reason": "changed"
+            },
+            "event": "breakpoint",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "capabilities": {
+                "supportsRestartRequest": true
+              }
+            },
+            "event": "capabilities",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "isLocalProcess": true,
+              "name": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/dbg-44e07cfc/prog",
+              "startMethod": "launch",
+              "systemProcessId": 24786
+            },
+            "event": "process",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "module": {
+                "id": "3AF116E0-BED9-4E43-82CE-47BA209EB897",
+                "name": ""
+              },
+              "reason": "removed"
+            },
+            "event": "module",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "breakpoint": {
+                "column": 13,
+                "id": 1,
+                "instructionReference": "0xFFFFFFFFFFFFFFFF",
+                "line": 4,
+                "verified": false
+              },
+              "reason": "changed"
+            },
+            "event": "breakpoint",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "breakpoint": {
+                "column": 13,
+                "id": 1,
+                "instructionReference": "0x10000046C",
+                "line": 4,
+                "verified": true
+              },
+              "reason": "changed"
+            },
+            "event": "breakpoint",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "module": {
+                "addressRange": "0x100000000",
+                "debugInfoSize": "1.0KB",
+                "id": "3AF116E0-BED9-4E43-82CE-47BA209EB897",
+                "name": "prog",
+                "path": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/dbg-44e07cfc/prog",
+                "symbolFilePath": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/dbg-44e07cfc/prog.dSYM/Contents/Resources/DWARF/prog",
+                "symbolStatus": "Symbols loaded."
+              },
+              "reason": "new"
+            },
+            "event": "module",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "module": {
+                "addressRange": "0x19b52a000",
+                "id": "D341DDCB-7969-3A9C-8E03-0CF4751398A9",
+                "name": "dyld",
+                "path": "/usr/lib/dyld",
+                "symbolStatus": "Symbols not found."
+              },
+              "reason": "changed"
+            },
+            "event": "module",
+            "seq": 0,
+            "type": "event"
+          }
+        ],
+        "session": "debug:lldb-dap"
+      }
+    },
+    "stack": {
+      "status": 200,
+      "ok": true,
+      "body": {
+        "accepted": true,
+        "body": {
+          "stackFrames": []
+        },
+        "command": "stackTrace",
+        "events": [
+          {
+            "body": {
+              "category": "console",
+              "output": "Setting source map:\n"
+            },
+            "event": "output",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "category": "console",
+              "output": "(lldb) settings set target.source-map \"/var/folders\" \"/private/var/folders\" \n"
+            },
+            "event": "output",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "module": {
+                "addressRange": "0x100000000",
+                "debugInfoSize": "1.0KB",
+                "id": "3AF116E0-BED9-4E43-82CE-47BA209EB897",
+                "name": "prog",
+                "path": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/dbg-44e07cfc/prog",
+                "symbolFilePath": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/dbg-44e07cfc/prog.dSYM/Contents/Resources/DWARF/prog",
+                "symbolStatus": "Symbols loaded."
+              },
+              "reason": "new"
+            },
+            "event": "module",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "module": {
+                "addressRange": "0x10000c000",
+                "id": "D341DDCB-7969-3A9C-8E03-0CF4751398A9",
+                "name": "dyld",
+                "path": "/usr/lib/dyld",
+                "symbolStatus": "Symbols not found."
+              },
+              "reason": "new"
+            },
+            "event": "module",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "event": "initialized",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "breakpoint": {
+                "column": 13,
+                "id": 1,
+                "instructionReference": "0x10000046C",
+                "line": 4,
+                "verified": true
+              },
+              "reason": "changed"
+            },
+            "event": "breakpoint",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "capabilities": {
+                "supportsRestartRequest": true
+              }
+            },
+            "event": "capabilities",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "isLocalProcess": true,
+              "name": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/dbg-44e07cfc/prog",
+              "startMethod": "launch",
+              "systemProcessId": 24786
+            },
+            "event": "process",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "module": {
+                "id": "3AF116E0-BED9-4E43-82CE-47BA209EB897",
+                "name": ""
+              },
+              "reason": "removed"
+            },
+            "event": "module",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "breakpoint": {
+                "column": 13,
+                "id": 1,
+                "instructionReference": "0xFFFFFFFFFFFFFFFF",
+                "line": 4,
+                "verified": false
+              },
+              "reason": "changed"
+            },
+            "event": "breakpoint",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "breakpoint": {
+                "column": 13,
+                "id": 1,
+                "instructionReference": "0x10000046C",
+                "line": 4,
+                "verified": true
+              },
+              "reason": "changed"
+            },
+            "event": "breakpoint",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "module": {
+                "addressRange": "0x100000000",
+                "debugInfoSize": "1.0KB",
+                "id": "3AF116E0-BED9-4E43-82CE-47BA209EB897",
+                "name": "prog",
+                "path": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/dbg-44e07cfc/prog",
+                "symbolFilePath": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/dbg-44e07cfc/prog.dSYM/Contents/Resources/DWARF/prog",
+                "symbolStatus": "Symbols loaded."
+              },
+              "reason": "new"
+            },
+            "event": "module",
+            "seq": 0,
+            "type": "event"
+          },
+          {
+            "body": {
+              "module": {
+                "addressRange": "0x19b52a000",
+                "id": "D341DDCB-7969-3A9C-8E03-0CF4751398A9",
+                "name": "dyld",
+                "path": "/usr/lib/dyld",
+                "symbolStatus": "Symbols not found."
+              },
+              "reason": "changed"
+            },
+            "event": "module",
+            "seq": 0,
+            "type": "event"
+          }
+        ],
+        "session": "debug:lldb-dap"
+      }
+    }
+  }
+}

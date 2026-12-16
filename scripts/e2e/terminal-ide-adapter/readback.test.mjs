@@ -110,3 +110,17 @@ test('the network observation reads the mounted browser and is refused without i
   assert.equal(admitObservation('observe.network', ok), ok)
   blocked(() => admitObservation('observe.network', observed('observe.network', ['fs'])), /not one this observation is declared to read/)
 })
+
+test('the Debug panel is read from the mounted page and the debug session from its host owner', () => {
+  // The panel's state, frames and variables are what the mounted page shows: a DOM read, refused without the browser.
+  assert.deepEqual(requireReal('observe.debug', ALL).classes, ['dom'])
+  blocked(() => requireReal('observe.debug', { ...ALL, browser: false }), /needs the browser connection/)
+  // The host's session is the owner's answer over the host credential, never the page's copy of it.
+  assert.deepEqual(requireReal('observe.debug_host', ALL).classes, ['owner'])
+  blocked(() => requireReal('observe.debug_host', { ...ALL, host: false }), /needs the host connection/)
+  const page = observed('observe.debug', ['dom'])
+  assert.equal(admitObservation('observe.debug', page), page)
+  blocked(() => admitObservation('observe.debug', observed('observe.debug', ['owner'])), /not one this observation is declared to read/)
+  blocked(() => admitObservation('observe.debug_host', observed('observe.debug_host', ['dom'])), /not one this observation is declared to read/)
+  blocked(() => admitObservation('observe.debug_host', observed('observe.debug_host', ['owner', 'synthetic'])), /not a real consumer/)
+})

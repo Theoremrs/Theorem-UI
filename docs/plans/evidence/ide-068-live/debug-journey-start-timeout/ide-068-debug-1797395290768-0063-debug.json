@@ -1,0 +1,42 @@
+{
+  "observed_at": "2026-12-16T04:31:57.673Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3102/code Debug panel",
+  "raw": {
+    "mounted": true,
+    "instance": "debug",
+    "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+    "shown": true,
+    "state": "idle",
+    "stopped_reason": "",
+    "busy": false,
+    "cwd": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui",
+    "status": "No session started from this panel",
+    "notice": {
+      "code": "ide_operation_failed",
+      "text": "timed out waiting for breakpoint; events: [Object {\"body\": Object {\"category\": String(\"console\"), \"output\": String(\"Setting source map:\\n\")}, \"event\": String(\"output\"), \"seq\": Number(0), \"type\": String(\"event\")}, Object {\"body\": Object {\"ca...(ide_operation_failed)Dismiss"
+    },
+    "form": {
+      "adapter": "lldb-dap",
+      "program": "dbg-44e07cfc/prog",
+      "breakpoints": "dbg-44e07cfc/prog.c:4",
+      "stop_on_entry": false
+    },
+    "actions": {
+      "start": true,
+      "refresh": true,
+      "continue": false,
+      "pause": false,
+      "next": false,
+      "stepIn": false,
+      "stepOut": false,
+      "stop": false
+    },
+    "threads": [],
+    "frames": [],
+    "scopes": [],
+    "variables": []
+  }
+}

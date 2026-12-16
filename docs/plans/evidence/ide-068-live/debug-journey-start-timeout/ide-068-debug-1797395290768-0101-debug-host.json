@@ -1,0 +1,18 @@
+{
+  "observed_at": "2026-12-16T04:32:15.427Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner-api:http://127.0.0.1:8790 debug.request (threads, stackTrace, scopes, variables)",
+  "raw": {
+    "threads": {
+      "status": 409,
+      "ok": false,
+      "body": {
+        "code": "ide_operation_failed",
+        "detail": null,
+        "message": "dap protocol: notStopped; stderr: "
+      }
+    }
+  }
+}
