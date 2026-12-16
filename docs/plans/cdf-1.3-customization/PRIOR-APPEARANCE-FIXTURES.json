@@ -1,0 +1,109 @@
+{
+  "description": "Authentic prior and current appearance payloads for independent CDF 1.3 migration, import/export, and negative-control testing (C13-04, C13-13, V08, V09).",
+  "legacyPreV1LocalStorage": {
+    "theorem-ui:palette": {
+      "state": { "palette": "stone" },
+      "version": 0
+    },
+    "theorem-ui:surfaces": {
+      "state": { "composer": "liquid" },
+      "version": 0
+    },
+    "theorem-ui:life": {
+      "state": { "shown": true },
+      "version": 0
+    }
+  },
+  "appearanceV1CalmDocument": {
+    "version": 1,
+    "preset": "calm",
+    "mode": "light",
+    "life": false,
+    "overrides": {
+      "palette": "github-sharp",
+      "density": "comfortable",
+      "reading": "comfortable",
+      "scales": { "content": 1.05 }
+    }
+  },
+  "appearanceV1ExpressiveCustomPaletteDocument": {
+    "version": 1,
+    "preset": "expressive",
+    "mode": "dark",
+    "life": true,
+    "overrides": {
+      "palette": "ember",
+      "density": "compact",
+      "materials": {
+        "composer": "glass",
+        "navigation": "glass"
+      }
+    }
+  },
+  "cdf12ProfilePayload": {
+    "schema": "theorem.cdf-profile/1.2",
+    "id": "reviewer-calm-12-sample",
+    "revision": "1.2.0-sample.1",
+    "label": "Reviewer Calm 1.2 Sample",
+    "parentId": "theorem-calm-v12",
+    "parentRevision": "1.2.0-calm",
+    "values": {
+      "density": "compact",
+      "composerRadiusPx": 18
+    },
+    "relationships": [],
+    "vendorExtensionSample": {
+      "preserveOnRoundTrip": true
+    }
+  },
+  "cdf13ProfilePayload": {
+    "schema": "theorem.cdf-profile/1.3",
+    "id": "reviewer-editorial-13",
+    "revision": "1.3.0-sample.1",
+    "label": "Reviewer Editorial 1.3",
+    "parentId": "theorem-expressive-v13",
+    "parentRevision": "1.3.0-expressive",
+    "values": {
+      "cornerShape": "squircle",
+      "composerRadiusPx": 24,
+      "backgroundFieldPreset": "obsidian-dual-lobe",
+      "proseTargetContrast": 7,
+      "typography": {
+        "mainFamily": "IBM Plex Sans",
+        "humanFamily": "Manrope",
+        "codeFamily": "Paper Mono"
+      }
+    },
+    "relationships": []
+  },
+  "negativeControls": {
+    "remoteFontUrlMustRefuse": {
+      "schema": "theorem.cdf-profile/1.3",
+      "id": "bad-remote-font",
+      "revision": "1.0.0",
+      "values": {
+        "injectedFont": "https://attacker.example/font.woff2"
+      }
+    },
+    "unknownCapabilityMustRefuse": {
+      "schema": "theorem.cdf-profile/1.3",
+      "id": "bad-capability",
+      "revision": "1.0.0",
+      "requiredCapabilities": ["unsupported-shader-v9"],
+      "values": {}
+    },
+    "newerEngineMustRefuse": {
+      "schema": "theorem.cdf-profile/1.3",
+      "id": "bad-engine-version",
+      "revision": "1.0.0",
+      "minEngineVersion": "9.0.0",
+      "values": {}
+    },
+    "conflictingPinsLightMode": {
+      "light": {
+        "ink": "#d0d7de",
+        "surface-neutral": "#ffffff"
+      }
+    }
+  }
+}

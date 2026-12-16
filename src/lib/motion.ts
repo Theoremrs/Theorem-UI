@@ -103,7 +103,12 @@ export function popIn(
     delay = 0,
   }: { from?: number; rotate?: number; ease?: SpringName; delay?: number } = {},
 ) {
-  if (isMotionOff()) return undefined
+  if (isMotionOff())
+    return animate(target, {
+      opacity: 1,
+      duration: 0,
+      onComplete: clean,
+    })
   if (prefersReducedMotion())
     return animate(target, {
       opacity: [0, 1],
@@ -214,7 +219,12 @@ export function riseIn(
     delay?: number | FunctionValue
   } = {},
 ) {
-  if (isMotionOff()) return undefined
+  if (isMotionOff())
+    return animate(target, {
+      opacity: 1,
+      duration: 0,
+      onComplete: clean,
+    })
   if (prefersReducedMotion())
     return animate(target, {
       opacity: [0, 1],
