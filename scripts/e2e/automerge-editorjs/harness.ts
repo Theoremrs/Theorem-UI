@@ -3,8 +3,13 @@
 // The browser peer: the page mounted in Editor.js, syncing through the app's page adapter over the real
 // routes (same origin; the harness server adds this person's token). The runner drives it through the
 // keyboard and reads it through `window.__page`.
+//
+// Automerge loads the way the app ships it: the runner aliases the bare `@automerge/automerge` to its
+// `/slim` entry, so nothing initialises the wasm until this module fetches it from its own URL.
 
 import EditorJS from '@editorjs/editorjs'
+import { initializeWasm, isWasmInitialized } from '@automerge/automerge/slim'
+import wasmUrl from '@automerge/automerge/automerge.wasm?url'
 import { mountPage, summary } from '../../../packages/automerge-editorjs/src/index.ts'
 import type { EditorFactory } from '../../../packages/automerge-editorjs/src/index.ts'
 import { openPeer } from './peer'
@@ -17,6 +22,9 @@ declare global {
 }
 
 async function main() {
+  const wasm = { before: isWasmInitialized(), url: wasmUrl, after: false }
+  await initializeWasm(wasmUrl)
+  wasm.after = isWasmInitialized()
   const params = new URLSearchParams(location.search)
   const documentId = params.get('document') as string
   const peer = await openPeer(documentClient(''), documentId, 'person')
@@ -43,6 +51,7 @@ async function main() {
   }
   const timer = setInterval(() => void tick(), 250)
   window.__page = {
+    wasm: () => wasm,
     summary: () => summary(peer.session.doc),
     status: () => peer.status,
     heads: () => peer.session.heads(),

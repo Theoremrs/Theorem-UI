@@ -11,7 +11,7 @@
 // reason, and a blocked step fails its row.
 
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -52,6 +52,12 @@ const scopes = `tenant:${TENANT}|tenant:read|tenant:write`
 
 const results = []
 const refusedResponses = []
+/** The browser peer's Automerge wasm load, one per page load: initialised before, after, and from where. */
+const wasmLoads = []
+const WASM_PATH = '/automerge.wasm'
+const repoRoot = new URL('../..', import.meta.url).pathname
+const automergeSlim = Bun.resolveSync('@automerge/automerge/slim', repoRoot)
+const automergeWasm = Bun.resolveSync('@automerge/automerge/automerge.wasm', repoRoot)
 /** Each browser peer's counters, one per page load. */
 const browserLoads = []
 let currentRow
@@ -131,11 +137,26 @@ try {
   const built = await Bun.build({
     entrypoints: [new URL('./automerge-editorjs/harness.ts', import.meta.url).pathname],
     target: 'browser',
-    // The fork's browser build imports its .wasm as a module, which needs a bundler plugin; its
-    // `webpack` entry carries the same wasm inline as base64.
-    conditions: ['webpack'],
     format: 'esm',
     plugins: [
+      {
+        // As the app ships pages: the bare specifier becomes the fork's `/slim` entry, which shares
+        // `low_level.js` with every other entry and initialises nothing, and the wasm is a URL the harness
+        // fetches before the first load. The fork's `browser` entry imports its .wasm as an ES module,
+        // which no bundler here loads; its `webpack` entry inlines it as base64 and initialises itself.
+        name: 'automerge-slim',
+        setup(build) {
+          build.onResolve({ filter: /^@automerge\/automerge$/ }, () => ({ path: automergeSlim }))
+          build.onResolve({ filter: /^@automerge\/automerge\/automerge\.wasm\?url$/ }, () => ({
+            path: 'automerge.wasm',
+            namespace: 'automerge-wasm-url',
+          }))
+          build.onLoad({ filter: /.*/, namespace: 'automerge-wasm-url' }, () => ({
+            contents: `export default ${JSON.stringify(WASM_PATH)}`,
+            loader: 'js',
+          }))
+        },
+      },
       {
         // The shared transport reaches the workbench checkpoint module, which lazily imports a Vite
         // `?url` asset. The harness never takes that path; Bun's bundler has no `?url` loader.
@@ -152,6 +173,15 @@ try {
   })
   if (!built.success) throw new Error(`harness bundle failed: ${built.logs.join('\n')}`)
   const bundle = await built.outputs[0].text()
+  // Negative control for the alias: no self-initialising entry may reach the bundle, or the harness
+  // would pass on base64 wasm whatever the slim path does.
+  const selfInitialising = ['entrypoints/fullfat_', 'automerge_wasm_bg_base64', 'wasm_bindgen_output/bundler'].filter(
+    (marker) => bundle.includes(marker),
+  )
+  // Positive control in the same bundle: Automerge's shared core is there, with the harness's wasm URL.
+  if (!bundle.includes('automerge/dist/mjs/low_level.js') || !bundle.includes(JSON.stringify(WASM_PATH)) || selfInitialising.length > 0)
+    throw new Error(`harness bundle is not slim-only: self-initialising ${JSON.stringify(selfInitialising)}`)
+  const wasmBytes = readFileSync(automergeWasm)
   const uiPort = freePort()
   const ui = Bun.serve({
     hostname: '127.0.0.1',
@@ -167,6 +197,9 @@ try {
           headers,
           body: request.method === 'GET' ? undefined : await request.arrayBuffer(),
         })
+      }
+      if (url.pathname === WASM_PATH) {
+        return new Response(wasmBytes, { headers: { 'content-type': 'application/wasm' } })
       }
       if (url.pathname === '/harness.js') {
         return new Response(bundle, { headers: { 'content-type': 'text/javascript' } })
@@ -235,6 +268,10 @@ try {
     })
     const error = await page.evaluate(() => document.body.dataset.error)
     if (error) throw new Error(`harness failed: ${error}`)
+    const loaded = await page.evaluate(() => window.__page.wasm())
+    wasmLoads.push(loaded)
+    if (loaded.before !== false || loaded.after !== true || loaded.url !== WASM_PATH)
+      throw new Error(`automerge wasm did not load through the slim path: ${JSON.stringify(loaded)}`)
   }
   await openBrowser()
   const human = {
@@ -543,5 +580,5 @@ for (const r of results) {
   if (status !== 'PASS') failed += 1
   console.log(`${status} ${r.id}: ${r.claim}`)
 }
-if (reportPath) writeFileSync(reportPath, JSON.stringify({ server: serverBin, results, refusedResponses }, null, 2))
+if (reportPath) writeFileSync(reportPath, JSON.stringify({ server: serverBin, automerge: { entry: 'slim', wasmLoads }, results, refusedResponses }, null, 2))
 process.exit(failed === 0 && results.length > 0 ? 0 : 1)
