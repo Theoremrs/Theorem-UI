@@ -13,7 +13,7 @@
 //    (Firefox, Safari) or during silhouette diagnostics, while leaving foreground DOM text untouched.
 
 import { useTheme } from 'next-themes'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { isVisible, onLifeFrame } from '@/components/life/frames'
 import { useAppearance, useScopedAppearance } from '@/lib/appearance'
@@ -1186,6 +1186,51 @@ export function useSurfaceOpticalVeil(
   ])
 }
 
+type OuterBoxShadow = {
+  x: number
+  y: number
+  blur: number
+  spread: number
+  color: string
+}
+
+/** The outer (non-inset) entries of a computed box-shadow, in list order. */
+export function parseOuterBoxShadows(value: string): OuterBoxShadow[] {
+  if (!value || value === 'none') return []
+  const entries: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]
+    if (ch === '(') depth++
+    else if (ch === ')') depth--
+    else if (ch === ',' && depth === 0) {
+      entries.push(value.slice(start, i))
+      start = i + 1
+    }
+  }
+  entries.push(value.slice(start))
+  const shadows: OuterBoxShadow[] = []
+  for (const raw of entries) {
+    const entry = raw.trim()
+    if (!entry || /\binset\b/.test(entry)) continue
+    const color =
+      /(?:rgba?|hsla?|oklab|oklch|lab|lch|color)\([^)]*\)|#[0-9a-f]{3,8}\b|\btransparent\b/i.exec(
+        entry,
+      )?.[0] ?? 'rgb(0 0 0)'
+    const lengths = entry
+      .replace(color, ' ')
+      .trim()
+      .split(/\s+/)
+      .map((t) => Number.parseFloat(t))
+      .filter((n) => Number.isFinite(n))
+    const [x = 0, y = 0, blur = 0, spread = 0] = lengths
+    if (color === 'transparent' || /\/\s*0\)|,\s*0\)$/.test(color)) continue
+    shadows.push({ x, y, blur: Math.max(0, blur), spread, color })
+  }
+  return shadows
+}
+
 export function SurfaceOpticalLayer({
   hostRef,
   material,
@@ -1204,16 +1249,26 @@ export function SurfaceOpticalLayer({
   backdropObstacles?: readonly BackdropObstacle[]
 }) {
   const { resolvedTheme } = useTheme()
-  const rimGradId = useId().replace(/[^A-Za-z0-9_-]/g, '')
   const appearance = useScopedAppearance()
   const nativeCornerShape = useAppearance(
     (s) => s.environment.nativeCornerShapeSupported,
   )
   const opticalDiagnostic = useCustomizeUi((s) => s.opticalDiagnostic)
 
-  const [size, setSize] = useState<{ width: number; height: number }>({
+  // The host's border box, and its top and left border widths: the veil and
+  // the contour are drawn in border-box coordinates (as the clip path is), so
+  // they sit at minus the border from the padding box their absolute
+  // positioning starts at.
+  const [size, setSize] = useState<{
+    width: number
+    height: number
+    borderLeft: number
+    borderTop: number
+  }>({
     width: 0,
     height: 0,
+    borderLeft: 0,
+    borderTop: 0,
   })
   const veilCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const selfAnchorRef = useRef<HTMLSpanElement | null>(null)
@@ -1240,11 +1295,16 @@ export function SurfaceOpticalLayer({
     const update = () => {
       const target = resolveHostElement() ?? el
       const rect = target.getBoundingClientRect()
+      const cs = window.getComputedStyle(target)
+      const borderLeft = Number.parseFloat(cs.borderLeftWidth) || 0
+      const borderTop = Number.parseFloat(cs.borderTopWidth) || 0
       setSize((cur) =>
         Math.abs(cur.width - rect.width) < 0.25 &&
-        Math.abs(cur.height - rect.height) < 0.25
+        Math.abs(cur.height - rect.height) < 0.25 &&
+        cur.borderLeft === borderLeft &&
+        cur.borderTop === borderTop
           ? cur
-          : { width: rect.width, height: rect.height },
+          : { width: rect.width, height: rect.height, borderLeft, borderTop },
       )
     }
     update()
@@ -1439,16 +1499,29 @@ export function SurfaceOpticalLayer({
     let backdropUnderlay: HTMLDivElement | null = null
     const parent = el.parentElement
     if (hadVisibleShadow && parent) {
+      // The clip removes the host's own outer box-shadows, so each one is
+      // drawn again around the superellipse: the same colour, offset, blur
+      // and spread (a spread scales the contour by that many pixels a side),
+      // and the area inside the contour masked away so nothing darkens a
+      // translucent body. The host's shadows are the single source; inset
+      // shadows still paint inside the clip.
+      const outerShadows = parseOuterBoxShadows(computedShadow)
       const svgNs = 'http://www.w3.org/2000/svg'
+      const maskId = `cdf-squircle-shadow-mask-${Math.random().toString(36).slice(2)}`
+      const pad = outerShadows.reduce(
+        (m, sh) =>
+          Math.max(
+            m,
+            Math.abs(sh.x) + Math.abs(sh.y) + sh.blur * 1.5 + Math.max(0, sh.spread),
+          ),
+        2,
+      )
       shadowUnderlay = document.createElementNS(svgNs, 'svg')
       shadowUnderlay.setAttribute('aria-hidden', 'true')
       shadowUnderlay.setAttribute('data-squircle-shadow-underlay', '')
       shadowUnderlay.setAttribute('width', `${size.width}`)
       shadowUnderlay.setAttribute('height', `${size.height}`)
       shadowUnderlay.setAttribute('viewBox', `0 0 ${size.width} ${size.height}`)
-      const alpha = (mode === 'dark' ? 0.20 : 0.08) * shadowScale
-      const blur = Math.round(14 * Math.max(0.4, shadowScale))
-      const offsetY = Math.round(5 * Math.max(0.4, shadowScale))
       Object.assign(shadowUnderlay.style, {
         position: 'absolute',
         left: `${el.offsetLeft}px`,
@@ -1458,12 +1531,49 @@ export function SurfaceOpticalLayer({
         overflow: 'visible',
         pointerEvents: 'none',
         zIndex: '-1',
-        filter: `drop-shadow(0 ${offsetY}px ${blur}px rgba(0, 0, 0, ${alpha.toFixed(3)}))`,
       })
-      const p = document.createElementNS(svgNs, 'path')
-      p.setAttribute('d', outerPath)
-      p.setAttribute('fill', mode === 'dark' ? 'rgba(0,0,0,0.14)' : 'rgba(0,0,0,0.035)')
-      shadowUnderlay.appendChild(p)
+      const mask = document.createElementNS(svgNs, 'mask')
+      mask.setAttribute('id', maskId)
+      mask.setAttribute('maskUnits', 'userSpaceOnUse')
+      for (const [k, v] of Object.entries({
+        x: -pad,
+        y: -pad,
+        width: size.width + 2 * pad,
+        height: size.height + 2 * pad,
+      }))
+        mask.setAttribute(k, `${v}`)
+      const maskRect = document.createElementNS(svgNs, 'rect')
+      for (const [k, v] of Object.entries({
+        x: -pad,
+        y: -pad,
+        width: size.width + 2 * pad,
+        height: size.height + 2 * pad,
+        fill: '#fff',
+      }))
+        maskRect.setAttribute(k, `${v}`)
+      const maskHole = document.createElementNS(svgNs, 'path')
+      maskHole.setAttribute('d', outerPath)
+      maskHole.setAttribute('fill', '#000')
+      mask.append(maskRect, maskHole)
+      const group = document.createElementNS(svgNs, 'g')
+      group.setAttribute('mask', `url(#${maskId})`)
+      const cx = size.width / 2
+      const cy = size.height / 2
+      // Painted back to front, as box-shadow lists them front to back.
+      for (const sh of [...outerShadows].reverse()) {
+        const p = document.createElementNS(svgNs, 'path')
+        p.setAttribute('d', outerPath)
+        p.setAttribute('fill', sh.color)
+        const sx = (size.width + 2 * sh.spread) / Math.max(1, size.width)
+        const sy = (size.height + 2 * sh.spread) / Math.max(1, size.height)
+        p.setAttribute(
+          'transform',
+          `translate(${sh.x + cx} ${sh.y + cy}) scale(${Math.max(0, sx)} ${Math.max(0, sy)}) translate(${-cx} ${-cy})`,
+        )
+        if (sh.blur > 0) p.style.filter = `blur(${sh.blur / 2}px)`
+        group.appendChild(p)
+      }
+      shadowUnderlay.append(mask, group)
       parent.insertBefore(shadowUnderlay, el)
     }
 
@@ -1554,8 +1664,12 @@ export function SurfaceOpticalLayer({
           height={initialGridDims.rows}
           data-surface-contrast-veil={material}
           data-surface-contrast-veil-2d={`${initialGridDims.cols}x${initialGridDims.rows}`}
-          className="pointer-events-none absolute inset-0 h-full w-full"
+          className="pointer-events-none absolute"
           style={{
+            left: -size.borderLeft,
+            top: -size.borderTop,
+            width: size.width,
+            height: size.height,
             zIndex: 0,
             borderRadius: 'inherit',
             imageRendering: 'auto',
@@ -1570,32 +1684,15 @@ export function SurfaceOpticalLayer({
           width={size.width}
           height={size.height}
           viewBox={`0 0 ${size.width} ${size.height}`}
-          className="pointer-events-none absolute inset-0 overflow-visible"
-          style={{ zIndex: 0 }}
+          className="pointer-events-none absolute overflow-visible"
+          style={{
+            left: -size.borderLeft,
+            top: -size.borderTop,
+            width: size.width,
+            height: size.height,
+            zIndex: 0,
+          }}
         >
-          <defs>
-            <linearGradient
-              id={`cdf-rim-${rimGradId}`}
-              x1="0"
-              y1="0"
-              x2="0"
-              y2="1"
-            >
-              {mode === 'dark' ? (
-                <>
-                  <stop offset="0%" stopColor="rgba(255, 255, 255, 0.24)" />
-                  <stop offset="32%" stopColor="rgba(255, 255, 255, 0.13)" />
-                  <stop offset="100%" stopColor="rgba(255, 255, 255, 0.08)" />
-                </>
-              ) : (
-                <>
-                  <stop offset="0%" stopColor="rgba(15, 23, 42, 0.11)" />
-                  <stop offset="50%" stopColor="rgba(15, 23, 42, 0.14)" />
-                  <stop offset="100%" stopColor="rgba(15, 23, 42, 0.18)" />
-                </>
-              )}
-            </linearGradient>
-          </defs>
           {opticalDiagnostic === 'silhouette' ? (
             <path d={outerPath} fill="var(--surface-composer)" />
           ) : null}
@@ -1604,7 +1701,6 @@ export function SurfaceOpticalLayer({
               data-squircle-contour-stroke=""
               d={strokePath}
               fill="none"
-              stroke={`var(--cdf-squircle-stroke, url(#cdf-rim-${rimGradId}))`}
               strokeWidth={borderPx}
             />
           ) : null}

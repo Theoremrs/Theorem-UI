@@ -467,7 +467,9 @@ const ThreadRoot: FC<{
               // under a glass composer it is clear, so the glass frosts them.
               !isEmpty &&
                 {
-                  flat: 'appearance-flat-footer',
+                  // The sheet itself, aligned at its foot: flat where the
+                  // canvas is flat, the field where it shows (appearance.css).
+                  flat: 'appearance-flat-footer bg-sheet bg-bottom',
                   paper: 'bg-sheet rounded-t-(--composer-radius) bg-bottom',
                   glass: 'liquid-footer',
                   liquid: 'liquid-footer',

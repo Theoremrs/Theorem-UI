@@ -1152,6 +1152,13 @@ export function resolveAppearance(
     terminal: effective.terminal,
     scales: resolvedScales,
     materials: effectiveMaterials,
+    /** Whether the person chose the canvas material, rather than inheriting
+     *  the preset's. An unchosen flat canvas still shows the dark sheet's
+     *  field (appearance.css); a chosen one is flat. */
+    canvasMaterialChosen: effective.materials?.canvas !== undefined,
+    /** Whether the person chose the composer material. Calm's unchosen flat
+     *  composer settles toward the dark sheet beneath it (appearance.css). */
+    composerMaterialChosen: effective.materials?.composer !== undefined,
     requestedMaterials: rawMaterials,
     life: defaults.life,
     cdfProfileId: cdfProfile.profileId,
@@ -3428,6 +3435,12 @@ function applyAppearance(appearance: ResolvedAppearance) {
   if (appearance.safeMode) root.dataset.safeAppearance = 'true'
   else delete root.dataset.safeAppearance
   root.dataset.backgroundFieldPreset = appearance.backgroundFields.presetId
+  root.dataset.materialCanvasSource = appearance.canvasMaterialChosen
+    ? 'chosen'
+    : 'default'
+  root.dataset.materialComposerSource = appearance.composerMaterialChosen
+    ? 'chosen'
+    : 'default'
 
   for (const [attr, val] of Object.entries(
     appearanceScopeDataAttributes(appearance),

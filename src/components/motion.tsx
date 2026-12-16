@@ -281,57 +281,81 @@ export function useGlideHighlight(
   const glide = useRef<JSAnimation | null>(null)
   // The entrance, so a hide that lands while it runs is not undone when it ends.
   const entrance = useRef<JSAnimation | null>(null)
+  // Watches the selected element's own boxes, from it up to the container: a
+  // folder opening around it, or rows above it growing, moves or clips it
+  // without resizing the container, and the highlight follows.
+  const watched = useRef<{ observer: ResizeObserver; target: Element | null }>(
+    null,
+  )
 
-  const place = useCallback((motion: 'glide' | 'follow') => {
-    const container = containerRef.current
-    const highlight = highlightRef.current
-    if (!container || !highlight) return
-    const target = container.querySelector<HTMLElement>(selector)
-    // Measured in the box the highlight is positioned in.
-    const frame = highlight.offsetParent
-    const next =
-      target && frame instanceof HTMLElement && edgesWithin(target, frame)
-    if (!next) {
-      glide.current?.cancel()
-      entrance.current?.cancel()
-      highlight.style.removeProperty('transform')
-      highlight.style.opacity = '0'
-      edges.current = null
-      return
-    }
-    const paint = () => {
-      const { top, bottom, left, right } = edges.current ?? next
-      highlight.style.top = `${top}px`
-      highlight.style.left = `${left}px`
-      highlight.style.height = `${bottom - top}px`
-      highlight.style.width = `${right - left}px`
-    }
-    const from = edges.current
-    if (!from || motion === 'follow' || prefersReducedMotion()) {
-      glide.current?.cancel()
-      edges.current = { ...next }
-      paint()
-      if (!from) {
-        highlight.style.removeProperty('opacity')
-        entrance.current = popIn(highlight, { from: 0.96, ease: 'settle' })
+  const place = useCallback(
+    (motion: 'glide' | 'follow') => {
+      const container = containerRef.current
+      const highlight = highlightRef.current
+      if (!container || !highlight) return
+      const target = container.querySelector<HTMLElement>(selector)
+      const watch = watched.current
+      if (watch && watch.target !== target) {
+        watch.observer.disconnect()
+        watch.observer.observe(container)
+        for (
+          let at: HTMLElement | null = target;
+          at && at !== container;
+          at = at.parentElement
+        )
+          watch.observer.observe(at)
+        watch.target = target
       }
-      return
-    }
-    const down = next.top > from.top
-    glide.current?.cancel()
-    glide.current = animate(from, {
-      top: { to: next.top, delay: down ? 70 : 0 },
-      bottom: { to: next.bottom, delay: down ? 0 : 70 },
-      left: next.left,
-      right: next.right,
-      ease: springs.settle,
-      onRender: paint,
-    })
-  }, [containerRef, highlightRef, selector])
+      // Measured in the box the highlight is positioned in.
+      const frame = highlight.offsetParent
+      const next =
+        target && frame instanceof HTMLElement && edgesWithin(target, frame)
+      if (!next) {
+        glide.current?.cancel()
+        entrance.current?.cancel()
+        highlight.style.removeProperty('transform')
+        highlight.style.opacity = '0'
+        edges.current = null
+        return
+      }
+      const paint = () => {
+        const { top, bottom, left, right } = edges.current ?? next
+        highlight.style.top = `${top}px`
+        highlight.style.left = `${left}px`
+        highlight.style.height = `${bottom - top}px`
+        highlight.style.width = `${right - left}px`
+      }
+      const from = edges.current
+      if (!from || motion === 'follow' || prefersReducedMotion()) {
+        glide.current?.cancel()
+        edges.current = { ...next }
+        paint()
+        if (!from) {
+          highlight.style.removeProperty('opacity')
+          entrance.current = popIn(highlight, { from: 0.96, ease: 'settle' })
+        }
+        return
+      }
+      const down = next.top > from.top
+      glide.current?.cancel()
+      glide.current = animate(from, {
+        top: { to: next.top, delay: down ? 70 : 0 },
+        bottom: { to: next.bottom, delay: down ? 0 : 70 },
+        left: next.left,
+        right: next.right,
+        ease: springs.settle,
+        onRender: paint,
+      })
+    },
+    [containerRef, highlightRef, selector],
+  )
 
   useIsomorphicLayoutEffect(() => {
     const container = containerRef.current
     if (!container) return
+    const resized = new ResizeObserver(() => place('follow'))
+    resized.observe(container)
+    watched.current = { observer: resized, target: null }
     place('glide')
     const changed = new MutationObserver(() => place('glide'))
     changed.observe(container, {
@@ -339,11 +363,24 @@ export function useGlideHighlight(
       childList: true,
       attributeFilter: [attribute],
     })
-    const resized = new ResizeObserver(() => place('follow'))
-    resized.observe(container)
+    // A folder's open or close animation ends with the row in its resting
+    // place; so does a font that loads after the first measure.
+    const settled = () => place('follow')
+    container.addEventListener('transitionend', settled)
+    container.addEventListener('animationend', settled)
+    let live = true
+    // Test DOMs may lack the font set.
+    const fonts = document.fonts as FontFaceSet | undefined
+    void fonts?.ready.then(() => {
+      if (live) settled()
+    })
     return () => {
+      live = false
       changed.disconnect()
       resized.disconnect()
+      watched.current = null
+      container.removeEventListener('transitionend', settled)
+      container.removeEventListener('animationend', settled)
     }
   }, [containerRef, attribute, place])
 }

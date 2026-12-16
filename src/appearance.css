@@ -451,6 +451,43 @@
     var(--line-control) 30%
   );
 }
+/* Calm's composer in dark mode, when the person has not chosen its material,
+   takes the tone of the sheet beneath it instead of standing on it as a grey
+   plate: a thin tint of the composer surface over the field the footer lays
+   (bg-sheet), the separator hairline, and the dark ring and directional lift
+   that suspend it (recovery, 2026-12-16, after the live workspace). A flat
+   composer the person chose keeps the opaque fill above. Custom palettes keep
+   their validated solid fill. */
+:root.dark[data-material-composer-source='default']:not([data-palette='custom'])
+  .appearance-surface[data-surface-role='composer'][data-material='flat'] {
+  --appearance-surface-fill: color-mix(
+    in oklab,
+    var(--surface-composer) 24%,
+    transparent
+  );
+  box-shadow: var(--liquid-elevation), var(--liquid-contact);
+}
+:root.dark[data-material-composer-source='default']:not([data-palette='custom'])
+  .appearance-surface[data-surface-role='composer'][data-material='flat']
+  .appearance-reading-plane {
+  background: transparent;
+}
+/* In dark mode the composer's edge is the dark ring of --liquid-elevation,
+   never a light hairline, at rest or focused: focus shows as the caret, as it
+   did when the composer's glass was drawn live (styles.css surface-liquid),
+   and forced colors still draw the border. This holds for glass and for
+   Calm's unchosen flat composer above. */
+.dark
+  .appearance-surface[data-surface-role='composer'][data-material='glass'],
+.dark
+  .appearance-surface[data-surface-role='composer'][data-material='glass']:focus-within,
+:root.dark[data-material-composer-source='default']:not([data-palette='custom'])
+  .appearance-surface[data-surface-role='composer'][data-material='flat'],
+:root.dark[data-material-composer-source='default']:not([data-palette='custom'])
+  .appearance-surface[data-surface-role='composer'][data-material='flat']:focus-within {
+  border-color: transparent;
+  --squircle-edge: transparent;
+}
 .appearance-surface[data-surface-role='composer']:is(
     [data-material='glass'],
     [data-material='liquid']
@@ -608,8 +645,41 @@
   :is(.aui-composer-send, .aui-composer-cancel, .aui-composer-resume) {
   inline-size: calc(var(--appearance-control-min) * var(--composer-scale));
 }
-.appearance-flat-footer {
-  background: var(--surface-neutral);
+
+/* The flat footer lays the sheet (bg-sheet, thread.aui.tsx). Above it the
+   conversation softens over 2.5rem as it approaches, as it does under glass
+   (styles.css liquid-footer), so the scroll and narration controls that sit
+   there never stand on a readable line. No colour: it draws no band. */
+.appearance-flat-footer::before {
+  content: '';
+  position: absolute;
+  inset-inline: calc(var(--spacing) * -8);
+  bottom: 100%;
+  height: calc(var(--spacing) * 14);
+  z-index: -1;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  --flat-footer-feather: linear-gradient(
+    to right,
+    transparent,
+    #000 calc(var(--spacing) * 8),
+    #000 calc(100% - var(--spacing) * 8),
+    transparent
+  );
+  -webkit-mask-image:
+    linear-gradient(to bottom, transparent, #000 calc(var(--spacing) * 6)),
+    var(--flat-footer-feather);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to bottom, transparent, #000 calc(var(--spacing) * 6)),
+    var(--flat-footer-feather);
+  mask-composite: intersect;
+}
+@supports not (mask-image: none) {
+  .appearance-flat-footer::before {
+    content: none;
+  }
 }
 
 @container (max-width: 35rem) {
@@ -633,32 +703,18 @@
   --composer-radius: var(--appearance-radius-composer);
 }
 
-/* Distinguish dark composer material cleanly from dark surrounding sheets with a
-   subtle lifted surface tone and continuous top-lit hairline reflection, updating
-   --surface-composer and --appearance-surface-fill together so inner reading planes
-   never paint a darker seam rectangle inside the composer. */
-.dark .appearance-composer-box:not(.surface-liquid, .surface-glass) {
-  --surface-composer: color-mix(in oklab, var(--surface-raised) 93%, #ffffff 7%);
-  --appearance-surface-fill: var(--surface-composer);
-  background-color: var(--surface-composer);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.12),
-    0 1px 2px rgb(0 0 0 / 0.20),
-    0 8px 20px -10px rgb(0 0 0 / 0.28);
+/* The composer's glass sits on the sheet as the composer always has: a frost
+   whose tint settles close to the sheet beneath it, separated by the dark
+   hairline ring and the soft directional lift of --liquid-elevation rather
+   than by a lighter fill or a lit rim (owner, 2026-11-22; recovery,
+   2026-12-16). The reading plane inside it stays clear so no inner plate
+   shows. */
+.appearance-composer-box.surface-glass {
+  box-shadow: var(--liquid-elevation), var(--liquid-contact);
 }
 .appearance-composer-box:is(.surface-glass, .surface-liquid)
   .appearance-reading-plane {
   background: transparent;
-}
-:root:not(.dark) .appearance-composer-box.surface-glass {
-  background-color: color-mix(in oklab, var(--surface-composer) 76%, transparent);
-}
-.dark .appearance-composer-box.surface-glass {
-  background-color: color-mix(
-    in oklab,
-    color-mix(in oklab, var(--surface-composer) 92%, #ffffff 8%) 78%,
-    transparent
-  );
 }
 
 /* When a long draft grows into the single workspace scroll path, keep the composer
@@ -763,9 +819,11 @@
 }
 .theorem-composer.theorem-note .milkdown .ProseMirror {
   color: var(--ink);
-  /* Comfortable ~100px resting composer height, growing continuously in the
-     single enclosing workspace scroller without a nested draft scrollbar. */
-  min-block-size: 1.75rem;
+  /* Two lines of room before anything is written, so the empty composer
+     stands about 110px with its action row and invites a longer message.
+     It grows without limit in the one workspace scroller, with no draft
+     scrollbar of its own. */
+  min-block-size: 3em;
   max-block-size: none;
   padding: 0;
   overflow-wrap: anywhere;
@@ -1737,7 +1795,14 @@
   --appearance-rim: inset 0 0 2px 1px var(--glass-rim), var(--liquid-elevation);
   backdrop-filter: blur(var(--liquid-see-blur));
 }
-:root[data-material-canvas='flat'] .bg-sheet {
+/* A flat canvas lays the sheet as one tone. In dark mode the canvas the
+   preset gives by default keeps the sheet's field, the warm-to-near-black
+   fall the dark workspace is read against (recovery, 2026-12-16); a flat
+   canvas the person chose, or any flat canvas in light mode, is flat. */
+:root[data-material-canvas='flat']:not(
+    .dark[data-material-canvas-source='default']
+  )
+  .bg-sheet {
   --sheet-shade: var(--surface-neutral);
   --sheet-field: none;
 }
@@ -1804,7 +1869,11 @@
     display: none;
   }
 }
-:root[data-material-canvas='flat'] .rail-junction[data-joins='sheet'] > * {
+:root[data-material-canvas='flat']:not(
+    .dark[data-material-canvas-source='default']
+  )
+  .rail-junction[data-joins='sheet']
+  > * {
   background-color: var(--surface-neutral);
   background-image: none;
 }
@@ -2258,13 +2327,35 @@
   display: none !important;
 }
 
-/* C13-09: Keep the continuous top-lit specular hairline while focused inside the composer
-   (the blinking caret indicates active typing; a bright blue perimeter ring overwhelmed dark & glass surfaces). */
-.dark .appearance-composer-box:focus-within [data-squircle-contour-stroke] {
-  stroke: var(--cdf-squircle-stroke, rgba(255, 255, 255, 0.24));
+/* C13-09: Where the engine has no native squircle, the surface's own border
+   is hidden behind the superellipse clip and the contour stroke draws it
+   instead. The stroke is that border's colour, at rest and focused, for the
+   material the surface wears, so a squircle edge reads exactly as the CSS
+   border it stands in for: no lit rim of its own. */
+[data-squircle-contour-stroke] {
+  stroke: var(--cdf-squircle-stroke, var(--squircle-edge, transparent));
 }
-:root:not(.dark) .appearance-composer-box:focus-within [data-squircle-contour-stroke] {
-  stroke: var(--cdf-squircle-stroke, rgba(15, 23, 42, 0.22));
+[data-surface-role='composer'][data-material='flat'] {
+  --squircle-edge: var(--line-separator);
+  &:focus-within {
+    --squircle-edge: color-mix(
+      in oklab,
+      var(--line-separator),
+      var(--line-control) 30%
+    );
+  }
+}
+[data-surface-role='composer'][data-material='paper'] {
+  --squircle-edge: var(--paper-edge);
+  &:focus-within {
+    --squircle-edge: var(--line-control);
+  }
+}
+.appearance-surface:is([data-material='glass'], [data-material='liquid']) {
+  --squircle-edge: var(--glass-edge);
+  &:focus-within {
+    --squircle-edge: var(--glass-edge-focus);
+  }
 }
 
 /* Reversible C13-06 optical isolation diagnostic switches (never active in normal mode). */
