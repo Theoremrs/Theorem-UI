@@ -1336,6 +1336,60 @@ describe('terminals', () => {
     expect(t.calls).toHaveLength(0)
   })
 
+  test('what the open already read reaches the core after the completion that binds its pane', async () => {
+    // The host's attach reply carries the shell's prompt, and the session emits it before `open`
+    // resolves. The core drops output for a terminal no pane is bound to yet, and a shell waiting at
+    // its prompt sends nothing more, so output sent ahead of the completion is a pane that never draws.
+    const t = await setup()
+    const open = t.port.open
+    t.port.open = (options?: unknown) => {
+      t.port.emit({
+        type: 'output',
+        offset: 0,
+        bytes: new TextEncoder().encode('$ '),
+        epoch: 2,
+      })
+      t.port.emit({ type: 'reset', formatted: 'screen', epoch: 2 })
+      return open(options)
+    }
+    t.adapter.perform(effectOf(1, 'terminalOpen'))
+    await t.settle()
+    const order = t.messages.flatMap((m) =>
+      m.channel === 'completion'
+        ? [`completion ${m.outcome.status}`]
+        : m.type === 'terminalOutput' || m.type === 'terminalReset'
+          ? [m.type]
+          : [],
+    )
+    expect(order).toEqual([
+      'completion accepted',
+      'terminalOutput',
+      'terminalReset',
+    ])
+  })
+
+  test('an open that is refused sends nothing it read ahead', async () => {
+    const t = await setup()
+    t.port.open = () => {
+      t.port.emit({
+        type: 'output',
+        offset: 0,
+        bytes: new TextEncoder().encode('$ '),
+        epoch: 2,
+      })
+      return Promise.resolve({
+        outcome: 'refused' as const,
+        code: 'terminal_open_refused',
+        reason: 'no',
+      }) as never
+    }
+    t.adapter.perform(effectOf(1, 'terminalOpen'))
+    await t.settle()
+    expect(t.hostMessages().some((m) => m.type === 'terminalOutput')).toBe(
+      false,
+    )
+  })
+
   test('session events become host messages; the opener is not told twice', async () => {
     const t = await setup()
     t.adapter.perform(effectOf(1, 'terminalOpen'))

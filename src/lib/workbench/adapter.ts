@@ -307,6 +307,14 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
   const bindingKey = (session: string, epoch?: number, program?: number) =>
     `${session}:${epoch}:${program}`
 
+  /** Events a new binding read before the completion that binds its pane; `release` sends them, once. */
+  interface Held {
+    events: TerminalEvent[]
+    release?: () => void
+  }
+  /** What to send once an effect's completion has been delivered, by effect id. */
+  const afterCompletion = new Map<Effect['id'], () => void>()
+
   const terminalRef = (session: string): ResourceRef => ({
     type: 'terminal',
     workspace,
@@ -317,16 +325,30 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     return port.state.profile?.backend ?? 'native'
   }
 
-  /** Session events as host messages. The opener's own `opened` is answered by its completion instead. */
-  function follow(port: TerminalPort): () => void {
+  /**
+   * Session events as host messages. The opener's own `opened` is answered by its completion instead.
+   * With `held`, events wait in it until its `release`: the core drops output for a terminal no pane is
+   * bound to yet, and a pane is bound by the completion of the effect that opened it.
+   */
+  function follow(port: TerminalPort, held?: Held): () => void {
     const resource = () =>
       port.state.terminalId ? terminalRef(port.state.terminalId) : undefined
     const epoch = () => port.state.bindingEpoch ?? 0
-    return port.subscribe((event: TerminalEvent) => {
+    const take = (event: TerminalEvent) => {
       forward(event)
       // A report changes what the program says about itself and nothing else: the entry keeps it for
       // the next list, and no list, profile or state is published because of it.
       track(port, event.type !== 'report')
+    }
+    if (held)
+      held.release = () => {
+        const waiting = held.events.splice(0)
+        held.release = undefined
+        for (const event of waiting) take(event)
+      }
+    return port.subscribe((event: TerminalEvent) => {
+      if (held?.release) held.events.push(event)
+      else take(event)
     })
 
     function forward(event: TerminalEvent) {
@@ -948,7 +970,8 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
   ): Promise<OwnerReply> {
     const { backend, argv, name, cols, rows, attachment } = effect.payload
     const port = options.terminal.create()
-    const stop = follow(port)
+    const held: Held = { events: [] }
+    const stop = follow(port, held)
     const done = await port.open({
       profile: {
         id: name ?? backend,
@@ -965,6 +988,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     })
     if (done.outcome === 'accepted' && !disposed) {
       terminals.set(done.value.terminalId, { port, stop })
+      afterCompletion.set(effect.id, () => held.release?.())
       // A program an agent run started (code.start) is watched for that run.
       if (effect.actor?.type === 'agent')
         agentSessions.acted(
@@ -992,7 +1016,9 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     if (effect.kind === 'terminalAttach') {
       const known = terminals.get(session)
       const port = known?.port ?? options.terminal.create()
-      const stop = known?.stop ?? follow(port)
+      // A port this workbench already follows keeps sending; a new one waits for the completion.
+      const held: Held | undefined = known ? undefined : { events: [] }
+      const stop = known?.stop ?? follow(port, held)
       const done = await port.attach({
         terminalId: session,
         fromOffset: effect.payload.fromOffset,
@@ -1000,6 +1026,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       })
       if (done.outcome === 'accepted' && !disposed) {
         terminals.set(session, { port, stop })
+        if (held) afterCompletion.set(effect.id, () => held.release?.())
         track(port)
       } else if (!known) {
         stop()
@@ -1510,9 +1537,12 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       // Nothing is retried here: a write may have been applied, and the owner says so itself.
       answer = { outcome: 'failed', reason: readableReason(error) }
     }
+    const after = afterCompletion.get(effect.id)
+    afterCompletion.delete(effect.id)
     // Retired while it ran: the retirement already answered it `uncertain`, and this result is not applied.
     if (!inflight.delete(effect.id)) return
     complete(completionFor(effect, answer))
+    after?.()
     if (answer.outcome === 'refused' && answer.code === 'signed_out') {
       if (options.account) void options.account.refresh()
       else retire({ code: 'signed_out', reason: answer.reason })
