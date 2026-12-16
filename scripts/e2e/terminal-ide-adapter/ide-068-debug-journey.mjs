@@ -141,8 +141,10 @@ try {
   await must('ui.action', { fixture_id: fixtureId, action: 'press_view', view_id: 'code:terminal' })
   const terminalText = async () => (await must('observe.view', { fixture_id: fixtureId, view_id: 'code:terminal' })).rendered_text ?? ''
   // The shell is ready when its prompt ends the last line it drew (the panel's own status line aside).
+  // The pane's own lines: an input failure and the provenance line (workbench-process bound.rs Provenance::text).
+  const paneLine = /^(Input failed:|Started in this pane as program |Adopted a terminal that was started elsewhere |Re-attached to program |Program replaced: |The same program \(|The host repainted this screen |The host reports the origin as )/
   const promptReady = (t) => {
-    const lines = t.split('\n').map((l) => l.trimEnd()).filter((l) => l && !/^Input failed:/.test(l))
+    const lines = t.split('\n').map((l) => l.trim()).filter((l) => l && !paneLine.test(l))
     return /\$$/.test(lines.at(-1) ?? '')
   }
   const quoted = `'${root.replace(/'/g, `'\\''`)}'`
@@ -156,7 +158,7 @@ try {
     for (let i = rows.length - 1; i >= 0 && at < 0; i--) if (rows[i].includes('$ ')) at = i
     if (at < 0) return null
     const taken = [rows[at].slice(rows[at].lastIndexOf('$ ') + 2)]
-    for (let i = at + 1; i < rows.length && rows[i].trim(); i++) taken.push(rows[i])
+    for (let i = at + 1; i < rows.length && rows[i].trim() && !paneLine.test(rows[i].trim()); i++) taken.push(rows[i])
     return squash(taken.join(''))
   }
   // The line is sent only once the Terminal shows exactly it on the input line: keys typed while the panel
