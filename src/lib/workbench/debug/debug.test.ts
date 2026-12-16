@@ -103,4 +103,22 @@ describe('createDebugController (IDE-060, G07)', () => {
     await kept.stackTrace(7)
     expect(bodies.at(-1)).toEqual({ command: 'stackTrace', arguments: { threadId: 7 }, session: 'debug:/usr/bin/lldb-dap' })
   })
+
+  test('debug.start waits for the breakpoint as long as a cold launch takes, not the host default', async () => {
+    // The host waits `timeout_ms` (default 10 s) for the first stop; a cold lldb-dap launch of a
+    // freshly built program missed it live (ide-068 debug journey, "timed out waiting for breakpoint").
+    const bodies: Array<Record<string, unknown>> = []
+    const dbg = createDebugController({
+      workspaceId: 'ws-dbg',
+      csrfToken: () => 'csrf',
+      offers: async () => true,
+      invoke: async (path, body) => {
+        if (path.endsWith('/debug.start')) bodies.push(body)
+        return { session: 'debug:lldb-dap', events: [] } as never
+      },
+    })
+    const configuration = { adapter: 'lldb-dap', request: 'launch', program: '/ws/app' }
+    await dbg.start(configuration)
+    expect(bodies).toEqual([{ configuration, timeout_ms: 60_000 }])
+  })
 })

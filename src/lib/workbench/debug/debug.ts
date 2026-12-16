@@ -81,6 +81,12 @@ export interface DebugController {
   session: () => string | undefined
 }
 
+/**
+ * How long the host waits for the launched program's first stop (`timeout_ms` on `debug.start`).
+ * The host default is 10 s, which a cold lldb-dap launch missed live (IDE-068 debug journey).
+ */
+export const DEBUG_START_TIMEOUT_MS = 60_000
+
 export function createDebugController(deps: DebugControllerDeps): DebugController {
   const offers = deps.offers ?? (async () => true)
   const invoke =
@@ -150,7 +156,7 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
       try {
         const result = await invoke<Record<string, unknown>>(
           `${base}/operations/debug.start`,
-          { configuration },
+          { configuration, timeout_ms: DEBUG_START_TIMEOUT_MS },
           requestId,
         )
         if (typeof result.session === 'string' && result.session) session = result.session
