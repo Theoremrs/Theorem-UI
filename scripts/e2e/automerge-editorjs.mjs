@@ -360,19 +360,41 @@ try {
       'the browser shows it read-only',
       (await page.locator('.ce-block[data-id="E"] .page-unknown-block').count()) === 1,
     )
+    // A newer client's kind this roster does not declare (decided 2026-12-16): the batch that
+    // creates the block may write it with a JSON payload; without one it is still refused.
+    const payload = '{ "z": 1, "a": [true] }'
     const probe = await openPeer(agentClient, documentId, 'probe')
-    const heads = probe.session.heads()
-    probe.session.createBlock(
-      'future',
-      { kind: 'theorem.future_widget', unknownPayload: '{ "z": 1, "a": [true] }' },
-      null,
-      { at: 'last' },
+    const bare = probe.session.heads()
+    probe.session.createBlock('future_bare', { kind: 'theorem.future_widget' }, null, { at: 'last' })
+    const bareRefusal = await probe.pushRaw(probe.session.exportSince(bare))
+    step(
+      'an unknown custom block written by a client without its payload is refused (unregistered_kind)',
+      bareRefusal?.admission === 'unregistered_kind',
+      bareRefusal ? `${bareRefusal.code ?? ''} admission=${bareRefusal.admission ?? '-'}` : 'admitted',
     )
-    const refusal = await probe.pushRaw(probe.session.exportSince(heads))
-    const reason = refusal ? `${refusal.code ?? ''} ${refusal.reason} admission=${refusal.admission ?? '-'}: ${refusal.detail ?? ''}` : 'admitted'
-    blocked(
-      'an unknown custom block (theorem.future_widget) written by a client',
-      `The page admission refuses a client-created unregistered kind (${reason}). Only a server-side writer (conversion, or a registered extension) can place one; whether a newer client may write an unregistered kind with its payload is an open decision.`,
+    const writer = await openPeer(agentClient, documentId, 'probe-future')
+    const heads = writer.session.heads()
+    writer.session.createBlock('future', { kind: 'theorem.future_widget', unknownPayload: payload }, null, {
+      at: 'last',
+    })
+    const refusal = await writer.pushRaw(writer.session.exportSince(heads))
+    step(
+      'an unknown custom block (theorem.future_widget) written by a client with its payload is admitted',
+      refusal === undefined,
+      refusal ? `${refusal.code ?? ''} ${refusal.reason} admission=${refusal.admission ?? '-'}: ${refusal.detail ?? ''}` : 'admitted',
+    )
+    await converge()
+    browserLoads.push(await human.status())
+    await openBrowser()
+    const withFuture = await human.summary()
+    step(
+      'after a reopen its kind and payload are byte-identical',
+      withFuture.blocks.future?.kind === 'theorem.future_widget' && withFuture.blocks.future?.unknownPayload === payload,
+      withFuture.blocks.future,
+    )
+    step(
+      'the browser shows it read-only',
+      (await page.locator('.ce-block[data-id="future"] .page-unknown-block').count()) === 1,
     )
   }
 
