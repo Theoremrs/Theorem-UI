@@ -363,15 +363,14 @@ export async function issueGuestClaimContinuation(
 }
 
 export type GuestClaimRedemption =
-  | { ok: true; claimed: ClaimedGuestWorkspace }
-  | { ok: false; code: string }
+  { ok: true; claimed: ClaimedGuestWorkspace } | { ok: false; code: string }
 
 /**
  * Redeem a sealed claim continuation ticket inside the host OAuth callback:
  * freezes the guest workspace in Django, copies its canonical graph into the
  * authenticated account's tenant in Rust, and completes the claim in Django
- * (revoking the guest credential). On any failure before completion, abandons
- * the claim so the visitor's guest workspace remains active.
+ * (revoking the guest credential). Replay uncertain acknowledgements against the same claim. Only unfreeze
+ * after a definitive pre-commit refusal.
  */
 export async function redeemGuestClaimOnSignIn(params: {
   request: Request
@@ -428,20 +427,23 @@ export async function redeemGuestClaimOnSignIn(params: {
   let sourceTenant: string
   let sourceProjectSlug: string
   try {
-    const claimRes = await params.fetch(`${config.base}/internal/guest/claims`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${config.key}`,
-        'content-type': 'application/json',
+    const claimRes = await params.fetch(
+      `${config.base}/internal/guest/claims`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${config.key}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          continuation: params.continuation,
+          credential,
+          workosUserId,
+          tenantSlug,
+        }),
+        redirect: 'error',
       },
-      body: JSON.stringify({
-        continuation: params.continuation,
-        credential,
-        workosUserId,
-        tenantSlug,
-      }),
-      redirect: 'error',
-    })
+    )
     const claimBody = (await claimRes.json().catch(() => ({}))) as Record<
       string,
       unknown
@@ -491,13 +493,27 @@ export async function redeemGuestClaimOnSignIn(params: {
     }
   }
 
+  // Both owners key their durable receipts by this frozen claim. A timeout
+  // after commit is ambiguous. Retry with the same authority and body only.
+  const reconcile = async (url: string, init: RequestInit) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await params.fetch(url, init)
+        if (attempt === 1 || res.status < 500) return res
+        await res.body?.cancel()
+      } catch (error) {
+        if (attempt === 1) throw error
+      }
+    }
+    throw Error('Claim outcome unknown')
+  }
   // 3. Transfer canonical workspace graph in Rust.
   let targetProjectId: string
   let primaryThreadId: string | undefined
   let mapping: Record<string, string>
   let receipt: Record<string, unknown>
   try {
-    const transferRes = await params.fetch(
+    const transferRes = await reconcile(
       `${apiBase}/internal/guest/v1/transfer`,
       {
         method: 'POST',
@@ -516,11 +532,16 @@ export async function redeemGuestClaimOnSignIn(params: {
         redirect: 'error',
       },
     )
-    const transferBody = (await transferRes
-      .json()
-      .catch(() => ({}))) as Record<string, unknown>
+    const transferBody = (await transferRes.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >
     if (!transferRes.ok) {
-      await abandon()
+      if (
+        transferRes.status === 409 &&
+        transferBody.code === 'guest_claim_runs_in_flight'
+      )
+        await abandon()
       return {
         ok: false,
         code:
@@ -534,7 +555,6 @@ export async function redeemGuestClaimOnSignIn(params: {
       !transferBody.mapping ||
       typeof transferBody.mapping !== 'object'
     ) {
-      await abandon()
       return { ok: false, code: 'guest_transfer_invalid_response' }
     }
     targetProjectId = transferBody.targetProjectId
@@ -548,13 +568,12 @@ export async function redeemGuestClaimOnSignIn(params: {
         ? (transferBody.receipt as Record<string, unknown>)
         : {}
   } catch {
-    await abandon()
     return { ok: false, code: 'guest_transfer_unreachable' }
   }
 
   // 4. Complete the claim in Django (revoking the guest credential & bumping epoch).
   try {
-    const completeRes = await params.fetch(
+    const completeRes = await reconcile(
       `${config.base}/internal/guest/claims/${encodeURIComponent(claimId)}/complete`,
       {
         method: 'POST',
@@ -567,7 +586,6 @@ export async function redeemGuestClaimOnSignIn(params: {
       },
     )
     if (!completeRes.ok) {
-      await abandon()
       return { ok: false, code: 'guest_claim_complete_failed' }
     }
   } catch {

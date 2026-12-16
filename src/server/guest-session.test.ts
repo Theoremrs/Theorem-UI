@@ -398,8 +398,12 @@ describe('proxy resolution and claim continuation', () => {
     const ticket = continuationOf(1)
     const calls: string[] = []
     let failTransfer = false
+    let loseCompletion = 0
 
-    const claimFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const claimFetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       const url = String(input)
       calls.push(`${init?.method ?? 'GET'} ${url}`)
       if (url === `${CONTROL}/internal/guest/claims/continuations`) {
@@ -447,6 +451,7 @@ describe('proxy resolution and claim continuation', () => {
         })
       }
       if (url === `${CONTROL}/internal/guest/claims/claim-uuid-1/complete`) {
+        if (loseCompletion-- > 0) throw new TypeError('lost acknowledgement')
         return Response.json({ state: 'completed' })
       }
       if (url === `${CONTROL}/internal/guest/claims/claim-uuid-1/abandon`) {
@@ -503,5 +508,21 @@ describe('proxy resolution and claim continuation', () => {
       `POST ${API}/internal/guest/v1/transfer`,
       `POST ${CONTROL}/internal/guest/claims/claim-uuid-1/complete`,
     ])
+    for (const failures of [1, 2]) {
+      calls.length = 0
+      loseCompletion = failures
+      const retry = await redeemGuestClaimOnSignIn({
+        request: request('GET', cookieHeader(credential)),
+        continuation: ticket,
+        accessToken: 'user-access-token',
+        theoremApiUrl: API,
+        env: ENV_WITH_TOKEN,
+        fetch: claimFetch,
+        production: true,
+      })
+      expect(retry.ok).toBe(failures === 1)
+      expect(calls.filter((c) => c.endsWith('/complete'))).toHaveLength(2)
+      expect(calls.some((c) => c.endsWith('/abandon'))).toBe(false)
+    }
   })
 })

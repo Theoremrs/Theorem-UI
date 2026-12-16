@@ -1,6 +1,6 @@
 // SOURCING: coss ui Form, existing Base UI Button and theme tokens; @tanstack/react-query useMutation for ending a refused Neon session.
 import { useMutation } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Form } from '@/components/ui/form'
 import { Button } from '@/components/ui/button'
 import {
@@ -23,6 +23,40 @@ export function SignIn({
   const fetched = useSignInOptions(!given)
   const options = given ?? fetched
   const back = safeReturnTo(returnTo)
+  const [guest, setGuest] = useState<
+    'checking' | 'active' | 'busy' | 'none' | 'unavailable'
+  >('checking')
+  useEffect(() => {
+    const controller = new AbortController()
+    const check = async () => {
+      try {
+        const r = await fetch('/api/guest/v1/session', {
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        const body = await r.json()
+        if (!controller.signal.aborted)
+          setGuest(
+            !r.ok
+              ? 'unavailable'
+              : body.guest
+                ? body.guest.budget.heldMicros > 0
+                  ? 'busy'
+                  : 'active'
+                : 'none',
+          )
+      } catch {
+        if (!controller.signal.aborted) setGuest('unavailable')
+      }
+    }
+    void check()
+    const timer =
+      guest === 'busy' ? setInterval(() => void check(), 3000) : undefined
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+    }
+  }, [guest === 'busy'])
   // A refused email account is still signed in to Neon in this browser, and
   // Neon would hand it straight back on the next try. End that session first,
   // so the next try asks which account.
@@ -51,7 +85,11 @@ export function SignIn({
             role="alert"
             className="mt-6 rounded-lg border border-border bg-muted p-4 text-sm leading-6"
           >
-            <p className="font-medium">Sign-in didn’t finish</p>
+            <p className="font-medium">
+              {failure === 'claim_pending'
+                ? 'You’re signed in. Your study hasn’t transferred yet.'
+                : 'Sign-in didn’t finish'}
+            </p>
             <p className="mt-1 text-ink-muted">
               {signInFailureMessage(failure)}
             </p>
@@ -62,7 +100,42 @@ export function SignIn({
           method="get"
           className="mt-8 flex flex-col gap-3"
         >
-          <input type="hidden" name="returnTo" value={back} />
+          <input
+            type="hidden"
+            name="returnTo"
+            value={guest === 'active' && back === '/' ? '/p/join' : back}
+          />
+          {guest === 'active' && (
+            <div className="space-y-3 text-sm">
+              <p>
+                Sign in to keep your guest conversations, linked branches and
+                saved study, including any saved flange edits, in the account
+                you choose.
+              </p>
+              <input type="hidden" name="claim" value="transfer" />
+              <a
+                className="block underline"
+                href={back === '/' ? '/p/join' : back}
+              >
+                Keep working as a guest
+              </a>
+            </div>
+          )}
+          {guest === 'busy' && (
+            <p role="status">
+              A guest response is still running. You can sign in when it
+              finishes.{' '}
+              <a className="underline" href={back === '/' ? '/p/join' : back}>
+                Return to your work
+              </a>
+            </p>
+          )}
+          {guest === 'unavailable' && (
+            <p role="status" className="text-sm">
+              Guest work is unavailable. Signing in now will only open your
+              account.
+            </p>
+          )}
           {!options && (
             <p className="text-sm text-ink-muted" aria-live="polite">
               One moment…
@@ -77,7 +150,9 @@ export function SignIn({
               size="lg"
               variant={index === 0 ? 'default' : 'outline'}
               className="w-full"
-              disabled={forget.isPending}
+              disabled={
+                forget.isPending || guest === 'checking' || guest === 'busy'
+              }
             >
               Continue with {provider.name}
             </Button>
@@ -88,7 +163,9 @@ export function SignIn({
               type="submit"
               size="lg"
               className="w-full"
-              disabled={forget.isPending}
+              disabled={
+                forget.isPending || guest === 'checking' || guest === 'busy'
+              }
             >
               Continue to sign in
             </Button>
@@ -97,7 +174,7 @@ export function SignIn({
             You’ll sign in there and come back here.
           </p>
         </Form>
-        {options?.codeSignIn && (
+        {options?.codeSignIn && guest === 'none' && (
           <div className="mt-12 border-t border-border pt-5 text-xs leading-5 text-ink-muted">
             <p>
               Can’t sign in in this browser, such as an agent’s browser?{' '}

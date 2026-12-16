@@ -15,7 +15,9 @@ import { APP_LIBRARIES } from './app-libraries'
 import { appSourcesOf } from './app-source'
 
 const ROOT = path.resolve(import.meta.dirname, '../../..')
-const LANDING = path.join(ROOT, 'publications/theorem-landing/index.html')
+const LANDING =
+  process.env.THEOREM_LANDING_APP ??
+  path.join(ROOT, 'publications/theorem-landing/index.html')
 
 function zodDeclarations(): Record<string, string> {
   const files: Record<string, string> = {}
@@ -58,7 +60,19 @@ describe('the Theorem landing publication', () => {
     expect(html).toContain('Created by')
     expect(html).toContain('Travis Gilbert')
     // The collage is a text credit until the founder's materials exist.
-    expect(html).toMatch(/Text credit while the collage materials are pending/)
+    if (html.includes('<meta name="theorem-study" content="v1">')) {
+      // The Observatory brief calls for a plain visible credit until approved art exists.
+      const credit = html
+        .match(/<figure id="collage"[^>]*>([\s\S]*?)<\/figure>/)?.[1]
+        ?.trim()
+      expect(credit).toBe(
+        '<figcaption>Created by <strong>Travis Gilbert</strong></figcaption>',
+      )
+    } else {
+      expect(html).toMatch(
+        /Text credit while the collage materials are pending/,
+      )
+    }
     // The program shown is read from this App's own source, between markers.
     expect(main).toContain('// #hero-program-begin')
     expect(main).toContain('// #hero-program-end')

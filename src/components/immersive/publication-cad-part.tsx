@@ -10,9 +10,17 @@
 // the keyboard on them, or the parameter fields) and the solid, its volume and
 // its area are computed again. Nothing here is a model call; asking Theorem
 // about the part only fills the composer.
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
-import { offerDraft } from '@/components/immersive/publication-draft'
+import { usePublicationDraft } from '@/components/immersive/publication-draft'
 import {
   PART_KIND,
   humanName,
@@ -337,11 +345,15 @@ function describePart(part: Part) {
 }
 
 function useStoredPart(authored: Part, storageKey: string) {
+  const session = usePublicationDraft()?.study
   const [part, setPart] = useState<Part>(() => {
     try {
-      const kept = JSON.parse(
-        localStorage.getItem(storageKey) ?? 'null',
-      ) as Record<string, number | boolean> | null
+      const kept = session
+        ? session.dimensions()
+        : (JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Record<
+            string,
+            number | boolean
+          > | null)
       if (!kept) return authored
       return Object.entries(kept).reduce(
         (next, [name, value]) => partWithValue(next, name, value),
@@ -354,6 +366,7 @@ function useStoredPart(authored: Part, storageKey: string) {
   const change = useCallback(
     (next: Part) => {
       setPart(next)
+      if (session) return
       try {
         const values = Object.fromEntries(
           next.parameters.map((p) => [p.name, p.value]),
@@ -363,16 +376,17 @@ function useStoredPart(authored: Part, storageKey: string) {
         // Without storage the edit lasts this visit.
       }
     },
-    [storageKey],
+    [storageKey, session],
   )
   const reset = useCallback(() => {
     setPart(authored)
+    if (session) return
     try {
       localStorage.removeItem(storageKey)
     } catch {
       // Nothing kept.
     }
-  }, [authored, storageKey])
+  }, [authored, storageKey, session])
   return [part, change, reset] as const
 }
 
@@ -386,7 +400,12 @@ export function PublicationCadPart({
   storageKey: string
   title: string
 }) {
+  const drafts = usePublicationDraft()
   const [part, setPart, reset] = useStoredPart(authored, storageKey)
+  const committed = useRef(part)
+  const history = useRef<Part[]>([])
+  const [undoable, setUndoable] = useState(false)
+  const [refusal, setRefusal] = useState('')
   const [solid, setSolid] = useState<PartSolid | undefined>()
   /** The last solve that finished, and for which part and mode: the status shown is derived from it. */
   const [outcome, setOutcome] = useState<{
@@ -414,39 +433,81 @@ export function PublicationCadPart({
   const panelId = useId()
   const [panelOpen, setPanelOpen] = useState(false)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let current = true
     const began = performance.now()
     const quick = held !== null
-    solve(part, quick).then(
-      (made) => {
-        if (!current) return
-        setSolid(made)
-        if (!quick) setHandlesOf(made.problem ? [] : made.handles)
-        setOutcome({
-          part,
-          quick,
-          status: made.problem
-            ? {
-                state: 'failed',
-                message: `${made.problem.message}${made.problem.line ? ` (line ${made.problem.line})` : ''}`,
-              }
-            : { state: 'ready', ms: Math.round(performance.now() - began) },
-        })
-      },
-      (error: Error) => {
-        if (current && error.message !== 'replaced')
+    const release =
+      part !== committed.current ? drafts?.study?.holdPart() : undefined
+    solve(part, quick)
+      .then(
+        (made) => {
+          if (!current) return
+          if (!made.problem) {
+            setSolid(made)
+            if (
+              !quick &&
+              describePart(part) !== describePart(committed.current)
+            ) {
+              if (history.current.at(-1) === part) history.current.pop()
+              else
+                history.current = [
+                  ...history.current.slice(-14),
+                  committed.current,
+                ]
+              committed.current = part
+              setUndoable(history.current.length > 0)
+              drafts?.study?.commitPart(
+                describePart(part) === describePart(authored)
+                  ? null
+                  : Object.fromEntries(
+                      part.parameters.map((p) => [p.name, p.value]),
+                    ),
+              )
+            }
+          } else if (!quick && part !== committed.current) {
+            setRefusal(
+              'The kernel refused this edit. The previous dimensions are restored.',
+            )
+            setPart(committed.current)
+            return
+          }
+          if (!quick) setHandlesOf(made.problem ? [] : made.handles)
+          setOutcome({
+            part,
+            quick,
+            status: made.problem
+              ? {
+                  state: 'failed',
+                  message: `${made.problem.message}${made.problem.line ? ` (line ${made.problem.line})` : ''}`,
+                }
+              : { state: 'ready', ms: Math.round(performance.now() - began) },
+          })
+        },
+        (error: Error) => {
+          if (!current || error.message === 'replaced') return
+          if (!quick && part !== committed.current) {
+            setRefusal(
+              'The edit could not be solved. The last solved dimensions are restored.',
+            )
+            setPart(committed.current)
+            return
+          }
           setOutcome({
             part,
             quick,
             status: { state: 'failed', message: error.message },
           })
-      },
-    )
+        },
+      )
+      .finally(() => {
+        if (!quick) release?.()
+      })
     return () => {
       current = false
+      release?.()
     }
-  }, [part, held])
+  }, [part, held, drafts, authored, setPart])
   const status =
     outcome === null
       ? ({ state: 'starting' } as const)
@@ -493,8 +554,29 @@ export function PublicationCadPart({
   const handles = held
     ? handlesOf.filter((one) => one.name === held.name)
     : handlesOf
-  const setValue = (name: string, value: number | boolean) =>
-    setPart(partWithValue(part, name, value))
+  const setValue = (name: string, value: number | boolean) => {
+    const candidate = partWithValue(part, name, value)
+    if (drafts?.study) {
+      const { diameter, hub, boltHole, bore, bolts } = Object.fromEntries(
+        candidate.parameters.map((p) => [p.name, Number(p.value)]),
+      )
+      if (
+        bore === undefined ||
+        hub === undefined ||
+        boltHole === undefined ||
+        diameter === undefined ||
+        bolts === undefined ||
+        bore >= hub ||
+        hub + 2 * boltHole >= diameter ||
+        ((diameter + hub) / 2) * Math.sin(Math.PI / bolts) <= boltHole
+      ) {
+        setRefusal('Leave room between the bore, hub, bolt holes and rim.')
+        return
+      }
+    }
+    setRefusal('')
+    setPart(candidate)
+  }
 
   const onHandleDown = (handle: PartHandle) => (event: PointerEvent) => {
     const p = parameterOf(handle.name)
@@ -625,6 +707,11 @@ export function PublicationCadPart({
         )}
       </div>
       <figcaption className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-1 font-mono text-[11px] leading-5 text-[#635c54]">
+        {refusal && (
+          <span role="alert" className="text-[#8b484b]">
+            {refusal}
+          </span>
+        )}
         {counts.map((p) => (
           <span
             key={p.name}
@@ -673,10 +760,27 @@ export function PublicationCadPart({
           >
             Parameters
           </button>
+          {undoable && (
+            <button
+              type="button"
+              onClick={() => {
+                const previous = history.current.at(-1)
+                if (previous) {
+                  setRefusal('')
+                  setPart(previous)
+                }
+              }}
+            >
+              Undo part edit
+            </button>
+          )}
           {edited && (
             <button
               type="button"
-              onClick={reset}
+              onClick={() => {
+                setRefusal('')
+                reset()
+              }}
               className="underline-offset-2 hover:text-[#2f2c27] hover:underline"
             >
               Reset
@@ -685,7 +789,7 @@ export function PublicationCadPart({
           <button
             type="button"
             onClick={() =>
-              offerDraft({
+              drafts?.offer({
                 from: title,
                 text: `I'm looking at the flange on this page (${describePart(part)}). `,
               })
@@ -699,7 +803,7 @@ export function PublicationCadPart({
       {panelOpen && (
         <div
           id={panelId}
-          className="absolute right-0 bottom-8 grid w-60 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 rounded-lg border border-[#e2deda] bg-[#fcfbfb]/95 p-3 font-mono text-[11px] text-[#2f2c27] shadow-[0_12px_32px_-18px_rgb(47_44_39/0.45)] backdrop-blur"
+          className="absolute right-0 bottom-8 grid max-h-[calc(100%-2.5rem)] overflow-auto w-60 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 rounded-lg border border-[#e2deda] bg-[#fcfbfb]/95 p-3 font-mono text-[11px] text-[#2f2c27] shadow-[0_12px_32px_-18px_rgb(47_44_39/0.45)] backdrop-blur"
         >
           {part.parameters.map((p) => (
             <label key={p.name} className="contents">
@@ -709,13 +813,26 @@ export function PublicationCadPart({
               </span>
               <input
                 type="number"
-                value={typeof p.value === 'number' ? p.value : 0}
+                key={String(p.value)}
+                defaultValue={typeof p.value === 'number' ? p.value : 0}
                 min={p.min}
                 max={p.max}
                 step={stepOf(p)}
-                onChange={(event) => {
-                  const value = event.currentTarget.valueAsNumber
-                  if (Number.isFinite(value)) setValue(p.name, value)
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') event.currentTarget.blur()
+                  if (event.key === 'Escape') {
+                    event.currentTarget.value = String(p.value)
+                    event.currentTarget.blur()
+                  }
+                }}
+                onBlur={(event) => {
+                  const input = event.currentTarget
+                  const value = input.valueAsNumber
+                  if (Number.isFinite(value) && input.validity.valid)
+                    setValue(p.name, value)
+                  else
+                    setRefusal('Enter a value within this parameter’s limits.')
+                  input.value = String(p.value)
                 }}
                 className="w-20 rounded border border-[#e2deda] bg-white px-1.5 py-0.5 text-right text-[#286394] focus:border-[#3379b3] focus:outline-none"
               />
@@ -727,7 +844,10 @@ export function PublicationCadPart({
               : status.state === 'failed'
                 ? 'The kernel refused these values.'
                 : 'Solving…'}
-            {' · '}authored example; your values stay in this browser.
+            {' · '}
+            {drafts?.study
+              ? 'Lengths in mm. Steel density 7.85 g/cm³.'
+              : 'Your values stay in this browser.'}
           </p>
         </div>
       )}

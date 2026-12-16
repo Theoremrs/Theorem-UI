@@ -71,7 +71,11 @@ function PublicationRoute() {
   const navigate = useNavigate({ from: Route.fullPath })
   const open = useCallback(
     (revision: string, replace: boolean) =>
-      void navigate({ search: { revision }, replace }),
+      void navigate({
+        search: { revision },
+        replace,
+        hash: replace ? true : undefined,
+      }),
     [navigate],
   )
   const onPin = useCallback((revision: string) => open(revision, true), [open])

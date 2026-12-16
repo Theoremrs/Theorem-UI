@@ -1,44 +1,57 @@
-// SOURCING: none: an EventTarget, so the host's surfaces in one publication can
-// put words in the composer without sharing React state across their portals.
-//
-// Offering a draft fills the composer for the person to edit. It never sends:
-// D8 of the landing spec, "never auto-submit a prompt". Whichever composer is
-// mounted (the passive guest one before admission, the live one after) takes
-// the offer; with none mounted, the newest offer waits for the next one.
-import { useEffect, useRef } from 'react'
+// A single stage owns the channel. A draft is never a send intent and
+// outstanding offers cannot outlive the mounted stage.
+import { createContext, useContext, useEffect, useRef } from 'react'
+import type { StateCollections } from '@/lib/blocks/bridge'
 
-export type DraftOffer = {
-  text: string
-  /** What the offer came from, for the composer's own label: "Parametric CAD", "The flange". */
-  from?: string
+type DraftOffer = { text: string; from?: string }
+export function draftChannel(
+  state?: StateCollections,
+  study?: import('./study-session').StudySession,
+) {
+  const offers = new EventTarget()
+  let waiting: DraftOffer | undefined
+  return {
+    study,
+    offer(offer: DraftOffer) {
+      waiting = offer
+      offers.dispatchEvent(new Event('draft'))
+    },
+    attach(take: (offer: DraftOffer) => void) {
+      const receive = () => {
+        const offer = waiting
+        waiting = undefined
+        if (offer) take(offer)
+      }
+      offers.addEventListener('draft', receive)
+      receive()
+      return () => offers.removeEventListener('draft', receive)
+    },
+    focus(part: string) {
+      void state?.set('landing', 'focus', part)
+    },
+    watch() {
+      if (!state) return
+      let last = JSON.stringify(state.snapshot('landing').draftOffer)
+      return state.subscribe('landing', (values) => {
+        const next = JSON.stringify(values.draftOffer)
+        if (next === last) return
+        last = next
+        const text = (values.draftOffer as { text?: unknown } | null)?.text
+        if (typeof text === 'string' && text.trim() && text.length <= 800)
+          this.offer({ text, from: 'Study' })
+      })
+    },
+  }
 }
-
-const offers = new EventTarget()
-let waiting: DraftOffer | null = null
-
-/** Puts text in the publication's composer, for the person to edit and send. */
-export function offerDraft(offer: DraftOffer) {
-  waiting = offer
-  offers.dispatchEvent(new CustomEvent<DraftOffer>('offer', { detail: offer }))
-}
-
-/** Calls `take` with each offer while mounted, and with one made before it mounted. */
+export const DraftContext = createContext<ReturnType<
+  typeof draftChannel
+> | null>(null)
+export const usePublicationDraft = () => useContext(DraftContext)
 export function useDraftOffers(take: (offer: DraftOffer) => void) {
+  const channel = usePublicationDraft()
   const latest = useRef(take)
   useEffect(() => {
     latest.current = take
   })
-  useEffect(() => {
-    const listener = (event: Event) => {
-      waiting = null
-      latest.current((event as CustomEvent<DraftOffer>).detail)
-    }
-    offers.addEventListener('offer', listener)
-    if (waiting) {
-      const pending = waiting
-      waiting = null
-      latest.current(pending)
-    }
-    return () => offers.removeEventListener('offer', listener)
-  }, [])
+  useEffect(() => channel?.attach((offer) => latest.current(offer)), [channel])
 }

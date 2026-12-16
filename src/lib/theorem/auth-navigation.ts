@@ -38,6 +38,10 @@ export function loginFailureHref(code: string, returnTo = '/') {
 
 export function signInFailureMessage(code: string) {
   switch (code) {
+    case 'claim_pending':
+      return 'Return to your work and check the saved study. If it is missing, contact support before your guest workspace expires.'
+    case 'guest_unavailable':
+      return 'Could not start the guest transfer. Return to your work and try again before it expires.'
     case 'expired':
       return 'Your sign-in session is missing or expired. Start again in the same browser, with cookies enabled.'
     case 'access_denied':

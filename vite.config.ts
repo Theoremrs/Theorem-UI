@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
@@ -251,6 +251,20 @@ const config = defineConfig({
     ],
   },
   plugins: [
+    // Development story only. Exercise the independent publication build
+    // without widening the dev server's filesystem access.
+    {
+      name: 'theorem:external-landing-preview',
+      apply: 'serve',
+      enforce: 'pre',
+      load(id) {
+        const path = process.env.THEOREM_LANDING_APP
+        if (path && id.endsWith('/publications/theorem-landing/index.html?raw')) {
+          this.addWatchFile(path)
+          return 'export default ' + JSON.stringify(readFileSync(path, 'utf8'))
+        }
+      },
+    },
     cloudflare && loroForWorkers,
     diffsServerStub,
     rustyredServerStub,

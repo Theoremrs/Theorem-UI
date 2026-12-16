@@ -1069,6 +1069,7 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'landing-publication',
+    routes: { anonymousVisitor: true },
     title:
       'Landing publication: the Theorem landing App on the publication stage, no backend',
     lane: 'original',

@@ -63,9 +63,9 @@ function browserStore(): KeyValueStore | undefined {
  */
 export function checkpointAppState(
   key: string,
-  store: KeyValueStore | undefined = browserStore(),
+  store: KeyValueStore | null | undefined = browserStore(),
 ) {
-  const saved = readCheckpoint(store, key)
+  const saved = readCheckpoint(store ?? undefined, key)
   const shadow = new LoroDoc()
   if (saved) shadow.import(saved)
   const replica = new StateReplica({

@@ -14,7 +14,7 @@
 //
 //   bun scripts/immersive/publish-landing.ts [--slug join] [--slug theorem] [--dry-run]
 import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -33,7 +33,6 @@ const { values } = parseArgs({
     slug: {
       type: 'string',
       multiple: true,
-      default: ['join', 'theorem', 'theorem-landing'],
     },
     source: {
       type: 'string',
@@ -48,10 +47,51 @@ const { values } = parseArgs({
   },
 })
 
-const TITLE = 'Theorem. The user agent.'
+const html = readFileSync(values.source, 'utf8')
+const study = html.includes('<meta name="theorem-study" content="v1">')
+// Marked publications travel with the author-owned metadata and digest.
+// Refuse an incomplete or mismatched package before touching the document.
+type Package = {
+  contract: string
+  source: string
+  slugs: string[]
+  title: string
+  description: string
+  fallback: string
+  surfaces: string[]
+  operations: string[]
+}
+const metadata: Package | undefined = study
+  ? JSON.parse(
+      readFileSync(resolve(values.source, '../requirements.json'), 'utf8'),
+    )
+  : undefined
+if (
+  metadata &&
+  (metadata.contract !== 'observatory/1' ||
+    metadata.source !== createHash('sha256').update(html).digest('hex') ||
+    ![metadata.title, metadata.description, metadata.fallback].every(
+      (text) => typeof text === 'string' && text.trim(),
+    ) ||
+    !Array.isArray(metadata.slugs) ||
+    !metadata.slugs.length ||
+    !metadata.slugs.every((slug) =>
+      ['join', 'theorem', 'theorem-landing'].includes(slug),
+    ) ||
+    metadata.surfaces?.join(',') !==
+      'thread,composer,xanadu-branch,artifact-inspect,cad-part' ||
+    metadata.operations?.join(',') !== 'xanadu.expand')
+)
+  throw Error('Incomplete or mismatched Observatory package')
+const slugs = values.slug ??
+  metadata?.slugs ?? ['join', 'theorem', 'theorem-landing']
+const TITLE = metadata?.title ?? 'Theorem. The user agent.'
 const DESCRIPTION =
+  metadata?.description ??
   'A live Theorem workspace inside a drawn world: try an idea, pull it into a branch, look at how the page is made, and keep what you started.'
-const FALLBACK = `Theorem. The user agent.
+const FALLBACK =
+  metadata?.fallback ??
+  `Theorem. The user agent.
 
 Explore an idea. Build something. Keep going.
 
@@ -61,7 +101,6 @@ Visitors can try a live guest workspace right on the page before signing in; cre
 
 Created by Travis Gilbert.`
 
-const html = readFileSync(values.source, 'utf8')
 const base = new URL(values['base-url'])
 const appRecord = join(DATA_DIR, 'landing-app.json')
 
@@ -84,10 +123,10 @@ function cookies(): string {
 
 if (values['dry-run']) {
   console.log(
-    `Would publish ${values.source} (${html.length} bytes) as an App,`,
+    `Would publish ${values.source} (${Buffer.byteLength(html)} bytes) as an App,`,
   )
   console.log(
-    `then stage and activate it at ${values.slug.join(', ')} on ${base.origin}.`,
+    `then stage and activate it at ${slugs.join(', ')} on ${base.origin}.`,
   )
   process.exit(0)
 }
@@ -193,7 +232,7 @@ if (documentId) {
 
 const args = [
   join(root, 'scripts/immersive/publish-reference.mjs'),
-  ...values.slug.flatMap((slug) => ['--slug', slug]),
+  ...slugs.flatMap((slug) => ['--slug', slug]),
   '--document-id',
   documentId,
   '--position',

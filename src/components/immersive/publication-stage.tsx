@@ -19,6 +19,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { Part } from '@/lib/patch/part'
@@ -44,6 +45,9 @@ import type {
   PublicationProvenance,
   PublicationSurfacesHost,
 } from './publication-surfaces'
+import { StudySession } from './study-session'
+import { studyEntry } from '@/lib/immersive/study-entry'
+import { draftChannel, DraftContext } from './publication-draft'
 import { FALLBACK_ID } from './publication-fallback'
 
 // The thread, composer and Xanadu workspace load only on a page that shows them.
@@ -114,22 +118,57 @@ function usePublicationPalette() {
 }
 
 /** App state for one revision: the presentation checkpoint this browser keeps for it. */
-function useFrameState(slug: string, revision: string) {
+function useFrameState(slug: string, revision: string, study: boolean) {
   const [held, setHeld] = useState<{
     revision: string
-    state: ReturnType<typeof checkpointAppState>
+    state: ReturnType<typeof checkpointAppState> & { study?: StudySession }
   }>()
   useEffect(() => {
-    const kept = checkpointAppState(checkpointKey(slug, revision))
+    const kept = checkpointAppState(
+      checkpointKey(slug, revision),
+      study ? null : undefined,
+    )
+    const session = study
+      ? new StudySession(slug, revision, kept.state)
+      : undefined
     let active = true
-    void kept.ready.then(() => {
-      if (active) setHeld({ revision, state: kept })
+    void kept.ready.then(async () => {
+      if (!active) return
+      if (session) {
+        await session.open()
+        if (!active) return
+        const last = history.state?.observatory
+        const hash =
+          window.location.hash ||
+          (last?.revision === revision &&
+          last.slug === slug &&
+          typeof last.hash === 'string'
+            ? last.hash
+            : '')
+        const entry = studyEntry(hash)
+        const previous = kept.state.snapshot('landing')
+        if (
+          (entry || hash.startsWith('#study=')) &&
+          !previous.study &&
+          !previous.scene
+        ) {
+          await kept.state.set('landing', 'entry', entry ?? 'unsupported')
+        }
+        if (active && entry && window.location.hash === hash)
+          history.replaceState(
+            { ...history.state, observatory: { hash, revision, slug } },
+            '',
+            location.pathname + location.search,
+          )
+      }
+      if (active) setHeld({ revision, state: { ...kept, study: session } })
     })
     return () => {
       active = false
+      session?.dispose()
       kept.dispose()
     }
-  }, [slug, revision])
+  }, [slug, revision, study])
   return held?.revision === revision ? held.state : undefined
 }
 
@@ -178,7 +217,16 @@ export function PublicationStage({
   // Bytes that are not the ones Theorem recorded for this revision never run:
   // the page checks the source's digest before it builds anything.
   const page = useHostedPage(source, projection.artifact.sourceDigest)
-  const state = useFrameState(projection.slug, projection.revision)
+  const study =
+    (['join', 'theorem', 'theorem-landing'].includes(projection.slug) ||
+      (import.meta.env.DEV && projection.slug === 'landing-preview')) &&
+    source.includes('<meta name="theorem-study" content="v1">')
+  const state = useFrameState(projection.slug, projection.revision, study)
+  const channel = useMemo(
+    () => draftChannel(study ? state?.state : undefined, state?.study),
+    [state, study],
+  )
+  useEffect(() => channel.watch(), [channel])
   const scene = useSceneEvents(projection.revision)
   const grants = useMemo(() => brokerGrants(projection), [projection])
   const surfaces = usePublicationSurfaces(grants)
@@ -249,101 +297,177 @@ export function PublicationStage({
   // Focus enters the frame only when the person asks.
   const enter = () => frameBox.current?.querySelector('iframe')?.focus()
   return (
-    <section
-      ref={setRoom}
-      aria-label={`${projection.title}, interactive version`}
-      className="relative h-dvh w-full overflow-hidden bg-background"
-    >
-      {failure ? (
-        <p role="alert" className="p-6 text-sm">
-          The interactive version could not start here: {failure} The text
-          version is below.
-        </p>
-      ) : !page.src || !host ? (
-        <p role="status" className="p-6 text-sm text-muted-foreground">
-          Starting the interactive version…
-        </p>
-      ) : (
-        <div
-          ref={frameBox}
-          className="h-full w-full"
-          style={pointerHeld ? { pointerEvents: 'none' } : undefined}
-        >
-          <BlockFrame
-            src={page.src}
-            host={host}
-            // A publisher's code on a visitor's screen gets scripts and
-            // nothing else: no `allow` features (a permission the person
-            // granted this origin for their own Apps never reaches it), no
-            // popups, forms or top navigation.
-            limited
-            title={projection.title}
-            presentation={presentation}
-            readinessPolicy={readinessPolicy}
-            onConnection={onConnection}
-            className="h-full"
+    <DraftContext.Provider value={channel}>
+      <section
+        ref={setRoom}
+        aria-label={`${projection.title}, interactive version`}
+        className="relative h-dvh w-full overflow-hidden bg-background"
+      >
+        {failure ? (
+          <p role="alert" className="p-6 text-sm">
+            The interactive version could not start here: {failure} The text
+            version is below.
+          </p>
+        ) : !page.src || !host ? (
+          <p role="status" className="p-6 text-sm text-muted-foreground">
+            Starting the interactive version…
+          </p>
+        ) : (
+          <div
+            ref={frameBox}
+            className="h-full w-full"
+            style={pointerHeld ? { pointerEvents: 'none' } : undefined}
+          >
+            <BlockFrame
+              src={page.src}
+              host={host}
+              // A publisher's code on a visitor's screen gets scripts and
+              // nothing else: no `allow` features (a permission the person
+              // granted this origin for their own Apps never reaches it), no
+              // popups, forms or top navigation.
+              limited
+              title={projection.title}
+              presentation={presentation}
+              readinessPolicy={readinessPolicy}
+              onConnection={onConnection}
+              className="h-full"
+            />
+          </div>
+        )}
+        <div onPointerDownCapture={holdPointer} className="contents">
+          <SurfaceOverlay
+            slots={surfaces.slots}
+            provenance={provenance}
+            live
+            onSlotElement={onSlotElement}
           />
         </div>
-      )}
-      <div onPointerDownCapture={holdPointer} className="contents">
-        <SurfaceOverlay
-          slots={surfaces.slots}
-          provenance={provenance}
-          live
-          onSlotElement={onSlotElement}
-        />
-      </div>
-      {/* The live workspace mounts only over an App that runs: its slots are
+        {/* The live workspace mounts only over an App that runs: its slots are
           where the App asked for them. */}
-      {page.src && host && !failure && (
-        <Suspense fallback={null}>
-          <PublicationWorkspace
-            slug={projection.slug}
-            threadElement={elementOf('thread')}
-            composerElement={elementOf('composer')}
-            branchElement={elementOf('xanadu-branch')}
-            adapter={scene.adapter}
-            log={scene.log}
-            returnTo={returnTo}
-          />
-        </Suspense>
-      )}
-      {/* Each part the App placed, run on the host's CADrs kernel. */}
-      {surfaces.slots.map((slot) => {
-        const element = slotElements[slot.name]
-        if (slot.kind !== 'cad-part' || !slot.part || !element?.isConnected)
-          return null
-        return createPortal(
-          <PublicationPart
-            key={slot.name}
-            source={source}
-            name={slot.part}
-            storageKey={`theorem:publication-part:${projection.slug}:${slot.part}`}
-          />,
-          element,
-          slot.name,
-        )
-      })}
-      <nav
-        aria-label="Publication"
-        data-runtime-exclusion=""
-        className="absolute top-3 right-3 flex gap-2"
-      >
         {page.src && host && !failure && (
-          <button type="button" onClick={enter} className={NAV_ACTION}>
-            Interact
-          </button>
+          <Suspense fallback={null}>
+            <PublicationWorkspace
+              slug={projection.slug}
+              threadElement={elementOf('thread')}
+              composerElement={elementOf('composer')}
+              branchElement={elementOf('xanadu-branch')}
+              adapter={scene.adapter}
+              log={scene.log}
+              returnTo={returnTo}
+            />
+          </Suspense>
         )}
-        <a href={`#${FALLBACK_ID}`} className={NAV_ACTION}>
-          Text version
-        </a>
-        <a
-          href={`/login?${new URLSearchParams({ returnTo })}`}
-          className={NAV_ACTION}
+        {/* Each part the App placed, run on the host's CADrs kernel. */}
+        {surfaces.slots.map((slot) => {
+          const element = slotElements[slot.name]
+          if (slot.kind !== 'cad-part' || !slot.part || !element?.isConnected)
+            return null
+          return createPortal(
+            <PublicationPart
+              key={slot.name}
+              source={source}
+              name={slot.part}
+              storageKey={`theorem:publication-part:${projection.slug}:${slot.part}`}
+            />,
+            element,
+            slot.name,
+          )
+        })}
+        <nav
+          aria-label="Publication"
+          data-runtime-exclusion=""
+          className="absolute top-1.5 right-2 flex items-center gap-1 whitespace-nowrap max-sm:gap-0 max-sm:[&>*]:px-1.5 max-sm:[&>*]:text-[11px]"
         >
-          Sign in
-        </a>
-      </nav>
-    </section>
+          {page.src && host && !failure && (
+            <button
+              type="button"
+              onClick={enter}
+              className={
+                NAV_ACTION +
+                (study ? ' max-sm:sr-only max-sm:focus:not-sr-only' : '')
+              }
+            >
+              Interact
+            </button>
+          )}
+          {state?.study && (
+            <StudySave session={state.study} returnTo={returnTo} />
+          )}
+          <a href={`#${FALLBACK_ID}`} className={NAV_ACTION}>
+            Text version
+          </a>
+          <a
+            href={`/login?${new URLSearchParams({ returnTo })}`}
+            className={
+              NAV_ACTION +
+              (study ? ' max-sm:sr-only max-sm:focus:not-sr-only' : '')
+            }
+          >
+            Sign in
+          </a>
+        </nav>
+      </section>
+    </DraftContext.Provider>
+  )
+}
+
+function StudySave({
+  session,
+  returnTo,
+}: {
+  session: StudySession
+  returnTo: string
+}) {
+  const status = useSyncExternalStore(session.subscribe, session.snapshot)
+  const [problem, setProblem] = useState(false)
+  const keep = async () => {
+    setProblem(false)
+    if (status === 'Restore failed') {
+      location.reload()
+      return
+    }
+    try {
+      await session.save()
+      const response = await fetch('/api/guest/v1/session', {
+        cache: 'no-store',
+      })
+      if (!response.ok) throw Error()
+      const { signedIn, guest } = await response.json()
+      if (signedIn) return
+      if (!guest || guest.budget.heldMicros > 0) throw Error()
+      location.assign('/login?' + new URLSearchParams({ returnTo }))
+    } catch {
+      setProblem(true)
+    }
+  }
+  return (
+    <button
+      type="button"
+      disabled={status === 'Saving…'}
+      onClick={keep}
+      className={NAV_ACTION}
+      title={status}
+    >
+      {problem ? (
+        'Not kept · Retry'
+      ) : status === 'Restore failed' ? (
+        'Restore failed · Reload'
+      ) : status === 'Saved' ? (
+        session.account ? (
+          'Saved'
+        ) : (
+          'Saved · Keep'
+        )
+      ) : status === 'Save failed' ? (
+        'Save failed · Retry'
+      ) : status === 'Saving…' ? (
+        status
+      ) : (
+        <>
+          <span className="max-sm:hidden">On this device · </span>Keep this
+          study
+        </>
+      )}
+    </button>
   )
 }

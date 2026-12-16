@@ -16,6 +16,7 @@
 //   dispatches their prompt into the real Theorem runtime.
 // - Signing up via "Keep what you started" transfers the canonical graph into
 //   their authenticated account and reopens the exact conversation and branches.
+import { admitGuest } from './study-session'
 import { useAui, useAuiState } from '@assistant-ui/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -34,7 +35,10 @@ import { ArtifactRuntimeHost } from '@/components/artifacts/artifact-runtime-hos
 import { extractAllBlocks } from '@/components/chat/response-blocks'
 import { XanaduThreadWorkspaceView } from '@/components/chat/xanadu-workspace'
 import { useActiveProject } from '@/components/shell/projects'
-import { useDraftOffers } from '@/components/immersive/publication-draft'
+import {
+  useDraftOffers,
+  usePublicationDraft,
+} from '@/components/immersive/publication-draft'
 import type { HostEventAdapter } from '@/lib/immersive/host-events'
 import type { ImmersiveEventLog } from '@/lib/immersive/event-log'
 import {
@@ -104,7 +108,7 @@ type ClaimedWorkspaceView = {
   targetProjectId: string
   primaryThreadId?: string
   mapping: Record<string, string>
-  claimedAt: number
+  claimedAt?: number
 }
 
 type GuestSessionSnapshot =
@@ -196,7 +200,8 @@ export function usePublicationThread(slug: string) {
 function useKeptLayer(target: HTMLElement | null) {
   const [layer] = useState(() => {
     const element = document.createElement('div')
-    element.className = 'flex h-full min-h-0 w-full flex-col'
+    element.className =
+      'flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain'
     return element
   })
   useLayoutEffect(() => {
@@ -225,6 +230,7 @@ export type PublicationWorkspaceProps = {
 }
 
 export default function PublicationWorkspace(props: PublicationWorkspaceProps) {
+  const session = usePublicationDraft()?.study
   const queryClient = useQueryClient()
   const threadLayer = useKeptLayer(props.threadElement)
   const composerLayer = useKeptLayer(props.composerElement ?? null)
@@ -253,7 +259,9 @@ export default function PublicationWorkspace(props: PublicationWorkspaceProps) {
   // guest cookie exists, or guests are unconfigured (e.g. local token mode).
   const shouldLoadProjects =
     snapshot !== undefined &&
-    (!snapshot.available || snapshot.signedIn === true || snapshot.guest !== null)
+    (!snapshot.available ||
+      snapshot.signedIn === true ||
+      snapshot.guest !== null)
 
   if (snapshot !== undefined) {
     setGuestSessionActive(
@@ -285,6 +293,7 @@ export default function PublicationWorkspace(props: PublicationWorkspaceProps) {
             // Storage is optional.
           }
           setGuestSessionActive(true)
+          await session?.admitted()
           setPendingFirstPrompt(firstPrompt)
           const nextSnapshot: GuestSessionSnapshot = {
             available: true,
@@ -337,6 +346,13 @@ function ActivePublicationWorkspace({
   onFirstPromptDispatched: () => void
   onRefreshGuest: () => void
 }) {
+  const restored = usePublicationDraft()?.study?.restored
+  if (!claimed && restored?.projectId)
+    claimed = {
+      targetProjectId: restored.projectId,
+      primaryThreadId: restored.threadId,
+      mapping: {},
+    }
   const { project, projects, error, isPending } = useActiveProject()
   if (isSignedOut(error)) {
     if (guestsAvailable) {
@@ -416,6 +432,27 @@ function FloatingComposerFrame({
 
 /** The starting points: each fills the draft; nothing is sent until the person sends it. */
 function EntryPoints({ onChoose }: { onChoose: (prompt: string) => void }) {
+  const drafts = usePublicationDraft()
+  const entries = drafts?.study
+    ? [
+        {
+          ...ENTRY_POINTS[0],
+          prompt: 'Which flange dimensions affect its mass the most?',
+        },
+        {
+          ...ENTRY_POINTS[1],
+          kind: 'Square in shade',
+          prompt:
+            'How would I compare the shaded fraction of this square across different sun angles?',
+        },
+        {
+          ...ENTRY_POINTS[2],
+          kind: 'Procedural town',
+          prompt:
+            'How could I grow a different five-by-five town while keeping the central streets open?',
+        },
+      ]
+    : ENTRY_POINTS
   return (
     <div className="flex flex-col gap-2">
       <p className="text-center text-xs text-ink-muted">
@@ -425,14 +462,23 @@ function EntryPoints({ onChoose }: { onChoose: (prompt: string) => void }) {
         aria-label="Starting points"
         className="grid grid-cols-3 gap-2 max-sm:gap-1.5"
       >
-        {ENTRY_POINTS.map((entry) => (
+        {entries.map((entry) => (
           <li key={entry.title}>
             <button
               type="button"
-              onClick={() => onChoose(entry.prompt)}
+              onClick={() => {
+                drafts?.focus(
+                  entry.kind === 'Parametric CAD'
+                    ? 'cad'
+                    : entry.kind === 'Square in shade'
+                      ? 'data'
+                      : 'town',
+                )
+                onChoose(entry.prompt)
+              }}
               className="group flex h-full w-full flex-col items-start gap-0.5 rounded-xl border border-border bg-[var(--surface-composer)]/80 px-3 py-2.5 text-left max-sm:px-2 max-sm:py-2 backdrop-blur-sm motion-safe:transition-[border-color,background-color] hover:border-[color-mix(in_oklab,var(--ink)_28%,transparent)] hover:bg-[var(--surface-composer)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
-              <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
+              <span className="flex items-center gap-1.5 text-sm font-medium text-ink max-sm:text-xs max-sm:[&>span]:hidden">
                 <span
                   aria-hidden="true"
                   className="size-1.5 rounded-full"
@@ -474,40 +520,41 @@ function PassiveGuestComposer({
   const hintId = useId()
   const [draft, setDraft] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const dispatching = useRef(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const formRef = useRef<HTMLFormElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const signInHref = `/login?${new URLSearchParams({ returnTo })}`
 
-  const fill = useCallback(
-    (text: string) => {
-      setDraft(text)
-      setErrorMessage(null)
-      // The person edits it from the end, as they would have typed it.
-      requestAnimationFrame(() => {
-        const input = inputRef.current
-        if (!input) return
-        input.focus({ preventScroll: true })
-        input.setSelectionRange(text.length, text.length)
-      })
-    },
-    [],
-  )
+  const fill = useCallback((text: string) => {
+    const current = inputRef.current?.value.trim()
+    if (
+      current &&
+      current !== text &&
+      !window.confirm('Replace your current draft?')
+    )
+      return
+    setDraft(text)
+    setErrorMessage(null)
+    // The person edits it from the end, as they would have typed it.
+    requestAnimationFrame(() => {
+      const input = inputRef.current
+      if (!input) return
+      input.focus({ preventScroll: true })
+      input.setSelectionRange(text.length, text.length)
+    })
+  }, [])
   useDraftOffers((offer) => fill(offer.text))
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const prompt = draft.trim()
-    if (!prompt || submitting) return
+    if (!prompt || dispatching.current) return
+    dispatching.current = true
     setSubmitting(true)
     setErrorMessage(null)
     try {
-      const response = await fetch('/api/guest/v1/session', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: '{}',
-      })
+      const response = await admitGuest()
       const payload = (await response.json().catch(() => ({}))) as {
         guest?: GuestWorkspaceView
         code?: string
@@ -521,6 +568,7 @@ function PassiveGuestComposer({
               ? 'Today’s shared guest demo budget is exhausted. Sign in or create an account to continue.'
               : 'Guest demo workspaces are temporarily unavailable. Sign in to start a workspace.'
         setErrorMessage(message)
+        dispatching.current = false
         setSubmitting(false)
         return
       }
@@ -529,6 +577,7 @@ function PassiveGuestComposer({
       setErrorMessage(
         'Could not connect to start your guest workspace. Check your connection or sign in.',
       )
+      dispatching.current = false
       setSubmitting(false)
     }
   }
@@ -630,7 +679,7 @@ function PassiveGuestComposer({
     >
       <FloatingComposerFrame
         heading
-        entries={<EntryPoints onChoose={fill} />}
+        entries={!draft.trim() && <EntryPoints onChoose={fill} />}
         footer={
           <>
             <span id={hintId}>{DISCLOSURE}</span>{' '}
@@ -695,7 +744,10 @@ function LiveWorkspace({
   onFirstPromptDispatched: () => void
   onRefreshGuest: () => void
 }) {
-  const [threadId, setThreadId] = usePublicationThread(slug)
+  const scoped = usePublicationDraft()?.study
+  const [threadId, setThreadId] = usePublicationThread(
+    scoped ? slug + ':' + projectId : slug,
+  )
 
   // Synchronously resolve any claimed guest thread id on the very first render
   // after returning from "Keep what you started" sign-up so we never probe the
@@ -960,13 +1012,13 @@ const LiveConversation: FC<{
       </>
     )
   return workspace(
-      <div className="flex h-full min-h-0 flex-col">
-        {guest && <GuestWorkspaceBanner guest={guest} returnTo={returnTo} />}
-        {messages.length === 0 && <Suggestions />}
-        <div className="min-h-0 flex-1">
-          <Thread autoFocus={false} composerDocked />
-        </div>
-      </div>,
+    <div className="flex h-full min-h-0 flex-col">
+      {guest && <GuestWorkspaceBanner guest={guest} returnTo={returnTo} />}
+      {messages.length === 0 && <Suggestions />}
+      <div className="min-h-0 flex-1">
+        <Thread autoFocus={false} composerDocked />
+      </div>
+    </div>,
   )
 }
 
@@ -980,16 +1032,21 @@ const FloatingLiveComposer: FC<{
   started: boolean
 }> = ({ guest, returnTo, started }) => {
   const aui = useAui()
-  useDraftOffers((offer) => aui.composer.setText(offer.text))
+  const fill = (text: string) => {
+    const current = aui.composer.getState().text.trim()
+    if (
+      !current ||
+      current === text ||
+      window.confirm('Replace your current draft?')
+    )
+      aui.composer.setText(text)
+  }
+  useDraftOffers((offer) => fill(offer.text))
   const claimHref = `/login?${new URLSearchParams({ returnTo })}`
   return (
     <FloatingComposerFrame
       heading={!started}
-      entries={
-        started ? undefined : (
-          <EntryPoints onChoose={(prompt) => aui.composer.setText(prompt)} />
-        )
-      }
+      entries={started ? undefined : <EntryPoints onChoose={fill} />}
       footer={
         guest ? (
           <span role="status" aria-live="polite">

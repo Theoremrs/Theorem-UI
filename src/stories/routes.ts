@@ -48,6 +48,7 @@ const writtenMarkdown = async (request: Request) =>
     .markdownProjection
 
 export type StoryRouteOptions = {
+  anonymousVisitor?: boolean
   reviewless?: boolean
   runtimeApp?: boolean
   projectInventory?: boolean
@@ -244,6 +245,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
         pricing: { prompt: '0.000001', completion: '0.000003' },
       })),
     }),
+    ...(options.anonymousVisitor ? { 'GET /api/guest/v1/session': () => ({ guest: null }) } : {}),
     [`GET ${BASE}/bootstrap`]: () => ({
       schema: 'theorem.chat.bootstrap.v1',
       tenantId: 'story',

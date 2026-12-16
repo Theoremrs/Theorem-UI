@@ -359,11 +359,16 @@ export async function signIn(request: Request) {
     const provider = identityProvidersOf(as).find(({ id }) => id === chosen)
     const verifier = oauth.generateRandomCodeVerifier()
     const state = oauth.generateRandomState()
-    const guestContinuation = await issueGuestClaimContinuation(request, {
-      env: process.env,
-      fetch,
-      production: process.env.NODE_ENV === 'production',
-    })
+    const transferring = query.get('claim') === 'transfer'
+    const guestContinuation = transferring
+      ? await issueGuestClaimContinuation(request, {
+          env: process.env,
+          fetch,
+          production: process.env.NODE_ENV === 'production',
+        })
+      : undefined
+    if (transferring && !guestContinuation)
+      return redirect(loginFailureHref('guest_unavailable', returnTo))
     const current = await session(settings)
     current.pending = {
       state,
@@ -467,6 +472,7 @@ export async function signInCallback(request: Request) {
       : 'failed'
     return redirect(loginFailureHref(publicCode, pending.returnTo))
   }
+  current.claimedGuest = undefined
   let clearedGuestCookie: string | undefined
   if (
     pending.guestContinuation &&
@@ -484,7 +490,18 @@ export async function signInCallback(request: Request) {
       production,
     })
     if (redeemed.ok) {
-      current.claimedGuest = redeemed.claimed
+      // The full bijection belongs to the durable receipt, not a size-limited cookie.
+      const { targetProjectId, primaryThreadId, claimedAt } = redeemed.claimed
+      current.claimedGuest = {
+        targetProjectId,
+        primaryThreadId,
+        claimedAt,
+        mapping: Object.fromEntries(
+          Object.entries(redeemed.claimed.mapping).filter(
+            ([, value]) => value === primaryThreadId,
+          ),
+        ),
+      }
       clearedGuestCookie = clearGuestCookieHeader(production)
     } else {
       console.warn(
@@ -496,7 +513,11 @@ export async function signInCallback(request: Request) {
     }
   }
   await current.save()
-  const response = redirect(safeReturnTo(pending.returnTo))
+  const response = redirect(
+    pending.guestContinuation && !clearedGuestCookie
+      ? loginFailureHref('claim_pending', pending.returnTo)
+      : safeReturnTo(pending.returnTo),
+  )
   if (clearedGuestCookie) {
     response.headers.append('set-cookie', clearedGuestCookie)
   }
