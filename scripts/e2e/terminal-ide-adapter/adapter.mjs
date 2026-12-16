@@ -416,8 +416,9 @@ async function arrangeDebug(fx) {
   const current = await fx.mounted.signedInFetch('GET', `/api/files/v1/content?${filesQuery(pagePath)}`)
   let original = null
   if (current.ok) {
-    const { encoding, data } = current.body.content
-    original = { text: encoding === 'utf8' ? data : Buffer.from(data, 'base64').toString('utf8'), hash: current.body.hash }
+    // FilesContent (theorem-surface-contracts files_api.rs) is flat: { schema, entry, encoding, data, contentHash }.
+    const { encoding, data, contentHash } = current.body
+    original = { text: encoding === 'utf8' ? data : Buffer.from(data, 'base64').toString('utf8'), hash: contentHash }
   } else if (current.status !== 404) {
     throw new BlockedError(`Reading ${pagePath} from the Files vault answered ${current.status}: ${JSON.stringify(current.body).slice(0, 300)}`)
   }
