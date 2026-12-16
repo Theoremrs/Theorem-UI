@@ -19,9 +19,9 @@
 import type { PageChange, PageSession } from './session.ts'
 import { blockView, marksOf, outline } from './page.ts'
 import type { Placement } from './page.ts'
-import { fromElement, markEdits, textEdit } from './html.ts'
+import { fromElement, markEdits, textEdit, toHtml } from './html.ts'
 import { editorBlock } from './projection.ts'
-import { HeadingTool, UnknownBlockTool, toolFor } from './tools.ts'
+import { CodeTool, DividerTool, HeadingTool, QuoteTool, UnknownBlockTool, kindForTool, literalTool, toolFor } from './tools.ts'
 
 interface BlockApiLike {
   readonly id: string
@@ -127,6 +127,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     data: { blocks: initial },
     tools: {
       header: { class: HeadingTool, inlineToolbar: true },
+      pageQuote: { class: QuoteTool, inlineToolbar: true },
+      pageCode: { class: CodeTool },
+      pageDivider: { class: DividerTool },
       pageUnknown: { class: UnknownBlockTool },
     },
     onChange: (_api: unknown, event: MutationEventLike | MutationEventLike[]) => {
@@ -216,7 +219,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     dirty.delete(id)
     const block = blocks.getById(id)
     if (block === null || !known(id)) return
-    if (toolFor(blockView(session.doc, id).kind) === 'pageUnknown') return
+    const tool = toolFor(blockView(session.doc, id).kind)
+    if (tool === 'pageUnknown') return
+    // A divider has no editable element: nothing in it to read.
     const element = editable(block.holder)
     if (element === null) return
     const parsed = fromElement(element)
@@ -226,6 +231,12 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       localStep()
       if (edit.remove > 0) session.deleteText(id, edit.index, edit.remove)
       if (edit.insert.length > 0) session.insertText(id, edit.index, edit.insert)
+    }
+    if (literalTool(tool)) {
+      // Code keeps no marks. Markup that reached the DOM (a paste, a browser shortcut) is drawn away, so
+      // what the person sees is what the page holds.
+      if (parsed.marks.length > 0) element.innerHTML = toHtml(parsed.text, [])
+      return
     }
     const marks = markEdits(parsed.text.length, marksOf(session.doc, id), parsed.marks)
     for (const mark of marks) {
@@ -301,7 +312,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       const next = order[index + 1]
       if (!known(id)) {
         const block = blocks.getById(id)
-        const kind = block?.name === 'header' ? 'heading' : 'paragraph'
+        const kind = kindForTool(block?.name ?? 'paragraph')
         const { parent, placement } = placementAfter(previous, next)
         localStep()
         session.createBlock(id, { kind, ...(kind === 'heading' ? { attrs: { level: 2 } } : {}) }, parent, placement)
@@ -373,14 +384,17 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       if (block === null) continue
       const { tool, data } = blockData(session, id)
       const element = editable(block.holder)
-      const level = element?.dataset.level
+      // What an attribute shows on the element itself: a redraw that changes it redraws the block.
       const sameShape =
-        block.name === tool && (tool !== 'header' || level === String(data.level))
+        block.name === tool &&
+        (tool !== 'header' || element?.dataset.level === String(data.level)) &&
+        (tool !== 'pageCode' || (element?.dataset.language ?? null) === (data.language ?? null))
       if (block.name !== tool) {
         // A kind change: `update` keeps a block's tool, so the block is replaced in place under its own id.
         blocks.insert(tool, data, undefined, editorOrder().indexOf(id), false, true, id)
         continue
       }
+      if (tool === 'pageDivider') continue
       if (!sameShape || element === null) {
         void blocks.update(id, data).catch(report)
         continue

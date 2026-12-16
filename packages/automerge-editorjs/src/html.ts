@@ -81,6 +81,9 @@ export function toHtml(text: string, marks: readonly MarkSpan[]): string {
       escapeText(text.slice(start, end)) +
       [...active].reverse().map((mark) => close(mark.name)).join('')
   }
+  // A last line break needs one more <br> to show, and `fromElement` reads a trailing unmarked <br> as
+  // Editor.js's placeholder, not a line: without this, text ending in a newline would lose it when read back.
+  if (text.endsWith('\n')) html += '<br>'
   return html
 }
 

@@ -38,7 +38,8 @@ export {
   type PageChange,
 } from './session.ts'
 export { fromElement, markEdits, normalize, textEdit, toHtml, type MarkEdit, type ParsedText } from './html.ts'
-export { HeadingTool, UnknownBlockTool, toolFor } from './tools.ts'
+export { CodeTool, DividerTool, HeadingTool, QuoteTool, UnknownBlockTool, kindForTool, literalTool, toolFor } from './tools.ts'
+export type { EditorTool } from './tools.ts'
 export {
   mountPage,
   type EditorFactory,

@@ -113,7 +113,12 @@ export function documentClient(base: string, headers: Record<string, string> = {
     )
   }
 
-  return { call, csrf, routes, create, block }
+  /** The block registration this server admits pages against (`DocumentBlocks`). */
+  async function registration() {
+    return call('GET', `/api/documents/v2/blocks?schema=${SCHEMA}`)
+  }
+
+  return { call, csrf, routes, create, block, registration }
 }
 
 export function toBase64(bytes: Uint8Array): string {

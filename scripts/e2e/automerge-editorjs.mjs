@@ -4,7 +4,7 @@
 // binary on an empty data directory, auth is required, and each peer writes with its own API token.
 //
 //   THEOREM_RUN_PAGES_SLICE=1 THEOREM_SERVER_BIN=<Theorem>/rustyredcore_THG/target/debug/rustyred-thg-server \
-//     bun scripts/e2e/automerge-editorjs.mjs [--check AT-NC-05,AT-NC-08] [--out report.json]
+//     bun scripts/e2e/automerge-editorjs.mjs [--check AT-NC-05,AT-NC-08,AT-NC-09] [--out report.json]
 //
 // Without the gate the run refuses and exits 2: a live row is never claimed by an unexecuted check. No
 // model, provider or paid service is called. A step this runner cannot reach is recorded BLOCKED with its
@@ -22,6 +22,7 @@ import {
   createBlock,
   createPage,
   outline,
+  pageCapabilities,
   summary,
 } from '../../packages/automerge-editorjs/src/index.ts'
 import { openPeer } from './automerge-editorjs/peer.ts'
@@ -185,8 +186,14 @@ try {
     createBlock(d, 'A', { kind: 'paragraph', text: 'Alpha block' }, null, { at: 'last' })
     createBlock(d, 'blk_b', { kind: 'paragraph', text: 'Bravo text' }, null, { at: 'last' })
     createBlock(d, 'C', { kind: 'paragraph', text: 'Charlie' }, null, { at: 'last' })
-    createBlock(d, 'Q', { kind: 'quote', text: 'A quote no browser tool edits' }, null, { at: 'last' })
+    // A registered kind this binding has no tool for yet: shown read-only and kept byte-identical.
+    createBlock(d, 'L', { kind: 'list', text: 'a list item\nno browser tool edits', attrs: { style: 'unordered' } }, null, {
+      at: 'last',
+    })
     createBlock(d, 'U', { kind: 'paragraph', text: '' }, null, { at: 'last' })
+    createBlock(d, 'Q', { kind: 'quote', text: 'Quoted words' }, null, { at: 'last' })
+    createBlock(d, 'K', { kind: 'code', text: 'let x = 1', attrs: { language: 'rust' } }, null, { at: 'last' })
+    createBlock(d, 'D', { kind: 'divider' }, null, { at: 'last' })
   })
   const canonical = A.save(founding)
   const created = await agentClient.create('Pages slice proof', canonical, await sha256(canonical))
@@ -297,7 +304,7 @@ try {
 
   if (wants('AT-NC-06')) {
     row('AT-NC-06', 'A registered block with no browser tool and an unknown block round-trip intact')
-    const quoteBefore = summary(agent.session.doc).blocks.Q
+    const listBefore = summary(agent.session.doc).blocks.L
     await focusEnd('A')
     await page.keyboard.type(' edited', { delay: 25 })
     agent.session.insertText('A', 0, '» ')
@@ -308,13 +315,13 @@ try {
     await openBrowser() // reopen: a fresh bootstrap from the server
     const reopened = await human.summary()
     step('the adjacent paragraph holds both edits after reopen', reopened.blocks.A?.text === '» Alpha block edited', reopened.blocks.A)
-    step('the quote (registered, no browser tool) is byte-identical', same(reopened.blocks.Q, quoteBefore), {
-      before: quoteBefore,
-      after: reopened.blocks.Q,
+    step('the list (registered, no browser tool) is byte-identical', same(reopened.blocks.L, listBefore), {
+      before: listBefore,
+      after: reopened.blocks.L,
     })
     step(
       'the browser shows it read-only',
-      (await page.locator('.ce-block[data-id="Q"] .page-unknown-block').count()) === 1,
+      (await page.locator('.ce-block[data-id="L"] .page-unknown-block').count()) === 1,
     )
     const probe = await openPeer(agentClient, documentId, 'probe')
     const heads = probe.session.heads()
@@ -413,6 +420,66 @@ try {
     await converge()
     const second = blockView(agent.session.doc, 'U').text
     step('second undo reverts "alpha" and still keeps " beta"', second === ' beta', second)
+  }
+
+  // ------------------------------------------------------------ AT-NC-09
+
+  if (wants('AT-NC-09')) {
+    row('AT-NC-09', 'Quote, code and divider: typed in the mounted editor, written by the agent, admitted and converged')
+    const caps = pageCapabilities(await agentClient.registration())
+    step(
+      'the served registration makes quote, code and divider editable here',
+      ['quote', 'code', 'divider'].every((kind) => caps.kinds.get(kind)?.editable === true),
+      ['quote', 'code', 'divider'].map((kind) => [kind, caps.kinds.get(kind)?.editable]),
+    )
+    const order = async () => (await human.summary()).order.map(([id]) => id)
+    const before = await order()
+    const dividerBefore = summary(agent.session.doc).blocks.D
+    step('the divider is drawn as a rule', (await page.locator('.ce-block[data-id="D"] hr').count()) === 1)
+
+    await focusEnd('Q')
+    await page.keyboard.type(' typed', { delay: 25 })
+    await converge()
+    step('the quote holds the typing on both peers', blockView(agent.session.doc, 'Q').text === 'Quoted words typed', blockView(agent.session.doc, 'Q').text)
+
+    await focusEnd('K')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('x + 1', { delay: 25 })
+    await converge()
+    const codeText = blockView(agent.session.doc, 'K').text
+    step('Enter in code wrote a line break inside the block', codeText === 'let x = 1\nx + 1', codeText)
+    step('and made no new block', same(await order(), before), { before, after: await order() })
+
+    agent.session.setAttrs('K', { language: 'typescript' }, caps)
+    agent.session.insertText('K', 0, '// agent\n')
+    await agent.push()
+    await until('the agent language change in the browser', async () => {
+      await human.sync()
+      return (await page.locator('.ce-block[data-id="K"] pre').getAttribute('data-language')) === 'typescript'
+    })
+    step(
+      'the browser shows the agent code edit',
+      (await human.summary()).blocks.K?.text === '// agent\nlet x = 1\nx + 1',
+      (await human.summary()).blocks.K,
+    )
+
+    agent.session.changeKind('C', 'quote', caps)
+    await agent.push()
+    await until('the agent conversion in the browser', async () => {
+      await human.sync()
+      return (await page.locator('.ce-block[data-id="C"] blockquote').count()) === 1
+    })
+    step('an agent conversion to quote is admitted and drawn', blockView(agent.session.doc, 'C').kind === 'quote')
+
+    await converge()
+    step('the divider is unchanged', same(summary(agent.session.doc).blocks.D, dividerBefore), {
+      before: dividerBefore,
+      after: summary(agent.session.doc).blocks.D,
+    })
+    browserLoads.push(await human.status())
+    await openBrowser()
+    const reopened = await human.summary()
+    step('after reopen the browser holds what the agent holds', same(reopened, summary(agent.session.doc)))
   }
 
   browserLoads.push(await human.status())

@@ -1,13 +1,33 @@
 // SOURCING: the Editor.js 2.31.7 block tool contract (`render`, `save`, `static toolbox`,
-// `static isReadOnlySupported`, `static contentless`). The paragraph tool is Editor.js's built-in one; these
-// are the two the page needs that Editor.js does not bundle.
+// `static isReadOnlySupported`, `static contentless`, `static enableLineBreaks`). The paragraph tool is
+// Editor.js's built-in one; these are the ones the page needs that Editor.js does not bundle. Each draws one
+// `contenteditable` element holding the block's text (or none, for a divider), so the binding reads and
+// patches every editable kind the same way.
+
+/** The Editor.js tool names this binding registers, one per page kind it edits. */
+export type EditorTool = 'paragraph' | 'header' | 'pageQuote' | 'pageCode' | 'pageDivider' | 'pageUnknown'
+
+const TOOL_FOR_KIND: Readonly<Record<string, EditorTool>> = {
+  paragraph: 'paragraph',
+  heading: 'header',
+  quote: 'pageQuote',
+  code: 'pageCode',
+  divider: 'pageDivider',
+}
 
 /** Editor.js tool name for a page kind. Everything a browser cannot edit is shown, kept and left alone. */
-export function toolFor(kind: string): 'paragraph' | 'header' | 'pageUnknown' {
-  if (kind === 'paragraph') return 'paragraph'
-  if (kind === 'heading') return 'header'
-  return 'pageUnknown'
+export function toolFor(kind: string): EditorTool {
+  return TOOL_FOR_KIND[kind] ?? 'pageUnknown'
 }
+
+/** The page kind a block the person made with this tool is created as (`pageUnknown` is never offered). */
+export function kindForTool(tool: string): string {
+  for (const [kind, name] of Object.entries(TOOL_FOR_KIND)) if (name === tool) return kind
+  return 'paragraph'
+}
+
+/** Whether a kind's text is literal: no marks are drawn, read or written (the registry declares none). */
+export const literalTool = (tool: string): boolean => tool === 'pageCode'
 
 interface HeadingData {
   text?: string
@@ -45,6 +65,145 @@ export class HeadingTool {
 
   save(element: HTMLElement): HeadingData {
     return { text: element.innerHTML, level: Number(element.dataset.level) }
+  }
+}
+
+interface QuoteData {
+  text?: string
+}
+
+/** A quote: one contenteditable `blockquote` holding the block's text and marks. */
+export class QuoteTool {
+  static get toolbox() {
+    return { title: 'Quote', icon: '<b>&ldquo;</b>' }
+  }
+
+  static get isReadOnlySupported() {
+    return true
+  }
+
+  static get conversionConfig() {
+    return { export: 'text', import: 'text' }
+  }
+
+  private readonly element: HTMLElement
+
+  constructor({ data, readOnly }: { data: QuoteData; readOnly?: boolean }) {
+    this.element = document.createElement('blockquote')
+    this.element.className = 'page-quote'
+    this.element.contentEditable = readOnly === true ? 'false' : 'true'
+    this.element.innerHTML = data.text ?? ''
+  }
+
+  render(): HTMLElement {
+    return this.element
+  }
+
+  save(element: HTMLElement): QuoteData {
+    return { text: element.innerHTML }
+  }
+}
+
+interface CodeData {
+  text?: string
+  language?: string | null
+}
+
+/**
+ * Code: one contenteditable `pre` of literal text. Enter writes a line break inside the block (Editor.js
+ * would otherwise start a new block), and the text carries no marks. `language` is the page's attribute,
+ * shown on the element and written by a controller (`setAttrs`), not typed into the text.
+ */
+export class CodeTool {
+  static get toolbox() {
+    return { title: 'Code', icon: '<b>{}</b>' }
+  }
+
+  static get isReadOnlySupported() {
+    return true
+  }
+
+  static get enableLineBreaks() {
+    return true
+  }
+
+  static get conversionConfig() {
+    return { export: 'text', import: 'text' }
+  }
+
+  private readonly element: HTMLElement
+
+  constructor({ data, readOnly }: { data: CodeData; readOnly?: boolean }) {
+    this.element = document.createElement('pre')
+    this.element.className = 'page-code'
+    this.element.contentEditable = readOnly === true ? 'false' : 'true'
+    this.element.spellcheck = false
+    this.element.style.whiteSpace = 'pre-wrap'
+    if (typeof data.language === 'string' && data.language !== '') this.element.dataset.language = data.language
+    this.element.innerHTML = data.text ?? ''
+    this.element.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      insertLineBreak(this.element)
+    })
+  }
+
+  render(): HTMLElement {
+    return this.element
+  }
+
+  save(element: HTMLElement): CodeData {
+    return { text: element.innerHTML, language: element.dataset.language ?? null }
+  }
+}
+
+/**
+ * Write a line break at the caret in `element`. `execCommand('insertText')` keeps the browser's own undo
+ * and input events; where it is absent or refuses, the break is inserted into the selection directly. The
+ * binding's DOM observer sees either as a change to this block.
+ */
+function insertLineBreak(element: HTMLElement): void {
+  const doc = element.ownerDocument
+  const command = (doc as Document & { execCommand?: Document['execCommand'] }).execCommand
+  if (typeof command === 'function' && command.call(doc, 'insertText', false, '\n')) return
+  const selection = doc.getSelection()
+  if (selection === null || selection.rangeCount === 0) return
+  const range = selection.getRangeAt(0)
+  if (!element.contains(range.startContainer)) return
+  range.deleteContents()
+  const node = doc.createTextNode('\n')
+  range.insertNode(node)
+  range.setStartAfter(node)
+  range.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
+/** A divider: a rule with no content. Nothing in it is editable; it moves, trashes and restores as a block. */
+export class DividerTool {
+  static get toolbox() {
+    return { title: 'Divider', icon: '<b>&mdash;</b>' }
+  }
+
+  static get isReadOnlySupported() {
+    return true
+  }
+
+  static get contentless() {
+    return true
+  }
+
+  render(): HTMLElement {
+    const rule = document.createElement('div')
+    rule.className = 'page-divider'
+    rule.contentEditable = 'false'
+    rule.append(document.createElement('hr'))
+    return rule
+  }
+
+  save(): Record<string, never> {
+    return {}
   }
 }
 

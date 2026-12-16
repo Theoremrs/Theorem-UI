@@ -35,6 +35,13 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
   controller's direct operation) patches the touched blocks in place and keeps the caret; a kind change
   replaces the block under its own id. Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z and Ctrl+Y redo. Kinds without
   a browser tool are shown read-only and never written.
+  - Editable kinds: paragraph, heading (`level`), quote (marks), code and divider. Code is literal: it is
+    drawn and read without marks (markup that reaches its DOM is written as text and drawn away), Enter
+    writes a line break inside the block, and `language` is an attribute a controller writes with
+    `setAttrs`, shown as `data-language`. A divider has no content; it is created, moved, trashed and
+    restored as a block. A block the person makes with a tool is created as that tool's kind (`kindForTool`).
+  - List and checklist are shown read-only until the page stores their items (and checklist flags) the
+    way the Loro session does (`theorem-doc-session` `blocks.rs`); that is a Rust page change first.
 - Splitting and joining blocks are not their own operations. Enter in the middle of a paragraph is a
   `deleteText` of the tail plus a `createBlock` of a new block holding it; Backspace at the start is an
   `insertText` into the block before plus a `trashBlock`. Both go through the session, as one undo step.
