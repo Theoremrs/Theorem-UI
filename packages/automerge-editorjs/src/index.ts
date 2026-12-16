@@ -5,6 +5,8 @@ export {
   PAGE_SCHEMA_VERSION,
   actorFor,
   blockView,
+  CHECKED_ATTR,
+  checkedFlags,
   createBlock,
   createPage,
   editText,
@@ -37,8 +39,31 @@ export {
   type Origin,
   type PageChange,
 } from './session.ts'
-export { fromElement, markEdits, normalize, textEdit, toHtml, type MarkEdit, type ParsedText } from './html.ts'
-export { CodeTool, DividerTool, HeadingTool, QuoteTool, UnknownBlockTool, kindForTool, literalTool, toolFor } from './tools.ts'
+export {
+  fromElement,
+  fromItems,
+  itemsHtml,
+  markEdits,
+  normalize,
+  textEdit,
+  toHtml,
+  type MarkEdit,
+  type ParsedItems,
+  type ParsedText,
+} from './html.ts'
+export {
+  ChecklistTool,
+  CodeTool,
+  DividerTool,
+  HeadingTool,
+  ListTool,
+  QuoteTool,
+  UnknownBlockTool,
+  itemsTool,
+  kindForTool,
+  literalTool,
+  toolFor,
+} from './tools.ts'
 export type { EditorTool } from './tools.ts'
 export {
   mountPage,
@@ -54,6 +79,7 @@ export {
   cursorOf,
   editorBlock,
   editorBlocks,
+  toolOf,
   projectPage,
   type EditorBlock,
   type Hydration,

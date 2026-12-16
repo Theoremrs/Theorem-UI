@@ -187,13 +187,13 @@ try {
     createBlock(d, 'blk_b', { kind: 'paragraph', text: 'Bravo text' }, null, { at: 'last' })
     createBlock(d, 'C', { kind: 'paragraph', text: 'Charlie' }, null, { at: 'last' })
     // A registered kind this binding has no tool for yet: shown read-only and kept byte-identical.
-    createBlock(d, 'L', { kind: 'list', text: 'a list item\nno browser tool edits', attrs: { style: 'unordered' } }, null, {
-      at: 'last',
-    })
+    createBlock(d, 'E', { kind: 'embed', attrs: { url: 'https://example.test/no-browser-tool' } }, null, { at: 'last' })
     createBlock(d, 'U', { kind: 'paragraph', text: '' }, null, { at: 'last' })
     createBlock(d, 'Q', { kind: 'quote', text: 'Quoted words' }, null, { at: 'last' })
     createBlock(d, 'K', { kind: 'code', text: 'let x = 1', attrs: { language: 'rust' } }, null, { at: 'last' })
     createBlock(d, 'D', { kind: 'divider' }, null, { at: 'last' })
+    createBlock(d, 'LI', { kind: 'list', text: 'one\ntwo', attrs: { style: 'unordered' } }, null, { at: 'last' })
+    createBlock(d, 'T', { kind: 'checklist', text: 'task a\ntask b' }, null, { at: 'last' })
   })
   const canonical = A.save(founding)
   const created = await agentClient.create('Pages slice proof', canonical, await sha256(canonical))
@@ -304,7 +304,7 @@ try {
 
   if (wants('AT-NC-06')) {
     row('AT-NC-06', 'A registered block with no browser tool and an unknown block round-trip intact')
-    const listBefore = summary(agent.session.doc).blocks.L
+    const embedBefore = summary(agent.session.doc).blocks.E
     await focusEnd('A')
     await page.keyboard.type(' edited', { delay: 25 })
     agent.session.insertText('A', 0, '» ')
@@ -315,13 +315,13 @@ try {
     await openBrowser() // reopen: a fresh bootstrap from the server
     const reopened = await human.summary()
     step('the adjacent paragraph holds both edits after reopen', reopened.blocks.A?.text === '» Alpha block edited', reopened.blocks.A)
-    step('the list (registered, no browser tool) is byte-identical', same(reopened.blocks.L, listBefore), {
-      before: listBefore,
-      after: reopened.blocks.L,
+    step('the embed (registered, no browser tool) is byte-identical', same(reopened.blocks.E, embedBefore), {
+      before: embedBefore,
+      after: reopened.blocks.E,
     })
     step(
       'the browser shows it read-only',
-      (await page.locator('.ce-block[data-id="L"] .page-unknown-block').count()) === 1,
+      (await page.locator('.ce-block[data-id="E"] .page-unknown-block').count()) === 1,
     )
     const probe = await openPeer(agentClient, documentId, 'probe')
     const heads = probe.session.heads()
@@ -425,12 +425,12 @@ try {
   // ------------------------------------------------------------ AT-NC-09
 
   if (wants('AT-NC-09')) {
-    row('AT-NC-09', 'Quote, code and divider: typed in the mounted editor, written by the agent, admitted and converged')
+    row('AT-NC-09', 'Quote, code, divider, list and checklist: typed in the mounted editor, written by the agent, admitted and converged')
     const caps = pageCapabilities(await agentClient.registration())
     step(
-      'the served registration makes quote, code and divider editable here',
-      ['quote', 'code', 'divider'].every((kind) => caps.kinds.get(kind)?.editable === true),
-      ['quote', 'code', 'divider'].map((kind) => [kind, caps.kinds.get(kind)?.editable]),
+      'the served registration makes quote, code, divider, list and checklist editable here',
+      ['quote', 'code', 'divider', 'list', 'checklist'].every((kind) => caps.kinds.get(kind)?.editable === true),
+      ['quote', 'code', 'divider', 'list', 'checklist'].map((kind) => [kind, caps.kinds.get(kind)?.editable]),
     )
     const order = async () => (await human.summary()).order.map(([id]) => id)
     const before = await order()
@@ -461,6 +461,40 @@ try {
       'the browser shows the agent code edit',
       (await human.summary()).blocks.K?.text === '// agent\nlet x = 1\nx + 1',
       (await human.summary()).blocks.K,
+    )
+
+    // A list: a new item typed after the last one is a new line of the block's text.
+    await page.click('.ce-block[data-id="LI"] li:last-child')
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('three', { delay: 25 })
+    await converge()
+    const listText = blockView(agent.session.doc, 'LI').text
+    step('a new list item is a new line on both peers', listText === 'one\ntwo\nthree', listText)
+    step('and made no new block', same(await order(), before), { before, after: await order() })
+    agent.session.setAttrs('LI', { style: 'ordered' }, caps)
+    await agent.push()
+    await until('the agent list style in the browser', async () => {
+      await human.sync()
+      return (await page.locator('.ce-block[data-id="LI"] ol').count()) === 1
+    })
+    step('an agent style change is admitted and drawn', true)
+
+    // A checklist: the person ticks the first item, then the agent the second. (The first write of a
+    // checklist's flags is one value: two first ticks made concurrently keep one side's. Later ticks are
+    // per item and merge; the package tests cover that.)
+    await page.click('.ce-block[data-id="T"] li:first-child .page-check')
+    await converge()
+    const personFlags = summary(agent.session.doc).blocks.T?.attrs?.checked
+    step('the person tick reaches the agent', same(personFlags, [true, false]), personFlags)
+    agent.session.setChecked('T', [true, true])
+    await agent.push()
+    await converge()
+    const flags = summary(agent.session.doc).blocks.T?.attrs?.checked
+    step('the agent tick is admitted and both stand', same(flags, [true, true]), flags)
+    step(
+      'the browser draws both boxes ticked',
+      same(await page.locator('.ce-block[data-id="T"] .page-check').evaluateAll((boxes) => boxes.map((b) => b.getAttribute('aria-checked'))), ['true', 'true']),
     )
 
     agent.session.changeKind('C', 'quote', caps)

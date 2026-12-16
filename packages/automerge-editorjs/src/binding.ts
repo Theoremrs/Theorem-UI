@@ -17,11 +17,23 @@
 // child of the one before it, otherwise it becomes the next sibling of the block before it.
 
 import type { PageChange, PageSession } from './session.ts'
-import { blockView, marksOf, outline } from './page.ts'
+import { blockView, checkedFlags, marksOf, outline } from './page.ts'
 import type { Placement } from './page.ts'
-import { fromElement, markEdits, textEdit, toHtml } from './html.ts'
-import { editorBlock } from './projection.ts'
-import { CodeTool, DividerTool, HeadingTool, QuoteTool, UnknownBlockTool, kindForTool, literalTool, toolFor } from './tools.ts'
+import { fromElement, fromItems, itemsHtml, markEdits, textEdit, toHtml } from './html.ts'
+import type { ParsedText } from './html.ts'
+import { editorBlock, toolOf } from './projection.ts'
+import {
+  ChecklistTool,
+  CodeTool,
+  DividerTool,
+  HeadingTool,
+  ListTool,
+  QuoteTool,
+  UnknownBlockTool,
+  itemsTool,
+  kindForTool,
+  literalTool,
+} from './tools.ts'
 
 interface BlockApiLike {
   readonly id: string
@@ -94,6 +106,10 @@ export interface PageBinding {
 /** The block's editable element, if its tool has one. */
 const editable = (holder: HTMLElement) => holder.querySelector<HTMLElement>('[contenteditable="true"]')
 
+/** A block's text and marks as the DOM shows them, read the way its tool draws them. */
+const readText = (tool: string, root: Node): ParsedText =>
+  itemsTool(tool) ? fromItems(root, tool === 'pageChecklist') : fromElement(root)
+
 function blockData(session: PageSession, id: string): { tool: string; data: Record<string, unknown> } {
   const { type, data } = editorBlock(blockView(session.doc, id), marksOf(session.doc, id))
   return { tool: type, data }
@@ -130,6 +146,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       pageQuote: { class: QuoteTool, inlineToolbar: true },
       pageCode: { class: CodeTool },
       pageDivider: { class: DividerTool },
+      pageList: { class: ListTool, inlineToolbar: true },
+      pageChecklist: { class: ChecklistTool, inlineToolbar: true },
       pageUnknown: { class: UnknownBlockTool },
     },
     onChange: (_api: unknown, event: MutationEventLike | MutationEventLike[]) => {
@@ -162,7 +180,14 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     }
   }
   const observer = new MutationObserver(absorb)
-  observer.observe(redactor, { childList: true, subtree: true, characterData: true })
+  // A checklist box flips an attribute, not text: watched too, so its flag is written like typing.
+  observer.observe(redactor, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['aria-checked'],
+  })
 
   /** Whether the DOM changed since the last flush, from the observer's marks alone. */
   const pendingEdits = (): boolean => {
@@ -219,12 +244,12 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     dirty.delete(id)
     const block = blocks.getById(id)
     if (block === null || !known(id)) return
-    const tool = toolFor(blockView(session.doc, id).kind)
+    const tool = toolOf(blockView(session.doc, id))
     if (tool === 'pageUnknown') return
     // A divider has no editable element: nothing in it to read.
     const element = editable(block.holder)
     if (element === null) return
-    const parsed = fromElement(element)
+    const parsed = readText(tool, element)
     const current = blockView(session.doc, id).text
     const edit = textEdit(current, parsed.text)
     if (edit !== null) {
@@ -243,6 +268,22 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       localStep()
       const linkLike = mark.name === 'link' || mark.name === 'mention' || mark.name === 'citation' || mark.name === 'reference'
       session.setMark(id, mark.start, mark.end, mark.name, mark.value, linkLike ? 'none' : 'after')
+    }
+    if (!itemsTool(tool)) return
+    const items = parsed as ReturnType<typeof fromItems>
+    if (tool === 'pageChecklist') {
+      const flags = checkedFlags(blockView(session.doc, id))
+      if (items.flags.some((flag, index) => flag !== (flags[index] ?? false))) {
+        localStep()
+        session.setChecked(id, items.flags)
+      }
+    }
+    // Markup a browser made that the page does not draw (content outside an item, an item split off
+    // without its box) is drawn the page's way, keeping the caret on the same text.
+    if (!items.canonical) {
+      const view = blockView(session.doc, id)
+      const flags = tool === 'pageChecklist' ? checkedFlags(view) : null
+      patchInPlace(element, itemsHtml(view.text, marksOf(session.doc, id), flags), id, tool)
     }
   }
 
@@ -388,7 +429,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       const sameShape =
         block.name === tool &&
         (tool !== 'header' || element?.dataset.level === String(data.level)) &&
-        (tool !== 'pageCode' || (element?.dataset.language ?? null) === (data.language ?? null))
+        (tool !== 'pageCode' || (element?.dataset.language ?? null) === (data.language ?? null)) &&
+        (tool !== 'pageList' || element?.dataset.style === data.style)
       if (block.name !== tool) {
         // A kind change: `update` keeps a block's tool, so the block is replaced in place under its own id.
         blocks.insert(tool, data, undefined, editorOrder().indexOf(id), false, true, id)
@@ -399,16 +441,16 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         void blocks.update(id, data).catch(report)
         continue
       }
-      patchInPlace(element, data.text as string, id)
+      patchInPlace(element, (itemsTool(tool) ? data.html : data.text) as string, id, tool)
     }
   }
 
   /** Replace a contenteditable's markup and put the caret back where the person's text is. */
-  function patchInPlace(element: HTMLElement, html: string, id: string): void {
+  function patchInPlace(element: HTMLElement, html: string, id: string, tool: string): void {
     if (element.innerHTML === html) return
-    const caret = caretOffset(element)
+    const caret = caretOffset(element, tool)
     // The text before the patch matters only for moving a caret that is in this block.
-    const before = caret === null ? '' : fromElement(element).text
+    const before = caret === null ? '' : readText(tool, element).text
     element.innerHTML = html
     if (caret === null) return
     const after = blockView(session.doc, id).text
@@ -416,7 +458,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     let at = caret
     if (edit !== null && caret >= edit.index + edit.remove) at = caret + edit.insert.length - edit.remove
     else if (edit !== null && caret > edit.index) at = edit.index + edit.insert.length
-    placeCaret(element, Math.max(0, Math.min(at, after.length)))
+    placeCaret(element, Math.max(0, Math.min(at, after.length)), tool)
   }
 
   // The DOM already shows what a flush wrote. Every other change (remote, undo, redo, and a local
@@ -450,6 +492,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     else session.undo()
   }
   holder.addEventListener('keydown', onKey, true)
+  // A checklist box is a discrete action: written now, not on the next reported edit.
+  const onCheck = () => flush(true)
+  holder.addEventListener('page-check', onCheck)
   paintDepths()
 
   return {
@@ -460,6 +505,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     destroy() {
       observer.disconnect()
       holder.removeEventListener('keydown', onKey, true)
+      holder.removeEventListener('page-check', onCheck)
       unsubscribe()
       unsubscribeBeforeRemote()
       editor.destroy()
@@ -467,8 +513,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   }
 }
 
-/** The caret's offset in `element`'s text, in the units `fromElement` counts, or null when it is elsewhere. */
-function caretOffset(element: HTMLElement): number | null {
+/** The caret's offset in `element`'s text, in the units its reader counts, or null when it is elsewhere. */
+function caretOffset(element: HTMLElement, tool: string): number | null {
   const selection = element.ownerDocument.getSelection()
   if (selection === null || selection.rangeCount === 0) return null
   const range = selection.getRangeAt(0)
@@ -479,10 +525,23 @@ function caretOffset(element: HTMLElement): number | null {
   const fragment = probe.cloneContents()
   const holder = element.ownerDocument.createElement('div')
   holder.append(fragment)
-  return fromElement(holder).text.length
+  return readText(tool, holder).text.length
 }
 
-function placeCaret(element: HTMLElement, offset: number): void {
+function placeCaret(element: HTMLElement, offset: number, tool: string): void {
+  if (itemsTool(tool)) {
+    // Lines are items: find the item the offset falls in, then the offset within its text.
+    const items = [...element.children].filter((child): child is HTMLElement => child.tagName === 'LI')
+    let remaining = offset
+    for (const [index, item] of items.entries()) {
+      const length = fromElement(item).text.length
+      if (remaining <= length || index === items.length - 1) {
+        placeCaret(item, Math.min(remaining, length), 'paragraph')
+        return
+      }
+      remaining -= length + 1
+    }
+  }
   const doc = element.ownerDocument
   let remaining = offset
   const walker = doc.createTreeWalker(element, 4 /* SHOW_TEXT */)

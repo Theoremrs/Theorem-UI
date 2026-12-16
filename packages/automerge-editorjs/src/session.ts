@@ -27,7 +27,9 @@ import type {
 } from './page.ts'
 import {
   blockView,
+  checkedFlags,
   createBlock,
+  draftFlags,
   editText,
   marksOf,
   moveBlock,
@@ -37,6 +39,7 @@ import {
   setKind,
   setMark,
   trashBlock,
+  writeFlags,
 } from './page.ts'
 import type { PageCapabilities } from './capabilities.ts'
 import { PageEditError, checkAttrs, conversionFor } from './capabilities.ts'
@@ -592,6 +595,46 @@ export class PageSession {
         blocks: [id],
         structure: false,
         redo: () => (untouched ? (session) => session.changeKind(id, kind, capabilities, attrs) : null),
+      }
+    })
+    this.closeGroup()
+  }
+
+  /**
+   * Set a checklist's per-line flags (storage of its `items`, which the registration declares editable),
+   * as one undo step. `flags` is read against the block's lines: missing entries are unchecked, extra
+   * ones are ignored. Undo puts back each flag this step changed that nobody has changed since.
+   */
+  setChecked(id: string, flags: readonly boolean[]): void {
+    const view = blockView(this.current, id)
+    if (view.kind !== 'checklist') {
+      throw new PageEditError('field_not_editable', `${view.kind} has no checked items`)
+    }
+    const before = checkedFlags(view)
+    const next = before.map((_, index) => flags[index] === true)
+    const changed = next.flatMap((flag, index) => (flag === before[index] ? [] : [index]))
+    if (changed.length === 0) return
+    this.closeGroup()
+    this.local('set checked', (d) => writeFlags(d, id, next), { blocks: new Set([id]), structure: false })
+    this.record((doc) => {
+      const now = checkedFlags(blockView(doc, id))
+      const ours = changed.filter((index) => now[index] === next[index])
+      return {
+        apply: (draft) => {
+          const current = draftFlags(draft, id)
+          for (const index of ours) if (index < current.length) current[index] = before[index] as boolean
+          writeFlags(draft, id, current)
+        },
+        blocks: [id],
+        structure: false,
+        redo: () =>
+          ours.length === 0
+            ? null
+            : (session) => {
+                const flagsNow = checkedFlags(blockView(session.doc, id))
+                for (const index of ours) if (index < flagsNow.length) flagsNow[index] = next[index] as boolean
+                session.setChecked(id, flagsNow)
+              },
       }
     })
     this.closeGroup()

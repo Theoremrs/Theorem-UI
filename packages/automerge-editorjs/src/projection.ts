@@ -24,10 +24,10 @@
 
 import * as A from '@automerge/automerge'
 import type { BlockView, MarkSpan, PageDocument } from './page.ts'
-import { blockView, loadPage, marksOf, outline } from './page.ts'
+import { blockView, checkedFlags, loadPage, marksOf, outline } from './page.ts'
 import { PageSession, decodeHeads, encodeHeads } from './session.ts'
-import { toHtml } from './html.ts'
-import { toolFor, type EditorTool } from './tools.ts'
+import { itemsHtml, toHtml } from './html.ts'
+import { itemsTool, toolFor, type EditorTool } from './tools.ts'
 
 export const PROJECTION_FORMAT = 'theorem.page.projection/1'
 
@@ -76,10 +76,27 @@ export function projectPage(doc: PageDocument): PageProjection {
   }
 }
 
+/**
+ * The tool a block is drawn with. A list or checklist that carries a stored `items` attribute (an earlier
+ * conversion wrote one; the page codec reads it before the text's lines) is shown read-only: editing its
+ * lines would not change what readers see.
+ */
+export function toolOf(view: BlockView): EditorTool {
+  const tool = toolFor(view.kind)
+  return itemsTool(tool) && view.attrs.items !== undefined ? 'pageUnknown' : tool
+}
+
 /** One block as Editor.js renders it. The binding uses the same mapping, so both paint the same DOM. */
 export function editorBlock(view: BlockView, marks: MarkSpan[]): EditorBlock {
-  const type = toolFor(view.kind)
+  const type = toolOf(view)
   if (type === 'pageDivider') return { id: view.id, type, data: {} }
+  if (type === 'pageList') {
+    const style = view.attrs.style === 'ordered' ? 'ordered' : 'unordered'
+    return { id: view.id, type, data: { html: itemsHtml(view.text, marks, null), style } }
+  }
+  if (type === 'pageChecklist') {
+    return { id: view.id, type, data: { html: itemsHtml(view.text, marks, checkedFlags(view)) } }
+  }
   // Code is literal: drawn without marks (the registry declares none, and a conversion to code clears them).
   if (type === 'pageCode') {
     const language = typeof view.attrs.language === 'string' ? view.attrs.language : null

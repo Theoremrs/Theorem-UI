@@ -378,6 +378,47 @@ export function setAttr(draft: PageRoot, id: string, name: string, value: unknow
   else block.attrs[name] = automergeValue(value)
 }
 
+/** The attribute a checklist keeps its per-line flags in (`theorem-doc-session` `page::CHECKED_ATTR`). */
+export const CHECKED_ATTR = 'checked'
+
+const flagsFor = (text: string, stored: unknown): boolean[] => {
+  const list = Array.isArray(stored) ? (stored as unknown[]) : []
+  const lines = text.length === 0 ? 0 : text.split('\n').length
+  return Array.from({ length: lines }, (_, index) => list[index] === true)
+}
+
+/** A checklist's flag for each line of its text (false where none is stored). */
+export const checkedFlags = (view: BlockView): boolean[] => flagsFor(view.text, view.attrs[CHECKED_ATTR])
+
+/** The same, read inside a change. */
+export function draftFlags(draft: PageRoot, id: string): boolean[] {
+  const block = draft.blocks[id]
+  if (block === undefined) throw new Error(`block ${id} is not in the page`)
+  return flagsFor(String(block.richText), block.attrs[CHECKED_ATTR])
+}
+
+/**
+ * Write a checklist's flags. Only the flags that differ are written, each in place in the stored list, so
+ * two people ticking different items both keep their tick. The list's first write is one value: two
+ * concurrent first ticks keep one side's. Nothing is written while every flag is false and none is
+ * stored (the shape a conversion writes).
+ */
+export function writeFlags(draft: PageRoot, id: string, flags: readonly boolean[]): void {
+  const block = draft.blocks[id]
+  if (block === undefined) throw new Error(`block ${id} is not in the page`)
+  const stored = block.attrs[CHECKED_ATTR]
+  if (!Array.isArray(stored)) {
+    if (flags.some((flag) => flag)) block.attrs[CHECKED_ATTR] = [...flags]
+    return
+  }
+  const list = stored as boolean[]
+  for (let index = 0; index < flags.length; index += 1) {
+    if (index >= list.length) list.push(flags[index] as boolean)
+    else if (list[index] !== flags[index]) list[index] = flags[index] as boolean
+  }
+  if (list.length > flags.length) list.splice(flags.length, list.length - flags.length)
+}
+
 /** Park a block out of reading order. Pages never hard-delete: admission refuses a removed block. */
 export function trashBlock(draft: PageRoot, id: string, at: string): void {
   const block = draft.blocks[id]

@@ -5,7 +5,15 @@
 // patches every editable kind the same way.
 
 /** The Editor.js tool names this binding registers, one per page kind it edits. */
-export type EditorTool = 'paragraph' | 'header' | 'pageQuote' | 'pageCode' | 'pageDivider' | 'pageUnknown'
+export type EditorTool =
+  | 'paragraph'
+  | 'header'
+  | 'pageQuote'
+  | 'pageCode'
+  | 'pageDivider'
+  | 'pageList'
+  | 'pageChecklist'
+  | 'pageUnknown'
 
 const TOOL_FOR_KIND: Readonly<Record<string, EditorTool>> = {
   paragraph: 'paragraph',
@@ -13,6 +21,8 @@ const TOOL_FOR_KIND: Readonly<Record<string, EditorTool>> = {
   quote: 'pageQuote',
   code: 'pageCode',
   divider: 'pageDivider',
+  list: 'pageList',
+  checklist: 'pageChecklist',
 }
 
 /** Editor.js tool name for a page kind. Everything a browser cannot edit is shown, kept and left alone. */
@@ -28,6 +38,9 @@ export function kindForTool(tool: string): string {
 
 /** Whether a kind's text is literal: no marks are drawn, read or written (the registry declares none). */
 export const literalTool = (tool: string): boolean => tool === 'pageCode'
+
+/** Whether a tool draws the block's text as one `<li>` per line (`html.ts` `itemsHtml`/`fromItems`). */
+export const itemsTool = (tool: string): boolean => tool === 'pageList' || tool === 'pageChecklist'
 
 interface HeadingData {
   text?: string
@@ -178,6 +191,107 @@ function insertLineBreak(element: HTMLElement): void {
   range.collapse(true)
   selection.removeAllRanges()
   selection.addRange(range)
+}
+
+interface ListData {
+  html?: string
+  style?: string | null
+}
+
+/**
+ * A list: one contenteditable `<ul>` or `<ol>` whose `<li>`s are the lines of the block's text. Enter is
+ * the browser's own (a new item), not a new block. `style` (`ordered`/`unordered`) is the page's
+ * attribute, written by a controller (`setAttrs`); a change of style redraws the block.
+ */
+export class ListTool {
+  static get toolbox() {
+    return { title: 'List', icon: '<b>&bull;</b>' }
+  }
+
+  static get isReadOnlySupported() {
+    return true
+  }
+
+  static get enableLineBreaks() {
+    return true
+  }
+
+  private readonly element: HTMLElement
+
+  constructor({ data, readOnly }: { data: ListData; readOnly?: boolean }) {
+    const style = data.style === 'ordered' ? 'ordered' : 'unordered'
+    this.element = document.createElement(style === 'ordered' ? 'ol' : 'ul')
+    this.element.className = 'page-list'
+    this.element.dataset.style = style
+    this.element.contentEditable = readOnly === true ? 'false' : 'true'
+    this.element.innerHTML = data.html ?? '<li><br></li>'
+  }
+
+  render(): HTMLElement {
+    return this.element
+  }
+
+  save(element: HTMLElement): ListData {
+    return { html: element.innerHTML, style: element.dataset.style ?? null }
+  }
+}
+
+interface ChecklistData {
+  html?: string
+}
+
+/**
+ * A checklist: a list whose `<li>`s each start with a check box (`.page-check`, not editable). Clicking
+ * one flips it and announces `page-check` (bubbling) so the binding writes the flag at once; the flag
+ * read back is the box's `aria-checked`, so an item a browser split off without a box reads unchecked
+ * and is drawn with one.
+ */
+export class ChecklistTool {
+  static get toolbox() {
+    return { title: 'Checklist', icon: '<b>&#9745;</b>' }
+  }
+
+  static get isReadOnlySupported() {
+    return true
+  }
+
+  static get enableLineBreaks() {
+    return true
+  }
+
+  private readonly element: HTMLElement
+
+  constructor({ data, readOnly }: { data: ChecklistData; readOnly?: boolean }) {
+    this.element = document.createElement('ul')
+    this.element.className = 'page-checklist'
+    this.element.contentEditable = readOnly === true ? 'false' : 'true'
+    this.element.innerHTML =
+      data.html ??
+      '<li data-checked="false"><span class="page-check" contenteditable="false" role="checkbox" aria-checked="false"></span><br></li>'
+    if (readOnly === true) return
+    // The caret stays where it was: pressing a box is not a click into the text.
+    this.element.addEventListener('mousedown', (event) => {
+      if ((event.target as Element | null)?.closest?.('.page-check')) event.preventDefault()
+    })
+    this.element.addEventListener('click', (event) => {
+      const box = (event.target as Element | null)?.closest?.<HTMLElement>('.page-check')
+      if (box === null || box === undefined || !this.element.contains(box)) return
+      event.preventDefault()
+      const checked = box.getAttribute('aria-checked') !== 'true'
+      box.setAttribute('aria-checked', String(checked))
+      const item = box.closest<HTMLElement>('li')
+      if (item !== null) item.dataset.checked = String(checked)
+      this.element.dispatchEvent(new CustomEvent('page-check', { bubbles: true }))
+    })
+  }
+
+  render(): HTMLElement {
+    return this.element
+  }
+
+  save(element: HTMLElement): ChecklistData {
+    return { html: element.innerHTML }
+  }
 }
 
 /** A divider: a rule with no content. Nothing in it is editable; it moves, trashes and restores as a block. */

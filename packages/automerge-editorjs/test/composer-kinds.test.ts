@@ -1,4 +1,4 @@
-// Quote, code and divider in the mounted binding, against the real block registration the native route
+// Quote, code, divider, list and checklist in the mounted binding, against the real block registration the native route
 // serves: each renders from the page, a person's DOM edit lands as page text (and marks where the kind has
 // them), a remote change is drawn, a block the person makes with the tool is created as that kind, and a
 // controller's conversion is one undo step. Modelled on the heading coverage in binding/session-ops tests.
@@ -69,13 +69,15 @@ describe('capabilities', () => {
       value: 'text',
       required: false,
     })
-    // List and checklist still wait on the page's item storage: shown, kept, not edited.
-    expect(caps.kinds.get('list')?.editable).toBe(false)
-    expect(caps.kinds.get('checklist')?.editable).toBe(false)
+    for (const kind of ['list', 'checklist']) expect(caps.kinds.get(kind)?.editable).toBe(true)
+    // A registered kind with no tool here is shown, kept and not edited.
+    expect(caps.kinds.get('embed')?.editable).toBe(false)
   })
 
   test('every tool maps back to its kind', () => {
-    for (const kind of ['paragraph', 'heading', 'quote', 'code', 'divider']) expect(kindForTool(toolFor(kind))).toBe(kind)
+    for (const kind of ['paragraph', 'heading', 'quote', 'code', 'divider', 'list', 'checklist']) {
+      expect(kindForTool(toolFor(kind))).toBe(kind)
+    }
   })
 })
 
