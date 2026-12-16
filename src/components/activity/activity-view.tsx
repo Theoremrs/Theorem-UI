@@ -467,7 +467,7 @@ function ActivityCompact({
         ref={surfaceRef}
         data-truncated-circle=""
         style={clipPath ? { clipPath } : undefined}
-        className={cn('overflow-hidden bg-term', !clipPath && 'rounded-[10px]')}
+        className={cn('overflow-hidden bg-term-canvas', !clipPath && 'rounded-[10px]')}
       >
       <NativeActivityDrawer
         items={shown}
@@ -566,6 +566,10 @@ export function ActivityView({
         region.current?.querySelector<HTMLElement>(
           '[aria-pressed="true"][data-activity-row]',
         ) ??
+        // Opened onto work there is no row: the header's first control, not the resize edge.
+        region.current?.querySelector<HTMLElement>(
+          'header [data-activity-chrome]:not(:disabled)',
+        ) ??
         region.current?.querySelector<HTMLElement>('[data-activity-chrome]')
       target?.focus({ preventScroll: true })
     }
@@ -663,7 +667,7 @@ export function ActivityView({
         // Activity opens above an already visible terminal drawer. A lifted shadow, not an
         // outline, sets it off the sheet.
         'absolute z-40 flex flex-col text-term-ink',
-        placement !== 'right' && 'overflow-hidden bg-term shadow-(--shadow-terminal-lift)',
+        placement !== 'right' && 'overflow-hidden bg-term-canvas shadow-(--shadow-terminal-lift)',
         placement === 'bottom' && 'inset-x-(--sheet-inset) rounded-xl',
         placement === 'right' && 'top-(--sheet-inset) end-(--sheet-inset)',
         placement === 'full' && 'top-(--sheet-inset) inset-x-(--sheet-inset) rounded-lg',
@@ -674,7 +678,7 @@ export function ActivityView({
       {placement === 'right' && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 rounded-[14px] bg-term shadow-(--shadow-terminal-lift)"
+          className="pointer-events-none absolute inset-0 rounded-[14px] bg-term-canvas shadow-(--shadow-terminal-lift)"
         />
       )}
       {placement !== 'full' && (
@@ -691,7 +695,7 @@ export function ActivityView({
         style={placement === 'right' && rightClipPath ? { clipPath: rightClipPath } : undefined}
         className={cn(
           'relative flex min-h-0 flex-1 flex-col',
-          placement === 'right' && 'overflow-hidden bg-term',
+          placement === 'right' && 'overflow-hidden bg-term-canvas',
           placement === 'right' && !rightClipPath && 'rounded-xl',
         )}
       >

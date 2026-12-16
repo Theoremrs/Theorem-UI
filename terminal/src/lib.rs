@@ -2689,6 +2689,9 @@ fn tool_row_extra(
 struct App {
     tabbed: bool,
     read_only: bool,
+    /// No header bar: a host that names the work itself (the activity drawer) shows only the
+    /// transcript.
+    bare: bool,
     sessions: Vec<Session>,
     active: usize,
     focused: bool,
@@ -2716,6 +2719,7 @@ impl App {
         Self {
             tabbed,
             read_only: false,
+            bare: false,
             sessions: Vec::new(),
             active: 0,
             focused: false,
@@ -2782,7 +2786,7 @@ impl App {
             .get(self.active)
             .is_some_and(|session| !session.snapshot.references.is_empty());
         let [header, body, status, references, prompt] = Layout::vertical([
-            Constraint::Length(2),
+            Constraint::Length(if self.bare { 0 } else { 2 }),
             Constraint::Fill(1),
             Constraint::Length(1),
             Constraint::Length(u16::from(referenced)),
@@ -2790,22 +2794,24 @@ impl App {
         ])
         .areas(area);
 
-        let block = Block::new()
-            .borders(Borders::BOTTOM)
-            .border_style(Style::new().fg(palette().line));
-        let bar = block.inner(header);
-        frame.render_widget(block, header);
-        // The bar's last columns stay clear for the page's close button.
-        if self.tabbed {
-            self.draw_tabs(
-                frame,
-                Rect {
-                    width: bar.width.saturating_sub(CLOSE_COLUMNS),
-                    ..bar
-                },
-            );
-        } else if let Some(session) = self.sessions.get(self.active) {
-            frame.render_widget(session.header(), bar);
+        if !self.bare {
+            let block = Block::new()
+                .borders(Borders::BOTTOM)
+                .border_style(Style::new().fg(palette().line));
+            let bar = block.inner(header);
+            frame.render_widget(block, header);
+            // The bar's last columns stay clear for the page's close button.
+            if self.tabbed {
+                self.draw_tabs(
+                    frame,
+                    Rect {
+                        width: bar.width.saturating_sub(CLOSE_COLUMNS),
+                        ..bar
+                    },
+                );
+            } else if let Some(session) = self.sessions.get(self.active) {
+                frame.render_widget(session.header(), bar);
+            }
         }
 
         self.cursor = None;
@@ -3182,6 +3188,11 @@ impl TerminalHandle {
     /// Draw the transcript without a prompt or input cursor.
     pub fn set_read_only(&self, read_only: bool) {
         self.app.borrow_mut().read_only = read_only;
+    }
+
+    /// Draw no header bar, for a host whose own header already names the work.
+    pub fn set_bare(&self, bare: bool) {
+        self.app.borrow_mut().bare = bare;
     }
 
     /// Handles a keydown; true when the terminal used it.

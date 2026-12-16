@@ -33,6 +33,29 @@ const sourceWord: Record<ActivityEntry['source'], string> = {
   delegation: 'Delegated run',
 }
 
+/**
+ * The state as the drawer marks it: a glyph that differs by shape as well as color, so it reads
+ * without color (UI-01). The words stay in each control's accessible name.
+ */
+function statusTone(item: ArrangedItem) {
+  if (!item.listed) return 'quiet'
+  switch (item.entry.execution) {
+    case 'running':
+    case 'starting':
+    case 'queued':
+      return 'active'
+    case 'waiting':
+      return 'waiting'
+    case 'failed':
+    case 'interrupted':
+      return 'failed'
+    case 'succeeded':
+      return 'done'
+    default:
+      return 'quiet'
+  }
+}
+
 type Props = {
   items: ArrangedItem[]
   selected: ArrangedItem | undefined
@@ -206,14 +229,15 @@ export function NativeActivityDrawer(p: Props) {
       key: item.entry.key,
       label: item.entry.label,
       state: p.statusFor(item),
+      tone: statusTone(item),
       excerpt: location(item.entry),
       selected: item.entry.key === selected?.key,
     })),
     selected: selected && {
       label: selected.label,
       state: p.selected ? p.statusFor(p.selected) : '',
+      tone: p.selected ? statusTone(p.selected) : 'quiet',
       source: location(selected),
-      detail: p.selected?.listed ? selected.detail : undefined,
       message: p.workMessage,
       canMoveUp: p.selectedIndex > 0,
       canMoveDown: p.selectedIndex >= 0 && p.selectedIndex < p.items.length - 1,

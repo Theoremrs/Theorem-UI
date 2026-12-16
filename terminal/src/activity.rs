@@ -10,6 +10,8 @@ struct ActivityRow {
     key: String,
     label: String,
     state: String,
+    #[serde(default)]
+    tone: String,
     excerpt: Option<String>,
     selected: bool,
 }
@@ -43,9 +45,9 @@ struct Identity {
 #[serde(rename_all = "camelCase")]
 struct Selected {
     label: String,
-    /// The state in words, as its index row says it.
+    /// The state's mark (`mark`); the page's accessible name carries the words.
     #[serde(default)]
-    state: String,
+    tone: String,
     source: String,
     message: Option<String>,
     can_move_up: bool,
@@ -117,7 +119,7 @@ impl Paint<'_, '_> {
             theme.ink
         };
         // One ground for the whole drawer: a control is told by its brackets and ink, not a band.
-        self.text(rect, text, foreground, theme.bg);
+        self.text(rect, text, foreground, theme.canvas());
         if rect.width > 0 && rect.height > 0 {
             self.layout.controls.push(Control {
                 bounds: self.bounds(rect),
@@ -140,15 +142,26 @@ fn control(action: &str, label: &str, group: &'static str) -> Control {
     }
 }
 
+/// A state's mark: shape and color both differ, so it reads without color (UI-01). The words
+/// stay in the page's accessible names.
+fn mark(theme: &Palette, tone: &str) -> Span<'static> {
+    let (glyph, color) = match tone {
+        "active" => ("●", theme.sage),
+        "waiting" => ("◐", theme.gold),
+        "failed" => ("✕", theme.error),
+        "done" => ("✓", theme.muted),
+        _ => ("○", theme.muted),
+    };
+    Span::styled(glyph, Style::new().fg(color))
+}
+
 /// The cells a single-line label takes.
 fn cells(text: &str) -> u16 {
     u16::try_from(Line::raw(text).width()).unwrap_or(u16::MAX)
 }
 
-/// One line: the selected work's name and state on the left, the drawer's few controls on the
-/// right. No title of its own and no scope row: the work is the heading (DR-02).
-fn draw_header(paint: &mut Paint<'_, '_>, rect: Rect, drawer: &Drawer, finder: bool) {
-    let theme = paint.theme;
+/// The drawer's few controls, as they read and act.
+fn header_tools(drawer: &Drawer, finder: bool) -> Vec<(String, Control)> {
     let mut tools: Vec<(String, Control)> = Vec::new();
     if drawer.selected.is_some() && !finder {
         tools.push((
@@ -218,23 +231,18 @@ fn draw_header(paint: &mut Paint<'_, '_>, rect: Rect, drawer: &Drawer, finder: b
         " [×]".into(),
         control("close", "Close agent activity", "header"),
     ));
-    let areas = Layout::horizontal(
-        std::iter::once(Constraint::Fill(1)).chain(
-            tools
-                .iter()
-                .map(|(text, _)| Constraint::Length(cells(text))),
-        ),
-    )
-    .split(rect);
-    let title = match &drawer.selected {
+    tools
+}
+
+/// The selected work's mark, name and source; with nothing selected, what to do.
+fn header_title(theme: &Palette, drawer: &Drawer) -> Line<'static> {
+    match &drawer.selected {
         Some(selected) => Line::from(vec![
+            Span::raw(" "),
+            mark(theme, &selected.tone),
             Span::styled(
                 format!(" {}", escaped(&selected.label)),
                 Style::new().fg(theme.heading),
-            ),
-            Span::styled(
-                format!("  {}", escaped(&selected.state)),
-                Style::new().fg(theme.muted),
             ),
             Span::styled(
                 format!("  · {}", escaped(&selected.source)),
@@ -249,10 +257,45 @@ fn draw_header(paint: &mut Paint<'_, '_>, rect: Rect, drawer: &Drawer, finder: b
             },
             Style::new().fg(theme.heading),
         ),
+    }
+}
+
+/// The header's rows: one, or two when the title and the controls do not fit beside each other
+/// (a right drawer), so the work's name is never cut to make room for its controls.
+fn header_rows(theme: &Palette, drawer: &Drawer, finder: bool, width: u16) -> u16 {
+    let tools: u16 = header_tools(drawer, finder)
+        .iter()
+        .map(|(text, _)| cells(text))
+        .sum();
+    let title = u16::try_from(header_title(theme, drawer).width()).unwrap_or(u16::MAX);
+    if title.saturating_add(tools) > width {
+        2
+    } else {
+        1
+    }
+}
+
+/// The selected work's name on the left, the drawer's few controls on the right, or below it when
+/// they do not fit. No title of its own and no scope row: the work is the heading (DR-02).
+fn draw_header(paint: &mut Paint<'_, '_>, rect: Rect, drawer: &Drawer, finder: bool) {
+    let theme = paint.theme;
+    let tools = header_tools(drawer, finder);
+    let [title_row, tools_row] = if rect.height > 1 {
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(rect)
+    } else {
+        [rect, rect]
     };
+    let areas = Layout::horizontal(
+        std::iter::once(Constraint::Fill(1)).chain(
+            tools
+                .iter()
+                .map(|(text, _)| Constraint::Length(cells(text))),
+        ),
+    )
+    .split(tools_row);
     paint.frame.render_widget(
-        Paragraph::new(title).style(Style::new().bg(theme.bg)),
-        areas[0],
+        Paragraph::new(header_title(&theme, drawer)).style(Style::new().bg(theme.canvas())),
+        if rect.height > 1 { title_row } else { areas[0] },
     );
     for ((text, part), area) in tools.into_iter().zip(areas.iter().skip(1)) {
         paint.control(*area, &text, part);
@@ -270,7 +313,7 @@ fn draw_index(paint: &mut Paint<'_, '_>, area: Rect, drawer: &Drawer, scroll: us
                 " Nothing working here now."
             },
             theme.muted,
-            theme.bg,
+            theme.canvas(),
         );
         return 0;
     }
@@ -288,34 +331,29 @@ fn draw_index(paint: &mut Paint<'_, '_>, area: Rect, drawer: &Drawer, scroll: us
         let [name, action] =
             Layout::horizontal([Constraint::Fill(1), Constraint::Length(area.width.min(10))])
                 .areas(row_rect);
-        let mut lines = vec![
-            Line::styled(
-                format!(
-                    "{} {}",
-                    if row.selected { "›" } else { " " },
-                    escaped(&row.label)
-                ),
+        let mut lines = vec![Line::from(vec![
+            Span::raw(if row.selected { "› " } else { "  " }),
+            mark(&theme, &row.tone),
+            Span::styled(
+                format!(" {}", escaped(&row.label)),
                 Style::new().fg(if row.selected {
                     theme.accent
                 } else {
                     theme.ink
                 }),
             ),
-            Line::styled(
-                format!("  {}", escaped(&row.state)),
-                Style::new().fg(theme.muted),
-            ),
-        ];
+        ])];
         if let Some(excerpt) = &row.excerpt {
             lines.push(Line::styled(
-                format!("  {}", escaped(excerpt)),
+                format!("    {}", escaped(excerpt)),
                 Style::new().fg(theme.muted),
             ));
         }
         // The selected row is told by its › and accent ink, on the same ground as the rest.
-        paint
-            .frame
-            .render_widget(Paragraph::new(lines).style(Style::new().bg(theme.bg)), name);
+        paint.frame.render_widget(
+            Paragraph::new(lines).style(Style::new().bg(theme.canvas())),
+            name,
+        );
         paint.control(
             action,
             " Open work ",
@@ -344,7 +382,7 @@ fn draw_work(paint: &mut Paint<'_, '_>, rect: Rect, selected: &Selected) {
     let theme = paint.theme;
     paint.layout.work = paint.bounds(rect);
     if let Some(message) = &selected.message {
-        paint.text(rect, &format!(" {message}"), theme.muted, theme.bg);
+        paint.text(rect, &format!(" {message}"), theme.muted, theme.canvas());
     }
 }
 
@@ -462,7 +500,7 @@ fn draw_finder(
     ])
     .areas(footer);
     if let Some(message) = &drawer.notice {
-        paint.text(notice_row, message, theme.warning, theme.bg);
+        paint.text(notice_row, message, theme.warning, theme.canvas());
     }
     if has_gaps {
         let title = "What this view cannot see";
@@ -484,7 +522,7 @@ fn draw_finder(
         paint.frame.render_widget(
             Paragraph::new(lines)
                 .wrap(Wrap { trim: true })
-                .style(Style::new().fg(theme.muted).bg(theme.bg)),
+                .style(Style::new().fg(theme.muted).bg(theme.canvas())),
             body,
         );
     }
@@ -535,7 +573,7 @@ impl Drawn for Activity {
         // its rounded edge.
         let block = Block::new()
             .padding(Padding::uniform(1))
-            .style(Style::new().bg(theme.bg).fg(theme.ink));
+            .style(Style::new().bg(theme.canvas()).fg(theme.ink));
         let inner = block.inner(area);
         frame.render_widget(block, area);
         let mut paint = Paint {
@@ -584,7 +622,7 @@ impl Drawn for Activity {
                 paint.frame.render_widget(
                     Paragraph::new(escaped(message))
                         .wrap(Wrap { trim: true })
-                        .style(Style::new().fg(theme.warning).bg(theme.bg)),
+                        .style(Style::new().fg(theme.warning).bg(theme.canvas())),
                     notice,
                 );
             }
@@ -596,7 +634,7 @@ impl Drawn for Activity {
         let finder = drawer.finder || drawer.selected.is_none();
         let notice_rows = u16::from(drawer.notice.is_some() && !finder);
         let [header, _, notice, body] = Layout::vertical([
-            Constraint::Length(1),
+            Constraint::Length(header_rows(&theme, drawer, finder, inner.width)),
             Constraint::Length(1),
             Constraint::Length(notice_rows),
             Constraint::Fill(1),
@@ -604,7 +642,7 @@ impl Drawn for Activity {
         .areas(inner);
         draw_header(&mut paint, header, drawer, finder);
         if let (Some(message), true) = (&drawer.notice, notice_rows > 0) {
-            paint.text(notice, message, theme.warning, theme.bg);
+            paint.text(notice, message, theme.warning, theme.canvas());
         }
         match (&drawer.selected, finder) {
             (Some(selected), false) => draw_work(&mut paint, body, selected),
@@ -701,12 +739,13 @@ mod tests {
     fn drawer(selected: bool, finder: bool, right: bool) -> Drawer {
         let json = serde_json::json!({
             "rows": [
-                { "key": "a", "label": "Fix the parser", "state": "Working", "excerpt": "Terminal", "selected": selected },
-                { "key": "b", "label": "Write the notes", "state": "Finished", "excerpt": "Thread", "selected": false },
+                { "key": "a", "label": "Fix the parser", "state": "Working", "tone": "active", "excerpt": "Terminal", "selected": selected },
+                { "key": "b", "label": "Write the notes", "state": "Finished", "tone": "done", "excerpt": "Thread", "selected": false },
             ],
             "selected": selected.then(|| serde_json::json!({
                 "label": "Fix the parser",
                 "state": "Working",
+                "tone": "active",
                 "source": "Terminal",
                 "message": null,
                 "canMoveUp": false,
@@ -763,10 +802,7 @@ mod tests {
     fn the_selected_work_owns_the_drawer_without_a_management_shell() {
         let (activity, buffer) = draw(drawer(true, false, false), 120, 20);
         let drawn = text(&buffer);
-        assert!(
-            drawn.contains("Fix the parser  Working  · Terminal"),
-            "{drawn}"
-        );
+        assert!(drawn.contains("● Fix the parser  · Terminal"), "{drawn}");
         assert!(drawn.contains("[Find work 2]"), "{drawn}");
         for absent in [
             "Agent activity",
@@ -790,10 +826,52 @@ mod tests {
     }
 
     #[test]
+    fn state_is_a_mark_not_words() {
+        let (_, buffer) = draw(drawer(true, true, false), 120, 20);
+        let drawn = text(&buffer);
+        for words in ["Working", "Finished"] {
+            assert!(!drawn.contains(words), "{words} in\n{drawn}");
+        }
+        assert!(drawn.contains("› ● Fix the parser"), "{drawn}");
+        assert!(drawn.contains("✓ Write the notes"), "{drawn}");
+        let theme = palette();
+        let working = buffer
+            .content()
+            .iter()
+            .find(|cell| cell.symbol() == "●")
+            .unwrap();
+        assert_eq!(working.fg, theme.sage);
+        for (tone, glyph, color) in [
+            ("waiting", "◐", theme.gold),
+            ("failed", "✕", theme.error),
+            ("paused", "○", theme.muted),
+        ] {
+            let span = mark(&theme, tone);
+            assert_eq!((span.content.as_ref(), span.style.fg), (glyph, Some(color)));
+        }
+    }
+
+    #[test]
+    fn a_narrow_header_puts_its_controls_under_the_whole_name() {
+        let (activity, buffer) = draw(drawer(true, false, true), 50, 24);
+        let rows: Vec<String> = text(&buffer).lines().map(str::to_owned).collect();
+        assert!(
+            rows[1].contains("● Fix the parser  · Terminal"),
+            "{rows:#?}"
+        );
+        assert!(rows[2].contains("[Find work 2]"), "{rows:#?}");
+        // The work starts below both header rows and their gap.
+        assert_eq!(activity.layout.work.y, 4.0);
+        // Wide enough, everything is one row.
+        let (activity, _) = draw(drawer(true, false, false), 120, 20);
+        assert_eq!(activity.layout.work.y, 3.0);
+    }
+
+    #[test]
     fn the_drawer_is_one_ground_with_no_outlines() {
         for (selected, finder) in [(true, false), (true, true), (false, false)] {
             let (_, buffer) = draw(drawer(selected, finder, false), 120, 20);
-            let ground = palette().bg;
+            let ground = palette().canvas();
             for cell in buffer.content() {
                 assert_eq!(cell.bg, ground, "a band at {:?}", cell.symbol());
                 assert!(
