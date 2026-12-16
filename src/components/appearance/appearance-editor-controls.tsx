@@ -12,7 +12,7 @@
 //   restore, pin-conflict one-click repair, and authorized agent proposal review.
 
 import { useTheme } from 'next-themes'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { PaletteColors } from '@/components/settings/palette-colors'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/coss/switch'
@@ -40,9 +40,12 @@ import {
   BUILTIN_THEME_FIELD_PRESETS,
   CDF13_CONTROL_GROUPS,
   TYPOGRAPHY_LEAF_METADATA,
+  buildSuperellipseBoxSvgPath,
   computeResolvedProfileDiff,
   exportPortableCdfProfileBundle,
   resolveCdfProfile,
+  resolveFontFamilyStack,
+  themeFieldToCssProjection,
 } from '@/lib/cdf'
 import type {
   CdfControlGroup,
@@ -95,17 +98,279 @@ const GROUP_SEARCH_KEYWORDS: Readonly<Record<CdfControlGroup, string>> = {
   color:
     'color theme light dark system palette accent contrast ink pin semantic roles',
   background:
-    'background gradient solid vertical oklab multistop layered radial lobe glow angle depth stops interpolation',
+    'background gradient solid vertical multistop layered light glow angle depth stops',
   corners:
-    'corners shape square round squircle radius exponent curvature border composer navigation popover',
+    'corners shape square round squircle radius smoothness border composer navigation popover',
   material:
-    'material surface flat paper glass liquid frosted blur refraction tint transmission grain shadow readability',
+    'material surface flat paper glass liquid frosted blur refraction tint clarity grain shadow readability',
   geometry:
-    'geometry density compact comfortable touch layout sidecar composer lines budget width navigation sidebar inspector control icon',
+    'geometry density compact comfortable touch layout sidecar navigation sidebar inspector control icon',
   motion:
     'motion animation reduced system off tempo send reading open drag',
   'reading-aloud':
-    'reading aloud speech voice narration follow highlight sentence word speed opacity margin mermaid diagram code',
+    'reading aloud speech voice narration follow highlight sentence word speed opacity margin diagram code',
+}
+
+const HUMAN_PATH_LABELS: Readonly<Record<string, string>> = {
+  palette: 'Color palette',
+  density: 'Spacing density',
+  reading: 'Line width',
+  layout: 'Conversation layout',
+  motion: 'Motion preference',
+  contrastTarget: 'Text contrast',
+  cdfProfileId: 'Saved style',
+  'typography.mainFamily': 'Interface & response font',
+  'typography.humanFamily': 'Your writing font',
+  'typography.codeFamily': 'Code font',
+  'typography.roles': 'Role font links',
+  'scales.content': 'Reading text size',
+  'scales.ui': 'Interface text size',
+  'scales.code': 'Code text size',
+  'corners.shape': 'Corner shape',
+  'corners.composerRadiusPx': 'Corner roundness',
+  'corners.exponent': 'Corner smoothness',
+  'corners.borderPx': 'Border thickness',
+  'materials.composer': 'Composer finish',
+  'materials.navigation': 'Sidebar finish',
+  'materials.popover': 'Menu finish',
+  'materials.canvas': 'Workspace ground',
+  'materials.user-message': 'Message bubble finish',
+  'materials.chart': 'Chart finish',
+  'materials.artifact': 'Card finish',
+  'materials.status': 'Notice finish',
+  materials: 'Surface materials',
+  corners: 'Corners',
+  typography: 'Typography',
+  readingMeasure: 'Reading layout',
+  materialTuning: 'Glass & finish',
+  geometry: 'Layout & sizing',
+  motionPolicy: 'Motion',
+  readingAloud: 'Voice & reading',
+  scales: 'Text scale',
+  backgroundField: 'Background light',
+  'backgroundField.presetId': 'Background style',
+  'backgroundField.depth': 'Background depth',
+  'geometry.navigationWidthPx': 'Sidebar width',
+  'geometry.inspectorWidthPx': 'Inspector width',
+  'geometry.controlMinPx': 'Button height',
+  'geometry.iconSizePx': 'Icon size',
+  'motionPolicy.tempo': 'Animation speed',
+  'readingAloud.follow': 'Auto-follow voice',
+  'readingAloud.emphasis': 'Spoken highlight',
+  'readingAloud.speed': 'Voice speed',
+}
+
+function humanizeChangeChip(path: string, summary: string): string {
+  const rawFriendly =
+    HUMAN_PATH_LABELS[path] ??
+    path
+      .split('.')
+      .at(-1)
+      ?.replace(/([A-Z])/g, ' $1')
+      .replace(/Px$|Em$|Rem$/i, '')
+      .trim() ??
+    'Setting'
+  const friendlyKey =
+    rawFriendly.length > 0
+      ? rawFriendly[0]!.toUpperCase() + rawFriendly.slice(1)
+      : 'Setting'
+  const colonIdx = summary.indexOf(':')
+  if (colonIdx < 0) return friendlyKey
+  const rawVal = summary
+    .slice(colonIdx + 1)
+    .trim()
+    .replace(/^"|"$/g, '')
+  return `${friendlyKey} · ${rawVal}`
+}
+
+const FONT_SPECIMEN_STACKS: Readonly<Record<string, string>> = {
+  'IBM Plex Sans': resolveFontFamilyStack('IBM Plex Sans', 'sans').join(', '),
+  Manrope: resolveFontFamilyStack('Manrope', 'sans').join(', '),
+  Inter: resolveFontFamilyStack('Inter', 'sans').join(', '),
+  'Paper Mono': resolveFontFamilyStack('Paper Mono', 'mono').join(', '),
+  'JetBrains Mono': resolveFontFamilyStack('JetBrains Mono', 'mono').join(', '),
+  'SF Mono': resolveFontFamilyStack('SF Mono', 'mono').join(', '),
+}
+
+const CORNER_ICON_PATHS: Readonly<Record<CornerShapeKind, string>> = {
+  squircle: buildSuperellipseBoxSvgPath(
+    40,
+    26,
+    { shape: 'squircle', radiusPx: 10, exponent: 4 },
+    1,
+    10,
+  ),
+  round: buildSuperellipseBoxSvgPath(
+    40,
+    26,
+    { shape: 'round', radiusPx: 10, exponent: 2 },
+    1,
+    10,
+  ),
+  square: buildSuperellipseBoxSvgPath(
+    40,
+    26,
+    { shape: 'square', radiusPx: 0, exponent: 4 },
+    1,
+    4,
+  ),
+}
+
+const PRESET_BG_SWATCHES = Object.fromEntries(
+  Object.values(BUILTIN_THEME_FIELD_PRESETS).map((p) => [
+    p.id,
+    {
+      light: themeFieldToCssProjection(p.light),
+      dark: themeFieldToCssProjection(p.dark),
+    },
+  ]),
+) as Readonly<
+  Record<
+    string,
+    {
+      light: ReturnType<typeof themeFieldToCssProjection>
+      dark: ReturnType<typeof themeFieldToCssProjection>
+    }
+  >
+>
+
+function InteractiveCornerPad({
+  shape,
+  radiusPx,
+  exponent,
+  onSelectShape,
+  onChangeRadius,
+}: {
+  shape: CornerShapeKind
+  radiusPx: number
+  exponent: number
+  onSelectShape: (shape: CornerShapeKind) => void
+  onChangeRadius: (radiusPx: number) => void
+}) {
+  const padRef = useRef<HTMLDivElement | null>(null)
+  const draggingRef = useRef(false)
+  const effectiveRadius = shape === 'square' ? 0 : radiusPx
+  const previewPath = useMemo(
+    () =>
+      buildSuperellipseBoxSvgPath(
+        220,
+        88,
+        {
+          shape,
+          radiusPx: Math.min(36, effectiveRadius),
+          exponent: shape === 'round' ? 2 : exponent,
+        },
+        1,
+        14,
+      ),
+    [shape, effectiveRadius, exponent],
+  )
+
+  const updateFromPointer = (clientX: number, clientY: number) => {
+    const el = padRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const dx = Math.max(0, clientX - rect.left)
+    const dy = Math.max(0, clientY - rect.top)
+    const diagPx = Math.min(40, Math.max(0, Math.round((dx + dy) * 0.45)))
+    onChangeRadius(diagPx)
+  }
+
+  const handleOffset = Math.min(36, Math.max(4, effectiveRadius * 0.85))
+
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="grid grid-cols-3 gap-2">
+        {(
+          [
+            { id: 'squircle' as const, label: 'Squircle', desc: 'Smooth continuous curve' },
+            { id: 'round' as const, label: 'Round', desc: 'Classic circular arc' },
+            { id: 'square' as const, label: 'Square', desc: 'Crisp right angle' },
+          ] as const
+        ).map((item) => {
+          const active = shape === item.id
+          const iconPath = CORNER_ICON_PATHS[item.id]
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelectShape(item.id)}
+              className={`flex flex-col items-start gap-1.5 rounded-lg border p-2.5 text-left transition-colors ${
+                active
+                  ? 'border-focus bg-surface-selected text-ink shadow-xs'
+                  : 'border-separator bg-background/70 text-ink-muted hover:bg-surface-hover hover:text-ink'
+              }`}
+            >
+              <svg width="40" height="26" viewBox="0 0 40 26" aria-hidden="true">
+                <path
+                  d={iconPath}
+                  fill="currentColor"
+                  fillOpacity={active ? 0.14 : 0.06}
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+              </svg>
+              <div>
+                <div className="text-xs font-medium text-ink">{item.label}</div>
+                <div className="text-[11px] text-ink-muted">{item.desc}</div>
+              </div>
+            </button>
+          )
+        })}
+      </div>
+
+      <div
+        ref={padRef}
+        onPointerDown={(e) => {
+          draggingRef.current = true
+          e.currentTarget.setPointerCapture(e.pointerId)
+          updateFromPointer(e.clientX, e.clientY)
+        }}
+        onPointerMove={(e) => {
+          if (!draggingRef.current) return
+          updateFromPointer(e.clientX, e.clientY)
+        }}
+        onPointerUp={() => {
+          draggingRef.current = false
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false
+        }}
+        className="relative flex h-24 w-full cursor-nwse-resize select-none items-center justify-between overflow-hidden rounded-lg border border-separator bg-surface-raised/50 px-4"
+      >
+        <svg
+          width="220"
+          height="88"
+          viewBox="0 0 220 88"
+          aria-hidden="true"
+          className="pointer-events-none shrink-0"
+        >
+          <path
+            d={previewPath}
+            fill="var(--surface-composer, currentColor)"
+            fillOpacity={0.85}
+            stroke="var(--focus, currentColor)"
+            strokeWidth="1.5"
+          />
+          <circle
+            cx={6 + handleOffset * 0.55}
+            cy={6 + handleOffset * 0.55}
+            r="5"
+            fill="var(--redwood, #c85a32)"
+          />
+        </svg>
+        <div className="pointer-events-none text-right text-xs">
+          <div className="font-medium text-ink">
+            Drag to shape corner · {effectiveRadius} px
+          </div>
+          <div className="mt-0.5 text-[11px] text-ink-muted">
+            Pull diagonally to round or sharpen
+          </div>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function RangeAndNumber({
@@ -305,9 +570,42 @@ export function AppearanceEditorControls({
   >('profile-only')
   const [importDraft, setImportDraft] = useState('')
   const [importStatus, setImportStatus] = useState<string | null>(null)
-  const [editBgMode, setEditBgMode] = useState<'light' | 'dark'>(
-    resolvedTheme === 'dark' ? 'dark' : 'light',
+  const [editBgMode, setEditBgMode] = useState<'light' | 'dark'>(() =>
+    typeof document !== 'undefined'
+      ? document.documentElement.classList.contains('dark')
+        ? 'dark'
+        : 'light'
+      : resolvedTheme === 'dark'
+        ? 'dark'
+        : 'light',
   )
+
+  useEffect(() => {
+    const syncBgMode = () => {
+      if (typeof document !== 'undefined') {
+        setEditBgMode(
+          document.documentElement.classList.contains('dark')
+            ? 'dark'
+            : 'light',
+        )
+      } else if (resolvedTheme === 'dark' || resolvedTheme === 'light') {
+        setEditBgMode(resolvedTheme)
+      }
+    }
+    syncBgMode()
+    if (
+      typeof document === 'undefined' ||
+      typeof MutationObserver === 'undefined'
+    ) {
+      return
+    }
+    const obs = new MutationObserver(syncBgMode)
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    })
+    return () => obs.disconnect()
+  }, [resolvedTheme])
   // Remember pre-preview display mode (`next-themes`) so Cancel / Compare rolls it back cleanly!
   const savedThemeBeforePreviewRef = useRef<string | undefined>(undefined)
   const previewThemeCandidateRef = useRef<string | undefined>(undefined)
@@ -463,6 +761,10 @@ export function AppearanceEditorControls({
 
   const activeBgField: ThemeFieldDescription =
     appearance.backgroundFields[editBgMode]
+  const activeBgProjection = useMemo(
+    () => themeFieldToCssProjection(activeBgField),
+    [activeBgField],
+  )
 
   const updateActiveBgField = (next: ThemeFieldDescription) => {
     applyOverrides({
@@ -480,14 +782,15 @@ export function AppearanceEditorControls({
 
   const scopeIdentitySummary =
     activeScope.level === 'this-workspace'
-      ? `Workspace: ${activeScope.workspaceId}`
+      ? 'This project only'
       : activeScope.level === 'surface-family'
-        ? `Surface family: ${activeScope.surfaceFamily}`
+        ? targetDef.surfaceFamilyLabel
         : activeScope.level === 'this-view'
-          ? `View: ${activeScope.instanceId}`
-          : 'Global across all workspaces'
+          ? `Only this ${targetDef.label.toLowerCase()}`
+          : 'Everywhere'
 
   const currentRoleTuning = appearance.materialTuning[tuningSurfaceRole]
+  const lobePadDraggingRef = useRef(false)
 
   return (
     <div
@@ -495,7 +798,7 @@ export function AppearanceEditorControls({
       data-active-scope-level={activeScope.level}
       className="flex min-w-0 flex-col gap-4"
     >
-      {/* 1. Transactional Preview Bar (C13-04: volatile preview, undo/redo, compare, cancel, save) */}
+      {/* 1. Preview & Save Bar */}
       <div
         data-appearance-preview-bar=""
         className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-surface-raised/70 p-2.5"
@@ -504,14 +807,14 @@ export function AppearanceEditorControls({
           <p data-appearance-recipe="ui.label" className="font-medium text-ink">
             {previewTx
               ? previewTx.compareWithSaved
-                ? 'Comparing saved workspace appearance'
-                : 'Live preview transaction (uncommitted — safe from crashes)'
-              : 'Live workspace appearance'}
+                ? 'Comparing with your saved look'
+                : 'Previewing unsaved changes'
+              : 'Current look'}
           </p>
           <p data-appearance-recipe="metadata" className="text-ink-muted">
             {previewTx
-              ? `${previewTx.undoStack.length} staged step(s). Other tabs keep your saved revision until Save.`
-              : `Active profile: ${activeProfileLabel} (${appearance.cdfProfileRevision})`}
+              ? `${previewTx.undoStack.length} change(s) ready — other tabs stay on your saved look until you click Save.`
+              : `Saved style: ${activeProfileLabel}`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -610,13 +913,11 @@ export function AppearanceEditorControls({
           className="rounded-lg border border-ochre-ink/40 bg-ochre-container/40 p-3 text-xs text-ink"
         >
           <p className="font-semibold text-ochre-ink">
-            Concurrent edit detected in another tab
+            Updated in another tab
           </p>
           <p className="mt-1">
-            Conflicting setting(s):{' '}
-            <code>{conflictNotice.conflictingKeys.join(', ')}</code>. Theorem
-            preserved the newer committed revision instead of silently
-            overwriting it.
+            Another open tab saved a newer preference. Your saved look was kept
+            safe instead of being overwritten.
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button
@@ -625,10 +926,10 @@ export function AppearanceEditorControls({
                 commitPreview({ forceOverwriteConflicts: true })
               }
             >
-              Keep my preview values
+              Keep my preview
             </Button>
             <Button size="sm" variant="outline" onClick={cancelPreview}>
-              Adopt other tab’s saved revision
+              Use the other tab’s look
             </Button>
           </div>
         </div>
@@ -694,13 +995,13 @@ export function AppearanceEditorControls({
         <input
           type="search"
           aria-label="Search appearance controls"
-          placeholder="Search fonts, squircle, gradient, measure, speech…"
+          placeholder="Search fonts, corners, glass, light, voice…"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.currentTarget.value)}
           className="min-w-44 flex-1 rounded-md border border-control bg-background px-2.5 py-1.5 text-xs text-ink"
         />
         <label className="flex items-center gap-1.5 text-xs text-ink-muted">
-          <span>Scope:</span>
+          <span>Apply to:</span>
           <select
             aria-label="Customization scope"
             value={scopeLevel}
@@ -730,20 +1031,20 @@ export function AppearanceEditorControls({
             checked={showAdvanced}
             onCheckedChange={setShowAdvanced}
           />
-          <span>Advanced</span>
+          <span>Fine tune</span>
         </label>
       </div>
 
-      {/* Accessible target jump from Settings -> Customize this in live workspace (C13-01 item 2) */}
+      {/* Target jump from Settings -> live workspace */}
       {showTargetJump && !compact ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-background/60 p-2.5 text-xs">
           <div>
             <span className="font-medium text-ink">
-              Customize target in live workspace:{' '}
+              Edit a surface in place:{' '}
             </span>
             <span className="text-ink-muted">
-              Highlights the target boundary without changing its geometry and
-              docks this editor at the outer right.
+              Outlines the surface you pick and opens these controls beside your
+              conversation.
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -766,13 +1067,13 @@ export function AppearanceEditorControls({
               variant="outline"
               onClick={() => openCustomizeForTargetId(targetId)}
             >
-              Open Customize inspector
+              Customize in workspace
             </Button>
           </div>
         </div>
       ) : null}
 
-      {/* Personal changes list across all 4 scopes + Reversible Factory Reset (C13-01, C13-03) */}
+      {/* Personal changes list across all 4 scopes */}
       {personalChanges.length > 0 ? (
         <div
           data-personal-changes-list=""
@@ -780,7 +1081,7 @@ export function AppearanceEditorControls({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-ink">
-              Personal changes ({personalChanges.length})
+              Your adjustments ({personalChanges.length})
             </span>
             <div className="flex flex-wrap gap-1.5">
               <Button
@@ -788,14 +1089,14 @@ export function AppearanceEditorControls({
                 variant="outline"
                 onClick={() => restoreLastKnownGood()}
               >
-                Restore previous revision
+                Undo last save
               </Button>
               <Button
                 size="sm"
                 variant="outline"
                 onClick={() => factoryReset()}
               >
-                Factory reset (reversible)
+                Restore defaults
               </Button>
             </div>
           </div>
@@ -806,9 +1107,9 @@ export function AppearanceEditorControls({
                 className="inline-flex items-center gap-1 rounded-full border border-separator bg-surface-raised px-2 py-0.5 text-[11px]"
               >
                 <span className="font-medium text-ink-muted">
-                  [{item.scopeBadge}]
+                  {item.scopeBadge} ·
                 </span>
-                <span>{item.summary}</span>
+                <span>{humanizeChangeChip(item.path, item.summary)}</span>
                 <button
                   type="button"
                   aria-label={`Remove ${item.path} override from ${item.scopeBadge}`}
@@ -975,6 +1276,37 @@ export function AppearanceEditorControls({
                           </option>
                         ) : null}
                       </select>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {item.choices.map((c) => {
+                        const active = currentFamily === c
+                        const stack =
+                          FONT_SPECIMEN_STACKS[c] ??
+                          resolveFontFamilyStack(
+                            c,
+                            item.role === 'code' ? 'mono' : 'sans',
+                          ).join(', ')
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => applyTypographyParent(item.role, c)}
+                            style={{ fontFamily: stack }}
+                            className={`flex flex-col items-start gap-0.5 rounded-md border px-2.5 py-2 text-left transition-colors ${
+                              active
+                                ? 'border-focus bg-surface-selected text-ink shadow-xs'
+                                : 'border-separator bg-background/70 text-ink-muted hover:bg-surface-hover hover:text-ink'
+                            }`}
+                          >
+                            <span className="text-base font-medium leading-tight text-ink">
+                              {item.role === 'code' ? '01 {}' : 'Aa'}
+                            </span>
+                            <span className="truncate text-[11px]">{c}</span>
+                          </button>
+                        )
+                      })}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1 text-[11px]">
@@ -1584,8 +1916,8 @@ export function AppearanceEditorControls({
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
-                  title="Target prose contrast"
-                  description="Minimum linear-light contrast target for 2D adaptive surface veils (4.5:1–9:1)."
+                  title="Text contrast"
+                  description="Minimum contrast between text and translucent surfaces."
                   inspectId="color.contrastTarget"
                   onInspect={handleInspect}
                   resetPath="contrastTarget"
@@ -1692,8 +2024,8 @@ export function AppearanceEditorControls({
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
-                  title="Reference field preset"
-                  description="Shared OKLab & premultiplied linear-light field sampled by the sheet, liquid glass, and 2D optical veil."
+                  title="Background style"
+                  description="Choose a quiet solid ground, classic vertical shading, or soft ambient light."
                   inspectId="background.presetId"
                   onInspect={handleInspect}
                   resetPath="backgroundField"
@@ -1717,14 +2049,58 @@ export function AppearanceEditorControls({
                       {p.label}
                     </option>
                   ))}
-                  <option value="custom">Custom field</option>
+                  <option value="custom">Custom light</option>
                 </select>
+              </div>
+
+              {/* Visual background preset thumbnails */}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {Object.values(BUILTIN_THEME_FIELD_PRESETS).map((p) => {
+                  const active = appearance.backgroundFields.presetId === p.id
+                  const proj =
+                    PRESET_BG_SWATCHES[p.id]?.[editBgMode] ??
+                    themeFieldToCssProjection(p.light)
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        applyOverrides({
+                          backgroundField: {
+                            presetId: p.id as ThemeFieldPresetId,
+                          },
+                        })
+                      }
+                      className={`flex flex-col gap-1.5 rounded-lg border p-2 text-left transition-colors ${
+                        active
+                          ? 'border-focus bg-surface-selected shadow-xs'
+                          : 'border-separator bg-background/60 hover:bg-surface-hover'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          backgroundColor: proj.backgroundColor,
+                          backgroundImage:
+                            proj.backgroundImage === 'none'
+                              ? undefined
+                              : proj.backgroundImage,
+                        }}
+                        className="block h-10 w-full rounded border border-separator/60"
+                      />
+                      <span className="truncate text-xs font-medium text-ink">
+                        {p.label}
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
-                  title="Field depth & intensity"
-                  description="Scales gradient contrast and radial glow opacity (0 = calm solid)."
+                  title="Light depth"
+                  description="Strength of background shading and ambient warmth (0 for a flat ground)."
                   inspectId="background.depth"
                   onInspect={handleInspect}
                   resetPath="backgroundField.depth"
@@ -1742,6 +2118,127 @@ export function AppearanceEditorControls({
                   }
                 />
               </div>
+
+              {/* Direct pointer-draggable 2D ambient light pad whenever ambient light sources exist */}
+              {activeBgField.kind === 'layered' &&
+              activeBgField.radialLobes.length > 0 &&
+              !showAdvanced ? (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-ink">
+                      Drag ambient light position
+                    </span>
+                    <span className="text-[11px] text-ink-muted">
+                      Drag handle across the preview
+                    </span>
+                  </div>
+                  <div
+                    role="application"
+                    aria-label="Ambient light position canvas"
+                    onPointerDown={(e) => {
+                      lobePadDraggingRef.current = true
+                      e.currentTarget.setPointerCapture(e.pointerId)
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      if (rect.width <= 0 || rect.height <= 0) return
+                      const cx = Number(
+                        Math.min(
+                          1,
+                          Math.max(0, (e.clientX - rect.left) / rect.width),
+                        ).toFixed(2),
+                      )
+                      const cy = Number(
+                        Math.min(
+                          1,
+                          Math.max(0, (e.clientY - rect.top) / rect.height),
+                        ).toFixed(2),
+                      )
+                      const idx = Math.min(
+                        selectedLobeIdx,
+                        activeBgField.radialLobes.length - 1,
+                      )
+                      const target = activeBgField.radialLobes[idx]
+                      if (!target) return
+                      const next = [...activeBgField.radialLobes]
+                      next[idx] = { ...target, centerX: cx, centerY: cy }
+                      updateActiveBgField({
+                        ...activeBgField,
+                        radialLobes: next,
+                      })
+                    }}
+                    onPointerMove={(e) => {
+                      if (!lobePadDraggingRef.current) return
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      if (rect.width <= 0 || rect.height <= 0) return
+                      const cx = Number(
+                        Math.min(
+                          1,
+                          Math.max(0, (e.clientX - rect.left) / rect.width),
+                        ).toFixed(2),
+                      )
+                      const cy = Number(
+                        Math.min(
+                          1,
+                          Math.max(0, (e.clientY - rect.top) / rect.height),
+                        ).toFixed(2),
+                      )
+                      const idx = Math.min(
+                        selectedLobeIdx,
+                        activeBgField.radialLobes.length - 1,
+                      )
+                      const target = activeBgField.radialLobes[idx]
+                      if (!target) return
+                      const next = [...activeBgField.radialLobes]
+                      next[idx] = { ...target, centerX: cx, centerY: cy }
+                      updateActiveBgField({
+                        ...activeBgField,
+                        radialLobes: next,
+                      })
+                    }}
+                    onPointerUp={() => {
+                      lobePadDraggingRef.current = false
+                    }}
+                    onPointerCancel={() => {
+                      lobePadDraggingRef.current = false
+                    }}
+                    style={{
+                      backgroundColor: activeBgProjection.backgroundColor,
+                      backgroundImage:
+                        activeBgProjection.backgroundImage === 'none'
+                          ? undefined
+                          : activeBgProjection.backgroundImage,
+                    }}
+                    className="relative h-24 w-full cursor-grab select-none overflow-hidden rounded-lg border border-control active:cursor-grabbing"
+                  >
+                    {activeBgField.radialLobes.map((lobe, idx) => (
+                      <button
+                        key={lobe.id}
+                        type="button"
+                        aria-label={`Light source ${idx + 1}`}
+                        onPointerDown={(ev) => {
+                          ev.stopPropagation()
+                          setSelectedLobeIdx(idx)
+                          lobePadDraggingRef.current = true
+                          const parent = ev.currentTarget.parentElement
+                          parent?.setPointerCapture(ev.pointerId)
+                        }}
+                        style={{
+                          left: `${Math.min(100, Math.max(0, lobe.centerX * 100))}%`,
+                          top: `${Math.min(100, Math.max(0, lobe.centerY * 100))}%`,
+                          backgroundColor:
+                            typeof lobe.color === 'string'
+                              ? lobe.color
+                              : '#d8d2c7',
+                        }}
+                        className={`absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow ${
+                          idx === selectedLobeIdx
+                            ? 'border-focus ring-2 ring-focus/40'
+                            : 'border-white/80'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               {showAdvanced ? (
                 <div className="flex flex-col gap-2.5 rounded-md border border-separator p-2.5 text-xs">
@@ -1769,7 +2266,7 @@ export function AppearanceEditorControls({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span>Field structure</span>
+                    <span>Background layers</span>
                     <select
                       aria-label="Field structure kind"
                       value={activeBgField.kind}
@@ -1782,21 +2279,21 @@ export function AppearanceEditorControls({
                       }
                       className="rounded border border-control bg-background px-2 py-1 text-xs"
                     >
-                      <option value="solid">Solid</option>
+                      <option value="solid">Flat color</option>
                       <option value="legacy-vertical">
-                        Legacy 8-stop vertical curve
+                        Classic vertical shade
                       </option>
                       <option value="multistop-linear">
-                        Multistop OKLab linear
+                        Multi-stop gradient
                       </option>
                       <option value="layered">
-                        Layered linear + radial glow lobes
+                        Gradient with ambient light
                       </option>
                     </select>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span>Color interpolation space</span>
+                    <span>Color blending</span>
                     <select
                       aria-label="Background interpolation color space"
                       value={activeBgField.interpolationSpace}
@@ -1809,9 +2306,9 @@ export function AppearanceEditorControls({
                       }
                       className="rounded border border-control bg-background px-2 py-1 text-xs"
                     >
-                      <option value="oklab">OKLab (perceptually uniform)</option>
-                      <option value="linear-srgb">Linear sRGB</option>
-                      <option value="srgb">Encoded sRGB</option>
+                      <option value="oklab">Perceptual (smooth)</option>
+                      <option value="linear-srgb">Linear light</option>
+                      <option value="srgb">Standard screen</option>
                     </select>
                   </div>
 
@@ -2275,7 +2772,7 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Corner shape"
-                  description="Continuous superellipse squircle (n = 4), circular round (n = 2), or crisp square (0 px). Independent of surface material."
+                  description="Smooth squircle curve, classic circular arc, or crisp square corner."
                   inspectId="corners.shape"
                   onInspect={handleInspect}
                   resetPath="corners.shape"
@@ -2302,10 +2799,31 @@ export function AppearanceEditorControls({
                 </SegmentedControl>
               </div>
 
+              <InteractiveCornerPad
+                shape={appearance.corners.shape}
+                radiusPx={appearance.corners.composerCornerRecipe.radiusPx}
+                exponent={appearance.corners.composerCornerRecipe.exponent}
+                onSelectShape={(sh) =>
+                  applyOverrides({ corners: { shape: sh } })
+                }
+                onChangeRadius={(composerRadiusPx) =>
+                  applyOverrides({
+                    corners: {
+                      shape:
+                        appearance.corners.shape === 'square' &&
+                        composerRadiusPx > 0
+                          ? 'squircle'
+                          : appearance.corners.shape,
+                      composerRadiusPx,
+                    },
+                  })
+                }
+              />
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
-                  title="Composer corner radius"
-                  description="Logical visible radius in CSS pixels (default 22 px; explicit 0 px survives)."
+                  title="Corner roundness"
+                  description="Corner radius in pixels (0 for a crisp right angle)."
                   inspectId="corners.composerRadiusPx"
                   onInspect={handleInspect}
                   resetPath="corners.composerRadiusPx"
@@ -2338,8 +2856,8 @@ export function AppearanceEditorControls({
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <ControlRowHeader
-                      title="Superellipse curvature exponent (n)"
-                      description="n = 2 is a circle; n = 4 is Theorem's default continuous squircle."
+                      title="Curve smoothness"
+                      description="Higher values tuck the curve more smoothly into straight edges."
                       inspectId="corners.roleCorners"
                       onInspect={handleInspect}
                       resetPath="corners.exponent"
@@ -2565,7 +3083,7 @@ export function AppearanceEditorControls({
                     title={label}
                     description={
                       role === 'composer'
-                        ? 'Glass uses frosted CSS + 2D spatial contrast veil; Liquid uses WebGL refractive bevel over the shared field.'
+                        ? 'Choose flat, textured paper, soft frosted glass, or refractive liquid glass.'
                         : undefined
                     }
                     inspectId="material.surfaces"
@@ -2599,8 +3117,8 @@ export function AppearanceEditorControls({
                 <div className="flex flex-col gap-2.5 rounded-md border border-separator p-2.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <ControlRowHeader
-                      title="Surface optical tuning & C13-06 reversible paint isolation"
-                      description="Tunes blur, refraction, tint floor, transmission, paper grain, shadow scale and local readability target per surface role."
+                      title="Surface depth & clarity"
+                      description="Fine-tune blur, refraction, opacity, paper texture, shadow depth, and text contrast."
                       inspectId="material.tuning"
                       onInspect={handleInspect}
                       resetPath={`materialTuning.${tuningSurfaceRole}`}
@@ -2779,38 +3297,43 @@ export function AppearanceEditorControls({
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator/60 pt-2">
-                    <span>Paint isolation diagnostic (reversible)</span>
-                    <select
-                      aria-label="Paint isolation diagnostic mode"
-                      value={opticalDiagnostic}
-                      onChange={(e) =>
-                        setOpticalDiagnostic(
-                          e.currentTarget.value as OpticalDiagnosticMode,
-                        )
-                      }
-                      className="rounded border border-control bg-background px-2 py-1 text-xs"
-                    >
-                      <option value="normal">Normal product rendering</option>
-                      <option value="neither">
-                        Both CSS blur &amp; WebGL off
-                      </option>
-                      <option value="css-only">CSS backdrop blur alone</option>
-                      <option value="webgl-only">WebGL shader alone</option>
-                      <option value="both">Both CSS blur &amp; WebGL on</option>
-                      <option value="silhouette">
-                        Plain high-contrast silhouette diagnostic
-                      </option>
-                    </select>
-                  </div>
-                  <label className="flex items-center justify-between gap-2">
-                    <span>Compare legacy 2-stop glass gradient</span>
-                    <Switch
-                      aria-label="Compare legacy 2-stop glass gradient"
-                      checked={legacyGradientComparison}
-                      onCheckedChange={setLegacyGradientComparison}
-                    />
-                  </label>
+                  <details className="border-t border-separator/60 pt-2">
+                    <summary className="cursor-pointer font-medium text-ink-muted hover:text-ink">
+                      Display troubleshooting
+                    </summary>
+                    <div className="mt-2 flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>Glass rendering check</span>
+                        <select
+                          aria-label="Paint isolation diagnostic mode"
+                          value={opticalDiagnostic}
+                          onChange={(e) =>
+                            setOpticalDiagnostic(
+                              e.currentTarget.value as OpticalDiagnosticMode,
+                            )
+                          }
+                          className="rounded border border-control bg-background px-2 py-1 text-xs"
+                        >
+                          <option value="normal">Standard</option>
+                          <option value="neither">Flat fill only</option>
+                          <option value="css-only">Frosted blur only</option>
+                          <option value="webgl-only">Refraction only</option>
+                          <option value="both">Blur and refraction</option>
+                          <option value="silhouette">
+                            High-contrast outline
+                          </option>
+                        </select>
+                      </div>
+                      <label className="flex items-center justify-between gap-2">
+                        <span>Compare classic two-stop gradient</span>
+                        <Switch
+                          aria-label="Compare legacy 2-stop glass gradient"
+                          checked={legacyGradientComparison}
+                          onCheckedChange={setLegacyGradientComparison}
+                        />
+                      </label>
+                    </div>
+                  </details>
                 </div>
               ) : null}
             </div>
@@ -2822,7 +3345,7 @@ export function AppearanceEditorControls({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
                   title="Interface density"
-                  description="Control insets and gaps — never shrinks reading prose."
+                  description="Control spacing and button sizes without shrinking reading text."
                   inspectId="geometry.density"
                   onInspect={handleInspect}
                   resetPath="density"
@@ -2845,80 +3368,56 @@ export function AppearanceEditorControls({
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
-                  title="Compact composer line budget"
-                  description="Lines shown in compact chat before smoothly opening the full single-scroller writing view (default 6)."
-                  inspectId="geometry.composerLineBudget"
+                  title="Navigation sidebar width"
+                  description="Default width of the left navigation sidebar."
+                  inspectId="geometry.paneWidths"
                   onInspect={handleInspect}
-                  resetPath="geometry.composerLineBudget"
+                  resetPath="geometry.navigationWidthPx"
                   scope={activeScope}
                 />
                 <RangeAndNumber
-                  id="geom-line-budget"
-                  label="Compact composer line budget"
-                  value={appearance.geometry.composerLineBudget}
-                  min={3}
-                  max={14}
-                  step={1}
-                  unit="lines"
-                  onChange={(composerLineBudget) =>
-                    applyOverrides({
-                      geometry: {
-                        composerLineBudget: Math.round(composerLineBudget),
-                      },
-                    })
+                  id="geom-nav-width"
+                  label="Navigation sidebar width"
+                  value={appearance.geometry.navigationWidthPx}
+                  min={180}
+                  max={420}
+                  step={8}
+                  unit="px"
+                  onChange={(navigationWidthPx) =>
+                    applyOverrides({ geometry: { navigationWidthPx } })
                   }
                 />
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <ControlRowHeader
-                  title="Composer width scale"
-                  description="Width of the bottom composer relative to reading measure (never inflates corner radius)."
+                  title="Conversation layout"
+                  description="Standard centered conversation or side-by-side workspace."
                   inspectId="geometry.paneWidths"
                   onInspect={handleInspect}
-                  resetPath="geometry.composerWidthScale"
+                  resetPath="layout"
                   scope={activeScope}
                 />
-                <RangeAndNumber
-                  id="geom-composer-width"
-                  label="Composer width scale"
-                  value={appearance.geometry.composerWidthScale}
-                  min={0.85}
-                  max={1.35}
-                  step={0.05}
-                  unit="×"
-                  onChange={(composerWidthScale) =>
-                    applyOverrides({ geometry: { composerWidthScale } })
-                  }
-                />
+                <SegmentedControl size="sm" aria-label="Conversation layout">
+                  {(['conversation', 'sidecar'] as const).map((ly) => (
+                    <SegmentedControlItem
+                      key={ly}
+                      size="sm"
+                      aria-pressed={appearance.layout === ly}
+                      data-pressed={appearance.layout === ly ? '' : undefined}
+                      onClick={() => applyOverrides({ layout: ly })}
+                    >
+                      {ly[0]!.toUpperCase() + ly.slice(1)}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
               </div>
 
               {showAdvanced ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <ControlRowHeader
-                      title="Navigation sidebar width"
-                      inspectId="geometry.paneWidths"
-                      onInspect={handleInspect}
-                      resetPath="geometry.navigationWidthPx"
-                      scope={activeScope}
-                    />
-                    <RangeAndNumber
-                      id="geom-nav-width"
-                      label="Navigation sidebar width"
-                      value={appearance.geometry.navigationWidthPx}
-                      min={180}
-                      max={420}
-                      step={8}
-                      unit="px"
-                      onChange={(navigationWidthPx) =>
-                        applyOverrides({ geometry: { navigationWidthPx } })
-                      }
-                    />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <ControlRowHeader
-                      title="Customize inspector width"
+                      title="Customize panel width"
                       inspectId="geometry.paneWidths"
                       onInspect={handleInspect}
                       resetPath="geometry.inspectorWidthPx"
@@ -2939,7 +3438,7 @@ export function AppearanceEditorControls({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <ControlRowHeader
-                      title="Minimum control hit height"
+                      title="Minimum button height"
                       inspectId="geometry.paneWidths"
                       onInspect={handleInspect}
                       resetPath="geometry.controlMinPx"
@@ -2967,7 +3466,7 @@ export function AppearanceEditorControls({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <ControlRowHeader
-                      title="Interface icon size"
+                      title="Icon size"
                       inspectId="geometry.paneWidths"
                       onInspect={handleInspect}
                       resetPath="geometry.iconSizePx"
@@ -2988,28 +3487,6 @@ export function AppearanceEditorControls({
                         applyOverrides({ geometry: { iconSizePx } })
                       }
                     />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <ControlRowHeader
-                      title="Conversation layout"
-                      inspectId="geometry.paneWidths"
-                      onInspect={handleInspect}
-                      resetPath="layout"
-                      scope={activeScope}
-                    />
-                    <SegmentedControl size="sm" aria-label="Conversation layout">
-                      {(['conversation', 'sidecar'] as const).map((ly) => (
-                        <SegmentedControlItem
-                          key={ly}
-                          size="sm"
-                          aria-pressed={appearance.layout === ly}
-                          data-pressed={appearance.layout === ly ? '' : undefined}
-                          onClick={() => applyOverrides({ layout: ly })}
-                        >
-                          {ly[0]!.toUpperCase() + ly.slice(1)}
-                        </SegmentedControlItem>
-                      ))}
-                    </SegmentedControl>
                   </div>
                 </>
               ) : null}
@@ -3102,7 +3579,7 @@ export function AppearanceEditorControls({
                       </select>
                     </label>
                     <label className="flex items-center justify-between gap-2">
-                      <span>Send entry (130 ms opacity)</span>
+                      <span>Sending a message</span>
                       <select
                         aria-label="Send motion policy"
                         value={appearance.motionPolicy.sendMotion}
@@ -3117,7 +3594,7 @@ export function AppearanceEditorControls({
                         }
                         className="rounded border border-control bg-background px-2 py-0.5"
                       >
-                        <option value="subtle">Subtle (no flight/kick)</option>
+                        <option value="subtle">Quiet fade</option>
                         <option value="off">Off</option>
                       </select>
                     </label>
@@ -3288,7 +3765,7 @@ export function AppearanceEditorControls({
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="flex items-center justify-between gap-2">
-                      <span>Mermaid diagram narration</span>
+                      <span>Diagrams &amp; figures</span>
                       <select
                         aria-label="Diagram narration policy"
                         value={appearance.readingAloud.diagramPolicy}
@@ -3303,7 +3780,7 @@ export function AppearanceEditorControls({
                         }
                         className="rounded border border-control bg-background px-2 py-0.5"
                       >
-                        <option value="explain">Read diagram explanation</option>
+                        <option value="explain">Describe diagrams</option>
                         <option value="skip">Skip diagrams</option>
                       </select>
                     </label>
@@ -3335,21 +3812,20 @@ export function AppearanceEditorControls({
         </section>
       ))}
 
-      {/* 4. Profile Gallery, Portable Export/Import & Revision History (C13-01, C13-04) */}
+      {/* 4. Saved Styles, Sharing & History */}
       <details className="rounded-lg border border-separator bg-background/40 p-3">
         <summary
           data-appearance-recipe="ui.label"
           className="cursor-pointer font-semibold text-ink"
         >
-          Profiles, Portable Export / Import &amp; Revision History
+          Saved styles, import / export &amp; history
         </summary>
         <div className="mt-3 flex flex-col gap-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-medium text-ink">Active design profile</p>
+              <p className="font-medium text-ink">Saved style</p>
               <p className="text-ink-muted">
-                Switch presets or personal profiles, or duplicate to customize
-                your own revision.
+                Switch styles or duplicate one to create your own.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -3380,7 +3856,7 @@ export function AppearanceEditorControls({
               >
                 {Object.values(allProfiles).map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.label} ({p.revision})
+                    {p.label}
                   </option>
                 ))}
               </select>
@@ -3502,11 +3978,11 @@ export function AppearanceEditorControls({
 
           <div className="flex flex-col gap-2 rounded border border-separator/70 p-2.5">
             <span className="font-medium text-ink">
-              Import profile or portable bundle (with diff preview)
+              Import a shared style or backup
             </span>
             <Textarea
               aria-label="Import CDF profile JSON"
-              placeholder='Paste a "theorem.cdf-profile/1.3" or "theorem.cdf-export-bundle/1.3" JSON payload…'
+              placeholder="Paste a saved Theorem style or appearance backup…"
               value={importDraft}
               onChange={(e) => setImportDraft(e.currentTarget.value)}
               className="w-full [&_textarea]:min-h-24"
@@ -3584,7 +4060,7 @@ export function AppearanceEditorControls({
 
           <div className="flex flex-col gap-1.5 rounded border border-separator/70 p-2.5">
             <span className="font-medium text-ink">
-              Recent committed revisions ({revisionHistory.length})
+              Recent saved changes ({revisionHistory.length})
             </span>
             <div className="flex max-h-36 flex-col gap-1 overflow-y-auto">
               {[...revisionHistory].reverse().map((rev) => (
@@ -3595,7 +4071,10 @@ export function AppearanceEditorControls({
                   <span className="truncate">
                     <strong>{rev.label}</strong> ·{' '}
                     <span className="text-ink-muted">
-                      {rev.revisionId.slice(0, 12)}
+                      {new Date(rev.createdAtIso).toLocaleTimeString([], {
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      })}
                     </span>
                   </span>
                   <Button

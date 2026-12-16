@@ -75,9 +75,23 @@ function TargetBoundaryHighlight() {
     }
 
     measure()
+    const rafAfterDock = requestAnimationFrame(measure)
+    const settleTimer1 = window.setTimeout(measure, 180)
+    const settleTimer2 = window.setTimeout(measure, 380)
     const ro = new ResizeObserver(schedule)
     const node = resolveNode()
-    if (node) ro.observe(node)
+    if (node) {
+      ro.observe(node)
+      let cur: HTMLElement | null = node.parentElement
+      while (cur && cur !== document.body) {
+        ro.observe(cur)
+        cur = cur.parentElement
+      }
+    }
+    const sheetFrame = document.querySelector(
+      '[data-appearance-part="sheet-frame"]',
+    )
+    if (sheetFrame) ro.observe(sheetFrame)
     ro.observe(document.documentElement)
 
     window.addEventListener('scroll', schedule, { capture: true, passive: true })
@@ -85,6 +99,9 @@ function TargetBoundaryHighlight() {
     document.addEventListener('theorem-appearance-reflow', schedule)
 
     return () => {
+      cancelAnimationFrame(rafAfterDock)
+      window.clearTimeout(settleTimer1)
+      window.clearTimeout(settleTimer2)
       ro.disconnect()
       if (raf) cancelAnimationFrame(raf)
       window.removeEventListener('scroll', schedule, { capture: true })
@@ -319,7 +336,7 @@ export function CustomizeInspectorHost() {
           data-appearance-part="customize-inspector"
           data-customize-dock="right"
           style={{ width: `${inspectorWidth}px` }}
-          className="h-full shrink-0 border-l border-separator bg-background shadow-lg"
+          className="relative z-45 h-full shrink-0 border-l border-separator bg-background shadow-lg"
         >
           <InspectorBody
             closeButtonRef={closeBtnRef}

@@ -699,18 +699,14 @@
 }
 .theorem-composer.theorem-note .milkdown .ProseMirror {
   color: var(--ink);
-  /* Two resting lines (C13-10), growing cleanly up to the configurable compact
-     line budget (--cdf-composer-line-budget, default 6 lines * 1.5rem) before
-     transitioning into the full single-scroller writing view. */
+  /* Two resting lines, growing continuously with content up to a generous
+     viewport ceiling with a single quiet scroller when exceeded. */
   min-block-size: 3rem;
-  max-block-size: min(
-    calc(var(--cdf-composer-line-budget, 6) * 1.5rem + 0.5rem),
-    38dvh
-  );
+  max-block-size: min(52dvh, 26rem);
   padding: 0;
   overflow-wrap: anywhere;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
   caret-color: var(--link);
 }
 .theorem-composer.theorem-note .milkdown .ProseMirror p {
@@ -2135,6 +2131,50 @@
   corner-shape: round;
 }
 
+/* C13-06 & C13-09: Reconcile live WebGL liquid glass into one coherent physical object:
+   - Skip redundant browser backdrop-filter blur when see-through transmission is zero.
+   - When SVG/SDF superellipse fallback is active (`!@supports (corner-shape: squircle)`),
+     `[data-squircle-liquid-backdrop]` clips the backdrop blur to the exact n=4 superellipse
+     contour, so suppress circular border-radius backdrop-filter and the 1px circular CSS
+     box-shadow ring on the outer box while preserving soft ambient elevation scaled by
+     `--cdf-composer-shadow-scale`. */
+.surface-liquid[data-liquid='live'][data-liquid-see='none'] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@supports not (corner-shape: squircle) {
+  .surface-liquid[data-liquid='live'][data-corner-shape='squircle'] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    --liquid-elevation:
+      0 1px 2px rgb(var(--shadow-tint) / calc(0.06 * var(--glass-depth, 1))),
+      0 10px 24px -12px rgb(var(--shadow-tint) / calc(0.22 * var(--glass-depth, 1))),
+      0 32px 64px -32px rgb(var(--shadow-tint) / calc(0.28 * var(--glass-depth, 1)));
+  }
+  .dark .surface-liquid[data-liquid='live'][data-corner-shape='squircle'] {
+    --liquid-elevation:
+      0 1px 1px rgb(0 0 0 / calc(0.35 * var(--glass-depth, 1))),
+      0 10px 22px -8px rgb(0 0 0 / calc(0.55 * var(--glass-depth, 1))),
+      0 30px 60px -24px rgb(0 0 0 / calc(0.65 * var(--glass-depth, 1)));
+  }
+}
+
+[data-squircle-liquid-backdrop] {
+  display: block;
+}
+.surface-liquid[data-liquid-see='none'] > [data-squircle-liquid-backdrop],
+:root[data-cdf-optical-diagnostic='neither'] [data-squircle-liquid-backdrop],
+:root[data-cdf-optical-diagnostic='webgl-only'] [data-squircle-liquid-backdrop],
+:root[data-cdf-optical-diagnostic='silhouette'] [data-squircle-liquid-backdrop] {
+  display: none !important;
+}
+
+/* C13-09: Focus ring color on SVG superellipse stroke when native `corner-shape` is absent. */
+.appearance-composer-box:focus-within [data-squircle-contour-stroke] {
+  stroke: var(--cdf-squircle-stroke, var(--focus));
+}
+
 /* Reversible C13-06 optical isolation diagnostic switches (never active in normal mode). */
 :root[data-cdf-optical-diagnostic='neither'] :is(.surface-glass, .surface-liquid),
 :root[data-cdf-optical-diagnostic='webgl-only'] :is(.surface-glass, .surface-liquid),
@@ -2177,47 +2217,7 @@
   outline: 1px solid color-mix(in oklab, var(--teal-ink, #0f766e) 45%, transparent);
 }
 
-/* C13-10 Full Single-Scroller Writing View: keeps the exact same live editor DOM node,
-   caret, selection, IME session, and undo stack mounted without nested inner scrollbars. */
-.aui-composer-root[data-writing-view='full'] {
-  position: fixed;
-  inset-block: 1rem;
-  inset-inline: max(1rem, calc(50% - 28rem));
-  z-index: 38;
-  max-block-size: calc(100dvh - 2rem);
-}
-.aui-composer-root[data-writing-view='full'] > .appearance-composer-box {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-block-size: 0;
-  block-size: 100%;
-  overflow-y: auto;
-  background-color: var(--surface-composer);
-  box-shadow: 0 20px 60px rgb(0 0 0 / 0.28);
-}
-.aui-composer-root[data-writing-view='full'] .appearance-composer-editor {
-  flex: 1 1 auto;
-}
-  .aui-composer-root[data-writing-view='full']
-    .theorem-composer.theorem-note
-    .milkdown
-    .ProseMirror,
-  .aui-composer-root[data-writing-view='full'] .theorem-composer-engine,
-  .aui-composer-root[data-writing-view='full'] .ce-redactor {
-    min-block-size: 16rem;
-    max-block-size: none !important;
-    overflow-y: visible !important;
-  }
-.aui-composer-root[data-writing-view='full'] .appearance-composer-toolbar {
-  position: sticky;
-  bottom: 0;
-  padding-block-start: 0.5rem;
-  border-block-start: 1px solid var(--line-separator);
-  background-color: var(--surface-composer);
-}
-
-/* Draft headings in composer use the dedicated draftHeading recipe (17/24 weight 600, C13-05)
+/* Draft headings in composer use the dedicated draftHeading recipe (17/24 weight 600)
    without importing full Notes page margins. */
 .theorem-composer.theorem-note
   .milkdown

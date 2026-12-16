@@ -6,7 +6,9 @@ import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { Toolbar, ToolbarButton } from '@/components/coss/toolbar'
 import { Icon } from '@/components/icons'
+import { SlidersHorizontal } from 'lucide-react'
 import { useChromeMenuGlass } from '@/components/shell/chrome-menu'
+import { useCustomizeUi } from '@/components/appearance/customize-store'
 import { cn } from '@/lib/utils'
 import { pulsesSince, signalOf } from '@/lib/life/energy'
 import type { Reading } from '@/lib/life/energy'
@@ -288,11 +290,11 @@ function LifeField({
     game?.release()
   }
   // Let child menus handle their own event before suppressing the field's
-  // trigger. Keep the browser's default menu on other chat content as well.
+  // trigger, while still allowing chat surfaces to bubble to ChatShell's
+  // unified context menu ("Customize this…", "Inspect appearance…").
   const onContextMenu: NonNullable<ContextMenu.Trigger.Props['onContextMenu']> = (event) => {
     if (isFieldSpace(event.target, event.currentTarget)) return
     event.preventBaseUIHandler()
-    event.stopPropagation()
   }
 
   return (
@@ -432,6 +434,33 @@ function LifeMenu({ game }: { game: LifeGame | undefined }) {
           <ContextMenu.Item className={menuItem} onClick={() => set({ shown: !shown })}>
             {shown ? <Icon.Hide className="size-4" /> : <Icon.Eye className="size-4" />}
             {shown ? 'Hide the field' : 'Show the field'}
+          </ContextMenu.Item>
+          <ContextMenu.Separator className="bg-separator my-1 h-px" />
+          <ContextMenu.Item
+            className={menuItem}
+            onClick={() =>
+              useCustomizeUi
+                .getState()
+                .openCustomizeForTargetId('sheet-background', {
+                  tab: 'controls',
+                })
+            }
+          >
+            <SlidersHorizontal className="size-4" />
+            Customize this…
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            className={menuItem}
+            onClick={() =>
+              useCustomizeUi
+                .getState()
+                .openCustomizeForTargetId('sheet-background', {
+                  tab: 'inspect',
+                })
+            }
+          >
+            <Icon.Eye className="size-4" />
+            Inspect appearance…
           </ContextMenu.Item>
         </ContextMenu.Popup>
       </ContextMenu.Positioner>

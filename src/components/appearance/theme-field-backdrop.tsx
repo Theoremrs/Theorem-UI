@@ -5,10 +5,30 @@
 // with zero idle animation loop (V16).
 
 import { useTheme } from 'next-themes'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppearance } from '@/lib/appearance'
 import { paintThemeFieldToCanvas } from '@/lib/cdf'
 import type { Rgb } from '@/components/glass/liquid-glass/renderer'
+
+function useDocumentColorMode(resolvedTheme: string | undefined): 'light' | 'dark' {
+  const [domDark, setDomDark] = useState<boolean | null>(() =>
+    typeof document === 'undefined'
+      ? null
+      : document.documentElement.classList.contains('dark'),
+  )
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const root = document.documentElement
+    const sync = () => setDomDark(root.classList.contains('dark'))
+    sync()
+    const mo = new MutationObserver(sync)
+    mo.observe(root, { attributes: true, attributeFilter: ['class'] })
+    return () => mo.disconnect()
+  }, [resolvedTheme])
+
+  if (domDark !== null) return domDark ? 'dark' : 'light'
+  return resolvedTheme === 'dark' ? 'dark' : 'light'
+}
 
 const colorProbe =
   typeof document === 'undefined' ? null : document.createElement('canvas')
@@ -35,7 +55,7 @@ export function ThemeFieldBackdrop() {
   )
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
-  const mode = resolvedTheme === 'dark' ? 'dark' : 'light'
+  const mode = useDocumentColorMode(resolvedTheme)
   const field = backgroundFields[mode]
 
   // Paint canvas when not in safe mode, respecting flat Calm and custom palette defaults unless

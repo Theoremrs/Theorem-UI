@@ -46,47 +46,47 @@ export const CDF13_CONTROL_GROUPS: ReadonlyArray<{
   {
     id: 'type',
     label: 'Type',
-    summary: 'Main, human and code font families, scales, role links and metrics.',
+    summary: 'Typefaces and text sizes for reading, writing, menus, and code.',
   },
   {
     id: 'reading',
     label: 'Reading',
-    summary: 'Measure, character target, paragraph rhythm, list indent and diagram width.',
+    summary: 'Line width, paragraph spacing, lists, code wrapping, and figures.',
   },
   {
     id: 'color',
     label: 'Color',
-    summary: 'Mode, foundation palette, accent, per-mode semantic roles, pins and contrast.',
+    summary: 'Light and dark mode, color palettes, accents, and text contrast.',
   },
   {
     id: 'background',
     label: 'Background',
-    summary: 'Solid, vertical, OKLab multistop and layered radial glow fields.',
+    summary: 'Quiet flat grounds, soft vertical shading, and ambient light.',
   },
   {
     id: 'corners',
     label: 'Corners',
-    summary: 'Square, round and squircle shape, logical radius, curvature and border width.',
+    summary: 'Corner shape, roundness, smoothness, and border weight.',
   },
   {
     id: 'material',
     label: 'Material',
-    summary: 'Flat, paper, frosted glass and refractive liquid optics per surface.',
+    summary: 'Flat, paper, frosted glass, and liquid glass finishes per surface.',
   },
   {
     id: 'geometry',
     label: 'Geometry',
-    summary: 'Density, composer line budget & width, navigation & inspector sizing.',
+    summary: 'Spacing density, sidebar widths, and control sizing.',
   },
   {
     id: 'motion',
     label: 'Motion',
-    summary: 'System, reduced or off policy, tempo, and per-interaction motion rules.',
+    summary: 'Animation feel, speed, and reduced-motion preferences.',
   },
   {
     id: 'reading-aloud',
     label: 'Reading aloud',
-    summary: 'Auto-follow, sentence/word emphasis, speed, diagram and code narration.',
+    summary: 'Spoken passage highlighting, auto-scroll, speed, and figure summaries.',
   },
 ]
 

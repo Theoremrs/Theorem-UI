@@ -309,8 +309,8 @@ export function AppearanceSettings() {
         </SettingsBox>
       </SettingsSection>
       <SettingsSection
-        title="Customization & Design Framework"
-        description="Unified editor shared with Customize this (right-click or ⌘K). Preview changes safely in place, inspect resolved property provenance, detach or link typography roles, tune squircle corners, materials, OKLab background fields, and speech narration."
+        title="Style & surfaces"
+        description="Typefaces, background light, surface finishes, corners, motion, and reading voice. Right-click any surface or press ⌘K to adjust it in place."
       >
         <AppearanceEditorControls />
       </SettingsSection>

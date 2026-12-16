@@ -3199,16 +3199,12 @@
 .theorem-note.note-engine.theorem-composer .theorem-composer-engine {
   font: var(--recipe-composer-content);
   letter-spacing: var(--recipe-composer-content-tracking, normal);
-  /* Two resting lines (C13-10), growing cleanly up to the configurable compact
-     line budget (--cdf-composer-line-budget, default 6 lines * 1.5rem) before
-     transitioning into the full single-scroller writing view. */
+  /* Two resting lines, growing continuously with content up to a generous
+     viewport ceiling with a single quiet scroller when exceeded. */
   min-block-size: 3em;
-  max-block-size: min(
-    calc(var(--cdf-composer-line-budget, 6) * 1.5rem + 0.5rem),
-    38dvh
-  );
-  overflow-y: hidden;
-  scrollbar-width: none;
+  max-block-size: min(52dvh, 26rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
   caret-color: var(--link);
   position: relative;
 }

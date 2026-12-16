@@ -91,12 +91,12 @@ function describeControlResolution(
     return JSON.stringify(v)
   }
 
-  let requestedValue = 'Inherited from profile'
-  let inheritedValue = 'Profile baseline'
+  let requestedValue = 'Default'
+  let inheritedValue = 'Preset default'
   let resolvedValue = ''
-  let sourceLabel = `${profile.profileId} (${profile.profileRevision})`
+  let sourceLabel = 'Current style'
   let scopeLabel = 'All workspaces'
-  let rendererSupport = 'Supported on current web renderer.'
+  let rendererSupport = 'Supported in this browser.'
   let adaptationReason: string | null = null
   let fontExplanation: string | null = null
   let resetPath: string | null = null
@@ -181,7 +181,10 @@ function describeControlResolution(
           ? `${recipe.shape} (superellipse n = ${recipe.exponent})`
           : `${recipe.radiusPx} px`
       if (origin) {
-        sourceLabel = `${origin.sourceLayer} (${origin.sourceProfileId})`
+        sourceLabel =
+          origin.sourceLayer === 'personal-preference'
+            ? 'Your custom setting'
+            : 'Current style'
         scopeLabel = origin.scopeLabel ?? 'All workspaces'
       }
       resetPath = isRoleCorners
@@ -191,8 +194,8 @@ function describeControlResolution(
           : 'corners.composerRadiusPx'
 
       rendererSupport = env.nativeCornerShapeSupported
-        ? 'Native CSS `corner-shape: squircle` + WebGL superellipse SDF active.'
-        : 'Browser lacks native CSS `corner-shape: squircle` (e.g. Firefox/Safari); Theorem renders exact superellipse SVG contour + WebGL n=4 SDF without circular fallback or focus clipping.'
+        ? 'Native smooth corners supported directly by this browser.'
+        : 'Smooth corners are drawn accurately with Theorem’s vector contour without clipping focus.'
 
       if (
         !isShape &&
@@ -545,25 +548,22 @@ export function PropertyInspectPanel({
         </div>
       ) : (
         <p data-appearance-recipe="metadata" className="text-ink-muted">
-          Target <strong>{targetDef.label}</strong> is not currently mounted in
-          this view; showing resolved store provenance.
+          <strong>{targetDef.label}</strong> is not currently visible on this
+          screen; showing your active setting.
         </p>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-        <span data-appearance-recipe="metadata" className="text-ink-muted">
-          Control ID: <code>{control.id}</code>
-        </span>
-        {details.resetPath ? (
+      {details.resetPath ? (
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
           <Button
             size="sm"
             variant="outline"
             onClick={() => resetOverrideKey(details.resetPath!, activeScope)}
           >
-            Reset property ({activeScope.label ?? activeScope.level})
+            Reset to default
           </Button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -133,17 +133,20 @@ export const KNOWN_FONT_CATALOG: Readonly<
   },
 }
 
+function normalizeFontSlug(value: string): string {
+  return value.trim().replace(/^['"]|['"]$/g, '').toLowerCase().replace(/[-_\s]+/g, ' ')
+}
+
 export function resolveFontFamilyStack(
   familyName: string,
   category: 'sans' | 'mono' = 'sans',
 ): readonly string[] {
   const trimmed = familyName.trim().replace(/^['"]|['"]$/g, '')
+  const slug = normalizeFontSlug(trimmed)
   for (const entry of Object.values(KNOWN_FONT_CATALOG)) {
     if (
-      entry.id.toLowerCase() === trimmed.toLowerCase() ||
-      entry.internalFamilyNames.some(
-        (n) => n.toLowerCase() === trimmed.toLowerCase(),
-      )
+      normalizeFontSlug(entry.id) === slug ||
+      entry.internalFamilyNames.some((n) => normalizeFontSlug(n) === slug)
     ) {
       return entry.cssStack
     }
@@ -163,12 +166,11 @@ export function inspectFontCapability(familyName: string): {
   explanation: string
 } {
   const trimmed = familyName.trim().replace(/^['"]|['"]$/g, '')
+  const slug = normalizeFontSlug(trimmed)
   for (const entry of Object.values(KNOWN_FONT_CATALOG)) {
     if (
-      entry.id.toLowerCase() === trimmed.toLowerCase() ||
-      entry.internalFamilyNames.some(
-        (n) => n.toLowerCase() === trimmed.toLowerCase(),
-      )
+      normalizeFontSlug(entry.id) === slug ||
+      entry.internalFamilyNames.some((n) => normalizeFontSlug(n) === slug)
     ) {
       return {
         known: entry,
@@ -744,6 +746,17 @@ export function resolveTypographyHierarchy(
     const meta = TYPOGRAPHY_LEAF_METADATA[leaf]
     const entry = roleMap[leaf]
     if (!entry || entry.mode === 'inherit') {
+      if (leaf === 'draftHeading') {
+        const draftRes = resolveLeafFamily('draft', visited)
+        if (draftRes.detached) {
+          return {
+            family: draftRes.family,
+            mode: 'inherit',
+            source: 'draft',
+            detached: false,
+          }
+        }
+      }
       return {
         family: parentFamilies[meta.defaultParent],
         mode: 'inherit',

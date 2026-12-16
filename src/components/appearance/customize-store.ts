@@ -54,7 +54,7 @@ export const CUSTOMIZE_TARGETS: Readonly<
     id: 'composer',
     label: 'Composer & Draft',
     description:
-      'Bottom message composer shape, radius, glass/liquid material, draft font, and compact line budget.',
+      'Bottom message composer shape, corner roundness, material finish, and draft typeface.',
     surfaceRole: 'composer',
     surfaceFamilyLabel: 'All composers',
     defaultGroup: 'corners',

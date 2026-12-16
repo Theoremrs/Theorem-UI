@@ -116,16 +116,22 @@ function readMaterial(element: Element) {
       : '') ||
     'squircle'
   const defaultExp = shapeAttr === 'round' ? 2 : 4
+  const effectiveRadiusAttr = Number.parseFloat(
+    element.getAttribute('data-effective-radius') || '',
+  )
   return {
     // A pane attached on one side squares those corners; the others carry
-    // its radius.
+    // its radius. Prefer `data-effective-radius` when present so SVG squircle
+    // fallback zeroing `border-radius` never zeroes the WebGL SDF radius.
     radius:
       shapeAttr === 'square'
         ? 0
-        : Math.max(
-            Number.parseFloat(style.borderTopLeftRadius) || 0,
-            Number.parseFloat(style.borderTopRightRadius) || 0,
-          ),
+        : Number.isFinite(effectiveRadiusAttr)
+          ? effectiveRadiusAttr
+          : Math.max(
+              Number.parseFloat(style.borderTopLeftRadius) || 0,
+              Number.parseFloat(style.borderTopRightRadius) || 0,
+            ),
     cornerExponent: number(
       `--cdf-${surfaceRole}-corner-exponent`,
       number('--cdf-composer-corner-exponent', defaultExp),
@@ -262,6 +268,7 @@ class Glass {
     if (!entry) return
     entry.canvas.remove()
     delete element.dataset.liquid
+    delete element.dataset.liquidSee
     entry.stopGeometry?.()
     this.entries.delete(element)
     if (!this.entries.size) this.stop()
@@ -529,6 +536,11 @@ class Glass {
       )
       // The frost stays until the pane has drawn, so it never shows empty.
       element.dataset.liquid = 'live'
+      if (entry.material.show <= 0.001) {
+        element.dataset.liquidSee = 'none'
+      } else {
+        delete element.dataset.liquidSee
+      }
     }
     if (fresh && field && !sampled) {
       const delay = Math.max(

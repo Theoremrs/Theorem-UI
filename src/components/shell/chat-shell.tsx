@@ -319,6 +319,20 @@ function SheetSplit({
         getComputedStyle(document.documentElement).fontSize,
       )
       setOverlay(element.clientWidth - preferredWidth < 35 * root)
+      const splitEl = element.querySelector<HTMLElement>('.sheet-split')
+      if (splitEl && split) {
+        split.layout(element.clientWidth, splitEl.clientHeight)
+        const navPanel = split.getPanel(PANEL)
+        const dockPanel = split.getPanel('dock')
+        if (dockPanel) {
+          const navW = navPanel?.api.isVisible ? navPanel.api.width : 0
+          const targetDockW = Math.max(0, element.clientWidth - navW)
+          if (Math.abs(dockPanel.api.width - targetDockW) > 1) {
+            dockPanel.api.setSize({ size: targetDockW })
+          }
+        }
+        document.dispatchEvent(new Event('theorem-appearance-reflow'))
+      }
     }
     const observer = new ResizeObserver(() => {
       if (!frame) frame = requestAnimationFrame(measure)
@@ -330,7 +344,7 @@ function SheetSplit({
       observer.disconnect()
       cancelAnimationFrame(frame)
     }
-  }, [preferredWidth])
+  }, [preferredWidth, split])
 
   const onReady = ({ api }: SplitviewReadyEvent) => {
     const panelWidth = useShell.getState().panelWidth

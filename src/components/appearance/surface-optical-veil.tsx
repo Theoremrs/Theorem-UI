@@ -67,6 +67,28 @@ const PROBE_COLS = 5
 const PROBE_ROWS = 3
 const LIFE_THROTTLE_MS = 100
 
+function useEffectiveColorMode(
+  resolvedTheme: string | undefined,
+): 'light' | 'dark' {
+  const [domDark, setDomDark] = useState<boolean | null>(() =>
+    typeof document === 'undefined'
+      ? null
+      : document.documentElement.classList.contains('dark'),
+  )
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const root = document.documentElement
+    const sync = () => setDomDark(root.classList.contains('dark'))
+    sync()
+    const mo = new MutationObserver(sync)
+    mo.observe(root, { attributes: true, attributeFilter: ['class'] })
+    return () => mo.disconnect()
+  }, [resolvedTheme])
+
+  if (domDark !== null) return domDark ? 'dark' : 'light'
+  return resolvedTheme === 'dark' ? 'dark' : 'light'
+}
+
 const inkProbe =
   typeof document === 'undefined' ? null : document.createElement('canvas')
 const cropProbe =
@@ -638,6 +660,44 @@ function buildCss2dFallbackBackground(
   return layers.join(', ')
 }
 
+/**
+ * Converts a linear-light veil weight `a_lin` (solved such that `(1 - a_lin)*L_bg + a_lin*L_veil`
+ * meets the contrast target) into the exact gamma-encoded sRGB `<canvas>` alpha `a_srgb` required
+ * by web browsers' sRGB DOM compositor (`C_out = (1 - a_srgb)*C_bg + a_srgb*C_veil`).
+ */
+function linearVeilWeightToBrowserSrgbAlpha(
+  linearWeight: number,
+  bgEncoded: EncodedRgb,
+  veilEncoded: EncodedRgb,
+): number {
+  const aLin = clamp01(linearWeight)
+  if (aLin <= 1e-4) return 0
+  if (aLin >= 0.9999) return 1
+
+  let bestSrgbAlpha = aLin
+  let hasActiveChannel = false
+
+  for (let ch = 0; ch < 3; ch++) {
+    const bgEnc = clamp01(bgEncoded[ch]!)
+    const veilEnc = clamp01(veilEncoded[ch]!)
+    const denom = veilEnc - bgEnc
+    if (Math.abs(denom) <= 1e-4) continue
+
+    const bgLin = srgbEncodedChannelToLinear(bgEnc)
+    const veilLin = srgbEncodedChannelToLinear(veilEnc)
+    const targetLin = clamp01((1 - aLin) * bgLin + aLin * veilLin)
+    const targetEnc = linearChannelToSrgbEncoded(targetLin)
+    const chAlpha = clamp01((targetEnc - bgEnc) / denom)
+
+    if (!hasActiveChannel || chAlpha > bestSrgbAlpha) {
+      bestSrgbAlpha = chAlpha
+      hasActiveChannel = true
+    }
+  }
+
+  return clamp01(bestSrgbAlpha)
+}
+
 function paint2dSurfaceVeil(params: {
   hostEl: HTMLElement
   canvas: HTMLCanvasElement
@@ -691,8 +751,29 @@ function paint2dSurfaceVeil(params: {
   )
 
   // Match `computeLocalContrastRepair`'s exact linear relative luminance polarity (`F <= 0.18`).
+  // Use pure neutral achromatic veils so local contrast repair never introduces chromatic tinting.
   const fgLum = relativeLuminanceSrgb(fgRgb)
-  const veilRgb: EncodedRgb = fgLum <= 0.18 ? [1, 1, 1] : [0.06, 0.07, 0.09]
+  const veilRgb: EncodedRgb = fgLum <= 0.18 ? [1, 1, 1] : [0.07, 0.07, 0.07]
+
+  // When WebGL `liquid` glass is active, account for the glass body (`--lg-body` * (1 - `--lg-show`))
+  // already composited by `GlassRenderer` so we never double-veil regions that already pass contrast.
+  const isLiveLiquid =
+    material === 'liquid' && hostEl.getAttribute('data-liquid') === 'live'
+  const liquidToneRgb = isLiveLiquid
+    ? readComputedEncodedRgb(
+        cs.getPropertyValue('--lg-tone') || cs.getPropertyValue('--surface-composer'),
+        mode === 'dark' ? [0.1, 0.11, 0.12] : [0.96, 0.96, 0.97],
+      )
+    : null
+  const liquidBodyRaw = isLiveLiquid
+    ? Number.parseFloat(cs.getPropertyValue('--lg-body')) || (mode === 'dark' ? 0.42 : 0.36)
+    : 0
+  const liquidShowRaw = isLiveLiquid
+    ? Number.parseFloat(cs.getPropertyValue('--lg-show')) || (mode === 'dark' ? 0.5 : 0.55)
+    : 0
+  const effectiveLiquidBodyAlpha = isLiveLiquid
+    ? clamp01(liquidBodyRaw * (1 - clamp01(liquidShowRaw) * 0.5))
+    : 0
 
   const { cols, rows } = resolveVeilGridDimensions(rect.width, rect.height)
 
@@ -720,6 +801,8 @@ function paint2dSurfaceVeil(params: {
       ? previousAlphasRef.current
       : undefined
 
+  const sampledBackdrops: EncodedRgb[] = new Array(cols * rows)
+
   const result = compute2dContrastVeilGrid({
     cols,
     rows,
@@ -727,7 +810,7 @@ function paint2dSurfaceVeil(params: {
     veilEncodedSrgb: veilRgb,
     targetContrast,
     minimumContrast: 4.5,
-    minAlpha: baseTintAlpha,
+    minAlpha: isLiveLiquid ? 0 : baseTintAlpha,
     maxAlpha: 0.94,
     previousAlphas: prevAlphas,
     smoothingSigmaCells: 1.15,
@@ -785,7 +868,22 @@ function paint2dSurfaceVeil(params: {
         ]
       }
 
-      return applyObstaclesAtPoint(encoded, px, py, backdropObstacles)
+      let withObstacles = applyObstaclesAtPoint(
+        encoded,
+        px,
+        py,
+        backdropObstacles,
+      )
+      if (isLiveLiquid && liquidToneRgb && effectiveLiquidBodyAlpha > 0.005) {
+        withObstacles = compositeLinearPremultiplied(
+          liquidToneRgb,
+          effectiveLiquidBodyAlpha,
+          withObstacles,
+          1,
+        ).encodedSrgb
+      }
+      sampledBackdrops[row * cols + col] = withObstacles
+      return withObstacles
     },
   })
 
@@ -814,12 +912,17 @@ function paint2dSurfaceVeil(params: {
       const count = result.cols * result.rows
       for (let i = 0; i < count; i++) {
         const p = i * 4
+        const linearAlpha = clamp01(result.appliedAlphas[i] ?? baseTintAlpha)
+        const bgCell = sampledBackdrops[i] ?? fromRgb
+        const browserSrgbAlpha = linearVeilWeightToBrowserSrgbAlpha(
+          linearAlpha,
+          bgCell,
+          veilRgb,
+        )
         imgData.data[p] = vr
         imgData.data[p + 1] = vg
         imgData.data[p + 2] = vb
-        imgData.data[p + 3] = Math.round(
-          clamp01(result.appliedAlphas[i] ?? baseTintAlpha) * 255,
-        )
+        imgData.data[p + 3] = Math.round(browserSrgbAlpha * 255)
       }
       ctx.putImageData(imgData, 0, 0)
       paintedCanvas = true
@@ -877,7 +980,7 @@ export function useSurfaceOpticalVeil(
   const prevAlphasRef = useRef<Float32Array | null>(null)
   const lifeCanvasRef = useRef<HTMLCanvasElement | null>(null)
 
-  const mode: 'light' | 'dark' = resolvedTheme === 'dark' ? 'dark' : 'light'
+  const mode = useEffectiveColorMode(resolvedTheme)
   const surfaceRole: SurfaceRole = options?.surfaceRole ?? 'popover'
   const field = appearance.backgroundFields[mode]
   const roleTuning = appearance.materialTuning[surfaceRole]
@@ -956,6 +1059,10 @@ export function useSurfaceOpticalVeil(
     }
 
     liftChildrenAboveVeil()
+
+    // Reset temporal hysteresis across static theme/field/material switches so a single
+    // on-demand paint snaps to the exact analytical veil (preserving hysteresis across scroll/Life frames).
+    prevAlphasRef.current = null
 
     let raf = 0
     let lastLifePaint = 0
@@ -1082,10 +1189,14 @@ export function SurfaceOpticalLayer({
     height: 0,
   })
   const veilCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const selfAnchorRef = useRef<HTMLSpanElement | null>(null)
   const prevAlphasRef = useRef<Float32Array | null>(null)
   const lifeCanvasRef = useRef<HTMLCanvasElement | null>(null)
 
-  const mode: 'light' | 'dark' = resolvedTheme === 'dark' ? 'dark' : 'light'
+  const resolveHostElement = (): HTMLElement | null =>
+    hostRef.current ?? selfAnchorRef.current?.parentElement ?? null
+
+  const mode = useEffectiveColorMode(resolvedTheme)
   const field = appearance.backgroundFields[mode]
   const roleTuning = appearance.materialTuning[surfaceRole]
   const targetContrast =
@@ -1093,12 +1204,15 @@ export function SurfaceOpticalLayer({
   const effectiveBaseTintAlpha =
     baseTintAlpha ?? roleTuning?.tintAlpha ?? 0.08
 
-  // Measure host geometry for proportional radius clamping & exact superellipse SVG path
+  // Measure host geometry for proportional radius clamping & exact superellipse SVG path.
+  // Fall back to `selfAnchorRef.current?.parentElement` when a slot/render-prop wrapper
+  // (e.g. `ComposerPrimitive.AttachmentDropzone`) populates `hostRef.current` after child layout effects.
   useLayoutEffect(() => {
-    const el = hostRef.current
+    const el = resolveHostElement()
     if (!el || typeof window === 'undefined') return
     const update = () => {
-      const rect = el.getBoundingClientRect()
+      const target = resolveHostElement() ?? el
+      const rect = target.getBoundingClientRect()
       setSize((cur) =>
         Math.abs(cur.width - rect.width) < 0.25 &&
         Math.abs(cur.height - rect.height) < 0.25
@@ -1110,7 +1224,7 @@ export function SurfaceOpticalLayer({
     const ro = new ResizeObserver(update)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [hostRef])
+  }, [hostRef, material, cornerRecipe.shape, cornerRecipe.radiusPx])
 
   const cornerGeom = useMemo(
     () => resolveEffectiveCornerGeometry(size.width, size.height, cornerRecipe),
@@ -1118,8 +1232,8 @@ export function SurfaceOpticalLayer({
   )
 
   // Write requested/effective radius & corner-shape diagnostics onto host element
-  useEffect(() => {
-    const el = hostRef.current
+  useLayoutEffect(() => {
+    const el = resolveHostElement()
     if (!el) return
     el.dataset.cornerShape = cornerRecipe.shape
     el.dataset.requestedRadius = `${cornerGeom.requestedRadiiPx.topLeft}`
@@ -1132,12 +1246,16 @@ export function SurfaceOpticalLayer({
 
   // Compute & paint 2D local linear-light contrast veil onto the bilinearly upscaled <canvas>
   useEffect(() => {
-    const el = hostRef.current
+    const el = resolveHostElement()
     const canvas = veilCanvasRef.current
     if (!el || !canvas || typeof window === 'undefined' || !showVeil) {
       prevAlphasRef.current = null
       return
     }
+
+    // Reset temporal hysteresis across static theme/field/material switches so a single
+    // on-demand paint snaps to the exact analytical veil (preserving hysteresis across scroll/Life frames).
+    prevAlphasRef.current = null
 
     let raf = 0
     let lastLifePaint = 0
@@ -1217,8 +1335,13 @@ export function SurfaceOpticalLayer({
     )
   }, [useSvgSquircleFallback, size.width, size.height, cornerRecipe])
 
+  const isLiquidSurface =
+    material === 'liquid' && opticalDiagnostic !== 'silhouette'
+
   const strokePath = useMemo(() => {
-    if (!useSvgSquircleFallback || borderPx <= 0) return ''
+    // Live WebGL liquid glass owns its own beveled superellipse contour (unstroked per Theorem's
+    // material grammar); never layer a second SVG hairline stroke over it.
+    if (!useSvgSquircleFallback || borderPx <= 0 || isLiquidSurface) return ''
     return buildSuperellipseBoxSvgPath(
       size.width,
       size.height,
@@ -1226,17 +1349,135 @@ export function SurfaceOpticalLayer({
       borderPx * 0.5,
       24,
     )
-  }, [useSvgSquircleFallback, size.width, size.height, cornerRecipe, borderPx])
+  }, [
+    useSvgSquircleFallback,
+    size.width,
+    size.height,
+    cornerRecipe,
+    borderPx,
+    isLiquidSurface,
+  ])
+
+  // C13-09: In browsers without native `corner-shape: squircle` (Firefox, Safari),
+  // CSS `border-radius: R` draws an n=2 circular arc (0.2929*R diagonal inset) that
+  // chops off the fuller n=4 superellipse corners (0.1591*R diagonal inset) on
+  // non-WebGL surfaces (`flat`, `paper`, `glass`, and `silhouette` diagnostics).
+  // Project the exact `outerPath` contour onto `hostRef` and render an unclipped sibling
+  // shadow silhouette behind `hostRef` (zero `filter` on text ancestors) so elevation is
+  // preserved at every shadow depth and transparency level.
+  const clipHostToSuperellipse =
+    useSvgSquircleFallback && Boolean(outerPath) && !isLiquidSurface
+
+  const shadowScale = roleTuning?.shadowScale ?? 1
+
+  useLayoutEffect(() => {
+    const el = resolveHostElement()
+    if (!el || !clipHostToSuperellipse) return
+    const prevClipPath = el.style.clipPath
+    const prevBorderRadius = el.style.borderRadius
+    const prevBorderColor = el.style.borderColor
+    const computedShadow = window.getComputedStyle(el).boxShadow
+    const hadVisibleShadow =
+      Boolean(computedShadow) &&
+      computedShadow !== 'none' &&
+      shadowScale > 0.01 &&
+      (material === 'glass' || material === 'paper')
+
+    el.style.clipPath = `path("${outerPath}")`
+    el.style.borderRadius = '0px'
+    el.style.borderColor = 'transparent'
+
+    let shadowUnderlay: SVGSVGElement | null = null
+    const parent = el.parentElement
+    if (hadVisibleShadow && parent) {
+      const svgNs = 'http://www.w3.org/2000/svg'
+      shadowUnderlay = document.createElementNS(svgNs, 'svg')
+      shadowUnderlay.setAttribute('aria-hidden', 'true')
+      shadowUnderlay.setAttribute('data-squircle-shadow-underlay', '')
+      shadowUnderlay.setAttribute('width', `${size.width}`)
+      shadowUnderlay.setAttribute('height', `${size.height}`)
+      shadowUnderlay.setAttribute('viewBox', `0 0 ${size.width} ${size.height}`)
+      const alpha = (mode === 'dark' ? 0.34 : 0.14) * shadowScale
+      const blur = Math.round(16 * Math.max(0.4, shadowScale))
+      const offsetY = Math.round(8 * Math.max(0.4, shadowScale))
+      Object.assign(shadowUnderlay.style, {
+        position: 'absolute',
+        left: `${el.offsetLeft}px`,
+        top: `${el.offsetTop}px`,
+        width: `${size.width}px`,
+        height: `${size.height}px`,
+        overflow: 'visible',
+        pointerEvents: 'none',
+        zIndex: '-1',
+        filter: `drop-shadow(0 ${offsetY}px ${blur}px rgba(0, 0, 0, ${alpha.toFixed(3)}))`,
+      })
+      const p = document.createElementNS(svgNs, 'path')
+      p.setAttribute('d', outerPath)
+      p.setAttribute('fill', mode === 'dark' ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.06)')
+      shadowUnderlay.appendChild(p)
+      parent.insertBefore(shadowUnderlay, el)
+    }
+
+    return () => {
+      el.style.clipPath = prevClipPath
+      el.style.borderRadius = prevBorderRadius
+      el.style.borderColor = prevBorderColor
+      shadowUnderlay?.remove()
+    }
+  }, [
+    hostRef,
+    clipHostToSuperellipse,
+    outerPath,
+    size.width,
+    size.height,
+    material,
+    mode,
+    shadowScale,
+  ])
+
+  // On live WebGL `liquid` glass when native `corner-shape: squircle` is absent, move CSS
+  // `backdrop-filter` onto a clipped inner plane so circular `border-radius` never leaks
+  // outside the WebGL n=4 superellipse corners while keeping outer ambient `box-shadow` unclipped.
+  const useClippedLiquidBackdrop =
+    isLiquidSurface && useSvgSquircleFallback && Boolean(outerPath)
 
   const initialGridDims = useMemo(
     () => resolveVeilGridDimensions(size.width, size.height),
     [size.width, size.height],
   )
 
-  if (!showVeil && !useSvgSquircleFallback) return null
+  if (!showVeil && !useSvgSquircleFallback) {
+    return (
+      <span
+        ref={selfAnchorRef}
+        hidden
+        aria-hidden="true"
+        style={{ display: 'none' }}
+      />
+    )
+  }
 
   return (
     <>
+      <span
+        ref={selfAnchorRef}
+        hidden
+        aria-hidden="true"
+        style={{ display: 'none' }}
+      />
+      {useClippedLiquidBackdrop ? (
+        <div
+          aria-hidden="true"
+          data-squircle-liquid-backdrop=""
+          className="pointer-events-none absolute inset-0"
+          style={{
+            zIndex: -2,
+            clipPath: `path("${outerPath}")`,
+            backdropFilter: 'blur(var(--liquid-see-blur, 6px))',
+            WebkitBackdropFilter: 'blur(var(--liquid-see-blur, 6px))',
+          }}
+        />
+      ) : null}
       {showVeil ? (
         <canvas
           ref={veilCanvasRef}
@@ -1269,6 +1510,7 @@ export function SurfaceOpticalLayer({
           ) : null}
           {strokePath ? (
             <path
+              data-squircle-contour-stroke=""
               d={strokePath}
               fill="none"
               stroke="var(--cdf-squircle-stroke, var(--line-control))"
