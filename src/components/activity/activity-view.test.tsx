@@ -40,6 +40,12 @@ const organization = (threads: ThreadEntry[]) =>
 
 type WorkspaceHost = (element: HTMLDivElement | null, shown: boolean) => void
 
+/**
+ * A sheet laid out the way the mounted page measured it (left, top, right, bottom): a conversation
+ * column holding the composer, read through a getBoundingClientRect stub keyed on data-rect.
+ */
+let sheet: { frame: string; column: string; composer: string } | undefined
+
 function Harness({
   workbenchHost,
   preview,
@@ -49,10 +55,19 @@ function Harness({
 }) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   return (
-    <div ref={setFrame}>
+    <div
+      ref={setFrame}
+      data-appearance-part={sheet ? 'sheet-frame' : undefined}
+      data-rect={sheet?.frame}
+    >
       <button type="button" data-testid="origin">
         Origin
       </button>
+      {sheet && (
+        <div data-aui-thread-root="" data-rect={sheet.column}>
+          <div data-appearance-part="composer" data-rect={sheet.composer} />
+        </div>
+      )}
       <ActivityView
         projectId="p"
         frame={frame}
@@ -666,4 +681,40 @@ test('a mounted view counts as a host, so commands can open it', async () => {
   expect(useActivityView.getState().hosts).toBe(1)
   cleanup()
   expect(useActivityView.getState().hosts).toBe(0)
+})
+
+test('the preview ends above the composer column, not over a panel beside it', async () => {
+  // happy-dom may not implement checkVisibility; every element here is visible.
+  const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+  const hadCheck = typeof proto.checkVisibility === 'function'
+  if (!hadCheck) proto.checkVisibility = () => true
+  const rects = spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      const [left = 0, top = 0, right = 0, bottom = 0] = (this.getAttribute('data-rect') ?? '')
+        .split(' ')
+        .map(Number)
+      return { left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON: () => ({}) } as DOMRect
+    },
+  )
+  const preview = '[aria-label="Agent activity preview"]'
+  try {
+    // /code at 1440 wide: the conversation (284..768) beside the code panel (769..1437).
+    sheet = { frame: '44 3 1437 897', column: '284 3 768 897', composer: '292 753 760 873' }
+    const code = await mount([thread('a')])
+    const beside = await waitFor(() => code.container.querySelector<HTMLElement>(preview))
+    expect(beside.style.getPropertyValue('--activity-end')).toBe('669px')
+    expect(beside.style.getPropertyValue('--activity-room')).toBe('484px')
+    expect(beside.style.bottom).toBe('152px')
+    cleanup()
+    // Home: the conversation spans the sheet, so the preview keeps the sheet's end edge.
+    sheet = { frame: '44 3 1437 897', column: '284 39 1437 897', composer: '512 474 1209 594' }
+    const home = await mount([thread('a')])
+    const spanning = await waitFor(() => home.container.querySelector<HTMLElement>(preview))
+    expect(spanning.style.getPropertyValue('--activity-end')).toBe('0px')
+    expect(spanning.style.getPropertyValue('--activity-room')).toBe('1153px')
+  } finally {
+    sheet = undefined
+    rects.mockRestore()
+    if (!hadCheck) delete proto.checkVisibility
+  }
 })

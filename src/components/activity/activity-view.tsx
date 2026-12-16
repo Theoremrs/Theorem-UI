@@ -4,6 +4,7 @@ import { skipToken, useQuery } from '@tanstack/react-query'
 import { ExportedMessageRepository } from '@assistant-ui/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
+  CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
   ReactNode,
@@ -85,13 +86,27 @@ const waitingWords: Record<WaitingFor, string> = {
 const COMPOSERS =
   '[data-appearance-part="sheet-frame"] [data-appearance-part="composer"]'
 
+/** The conversation that holds a composer: its column of the sheet. */
+const COLUMN = '[data-aui-thread-root]'
+
+/**
+ * Where the composer sits in the sheet. `bottom` keeps the view above it; `end` is how far the
+ * composer's conversation column stops short of the sheet's end edge, and `room` is that column's
+ * width. A conversation can share the sheet with a panel beside it (/code), and the preview belongs
+ * over the conversation, not over the panel's controls.
+ */
+type ComposerPlace = { bottom: number; end: number; room: number | null }
+
+const samePlace = (a: ComposerPlace, b: ComposerPlace) =>
+  a.bottom === b.bottom && a.end === b.end && a.room === b.room
+
 /**
  * Measures where the visible composer starts, so the view ends above it however tall it grows.
  * Panels kept mounted while hidden have composers too, and a Compare pane can show its own: every
- * visible one counts, and the highest decides.
+ * visible one counts, and the highest decides, its column included.
  */
-function useComposerClearance(frame: HTMLElement | null) {
-  const [clearance, setClearance] = useState(GAP)
+function useComposerClearance(frame: HTMLElement | null): ComposerPlace {
+  const [place, setPlace] = useState<ComposerPlace>({ bottom: GAP, end: 0, room: null })
   useLayoutEffect(() => {
     if (!frame) return
     let frameId = 0
@@ -99,10 +114,23 @@ function useComposerClearance(frame: HTMLElement | null) {
       frameId = 0
       const box = frame.getBoundingClientRect()
       let top = box.bottom
-      for (const composer of frame.querySelectorAll<HTMLElement>(COMPOSERS))
-        if (composer.checkVisibility({ visibilityProperty: true }))
-          top = Math.min(top, composer.getBoundingClientRect().top)
-      setClearance(Math.max(GAP, Math.round(box.bottom - top + GAP)))
+      let highest: HTMLElement | null = null
+      for (const composer of frame.querySelectorAll<HTMLElement>(COMPOSERS)) {
+        if (!composer.checkVisibility({ visibilityProperty: true })) continue
+        const composerTop = composer.getBoundingClientRect().top
+        if (composerTop < top) [top, highest] = [composerTop, composer]
+      }
+      const column = highest?.closest<HTMLElement>(COLUMN)
+      const columnBox = column && frame.contains(column) ? column.getBoundingClientRect() : null
+      const rtl = getComputedStyle(frame).direction === 'rtl'
+      const next: ComposerPlace = {
+        bottom: Math.max(GAP, Math.round(box.bottom - top + GAP)),
+        end: columnBox
+          ? Math.max(0, Math.round(rtl ? columnBox.left - box.left : box.right - columnBox.right))
+          : 0,
+        room: columnBox ? Math.round(columnBox.width) : null,
+      }
+      setPlace((previous) => (samePlace(previous, next) ? previous : next))
     }
     const schedule = () => {
       if (!frameId) frameId = requestAnimationFrame(measure)
@@ -149,7 +177,7 @@ function useComposerClearance(frame: HTMLElement | null) {
       cancelAnimationFrame(frameId)
     }
   }, [frame])
-  return clearance
+  return place
 }
 
 function useWidth(element: HTMLElement | null) {
@@ -421,7 +449,7 @@ function ActivityCompact({
 }: {
   items: ArrangedItem[]
   notice?: string
-  clearance: number
+  clearance: ComposerPlace
   labelFor: (entry: ActivityEntry) => string | undefined
 }) {
   const view = useActivityView()
@@ -450,7 +478,13 @@ function ActivityCompact({
     <section
       aria-label="Agent activity preview"
       data-appearance-part="activity-compact"
-      style={{ bottom: clearance }}
+      style={
+        {
+          bottom: clearance.bottom,
+          '--activity-end': `${clearance.end}px`,
+          ...(clearance.room === null ? {} : { '--activity-room': `${clearance.room}px` }),
+        } as CSSProperties
+      }
       onFocus={(event) => {
         const row = event.target
           .closest('[data-activity-item]')
@@ -461,7 +495,7 @@ function ActivityCompact({
         if (!event.currentTarget.contains(event.relatedTarget))
           setFocus({ within: false })
       }}
-      className="absolute end-(--sheet-inset) z-30 w-72 max-w-[calc(100%-2*var(--sheet-inset))] text-term-ink [filter:var(--filter-terminal-lift)]"
+      className="absolute end-[calc(var(--sheet-inset)_+_var(--activity-end,0px))] z-30 w-72 max-w-[calc(var(--activity-room,100%)_-_2*var(--sheet-inset))] text-term-ink [filter:var(--filter-terminal-lift)]"
     >
       <div
         ref={surfaceRef}
@@ -612,7 +646,7 @@ export function ActivityView({
 
   const room =
     placement === 'bottom'
-      ? frameHeight - clearance - GAP
+      ? frameHeight - clearance.bottom - GAP
       : placement === 'right'
         ? width - 320
         : 0
@@ -641,7 +675,7 @@ export function ActivityView({
       data-activity-placement={placement}
       onKeyDown={onKeyDown}
       style={{
-        bottom: clearance,
+        bottom: clearance.bottom,
         ...(placement === 'bottom' ? { height: size } : {}),
         ...(placement === 'right' ? { width: size } : {}),
       }}
