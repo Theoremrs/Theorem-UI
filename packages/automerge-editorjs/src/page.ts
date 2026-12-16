@@ -187,6 +187,9 @@ export function blockView(doc: PageRoot, id: string): BlockView {
 /** An Automerge value as plain JSON: scalar strings unwrapped, Ints and Counters as numbers. */
 function plain(value: unknown): unknown {
   if (value instanceof A.ImmutableString) return value.val
+  // A wrapper this client wrote stays a wrapper in its own view until the page is reloaded.
+  if (value instanceof A.Int || value instanceof A.Uint || value instanceof A.Float64) return value.value
+  if (value instanceof A.Counter) return value.value
   if (value === null || typeof value !== 'object') return value
   if (Array.isArray(value)) return value.map(plain)
   if (value instanceof Date || value instanceof Uint8Array) return value
@@ -259,17 +262,49 @@ export interface NewBlock {
   unknownPayload?: string
 }
 
-/** Converts JSON for an `attrs` write: integers as `Int`, strings as scalars, maps and lists as is. */
-function automergeValue(value: unknown): unknown {
+/** A JSON scalar as the page writes it: integers as `Int`, strings as scalar registers. */
+function scalarValue(value: unknown): unknown {
   if (typeof value === 'string') return str(value)
   if (typeof value === 'number' && Number.isInteger(value)) return new A.Int(value)
-  if (Array.isArray(value)) return value.map(automergeValue)
-  if (value !== null && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [key, inner] of Object.entries(value)) out[key] = automergeValue(inner)
-    return out
-  }
   return value
+}
+
+const isContainer = (value: unknown): value is object =>
+  value !== null && typeof value === 'object' && !(value instanceof Date) && !(value instanceof Uint8Array)
+
+/**
+ * Write JSON under `key` of a map in a change. A map or list is created empty and then filled: an `Int`
+ * inside a plain object handed to Automerge whole, or pushed into a list, is an integer on the wire but
+ * stays an `{ value }` object in this client's own view of the page.
+ */
+function put(map: Record<string, unknown>, key: string, value: unknown): void {
+  if (Array.isArray(value)) {
+    map[key] = []
+    const list = map[key] as unknown[]
+    for (const item of value) pushValue(list, item)
+  } else if (isContainer(value)) {
+    map[key] = {}
+    const inner = map[key] as Record<string, unknown>
+    for (const [name, innerValue] of Object.entries(value)) put(inner, name, innerValue)
+  } else {
+    map[key] = scalarValue(value)
+  }
+}
+
+/** Append JSON to a list in a change, the same way. */
+function pushValue(list: unknown[], value: unknown): void {
+  if (Array.isArray(value)) {
+    list.push([])
+    const inner = list[list.length - 1] as unknown[]
+    for (const item of value) pushValue(inner, item)
+  } else if (isContainer(value)) {
+    list.push({})
+    const inner = list[list.length - 1] as Record<string, unknown>
+    for (const [name, innerValue] of Object.entries(value)) put(inner, name, innerValue)
+  } else {
+    // A JS integer is stored as an integer; an `Int` pushed here would stay a wrapper in the local view.
+    list.push(typeof value === 'number' ? value : scalarValue(value))
+  }
 }
 
 /*
@@ -301,12 +336,14 @@ export function createBlock(
     orderKey: str(orderKey),
     trashedAt: null,
     richText: block.text ?? '',
-    attrs: automergeValue(block.attrs ?? {}),
+    attrs: {},
   }
   if (block.unknownPayload !== undefined) {
     record.unknownPayload = str(block.unknownPayload)
   }
   draft.blocks[id] = record as unknown as PageBlockRecord
+  const attrs = draft.blocks[id]?.attrs as Record<string, unknown>
+  for (const [name, value] of Object.entries(block.attrs ?? {})) put(attrs, name, value)
 }
 
 /** A move writes `parentId` and `orderKey` and nothing else. */
@@ -375,7 +412,7 @@ export function setAttr(draft: PageRoot, id: string, name: string, value: unknow
   const block = draft.blocks[id]
   if (block === undefined) throw new Error(`block ${id} is not in the page`)
   if (value === null || value === undefined) delete block.attrs[name]
-  else block.attrs[name] = automergeValue(value)
+  else put(block.attrs, name, value)
 }
 
 /** The attribute a checklist keeps its per-line flags in (`theorem-doc-session` `page::CHECKED_ATTR`). */
