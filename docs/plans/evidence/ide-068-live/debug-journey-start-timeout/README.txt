@@ -20,3 +20,5 @@ restored for the stack's processes in System Settings.
 Secondary product findings shown by this run: the host's debug.start waits a fixed 10 s by default and the
 Debug panel passes no timeout_ms, so a slow launch surfaces as a failed start; after the failed start the
 host's lldb-dap process stays alive until disconnect.
+
+Later (2026-12-16): the committed revision held 10 of 10 on an internal-disk sandbox; see ../debug-journey-run9/.

@@ -44,7 +44,7 @@ completed a run: see ../debug-journey-start-timeout/README.txt.
 Evidence URIs inside run.ndjson and journey-summary.json name the scratchpad directory the run wrote to
 (.../scratchpad/ide068-explore9/); the files were copied here unchanged under the same names.
 
-Fault control: NOT RUN. THEOREM_IDE_ADAPTER_FAULT=debug-frame-wrong-line (mounted.mjs: a frame press is
+Fault control: NOT RUN for this revision; run with the committed revision in ../debug-journey-fault-frame-wrong-line/ (row 7 failed alone, as intended). Original note: THEOREM_IDE_ADAPTER_FAULT=debug-frame-wrong-line (mounted.mjs: a frame press is
 redirected to the next frame in the list) should fail row 7 alone. It is blocked by the same macOS
 removable-volume access failure that stopped later runs. Until it runs, row 7 has no negative control.
 

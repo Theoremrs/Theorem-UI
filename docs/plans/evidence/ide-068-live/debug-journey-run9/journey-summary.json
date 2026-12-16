@@ -1,0 +1,629 @@
+{
+  "result": "held",
+  "failures": [],
+  "checks": 10,
+  "rows": [
+    {
+      "check": "the program was built with cc -g -O0 in the mounted Terminal: a Mach-O executable on disk, the build line on screen",
+      "ok": true,
+      "program": "dbg-e73483a1/prog",
+      "mach_o_magic": "cffaedfe",
+      "terminal_says_built": true,
+      "evidence": [
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0008-disk-dbg-e73483a1_prog.json",
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0007-view-terminal.json"
+      ]
+    },
+    {
+      "check": "the host binding offers the lldb-dap profile: an unknown profile id is refused on the page, lldb-dap starts a session",
+      "ok": true,
+      "unknown_profile": {
+        "state": "idle",
+        "notice": {
+          "code": "forbidden",
+          "text": "No debug adapter profile with this id is configured for the tenant execution host(forbidden)Dismiss"
+        }
+      },
+      "lldb_dap": {
+        "state": "stopped",
+        "notice": null
+      },
+      "evidence": [
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0009-debug.json",
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0010-debug.json"
+      ]
+    },
+    {
+      "check": "the session runs the program from the workspace: the host launched it, its process is live and stopped",
+      "ok": true,
+      "process": [
+        {
+          "isLocalProcess": true,
+          "name": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog",
+          "startMethod": "launch",
+          "systemProcessId": 84526
+        }
+      ],
+      "threads": [
+        {
+          "id": 500850,
+          "name": "Thread 1 Queue: com.apple.main-thread (serial)"
+        }
+      ],
+      "cwd": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui",
+      "events": [
+        "output",
+        "output",
+        "initialized",
+        "module",
+        "module",
+        "breakpoint",
+        "capabilities",
+        "process",
+        "module",
+        "breakpoint",
+        "breakpoint",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "module",
+        "stopped"
+      ],
+      "evidence": [
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0011-debug-host.json",
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0010-debug.json"
+      ]
+    },
+    {
+      "check": "the breakpoint stops in add at line 4: read on the page and from the host session",
+      "ok": true,
+      "page": {
+        "status": "Stopped (breakpoint)",
+        "reason": "breakpoint",
+        "frames": [
+          {
+            "name": "add",
+            "line": 4,
+            "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c",
+            "current": true,
+            "text": "addprog.c:4"
+          },
+          {
+            "name": "main",
+            "line": 9,
+            "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c",
+            "current": false,
+            "text": "mainprog.c:9"
+          },
+          {
+            "name": "start",
+            "line": 1673,
+            "source": "/usr/lib/dyld`start",
+            "current": false,
+            "text": "startstart:1673"
+          }
+        ]
+      },
+      "host": {
+        "stopped": [
+          {
+            "allThreadsStopped": true,
+            "description": "breakpoint 1.1",
+            "hitBreakpointIds": [
+              1
+            ],
+            "preserveFocusHint": false,
+            "reason": "breakpoint",
+            "threadCausedFocus": true,
+            "threadId": 500850
+          }
+        ],
+        "frames": [
+          {
+            "name": "add",
+            "line": 4,
+            "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c"
+          },
+          {
+            "name": "main",
+            "line": 9,
+            "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c"
+          },
+          {
+            "name": "start",
+            "line": 1673,
+            "source": "/usr/lib/dyld`start"
+          }
+        ]
+      },
+      "evidence": [
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0010-debug.json",
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0011-debug-host.json"
+      ]
+    },
+    {
+      "check": "the variables at the breakpoint are a=2 b=3 on the page (as the host has them)",
+      "ok": true,
+      "page": {
+        "scopes": [
+          {
+            "name": "Locals",
+            "pressed": true
+          },
+          {
+            "name": "Globals",
+            "pressed": false
+          },
+          {
+            "name": "Registers",
+            "pressed": false
+          }
+        ],
+        "variables": [
+          {
+            "name": "a",
+            "value": "2",
+            "text": "a2"
+          },
+          {
+            "name": "b",
+            "value": "3",
+            "text": "b3"
+          },
+          {
+            "name": "sum",
+            "value": "1",
+            "text": "sum1"
+          }
+        ]
+      },
+      "host": {
+        "scope": "Locals",
+        "variables": [
+          {
+            "name": "a",
+            "value": "2"
+          },
+          {
+            "name": "b",
+            "value": "3"
+          },
+          {
+            "name": "sum",
+            "value": "1"
+          }
+        ]
+      },
+      "evidence": [
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0010-debug.json",
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0011-debug-host.json"
+      ]
+    },
+    {
+      "check": "Step over moves add from line 4 to 5 and sum becomes 5, on the page and in the host",
+      "ok": true,
+      "page": {
+        "status": "Stopped (step)",
+        "frames": [
+          {
+            "name": "add",
+            "line": 5,
+            "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c",
+            "current": true,
+            "text": "addprog.c:5"
+          },
+          {
+            "name": "main",
+            "line": 9,
+            "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c",
+            "current": false,
+            "text": "mainprog.c:9"
+          },
+          {
+            "name": "start",
+            "line": 1673,
+            "source": "/usr/lib/dyld`start",
+            "current": false,
+            "text": "startstart:1673"
+          }
+        ],
+        "variables": [
+          {
+            "name": "a",
+            "value": "2",
+            "text": "a2"
+          },
+          {
+            "name": "b",
+            "value": "3",
+            "text": "b3"
+          },
+          {
+            "name": "sum",
+            "value": "5",
+            "text": "sum5"
+          }
+        ]
+      },
+      "host": {
+        "stopped": {
+          "allThreadsStopped": true,
+          "description": "step over",
+          "preserveFocusHint": false,
+          "reason": "step",
+          "threadCausedFocus": true,
+          "threadId": 500850
+        },
+        "frames": [
+          {
+            "name": "add",
+            "line": 5,
+            "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c"
+          },
+          {
+            "name": "main",
+            "line": 9,
+            "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c"
+          },
+          {
+            "name": "start",
+            "line": 1673,
+            "source": "/usr/lib/dyld`start"
+          }
+        ],
+        "variables": [
+          {
+            "name": "a",
+            "value": "2"
+          },
+          {
+            "name": "b",
+            "value": "3"
+          },
+          {
+            "name": "sum",
+            "value": "5"
+          }
+        ]
+      },
+      "evidence": [
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0012-debug.json",
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0013-debug-host.json"
+      ]
+    },
+    {
+      "check": "the stopped frame (add, dbg-e73483a1/prog.c:5) opens in the Editor at that file and line",
+      "ok": true,
+      "pressed": "add\nprog.c:5",
+      "editor_path": "dbg-e73483a1/prog.c",
+      "editor_status": "Ln 5, Col 1",
+      "evidence": [
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0015-view-editor.json"
+      ]
+    },
+    {
+      "check": "a remounted Debug panel re-reads the same stopped session from the host (state, frame, line, variables)",
+      "ok": true,
+      "unmounted": true,
+      "before": {
+        "status": "Stopped (step)",
+        "top": {
+          "name": "add",
+          "line": 5,
+          "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c",
+          "current": true,
+          "text": "addprog.c:5"
+        }
+      },
+      "after": {
+        "status": "Stopped (step)",
+        "top": {
+          "name": "add",
+          "line": 5,
+          "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c",
+          "current": true,
+          "text": "addprog.c:5"
+        },
+        "variables": [
+          {
+            "name": "a",
+            "value": "2",
+            "text": "a2"
+          },
+          {
+            "name": "b",
+            "value": "3",
+            "text": "b3"
+          },
+          {
+            "name": "sum",
+            "value": "5",
+            "text": "sum5"
+          }
+        ]
+      },
+      "host_events": {
+        "before": 96,
+        "after": 96
+      },
+      "debug_requests_after_reopen": [
+        {
+          "at_ms": 135764,
+          "status": 200
+        },
+        {
+          "at_ms": 135847,
+          "status": 200
+        },
+        {
+          "at_ms": 135872,
+          "status": 200
+        },
+        {
+          "at_ms": 135888,
+          "status": 200
+        }
+      ],
+      "evidence": [
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0016-view-debug.json",
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0021-network.json",
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0019-debug.json",
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0020-debug-host.json"
+      ]
+    },
+    {
+      "check": "a debug-adapter request naming a raw command is refused by the server and the host session is untouched",
+      "ok": true,
+      "sent": {
+        "command": "/usr/bin/true",
+        "args": []
+      },
+      "status": 403,
+      "answer": {
+        "type": "/problems/environment_debug_adapter_command_refused",
+        "title": "The host binding chooses the debug adapter executable; name a configured profile",
+        "status": 403,
+        "code": "environment_debug_adapter_command_refused",
+        "correlationId": "chatreq_01MA0011ZDC2Q1DBMPPFF3C86P"
+      },
+      "host_before": {
+        "events": 96,
+        "top": {
+          "name": "add",
+          "line": 5,
+          "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c"
+        }
+      },
+      "host_after": {
+        "events": 96,
+        "top": {
+          "name": "add",
+          "line": 5,
+          "source": "/Users/travisgilbert/.theorem/e2e-internal/sandbox-theorem-ui/dbg-e73483a1/prog.c"
+        }
+      },
+      "evidence": [
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0022-debug-host.json"
+      ]
+    },
+    {
+      "check": "Continue runs the program to its exit: it printed sum=5 and exited with code 5 (host session), and the page shows the exit",
+      "ok": true,
+      "host": {
+        "exited": [
+          {
+            "exitCode": 5
+          }
+        ],
+        "output": [
+          {
+            "category": "console",
+            "output": "Setting source map:\n"
+          },
+          {
+            "category": "console",
+            "output": "(lldb) settings set target.source-map \"/var/folders\" \"/private/var/folders\" \n"
+          },
+          {
+            "category": "stdout",
+            "output": "sum=5\r\n"
+          },
+          {
+            "category": "console",
+            "output": "Process 84526 exited with status = 5 (0x00000005) \n"
+          }
+        ],
+        "events": [
+          "output",
+          "output",
+          "initialized",
+          "module",
+          "module",
+          "breakpoint",
+          "capabilities",
+          "process",
+          "module",
+          "breakpoint",
+          "breakpoint",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "module",
+          "stopped",
+          "continued",
+          "stopped",
+          "continued",
+          "output",
+          "output",
+          "exited",
+          "terminated"
+        ]
+      },
+      "page": {
+        "state": "terminated",
+        "status": "Terminated, last stop: step, exit code 5",
+        "notice": null
+      },
+      "evidence": [
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0023-debug-host.json",
+        "file:///private/tmp/claude-501/-Users-travisgilbert-Tech-Dev-Local-Creative-Theorem/b1fb7c75-c840-4883-a0ab-86c1ed528f9e/scratchpad/debug-rerun9/ide-068-debug-1797443697755-0024-debug.json"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,176 @@
+{
+  "observed_at": "2026-12-16T18:00:10.527Z",
+  "readback_class": [
+    "network",
+    "dom"
+  ],
+  "source": "mounted-browser:context-requests",
+  "raw": {
+    "now_ms": 135085,
+    "since_ms": 131958,
+    "request_count": 18,
+    "requests": [
+      {
+        "at_ms": 132109,
+        "url": "http://localhost:3102/src/assets/icons/streamline/streamline-folder-file-1.png",
+        "method": "GET",
+        "resource_type": "image",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 132114,
+        "url": "http://localhost:3102/src/assets/icons/streamline/streamline-folder-file-1.png",
+        "method": "GET",
+        "resource_type": "image",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 133230,
+        "url": "http://localhost:3102/api/chat/v1/organization",
+        "method": "GET",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 133244,
+        "url": "http://localhost:3102/api/chat/v1/organization",
+        "method": "GET",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 134386,
+        "url": "http://localhost:3102/api/chat/v1/projects?limit=100",
+        "method": "GET",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 134386,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/workspace.describe",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 134386,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/workspace.describe",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 134386,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/debug.request",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 134430,
+        "url": "http://localhost:3102/api/chat/v1/projects?limit=100",
+        "method": "GET",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 134477,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/workspace.describe",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 134478,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/workspace.describe",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 134478,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/debug.request",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 134486,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/debug.request",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 134557,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/debug.request",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 134557,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/debug.request",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 134574,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/debug.request",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "finished",
+        "status": 200
+      },
+      {
+        "at_ms": 134575,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/debug.request",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "sent"
+      },
+      {
+        "at_ms": 134594,
+        "url": "http://localhost:3102/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/operations/debug.request",
+        "method": "POST",
+        "resource_type": "fetch",
+        "frame_url": "http://localhost:3102/code",
+        "outcome": "finished",
+        "status": 200
+      }
+    ],
+    "frames": [
+      {
+        "url": "http://localhost:3102/code",
+        "name": "",
+        "main": true
+      }
+    ],
+    "elements": []
+  }
+}
