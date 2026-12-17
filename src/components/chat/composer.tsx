@@ -10,6 +10,7 @@ import {
 } from '@assistant-ui/react'
 import type { AssistantState } from '@assistant-ui/react'
 import { useRef } from 'react'
+import { Maximize2, Minimize2 } from 'lucide-react'
 import type {
   ComponentType,
   FC,
@@ -33,6 +34,8 @@ import {
 } from '@/components/chat/composer-references'
 import { ComposerPlus } from '@/components/chat/composer-plus'
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
+import { useWritingView } from '@/components/chat/use-writing-view'
+import { isWritingViewChord } from '@/components/chat/writing-view'
 import { ModelPicker } from '@/components/chat/model-picker'
 import {
   RunInputStatus,
@@ -136,12 +139,19 @@ const ComposerBody: FC<{
   const recipient = layout === 'sidecar' ? null : boundRecipient
   const openAgents = useOrganizationAgentsDialog((state) => state.setOpen)
   const shellRef = useRef<HTMLDivElement>(null)
+  const editorTrackRef = useRef<HTMLDivElement>(null)
 
   const surface = useComposerSurface()
   const appearance = useScopedAppearance()
   const preferredLayout = appearance.layout
   const composerCornerRecipe = appearance.corners.composerCornerRecipe
   const borderPx = appearance.corners.resolvedRoles.composer.borderPx
+  // C13-10: grow to the line budget, then the writing view (same editor).
+  const writing = useWritingView({
+    shellRef,
+    trackRef: editorTrackRef,
+    lineBudget: appearance.geometry.composerLineBudget,
+  })
 
   const artifactContextBar = useArtifactComposerSlot((s) => s.contextBar)
   const hasArtifactTools = useArtifactComposerSlot((s) => s.tools !== null)
@@ -195,9 +205,19 @@ const ComposerBody: FC<{
           }
           recordLaunches()
         }}
-        onKeyDown={busyInput.onKeyDown}
+        onKeyDown={(event) => {
+          if (!event.nativeEvent.isComposing && isWritingViewChord(event)) {
+            event.preventDefault()
+            event.stopPropagation()
+            writing.toggle()
+            return
+          }
+          busyInput.onKeyDown(event)
+        }}
+        {...writing.compositionHandlers}
         className="aui-composer-root relative flex w-full min-w-0 flex-col"
         data-composer-layout={layout ?? preferredLayout}
+        data-writing-view={writing.view}
         data-appearance-role="composer-form"
       >
         <ComposerToolTrigger />
@@ -243,6 +263,26 @@ const ComposerBody: FC<{
             cornerRecipe={composerCornerRecipe}
             borderPx={borderPx}
           />
+          {writing.view === 'full' && (
+            <div
+              data-composer-writing-header=""
+              className="appearance-composer-writing-header appearance-reading-plane relative z-10"
+            >
+              <span className="text-xs text-ink-muted">
+                Writing · {writing.lines} {writing.lines === 1 ? 'line' : 'lines'}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={writing.returnToChat}
+                aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
+              >
+                <Minimize2 aria-hidden="true" className="size-3.5" />
+                Return to chat
+              </Button>
+            </div>
+          )}
           {recipient?.selected && !review && (
             <button
               type="button"
@@ -257,16 +297,40 @@ const ComposerBody: FC<{
             <Context review={review} />
           </div>
           <div
+            ref={editorTrackRef}
             className="appearance-composer-editor appearance-reading-plane relative z-10"
             data-appearance-part="editor-track"
           >
+            {writing.view === 'excerpt' && (
+              <div
+                data-composer-long-draft-excerpt=""
+                className="appearance-composer-excerpt"
+              >
+                <p className="line-clamp-2 min-w-0 flex-1 whitespace-pre-line text-ink">
+                  {/* Markdown hard breaks end a line with a backslash. */}
+                  {writing.draftText.trim().replace(/\\$/gm, '').slice(0, 280)}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={writing.expand}
+                  aria-label={`Continue writing your draft (${writing.lines} lines)`}
+                  aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
+                >
+                  Continue writing
+                </Button>
+              </div>
+            )}
             <ComposerEditor
               key={recipient?.draftKey}
               label="Message input"
               placeholder="Write a message…"
               className={cn(
                 'aui-composer-input w-full',
-                dictating && 'hidden',
+                // The excerpt stands in for a long draft returned to chat;
+                // the editor stays mounted with its caret and undo history.
+                (dictating || writing.view === 'excerpt') && 'hidden',
               )}
               autoFocus={autoFocus}
               onFocus={() => attendKit(true)}
@@ -284,6 +348,33 @@ const ComposerBody: FC<{
           >
             <div className="appearance-composer-tools appearance-reading-plane">
               <Tools />
+              {writing.view !== 'excerpt' && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  data-composer-writing-toggle=""
+                  onClick={writing.toggle}
+                  aria-label={
+                    writing.view === 'full'
+                      ? 'Return to chat'
+                      : 'Open the writing view'
+                  }
+                  aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
+                  title={
+                    writing.view === 'full'
+                      ? 'Return to chat (⌘⇧E)'
+                      : 'Open the writing view (⌘⇧E)'
+                  }
+                  className="size-8 rounded-lg text-ink-muted hover:text-ink"
+                >
+                  {writing.view === 'full' ? (
+                    <Minimize2 aria-hidden="true" className="size-4" />
+                  ) : (
+                    <Maximize2 aria-hidden="true" className="size-4" />
+                  )}
+                </Button>
+              )}
             </div>
             <div
               className={cn(
