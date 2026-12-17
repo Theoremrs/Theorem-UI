@@ -110,6 +110,7 @@ try {
           for (const title of ['Before shipping', 'Runs', 'Before shipping']) {
             await trigger(page, 'compact').click()
             await drawer
+              .locator('[data-note-id]')
               .getByRole('button', { name: title, exact: true })
               .click()
             await drawer.waitFor({ state: 'hidden' })
