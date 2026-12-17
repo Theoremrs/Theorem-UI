@@ -110,18 +110,26 @@ export const TERMINAL_RUN_EVENTS: ReadonlySet<string> = new Set([
 ])
 
 let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
+let latestCsrfToken: string | undefined
 let forgetsOnLeave = false
+
+/** Returns the most recently fetched CSRF token without triggering a network call. */
+export function cachedCsrfToken(): string | undefined {
+  return latestCsrfToken
+}
 
 /**
  * A page the browser leaves keeps no session. One it restores from the
  * back/forward cache may be signed in as someone else by then, and a send made
- * under the old session would be saved for recovery under the old account.
+ * under the old session would be saved for recovery under the old account. The
+ * cached CSRF token belongs to that session, so it goes too.
  */
 function forgetSessionOnLeave() {
   if (forgetsOnLeave || typeof window === 'undefined') return
   forgetsOnLeave = true
   window.addEventListener('pagehide', () => {
     bootstrapPromise = undefined
+    latestCsrfToken = undefined
   })
 }
 
@@ -131,6 +139,10 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   if (force || !bootstrapPromise) {
     bootstrapPromise = theorem()
       .session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
+      .then((session) => {
+        if (session.csrfToken) latestCsrfToken = session.csrfToken
+        return session
+      })
       .catch((error: unknown) => {
         bootstrapPromise = undefined
         throw error

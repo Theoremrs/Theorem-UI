@@ -8,6 +8,7 @@ import {
   SCENE_PART,
 } from '@/components/chat/scene-model'
 import type { Scene } from '@/components/chat/scene-model'
+import type { MixedArtifactWire } from '@/lib/tracker/api'
 import { parseNotebookForm } from '@/lib/notebooks/forms'
 import type { NotebookForm } from '@/lib/notebooks/forms'
 import { humanize } from '@/lib/utils'
@@ -44,9 +45,15 @@ export type TheoremArtifact = {
    * theorem-scene-v1 payload a `theorem-scene` part carries.
    */
   scene?: Scene
+  /**
+   * A live mixed editable artifact (procedural source + parameters + durable
+   * media slots + revision-bound feedback) emitted as `theorem-mixed_artifact`.
+   */
+  mixedArtifact?: MixedArtifactWire
 }
 
 export const ARTIFACT_PART = 'theorem-artifact'
+export const MIXED_ARTIFACT_PART = 'theorem-mixed_artifact'
 
 type Json = Record<string, unknown>
 
@@ -145,13 +152,79 @@ export function readSceneArtifact(data: unknown): TheoremArtifact | undefined {
   }
 }
 
+/**
+ * A server-emitted `theorem-mixed_artifact` part (`CHAT.MESSAGE.PART` `type: "mixed_artifact"`),
+ * read into the canonical `TheoremArtifact` pipeline so chat replies, `ArtifactPanel`,
+ * thread artifact listing, and canvas embeds all share one `artifactId` + `revision`.
+ */
+export function readMixedArtifactPart(
+  data: unknown,
+): TheoremArtifact | undefined {
+  const outer = object(data)
+  const part =
+    text(outer.artifactId) || object(outer.artifact).artifactId
+      ? outer
+      : object(outer.payload)
+  const rawArtifact = object(part.artifact)
+  const artifactId =
+    text(rawArtifact.artifactId) ?? text(part.artifactId)
+  if (!artifactId) return undefined
+  const title =
+    text(rawArtifact.title) ?? text(part.title) ?? artifactId
+  const revisionNum =
+    typeof rawArtifact.revision === 'number'
+      ? rawArtifact.revision
+      : typeof part.revision === 'number'
+        ? part.revision
+        : 1
+  const proceduralSource = text(rawArtifact.proceduralSource) ?? ''
+  const mixedArtifact: MixedArtifactWire = {
+    artifactId,
+    tenantId: text(rawArtifact.tenantId) ?? '',
+    title,
+    proceduralSource,
+    parameters: object(rawArtifact.parameters),
+    mediaSlots: object(
+      rawArtifact.mediaSlots,
+    ) as MixedArtifactWire['mediaSlots'],
+    revision: revisionNum,
+    feedback: Array.isArray(rawArtifact.feedback)
+      ? (rawArtifact.feedback as MixedArtifactWire['feedback'])
+      : [],
+    revisionHistory: Array.isArray(rawArtifact.revisionHistory)
+      ? (rawArtifact.revisionHistory as MixedArtifactWire['revisionHistory'])
+      : [],
+  }
+  return {
+    partId: text(part.partId) ?? `${artifactId}:rev:${revisionNum}`,
+    artifactId,
+    revision: String(revisionNum),
+    kind: 'mixed_artifact',
+    form: 'mixed_artifact',
+    rendererId: 'theorem-mixed-artifact',
+    contractVersion: 'theorem-mixed-artifact/1',
+    lifecycle: 'ready',
+    patchSequence: revisionNum,
+    title,
+    content: proceduralSource,
+    language: undefined,
+    fallbackText: title,
+    payloadRef: undefined,
+    runId: text(part.runId),
+    sourceTool: 'create_or_update_mixed_artifact',
+    mixedArtifact,
+  }
+}
+
 /** The artifact a data part carries, if it carries one. */
 function partArtifact(part: { name: string; data: unknown }) {
   return part.name === ARTIFACT_PART
     ? readArtifact(part.data)
-    : part.name === SCENE_PART
-      ? readSceneArtifact(part.data)
-      : undefined
+    : part.name === MIXED_ARTIFACT_PART
+      ? readMixedArtifactPart(part.data)
+      : part.name === SCENE_PART
+        ? readSceneArtifact(part.data)
+        : undefined
 }
 
 /**
@@ -274,6 +347,8 @@ export function kindLabel(artifact: TheoremArtifact): string {
       return 'Interface'
     case 'scene':
       return 'Scene'
+    case 'mixed_artifact':
+      return 'Mixed Artifact'
     default:
       return humanize(artifact.kind)
   }

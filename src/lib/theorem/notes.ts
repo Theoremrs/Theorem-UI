@@ -21,6 +21,8 @@ const FILES_SCHEMA = 'theorem-files/1'
 const KIND = 'authored'
 /** A saved artifact (theorem/apps.ts): opened as its form, never edited as Markdown. */
 export const APP_KIND = 'theorem.app'
+/** A saved parametric CAD solid & computational graph node (theorem/cad-documents.ts). */
+export const CAD_KIND = 'theorem.cad'
 const SAVE_DELAY_MS = 800
 /** Saves that merge with a newer revision before the note reports a conflict. */
 const MERGE_ATTEMPTS = 3
@@ -90,6 +92,7 @@ function toNote(snapshot: Theorem.DocumentSnapshot): Note {
       !isRetired(snapshot.summary) &&
       !snapshot.summary.readOnly &&
       snapshot.summary.documentKind !== APP_KIND &&
+      snapshot.summary.documentKind !== CAD_KIND &&
       snapshot.summary.origin.kind !== 'agent_encoded',
   }
 }

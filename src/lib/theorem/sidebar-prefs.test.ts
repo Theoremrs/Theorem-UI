@@ -78,3 +78,26 @@ describe('session types', () => {
     expect(typeId('***', [])).toBe('type')
   })
 })
+
+describe('composable sidebar rowLayout persistence', () => {
+  test('useSidebarPrefs updates and resets rowLayout cleanly', async () => {
+    const { useSidebarPrefs } = await import('./sidebar-prefs')
+    const { moveSidebarRowToken, DEFAULT_SIDEBAR_ROW_LAYOUT } = await import(
+      './thread-row-layout'
+    )
+    useSidebarPrefs.getState().resetRowLayout()
+    expect(useSidebarPrefs.getState().rowLayout).toEqual(
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+    )
+
+    useSidebarPrefs
+      .getState()
+      .setRowLayout((cur) => moveSidebarRowToken(cur, 'provider', 'top', 0))
+    expect(useSidebarPrefs.getState().rowLayout.top[0]?.id).toBe('provider')
+
+    useSidebarPrefs.getState().resetRowLayout()
+    expect(useSidebarPrefs.getState().rowLayout).toEqual(
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+    )
+  })
+})

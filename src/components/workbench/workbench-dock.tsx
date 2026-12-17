@@ -510,6 +510,7 @@ export function WorkbenchDock({
       <div
         id={regionId}
         ref={region}
+        data-cdf-surface="terminal-hosts"
         data-workbench-placement={drawn ?? 'closed'}
         data-workbench-requested-placement={placement ?? 'closed'}
         data-workbench-attachment={

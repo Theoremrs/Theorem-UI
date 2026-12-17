@@ -1,0 +1,68 @@
+{
+  "schema": "theorem-ui.cad-units/1",
+  "builder": {
+    "runner": "ubuntu-24.04",
+    "llvm": "18",
+    "gzip": "gzip -9 -n"
+  },
+  "units": {
+    "spatial": {
+      "abi": 1,
+      "inputs": [
+        "spatial/Cargo.toml",
+        "spatial/Cargo.lock",
+        "spatial/rust-toolchain.toml",
+        "spatial/build.sh",
+        "spatial/src/**",
+        "spatial/vendor/**"
+      ],
+      "qualification": [],
+      "toolchain": "1.96.1",
+      "wasmBindgen": "0.2.127",
+      "target": "wasm32-unknown-unknown",
+      "profile": "release",
+      "stage": "src/spatial-wasm",
+      "outputs": [
+        {
+          "name": "theorem_spatial_cadrs.js",
+          "type": "text/javascript; charset=utf-8"
+        },
+        {
+          "name": "theorem_spatial_cadrs.d.ts",
+          "type": "text/plain; charset=utf-8"
+        },
+        { "name": "theorem_spatial_cadrs_bg.wasm", "type": "application/wasm" },
+        {
+          "name": "theorem_spatial_cadrs_bg.wasm.d.ts",
+          "type": "text/plain; charset=utf-8"
+        }
+      ]
+    },
+    "studio": {
+      "abi": 1,
+      "inputs": [
+        "studio/Cargo.toml",
+        "studio/Cargo.lock",
+        "studio/build.sh",
+        "studio/src/**"
+      ],
+      "qualification": ["studio/tests/**"],
+      "upstream": {
+        "repository": "https://github.com/netrondev/cadrs",
+        "revFrom": "spatial/Cargo.toml"
+      },
+      "toolchain": "nightly-2026-10-21",
+      "wasmBindgen": "0.2.128",
+      "target": "wasm32-unknown-unknown",
+      "profile": "web",
+      "stage": ".studio/v1",
+      "outputs": [
+        {
+          "name": "theorem_studio.js",
+          "type": "text/javascript; charset=utf-8"
+        },
+        { "name": "theorem_studio_bg.wasm.gz", "type": "application/gzip" }
+      ]
+    }
+  }
+}

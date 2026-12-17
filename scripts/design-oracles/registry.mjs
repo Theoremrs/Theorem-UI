@@ -14,7 +14,7 @@ export const ORACLES = Object.freeze([
   spec('ENV-02', 'Contract', 'Font resource and actual-face evidence', 'F02,F04,F05', ['resourceRequests', 'fontFaceEntries', 'weightStyleCoverage', 'actualFaceEvidence', 'fontAssetHashes']),
   spec('ENV-03', 'Contract', 'Independent rendered evidence', 'all', ['policySource', 'measuredComponents', 'resolvedPaints']),
   spec('TYP-01', 'Contract', 'Complete recipes applied to real elements', 'F02,F04,F05,F08,F12', ['computedSize', 'weight', 'lineHeight', 'tracking', 'fontFamily', 'actualFaceEvidence']),
-  spec('TYP-02', 'Contract', 'Prose/editor typography equivalence', 'F05', ['proseRecipe', 'editorRecipe']),
+  spec('TYP-02', 'Contract', 'Consistency within declared semantic text roles', 'F02,F05,F12', ['roleInstances', 'withinRoleConsistency']),
   spec('TYP-03', 'Contract', 'Independent scales and density invariance', 'F09', ['rootSize', 'contentScale', 'uiScale', 'codeScale', 'densityPair', 'proseRecipePair', 'editorRecipePair']),
   spec('TYP-04', 'Target', 'Calibrated rendered reading measure', 'F02', ['corpusHash', 'fontAssetHashes', 'eligibleFullLineGraphemes', 'median', 'p90', 'preferredMeasureEm']),
   spec('TYP-05', 'Contract', 'Readable collapsed previews', 'F03', ['previewTextContrast', 'maskAndOpacity', 'expansionControl', 'fullContentAfterExpansion']),
@@ -54,6 +54,7 @@ export const FIXTURES = Object.freeze([
   { id: 'F09', name: 'Scale and narrow reflow', requirements: ['content scale', '200% enlargement', 'spacing overrides', 'narrow layout'] },
   { id: 'F10', name: 'RTL and script fallback', requirements: ['RTL', 'CJK fallback', 'keyboard navigation', 'touch keyboard'] },
   { id: 'F11', name: 'Mid-draft appearance change', requirements: ['draft', 'selection', 'IME', 'logical scroll anchor'] },
+  { id: 'F12', name: 'Markdown inventory across both voices', requirements: ['assistant prose', 'human prose', 'headings', 'lists', 'table', 'code', 'math', 'diagram'] },
 ])
 
 export const EXECUTION_MATRIX = Object.freeze({

@@ -366,10 +366,8 @@
   --notes-shadow-two: 0 2px 12px #302a2110;
   --notes-pane-radius: 12px;
   --notes-pane: var(--notes-paper);
-  --font-notes-display:
-    'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
-  --font-notes-body:
-    'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-notes-display: var(--font-sans);
+  --font-notes-body: var(--font-sans);
   --dv-tabs-and-actions-container-height: 48px;
 }
 /* Dockview colours a tab by group and visibility; in Notes the tab showing
@@ -513,6 +511,61 @@
 .notes-pill[data-floating] {
   background: var(--notes-paper);
   box-shadow: 0 1px 3px #0000000a;
+}
+
+/* The node canvas's ground (components/patch/network.css draws the canvas on it): a
+   CAD viewport's, in the colours CADrs gives its own (netrondev/cadrs, theme.rs and
+   viewport.rs): a warm near-black, or a cool paper in the light, ruled with a
+   hairline on every step and a heavier one on every tenth, with the X axis in salmon
+   and the Y axis in green (owner, 2026-12-10: "the background from CADrs"). Spaces
+   showing a node canvas makes the sheet this ground (shell/network-ground.ts), so
+   everything that paints the sheet's field (the sheet, the rail's tab, the glass
+   renderer) paints the ground, the ruling runs under the navigation and the chat
+   box, and no row of chrome stands above the canvas (owner, 2026-12-10). */
+.patch-network,
+.on-network-ground {
+  --td-ground: #eff1f4;
+  --td-grid: rgb(156 173 197 / 0.3);
+  --td-grid-major: rgb(99 120 151 / 0.42);
+  --td-axis-x: rgb(232 133 127 / 0.85);
+  --td-axis-y: rgb(127 194 122 / 0.85);
+}
+.dark .patch-network,
+.dark .on-network-ground,
+.on-network-ground.dark {
+  --td-ground: #21201d;
+  --td-grid: rgb(90 82 62 / 0.24);
+  --td-grid-major: rgb(138 128 102 / 0.27);
+  --td-axis-x: rgb(230 123 84 / 0.62);
+  --td-axis-y: rgb(115 188 116 / 0.62);
+}
+.on-network-ground {
+  --sheet-top: var(--td-ground);
+  --sheet-shade: var(--td-ground);
+  --sheet-field: linear-gradient(var(--td-ground), var(--td-ground));
+}
+/* A flat sheet names its own colour on itself (appearance.css), and so does the
+   rail's tab where it opens onto the sheet; on this ground both are the ground. */
+:root .appearance-shell.on-network-ground .bg-sheet {
+  --sheet-shade: var(--td-ground);
+  --sheet-field: linear-gradient(var(--td-ground), var(--td-ground));
+}
+:root
+  .appearance-shell.on-network-ground
+  .rail-junction[data-joins='sheet']
+  > * {
+  background-color: var(--td-ground);
+  background-image: none;
+}
+/* Only the ruled ground ever lies under the navigation here, and the glass's blur
+   washes its hairlines out (measured 2026-12-10: at 8px none of the ruling is left).
+   So the pane shows the ground sharp and thins its body further, and the ruling is
+   seen to run on under it. The chat box keeps its blur: nodes pass beneath it. */
+.appearance-shell.on-network-ground
+  [data-surface-role='navigation'].appearance-surface.surface-liquid {
+  --lg-show: 0.8;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* Notes, writing or browsing (design amendment 1.2 §1, Paper reference): the
@@ -772,14 +825,12 @@
   --color-term-gold: var(--term-gold);
   --color-term-error: var(--term-error);
 
-  /* Plex for the interface and the agent's writing, Manrope for what the
-     person writes (their messages and the composer), Paper Mono for code and
-     the terminal (owner, 2026-11-22). */
+  /* IBM Plex Sans across the interface; Paper Mono reserved for code blocks
+     and the terminal. */
   --font-sans:
     'IBM Plex Sans Variable', 'IBM Plex Sans', ui-sans-serif, system-ui,
     sans-serif;
-  --font-human:
-    'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-human: var(--font-sans);
   /* Titles share the sans; weight and size carry the hierarchy. */
   --font-heading: var(--font-sans);
   --font-mono: 'Paper Mono', ui-monospace, SFMono-Regular, monospace;
@@ -1000,10 +1051,21 @@
   pre,
   samp {
     font-family: var(--font-mono);
+    /* Match x-height with IBM Plex Sans wherever inline code sits beside UI text. */
+    font-size-adjust: from-font;
     /* Mono keeps its own metrics; the sans tracking does not reach code. */
     letter-spacing: normal;
     /* Paper Mono's slashed zero, so 0 and O never read alike. */
     font-variant-numeric: slashed-zero;
+  }
+
+  @supports not (font-size-adjust: from-font) {
+    code,
+    kbd,
+    pre,
+    samp {
+      font-size: 0.92em;
+    }
   }
 
   ::selection {
@@ -1610,6 +1672,15 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+
+  @media (forced-colors: active) {
+    background-color: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* The scroll edge: the conversation and the field soften and fade as they
@@ -1675,6 +1746,13 @@
   }
 
   @supports not (mask-image: none) {
+    &::before,
+    &::after {
+      content: none;
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
     &::before,
     &::after {
       content: none;
@@ -1858,12 +1936,14 @@
    panes of their glass (surface-liquid, glass/menu-glass), so what lies
    behind shows through their thinned body as it does through the surface's. Once the pane draws, the popup's own
    fill, hairline border and inner highlight give way to it. */
-.glass-menu[data-liquid='live'] {
-  background-color: transparent;
-  border-color: transparent;
+@media not (forced-colors: active) {
+  .glass-menu[data-liquid='live'] {
+    background-color: transparent;
+    border-color: transparent;
 
-  &::before {
-    content: none;
+    &::before {
+      content: none;
+    }
   }
 }
 

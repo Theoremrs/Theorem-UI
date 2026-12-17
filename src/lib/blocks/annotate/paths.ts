@@ -92,7 +92,8 @@ export const attachOffset = (attach: Attach, height: number) => (attach === 'bot
  * The ends of a technical-drawing leader: it leaves the subject's padded
  * outline at the corner nearest the note (or straight across, when the note
  * is level with the subject) and enters the note's near side where `attach`
- * says. A note above or below the subject is reached straight down or up.
+ * says. A note above or below the subject is reached straight down or up;
+ * a note that overlaps it gets no leader.
  */
 export function leaderEnds(subject: Box, note: Box, padding = 4, attach: Attach = 'bottom'): { from: Point; to: Point } {
   const b = grow(subject, padding)
@@ -102,7 +103,10 @@ export function leaderEnds(subject: Box, note: Box, padding = 4, attach: Attach 
   const side = note.x >= right - 0.5 ? 'right' : note.x + note.width <= b.x + 0.5 ? 'left' : null
   if (!side) {
     const x = Math.min(Math.max(note.x + note.width / 2, b.x), right)
-    return note.y >= bottom ? { from: [x, bottom], to: [x, note.y] } : { from: [x, b.y], to: [x, note.y + note.height] }
+    if (note.y >= bottom - 0.5) return { from: [x, bottom], to: [x, note.y] }
+    if (note.y + note.height <= b.y + 0.5) return { from: [x, b.y], to: [x, note.y + note.height] }
+    // A note crowded onto its subject (at the layer's edge) needs no leader: one would cross the note.
+    return { from: [x, note.y], to: [x, note.y] }
   }
   const fromX = side === 'right' ? right : b.x
   const toX = side === 'right' ? note.x : note.x + note.width

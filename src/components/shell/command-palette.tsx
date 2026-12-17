@@ -18,6 +18,8 @@ import {
 } from '@/components/coss/command'
 import { useMenuGlass } from '@/components/glass/menu-glass'
 import { Icon } from '@/components/icons'
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
+import { appearancePair } from '@/lib/appearance-policy'
 import { SETTINGS_GROUPS } from '@/components/settings/sections'
 import { useCatalogEntries } from '@/lib/theorem/catalog'
 import {
@@ -52,6 +54,10 @@ import { useMediaHits } from '@/lib/theorem/notes-index/media'
 import { useNoteHits } from '@/lib/theorem/notes-index/search'
 import type { NoteHitBlock } from '@/lib/theorem/notes-index/search'
 import { createNote, noteLibraryKey, primeNote } from '@/lib/theorem/notes'
+import {
+  projectOfPatch,
+  usePatchList,
+} from '@/components/patch/patch-sidebar-rows'
 
 installDefaultNotesCommands()
 
@@ -134,6 +140,8 @@ function useGroups(
   const { starred, selected, select } = usePickedModels()
   const { plugins, skills } = useCatalogEntries()
   const { data: organization } = useOrganization()
+  // The canvases Spaces lists (components/patch); earlier program canvases are retired.
+  const { data: canvases = [] } = usePatchList()
   const activityHosted = useActivityView((s) => s.hosts > 0)
 
   return useMemo(() => {
@@ -233,7 +241,48 @@ function useGroups(
           },
         }))
       : []
+    const spacesEntries: Entry[] = (organization?.projects ?? [])
+      .filter((p) => !p.isInbox)
+      .map((space) => ({
+        id: `space:${space.projectId}`,
+        label: space.title,
+        hint: 'Space',
+        keywords: `space ${space.title}`,
+        Mark: Icon.Spaces,
+        run: () => {
+          close()
+          useShell.getState().setProjectId(space.projectId)
+          useShell.getState().setOrganizeOpen(`space-tree:${space.projectId}`, true)
+          void navigate({ to: '/spaces', search: { space: space.projectId } })
+        },
+      }))
+    const knownSpaces = new Set(projectTitle.keys())
+    const canvasEntries: Entry[] = canvases.map((canvas) => {
+      const owningSpaceId = projectOfPatch(canvas, knownSpaces)
+      const owningSpaceTitle = owningSpaceId
+        ? projectTitle.get(owningSpaceId)
+        : undefined
+      return {
+        id: `canvas:${canvas.id}`,
+        label: canvas.title || 'Untitled canvas',
+        hint: owningSpaceTitle ?? 'Free canvas',
+        keywords: `canvas space ${owningSpaceTitle ?? ''}`,
+        Mark: Icon.Canvas,
+        run: () => {
+          close()
+          if (owningSpaceId) useShell.getState().setProjectId(owningSpaceId)
+          void navigate({
+            to: '/spaces',
+            search: owningSpaceId
+              ? { patch: canvas.id, space: owningSpaceId }
+              : { patch: canvas.id },
+          })
+        },
+      }
+    })
     const groups: Group[] = [
+      { label: 'Canvases', items: canvasEntries },
+      { label: 'Spaces', items: spacesEntries },
       { label: 'Notes', items: notes },
       { label: 'Media', items: media },
       { label: 'Notes commands', items: notesCommands },
@@ -386,6 +435,7 @@ function useGroups(
     plugins,
     skills,
     organization,
+    canvases,
     activityHosted,
     navigate,
     close,
@@ -405,6 +455,7 @@ export function CommandPalette() {
   useHotkey()
   const open = useCommandPalette((s) => s.open)
   const setOpen = useCommandPalette((s) => s.setOpen)
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   return (
     <CommandDialog
       open={open}
@@ -421,7 +472,10 @@ export function CommandPalette() {
         <CommandDialogViewport>
           <Dialog.Popup
             aria-label="Command palette"
-            className="w-full max-w-xl outline-none transition-[scale,opacity] duration-(--duration-snap) ease-snap data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0"
+            {...dataAttributes}
+            {...appearancePair('primary', 'popover')}
+            style={scopeStyle}
+            className="w-full max-w-xl overscroll-contain outline-none transition-[scale,opacity] duration-(--duration-snap) ease-snap data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0"
           >
             {open && <Palette close={() => setOpen(false)} />}
           </Dialog.Popup>
@@ -493,7 +547,7 @@ function Palette({ close }: { close: () => void }) {
         }}
         onActiveChange={setActiveId}
         onRun={(id) => runs.get(id)?.()}
-        placeholder="Search notes, threads, models, plugins, skills and settings"
+        placeholder="Search canvases, spaces, notes, threads, models and settings"
         className={cn(
           'max-w-none',
           glass.className && 'bg-transparent dark:bg-transparent',

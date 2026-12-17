@@ -64,6 +64,8 @@ The issuer does not have to be Theorem. `THEOREM_OAUTH_ISSUER`, `THEOREM_OAUTH_D
 
 Browser Q8 model downloads use an optional [private R2 binding](docs/semantic-q8-assets.md#provision-and-seed-r2). Configure `THEOREM_SEMANTIC_Q8_R2_BUCKET` in the Worker build environment after seeding the bucket; the weights do not ship in the Worker bundle.
 
+The browser CAD units are prebuilt and released once per input, never compiled by the Worker build: see [docs/cad-releases.md](docs/cad-releases.md). A deployment needs `THEOREM_CAD_R2_BUCKET`, `THEOREM_CAD_R2_ENDPOINT` and the read-only `THEOREM_CAD_R2_READ_*` credential, and a lock that selects a published release for both units; otherwise the build stops before Wrangler.
+
 `bunfig.toml` holds back package versions published less than three days ago. Exemptions are listed there with the reason.
 
 ## Model request inspection

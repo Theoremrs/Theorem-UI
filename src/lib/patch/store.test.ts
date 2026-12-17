@@ -1,0 +1,398 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { createLocalHost } from './local-host'
+import { createPatchStore } from './store'
+import type { PatchStore } from './store'
+import type { Patch, PatchRequest, PatchResponse } from './types'
+
+const SEED: Patch = {
+  id: 'p1',
+  title: 'Seed',
+  nodes: [
+    { id: 'a', op: 'input', params: { items: ['a cat'] } },
+    { id: 't', op: 'text.template', params: { template: 'Draw {{in}}' } },
+    { id: 'g', op: 'demo.generate' },
+  ],
+  wires: [
+    {
+      id: 'w1',
+      from: { node: 'a', port: 'out' },
+      to: { node: 't', port: 'in' },
+    },
+    {
+      id: 'w2',
+      from: { node: 't', port: 'out' },
+      to: { node: 'g', port: 'prompt' },
+    },
+  ],
+}
+
+const stores: Array<PatchStore> = []
+afterEach(() => {
+  for (const store of stores.splice(0)) store.getState().dispose()
+})
+
+async function open(patch: Patch = SEED) {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(patch)
+  const store = createPatchStore({ send: host.send, pollMs: 0 })
+  stores.push(store)
+  await store.getState().load(patch.id)
+  return { host, store }
+}
+
+describe('patch store', () => {
+  test('a change made elsewhere is taken in and can be undone like one of the person\'s own', async () => {
+    const { host, store } = await open()
+    const edits = () => host.requests.filter((request) => request.action === 'edit').length
+    // The assistant changes the canvas through the same host, not through this store.
+    const elsewhere = await host.send({
+      action: 'edit',
+      patch_id: 'p1',
+      edits: [
+        { edit: 'add_node', node: { id: 'all', op: 'merge', ui: { x: 760, y: 40 } } },
+        { edit: 'connect', wire: { id: 'w3', from: { node: 't' }, to: { node: 'all' } } },
+        { edit: 'set_param', node_id: 't', name: 'template', value: 'Paint {{in}}' },
+      ],
+    })
+    expect(elsewhere.result).toBe('patch')
+    const sent = edits()
+    expect(store.getState().view?.patch.nodes.map((node) => node.id)).toEqual(['a', 't', 'g'])
+
+    await store.getState().adoptRemote()
+    const taken = store.getState()
+    expect(taken.view?.patch.nodes.map((node) => node.id)).toEqual(['a', 't', 'g', 'all'])
+    expect(taken.view?.patch.wires.map((wire) => wire.id)).toEqual(['w1', 'w2', 'w3'])
+    expect(taken.confirmed?.revision).toBe(2)
+    expect(taken.undoStack).toHaveLength(1)
+    // Taking it in sends nothing: the host already holds it.
+    expect(edits()).toBe(sent)
+
+    // Undo is one step, and it reaches the host.
+    store.getState().undo()
+    await store.getState().settled()
+    expect(edits()).toBe(sent + 1)
+    const held = async () => {
+      const answer = await host.send({ action: 'get', patch_id: 'p1' })
+      if (answer.result !== 'patch') throw new Error('expected a canvas')
+      return answer.view.patch
+    }
+    expect((await held()).nodes.map((node) => node.id)).toEqual(['a', 't', 'g'])
+    expect((await held()).nodes.find((node) => node.id === 't')?.params).toEqual({
+      template: 'Draw {{in}}',
+    })
+    expect((await held()).wires.map((wire) => wire.id)).toEqual(['w1', 'w2'])
+
+    store.getState().redo()
+    await store.getState().settled()
+    expect((await held()).nodes.map((node) => node.id)).toEqual(['a', 't', 'g', 'all'])
+
+    // Nothing changed since: nothing more to undo.
+    const steps = store.getState().undoStack.length
+    await store.getState().adoptRemote()
+    expect(store.getState().undoStack).toHaveLength(steps)
+  })
+
+  test('an edit shows at once, before the host answers, then adopts the new revision', async () => {
+    const { host, store } = await open()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const slow = async (request: PatchRequest): Promise<PatchResponse> => {
+      if (request.action === 'edit') await gate
+      return host.send(request)
+    }
+    const gated = createPatchStore({ send: slow, pollMs: 0 })
+    stores.push(gated)
+    await gated.getState().load('p1')
+
+    gated.getState().edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Paint {{in}}',
+      },
+    ])
+    // Drawn immediately, still waiting on the host.
+    expect(gated.getState().view!.patch.nodes[1]!.params!.template).toBe(
+      'Paint {{in}}',
+    )
+    expect(gated.getState().confirmed!.revision).toBe(1)
+    expect(gated.getState().pending).toHaveLength(1)
+
+    release()
+    await gated.getState().settled()
+    expect(gated.getState().pending).toHaveLength(0)
+    expect(gated.getState().confirmed!.revision).toBe(2)
+    expect(gated.getState().view!.patch.nodes[1]!.params!.template).toBe(
+      'Paint {{in}}',
+    )
+    void store
+  })
+
+  test('a store let go and opened again still saves and runs', async () => {
+    // What a surface does when its effect is cleaned up and replayed with the same
+    // store: React does this on every mount in development, and when a view is hidden
+    // and shown again.
+    const { host, store } = await open()
+    store.getState().dispose()
+    await store.getState().load('p1')
+
+    store.getState().edit([
+      { edit: 'set_param', node_id: 't', name: 'template', value: 'Paint {{in}}' },
+    ])
+    const landed = await Promise.race([
+      store.getState().settled().then(() => true),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), 300)),
+    ])
+    expect(landed).toBe(true)
+    const kept = await host.send({ action: 'get', patch_id: 'p1' })
+    if (kept.result !== 'patch') throw new Error('expected a canvas')
+    expect(
+      kept.view.patch.nodes.find((node) => node.id === 't')!.params,
+    ).toEqual({ template: 'Paint {{in}}' })
+
+    const runId = await store.getState().run('t')
+    expect(runId).toBeTruthy()
+    await store.getState().runDone(runId!)
+    expect(store.getState().lastRun.t?.state).toBeTruthy()
+  })
+
+  test('edits reach the host in order, each against the last confirmed revision', async () => {
+    const { host, store } = await open()
+    store.getState().edit([{ edit: 'set_title', title: 'One' }])
+    store.getState().edit([{ edit: 'set_title', title: 'Two' }])
+    await store.getState().settled()
+    const edits = host.requests.filter(
+      (request): request is Extract<PatchRequest, { action: 'edit' }> =>
+        request.action === 'edit',
+    )
+    expect(edits.map((request) => request.base_revision)).toEqual([1, 2])
+    expect(store.getState().view!.patch.title).toBe('Two')
+  })
+
+  test('a stale revision reloads the canvas and reapplies the edit', async () => {
+    const { host, store } = await open()
+    host.bumpRevision('p1') // someone else edited: host is at 2, we hold 1
+    store.getState().edit([{ edit: 'set_label', node_id: 'g', label: 'Hero' }])
+    await store.getState().settled()
+    const kinds = host.requests.map((request) => request.action)
+    expect(kinds.slice(-3)).toEqual(['edit', 'get', 'edit'])
+    expect(store.getState().confirmed!.revision).toBe(3)
+    expect(store.getState().view!.patch.nodes[2]!.label).toBe('Hero')
+    expect(store.getState().error).toBeUndefined()
+  })
+
+  test('an edit the host cannot apply is dropped and the drawing returns to the host state', async () => {
+    const { store } = await open()
+    // Valid locally (the node exists here), but the host never saw node `x`.
+    store.setState((state) => ({
+      view: {
+        ...state.view!,
+        patch: {
+          ...state.view!.patch,
+          nodes: [...state.view!.patch.nodes, { id: 'x', op: 'merge' }],
+        },
+      },
+    }))
+    store.getState().edit([{ edit: 'set_label', node_id: 'x', label: 'ghost' }])
+    await store.getState().settled()
+    expect(store.getState().error).toContain('could not be made')
+    expect(store.getState().view!.patch.nodes.map((node) => node.id)).toEqual([
+      'a',
+      't',
+      'g',
+    ])
+  })
+
+  test('running one node polls the run and merges each settled result into node status', async () => {
+    const { host, store } = await open()
+    const runId = await store.getState().run('g')
+    expect(runId).toBeTruthy()
+    await store.getState().runDone(runId!)
+    const state = store.getState()
+    expect(state.lastRun.t!.state).toBe('done')
+    expect(state.lastRun.g!.state).toBe('done')
+    expect(state.view!.status.g!.freshness).toBe('current')
+    expect(state.view!.status.g!.outputs!.out![0]!.kind).toBe('image/svg+xml')
+    expect(state.running).toEqual({})
+    const polls = host.requests.filter(
+      (request): request is Extract<PatchRequest, { action: 'run_status' }> =>
+        request.action === 'run_status',
+    )
+    expect(polls.length).toBeGreaterThan(0)
+    // Each poll asks only for what it has not seen.
+    const seqs = polls.map((request) => request.after_seq)
+    expect([...seqs].sort((a, b) => Number(a) - Number(b))).toEqual(seqs)
+
+    // Running again reuses what is current; "another" forces only the target.
+    const again = await store.getState().run('g')
+    await store.getState().runDone(again!)
+    expect(store.getState().lastRun.g!.state).toBe('cached')
+    const another = await store.getState().run('g', 'target')
+    await store.getState().runDone(another!)
+    expect(store.getState().lastRun.g!.state).toBe('done')
+    expect(store.getState().lastRun.t!.state).toBe('cached')
+  })
+
+  test('results land on their nodes while the run is still going', async () => {
+    const host = createLocalHost({ delayMs: 80 })
+    host.seed(SEED)
+    const store = createPatchStore({ send: host.send, pollMs: 2 })
+    stores.push(store)
+    await store.getState().load('p1')
+    const runId = await store.getState().run('g')
+    const deadline = Date.now() + 2000
+    while (!store.getState().lastRun.t && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 2))
+    const midway = store.getState()
+    expect(midway.runs[runId!]!.done).toBe(false)
+    expect(midway.running.g).toBe(runId)
+    expect(midway.view!.status.t!.freshness).toBe('current')
+    expect(midway.view!.status.t!.outputs!.out![0]!.body).toEqual({
+      at: 'inline',
+      value: 'Draw a cat',
+    })
+    await store.getState().runDone(runId!)
+    expect(store.getState().running).toEqual({})
+  })
+
+  test('a node that cannot run yet settles waiting with the plain need', async () => {
+    const { store } = await open({
+      id: 'p2',
+      nodes: [{ id: 'g', op: 'demo.generate' }],
+      wires: [],
+    })
+    expect(store.getState().view!.status.g!.needs![0]!.message).toBe(
+      'Needs a text',
+    )
+    const runId = await store.getState().run('g')
+    await store.getState().runDone(runId!)
+    expect(store.getState().lastRun.g!.state).toBe('waiting')
+    expect(store.getState().lastRun.g!.message).toBe('Needs a text')
+  })
+
+  test('changing an input upstream makes a result stale while keeping it on screen', async () => {
+    const { store } = await open()
+    const runId = await store.getState().run('g')
+    await store.getState().runDone(runId!)
+    store
+      .getState()
+      .edit([
+        { edit: 'set_param', node_id: 'a', name: 'items', value: ['a dog'] },
+      ])
+    await store.getState().settled()
+    const status = store.getState().view!.status
+    expect(status.g!.freshness).toBe('stale')
+    expect(status.g!.outputs!.out).toHaveLength(1)
+  })
+
+  test('undo and redo walk edits back and forward, including a removed node and its wires', async () => {
+    const { store } = await open()
+    store.getState().edit([{ edit: 'remove_node', node_id: 't' }])
+    await store.getState().settled()
+    expect(store.getState().view!.patch.wires).toHaveLength(0)
+
+    store.getState().undo()
+    await store.getState().settled()
+    const restored = store.getState().view!.patch
+    expect(restored.nodes.map((node) => node.id).sort()).toEqual([
+      'a',
+      'g',
+      't',
+    ])
+    expect(restored.wires.map((wire) => wire.id).sort()).toEqual(['w1', 'w2'])
+    expect(store.getState().confirmed!.patch.wires).toHaveLength(2)
+
+    store.getState().redo()
+    await store.getState().settled()
+    expect(store.getState().view!.patch.nodes.map((node) => node.id)).toEqual([
+      'a',
+      'g',
+    ])
+    expect(store.getState().redoStack).toHaveLength(0)
+    expect(store.getState().undoStack).toHaveLength(1)
+  })
+
+  test('a new edit clears redo', async () => {
+    const { store } = await open()
+    store.getState().edit([{ edit: 'set_title', title: 'A' }])
+    store.getState().undo()
+    expect(store.getState().redoStack).toHaveLength(1)
+    store.getState().edit([{ edit: 'set_title', title: 'B' }])
+    expect(store.getState().redoStack).toHaveLength(0)
+    await store.getState().settled()
+    expect(store.getState().confirmed!.patch.title).toBe('B')
+  })
+
+  test('two runs can be in flight at once', async () => {
+    const host = createLocalHost({ delayMs: 30 })
+    host.seed({
+      id: 'p3',
+      nodes: [
+        { id: 'a', op: 'input', params: { items: ['one'] } },
+        { id: 'b', op: 'input', params: { items: ['two'] } },
+        { id: 'g1', op: 'demo.generate' },
+        { id: 'g2', op: 'demo.generate' },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'a' }, to: { node: 'g1' } },
+        { id: 'w2', from: { node: 'b' }, to: { node: 'g2' } },
+      ],
+    })
+    const store = createPatchStore({ send: host.send, pollMs: 5 })
+    stores.push(store)
+    await store.getState().load('p3')
+    const [first, second] = await Promise.all([
+      store.getState().run('g1'),
+      store.getState().run('g2'),
+    ])
+    expect(Object.keys(store.getState().running)).toEqual(
+      expect.arrayContaining(['g1', 'g2']),
+    )
+    await Promise.all([
+      store.getState().runDone(first!),
+      store.getState().runDone(second!),
+    ])
+    expect(store.getState().lastRun.g1!.state).toBe('done')
+    expect(store.getState().lastRun.g2!.state).toBe('done')
+  })
+
+  test('sharing a canvas puts it in the node list, and unsharing takes it out', async () => {
+    const { store } = await open({
+      id: 'p1',
+      title: 'Frame it',
+      nodes: [
+        { id: 'in', op: 'patch.input', params: { name: 'words' } },
+        { id: 't', op: 'text.template', params: { template: '[{{in}}]' } },
+        { id: 'out', op: 'patch.output', params: { name: 'framed' } },
+      ],
+      wires: [
+        {
+          id: 'w1',
+          from: { node: 'in', port: 'out' },
+          to: { node: 't', port: 'in' },
+        },
+        {
+          id: 'w2',
+          from: { node: 't', port: 'out' },
+          to: { node: 'out', port: 'in' },
+        },
+      ],
+    })
+    await store.getState().loadCatalog()
+    const listed = () =>
+      store.getState().catalog.find((spec) => spec.id === 'patch:p1')
+    expect(listed()).toBeUndefined()
+
+    await store.getState().share(true)
+    expect(store.getState().error).toBeUndefined()
+    expect(store.getState().view?.published).toBe(true)
+    expect(listed()?.title).toBe('Frame it')
+    expect(listed()?.inputs.map((port) => port.name)).toEqual(['words'])
+    expect(listed()?.outputs.map((port) => port.name)).toEqual(['framed'])
+
+    await store.getState().share(false)
+    expect(store.getState().view?.published).not.toBe(true)
+    expect(listed()).toBeUndefined()
+  })
+})

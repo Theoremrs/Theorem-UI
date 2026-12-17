@@ -41,13 +41,18 @@ const customPalette = () => ({
 })
 
 describe('appearance selection', () => {
-  test('the Calm manifest keeps reading surfaces flat, the chart glass, Life off', () => {
+  test('the Calm manifest keeps reading surfaces flat, the chart glass, the side panel and composer liquid, Life off', () => {
     const appearance = resolveAppearance(DEFAULT_APPEARANCE)
     expect(appearance.palette).toBe('github-sharp')
+    const chosen: Partial<
+      Record<string, (typeof appearance.materials)['chart']>
+    > = {
+      chart: 'glass',
+      navigation: 'liquid',
+      composer: 'liquid',
+    }
     for (const role of SURFACE_ROLES)
-      expect(appearance.materials[role]).toBe(
-        role === 'chart' ? 'glass' : 'flat',
-      )
+      expect(appearance.materials[role]).toBe(chosen[role] ?? 'flat')
     expect(appearance.life).toBe(false)
     for (const mode of modes.slice(0, 2)) {
       const tokens = appearanceTokens(mode, true)
@@ -74,17 +79,17 @@ describe('appearance selection', () => {
 
   test('overrides survive preset changes and do not couple materials', () => {
     const overrides = appearanceOverridesSchema.parse({
-      materials: { composer: 'liquid' },
+      materials: { composer: 'glass' },
       scales: { content: 1.5 },
     })
     const calm = resolveAppearance({ preset: 'calm', overrides })
     const expressive = resolveAppearance({ preset: 'expressive', overrides })
     expect(calm.scales).toEqual({ content: 1.5, ui: 1, code: 1 })
     expect(expressive.scales).toEqual(calm.scales)
-    expect(calm.materials.composer).toBe('liquid')
-    expect(calm.materials.navigation).toBe('flat')
-    expect(expressive.materials.composer).toBe('liquid')
-    expect(expressive.materials.navigation).toBe('glass')
+    expect(calm.materials.composer).toBe('glass')
+    expect(calm.materials.navigation).toBe('liquid')
+    expect(expressive.materials.composer).toBe('glass')
+    expect(expressive.materials.navigation).toBe('liquid')
   })
 
   test('migrates old deliberate palette and liquid surface choices', () => {

@@ -36,6 +36,8 @@ export const Route = createRootRouteWithContext<RouterContext>()({
         name: 'viewport',
         content: 'width=device-width, initial-scale=1, viewport-fit=cover',
       },
+      { name: 'color-scheme', content: 'light dark' },
+      { name: 'text-scale', content: 'scale' },
       { title: 'Theorem' },
       { name: 'description', content: 'Chat with the Theorem agent.' },
     ],
