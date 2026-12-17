@@ -1,0 +1,15 @@
+✔ checker accepts valid selected commit and rejects all-staged mutant (2.970642ms)
+✔ checker rejects no-op, duplicate commit and destroyed index mutants (1.67438ms)
+✔ effect checker requires a positive effect and rejects duplicate effects (0.541475ms)
+✔ geometry checker rejects clipping, capsule and toolbar-above-input mutants (0.793514ms)
+✔ seed generator is deterministic, varied and includes only supported domains (3.29384ms)
+✔ catalog has 18 fixed and 4 property IDs without duplicates (0.302015ms)
+✔ missing production adapter exits BLOCKED and reports zero executed scenarios (76.4895ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 205.530377

@@ -90,11 +90,11 @@ describe('search hits', () => {
   })
   test('a hit takes its type and time from the entry', () => {
     const items = itemsOf([entry('Mott/Three examples.md', { backing: 'document', document: document('authored'), mtimeMs: 5 })])
-    const [hit] = hitsToItems([{ path: 'Mott/Three examples.md', score: 1, snippet: 'See <mark>x</mark>', title: 'Three examples' }], items)
+    const [hit] = hitsToItems([{ path: 'Mott/Three examples.md', score: 1, snippet: 'See <mark>x</mark>', title: 'Three examples', blocks: [], entryId: 'entry-1', matched: 'body' }], items)
     expect(hit).toMatchObject({ type: 'note', modifiedMs: 5, excerpt: 'See x' })
   })
   test('a hit with no entry is dropped', () => {
-    expect(hitsToItems([{ path: 'gone.md', score: 1, snippet: '', title: 'gone' }], [])).toEqual([])
+    expect(hitsToItems([{ path: 'gone.md', score: 1, snippet: '', title: 'gone', blocks: [], entryId: 'entry-2', matched: 'title' }], [])).toEqual([])
   })
 })
 
