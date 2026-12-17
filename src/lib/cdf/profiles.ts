@@ -30,6 +30,7 @@ import {
   CDF12_FIXTURE_TYPE_RECIPES,
   CDF13_DEFAULT_TYPE_RECIPES,
   COMPAT_CURRENT_TYPE_RECIPES,
+  breakTypographyLinkCycles,
   resolveTypographyHierarchy,
 } from './typography'
 
@@ -963,9 +964,14 @@ export function resolveCdfProfile(
   const shouldApplyTypographyHierarchy =
     Boolean(merged.typography) ||
     (target.id !== 'cdf12-fixture-v1' && target.id !== 'compat-current')
+  // A link loop saved before loops were refused falls back to inherited
+  // faces here rather than throwing inside a rendering scope.
   const typographyHierarchy = resolveTypographyHierarchy(
     merged.typeRecipes,
-    merged.typography,
+    merged.typography && {
+      ...merged.typography,
+      roles: breakTypographyLinkCycles(merged.typography.roles),
+    },
   )
   if (shouldApplyTypographyHierarchy) {
     merged.typeRecipes = typographyHierarchy.typeRecipes

@@ -681,6 +681,65 @@ export type TypographyCustomizationInput = {
   roles?: Partial<Record<TypographyLeafRole, TypographyLeafOverride>>
 }
 
+type TypographyRoleMap = Partial<Record<TypographyLeafRole, TypographyLeafOverride>>
+
+/** The leaf a role's family comes from next, or null when it ends at a parent face. */
+function nextTypographyLeaf(
+  leaf: TypographyLeafRole,
+  roles: TypographyRoleMap,
+): TypographyLeafRole | null {
+  const entry = roles[leaf]
+  if (!entry || entry.mode === 'inherit')
+    return leaf === 'draftHeading' ? 'draft' : null
+  if (
+    entry.mode === 'link' &&
+    entry.linkedTo &&
+    entry.linkedTo !== 'main' &&
+    entry.linkedTo !== 'human' &&
+    entry.linkedTo !== 'code'
+  )
+    return entry.linkedTo
+  return null
+}
+
+/**
+ * The roles that sit on a link loop in these bindings, e.g. draft → sent →
+ * draft (C13-03: reject cycles before applying). Empty when every role
+ * reaches a face.
+ */
+export function typographyLinkCycleRoles(
+  roles: TypographyRoleMap | undefined,
+): TypographyLeafRole[] {
+  if (!roles) return []
+  const onCycle = new Set<TypographyLeafRole>()
+  for (const start of Object.keys(TYPOGRAPHY_LEAF_METADATA) as TypographyLeafRole[]) {
+    const path: TypographyLeafRole[] = []
+    let at: TypographyLeafRole | null = start
+    while (at && !path.includes(at)) {
+      path.push(at)
+      at = nextTypographyLeaf(at, roles)
+    }
+    if (at) for (const leaf of path.slice(path.indexOf(at))) onCycle.add(leaf)
+  }
+  return [...onCycle]
+}
+
+/**
+ * The same bindings with every link that closes a loop let go, so a role on
+ * the loop inherits its usual face. Stored data written before cycles were
+ * refused must still render, never crash the scope that reads it.
+ */
+export function breakTypographyLinkCycles(
+  roles: TypographyRoleMap | undefined,
+): TypographyRoleMap | undefined {
+  const looped = typographyLinkCycleRoles(roles)
+  if (!roles || looped.length === 0) return roles
+  const next: TypographyRoleMap = { ...roles }
+  for (const leaf of looped)
+    if (next[leaf]?.mode === 'link') delete next[leaf]
+  return next
+}
+
 export type ResolvedTypographyRoleSummary = {
   role: TypographyLeafRole
   label: string

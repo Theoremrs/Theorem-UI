@@ -521,6 +521,8 @@ export function AppearanceEditorControls({
   const previewTx = useAppearance((s) => s.previewTransaction)
   const conflictNotice = useAppearance((s) => s.conflictNotice)
   const storageError = useAppearance((s) => s.storageError)
+  const rejectedEdit = useAppearance((s) => s.rejectedEdit)
+  const dismissRejectedEdit = useAppearance((s) => s.dismissRejectedEdit)
   const revisionHistory = useAppearance((s) => s.revisionHistory)
   const agentProposals = useAppearance((s) => s.agentProposals)
 
@@ -963,6 +965,18 @@ export function AppearanceEditorControls({
               Use the other tab’s look
             </Button>
           </div>
+        </div>
+      ) : null}
+
+      {rejectedEdit ? (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-2 rounded-lg border border-error-ink/40 bg-error-container/40 p-2.5 text-xs text-ink"
+        >
+          <span>{rejectedEdit}</span>
+          <Button size="sm" variant="ghost" onClick={dismissRejectedEdit}>
+            Dismiss
+          </Button>
         </div>
       ) : null}
 

@@ -52,6 +52,10 @@ import type {
   TypographyLeafOverride,
   TypographyLeafRole,
 } from './cdf/typography'
+import {
+  TYPOGRAPHY_LEAF_METADATA,
+  typographyLinkCycleRoles,
+} from './cdf/typography'
 
 export const APPEARANCE_STORAGE_KEY = 'theorem-ui:appearance'
 export const APPEARANCE_VERSION = 1
@@ -1515,6 +1519,8 @@ export interface AppearanceState extends AppearanceSelection {
   previewBackup: AppearanceSelection | null
   lastImportReceipt: ProfileImportReceipt | null
   conflictNotice: ConcurrentCommitConflict | null
+  /** Why the last edit was refused before it applied (C13-03), until the next accepted edit. */
+  rejectedEdit: string | null
   storageError: string | null
   safeMode: boolean
   agentProposals: AgentAppearanceProposal[]
@@ -1554,6 +1560,7 @@ export interface AppearanceState extends AppearanceSelection {
   commitPreview: (options?: { forceOverwriteConflicts?: boolean }) => boolean
   cancelPreview: () => void
   dismissConflictNotice: () => void
+  dismissRejectedEdit: () => void
 
   restoreRevision: (revisionId: string) => boolean
   restoreLastKnownGood: () => boolean
@@ -1804,6 +1811,37 @@ function resetFieldInRecord(
     cleaned = resetProfileOverride(cleaned, 'readingMeasure.mode')
   }
   return cleaned
+}
+
+/**
+ * The roles on a font link loop in any chain of scopes this selection can
+ * resolve (all workspaces, then a workspace, a surface family and a view;
+ * the more specific binding wins per role).
+ */
+function typographyLinkLoopInOverrides(
+  overrides: AppearanceOverrides,
+): TypographyLeafRole[] {
+  type Roles = TypographyCustomizationInput['roles']
+  const global: Roles = overrides.typography?.roles
+  const scoped = overrides.scopedOverrides
+  const layer = (
+    map: Record<string, ScopedAppearancePatch> | undefined,
+  ): Roles[] => [
+    undefined,
+    ...Object.values(map ?? {}).map((patch) => patch.typography?.roles),
+  ]
+  for (const workspace of layer(scoped?.workspaces))
+    for (const family of layer(scoped?.surfaceFamilies))
+      for (const view of layer(scoped?.instances)) {
+        const looped = typographyLinkCycleRoles({
+          ...global,
+          ...workspace,
+          ...family,
+          ...view,
+        })
+        if (looped.length > 0) return looped
+      }
+  return []
 }
 
 function transformOverridesAtScope(
@@ -2150,6 +2188,24 @@ function createAppearanceStore() {
       return true
     }
 
+    /**
+     * Refuse an edit that cannot resolve before it applies (C13-03): a font
+     * link loop in any scope chain. Names the roles; clears on the next
+     * accepted edit.
+     */
+    const refuseInvalidSelection = (selection: AppearanceSelection) => {
+      const looped = typographyLinkLoopInOverrides(selection.overrides)
+      if (looped.length === 0) {
+        if (get().rejectedEdit) set({ rejectedEdit: null })
+        return false
+      }
+      const names = looped.map((leaf) => TYPOGRAPHY_LEAF_METADATA[leaf].label)
+      set({
+        rejectedEdit: `Not applied: ${names.join(' and ')} would take their typeface from each other. Link one of them to a typeface (Main, Human or Code) instead.`,
+      })
+      return true
+    }
+
     const mutateSelection = (
       label: string,
       produce: (
@@ -2169,6 +2225,7 @@ function createAppearanceStore() {
           overrides: tx.currentSnapshot.overrides,
         }
         const res = produce(curSel, tx.currentSnapshot.customProfiles)
+        if (refuseInvalidSelection(res.selection)) return
         const nextSnap: PreviewSnapshot = {
           ...tx.currentSnapshot,
           preset: res.selection.preset,
@@ -2199,6 +2256,7 @@ function createAppearanceStore() {
         state.committedSelection,
         state.committedCustomProfiles,
       )
+      if (refuseInvalidSelection(res.selection)) return
       commitDurableSelection({
         label,
         baseRevisionId: state.activeRevisionId,
@@ -2224,6 +2282,7 @@ function createAppearanceStore() {
       lastKnownGood: initialBoot.lastKnownGood,
       lastImportReceipt: null,
       conflictNotice: null,
+      rejectedEdit: null,
       storageError: null,
       safeMode: initialSafe,
       agentProposals: [],
@@ -2678,6 +2737,7 @@ function createAppearanceStore() {
         }),
 
       dismissConflictNotice: () => set({ conflictNotice: null }),
+      dismissRejectedEdit: () => set({ rejectedEdit: null }),
 
       restoreRevision: (revisionId) => {
         const state = get()

@@ -29,6 +29,7 @@ import {
   sampleThemeFieldEnvelope,
   stepAdaptiveVeilHysteresis,
   superellipseInsetMaxError,
+  typographyLinkCycleRoles,
 } from './index'
 
 describe('CDF 1.3 Core Math, Resolver & Transactional Store', () => {
@@ -453,6 +454,32 @@ describe('CDF 1.3 Core Math, Resolver & Transactional Store', () => {
     expect(useAppearance.getState().appearance.css).toBe('')
     expect(useAppearance.getState().restoreLastKnownGood()).toBe(true)
     expect(useAppearance.getState().appearance.css).toContain('--redwood')
+  })
+
+  test('C13-03 a font link loop is refused before it applies, in any scope, and a stored one still renders', () => {
+    const view = { level: 'this-view', instanceId: 'composer-1' } as const
+    useAppearance.getState().setTypographyLeafRole('sent', { mode: 'link', linkedTo: 'draft' })
+    expect(useAppearance.getState().rejectedEdit).toBeNull()
+    const before = window.localStorage.getItem(APPEARANCE_STORAGE_KEY)
+    // draft -> sent at view scope closes draft -> sent -> draft with the global link.
+    useAppearance.getState().setTypographyLeafRole('draft', { mode: 'link', linkedTo: 'sent' }, view)
+    expect(useAppearance.getState().rejectedEdit).toMatch(/Not applied/)
+    expect(window.localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe(before)
+    expect(
+      useAppearance.getState().committedSelection.overrides.scopedOverrides?.instances,
+    ).toBeUndefined()
+    // The next accepted edit clears the notice.
+    useAppearance.getState().setOverrides({ density: 'compact' })
+    expect(useAppearance.getState().rejectedEdit).toBeNull()
+
+    // A loop saved before refusal existed resolves to inherited faces, not a throw.
+    expect(typographyLinkCycleRoles({ draft: { mode: 'link', linkedTo: 'sent' }, sent: { mode: 'link', linkedTo: 'draft' } }).sort()).toEqual(['draft', 'sent'])
+    expect(() =>
+      resolveAppearance({
+        preset: 'calm',
+        overrides: { typography: { roles: { draft: { mode: 'link', linkedTo: 'sent' }, sent: { mode: 'link', linkedTo: 'draft' } } } },
+      } as never),
+    ).not.toThrow()
   })
 
   test('C13-04 last known good is the save before the newest one, so restore really goes back', () => {
