@@ -1,0 +1,3527 @@
+{
+ "delay": 8000,
+ "warm": {
+  "tabs": [
+   "New chat",
+   "Review",
+   "Editor",
+   "Files",
+   "Terminal",
+   "Gallery",
+   "Terminal"
+  ],
+  "mods": [
+   "review",
+   "editor",
+   "files",
+   "terminal"
+  ],
+  "opening": false,
+  "appMs": 19388
+ },
+ "stored": {
+  "dbs": [
+   "theorem-ui-device"
+  ],
+  "account": "claude-e2e:sha256:0b1458703ebf9c531f7034eaa5f934e5740c9b06f20053d6df4a95096238f2fa"
+ },
+ "reopen": {
+  "firstRead": {
+   "ms": 8892,
+   "url": "/api/chat/v1/organization"
+  },
+  "layoutAt": {
+   "at": 2887,
+   "appMs": 2883,
+   "beforeFirstRead": true
+  },
+  "samples": [
+   {
+    "at": 28,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 24
+   },
+   {
+    "at": 134,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 128
+   },
+   {
+    "at": 235,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 231
+   },
+   {
+    "at": 343,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 338
+   },
+   {
+    "at": 448,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 444
+   },
+   {
+    "at": 558,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 551
+   },
+   {
+    "at": 661,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 657
+   },
+   {
+    "at": 829,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 824
+   },
+   {
+    "at": 947,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 942
+   },
+   {
+    "at": 1052,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1046
+   },
+   {
+    "at": 1156,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1150
+   },
+   {
+    "at": 1260,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1255
+   },
+   {
+    "at": 1362,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1358
+   },
+   {
+    "at": 1471,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1461
+   },
+   {
+    "at": 1575,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1570
+   },
+   {
+    "at": 1678,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1673
+   },
+   {
+    "at": 1793,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1780
+   },
+   {
+    "at": 1896,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1892
+   },
+   {
+    "at": 2280,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 2276
+   },
+   {
+    "at": 2659,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 2655
+   },
+   {
+    "at": 2774,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 2770
+   },
+   {
+    "at": 2887,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 2883
+   },
+   {
+    "at": 3116,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 3112
+   },
+   {
+    "at": 3219,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 3215
+   },
+   {
+    "at": 3324,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 3320
+   },
+   {
+    "at": 3427,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 3423
+   },
+   {
+    "at": 3529,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 3525
+   },
+   {
+    "at": 3632,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 3628
+   },
+   {
+    "at": 3735,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 3731
+   },
+   {
+    "at": 3837,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 3834
+   },
+   {
+    "at": 3941,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 3938
+   },
+   {
+    "at": 4044,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 4040
+   },
+   {
+    "at": 4146,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 4142
+   },
+   {
+    "at": 4248,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 4244
+   },
+   {
+    "at": 4351,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 4347
+   },
+   {
+    "at": 4456,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 4451
+   },
+   {
+    "at": 4558,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 4555
+   },
+   {
+    "at": 4661,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 4657
+   },
+   {
+    "at": 4764,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 4760
+   },
+   {
+    "at": 4867,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 4863
+   },
+   {
+    "at": 4970,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 4966
+   },
+   {
+    "at": 5073,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 5069
+   },
+   {
+    "at": 5177,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 5173
+   },
+   {
+    "at": 5280,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 5276
+   },
+   {
+    "at": 5383,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 5379
+   },
+   {
+    "at": 5487,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 5483
+   },
+   {
+    "at": 5591,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 5587
+   },
+   {
+    "at": 5695,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 5691
+   },
+   {
+    "at": 5798,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 5794
+   },
+   {
+    "at": 5901,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 5898
+   },
+   {
+    "at": 6005,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 6001
+   },
+   {
+    "at": 6107,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 6104
+   },
+   {
+    "at": 6211,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 6207
+   },
+   {
+    "at": 6314,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 6310
+   },
+   {
+    "at": 6417,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 6413
+   },
+   {
+    "at": 6520,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 6517
+   },
+   {
+    "at": 6625,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 6621
+   },
+   {
+    "at": 6728,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 6724
+   },
+   {
+    "at": 6830,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 6826
+   },
+   {
+    "at": 6934,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 6930
+   },
+   {
+    "at": 7037,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 7033
+   },
+   {
+    "at": 7141,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 7137
+   },
+   {
+    "at": 7244,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 7241
+   },
+   {
+    "at": 7348,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 7344
+   },
+   {
+    "at": 7451,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 7447
+   },
+   {
+    "at": 7555,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 7551
+   },
+   {
+    "at": 7658,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 7654
+   },
+   {
+    "at": 7761,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 7757
+   },
+   {
+    "at": 7865,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 7861
+   },
+   {
+    "at": 7968,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 7964
+   },
+   {
+    "at": 8071,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 8068
+   },
+   {
+    "at": 8175,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 8171
+   },
+   {
+    "at": 8278,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 8274
+   },
+   {
+    "at": 8380,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 8376
+   },
+   {
+    "at": 8483,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 8479
+   },
+   {
+    "at": 8586,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 8582
+   },
+   {
+    "at": 8687,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 8683
+   },
+   {
+    "at": 8791,
+    "firstRead": null,
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 8787
+   },
+   {
+    "at": 8893,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 8889
+   },
+   {
+    "at": 8994,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 8990
+   },
+   {
+    "at": 9098,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 9094
+   },
+   {
+    "at": 9201,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 9197
+   },
+   {
+    "at": 9304,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 9300
+   },
+   {
+    "at": 9408,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 9404
+   },
+   {
+    "at": 9511,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 9507
+   },
+   {
+    "at": 9613,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 9610
+   },
+   {
+    "at": 9717,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 9713
+   },
+   {
+    "at": 9820,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 9815
+   },
+   {
+    "at": 9922,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 9918
+   },
+   {
+    "at": 10025,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 10021
+   },
+   {
+    "at": 10127,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 10123
+   },
+   {
+    "at": 10231,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 10227
+   },
+   {
+    "at": 10333,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 10329
+   },
+   {
+    "at": 10436,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 10432
+   },
+   {
+    "at": 10539,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 10535
+   },
+   {
+    "at": 10641,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": true,
+    "appMs": 10637
+   },
+   {
+    "at": 10752,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 10748
+   },
+   {
+    "at": 10897,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 10892
+   },
+   {
+    "at": 11046,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 11041
+   },
+   {
+    "at": 11150,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 11147
+   },
+   {
+    "at": 11254,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 11250
+   },
+   {
+    "at": 11358,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 11354
+   },
+   {
+    "at": 11461,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 11457
+   },
+   {
+    "at": 11565,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 11561
+   },
+   {
+    "at": 11669,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 11666
+   },
+   {
+    "at": 11773,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 11769
+   },
+   {
+    "at": 11876,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 11872
+   },
+   {
+    "at": 11980,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 11976
+   },
+   {
+    "at": 12081,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 12078
+   },
+   {
+    "at": 12185,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 12181
+   },
+   {
+    "at": 12289,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 12285
+   },
+   {
+    "at": 12391,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 12387
+   },
+   {
+    "at": 12493,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 12489
+   },
+   {
+    "at": 12595,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 12592
+   },
+   {
+    "at": 12699,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 12695
+   },
+   {
+    "at": 12801,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 12797
+   },
+   {
+    "at": 12904,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 12900
+   },
+   {
+    "at": 13008,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 13004
+   },
+   {
+    "at": 13111,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 13107
+   },
+   {
+    "at": 13214,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 13210
+   },
+   {
+    "at": 13318,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 13314
+   },
+   {
+    "at": 13421,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 13417
+   },
+   {
+    "at": 13525,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 13521
+   },
+   {
+    "at": 13625,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 13622
+   },
+   {
+    "at": 13729,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 13725
+   },
+   {
+    "at": 13832,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 13828
+   },
+   {
+    "at": 13936,
+    "firstRead": {
+     "ms": 8892,
+     "url": "/api/chat/v1/organization"
+    },
+    "tabs": [
+     "New chat",
+     "Review",
+     "Editor",
+     "Files",
+     "Terminal",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [
+     "review",
+     "editor",
+     "files",
+     "terminal"
+    ],
+    "opening": false,
+    "appMs": 13932
+   }
+  ]
+ },
+ "control": {
+  "firstRead": {
+   "ms": 8801,
+   "url": "/api/chat/v1/projects"
+  },
+  "layoutAt": null,
+  "samples": [
+   {
+    "at": 24,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 21
+   },
+   {
+    "at": 128,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 124
+   },
+   {
+    "at": 236,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 230
+   },
+   {
+    "at": 346,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 339
+   },
+   {
+    "at": 447,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 445
+   },
+   {
+    "at": 552,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 548
+   },
+   {
+    "at": 738,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 736
+   },
+   {
+    "at": 847,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 844
+   },
+   {
+    "at": 950,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 947
+   },
+   {
+    "at": 1053,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1050
+   },
+   {
+    "at": 1156,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1153
+   },
+   {
+    "at": 1259,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1256
+   },
+   {
+    "at": 1364,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1359
+   },
+   {
+    "at": 1469,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1466
+   },
+   {
+    "at": 1572,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1570
+   },
+   {
+    "at": 1676,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1673
+   },
+   {
+    "at": 1778,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1775
+   },
+   {
+    "at": 1880,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1877
+   },
+   {
+    "at": 1983,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 1981
+   },
+   {
+    "at": 2087,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 2084
+   },
+   {
+    "at": 2190,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 2187
+   },
+   {
+    "at": 2293,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 2291
+   },
+   {
+    "at": 2396,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 2394
+   },
+   {
+    "at": 2500,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 2497
+   },
+   {
+    "at": 2603,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 2601
+   },
+   {
+    "at": 2707,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 2704
+   },
+   {
+    "at": 2810,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 2807
+   },
+   {
+    "at": 2913,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 2911
+   },
+   {
+    "at": 3016,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 3013
+   },
+   {
+    "at": 3118,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 3116
+   },
+   {
+    "at": 3222,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 3219
+   },
+   {
+    "at": 3325,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 3322
+   },
+   {
+    "at": 3427,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 3425
+   },
+   {
+    "at": 3530,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 3527
+   },
+   {
+    "at": 3632,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 3629
+   },
+   {
+    "at": 3735,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 3733
+   },
+   {
+    "at": 3839,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 3836
+   },
+   {
+    "at": 3942,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 3939
+   },
+   {
+    "at": 4043,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 4041
+   },
+   {
+    "at": 4147,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 4144
+   },
+   {
+    "at": 4250,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 4247
+   },
+   {
+    "at": 4354,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 4351
+   },
+   {
+    "at": 4456,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 4453
+   },
+   {
+    "at": 4559,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 4557
+   },
+   {
+    "at": 4663,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 4660
+   },
+   {
+    "at": 4766,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 4763
+   },
+   {
+    "at": 4869,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 4866
+   },
+   {
+    "at": 4971,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 4968
+   },
+   {
+    "at": 5074,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 5071
+   },
+   {
+    "at": 5177,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 5174
+   },
+   {
+    "at": 5280,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 5277
+   },
+   {
+    "at": 5383,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 5381
+   },
+   {
+    "at": 5486,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 5483
+   },
+   {
+    "at": 5589,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 5586
+   },
+   {
+    "at": 5692,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 5689
+   },
+   {
+    "at": 5795,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 5793
+   },
+   {
+    "at": 5899,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 5896
+   },
+   {
+    "at": 6002,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 5999
+   },
+   {
+    "at": 6105,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 6103
+   },
+   {
+    "at": 6208,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 6206
+   },
+   {
+    "at": 6312,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 6309
+   },
+   {
+    "at": 6415,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 6412
+   },
+   {
+    "at": 6518,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 6516
+   },
+   {
+    "at": 6641,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 6638
+   },
+   {
+    "at": 6743,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 6741
+   },
+   {
+    "at": 6847,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 6844
+   },
+   {
+    "at": 6949,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 6947
+   },
+   {
+    "at": 7053,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 7050
+   },
+   {
+    "at": 7156,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 7153
+   },
+   {
+    "at": 7259,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 7257
+   },
+   {
+    "at": 7361,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 7359
+   },
+   {
+    "at": 7465,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 7462
+   },
+   {
+    "at": 7568,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 7565
+   },
+   {
+    "at": 7671,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 7669
+   },
+   {
+    "at": 7774,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 7772
+   },
+   {
+    "at": 7878,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 7875
+   },
+   {
+    "at": 7980,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 7977
+   },
+   {
+    "at": 8083,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 8080
+   },
+   {
+    "at": 8186,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 8183
+   },
+   {
+    "at": 8288,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 8286
+   },
+   {
+    "at": 8391,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 8388
+   },
+   {
+    "at": 8493,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 8491
+   },
+   {
+    "at": 8597,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 8594
+   },
+   {
+    "at": 8700,
+    "firstRead": null,
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 8697
+   },
+   {
+    "at": 8802,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 8799
+   },
+   {
+    "at": 8907,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 8903
+   },
+   {
+    "at": 9009,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 9006
+   },
+   {
+    "at": 9112,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 9108
+   },
+   {
+    "at": 9224,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 9214
+   },
+   {
+    "at": 9330,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 9325
+   },
+   {
+    "at": 9431,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 9428
+   },
+   {
+    "at": 9536,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 9531
+   },
+   {
+    "at": 9639,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 9635
+   },
+   {
+    "at": 9741,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 9738
+   },
+   {
+    "at": 10130,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [],
+    "mods": [],
+    "opening": false,
+    "appMs": 10127
+   },
+   {
+    "at": 10527,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 10521
+   },
+   {
+    "at": 10642,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 10638
+   },
+   {
+    "at": 10744,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 10741
+   },
+   {
+    "at": 10846,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 10843
+   },
+   {
+    "at": 10951,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 10948
+   },
+   {
+    "at": 11054,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 11052
+   },
+   {
+    "at": 11158,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 11155
+   },
+   {
+    "at": 11259,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 11256
+   },
+   {
+    "at": 11362,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 11359
+   },
+   {
+    "at": 11466,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 11463
+   },
+   {
+    "at": 11569,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 11567
+   },
+   {
+    "at": 11673,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 11670
+   },
+   {
+    "at": 11776,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 11773
+   },
+   {
+    "at": 11879,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 11876
+   },
+   {
+    "at": 11981,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 11978
+   },
+   {
+    "at": 12082,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 12080
+   },
+   {
+    "at": 12184,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 12181
+   },
+   {
+    "at": 12286,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 12284
+   },
+   {
+    "at": 12389,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 12387
+   },
+   {
+    "at": 12493,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 12490
+   },
+   {
+    "at": 12596,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 12593
+   },
+   {
+    "at": 12699,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 12696
+   },
+   {
+    "at": 12802,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 12799
+   },
+   {
+    "at": 12905,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 12902
+   },
+   {
+    "at": 13008,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 13005
+   },
+   {
+    "at": 13111,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 13108
+   },
+   {
+    "at": 13212,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 13210
+   },
+   {
+    "at": 13317,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 13314
+   },
+   {
+    "at": 13420,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 13417
+   },
+   {
+    "at": 13523,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 13520
+   },
+   {
+    "at": 13626,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 13623
+   },
+   {
+    "at": 13729,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 13727
+   },
+   {
+    "at": 13833,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 13831
+   },
+   {
+    "at": 13936,
+    "firstRead": {
+     "ms": 8801,
+     "url": "/api/chat/v1/projects"
+    },
+    "tabs": [
+     "New chat",
+     "Gallery",
+     "Terminal"
+    ],
+    "mods": [],
+    "opening": false,
+    "appMs": 13934
+   }
+  ]
+ }
+}
