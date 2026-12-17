@@ -1,5 +1,7 @@
 // SOURCING: @theoremharness/sdk (TheoremClient, adopted as-is; same-origin cookie mode behind the server proxy)
 import { Theorem, TheoremClient, TheoremError } from '@theoremharness/sdk'
+import { accountKey } from '../workbench/account'
+import { deviceCache } from './device-cache'
 import {
   RefusedSend,
   createSendRecovery,
@@ -131,10 +133,18 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   if (force || !bootstrapPromise) {
     bootstrapPromise = theorem()
       .session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
-      .catch((error: unknown) => {
-        bootstrapPromise = undefined
-        throw error
-      })
+      .then(
+        (session) => {
+          // What this device keeps is written only under the account the session names.
+          deviceCache.confirm(accountKey(session))
+          return session
+        },
+        (error: unknown) => {
+          bootstrapPromise = undefined
+          if (isSignedOut(error)) deviceCache.forget()
+          throw error
+        },
+      )
   }
   return bootstrapPromise
 }

@@ -20,6 +20,7 @@ import type { PageOwner } from '@/lib/pages/api'
 import type { RestorePageRequest } from '@/lib/pages/contract'
 import { patchOps } from '@/lib/pages/patch'
 import { isTheoremWorkspace } from '@/lib/workspace/theorem-client'
+import { deviceCache } from '@/lib/theorem/device-cache'
 import type { VaultAbsence } from '@/lib/workspace/theorem-client'
 import { WorkspaceRequestError } from '@/lib/workspace/desktop-client'
 import { WorkspaceConflictError } from '@/lib/workspace/types'
@@ -648,6 +649,8 @@ export function useModePage(client: WorkspaceClient, mode: PageMode) {
     queryFn: () => readModePage(client, [path, ...legacyPaths]),
     staleTime: Infinity,
     retry: false,
+    // The arrangement paints from this device, then the vault validates it.
+    persister: deviceCache.persister,
   })
   const { refetch } = query
   const sourceOf = useCallback(
@@ -790,6 +793,7 @@ export function useInstalledModules(client: WorkspaceClient) {
       }
     },
     staleTime: Infinity,
+    persister: deviceCache.persister,
   })
   useRefetchOnChange(
     client,
@@ -816,6 +820,7 @@ export function useInstalledModules(client: WorkspaceClient) {
       },
       staleTime: Infinity,
       retry: false,
+      persister: deviceCache.persister,
     })),
   })
   const settled = results.every((r) => !r.isPending)

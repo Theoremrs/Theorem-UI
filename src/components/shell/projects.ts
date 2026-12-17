@@ -1,6 +1,7 @@
 // SOURCING: @tanstack/react-query (server state for Theorem projects and the session tenant via @theoremharness/sdk)
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { bootstrap, isSignedOut, mutate, theorem } from '@/lib/theorem/client'
+import { deviceCache } from '@/lib/theorem/device-cache'
 import type { Theorem } from '@/lib/theorem/client'
 import { inboxOf, organizationKey } from '@/lib/theorem/organization'
 import type { OrganizationRead } from '@/lib/theorem/organization'
@@ -37,6 +38,8 @@ export function useProjects() {
       return [record]
     },
     staleTime: 60_000,
+    // The shell paints from the last answer on this device, then validates.
+    persister: deviceCache.persister,
     // Signed out is an answer, not a failure: the layout shows the sign-in.
     retry: (failures, error) => !isSignedOut(error) && failures < 1,
   })

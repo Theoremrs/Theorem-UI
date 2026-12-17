@@ -29,6 +29,7 @@ import {
 import type { QueryClient } from '@tanstack/react-query'
 import { useEffect, useEffectEvent } from 'react'
 import { getDesktopHost } from '@/lib/desktop/host'
+import { deviceCache } from '@/lib/theorem/device-cache'
 import {
   createDesktopWorkspaceClient,
   listDesktopWorkspaces,
@@ -85,6 +86,7 @@ export function useWorkspaces() {
     queryFn: () => listDesktopWorkspaces(),
     staleTime: Infinity,
     retry: false,
+    persister: deviceCache.persister,
   })
   // Asked again now and then, so the vault appears once the person signs in
   // or the backend comes back.
@@ -93,6 +95,7 @@ export function useWorkspaces() {
     queryFn: () => getTheoremVault(),
     staleTime: 60_000,
     retry: false,
+    persister: deviceCache.persister,
     // Nested Files views mount after a failure. Keep that failure visible
     // until an explicit retry or invalidation, instead of retrying on mount.
     retryOnMount: false,

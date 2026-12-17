@@ -75,7 +75,9 @@ function ChatLayout() {
         returnTo={window.location.pathname + window.location.search}
       />
     )
-  if (error)
+  // A shell painted from this device stays up while a validation fails; each
+  // view reports its own reads. With nothing to paint, the failure is the page.
+  if (error && !project)
     return (
       <ShellStatus
         title="Theorem is unreachable"
