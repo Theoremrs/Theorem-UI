@@ -182,3 +182,17 @@ and comparison restoration, cancellation, quota behavior, supported mobile
 and assistive technology profiles, authorized founder collage, a reproducible
 CADrs build, public binding inventory, a stable preview and a release rollback
 exercise. Never use the local script results to infer public activation.
+
+## Guest chat and typing
+
+Publication admission and the current identified bootstrap control guest
+presentation. A superseded account response or a refresh without a principal
+must not overwrite that choice. The server remains the permission authority.
+A guest send advertises browser Python and inline presentation. Signed-in
+workbench tools stay out of the guest prompt.
+
+Run `node scripts/e2e/observatory-typing.mjs` with the local guest stack on
+port 3122. The test opens a transient guest session without a model call,
+seeds 825 paragraphs with URLs, types a follow-up using native keys and checks
+that the full text survives without virtual-cursor layout reads. Timing is
+diagnostic. The shared composer tests check the Markdown that is sent.

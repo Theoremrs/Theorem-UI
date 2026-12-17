@@ -64,7 +64,7 @@ import {
 } from './composer-code-mirror'
 import { composerDirectivesPlugin } from './composer-directives'
 import { loadOnceUntilFailure } from './composer-engine-loader'
-import { serializeComposerText } from './composer-markdown'
+import { composerSerializer, serializeComposerText } from './composer-markdown'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
 import { useCrepeMarkdown } from '@/components/notes/crepe-markdown'
 import { cn } from '@/lib/utils'
@@ -198,6 +198,9 @@ function Editor({
           [Crepe.Feature.Latex]: false,
         },
         featureConfigs: {
+          // Only the native caret is needed. The virtual cursor forces layout
+          // on every document selection change, even outside this editor.
+          [Crepe.Feature.Cursor]: { virtual: false },
           [Crepe.Feature.Placeholder]: { text: placeholder ?? '', mode: 'doc' },
           [Crepe.Feature.CodeMirror]: {
             theme: composerCodeTheme,
@@ -247,16 +250,15 @@ function Editor({
               key: new PluginKey('theorem-composer'),
               view: (view) => {
                 viewRef.current = view
-                serializeRef.current = ctx.get(serializerCtx)
+                const serialize = composerSerializer(ctx.get(serializerCtx))
+                serializeRef.current = serialize
                 return {
                   // The composer's text follows every edit at once, so sending
                   // uses what is on screen; Milkdown's own listener waits.
                   update: (current, before) => {
                     const edited = before.doc !== current.state.doc
                     if (edited)
-                      editor.report(
-                        asText(ctx.get(serializerCtx)(current.state.doc)),
-                      )
+                      editor.report(asText(serialize(current.state.doc)))
                     if (current.composing) return
                     // The caret's Markdown offset only changes when the document
                     // changes or the caret head moves; extending or collapsing a
