@@ -2066,7 +2066,10 @@ function createAppearanceStore() {
           : []),
         record,
       ].slice(-MAX_REVISION_HISTORY)
-      const nextLkg = params.preservePreResetHistory ?? record
+      // Last known good is the committed state this save replaces: it has
+      // already rendered, so it is the way back if this one makes the app
+      // unusable. (The new record itself is unproven.)
+      const nextLkg = prevRecord
 
       const writeRes = writePersistedEnvelopeOnce({
         preset: finalSelection.preset,
@@ -2695,8 +2698,19 @@ function createAppearanceStore() {
 
       restoreLastKnownGood: () => {
         const state = get()
-        if (!state.lastKnownGood) return false
-        return state.restoreRevision(state.lastKnownGood.revisionId)
+        const good = state.lastKnownGood
+        if (!good) return false
+        // Commit the recorded selection itself: bounded history may already
+        // have dropped its record.
+        return commitDurableSelection({
+          label: `Restored ${good.label}`,
+          baseRevisionId: state.activeRevisionId,
+          baseSelection: state.committedSelection,
+          candidateSelection: structuredClone(good.selection),
+          candidateProfiles: state.committedCustomProfiles,
+          fromPreview: null,
+          forceOverwriteConflicts: true,
+        })
       },
 
       setSafeAppearanceMode: (enabled) =>

@@ -455,6 +455,22 @@ describe('CDF 1.3 Core Math, Resolver & Transactional Store', () => {
     expect(useAppearance.getState().appearance.css).toContain('--redwood')
   })
 
+  test('C13-04 last known good is the save before the newest one, so restore really goes back', () => {
+    useAppearance.getState().setOverrides({ density: 'compact' })
+    useAppearance.getState().setOverrides({ density: 'touch' })
+    expect(useAppearance.getState().appearance.density).toBe('touch')
+    expect(useAppearance.getState().lastKnownGood?.selection.overrides).toMatchObject({ density: 'compact' })
+    expect(useAppearance.getState().restoreLastKnownGood()).toBe(true)
+    expect(useAppearance.getState().appearance.density).toBe('compact')
+    // Survives history trimming: a long run of saves still restores the one before.
+    for (let i = 0; i < 30; i++)
+      useAppearance.getState().setOverrides({ density: i % 2 ? 'compact' : 'touch' })
+    expect(useAppearance.getState().revisionHistory.length).toBeLessThanOrEqual(20)
+    useAppearance.getState().setOverrides({ density: 'comfortable' })
+    expect(useAppearance.getState().restoreLastKnownGood()).toBe(true)
+    expect(useAppearance.getState().appearance.density).toBe('compact')
+  })
+
   test('C13-12 & V17 authorized agent appearance proposals obey user authority and active revision checks', () => {
     const rev = useAppearance.getState().activeRevisionId
 
