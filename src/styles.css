@@ -3225,12 +3225,12 @@
   background: var(--redwood-container);
   color: var(--redwood-ink);
 }
-/* Accessible recessive placeholder hint meeting >= 4.5:1 contrast across backdrops. */
+/* The placeholder hint is the typed ink faded (see --composer-placeholder-strength). */
 .theorem-note.note-engine.theorem-composer
   .theorem-composer-engine:not(:has([data-block-id]:not(:empty)))::before {
   content: attr(data-placeholder);
   position: absolute;
-  color: var(--composer-placeholder-ink, var(--ink-muted));
+  color: color-mix(in oklab, currentColor var(--composer-placeholder-strength, 65%), transparent);
   pointer-events: none;
 }
 /* A directive the composer wrote (a / tool, a + skill, an @ record or

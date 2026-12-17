@@ -30,7 +30,10 @@
   --appearance-icon-size: 1rem;
   --appearance-composer-padding: 0.6875rem;
   --appearance-editor-toolbar-gap: 0.375rem;
-  --composer-placeholder-ink: color-mix(in oklab, var(--ink-muted) 86%, var(--ink) 14%);
+  /* The empty composer's hint is the typed text's own colour, faded: 65% is
+     the faintest that keeps it >= 4.5:1 on every measured backdrop (Calm,
+     Expressive, Stone; light and dark), about half the typed text's contrast. */
+  --composer-placeholder-strength: 65%;
   --diagram-field: color-mix(in oklab, var(--surface-code, #f5f3ef) 86%, #ede6d8);
   --diagram-frame-border: color-mix(in oklab, #9a732a 24%, var(--line-separator));
   --diagram-surface: color-mix(in oklab, #fdfbf7 92%, #f1e8d4);
@@ -65,7 +68,6 @@
 }
 
 .dark {
-  --composer-placeholder-ink: color-mix(in oklab, var(--ink-muted) 84%, #ffffff 16%);
   --diagram-field: color-mix(in oklab, var(--surface-code, #181a1d) 82%, #23201a);
   --diagram-frame-border: color-mix(in oklab, #d6ad60 22%, var(--line-separator));
   --diagram-surface: color-mix(in oklab, #25221c 88%, #d6ad60 12%);
@@ -814,9 +816,10 @@
   padding: 0;
   margin: 0;
 }
-/* Accessible recessive placeholder hint meeting >= 4.5:1 contrast across backdrops. */
+/* The placeholder hint is the typed ink faded (currentColor here is the
+   editor's text colour), so it recedes on any material without a second ink. */
 .theorem-composer.theorem-note .milkdown .crepe-placeholder::before {
-  color: var(--composer-placeholder-ink);
+  color: color-mix(in oklab, currentColor var(--composer-placeholder-strength), transparent);
 }
 :is(.surface-glass, .surface-liquid)
   .theorem-composer.theorem-note
@@ -825,7 +828,7 @@
 :is(.surface-glass, .surface-liquid)
   .theorem-note.note-engine.theorem-composer
   .theorem-composer-engine:not(:has([data-block-id]:not(:empty)))::before {
-  color: color-mix(in oklab, var(--glass-ink-muted) 88%, var(--glass-ink) 12%);
+  color: color-mix(in oklab, currentColor var(--composer-placeholder-strength), transparent);
 }
 .theorem-composer.theorem-note .milkdown {
   --crepe-color-surface: var(--popover);
