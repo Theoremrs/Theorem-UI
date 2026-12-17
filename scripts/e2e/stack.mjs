@@ -305,7 +305,10 @@ if (process.env.E2E_GUESTS) {
 
   const controlDbUrl =
     process.env.E2E_CONTROL_DATABASE_URL ??
-    `sqlite:///${join(DATA_DIR, 'control.sqlite3')}`
+    // Session refresh writes last_seen_at while a model charge can settle.
+    // Reserve the local SQLite writer at transaction start so a read does
+    // not race a later lock upgrade. Explicit database URLs are unchanged.
+    `sqlite:///${join(DATA_DIR, 'control.sqlite3')}?transaction_mode=IMMEDIATE`
   const controlEnv = {
     ...process.env,
     DATABASE_URL: controlDbUrl,
