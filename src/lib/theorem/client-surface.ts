@@ -5,7 +5,7 @@
 import { DISPLAYED_CAPABILITIES } from '@/lib/artifacts/capabilities/records'
 import { appTurnOptions } from '@/lib/blocks/app-operations'
 import { faceTurnOptions } from '@/lib/face/operations'
-import { generativeTurnOptions } from '@/lib/generative/operations'
+import { generativeTurnOptions, PRESENT } from '@/lib/generative/operations'
 import { kitTurnOptions } from '@/lib/kit/operations'
 import { machineTurnOptions } from '@/lib/machine/operations'
 import { pythonTurnOptions } from '@/lib/python/operations'
@@ -25,7 +25,25 @@ import { workbenchTurnOptions } from '@/lib/workbench/agent/operations'
  * `capabilities` names the formats and components this page draws, so the
  * agent's search says what it can show here.
  */
-export function clientSurfaceTurnOptions() {
+export function clientSurfaceTurnOptions(guest = false) {
+  if (guest) {
+    // The publication embeds a conversation. Its scene sends selected values
+    // through the composer. The signed-in workbench, paired machines, App
+    // controls and saving a View are outside this guest surface.
+    return {
+      clientOperations: [
+        {
+          ...pythonTurnOptions().clientOperations[0],
+          description:
+            'Run Python in the browser to check calculations, compare alternatives, or plot data. Use values pasted into chat or shared from the study. Guest chat cannot open file uploads or local paths. Ask for the relevant rows as text when needed. The files argument creates scratch files from supplied text only. Report a result only after a successful run.',
+        },
+        ...generativeTurnOptions().clientOperations.filter(
+          (operation) => operation.name === PRESENT,
+        ),
+      ],
+      clientSurface: { revision: 0, capabilities: [] },
+    }
+  }
   const kit = kitTurnOptions()
   return {
     clientOperations: [

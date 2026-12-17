@@ -106,6 +106,29 @@ describe('the operations a turn declares', () => {
     }
   })
 
+  test('a guest advertises only browser computation and inline presentation, even with Kit mounted', () => {
+    useKitStage.setState({ mounted: true, revision: 12 })
+    try {
+      const options = clientSurfaceTurnOptions(true)
+      expect(options.clientOperations.map(({ name }) => name)).toEqual([
+        'python.run',
+        'ui.present',
+      ])
+      expect(options.clientSurface).toEqual({ revision: 0, capabilities: [] })
+      expect(options.clientOperations[0]?.description).toContain(
+        'Guest chat cannot open file uploads',
+      )
+      expect(options.clientOperations[0]?.inputSchema).toEqual(
+        PYTHON_OPERATIONS[0].inputSchema,
+      )
+      expect(clientSurfaceTurnOptions(false).clientOperations).toContain(
+        WORKBENCH_OPERATIONS[0],
+      )
+    } finally {
+      useKitStage.setState({ mounted: false })
+    }
+  })
+
   test('a send declares checking Apps and the workbench, and Kit beside them while Kit is on screen', () => {
     useKitStage.setState({ mounted: false })
     expect(clientSurfaceTurnOptions()).toEqual({
