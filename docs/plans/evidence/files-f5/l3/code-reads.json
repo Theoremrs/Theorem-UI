@@ -1,0 +1,35 @@
+{
+  "ui": "http://localhost:3102",
+  "reads": [
+    {
+      "visit": "first open",
+      "parent": "Modules",
+      "status": 404,
+      "cache": null
+    },
+    {
+      "visit": "second open",
+      "parent": "Modules",
+      "status": 404,
+      "cache": null
+    },
+    {
+      "visit": "second open",
+      "parent": "Modules",
+      "status": 404,
+      "cache": null
+    },
+    {
+      "visit": "second open",
+      "parent": "Modules",
+      "status": 404,
+      "cache": null
+    },
+    {
+      "visit": "second open",
+      "parent": "Modules",
+      "status": 404,
+      "cache": null
+    }
+  ]
+}

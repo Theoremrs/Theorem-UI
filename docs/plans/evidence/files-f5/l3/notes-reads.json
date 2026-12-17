@@ -1,0 +1,41 @@
+{
+  "ui": "http://localhost:3102",
+  "reads": [
+    {
+      "visit": "first open",
+      "parent": null,
+      "status": 200,
+      "cache": null
+    },
+    {
+      "visit": "first open",
+      "parent": null,
+      "status": 200,
+      "cache": null
+    },
+    {
+      "visit": "first open",
+      "parent": null,
+      "status": 200,
+      "cache": null
+    },
+    {
+      "visit": "second open",
+      "parent": null,
+      "status": 200,
+      "cache": null
+    },
+    {
+      "visit": "second open",
+      "parent": null,
+      "status": 200,
+      "cache": null
+    },
+    {
+      "visit": "second open",
+      "parent": null,
+      "status": 200,
+      "cache": null
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "folder": "F5-Live-733bf6",
+  "api": "http://127.0.0.1:8392",
+  "steps": [
+    {
+      "at": "2026-12-17T05:36:15.117Z",
+      "step": "A: token issued by the device flow",
+      "token_id": "446bcef079b3",
+      "session_id": "86a61042c07b",
+      "tenant": "claude-e2e",
+      "scopes": "graph:read graph:write context:read context:write coordination:read coordination:write run:read run:write harness:read verification:read verification:write schema:read schema:write mcp:resource:http://127.0.0.1:8392/mcp actor:claude-ai"
+    },
+    {
+      "at": "2026-12-17T05:36:15.615Z",
+      "step": "B: token issued by the device flow",
+      "token_id": "7b4a299a3f28",
+      "session_id": "9d9635794f9c",
+      "tenant": "claude-e2e",
+      "scopes": "graph:read graph:write context:read context:write coordination:read coordination:write run:read run:write harness:read verification:read verification:write schema:read schema:write mcp:resource:http://127.0.0.1:8392/mcp actor:claude-ai"
+    },
+    {
+      "at": "2026-12-17T05:36:19.543Z",
+      "step": "write F5-Live-733bf6/alpha.md",
+      "status": 200
+    },
+    {
+      "at": "2026-12-17T05:36:20.672Z",
+      "step": "write F5-Live-733bf6/beta.md",
+      "status": 200
+    },
+    {
+      "at": "2026-12-17T05:36:20.691Z",
+      "step": "valkey files_listing buckets",
+      "keys": 0,
+      "fields": 0
+    },
+    {
+      "at": "2026-12-17T05:36:20.729Z",
+      "step": "A first read",
+      "status": 200,
+      "cache": "miss",
+      "cache_control": "private, no-store",
+      "bytes": 1346,
+      "body_sha": "3cc9a3561a31",
+      "names_leaked": true,
+      "ms": 38
+    },
+    {
+      "at": "2026-12-17T05:36:20.732Z",
+      "step": "A second read",
+      "status": 200,
+      "cache": "hit",
+      "cache_control": "private, no-store",
+      "bytes": 1346,
+      "body_sha": "3cc9a3561a31",
+      "names_leaked": true,
+      "ms": 4
+    },
+    {
+      "at": "2026-12-17T05:36:20.735Z",
+      "step": "B read before revocation",
+      "status": 200,
+      "cache": "hit",
+      "cache_control": "private, no-store",
+      "bytes": 1346,
+      "body_sha": "3cc9a3561a31",
+      "names_leaked": true,
+      "ms": 3
+    },
+    {
+      "at": "2026-12-17T05:36:20.750Z",
+      "step": "valkey files_listing buckets",
+      "keys": 1,
+      "fields": 4
+    },
+    {
+      "at": "2026-12-17T05:36:20.750Z",
+      "step": "revocation file replaced atomically",
+      "revoked_token_id": "446bcef079b3"
+    },
+    {
+      "at": "2026-12-17T05:36:20.755Z",
+      "step": "A read after revocation",
+      "status": 401,
+      "cache": null,
+      "cache_control": "private, no-store",
+      "bytes": 163,
+      "body_sha": "9950726be6a0",
+      "names_leaked": false,
+      "ms": 5
+    },
+    {
+      "at": "2026-12-17T05:36:20.768Z",
+      "step": "valkey files_listing buckets",
+      "keys": 1,
+      "fields": 4
+    },
+    {
+      "at": "2026-12-17T05:36:20.771Z",
+      "step": "B read after revocation",
+      "status": 200,
+      "cache": "hit",
+      "cache_control": "private, no-store",
+      "bytes": 1346,
+      "body_sha": "3cc9a3561a31",
+      "names_leaked": true,
+      "ms": 4
+    },
+    {
+      "at": "2026-12-17T05:36:20.771Z",
+      "step": "verdict",
+      "miss_then_hit": true,
+      "same_bytes": true,
+      "envelope_present_when_refused": true,
+      "revoked_refused": true,
+      "revoked_saw_nothing": true,
+      "other_holder_served_from_cache": true,
+      "b_before_revocation": "hit"
+    }
+  ],
+  "verdict": {
+    "miss_then_hit": true,
+    "same_bytes": true,
+    "envelope_present_when_refused": true,
+    "revoked_refused": true,
+    "revoked_saw_nothing": true,
+    "other_holder_served_from_cache": true,
+    "b_before_revocation": "hit"
+  }
+}

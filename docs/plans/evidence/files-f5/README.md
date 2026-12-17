@@ -38,3 +38,48 @@ A CPU profile puts that time in evaluating the startup bundle: the shared
 `terminal-screen` chunk takes 122 ms, `core` 103 ms, `client` 65 ms and the
 rapier WASM decode 39 ms. The lever is splitting the startup chunk graph. That
 work has not been done.
+
+# files-namespace F5, L3: Valkey directory pages (live_local)
+
+Candidate: theorem `78c812cb71` (server `theorem_files_cache.rs`), debug build
+from slot 7, installed in the e2e stack's candidate-bin. The stack ran
+`--built` with two additions to its environment: `VALKEY_URL` naming an
+isolated `valkey-server` (loopback, persistence off) and
+`RUSTY_RED_SESSION_REVOCATIONS_PATH` naming a file holding `{}`. The server
+reads that file on every signed-token admission, so a token is revoked
+without a restart. Run 2026-12-17, after the deployment prewarm finished.
+
+`l3/revocation-probe.mjs` (run from the repository root with `F5_REVOCATIONS`,
+`F5_VALKEY_PORT` and `F5_OUT` set) asks the server's own OAuth device flow for
+two tokens for the e2e account, writes two notes into a new folder, then:
+
+| Step | Status | `X-Theorem-Files-Cache` | Body |
+| --- | --- | --- | --- |
+| token A, first read | 200 | miss (38 ms) | 1,346 bytes, `3cc9a356…` |
+| token A, second read | 200 | hit (4 ms) | same bytes |
+| token B (same person) | 200 | hit (3 ms) | same bytes |
+| token A revoked in the file; token A reads | 401 | none | 163-byte refusal, no listing |
+| token B reads | 200 | hit (4 ms) | same bytes |
+
+Valkey held one `files_listing` bucket with four fields before the revocation
+and the same after the refusal. `l3/revocation.json` is the full record:
+token and session ids appear only as 12-hex digests and no token is stored.
+The probe empties the revocation file when it ends. Met: "a revoked scope is
+refused even when a cached envelope exists" (token revocation through the
+host's revocation file). Narrowing a token's scopes is shown by the route
+suite, not live.
+
+What the product reads today (`l3/route-reads-probe.mjs`, signed in from the
+saved browser state, each route opened twice):
+
+- `/code` (`l3/code-reads.json`): its only directory-page read is
+  `parent=Modules`, which answers 404 because the workspace has no `Modules`
+  folder: once on the first open, four times on the second. Error answers are
+  not cached, so /code gets nothing from L3 yet.
+- `/notes` (`l3/notes-reads.json`): three whole-tree reads (`GET /entries`
+  without `parent`) per open and no page reads. The whole tree is not cached.
+  `l3/initiator-probe.mjs` records the initiators (`l3/notes-initiators.txt`):
+  `useWorkspaceTree` in `src/lib/workspace/workspaces.ts`, the daily calendar
+  in `src/components/notes/daily/calendar-pane.tsx`, and `notesTree()` in
+  `src/lib/theorem/notes-index/publish.ts`, which the signed-in shell runs
+  before anything is published.
