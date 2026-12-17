@@ -21,6 +21,7 @@ import type { ObjectClass } from '@/lib/objects/classes'
 import type { ObjectEntry } from '@/lib/objects/library'
 import {
   contextMenuHandlers,
+  keepsBrowserMenu,
   registerContextAction,
   useContextMenu,
 } from './context-actions'
@@ -345,4 +346,29 @@ test('a record unchanged since it was chosen is asked about by reference, and a 
     ),
   )
   expect(document.body.textContent).not.toContain('Added to the canvas')
+})
+
+test('a surface-wide menu leaves drafts, fields, links, media, selections and text to the browser', () => {
+  const host = document.createElement('div')
+  host.innerHTML = `
+    <section data-chrome><div data-pad></div>
+      <div contenteditable="true"><p data-draft>half a thought</p></div>
+      <input data-field /><a href="/x" data-link><span data-link-text>link</span></a>
+      <img data-img alt="" /><p data-text>An answer paragraph.</p>
+      <button data-button>Send</button>
+    </section>`
+  document.body.append(host)
+  const at = (name: string) => host.querySelector(`[data-${name}]`)!
+  for (const name of ['draft', 'field', 'link-text', 'img', 'text'])
+    expect([name, keepsBrowserMenu(at(name))]).toEqual([name, true])
+  for (const name of ['chrome', 'pad', 'button'])
+    expect([name, keepsBrowserMenu(at(name))]).toEqual([name, false])
+  // A selection to copy keeps the browser menu even over chrome.
+  const range = document.createRange()
+  range.selectNodeContents(at('text'))
+  window.getSelection()!.removeAllRanges()
+  window.getSelection()!.addRange(range)
+  expect(keepsBrowserMenu(at('pad'))).toBe(true)
+  window.getSelection()!.removeAllRanges()
+  host.remove()
 })

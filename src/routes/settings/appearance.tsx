@@ -23,10 +23,6 @@ import {
   SegmentedControlItem,
 } from '@/components/coss/segmented-control'
 import {
-  setCalculationsShown,
-  useCalculationsShown,
-} from '@/components/crm/calculations-setting'
-import {
   SettingsBox,
   SettingsPage,
   SettingsRow,
@@ -53,6 +49,7 @@ import type {
 import { LATIN_PROSE_V1_PARAGRAPHS } from '@/lib/appearance-corpus.mjs'
 import { PaletteColors } from '@/components/settings/palette-colors'
 import { TerminalAppearanceSettings } from '@/components/settings/terminal-appearance-settings'
+import { AppearanceEditorControls } from '@/components/appearance/appearance-editor-controls'
 
 export const Route = createFileRoute('/settings/appearance')({
   component: AppearanceSettings,
@@ -95,17 +92,14 @@ function WorkspaceSection() {
   const attachment = useShell((s) => s.workbenchAttachment)
   const setAttachment = useShell((s) => s.setWorkbenchAttachment)
   return (
-    <SettingsSection
-      title={WORKBENCH_LABEL}
-      description={`How the ${WORKBENCH_LABEL} opens on the right or at the bottom. Kept on this device.`}
-    >
+    <SettingsSection title={WORKBENCH_LABEL}>
       <SettingsBox>
         <SettingsRow
           title="Opens as"
           description={
             attachment === 'drawer'
-              ? 'A drawer over the screen. Double-click outside it to close it.'
-              : 'Part of the screen, beside or under the conversation, which makes room for it. It stays open until you close it.'
+              ? 'Double-click outside the drawer to close it.'
+              : undefined
           }
         >
           <SegmentedControl
@@ -136,7 +130,6 @@ export function AppearanceSettings() {
   const lifeShown = useLifeShown()
   const lifeOverride = useLifeControls((state) => state.shown)
   const lifePlaying = useLifeControls((state) => state.playing)
-  const calculations = useCalculationsShown()
   const reset = () => {
     resetOverrides()
     setTheme('system')
@@ -145,7 +138,6 @@ export function AppearanceSettings() {
   return (
     <SettingsPage
       title="Appearance"
-      description="How Theorem looks on this device."
       action={
         <Button variant="outline" onClick={reset}>
           Reset appearance
@@ -154,10 +146,7 @@ export function AppearanceSettings() {
     >
       <SettingsSection title="Display">
         <SettingsBox>
-          <SettingsRow
-            title="Preset"
-            description="Switch the overall look while keeping your appearance choices."
-          >
+          <SettingsRow title="Preset">
             <SegmentedControl size="sm" aria-label="Appearance preset">
               <Choice
                 label="Calm"
@@ -171,10 +160,7 @@ export function AppearanceSettings() {
               />
             </SegmentedControl>
           </SettingsRow>
-          <SettingsRow
-            title="Theme"
-            description="Light, dark, or whatever the system uses."
-          >
+          <SettingsRow title="Theme">
             <SegmentedControl size="sm" aria-label="Theme">
               {THEMES.map(({ value, label }) => (
                 <Choice
@@ -186,10 +172,7 @@ export function AppearanceSettings() {
               ))}
             </SegmentedControl>
           </SettingsRow>
-          <SettingsRow
-            title="Colors"
-            description="The palette for both display modes."
-          >
+          <SettingsRow title="Colors">
             <Select
               items={[
                 ...PALETTES,
@@ -230,17 +213,14 @@ export function AppearanceSettings() {
               </SelectPopup>
             </Select>
           </SettingsRow>
-          <SettingsRow
-            title="Text size"
-            description="Conversation, headings, and the message editor."
-          >
+          <SettingsRow title="Text size">
             <TextSizeControl
               label="Text size"
               value={appearance.scales.content}
               onChange={(content) => setOverrides({ scales: { content } })}
             />
           </SettingsRow>
-          <SettingsRow title="Density" description="Spacing and control sizes.">
+          <SettingsRow title="Density">
             <Select
               items={DENSITY_OPTIONS}
               value={appearance.density}
@@ -268,46 +248,43 @@ export function AppearanceSettings() {
               </SelectPopup>
             </Select>
           </SettingsRow>
-          <SettingsRow
-            title="Reading width"
-            description="Preferred conversation width when there is room."
-          >
+          <SettingsRow title="Reading width">
             <SegmentedControl size="sm" aria-label="Reading width">
               <Choice
                 label="Comfortable"
                 pressed={appearance.reading === 'comfortable'}
-                onPress={() => setOverrides({ reading: 'comfortable' })}
+                onPress={() =>
+                  setOverrides({
+                    reading: 'comfortable',
+                    readingMeasure: { mode: 'comfortable' },
+                  })
+                }
               />
               <Choice
                 label="Wide"
                 pressed={appearance.reading === 'wide'}
-                onPress={() => setOverrides({ reading: 'wide' })}
+                onPress={() =>
+                  setOverrides({
+                    reading: 'wide',
+                    readingMeasure: { mode: 'wide' },
+                  })
+                }
               />
             </SegmentedControl>
           </SettingsRow>
-          <SettingsRow
-            title="Calculations under record tables"
-            description="A Calculate row under each record table: counts, percentages, sums and dates over the records loaded. Off, the table shows only how many records it holds. Kept on this device."
-          >
-            <Switch
-              aria-label="Calculations under record tables"
-              checked={calculations}
-              onCheckedChange={setCalculationsShown}
-            />
-          </SettingsRow>
         </SettingsBox>
+      </SettingsSection>
+      <SettingsSection title="Style & surfaces">
+        <AppearanceEditorControls />
       </SettingsSection>
       <PaletteColors />
       <TerminalAppearanceSettings />
       <WorkspaceSection />
-      <SettingsSection
-        title="Background"
-        description="What runs behind the conversation."
-      >
+      <SettingsSection title="Background">
         <SettingsBox>
           <SettingsRow
             title="Life field"
-            description="A Game of Life behind the chat that quickens as the model works. Right-click empty space for its controls."
+            description="Right-click empty background space for playback controls."
           >
             <Switch
               aria-label="Life field"
@@ -315,16 +292,7 @@ export function AppearanceSettings() {
               onCheckedChange={(shown) => useLifeControls.setState({ shown })}
             />
           </SettingsRow>
-          <SettingsRow
-            title="Background animation"
-            description={
-              lifeShown
-                ? lifePlaying
-                  ? 'Playing. Pause it to keep the field still behind the conversation.'
-                  : 'Paused. The field stays where it stopped until you play it again.'
-                : 'Turn the Life field on to play or pause it.'
-            }
-          >
+          <SettingsRow title="Background animation">
             <Switch
               aria-label="Background animation playing"
               checked={lifeShown && lifePlaying}
@@ -336,10 +304,7 @@ export function AppearanceSettings() {
           </SettingsRow>
         </SettingsBox>
       </SettingsSection>
-      <SettingsSection
-        title="Customize"
-        description="The preset chooses materials, layout and motion. Adjust anything else with a CSS snippet, or edit the full settings as JSON."
-      >
+      <SettingsSection title="Advanced CSS & JSON">
         <CustomCss
           value={appearance.css}
           onApply={(css) => setOverrides({ css })}
@@ -416,7 +381,7 @@ const CSS_EXAMPLE = `/* Applied after Theorem's own styles. Examples: */
 :root {
   --appearance-scale-ui: 1.1;     /* sidebar and controls, 1 = 14px */
   --appearance-scale-code: 0.95;  /* code, 1 = 13px */
-  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --font-sans: 'IBM Plex Sans Variable', system-ui, sans-serif;
 }
 :root.dark {
   --redwood: #e0703a;             /* the accent, in dark */

@@ -49,8 +49,7 @@ void main() {
  * broad sheen over the same curve (u_sheen), and a hairline contour that is
  * lit on that side (u_stroke) and shaded on the other (u_shade).
  *
- * Across the body the pane thins by u_show, so the browser's own blur of
- * what lies behind, conversation included, shows through it.
+ * Contrast repair runs after lighting and keeps the rim intact.
  */
 export const FS_GLASS = `
 precision highp float;
@@ -60,7 +59,8 @@ uniform sampler2D u_blur;
 uniform vec2 u_size;
 uniform vec2 u_sceneSize;
 uniform float u_margin;
-uniform float u_radius;
+uniform vec4 u_radius;
+uniform float u_cornerExponent;
 uniform vec4 u_extend;
 // The box the light sweeps across: centre offset and half size, CSS pixels.
 uniform vec4 u_lightBox;
@@ -83,13 +83,22 @@ uniform float u_light;
 uniform float u_sheen;
 uniform float u_stroke;
 uniform float u_shade;
-uniform float u_show;
+uniform float u_boundary;
+uniform float u_lighten;
 
 varying vec2 v_uv;
 
-float rrSDF(vec2 p, vec2 b, float r) {
+float superellipseSDF(vec2 p, vec2 b, float r, float n) {
+  if (r <= 0.0) {
+    vec2 d = abs(p) - b;
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2(0.0)));
+  }
   vec2 q = abs(p) - b + vec2(r);
-  return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - r;
+  vec2 mq = max(q, vec2(0.0));
+  float cornerDist = (n <= 2.01)
+    ? length(mq)
+    : pow(pow(mq.x / r, n) + pow(mq.y / r, n), 1.0 / n) * r;
+  return min(max(q.x, q.y), 0.0) + cornerDist - r;
 }
 
 // A half-circle profile: flat across the body, steepest at the very edge.
@@ -119,8 +128,9 @@ vec2 outline(vec2 local, vec2 half_) {
   vec2 hi = inner + u_extend.zw;
   vec2 c = (lo + hi) * 0.5 + vec2(0.0, 0.5 * (u_fillet.x - u_fillet.y));
   vec2 b = (hi - lo) * 0.5;
-  float r = min(u_radius, min(inner.x, inner.y));
-  float own = -rrSDF(local - c, b, r);
+  float r = local.y < 0.0 ? (local.x < 0.0 ? u_radius.x : u_radius.y)
+                          : (local.x < 0.0 ? u_radius.w : u_radius.z);
+  float own = -superellipseSDF(local - c, b, r, max(u_cornerExponent, 2.0));
   if (u_fillet.x <= 0.0 && u_fillet.y <= 0.0) return vec2(own, 0.0);
 
   float top = -half_.y + u_fillet.x;
@@ -225,9 +235,6 @@ void main() {
   col += contour * u_stroke * (0.3 + 0.7 * smoothstep(-0.2, 1.0, lit));
   col *= 1.0 - contour * u_shade * smoothstep(-0.1, 1.0, -lit);
 
-  // Across the body the pane thins by u_show, so what the browser's own
-  // backdrop blur sees, the conversation with the field, comes through
-  // softened; toward the edge it closes, and the rim is all the pane's.
   // A fillet's bevel and lines fade as it turns up into the surface it
   // joins, whose side is no edge, so the two meet as one surface.
   float join = shape.y * smoothstep(
@@ -242,6 +249,16 @@ void main() {
     col = mix(col, flat_, join);
   }
 
-  float alpha = mask * (1.0 - u_show * (1.0 - rim) * (1.0 - contour));
+  // C13-08: repair only failing body pixels, after lighting and refraction.
+  // Linear light makes the necessary tint fraction a single division.
+  col = clamp(col, 0.0, 1.0);
+  vec3 linearCol = mix(col / 12.92, pow((col + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), col));
+  float luma = dot(linearCol, vec3(0.2126,0.7152,0.0722));
+  float fraction = (u_boundary - luma) / (u_lighten - luma + (u_lighten > 0.5 ? 0.00001 : -0.00001));
+  if (fraction > 0.0) {
+    vec3 repaired = mix(linearCol, vec3(u_lighten), clamp(fraction,0.0,1.0) * (1.0 - rim));
+    col = mix(repaired * 12.92, 1.055 * pow(repaired, vec3(1.0/2.4)) - 0.055, step(vec3(0.0031308), repaired));
+  }
+  float alpha = mask;
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
 }`

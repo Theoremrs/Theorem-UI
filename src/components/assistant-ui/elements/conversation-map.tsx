@@ -112,7 +112,7 @@ export function ConversationMap({
             onClick={onSelect ? () => onSelect(entry.id) : undefined}
             // The cap keeps a short thread packed instead of spread over the
             // whole gutter; a long one outgrows it and the share decides.
-            className="group flex max-h-3.5 min-h-0 flex-1 items-center outline-none"
+            className="group flex max-h-6 min-h-0 flex-1 items-center outline-none"
           >
             {/* At rest every tick is the same short length and only weight and
                 depth separate the tiers. Pointing at the rail grows them out by

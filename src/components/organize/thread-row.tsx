@@ -356,7 +356,7 @@ function Row({
                   current ? 'selected' : 'navigation',
                 )}
                 className={cn(
-                  'h-8 w-full translate-x-0 pe-1 data-[organize-row=also]:bg-hover sm:h-8',
+                  'h-8 w-full translate-x-0 px-2 data-[organize-row=also]:bg-hover sm:h-8',
                   'relative z-[1] hover:bg-hover',
                   isDragging && 'opacity-40',
                 )}
@@ -408,7 +408,7 @@ function Row({
                 {hasChildren && (
                   <CollapsibleTrigger
                     aria-label={expanded ? 'Collapse' : 'Expand'}
-                    className="group/branches hidden size-5 items-center justify-center rounded-sm text-ink-muted group-hover/thread:flex hover:text-ink focus-visible:flex focus-visible:outline-2 focus-visible:outline-focus"
+                    className="group/branches hidden size-6 items-center justify-center rounded-sm text-ink-muted group-hover/thread:flex hover:text-ink focus-visible:flex focus-visible:outline-2 focus-visible:outline-focus"
                   >
                     <Icon.ChevronRight className="size-3.5 transition-transform duration-(--duration-snap) ease-snap group-data-panel-open/branches:rotate-90" />
                   </CollapsibleTrigger>
@@ -416,7 +416,7 @@ function Row({
                 <Menu>
                   <MenuTrigger
                     aria-label={`More options for ${title}`}
-                    className="flex size-5 items-center justify-center rounded-sm text-ink-muted opacity-0 outline-none group-hover/thread:opacity-100 hover:bg-selected hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-selected data-popup-open:opacity-100"
+                    className="flex size-6 items-center justify-center rounded-sm text-ink-muted opacity-0 outline-none group-hover/thread:opacity-100 hover:bg-selected hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-selected data-popup-open:opacity-100"
                   >
                     <Icon.More className="size-3.5" />
                   </MenuTrigger>

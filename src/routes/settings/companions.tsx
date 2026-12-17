@@ -35,16 +35,13 @@ function CompanionsSettings() {
   const narrating = useNarration((state) => state.live)
   const setNarrating = useNarration((state) => state.setLive)
   return (
-    <SettingsPage
-      title="Theo and Kit"
-      description="The two figures that share the window with you, on this device."
-    >
+    <SettingsPage title="Theo and Kit">
       <SettingsSection title="Theo">
         <SettingsBox>
           <SettingsRow
             Mark={FaceMark}
             title="Show Theo"
-            description="The agent’s face. It shows what Theorem is doing, reacts to you, and sleeps when nothing is happening. Tap it, carry it, or double-tap to send it home."
+            description="Double-tap Theo to send it home."
           >
             <Switch
               aria-label="Theo"
@@ -55,7 +52,6 @@ function CompanionsSettings() {
           <SettingsRow
             Mark={Icon.ReadAloud}
             title="Narrate replies as they arrive"
-            description="Theo reads each reply aloud from its first sentence while the rest streams in, holding the boombox until it ends. Read aloud on a reply still works with this off."
           >
             <Switch
               aria-label="Narrate replies as they arrive"
@@ -63,11 +59,7 @@ function CompanionsSettings() {
               onCheckedChange={setNarrating}
             />
           </SettingsRow>
-          <SettingsRow
-            Mark={FaceMark}
-            title="Visor"
-            description="The dark screen behind Theo’s eyes. Auto keeps it in the light theme and drops it in the dark one, where the eyes glow against the page. Without it in the light theme, the eyes are drawn dark."
-          >
+          <SettingsRow Mark={FaceMark} title="Visor">
             <SegmentedControl size="sm" aria-label="Theo’s visor">
               {VISORS.map(({ value, label }) => (
                 <Choice
@@ -86,11 +78,7 @@ function CompanionsSettings() {
       <DictationVoice />
       <SettingsSection title="Kit">
         <SettingsBox>
-          <SettingsRow
-            Mark={Icon.Sparkle}
-            title="Show Kit"
-            description="The fox that lives in the window. It is just there: it walks, sits and naps on its own."
-          >
+          <SettingsRow Mark={Icon.Sparkle} title="Show Kit">
             <Switch
               aria-label="Kit"
               checked={figures.kit}
@@ -120,7 +108,7 @@ function WorkspacePresence() {
     <SettingsRow
       Mark={FaceMark}
       title="In the workspace"
-      description="Over the full-screen workspace Theo keeps near the pane it works in and moves out of the way of your pointer, the text you are typing and the tabs. Clicks always go to the terminal under it. Still keeps it in one corner; reduced motion does the same."
+      description="Clicks pass through to the terminal underneath."
     >
       <SegmentedControl size="sm" aria-label="Theo in the workspace">
         {PRESENCE_CHOICES.map(({ value, label }) => (
@@ -212,7 +200,7 @@ function DictationVoice() {
   return (
     <SettingsSection
       title="Dictation voice"
-      description="What the microphone hears with. Your voice is transcribed by Theorem's speech service and lands in the composer when you stop. Nothing to download and no key to add. Where the service is unreachable, your browser's own speech recognition is used."
+      description="Falls back to browser speech recognition when Theorem's speech service is unreachable."
     >
       <SettingsBox>
         <SettingsRow

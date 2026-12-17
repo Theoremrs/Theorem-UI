@@ -40,6 +40,55 @@ export const preprocessMarkdown = (text: string) =>
  */
 const rehypeMathPaint: Plugin<[MarkdownVoice], Root> = (voice) => (tree) => {
   visit(tree, 'element', (node: Element) => {
+    // Keep individual text runs addressable through emphasis, links and lists.
+    // Exclude code, math and generated UI whose contents are not prose.
+    if (
+      voice === 'assistant' &&
+      [
+        'p',
+        'li',
+        'strong',
+        'em',
+        'del',
+        'a',
+        'h1',
+        'h2',
+        'h3',
+        'h4',
+        'h5',
+        'h6',
+        'td',
+        'th',
+        'blockquote',
+      ].includes(node.tagName)
+    ) {
+      const only = node.children.length === 1 ? node.children[0] : null
+      if (
+        only?.type === 'text' &&
+        only.position?.start.offset != null &&
+        only.position.end.offset != null
+      ) {
+        node.properties['data-speech-start'] = only.position.start.offset
+        node.properties['data-speech-end'] = only.position.end.offset
+      } else
+        node.children = node.children.map((child) => {
+          if (
+            child.type !== 'text' ||
+            child.position?.start.offset == null ||
+            child.position.end.offset == null
+          )
+            return child
+          return {
+            type: 'element',
+            tagName: 'span',
+            properties: {
+              'data-speech-start': child.position.start.offset,
+              'data-speech-end': child.position.end.offset,
+            },
+            children: [child],
+          }
+        })
+    }
     const classes = node.properties.className
     if (Array.isArray(classes) && classes.includes('katex'))
       Object.assign(node.properties, appearancePair('primary', SURFACE[voice]))
@@ -56,16 +105,7 @@ export const markdownRehype = (voice: MarkdownVoice): Pluggable[] => [
 type Props<T extends keyof React.JSX.IntrinsicElements> = ComponentProps<T> &
   ExtraProps
 
-const HEADING_RECIPE = {
-  h1: 'heading.large',
-  h2: 'heading.medium',
-  h3: 'heading.small',
-  h4: 'heading.small',
-  h5: 'heading.small',
-  h6: 'heading.small',
-} as const
-
-function heading(level: keyof typeof HEADING_RECIPE, voice: MarkdownVoice) {
+function heading(level: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6', voice: MarkdownVoice) {
   const Tag = level
   return function Heading({
     node: _node,
@@ -77,7 +117,7 @@ function heading(level: keyof typeof HEADING_RECIPE, voice: MarkdownVoice) {
         // The person's headings keep their own face at their own size; the
         // reply's take the heading recipes.
         data-appearance-recipe={
-          voice === 'assistant' ? HEADING_RECIPE[level] : undefined
+          voice === 'assistant' ? 'heading.section' : undefined
         }
         {...appearancePair('primary', SURFACE[voice])}
         className={cn(`aui-md-${level}`, className)}
@@ -149,7 +189,7 @@ export function markdownElements(voice: MarkdownVoice) {
     ul: ({ node: _node, className, ...props }: Props<'ul'>) => (
       <ul
         className={cn(
-          'aui-md-ul marker:text-ink-faint ms-5 list-disc',
+          'aui-md-ul marker:text-ink-faint ms-(--cdf-list-indent,1.5em) list-disc',
           className,
         )}
         {...props}
@@ -158,7 +198,7 @@ export function markdownElements(voice: MarkdownVoice) {
     ol: ({ node: _node, className, ...props }: Props<'ol'>) => (
       <ol
         className={cn(
-          'aui-md-ol marker:text-ink-faint ms-5 list-decimal',
+          'aui-md-ol marker:text-ink-faint ms-(--cdf-list-indent,1.5em) list-decimal',
           className,
         )}
         {...props}

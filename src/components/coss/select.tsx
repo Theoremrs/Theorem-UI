@@ -13,7 +13,12 @@ import {
   ChevronUpIcon,
 } from "lucide-react";
 import type * as React from "react";
+import { useMenuGlass } from "@/components/glass/menu-glass";
 import { Icon } from "@/components/icons";
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+} from "@/components/ui/cdf-profile-scope";
 import { cn } from "@/lib/utils";
 
 export const Select: typeof SelectPrimitive.Root = SelectPrimitive.Root;
@@ -118,6 +123,7 @@ export function SelectPopup({
   alignItemWithTrigger = true,
   anchor,
   portalProps,
+  style,
   ...props
 }: SelectPrimitive.Popup.Props & {
   portalProps?: SelectPrimitive.Portal.Props;
@@ -128,6 +134,8 @@ export function SelectPopup({
   alignItemWithTrigger?: SelectPrimitive.Positioner.Props["alignItemWithTrigger"];
   anchor?: SelectPrimitive.Positioner.Props["anchor"];
 }): React.ReactElement {
+  const { attach: glassRef, className: glassClass } = useMenuGlass();
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes();
   return (
     <SelectPrimitive.Portal {...portalProps}>
       <SelectPrimitive.Positioner
@@ -147,7 +155,9 @@ export function SelectPopup({
           data-appearance-radius-role="field"
           data-appearance-recipe="ui.label"
           data-surface-role="popover"
+          {...dataAttributes}
           {...appearancePair('primary', 'popover')}
+          style={mergeCdfPortalStyle(scopeStyle, style)}
           {...props}
         >
           <SelectPrimitive.ScrollUpArrow
@@ -156,7 +166,13 @@ export function SelectPopup({
           >
             <ChevronUpIcon className="relative size-4.5 sm:size-4" />
           </SelectPrimitive.ScrollUpArrow>
-          <div className="relative h-full min-w-(--anchor-width) rounded-lg border bg-popover not-dark:bg-clip-padding shadow-lg/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)]">
+          <div
+            ref={glassRef}
+            className={cn(
+              "relative h-full min-w-(--anchor-width) rounded-lg border bg-popover not-dark:bg-clip-padding shadow-lg/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)]",
+              glassClass,
+            )}
+          >
             <SelectPrimitive.List
               className={cn(
                 "max-h-(--available-height) overflow-y-auto p-1",

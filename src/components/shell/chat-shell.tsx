@@ -3,6 +3,12 @@ import { useThreadDisplayTitle } from '@/lib/theorem/thread-title'
 import type { SplitviewApi, SplitviewReadyEvent } from 'dockview-react'
 import { useParams } from '@tanstack/react-router'
 import { AgentComposer } from '@/components/canvas/agent-composer'
+import { CustomizeInspectorHost } from '@/components/appearance/customize-inspector'
+import { ThemeFieldBackdrop } from '@/components/appearance/theme-field-backdrop'
+import {
+  contextMenuHandlers,
+  keepsBrowserMenu,
+} from '@/components/context-actions/context-actions'
 import { ContextActionsMenu } from '@/components/context-actions/context-menu'
 import { ContextPanel } from './sidebar'
 import { DockShell } from './dock'
@@ -31,6 +37,8 @@ import { WorkbenchDock } from '@/components/workbench/workbench-dock'
 import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { WorkspaceCommands } from '@/components/workspace/workspace-commands'
+import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
+import { useAppearance } from '@/lib/appearance'
 import { cn } from '@/lib/utils'
 import { useWorkspaceRole } from '@/lib/workspace-role'
 import {
@@ -133,7 +141,14 @@ function NavigationDrawer({
               <Rail />
             </div>
             <div className="min-w-0 flex-1 py-(--sheet-inset)">
-              <GlassPanel />
+              <CdfProfileScope
+                asContents
+                surfaceFamily="navigation"
+                surfaceFamilyLabel="All navigation panels"
+                instanceId="navigation:drawer"
+              >
+                <GlassPanel />
+              </CdfProfileScope>
             </div>
           </Drawer.Popup>
         </Drawer.Viewport>
@@ -220,11 +235,20 @@ const PANEL = 'panel'
 function GlassPanel() {
   // Writing in Notes sets the navigation on the ground beside the page.
   const writing = useWorkspaceRole((s) => s.role) === 'writing'
-  const grounded = useShellMode() === 'notes' && writing
+  const shellMode = useShellMode()
+  const grounded = shellMode === 'notes' && writing
+  const route = useContext(DockRouteContext)
   return (
-    <FloatingCard grounded={grounded}>
-      <ContextPanel />
-    </FloatingCard>
+    <CdfProfileScope
+      asContents
+      surfaceFamily="navigation"
+      surfaceFamilyLabel="All navigation panels"
+      instanceId={`navigation:${route?.projectId ?? 'default'}:${shellMode}`}
+    >
+      <FloatingCard grounded={grounded}>
+        <ContextPanel />
+      </FloatingCard>
+    </CdfProfileScope>
   )
 }
 
@@ -255,6 +279,31 @@ function SheetSplit({
     null,
   )
   const preferredWidth = useShell((s) => s.panelWidth)
+  const customNavWidth = useAppearance((s) => {
+    const ws = s.activeWorkspaceId
+    const wsNav = ws
+      ? s.overrides.scopedOverrides?.workspaces?.[ws]?.geometry
+          ?.navigationWidthPx
+      : undefined
+    return (
+      wsNav ??
+      s.overrides.scopedOverrides?.surfaceFamilies?.navigation?.geometry
+        ?.navigationWidthPx ??
+      s.overrides.geometry?.navigationWidthPx
+    )
+  })
+  useEffect(() => {
+    if (customNavWidth === undefined) return
+    const clamped = Math.min(
+      PANEL_WIDTH.max,
+      Math.max(PANEL_WIDTH.min, Math.round(customNavWidth)),
+    )
+    useShell.getState().setPanelWidth(clamped)
+    const panel = split?.getPanel(PANEL)
+    if (panel?.api.isVisible) {
+      panel.api.setSize({ size: clamped })
+    }
+  }, [customNavWidth, split])
   const [overlay, setOverlay] = useState(false)
   useEffect(() => {
     const remember = (event: FocusEvent) => {
@@ -283,6 +332,20 @@ function SheetSplit({
         getComputedStyle(document.documentElement).fontSize,
       )
       setOverlay(element.clientWidth - preferredWidth < 35 * root)
+      const splitEl = element.querySelector<HTMLElement>('.sheet-split')
+      if (splitEl && split) {
+        split.layout(element.clientWidth, splitEl.clientHeight)
+        const navPanel = split.getPanel(PANEL)
+        const dockPanel = split.getPanel('dock')
+        if (dockPanel) {
+          const navW = navPanel?.api.isVisible ? navPanel.api.width : 0
+          const targetDockW = Math.max(0, element.clientWidth - navW)
+          if (Math.abs(dockPanel.api.width - targetDockW) > 1) {
+            dockPanel.api.setSize({ size: targetDockW })
+          }
+        }
+        document.dispatchEvent(new Event('theorem-appearance-reflow'))
+      }
     }
     const observer = new ResizeObserver(() => {
       if (!frame) frame = requestAnimationFrame(measure)
@@ -294,7 +357,7 @@ function SheetSplit({
       observer.disconnect()
       cancelAnimationFrame(frame)
     }
-  }, [preferredWidth])
+  }, [preferredWidth, split])
 
   const onReady = ({ api }: SplitviewReadyEvent) => {
     const panelWidth = useShell.getState().panelWidth
@@ -521,7 +584,7 @@ function DesktopShell(route: DockRoute) {
       data-workspace-role={
         mode === 'notes' && !full ? workspaceRole : undefined
       }
-      className={`appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`}
+      className={`appearance-shell flex h-full min-w-0 flex-1 ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`}
     >
       <div className="appearance-docked-rail" data-appearance-width-role="rail">
         <Rail collapsible workspaceFull={full} />
@@ -551,6 +614,7 @@ function DesktopShell(route: DockRoute) {
             data-active-surface={full ? undefined : ''}
             className="sheet relative h-full overflow-hidden rounded-xl bg-sheet shadow-sheet"
           >
+            <ThemeFieldBackdrop />
             {/* Dockview layers its panels with z-index; isolate keeps them under the Vault. */}
             <div inert={vault} className="isolate h-full">
               {/* The field runs under the panel as well as the conversation,
@@ -629,6 +693,21 @@ function DesktopShell(route: DockRoute) {
     </div>
   )
 }
+const shellSurfaceContextHandlers = contextMenuHandlers((element) => {
+  if (element.closest('[data-customize-dock], [data-context-actions]')) {
+    return undefined
+  }
+  // Drafts, fields, links, media, selections and text keep the browser's
+  // menu; Customize this answers the chrome around them (and the palette).
+  if (keepsBrowserMenu(element)) return undefined
+  return {
+    origin: 'surface',
+    sources: [],
+    records: [],
+    domElement: element,
+  }
+})
+
 /** Rail, panel, conversation and artifacts. Mounted inside TheoremRuntimeProvider. */
 export function ChatShell({
   projectId,
@@ -637,18 +716,29 @@ export function ChatShell({
   projectId: string
   threadId: string | undefined
 }) {
+  const workspaceScopeId = `project:${projectId}`
+  useEffect(() => {
+    useAppearance.getState().setActiveWorkspaceId(workspaceScopeId)
+  }, [workspaceScopeId])
+
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-rail text-ink">
-      <DesktopShell projectId={projectId} threadId={threadId} />
-      {/* The real composer's element moves here (composer-float.tsx) while a
-          focused artifact owns the workspace: above the runtime stage, below
-          menus and drawers, at the workspace's foot. Outside the conversation's
-          isolated column, which is what traps the composer under the scene. */}
-      <ComposerFloatHost />
-      <AgentComposer projectId={projectId} />
-      <ContextActionsMenu />
-      <WorkspaceCommands />
-      <SideTerminal />
-    </div>
+    <CdfProfileScope asContents workspaceId={workspaceScopeId}>
+      <div
+        className="flex h-dvh w-full overflow-hidden bg-rail text-ink"
+        {...shellSurfaceContextHandlers}
+      >
+        <DesktopShell projectId={projectId} threadId={threadId} />
+        <CustomizeInspectorHost />
+        {/* The real composer's element moves here (composer-float.tsx) while a
+            focused artifact owns the workspace: above the runtime stage, below
+            menus and drawers, at the workspace's foot. Outside the conversation's
+            isolated column, which is what traps the composer under the scene. */}
+        <ComposerFloatHost />
+        <AgentComposer projectId={projectId} />
+        <ContextActionsMenu />
+        <WorkspaceCommands />
+        <SideTerminal />
+      </div>
+    </CdfProfileScope>
   )
 }

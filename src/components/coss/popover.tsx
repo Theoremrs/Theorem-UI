@@ -4,6 +4,12 @@
 import { appearancePair } from '@/lib/appearance-policy'
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import type React from "react";
+import { useMenuGlass } from "@/components/glass/menu-glass";
+import { useComposedRefs } from "@/lib/composition";
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+} from "@/components/ui/cdf-profile-scope";
 import { cn } from "@/lib/utils";
 
 export const PopoverCreateHandle: typeof PopoverPrimitive.createHandle =
@@ -37,6 +43,8 @@ export function PopoverPopup({
   tooltipStyle = false,
   anchor,
   portalProps,
+  ref,
+  style,
   ...props
 }: PopoverPrimitive.Popup.Props & {
   portalProps?: PopoverPrimitive.Portal.Props;
@@ -47,6 +55,9 @@ export function PopoverPopup({
   tooltipStyle?: boolean;
   anchor?: PopoverPrimitive.Positioner.Props["anchor"];
 }): React.ReactElement {
+  const { attach: glassRef, className: glassClass } = useMenuGlass();
+  const popupRef = useComposedRefs(ref, glassRef);
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes();
   return (
     <PopoverPrimitive.Portal {...portalProps}>
       <PopoverPrimitive.Positioner
@@ -59,8 +70,10 @@ export function PopoverPopup({
         sideOffset={sideOffset}
       >
         <PopoverPrimitive.Popup
+          ref={popupRef}
           className={cn(
             "relative flex h-(--popup-height,auto) w-(--popup-width,auto) origin-(--transform-origin) rounded-lg border bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 outline-none transition-[width,height,scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] has-data-[slot=calendar]:rounded-xl has-data-[slot=calendar]:before:rounded-[calc(var(--radius-xl)-1px)] data-starting-style:scale-98 data-starting-style:opacity-0",
+            !tooltipStyle && glassClass,
             tooltipStyle &&
               "w-fit text-balance rounded-md text-xs shadow-md/5 before:rounded-[calc(var(--radius-md)-1px)]",
             className,
@@ -70,7 +83,9 @@ export function PopoverPopup({
           data-appearance-radius-role="field"
           data-appearance-recipe="ui.label"
           data-surface-role="popover"
+          {...dataAttributes}
           {...appearancePair('primary', 'popover')}
+          style={mergeCdfPortalStyle(scopeStyle, style)}
           {...props}
         >
           <PopoverPrimitive.Viewport

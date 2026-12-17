@@ -4,6 +4,10 @@
 import { appearancePair } from '@/lib/appearance-policy'
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import type React from "react";
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+} from "@/components/ui/cdf-profile-scope";
 import { cn } from "@/lib/utils";
 
 export const TooltipCreateHandle: typeof TooltipPrimitive.createHandle =
@@ -28,6 +32,7 @@ export function TooltipPopup({
   anchor,
   children,
   portalProps,
+  style,
   ...props
 }: TooltipPrimitive.Popup.Props & {
   align?: TooltipPrimitive.Positioner.Props["align"];
@@ -36,6 +41,7 @@ export function TooltipPopup({
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
   portalProps?: TooltipPrimitive.Portal.Props;
 }): React.ReactElement {
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes();
   return (
     <TooltipPrimitive.Portal {...portalProps}>
       <TooltipPrimitive.Positioner
@@ -56,7 +62,9 @@ export function TooltipPopup({
           data-appearance-radius-role="field"
           data-appearance-recipe="metadata"
           data-surface-role="popover"
+          {...dataAttributes}
           {...appearancePair('primary', 'popover')}
+          style={mergeCdfPortalStyle(scopeStyle, style)}
           {...props}
         >
           <TooltipPrimitive.Viewport

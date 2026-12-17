@@ -9,10 +9,7 @@ export const Route = createFileRoute('/settings/responses')({
 
 function ResponsesSettings() {
   return (
-    <SettingsPage
-      title="Responses"
-      description="How Theorem writes back to you by default. A conversation can change these for itself from the composer."
-    >
+    <SettingsPage title="Responses">
       <ResponsesSection />
     </SettingsPage>
   )

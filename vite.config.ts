@@ -289,6 +289,36 @@ const config = defineConfig({
           new URL('./packages/loro-editorjs/src/index.ts', import.meta.url),
         ),
       },
+      {
+        find: /^@theorem\/automerge-editorjs$/,
+        replacement: fileURLToPath(
+          new URL('./packages/automerge-editorjs/src/index.ts', import.meta.url),
+        ),
+      },
+      {
+        find: /^editorjs-cn\/style\.css$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/style.css', import.meta.url),
+        ),
+      },
+      {
+        find: /^editorjs-cn\/controller$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/controller/index.ts', import.meta.url),
+        ),
+      },
+      {
+        find: /^editorjs-cn\/react$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/react/index.ts', import.meta.url),
+        ),
+      },
+      {
+        find: /^editorjs-cn$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/index.ts', import.meta.url),
+        ),
+      },
       ...(cloudflare
         ? [{ find: /^\.\/routeTree\.gen$/, replacement: workerRouteTree }]
         : []),

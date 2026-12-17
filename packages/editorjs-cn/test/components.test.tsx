@@ -1,0 +1,402 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+
+import type { ActionContribution } from '../src/controller/index.ts'
+import {
+  ActionGroupControls,
+  BlockTypeMenu,
+  BoldControl,
+  BubbleMenu,
+  Editorcn,
+  InsertMenu,
+  ItalicControl,
+  KeyboardShortcuts,
+  LinkControl,
+  Toolbar,
+  UndoControl,
+} from '../src/index.ts'
+import { mount, settle, type Mounted } from './mount.ts'
+
+let mounted: Mounted | null = null
+let root: Root | null = null
+let host: HTMLElement | null = null
+
+afterEach(() => {
+  act(() => root?.unmount())
+  host?.remove()
+  mounted?.dispose()
+  mounted = null
+  root = null
+  host = null
+  document.body.innerHTML = ''
+})
+
+const paragraph = (text: string) => ({ type: 'paragraph', data: { text } })
+
+async function render(ui: React.ReactNode) {
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(ui)
+  })
+}
+
+const button = (name: string) =>
+  document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)
+
+async function selectAndSettle(
+  blockIndex: number,
+  start: number,
+  end?: number,
+) {
+  await act(async () => {
+    mounted!.select(blockIndex, start, end)
+    await settle()
+  })
+}
+
+describe('components over a real Editor.js mount', () => {
+  test('a toggle reflects and changes the selection’s mark', async () => {
+    mounted = await mount([paragraph('Hello brave world')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <Toolbar>
+          <BoldControl />
+          <ItalicControl />
+        </Toolbar>
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 6, 11)
+    const bold = button('Bold')!
+    expect(bold.getAttribute('aria-pressed')).toBe('false')
+    expect(bold.hasAttribute('aria-disabled')).toBe(false)
+    await act(async () => {
+      bold.click()
+      await settle()
+    })
+    expect(mounted.input(0).innerHTML).toBe('Hello <b>brave</b> world')
+    expect(button('Bold')!.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  test('an unavailable control stays reachable, says why, and does nothing', async () => {
+    mounted = await mount([paragraph('Hello')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <Toolbar>
+          <BoldControl />
+        </Toolbar>
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 2)
+    const bold = button('Bold')!
+    expect(bold.getAttribute('aria-disabled')).toBe('true')
+    expect(bold.disabled).toBe(false)
+    expect(bold.title).toContain('Select text to format it')
+    await act(async () => {
+      bold.click()
+      await settle()
+    })
+    expect(mounted.input(0).innerHTML).toBe('Hello')
+  })
+
+  test('controls for actions the surface does not offer are omitted', async () => {
+    mounted = await mount([paragraph('Hello')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <Toolbar>
+          <BoldControl />
+          <UndoControl />
+        </Toolbar>
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 0, 5)
+    expect(button('Bold')).not.toBeNull()
+    // The reference controller has no owner history, so no undo is offered.
+    expect(button('Undo')).toBeNull()
+  })
+
+  test('a read-only surface renders no mutating toolbar', async () => {
+    mounted = await mount([paragraph('Hello')])
+    await act(async () => {
+      await mounted!.editor.readOnly.toggle(true)
+      await settle()
+    })
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <Toolbar>
+          <BoldControl />
+        </Toolbar>
+      </Editorcn>,
+    )
+    await act(settle)
+    expect(mounted.controller.getState().editable).toBe(false)
+    expect(document.querySelector('[role="toolbar"]')).toBeNull()
+  })
+
+  test('the toolbar is one tab stop with arrow-key movement', async () => {
+    mounted = await mount([paragraph('Hello')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <Toolbar>
+          <BoldControl />
+          <ItalicControl />
+          <LinkControl />
+        </Toolbar>
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 0, 5)
+    const items = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button'),
+    )
+    expect(items.map((item) => item.tabIndex)).toEqual([0, -1, -1])
+    await act(async () => {
+      items[0]!.focus()
+      items[0]!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+      )
+    })
+    expect(document.activeElement).toBe(items[1]!)
+    expect(items.map((item) => item.tabIndex)).toEqual([-1, 0, -1])
+  })
+
+  test('a contributed action appears in its group and runs through execute', async () => {
+    const calls: unknown[] = []
+    const discuss: ActionContribution = {
+      describe: (target) => ({
+        id: 'reference:discuss',
+        label: 'Discuss selection',
+        group: 'reference',
+        kind: 'command',
+        effect: 'reference',
+        applicability: 'range',
+        enabled: target?.kind === 'range',
+        ...(target?.kind !== 'range' && {
+          disabledReason: 'Select text to discuss it',
+        }),
+      }),
+      run: async (request) => {
+        calls.push(request.target)
+        return { status: 'accepted', revision: 'x', selection: request.target }
+      },
+    }
+    mounted = await mount([paragraph('Hello world')], {
+      contributions: [discuss],
+    })
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <Toolbar>
+          <ActionGroupControls group="reference" label="References" />
+        </Toolbar>
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 0, 5)
+    const control = button('Discuss selection')!
+    expect(control).not.toBeNull()
+    await act(async () => {
+      control.click()
+      await settle()
+    })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({
+      kind: 'range',
+      start: { blockId: 'b0', offset: 0 },
+    })
+  })
+
+  test('the block type menu names the current type', async () => {
+    mounted = await mount([
+      { type: 'header', data: { text: 'Title', level: 2 } },
+    ])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <Toolbar>
+          <BlockTypeMenu />
+        </Toolbar>
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 1)
+    await act(settle)
+    expect(button('Block type: Heading 2')).not.toBeNull()
+  })
+
+  test('the selection bubble opens for a range and not for a caret', async () => {
+    mounted = await mount([paragraph('Hello brave world')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <BubbleMenu />
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 2)
+    expect(
+      document.querySelector('[aria-label="Selection formatting"]'),
+    ).toBeNull()
+    await selectAndSettle(0, 6, 11)
+    await act(settle)
+    const bubble = document.querySelector('[aria-label="Selection formatting"]')
+    expect(bubble).not.toBeNull()
+    expect(bubble!.querySelector('button[aria-label="Bold"]')).not.toBeNull()
+    // It did not take focus from the editor.
+    expect(
+      mounted.input(0).contains(document.activeElement) ||
+        document.activeElement === mounted.input(0),
+    ).toBe(true)
+  })
+
+  test('keyboard reorder moves the block and announces where it landed', async () => {
+    mounted = await mount([paragraph('one'), paragraph('two')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <KeyboardShortcuts />
+      </Editorcn>,
+    )
+    await selectAndSettle(1, 1)
+    await act(async () => {
+      mounted!
+        .input(1)
+        .dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'ArrowUp',
+            altKey: true,
+            shiftKey: true,
+            bubbles: true,
+          }),
+        )
+      await settle()
+    })
+    expect(mounted.editor.blocks.getBlockIndex('b1')).toBe(0)
+    await act(settle)
+    expect(document.querySelector('[role="status"]')?.textContent).toBe(
+      'Moved block to position 1 of 2',
+    )
+  })
+
+  test('typing the insert trigger lists registered blocks and Enter inserts one', async () => {
+    mounted = await mount([paragraph('Intro'), paragraph('')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu />
+      </Editorcn>,
+    )
+    const input = mounted.input(1)
+    await act(async () => {
+      input.textContent = '/head'
+      mounted!.select(1, 5)
+      input.dispatchEvent(
+        new InputEvent('input', {
+          bubbles: true,
+          data: 'd',
+          inputType: 'insertText',
+        }),
+      )
+      await settle()
+    })
+    const options = Array.from(
+      document.querySelectorAll('[role="option"]'),
+    ).map((o) => o.textContent)
+    expect(options).toEqual(['Heading 2', 'Heading 3'])
+    expect(input.getAttribute('aria-activedescendant')).not.toBeNull()
+    await act(async () => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+      await settle()
+    })
+    expect(mounted.editor.blocks.getBlocksCount()).toBe(2)
+    const inserted = mounted.editor.blocks.getBlockByIndex(1)!
+    expect(inserted.name).toBe('header')
+    expect(inserted.holder.textContent).toBe('')
+  })
+
+  test('an IME confirming Enter is not taken by the insert menu', async () => {
+    mounted = await mount([paragraph('')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu />
+      </Editorcn>,
+    )
+    const input = mounted.input(0)
+    await act(async () => {
+      input.textContent = '/'
+      mounted!.select(0, 1)
+      input.dispatchEvent(
+        new InputEvent('input', {
+          bubbles: true,
+          data: '/',
+          inputType: 'insertText',
+        }),
+      )
+      await settle()
+    })
+    expect(document.querySelectorAll('[role="option"]').length).toBeGreaterThan(
+      0,
+    )
+    await act(async () => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          isComposing: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+      await settle()
+    })
+    expect(mounted.editor.blocks.getBlockByIndex(0)!.name).toBe('paragraph')
+  })
+})
+
+describe('link editor', () => {
+  test('refuses an unsafe address in place and applies a valid one to the captured range', async () => {
+    mounted = await mount([paragraph('Read the docs')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <Toolbar>
+          <LinkControl />
+        </Toolbar>
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 9, 13)
+    await act(async () => {
+      button('Link')!.click()
+      await settle()
+    })
+    const field = document.querySelector<HTMLInputElement>('input[type="url"]')!
+    expect(field).not.toBeNull()
+    const setValue = (value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      setter.call(field, value)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    await act(async () => {
+      setValue('javascript:alert(1)')
+      field.form!.dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      )
+      await settle()
+    })
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(document.querySelector('.ec-field-error')?.textContent).toContain(
+      'javascript:',
+    )
+    expect(mounted.input(0).innerHTML).toBe('Read the docs')
+    await act(async () => {
+      setValue('example.com')
+      field.form!.dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      )
+      await settle()
+    })
+    expect(mounted.input(0).innerHTML).toBe(
+      'Read the <a href="https://example.com/">docs</a>',
+    )
+  })
+})

@@ -10,12 +10,14 @@ import {
 } from '@assistant-ui/react'
 import type { AssistantState } from '@assistant-ui/react'
 import { useRef } from 'react'
+import { Maximize2, Minimize2 } from 'lucide-react'
 import type {
   ComponentType,
   FC,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from 'react'
+import { SurfaceOpticalLayer } from '@/components/appearance/surface-optical-veil'
 import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
 import {
   ComposerAddAttachment,
@@ -32,6 +34,8 @@ import {
 } from '@/components/chat/composer-references'
 import { ComposerPlus } from '@/components/chat/composer-plus'
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
+import { useWritingView } from '@/components/chat/use-writing-view'
+import { isWritingViewChord } from '@/components/chat/writing-view'
 import { ModelPicker } from '@/components/chat/model-picker'
 import {
   RunInputStatus,
@@ -48,12 +52,16 @@ import {
 } from '@/components/review/review-target'
 import type { ComposerReview } from '@/components/review/review-target'
 import { Button } from '@/components/ui/button'
+import {
+  CdfProfileScope,
+  useScopedCdfIdentity,
+} from '@/components/ui/cdf-profile-scope'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
 import { useConversationRecipient } from '@/lib/theorem/conversation-recipient'
-import { useAppearance } from '@/lib/appearance'
+import { useScopedAppearance } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
 import { attendKit } from '@/lib/kit/store'
-import { kick, recordLaunch } from '@/lib/motion'
+import { recordLaunch } from '@/lib/motion'
 import { useComposerSurface } from '@/lib/surfaces'
 import { useSavedSendStatus } from '@/lib/theorem/runtime'
 import { ComposerSavedSend } from './composer-saved-send'
@@ -92,6 +100,31 @@ export const Composer: FC<{
   autoFocus: boolean
   layout?: ComposerLayout | undefined
   slots?: ComposerSlots | undefined
+  instanceId?: string | undefined
+}> = (props) => {
+  const identity = useScopedCdfIdentity()
+  const threadKey = useAuiState(
+    (s) => s.threadListItem?.remoteId ?? s.threadListItem?.id ?? 'active',
+  )
+  const resolvedInstanceId =
+    props.instanceId ??
+    `composer:${identity.workspaceId}:${props.layout ?? 'conversation'}:${threadKey}`
+  return (
+    <CdfProfileScope
+      asContents
+      surfaceFamily="composer"
+      surfaceFamilyLabel="All composers"
+      instanceId={resolvedInstanceId}
+    >
+      <ComposerBody {...props} />
+    </CdfProfileScope>
+  )
+}
+
+const ComposerBody: FC<{
+  autoFocus: boolean
+  layout?: ComposerLayout | undefined
+  slots?: ComposerSlots | undefined
 }> = ({ autoFocus, layout, slots }) => {
   const aui = useAui()
   const recovery = useSavedSendStatus()
@@ -106,8 +139,20 @@ export const Composer: FC<{
   const recipient = layout === 'sidecar' ? null : boundRecipient
   const openAgents = useOrganizationAgentsDialog((state) => state.setOpen)
   const shellRef = useRef<HTMLDivElement>(null)
+  const editorTrackRef = useRef<HTMLDivElement>(null)
+
   const surface = useComposerSurface()
-  const preferredLayout = useAppearance((state) => state.appearance.layout)
+  const appearance = useScopedAppearance()
+  const preferredLayout = appearance.layout
+  const composerCornerRecipe = appearance.corners.composerCornerRecipe
+  const borderPx = appearance.corners.resolvedRoles.composer.borderPx
+  // C13-10: grow to the line budget, then the writing view (same editor).
+  const writing = useWritingView({
+    shellRef,
+    trackRef: editorTrackRef,
+    lineBudget: appearance.geometry.composerLineBudget,
+  })
+
   const artifactContextBar = useArtifactComposerSlot((s) => s.contextBar)
   const hasArtifactTools = useArtifactComposerSlot((s) => s.tools !== null)
   const {
@@ -116,6 +161,7 @@ export const Composer: FC<{
     actions: Actions = ComposerPrimaryActions,
     context: Context = ComposerContext,
   } = slots ?? {}
+  // Both glass choices run the WebGL liquid renderer (glass/liquid-glass).
   useLiquidGlass(shellRef, surface === 'liquid' || surface === 'glass')
   const busyInput = useBusyComposerInput({
     hasReferences: () => useComposerReferences.getState().references.length > 0,
@@ -126,22 +172,16 @@ export const Composer: FC<{
         description,
       }),
   })
-  // Where the text was, for the new user message to fly up from. Recorded on
-  // submit because the composer.send event arrives a microtask after the
-  // message has already mounted.
+
+  // Record ONLY initial empty-chat footer docking position (no composer kick or cross-column message flight).
   const recordLaunches = () => {
     const shell = shellRef.current
     if (!shell || !aui.composer.getState().canSend) return
-    const input = shell.querySelector('.aui-composer-input') ?? shell
-    recordLaunch(input.getBoundingClientRect())
-    const footer = shell.closest('.aui-thread-viewport-footer')
-    if (footer) recordLaunch(footer.getBoundingClientRect(), 'composer-dock')
+    if (aui.thread.getState().messages.length === 0) {
+      const footer = shell.closest('.aui-thread-viewport-footer')
+      if (footer) recordLaunch(footer.getBoundingClientRect(), 'composer-dock')
+    }
   }
-  // The composer gives a small kick once the send goes through.
-  useAuiEvent('composer.send', (event) => {
-    if (event.messageId === undefined && shellRef.current)
-      kick(shellRef.current)
-  })
 
   return (
     <ComposerPrimitive.TriggerPopoverRoot>
@@ -165,9 +205,19 @@ export const Composer: FC<{
           }
           recordLaunches()
         }}
-        onKeyDown={busyInput.onKeyDown}
+        onKeyDown={(event) => {
+          if (!event.nativeEvent.isComposing && isWritingViewChord(event)) {
+            event.preventDefault()
+            event.stopPropagation()
+            writing.toggle()
+            return
+          }
+          busyInput.onKeyDown(event)
+        }}
+        {...writing.compositionHandlers}
         className="aui-composer-root relative flex w-full min-w-0 flex-col"
         data-composer-layout={layout ?? preferredLayout}
+        data-writing-view={writing.view}
         data-appearance-role="composer-form"
       >
         <ComposerToolTrigger />
@@ -202,11 +252,37 @@ export const Composer: FC<{
               data-face-perch="composer"
               className={cn(
                 composerSurface(surface === 'glass' ? 'liquid' : surface),
-                'appearance-surface appearance-composer-box data-[dragging=true]:border-focus w-full cursor-text rounded-(--composer-radius) border transition-[border-color] duration-100 data-[dragging=true]:border-dashed',
+                'appearance-surface appearance-composer-box relative data-[dragging=true]:border-focus w-full cursor-text rounded-(--composer-radius) border transition-[border-color] duration-100 data-[dragging=true]:border-dashed',
               )}
             />
           }
         >
+          <SurfaceOpticalLayer
+            hostRef={shellRef}
+            material={surface === 'glass' ? 'liquid' : surface}
+            cornerRecipe={composerCornerRecipe}
+            borderPx={borderPx}
+          />
+          {writing.view === 'full' && (
+            <div
+              data-composer-writing-header=""
+              className="appearance-composer-writing-header appearance-reading-plane relative z-10"
+            >
+              <span className="text-xs text-ink-muted">
+                Writing · {writing.lines} {writing.lines === 1 ? 'line' : 'lines'}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={writing.returnToChat}
+                aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
+              >
+                <Minimize2 aria-hidden="true" className="size-3.5" />
+                Return to chat
+              </Button>
+            </div>
+          )}
           {recipient?.selected && !review && (
             <button
               type="button"
@@ -221,14 +297,41 @@ export const Composer: FC<{
             <Context review={review} />
           </div>
           <div
-            className="appearance-composer-editor appearance-reading-plane"
+            ref={editorTrackRef}
+            className="appearance-composer-editor appearance-reading-plane relative z-10"
             data-appearance-part="editor-track"
           >
+            {writing.view === 'excerpt' && (
+              <div
+                data-composer-long-draft-excerpt=""
+                className="appearance-composer-excerpt"
+              >
+                <p className="line-clamp-2 min-w-0 flex-1 whitespace-pre-line text-ink">
+                  {/* Markdown hard breaks end a line with a backslash. */}
+                  {writing.draftText.trim().replace(/\\$/gm, '').slice(0, 280)}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={writing.expand}
+                  aria-label={`Continue writing your draft (${writing.lines} lines)`}
+                  aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
+                >
+                  Continue writing
+                </Button>
+              </div>
+            )}
             <ComposerEditor
               key={recipient?.draftKey}
               label="Message input"
               placeholder="Write a message…"
-              className={cn('aui-composer-input w-full', dictating && 'hidden')}
+              className={cn(
+                'aui-composer-input w-full',
+                // The excerpt stands in for a long draft returned to chat;
+                // the editor stays mounted with its caret and undo history.
+                (dictating || writing.view === 'excerpt') && 'hidden',
+              )}
               autoFocus={autoFocus}
               onFocus={() => attendKit(true)}
               onBlur={() => attendKit(false)}
@@ -238,13 +341,40 @@ export const Composer: FC<{
             <ComposerVoice />
           </div>
           <div
-            className="appearance-composer-toolbar aui-composer-action-wrapper"
+            className="appearance-composer-toolbar aui-composer-action-wrapper relative z-10"
             data-appearance-part="composer-actions"
             data-appearance-spacing-role="related-controls"
             data-artifact-tools={hasArtifactTools ? 'true' : undefined}
           >
             <div className="appearance-composer-tools appearance-reading-plane">
               <Tools />
+              {writing.view !== 'excerpt' && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  data-composer-writing-toggle=""
+                  onClick={writing.toggle}
+                  aria-label={
+                    writing.view === 'full'
+                      ? 'Return to chat'
+                      : 'Open the writing view'
+                  }
+                  aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
+                  title={
+                    writing.view === 'full'
+                      ? 'Return to chat (⌘⇧E)'
+                      : 'Open the writing view (⌘⇧E)'
+                  }
+                  className="size-8 rounded-lg text-ink-muted hover:text-ink"
+                >
+                  {writing.view === 'full' ? (
+                    <Minimize2 aria-hidden="true" className="size-4" />
+                  ) : (
+                    <Maximize2 aria-hidden="true" className="size-4" />
+                  )}
+                </Button>
+              )}
             </div>
             <div
               className={cn(
@@ -266,20 +396,19 @@ export const Composer: FC<{
 }
 
 /**
- * The composer's material (Settings, Appearance): paper with its grain,
- * or glass. Both persisted glass choices use the existing library renderer
- * (glass/liquid-glass). Each sets the shell's border colour at rest and while
- * focused; live glass draws its own
- * contour over the border instead (styles.css surface-liquid).
+ * The composer's material (Settings, Appearance): paper with its grain, or
+ * glass. Its edge is the same at rest and while focused: the composer holds
+ * focus nearly always, so the caret is the focus mark. Live glass draws its
+ * own contour over the border (styles.css surface-liquid).
  */
 export const composerSurface = (surface: ComposerSurface) =>
   surface === 'liquid'
-    ? 'surface-liquid border-(color:--glass-edge) focus-within:border-(color:--glass-edge-focus)'
+    ? 'surface-liquid border-(color:--glass-edge)'
     : surface === 'glass'
-      ? 'surface-glass border-(color:--glass-edge) focus-within:border-(color:--glass-edge-focus)'
+      ? 'surface-glass border-(color:--glass-edge)'
       : surface === 'paper'
-        ? 'surface-paper border-(color:--paper-edge) focus-within:border-control'
-        : 'border-control focus-within:border-focus'
+        ? 'surface-paper border-(color:--paper-edge)'
+        : 'border-control'
 
 export const ComposerContext: FC<{ review: ComposerReview | undefined }> = ({
   review,
@@ -331,6 +460,7 @@ function currentComposerOffset(): { x: number; y: number } {
 
 const ComposerDragHandle: FC = () => {
   const draggable = useArtifactComposerSlot((s) => s.draggable)
+  const dragMotion = useScopedAppearance().motionPolicy.dragMotion
   const dragOffset = useArtifactComposerSlot((s) => s.dragOffset)
   const dragging = useArtifactComposerSlot((s) => s.dragging)
   const setDragOffset = useArtifactComposerSlot((s) => s.setDragOffset)
@@ -345,7 +475,7 @@ const ComposerDragHandle: FC = () => {
     moved: boolean
   } | null>(null)
 
-  if (!draggable) return null
+  if (!draggable || dragMotion === 'off') return null
 
   const getTrack = (node: HTMLElement) =>
     node.closest<HTMLElement>('[data-composer-float-track]') ??
@@ -560,13 +690,14 @@ export const ComposerPrimaryActions: FC<{
         }
       >
         <Magnet>
-          <Button
-            type="submit"
-            disabled={sendDisabled}
-            variant="default"
-            size="icon"
-            // No tile: the plane itself carries the accent, under an ink outline.
-            className="aui-composer-send text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
+            <Button
+              type="submit"
+              disabled={sendDisabled}
+              variant="default"
+              size="icon"
+              data-press="off"
+              // No tile: the plane itself carries the accent, under an ink outline.
+              className="aui-composer-send text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
             data-appearance-part="composer-primary-action"
             data-appearance-radius-role="control"
             {...appearancePair('primary', 'composer')}
@@ -591,6 +722,7 @@ export const ComposerPrimaryActions: FC<{
                 type="button"
                 variant="default"
                 size="icon"
+                data-press="off"
                 // No tile, as Send: the arrows carry the accent under an ink outline.
                 className="aui-composer-resume text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
                 data-appearance-part="composer-primary-action"
@@ -600,7 +732,7 @@ export const ComposerPrimaryActions: FC<{
               />
             }
           >
-            <Icon.Refresh className="aui-composer-resume-icon size-5 animate-in fade-in zoom-in-50 -spin-in-180 ease-lift duration-(--duration-lift)" />
+            <Icon.Refresh className="aui-composer-resume-icon size-5 animate-in fade-in duration-150" />
           </ComposerPrimitive.Resume>
         </Magnet>
       </AuiIf>
@@ -617,6 +749,7 @@ export const ComposerPrimaryActions: FC<{
                 type="button"
                 variant="default"
                 size="icon"
+                data-press="off"
                 className="aui-composer-cancel appearance-destructive-action size-9 rounded-lg disabled:opacity-40"
                 data-appearance-part="composer-primary-action"
                 data-appearance-radius-role="control"

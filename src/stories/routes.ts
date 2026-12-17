@@ -40,6 +40,11 @@ import {
   POINTING_RUN,
   pointingDelegation,
 } from './fixtures/pointing'
+import {
+  STREAMED_SPEC_REPLY_STEPS,
+  calmOrganizationFixture,
+  readingThreadMessages,
+} from './fixtures/reading-reference'
 
 const BASE = '/api/chat/v1'
 
@@ -54,10 +59,21 @@ export type StoryRouteOptions = {
   terminalReadability?: boolean
   /** The open thread carries a long reply, and the composer's Connectors section has connections to list. */
   populated?: boolean
+  /** Clears unrelated background run/review/error noise and exposes the calm reading reference threads. */
+  calmOrganization?: boolean
 }
 
 export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeRoutes {
-  const organization = organizationFixture(now)
+  const organization = options.calmOrganization
+    ? calmOrganizationFixture(now)
+    : organizationFixture(now)
+  const sentMessages = new Map<string, Theorem.Message[]>()
+  const threadRevisions = new Map<string, number>()
+  const activeRuns = new Map<
+    string,
+    { threadId: string; assistantMessageId: string; cancelled: boolean }
+  >()
+  let runCounter = 0
   let review: Review = reviewFixture(now)
   const projects = organization.projects.map((project) => ({
     schema: 'theorem.chat.project.v1',
@@ -82,7 +98,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       title: entry?.title ?? 'Thread',
       status: 'regular',
       selectedBranchId: selected.get(threadId) ?? 'branch-main',
-      revision: 1,
+      revision: threadRevisions.get(threadId) ?? 1,
       createdAtMs: now,
       updatedAtMs: now,
     }
@@ -266,6 +282,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
         branchesOf(threadId).find(({ branchId }) => branchId === selected.get(threadId)) ??
         branch(threadId),
       messages: [
+        ...(readingThreadMessages(threadId, now) ?? []),
         ...(options.terminalReadability && threadId === 'thread-python-sdk'
           ? terminalReadabilityHistory(threadId, now)
           : options.projectInventory && threadId === 'thread-python-sdk'
@@ -293,8 +310,99 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
             ? populatedMessages(now)
             : threadMessages(now)),
         ...cabinetMessages(threadId, now),
+        ...(sentMessages.get(threadId) ?? []),
       ],
     }),
+    [`POST ${BASE}/threads/:threadId/messages`]: async ({ threadId = '' }, request) => {
+      const payload = (await request.json().catch(() => ({}))) as { text?: string }
+      const text = typeof payload.text === 'string' ? payload.text : ''
+      runCounter += 1
+      const userMessageId = `msg-sent-user-${runCounter}`
+      const assistantMessageId = `msg-sent-assistant-${runCounter}`
+      const runId = `run-reading-${runCounter}`
+      const atMs = Date.now()
+      const existing = sentMessages.get(threadId) ?? []
+      existing.push({
+        ...message(userMessageId, 'user', text, atMs),
+        threadId,
+      })
+      sentMessages.set(threadId, existing)
+      threadRevisions.set(threadId, (threadRevisions.get(threadId) ?? 1) + 1)
+      activeRuns.set(runId, { threadId, assistantMessageId, cancelled: false })
+      return new Response(
+        JSON.stringify({
+          record: { messageId: userMessageId },
+          run: { runId },
+        }),
+        {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        },
+      )
+    },
+    [`GET ${BASE}/runs/:runId/events`]: ({ runId = '' }, request) => {
+      const runState = activeRuns.get(runId)
+      const encoder = new TextEncoder()
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const emit = (seq: number, sourceEventType: string, payload: Record<string, unknown>) => {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({
+                  schema: 'theorem-chat/1',
+                  runId,
+                  seq,
+                  sourceEventType,
+                  payload,
+                })}\n\n`,
+              ),
+            )
+          }
+          let seq = 1
+          let latestText = ''
+          for (const stepText of STREAMED_SPEC_REPLY_STEPS) {
+            if (request.signal.aborted || runState?.cancelled) {
+              emit(seq++, 'RUN.CANCELLED', {})
+              controller.close()
+              return
+            }
+            latestText = stepText
+            emit(seq++, 'CHAT.MESSAGE.PART', {
+              part: { partId: `part-${runId}`, type: 'text', text: stepText },
+            })
+            await new Promise((resolve) => setTimeout(resolve, 160))
+          }
+          if (runState && !runState.cancelled && !request.signal.aborted) {
+            const list = sentMessages.get(runState.threadId) ?? []
+            list.push({
+              ...message(runState.assistantMessageId, 'assistant', latestText, Date.now()),
+              threadId: runState.threadId,
+            })
+            sentMessages.set(runState.threadId, list)
+            threadRevisions.set(
+              runState.threadId,
+              (threadRevisions.get(runState.threadId) ?? 1) + 1,
+            )
+            emit(seq++, 'CHAT.MESSAGE.PERSISTED', {
+              role: 'assistant',
+              messageId: runState.assistantMessageId,
+            })
+            emit(seq++, 'RUN.CLOSED', {})
+          } else {
+            emit(seq++, 'RUN.CANCELLED', {})
+          }
+          controller.close()
+        },
+      })
+      return new Response(stream, {
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    },
+    [`POST ${BASE}/runs/:runId/cancel`]: ({ runId = '' }) => {
+      const runState = activeRuns.get(runId)
+      if (runState) runState.cancelled = true
+      return { runId, cancelled: true }
+    },
     [`PATCH ${BASE}/threads/:threadId`]: async ({ threadId = '' }, request) => {
       const { selectedBranchId } = (await request.json()) as { selectedBranchId?: string }
       if (selectedBranchId) selected.set(threadId, selectedBranchId)

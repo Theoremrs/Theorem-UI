@@ -18,7 +18,6 @@ import type { TextMessagePartProps } from '@assistant-ui/react'
 
 import { MermaidDiagram } from '@/components/assistant-ui/elements/mermaid-diagram.aui'
 import { SyntaxHighlighter } from '@/components/assistant-ui/elements/shiki-highlighter.aui'
-import { bareDrawing } from '@/components/assistant-ui/elements/surfaces'
 import {
   InlineCode,
   MARKDOWN_REMARK,
@@ -50,10 +49,10 @@ const useShallowStable = <T extends Record<string, unknown> | undefined>(
   return ref.current
 }
 
-/** A fenced mermaid block is the drawing alone, in line with the reply's text;
- * the document rhythm spaces it. */
+/** A fenced mermaid block renders inline on its quiet diagram field with no code-fence header;
+ * the document rhythm spaces it naturally alongside prose. */
 const MermaidFence: FC<SyntaxHighlighterProps> = (props) => (
-  <MermaidDiagram {...props} className={bareDrawing} />
+  <MermaidDiagram {...props} />
 )
 
 // Fenced mermaid blocks render as diagrams with no header, box or fill; every

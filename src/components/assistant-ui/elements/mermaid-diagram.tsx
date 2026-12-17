@@ -1,5 +1,6 @@
 "use client";
 
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import type { renderMermaidSVG } from "beautiful-mermaid";
 import { Minus } from "lucide-react";
 import { Icon } from "@/components/icons";
@@ -16,6 +17,8 @@ import {
 import type { FC, ReactNode, ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
+import { useScopedAppearance } from "@/lib/appearance";
+import { describeMermaidDiagram } from "@/lib/speech/mermaid-describe";
 
 type RenderMermaidSVG = typeof renderMermaidSVG;
 
@@ -36,11 +39,17 @@ function loadRenderer() {
 }
 
 const DIAGRAM_COLORS = {
-  bg: "var(--background)",
-  fg: "var(--foreground)",
-  muted: "var(--muted-foreground)",
-  border: "var(--border)",
-  accent: "var(--foreground)",
+  bg: "var(--diagram-field, var(--surface-code, var(--background)))",
+  fg: "var(--diagram-fg, var(--ink, var(--foreground)))",
+  line: "var(--diagram-line, var(--ink-muted, var(--muted-foreground)))",
+  accent: "var(--diagram-accent, var(--ochre, var(--ink, var(--foreground))))",
+  muted: "var(--diagram-muted, var(--ink-muted, var(--muted-foreground)))",
+  surface: "var(--diagram-surface, var(--surface-raised, var(--background)))",
+  border: "var(--diagram-border, var(--line-control, var(--border)))",
+  font: "IBM Plex Sans Variable, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif",
+  padding: 20,
+  nodeSpacing: 16,
+  layerSpacing: 26,
   transparent: true,
 };
 
@@ -85,18 +94,261 @@ const MIN_SCALE = 0.5;
 const MAX_SCALE = 4;
 
 const DANGLING_LINK = /(?:--|==|-\.|~~)[-.=~]*[>ox]?\s*(?:\|[^|]*\|)?$/;
+const DANGLING_LABELED_LINK = /(?:--|==|-\.)\s+[^-\n=>]+$/;
+const DANGLING_SEQUENCE_ARROW =
+  /^[A-Za-z0-9_.\s-]+?\s*(?:<<?-?-?>>?|-?-?>>?|-?-?x|-?-?\)|--?>|->)\s*[+-]?\s*[A-Za-z0-9_.\s-]*$/;
+
+/**
+ * Checks whether Mermaid source code appears structurally incomplete (e.g.
+ * mid-stream before a link target, subgraph block, or bracketed label closes).
+ */
+export const isIncompleteDiagramCode = (code: string): boolean => {
+  const lines = code
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("%%"));
+  if (lines.length < 2) return true;
+  const header = lines[0] ?? "";
+  const body = lines.slice(1);
+
+  // Unclosed subgraph / block keywords
+  let openBlocks = 0;
+  for (const line of body) {
+    if (/^(?:subgraph|loop|alt|opt|par|critical|rect|box)\b/i.test(line)) {
+      openBlocks++;
+    } else if (/^end\b/i.test(line)) {
+      openBlocks = Math.max(0, openBlocks - 1);
+    }
+  }
+  if (openBlocks > 0) return true;
+
+  // Unclosed bracket or quote on the last line
+  const lastLine = body[body.length - 1] ?? "";
+  const opens = (lastLine.match(/[[({]/g) ?? []).length;
+  const closes = (lastLine.match(/[\])}]/g) ?? []).length;
+  if (opens > closes) return true;
+  if (((lastLine.match(/"/g) ?? []).length % 2) === 1) return true;
+
+  if (/^(?:graph|flowchart)\b/i.test(header)) {
+    return body.some(
+      (line) => DANGLING_LINK.test(line) || DANGLING_LABELED_LINK.test(line),
+    );
+  }
+  if (/^sequenceDiagram\b/i.test(header)) {
+    if (DANGLING_SEQUENCE_ARROW.test(lastLine) && !lastLine.includes(":")) {
+      return true;
+    }
+  }
+  if (/^stateDiagram(?:-v2)?\b/i.test(header)) {
+    if (/-->\s*$/.test(lastLine)) return true;
+  }
+  return false;
+};
 
 const isIncompleteDiagram = (code: string, svg: string) => {
   if (/^<svg\b[^>]*\swidth="0"/.test(svg)) return true;
-  const lines = code
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("%%"));
-  return (
-    /^(?:graph|flowchart)\b/i.test(lines[0] ?? "") &&
-    lines.slice(1).some((line) => DANGLING_LINK.test(line))
-  );
+  return isIncompleteDiagramCode(code);
 };
+
+interface FencedMermaidBlock {
+  content: string;
+  closed: boolean;
+  startLine: number;
+}
+
+const normalizeFenceCode = (code: string) =>
+  code.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+
+/**
+ * Parses fenced `mermaid` code blocks in a streaming Markdown message and
+ * returns true when the block matching `code` already has its closing fence.
+ */
+export function isMermaidFenceClosed(
+  markdown: string,
+  code: string,
+  startLine?: number,
+): boolean {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: FencedMermaidBlock[] = [];
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+  let isMermaid = false;
+  let fenceStartLine = 0;
+  let buffer: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    if (!inFence) {
+      const openMatch = /^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line);
+      if (openMatch?.[1]) {
+        const marker = openMatch[1];
+        const info = (openMatch[2] ?? "").trim();
+        // CommonMark: backtick info strings cannot contain backticks
+        if (marker[0] === "`" && info.includes("`")) continue;
+        inFence = true;
+        fenceChar = marker[0] ?? "`";
+        fenceLen = marker.length;
+        isMermaid = /^mermaid(?:\s|$)/i.test(info);
+        fenceStartLine = i + 1;
+        buffer = [];
+      }
+    } else {
+      const closeRe =
+        fenceChar === "`"
+          ? new RegExp(`^[ ]{0,3}\`{${fenceLen},}[ \\t]*$`)
+          : new RegExp(`^[ ]{0,3}~{${fenceLen},}[ \\t]*$`);
+      if (closeRe.test(line)) {
+        if (isMermaid) {
+          blocks.push({
+            content: normalizeFenceCode(buffer.join("\n")),
+            closed: true,
+            startLine: fenceStartLine,
+          });
+        }
+        inFence = false;
+        isMermaid = false;
+        buffer = [];
+      } else if (isMermaid) {
+        buffer.push(line);
+      }
+    }
+  }
+
+  if (inFence && isMermaid) {
+    blocks.push({
+      content: normalizeFenceCode(buffer.join("\n")),
+      closed: false,
+      startLine: fenceStartLine,
+    });
+  }
+
+  const normalized = normalizeFenceCode(code);
+  if (!normalized) return false;
+
+  if (startLine !== undefined) {
+    const exact = blocks.find(
+      (b) =>
+        b.content === normalized &&
+        Math.abs(b.startLine - startLine) <= 2,
+    );
+    if (exact) return exact.closed;
+  }
+
+  const matching = blocks.filter((b) => b.content === normalized);
+  if (matching.length === 0) return false;
+  // If any matching block is closed and none of the matching blocks is open, it's closed.
+  // If an earlier identical block is closed while a trailing identical block is still open,
+  // prefer false unless disambiguated by startLine.
+  return matching.some((b) => b.closed) && matching.every((b) => b.closed);
+}
+
+function escapeXmlText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+/**
+ * Injects accessible `<title>`, `<desc>`, `role="img"`, and `aria-label` into
+ * rendered Mermaid SVG markup so screen readers hear a structural summary.
+ */
+export function injectSvgAccessibility(
+  svg: string,
+  title: string,
+  desc: string,
+): string {
+  const safeTitle = escapeXmlText(title);
+  const safeDesc = escapeXmlText(desc);
+  const openTagMatch = /^<svg\b[^>]*>/i.exec(svg);
+  if (!openTagMatch) return svg;
+
+  let openTag = openTagMatch[0];
+  const widthMatch = /\bwidth="([0-9.]+)"/i.exec(openTag);
+  const heightMatch = /\bheight="([0-9.]+)"/i.exec(openTag);
+  const naturalWidth = widthMatch ? Number(widthMatch[1]) : 0;
+  const naturalHeight = heightMatch ? Number(heightMatch[1]) : 0;
+  if (
+    naturalWidth > 0 &&
+    naturalHeight > 0 &&
+    !/\bviewBox=/i.test(openTag)
+  ) {
+    openTag = openTag.replace(
+      />$/,
+      ` viewBox="0 0 ${naturalWidth} ${naturalHeight}">`,
+    );
+  }
+  if (naturalWidth > 1040) {
+    openTag = openTag.replace(/>$/, ' data-mermaid-wide="true">');
+  }
+  if (!/\brole=/i.test(openTag)) {
+    openTag = openTag.replace(/>$/, ' role="img">');
+  }
+  if (/\baria-label=/i.test(openTag)) {
+    openTag = openTag.replace(
+      /\baria-label="[^"]*"/i,
+      `aria-label="${safeDesc}"`,
+    );
+  } else {
+    openTag = openTag.replace(/>$/, ` aria-label="${safeDesc}">`);
+  }
+
+  let body = svg.slice(openTagMatch[0].length);
+  body = body
+    .replace(/<title\b[^>]*>[\s\S]*?<\/title>/i, "")
+    .replace(/<desc\b[^>]*>[\s\S]*?<\/desc>/i, "");
+
+  return `${openTag}<title>${safeTitle}</title><desc>${safeDesc}</desc>${body}`;
+}
+
+const SVG_CACHE_LIMIT = 64;
+const renderedSvgCache = new Map<
+  string,
+  { svg: string; error: null } | { svg: null; error: Error }
+>();
+
+function getCachedDiagramRender(
+  key: string,
+  render: RenderMermaidSVG,
+  code: string,
+  title: string,
+  summary: string,
+): { svg: string; error: null } | { svg: null; error: Error } {
+  const cached = renderedSvgCache.get(key);
+  if (cached) {
+    // Refresh insertion order for LRU eviction.
+    renderedSvgCache.delete(key);
+    renderedSvgCache.set(key, cached);
+    return cached;
+  }
+
+  let computed: { svg: string; error: null } | { svg: null; error: Error };
+  try {
+    const rawSvg = render(code, DIAGRAM_COLORS);
+    if (isIncompleteDiagram(code, rawSvg)) {
+      throw new Error("Incomplete mermaid diagram");
+    }
+    computed = {
+      svg: injectSvgAccessibility(rawSvg, title, summary),
+      error: null,
+    };
+  } catch (err) {
+    computed = {
+      svg: null,
+      error: err instanceof Error ? err : new Error(String(err)),
+    };
+  }
+
+  if (renderedSvgCache.size >= SVG_CACHE_LIMIT) {
+    const oldestKey = renderedSvgCache.keys().next().value;
+    if (oldestKey !== undefined) renderedSvgCache.delete(oldestKey);
+  }
+  renderedSvgCache.set(key, computed);
+  return computed;
+}
 
 const CSS_IMPORT =
   /@import\s*(?:url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\s*\)|"[^"]*"|'[^']*')[^;]*(?:;|$)/g;
@@ -227,9 +479,11 @@ function MermaidSvg({ svg, ...props }: MermaidSvgProps) {
 type MermaidZoomProps = {
   svg: string;
   children: ReactNode;
+  extraActions?: ReactNode;
 };
 
-function MermaidZoom({ svg, children }: MermaidZoomProps) {
+function MermaidZoom({ svg, children, extraActions }: MermaidZoomProps) {
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   const [isOpen, setIsOpen] = useState(false);
   const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -361,20 +615,28 @@ function MermaidZoom({ svg, children }: MermaidZoomProps) {
       className="aui-mermaid-zoom-wrap group/mermaid relative"
     >
       {children}
-      <button
-        ref={triggerRef}
-        type="button"
-        data-slot="mermaid-zoom-trigger"
-        aria-label="Expand diagram"
-        onClick={() => setIsOpen(true)}
-        className="aui-mermaid-zoom-trigger text-muted-foreground hover:text-foreground hover:border-muted-foreground/70 border-border bg-background absolute top-2 right-2 cursor-pointer rounded-md border p-1.5 opacity-0 transition group-hover/mermaid:opacity-100 focus-visible:opacity-100"
+      <div
+        data-slot="mermaid-inline-actions"
+        className="aui-mermaid-inline-actions absolute top-2 right-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover/mermaid:opacity-100 group-focus-within/mermaid:opacity-100 [@media(hover:none)]:opacity-100"
       >
-        <Icon.Expand className="size-3.5" />
-      </button>
+        {extraActions}
+        <button
+          ref={triggerRef}
+          type="button"
+          data-slot="mermaid-zoom-trigger"
+          aria-label="Expand diagram"
+          onClick={() => setIsOpen(true)}
+          className="aui-mermaid-zoom-trigger text-muted-foreground hover:text-foreground hover:border-muted-foreground/60 border-border/70 bg-background/85 cursor-pointer rounded-md border p-1.5 backdrop-blur-xs transition"
+        >
+          <Icon.Expand className="size-3.5" />
+        </button>
+      </div>
       {isOpen &&
         createPortal(
           <div
             ref={overlayRef}
+            {...dataAttributes}
+            style={scopeStyle}
             data-slot="mermaid-zoom-overlay"
             role="dialog"
             aria-modal="true"
@@ -450,31 +712,43 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({
   className,
   streaming = false,
 }) => {
-  const renderer = useRenderer();
+  // Reserve the same responsive viewport during loading and display. Very
+  // tall graphs scroll inside it and remain available at full size in Zoom.
+  const diagramHeight = `min(60vh, ${Math.max(10, Math.min(36, 6 + code.trim().split(/\n|;/).length * 2))}rem)`
+  const renderer = useRenderer()
+  const scopedApp = useScopedAppearance()
+  const [sourceOpen, setSourceOpen] = useState(false)
+  const themeKey = `${scopedApp.palette}:${scopedApp.preset}:${scopedApp.cdfProfileId}`
+  const description = useMemo(() => describeMermaidDiagram(code), [code])
   const result = useMemo(() => {
     if (renderer.error) return { svg: null, error: renderer.error };
     if (streaming || !renderer.render) return null;
-    try {
-      const svg = renderer.render(code, DIAGRAM_COLORS);
-      if (isIncompleteDiagram(code, svg)) {
-        throw new Error("Incomplete mermaid diagram");
-      }
-      return { svg, error: null };
-    } catch (err) {
-      return {
-        svg: null,
-        error: err instanceof Error ? err : new Error(String(err)),
-      };
-    }
-  }, [renderer, streaming, code]);
+    const cacheKey = `${themeKey}\0${code}`;
+    return getCachedDiagramRender(
+      cacheKey,
+      renderer.render,
+      code,
+      description.title,
+      description.summary,
+    )
+  }, [
+    renderer,
+    streaming,
+    code,
+    themeKey,
+    description.title,
+    description.summary,
+  ])
 
   if (!result) {
     return (
       <div
+        data-mermaid-diagram=""
         data-slot="mermaid-skeleton"
+        style={{ height: diagramHeight }}
         aria-label="Rendering diagram"
         className={cn(
-          "aui-mermaid-skeleton bg-muted flex h-32 animate-pulse items-center justify-center gap-3 rounded-b-lg p-4",
+          'aui-mermaid-skeleton bg-muted flex w-full max-w-(--cdf-diagram-max-width,57.5rem) animate-pulse items-center justify-center gap-3 rounded-b-lg p-4',
           className,
         )}
       >
@@ -490,13 +764,20 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({
   if (result.error) {
     return (
       <div
+        data-mermaid-diagram=""
         data-slot="mermaid-fallback"
+        aria-label={description.summary}
         className={cn(
-          "aui-mermaid-fallback bg-muted/75 rounded-b-lg",
+          "aui-mermaid-fallback bg-muted/75 w-full max-w-(--cdf-diagram-max-width,57.5rem) rounded-b-lg",
           className,
         )}
       >
-        <pre className="overflow-x-auto p-4 text-sm">{code.trim()}</pre>
+        <p className="text-foreground border-border border-b px-4 py-2 text-xs">
+          {description.summary}
+        </p>
+        <pre className="overflow-x-auto p-4 text-sm">
+          <code>{code.trim()}</code>
+        </pre>
         <p className="text-muted-foreground border-border border-t px-4 py-1.5 text-xs">
           diagram could not be rendered
         </p>
@@ -505,16 +786,50 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({
   }
 
   return (
-    <MermaidZoom svg={result.svg}>
-      <MermaidSvg
-        data-slot="mermaid-diagram"
-        className={cn(
-          "aui-mermaid-diagram bg-muted overflow-x-auto rounded-b-lg p-2 [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full",
-          className,
-        )}
+    <figure
+      data-mermaid-diagram=""
+      aria-label={description.summary}
+      className="aui-mermaid-figure w-full"
+    >
+      <MermaidZoom
         svg={result.svg}
-      />
-    </MermaidZoom>
+        extraActions={
+          <button
+            type="button"
+            data-slot="mermaid-source-toggle"
+            aria-label={sourceOpen ? "Hide diagram source" : "View diagram source"}
+            aria-expanded={sourceOpen}
+            onClick={() => setSourceOpen((cur) => !cur)}
+            className="text-muted-foreground hover:text-foreground hover:border-muted-foreground/60 border-border/70 bg-background/85 cursor-pointer rounded-md border p-1.5 backdrop-blur-xs transition"
+          >
+            <Icon.Code className="size-3.5" />
+          </button>
+        }
+      >
+        <MermaidSvg
+          data-slot="mermaid-diagram"
+          style={{ height: diagramHeight, overflow: 'auto' }}
+          role="img"
+          aria-label={description.summary}
+          className={cn(
+            "aui-mermaid-diagram w-full overflow-x-auto rounded-(--appearance-radius-artifact) px-4 py-3.5 [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto [&_svg:not([data-mermaid-wide])]:max-w-full [&_svg[data-mermaid-wide]]:max-w-none",
+            className,
+          )}
+          svg={result.svg}
+        />
+      </MermaidZoom>
+      {sourceOpen ? (
+        <div
+          data-slot="mermaid-source"
+          className="aui-mermaid-source border-border/60 bg-popover/80 text-muted-foreground mt-2 rounded-(--appearance-radius-field) border px-3.5 py-2.5 text-xs"
+        >
+          <p className="text-muted-foreground">{description.summary}</p>
+          <pre className="text-foreground mt-1.5 overflow-x-auto font-mono text-xs leading-relaxed">
+            <code>{code.trim()}</code>
+          </pre>
+        </div>
+      ) : null}
+    </figure>
   );
 };
 

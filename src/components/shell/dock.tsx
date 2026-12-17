@@ -872,8 +872,40 @@ export function DockShell({
       })
   }, [dock, threadId, projectId])
 
+  // Keep always-rendered Dockview panels synchronized when a sibling column
+  // (such as `CustomizeInspectorHost` or a docked cabinet) resizes `host` without a window resize.
+  useEffect(() => {
+    const el = host.current
+    if (!dock || !el || typeof ResizeObserver === 'undefined') return
+    let frame = 0
+    const syncLayout = () => {
+      frame = 0
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        const dv = el.querySelector<HTMLElement>('.dv-dockview')
+        if (dv) {
+          dv.style.width = `${el.clientWidth}px`
+          dv.style.height = `${el.clientHeight}px`
+        }
+        dock.layout(el.clientWidth, el.clientHeight, true)
+        document.dispatchEvent(new Event('theorem-appearance-reflow'))
+      }
+    }
+    const ro = new ResizeObserver(() => {
+      if (!frame) frame = requestAnimationFrame(syncLayout)
+    })
+    ro.observe(el)
+    return () => {
+      ro.disconnect()
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [dock])
+
   return (
-    <div ref={host} data-appearance-part="dock" className="h-full min-w-0">
+    <div
+      ref={host}
+      data-appearance-part="dock"
+      className="h-full min-w-0 overflow-hidden"
+    >
       <DockviewReact
         className="h-full w-full"
         theme={theme}

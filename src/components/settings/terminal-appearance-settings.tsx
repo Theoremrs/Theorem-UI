@@ -26,7 +26,7 @@ export function TerminalAppearanceSettings() {
   return (
     <SettingsSection
       title="Terminal"
-      description="A theme, cursor and type for every terminal. Choose a theme or keep the palette above, then make it yours; a workspace or a single pane can be restyled from the Workspace (right-click a tab)."
+      description="Right-click a terminal tab in the Workspace to restyle a single pane."
       action={
         <ResetAll disabled={isEmptyOverride(value)} onPress={() => write({})} />
       }

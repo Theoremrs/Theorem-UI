@@ -20,6 +20,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import type { ReactNode } from 'react'
+import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { useInspector } from '@/components/objects/object-inspector'
 import { useNewNote } from '@/lib/theorem/note-library'
 import { ObjectLibrary } from '@/components/objects/object-library'
@@ -465,11 +466,17 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
     <ShellActions.Provider value={actions}>
       <ToolSubjectContext.Provider value={subject}>
         <PeekLayer />
-        <div
-          data-notes-workspace=""
-          data-groups={groups > 1 ? 'many' : 'one'}
-          className="flex h-full bg-(--notes-ground) ps-1 pe-4 pb-4"
+        <CdfProfileScope
+          asContents
+          surfaceFamily="notes-editor"
+          surfaceFamilyLabel="All notes & pages"
+          instanceId={`notes:${documentId ?? 'library'}`}
         >
+          <div
+            data-notes-workspace=""
+            data-groups={groups > 1 ? 'many' : 'one'}
+            className="flex h-full bg-(--notes-ground) ps-1 pe-4 pb-4"
+          >
           {focused?.kind === 'note' && <WritingRole documentId={focused.key} />}
           <div className="relative min-w-0 flex-1">
             <DockviewReact
@@ -516,7 +523,8 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
               </div>
             )}
           </div>
-        </div>
+          </div>
+        </CdfProfileScope>
       </ToolSubjectContext.Provider>
     </ShellActions.Provider>
   )
