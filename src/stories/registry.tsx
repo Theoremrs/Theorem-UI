@@ -159,8 +159,6 @@ import { ReferenceTrustRuleStory } from './reference-trust-rule-story'
 import { SceneryHopfieldStory } from './scenery-hopfield-story'
 import { SceneryGradientDescentStory } from './scenery-gradient-descent-story'
 import { SceneryWorkbenchStory } from './scenery-workbench-story'
-import { LiveComputationWorkbenchStory } from './live-computation-workbench-story'
-import { PlayCanvasArtifactPipelineStory } from './playcanvas-artifact-pipeline-story'
 import { LiveAppHostStory } from './live-app-host-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
@@ -212,6 +210,19 @@ import {
   ZigzagNotebookStory,
 } from './fixtures/presentation-notebook'
 import { ComposerGlassStory } from './composer-glass'
+
+// These workbenches register luma.gl 10 on globalThis. Loading either while
+// booting the shell stories prevents the face renderer from using luma.gl 9.
+const LiveComputationWorkbenchStory = lazy(() =>
+  import('./live-computation-workbench-story').then((module) => ({
+    default: module.LiveComputationWorkbenchStory,
+  })),
+)
+const PlayCanvasArtifactPipelineStory = lazy(() =>
+  import('./playcanvas-artifact-pipeline-story').then((module) => ({
+    default: module.PlayCanvasArtifactPipelineStory,
+  })),
+)
 
 // The table's settings route is not needed to boot every conversation fixture.
 const SettingsAiStory = lazy(() =>

@@ -65,10 +65,11 @@ export function scenarios(h) {
 
         await answer.getByRole('button', { name: 'Expand', exact: true }).click()
         const stage = page.locator('dialog[data-runtime-stage]')
-        const restore = stage.getByRole('button', { name: 'Restore', exact: true })
+        const restore = stage.getByRole('button', { name: 'Show conversation', exact: true })
         await restore.waitFor()
         const expanded = await stillRunning()
-        await host.getByRole('button', { name: 'Edit source', exact: true }).click()
+        await host.getByRole('button', { name: 'App actions', exact: true }).click()
+        await page.getByRole('menuitem', { name: 'Edit source', exact: true }).click()
         await host.getByRole('button', { name: 'Save source', exact: true }).waitFor()
         await host.getByRole('button', { name: 'Cancel edit', exact: true }).click()
         await restore.click()

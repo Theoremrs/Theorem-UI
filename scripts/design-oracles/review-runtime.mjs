@@ -292,6 +292,21 @@ const assertDomIdentity = () =>
     draft: editor.textContent,
     selection: window.getSelection()?.toString() ?? '',
   }))
+const addSourceNote = () =>
+  page.evaluate(async () => {
+    const { useComposerReferences } =
+      await import('/src/components/chat/composer-references.tsx')
+    useComposerReferences.getState().add({
+      label: 'Source note',
+      location: {
+        resource: {
+          kind: 'file',
+          workspaceId: 'story-workspace',
+          path: 'notes/source.md',
+        },
+      },
+    })
+  })
 const attach = async () => {
   const chooser = page.waitForEvent('filechooser')
   await control('Add Attachment').click()
@@ -371,14 +386,7 @@ try {
 
   await input.fill('Draft with a file and source')
   await attach()
-  await page.evaluate(async () => {
-    const { useComposerReferences } =
-      await import('/src/components/chat/composer-references.tsx')
-    useComposerReferences.getState().add({
-      label: 'Source note',
-      location: { resource: { kind: 'file', path: 'notes/source.md' } },
-    })
-  })
+  await addSourceNote()
   const reference = page.getByRole('button', {
     name: 'Remove Source note',
     exact: true,
@@ -511,14 +519,7 @@ try {
       (await assertDomIdentity()).draft === 'Use the short version',
     { first, second },
   )
-  await page.evaluate(async () => {
-    const { useComposerReferences } =
-      await import('/src/components/chat/composer-references.tsx')
-    useComposerReferences.getState().add({
-      label: 'Source note',
-      location: { resource: { kind: 'file', path: 'notes/source.md' } },
-    })
-  })
+  await addSourceNote()
   await control('Send to current response').click()
   await page
     .getByText('This response can take text only.', { exact: false })

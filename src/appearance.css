@@ -505,7 +505,16 @@
 }
 .appearance-composer-track .appearance-composer-box {
   gap: calc(var(--appearance-editor-toolbar-gap) * var(--composer-scale));
-  padding: calc(var(--appearance-composer-padding) * var(--composer-scale));
+  --composer-scaled-padding: calc(
+    var(--appearance-composer-padding) * var(--composer-scale)
+  );
+  /* On narrow tracks the shell reaches the page edge. Keep the editor
+     aligned with the reply by reserving only the available side gutter. */
+  padding-block: var(--composer-scaled-padding);
+  padding-inline: min(
+    var(--composer-scaled-padding),
+    var(--appearance-track-side) - var(--appearance-border)
+  );
   border-radius: calc(
     var(--appearance-radius-composer) * var(--composer-scale)
   );
