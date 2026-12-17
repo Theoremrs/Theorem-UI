@@ -7,7 +7,7 @@ import {
   test,
 } from 'bun:test'
 import { installFakeTheorem } from '@/stories/fake-theorem'
-import { bootstrap } from './client'
+import { bootstrap, isGuestSessionActive } from './client'
 import {
   IMMERSIVE_PUBLICATION_SCHEMA,
   ImmersivePublicationError,
@@ -194,6 +194,42 @@ async function record(seen: Array<Seen>, request: Request) {
     body: raw ? JSON.parse(raw) : undefined,
   })
 }
+
+test('a late account or identity-free refresh cannot widen a guest composer', async () => {
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let count = 0
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': async () => {
+      const turn = ++count
+      if (turn === 1) {
+        started.resolve()
+        await release.promise
+      }
+      if (turn === 3) return { csrfToken: 'refresh-only' }
+      return {
+        ...BOOTSTRAP['GET /api/chat/v1/bootstrap'](),
+        principalId: turn === 2 ? 'guest:study' : 'alice',
+      }
+    },
+  })
+  try {
+    const oldAccount = bootstrap(true)
+    await started.promise
+    await bootstrap(true)
+    expect(isGuestSessionActive()).toBe(true)
+    release.resolve()
+    await oldAccount
+    expect(isGuestSessionActive()).toBe(true)
+    await bootstrap(true)
+    expect(isGuestSessionActive()).toBe(true)
+    await bootstrap(true)
+    expect(isGuestSessionActive()).toBe(false)
+  } finally {
+    release.resolve()
+    restore()
+  }
+})
 
 describe('the owner client (C2 owner routes)', () => {
   beforeEach(async () => {

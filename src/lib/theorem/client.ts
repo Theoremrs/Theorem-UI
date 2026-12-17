@@ -31,6 +31,7 @@ export function isGuestSessionActive() {
 }
 
 export function setGuestSessionActive(active: boolean) {
+  if (active !== guestSessionActive) bootstrapPromise = undefined
   guestSessionActive = active
 }
 
@@ -172,16 +173,20 @@ let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   if (force || !bootstrapPromise) {
-    bootstrapPromise = theorem()
+    const pending: Promise<Theorem.Bootstrap> = theorem()
       .session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
       .then((session) => {
-        guestSessionActive = session.principalId.startsWith('guest:')
+        // A forced refresh or admission can replace this request in flight.
+        // Only a current, identified session can change the page's capabilities.
+        if (bootstrapPromise === pending && session.principalId)
+          guestSessionActive = session.principalId.startsWith('guest:')
         return session
       })
       .catch((error: unknown) => {
-        bootstrapPromise = undefined
+        if (bootstrapPromise === pending) bootstrapPromise = undefined
         throw error
       })
+    bootstrapPromise = pending
   }
   return bootstrapPromise
 }
