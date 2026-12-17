@@ -584,4 +584,31 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
         .autoFollowMarginPx,
     ).toBe(144)
   })
+
+  test('C13-03: changing a role size keeps its typeface inherited, so a later Human change still reaches the draft', async () => {
+    useCustomizeUi.setState({ activeGroup: 'type', showAdvanced: true })
+    const { container } = await render(<AppearanceEditorControls />)
+    const size = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Open composer draft size rem"]',
+    )!
+    expect(size).not.toBeNull()
+    await setInputValue(size, '1.125')
+    act(() => {
+      useAppearance.getState().commitPreview()
+    })
+    const draftAfterSize = () =>
+      resolveAppearance(useAppearance.getState().committedSelection).cdfProfile!
+        .typographyHierarchy!.leaves.draft
+    expect(draftAfterSize().sizeRem).toBe(1.125)
+    expect(draftAfterSize().binding?.family).toBeUndefined()
+
+    act(() => useAppearance.getState().setTypographyParent('human', 'Inter'))
+    expect(draftAfterSize().effectiveFamily).toBe('Inter')
+    expect(draftAfterSize().sizeRem).toBe(1.125)
+    // The sent message follows Human too; the draft did not freeze it.
+    expect(
+      resolveAppearance(useAppearance.getState().committedSelection).cdfProfile!
+        .typographyHierarchy!.leaves.sent.effectiveFamily,
+    ).toBe('Inter')
+  })
 })

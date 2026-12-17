@@ -753,6 +753,8 @@ export type ResolvedTypographyRoleSummary = {
   weight: number
   trackingEm: number
   capability: ReturnType<typeof inspectFontCapability>
+  /** The stored binding for this role, if any: a metric edit keeps its family source and other metrics. */
+  binding?: TypographyLeafOverride
 }
 
 export type ParentUsageSummary = {
@@ -931,6 +933,7 @@ export function resolveTypographyHierarchy(
       weight: updatedPrimary.weight,
       trackingEm: updatedPrimary.trackingEm,
       capability: cap,
+      ...(entry ? { binding: entry } : {}),
     }
   }
 

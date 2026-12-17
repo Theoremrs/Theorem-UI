@@ -1935,23 +1935,21 @@ export function AppearanceEditorControls({
                     const selectValue =
                       summary.mode === 'link'
                         ? `link:${summary.inheritedFrom}`
-                        : summary.mode === 'override'
+                        : summary.binding?.family
                           ? `override:${summary.effectiveFamily}`
                           : 'inherit'
 
+                    // Change only this metric. The role keeps where its
+                    // typeface comes from (inherited, linked or chosen) and
+                    // its other metrics keep following their parents.
                     const updateMetric = (
                       metricPatch: Partial<TypographyLeafOverride>,
                     ) => {
+                      const binding = summary.binding
                       applyTypographyLeafRole(leaf, {
+                        ...binding,
                         mode:
-                          summary.mode === 'link' ? 'link' : 'override',
-                        ...(summary.mode === 'link'
-                          ? { linkedTo: summary.inheritedFrom }
-                          : { family: summary.effectiveFamily }),
-                        sizeRem: summary.sizeRem,
-                        weight: summary.weight,
-                        lineHeightRatio: summary.lineHeightRatio,
-                        trackingEm: summary.trackingEm,
+                          binding?.mode === 'link' ? 'link' : 'override',
                         ...metricPatch,
                       })
                     }
@@ -1987,12 +1985,18 @@ export function AppearanceEditorControls({
                                   const target = v.slice(
                                     5,
                                   ) as TypographyLeafOverride['linkedTo']
+                                  const { family: _f, linkedTo: _l, ...metrics } =
+                                    summary.binding ?? {}
                                   applyTypographyLeafRole(leaf, {
+                                    ...metrics,
                                     mode: 'link',
                                     linkedTo: target,
                                   })
                                 } else if (v.startsWith('override:')) {
+                                  const { family: _f, linkedTo: _l, ...metrics } =
+                                    summary.binding ?? {}
                                   applyTypographyLeafRole(leaf, {
+                                    ...metrics,
                                     mode: 'override',
                                     family: v.slice(9),
                                   })
@@ -2035,7 +2039,7 @@ export function AppearanceEditorControls({
                                 'Inter',
                                 'Paper Mono',
                               ].includes(summary.effectiveFamily) &&
-                              summary.mode === 'override' ? (
+                              summary.binding?.family ? (
                                 <option
                                   value={`override:${summary.effectiveFamily}`}
                                 >
