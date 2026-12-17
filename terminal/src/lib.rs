@@ -50,6 +50,7 @@ use tui_markdown::{Options, StyleSheet};
 use wasm_bindgen::prelude::*;
 
 mod activity;
+mod bar;
 mod blocks;
 mod cabinet;
 mod cabinet_panel;
@@ -61,6 +62,7 @@ mod theo;
 mod workbench;
 
 pub use activity::{ActivityHandle, mount_activity};
+pub use bar::{BarHandle, mount_bar};
 pub use cabinet::{CabinetHandle, mount_cabinet};
 pub use workbench::{WorkbenchHandle, mount_workbench};
 

@@ -55,24 +55,36 @@ struct Selected {
 }
 
 #[derive(Serialize, Default)]
-struct Bounds {
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
+pub(super) struct Bounds {
+    pub(super) x: f32,
+    pub(super) y: f32,
+    pub(super) width: f32,
+    pub(super) height: f32,
+}
+
+impl Bounds {
+    /// The CSS pixels `rect`'s cells cover, for cells `cell` wide and high.
+    pub(super) fn of(rect: Rect, (w, h): (f32, f32)) -> Self {
+        Bounds {
+            x: f32::from(rect.x) * w,
+            y: f32::from(rect.y) * h,
+            width: f32::from(rect.width) * w,
+            height: f32::from(rect.height) * h,
+        }
+    }
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Control {
-    action: String,
-    label: String,
-    group: &'static str,
-    row_key: Option<String>,
-    pressed: Option<bool>,
-    expanded: Option<bool>,
-    disabled: bool,
-    bounds: Bounds,
+pub(super) struct Control {
+    pub(super) action: String,
+    pub(super) label: String,
+    pub(super) group: &'static str,
+    pub(super) row_key: Option<String>,
+    pub(super) pressed: Option<bool>,
+    pub(super) expanded: Option<bool>,
+    pub(super) disabled: bool,
+    pub(super) bounds: Bounds,
 }
 
 #[derive(Serialize, Default)]
@@ -93,13 +105,7 @@ struct Paint<'a, 'b> {
 
 impl Paint<'_, '_> {
     fn bounds(&self, rect: Rect) -> Bounds {
-        let (w, h) = self.cell;
-        Bounds {
-            x: f32::from(rect.x) * w,
-            y: f32::from(rect.y) * h,
-            width: f32::from(rect.width) * w,
-            height: f32::from(rect.height) * h,
-        }
+        Bounds::of(rect, self.cell)
     }
 
     fn text(&mut self, rect: Rect, text: &str, color: Color, bg: Color) {
@@ -129,7 +135,7 @@ impl Paint<'_, '_> {
     }
 }
 
-fn control(action: &str, label: &str, group: &'static str) -> Control {
+pub(super) fn control(action: &str, label: &str, group: &'static str) -> Control {
     Control {
         action: action.into(),
         label: label.into(),
@@ -144,7 +150,7 @@ fn control(action: &str, label: &str, group: &'static str) -> Control {
 
 /// A state's mark: shape and color both differ, so it reads without color (UI-01). The words
 /// stay in the page's accessible names.
-fn mark(theme: &Palette, tone: &str) -> Span<'static> {
+pub(super) fn mark(theme: &Palette, tone: &str) -> Span<'static> {
     let (glyph, color) = match tone {
         "active" => ("●", theme.sage),
         "waiting" => ("◐", theme.gold),
@@ -156,7 +162,7 @@ fn mark(theme: &Palette, tone: &str) -> Span<'static> {
 }
 
 /// The cells a single-line label takes.
-fn cells(text: &str) -> u16 {
+pub(super) fn cells(text: &str) -> u16 {
     u16::try_from(Line::raw(text).width()).unwrap_or(u16::MAX)
 }
 
