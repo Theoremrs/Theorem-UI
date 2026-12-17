@@ -1454,6 +1454,7 @@ export function CrmTable({
                                       field={field}
                                       value={value}
                                       tabIndex={-1}
+                                      suggestions
                                       onOpenRelated={(target, id) =>
                                         void openRecord(target, id)
                                       }
