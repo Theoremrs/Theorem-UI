@@ -611,4 +611,32 @@ describe('CDF 1.3 Review Steps 1–3: Persistence/Concurrency, 4 Scopes & All 36
         .typographyHierarchy!.leaves.sent.effectiveFamily,
     ).toBe('Inter')
   })
+
+  test('C13-03: the composer Draft typeface changes the draft only, and picking the sent face relinks it', async () => {
+    useCustomizeUi.setState({ targetId: 'composer' })
+    const { container } = await render(<AppearanceEditorControls compact />)
+    const section = container.querySelector('[data-contextual-target-controls="composer"]')!
+    const faces = () =>
+      [...section.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].filter(
+        (b) => b.closest('div.grid') && /^Aa/.test(b.textContent ?? ''),
+      )
+    const pick = async (family: string) => {
+      const button = faces().find((b) => b.textContent?.includes(family))!
+      expect(button).toBeDefined()
+      await click(button)
+      act(() => {
+        useAppearance.getState().commitPreview()
+      })
+    }
+    const leaves = () =>
+      resolveAppearance(useAppearance.getState().committedSelection).cdfProfile!
+        .typographyHierarchy!.leaves
+    await pick('Inter')
+    expect(leaves().draft.effectiveFamily).toBe('Inter')
+    expect(leaves().sent.effectiveFamily).toBe('Manrope')
+    await pick('Manrope')
+    expect(leaves().draft.binding).toBeUndefined()
+    act(() => useAppearance.getState().setTypographyParent('human', 'Inter'))
+    expect(leaves().draft.effectiveFamily).toBe('Inter')
+  })
 })

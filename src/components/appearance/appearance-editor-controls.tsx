@@ -1171,24 +1171,45 @@ export function AppearanceEditorControls({
               <div className="flex flex-col gap-1.5">
                 <ControlRowHeader
                   title="Draft typeface"
-                  inspectId="type.humanFamily"
+                  description={
+                    typo.leaves.draft.binding?.family
+                      ? `Only the draft. Sent messages stay in ${typo.parentFamilies.human}.`
+                      : `Follows sent messages (${typo.parentFamilies.human}). A choice here changes only the draft.`
+                  }
+                  inspectId="type.roles"
                   onInspect={handleInspect}
-                  resetPath="typography.humanFamily"
+                  resetPath="typography.roles.draft"
                   scope={activeScope}
                   onBeforeMutate={ensurePreview}
                 />
                 <div className="grid grid-cols-3 gap-1.5">
                   {FONT_CHOICES_SANS.map((c) => {
-                    const active = typo.parentFamilies.human === c
+                    const draft = typo.leaves.draft
+                    const active = draft.effectiveFamily === c
                     const stack =
                       FONT_SPECIMEN_STACKS[c] ??
                       resolveFontFamilyStack(c, 'sans').join(', ')
+                    // The draft alone (C13-03 draft-only override). Picking
+                    // the sent messages' face relinks it, keeping metrics.
+                    const chooseDraftFace = () => {
+                      const { family: _f, linkedTo: _l, mode: _m, ...metrics } =
+                        draft.binding ?? {}
+                      const follows = c === typo.parentFamilies.human
+                      applyTypographyLeafRole(
+                        'draft',
+                        follows
+                          ? Object.keys(metrics).length > 0
+                            ? { ...metrics, mode: 'override' }
+                            : null
+                          : { ...metrics, mode: 'override', family: c },
+                      )
+                    }
                     return (
                       <button
                         key={c}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => applyTypographyParent('human', c)}
+                        onClick={chooseDraftFace}
                         style={{ fontFamily: stack }}
                         className={`flex flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left transition-colors ${
                           active
