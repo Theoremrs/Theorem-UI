@@ -153,6 +153,28 @@ const isMenuKey = (event: KeyboardEvent) =>
  * under the event; when it names nothing, the browser's own menu stays.
  * A handled event goes no further, so an outer surface never opens a second.
  */
+const BROWSER_MENU_TARGETS =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), a[href], img, video, audio'
+const CONTROL_TARGETS = 'button, [role="button"], [role="menuitem"], [role="tab"]'
+
+/**
+ * Whether a right-click here belongs to the browser's own menu (W06: ordinary
+ * text keeps it): a draft or field (spellcheck, paste), a link, media, a
+ * selection to copy, or a run of text. A surface-wide handler such as
+ * Customize this answers only the chrome around them.
+ */
+export function keepsBrowserMenu(element: Element): boolean {
+  if (element.closest(BROWSER_MENU_TARGETS)) return true
+  const selection =
+    typeof window === 'undefined' ? null : window.getSelection()
+  if (selection && !selection.isCollapsed && selection.toString().trim())
+    return true
+  if (element.closest(CONTROL_TARGETS)) return false
+  for (const node of element.childNodes)
+    if (node.nodeType === 3 && node.textContent?.trim()) return true
+  return false
+}
+
 export function contextMenuHandlers(
   resolve: (element: Element) => ContextTarget | undefined,
 ) {

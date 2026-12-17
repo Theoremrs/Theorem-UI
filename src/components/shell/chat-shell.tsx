@@ -5,7 +5,10 @@ import { useParams } from '@tanstack/react-router'
 import { AgentComposer } from '@/components/canvas/agent-composer'
 import { CustomizeInspectorHost } from '@/components/appearance/customize-inspector'
 import { ThemeFieldBackdrop } from '@/components/appearance/theme-field-backdrop'
-import { contextMenuHandlers } from '@/components/context-actions/context-actions'
+import {
+  contextMenuHandlers,
+  keepsBrowserMenu,
+} from '@/components/context-actions/context-actions'
 import { ContextActionsMenu } from '@/components/context-actions/context-menu'
 import { ContextPanel } from './sidebar'
 import { DockShell } from './dock'
@@ -694,15 +697,13 @@ const shellSurfaceContextHandlers = contextMenuHandlers((element) => {
   if (element.closest('[data-customize-dock], [data-context-actions]')) {
     return undefined
   }
-  const selectedText =
-    typeof window !== 'undefined'
-      ? window.getSelection()?.toString().trim() || undefined
-      : undefined
+  // Drafts, fields, links, media, selections and text keep the browser's
+  // menu; Customize this answers the chrome around them (and the palette).
+  if (keepsBrowserMenu(element)) return undefined
   return {
     origin: 'surface',
     sources: [],
     records: [],
-    quote: selectedText,
     domElement: element,
   }
 })
