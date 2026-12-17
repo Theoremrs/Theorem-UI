@@ -1370,9 +1370,7 @@
    - light: the narrow reflection on the curve facing the light; sheen: a
      broad one over the whole curve;
    - stroke, shade: the contour, lit and shaded;
-   - show: how far the body thins over the element's own backdrop blur
-     (--liquid-see-blur), so the conversation behind shows through softened;
-     0 is a closed pane.
+   - show: how much of the blurred scene remains under the WebGL tint.
    Separation from what is behind is the element's own, in CSS: a hairline
    ring and a contact and an ambient shadow (--liquid-elevation). The pane's
    ink steps up a shade (--glass-ink-*), since what shows through it is
@@ -1594,10 +1592,8 @@
     --foreground: var(--glass-ink);
     --muted-foreground: var(--glass-ink-muted);
     background-color: transparent;
-    /* What shows through the thinned body (--lg-show), the conversation
-       with the field, softened by the browser. */
-    -webkit-backdrop-filter: blur(var(--liquid-see-blur));
-    backdrop-filter: blur(var(--liquid-see-blur));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     border-color: transparent;
   }
 
@@ -3150,7 +3146,7 @@
 }
 
 .theorem-composer .milkdown .ProseMirror :is(p, li) {
-  line-height: 1.75rem;
+  line-height: inherit;
 }
 
 .theorem-composer .milkdown .crepe-placeholder::before {
@@ -3207,7 +3203,7 @@
   /* Two lines of room before anything is written, as the text area had. It
      grows without limit in the one workspace scroller, with no draft
      scrollbar of its own. */
-  min-block-size: 3em;
+  min-block-size: 2lh;
   max-block-size: none;
   overflow-y: visible;
   caret-color: var(--link);

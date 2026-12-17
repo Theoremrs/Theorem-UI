@@ -144,6 +144,16 @@ export function SurfaceOpticalLayer({
     el.dataset.requestedRadius = `${requested}`
     if (size.width > 0 && size.height > 0) {
       el.dataset.effectiveRadius = `${Number(cornerGeom.effectiveRadiiPx.topLeft.toFixed(2))}`
+      const { topLeft, topRight, bottomRight, bottomLeft } =
+        cornerGeom.effectiveRadiiPx
+      const radii = [topLeft, topRight, bottomRight, bottomLeft]
+      el.dataset.effectiveRadii = radii.join(' ')
+      if (cornerRecipe.perCorner)
+        el.style.setProperty(
+          '--cdf-radii',
+          radii.map((r) => r + 'px').join(' '),
+        )
+      else el.style.removeProperty('--cdf-radii')
       if (cornerGeom.clampedBySize) el.dataset.cornerClamped = 'true'
       else delete el.dataset.cornerClamped
     } else if (requested === 0) {
@@ -159,8 +169,8 @@ export function SurfaceOpticalLayer({
     size.width > 2 &&
     size.height > 2 &&
     ((cornerRecipe.shape === 'squircle' &&
-      cornerRecipe.radiusPx > 0 &&
-      !nativeCornerShape) ||
+      (cornerRecipe.radiusPx > 0 || Boolean(cornerRecipe.perCorner)) &&
+      (!nativeCornerShape || cornerRecipe.exponent !== 4)) ||
       opticalDiagnostic === 'silhouette')
 
   const outerPath = useMemo(() => {

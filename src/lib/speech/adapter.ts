@@ -36,7 +36,7 @@ export type Sound = {
   play: (stream: Stream, options: { signal: AbortSignal }) => Playback
   /** Makes it ready to sound, while the press that asked is still being handled. */
   wake?: () => void
-  /** Optional monotonic audio playback clock in seconds (defaults to performance clock). */
+  /** Optional monotonic audio playback clock in seconds (defaults to scheduled audio time). */
   clock?: SpeechPlaybackClock
 }
 
@@ -174,6 +174,7 @@ export function speechAdapter(
           let pendingSeekSegment: number | null = null
           let pendingSeekStartSec = 0
           let activePlayingSegment: number | null = null
+          let audioPosition = () => 0
           const activeProvider = provider()
 
           sessionRevision = useSpeechHighlightStore.getState().startSession({
@@ -182,7 +183,7 @@ export function speechAdapter(
             playbackRate: currentRate,
             hasGenuineWordMarks: Boolean(activeProvider.supportsWordMarks),
             emphasis: settings.emphasis,
-            clock: sound.clock,
+            clock: sound.clock ?? { nowSec: () => audioPosition() },
             callbacks: {
               onRateChange: (nextRate) => {
                 if (Math.abs(nextRate - currentRate) < 1e-3) return
@@ -342,6 +343,7 @@ export function speechAdapter(
               },
               { signal: localAbort.signal },
             )
+            audioPosition = playback.elapsedSec ?? (() => 0)
             const ending = await playback.done
             activePlayingSegment = null
 

@@ -70,6 +70,10 @@ import type {
 } from './customize-store'
 import { PropertyInspectPanel } from './property-inspect-panel'
 
+// Keep reading older profiles while presenting one name for the live pane.
+const materialChoices = MATERIALS.filter((m) => m !== 'liquid')
+const visibleMaterial = (value: Material) => value === 'liquid' ? 'glass' : value
+
 const FONT_CHOICES_SANS = ['IBM Plex Sans', 'Manrope', 'Inter'] as const
 
 const FONT_CHOICES_MONO = [
@@ -1115,13 +1119,13 @@ export function AppearanceEditorControls({
                   onBeforeMutate={ensurePreview}
                 />
                 <SegmentedControl size="sm" aria-label="Composer material">
-                  {MATERIALS.map((mat) => (
+                  {materialChoices.map((mat) => (
                     <SegmentedControlItem
                       key={mat}
                       size="sm"
-                      aria-pressed={appearance.materials.composer === mat}
+                      aria-pressed={visibleMaterial(appearance.materials.composer) === mat}
                       data-pressed={
-                        appearance.materials.composer === mat ? '' : undefined
+                        visibleMaterial(appearance.materials.composer) === mat ? '' : undefined
                       }
                       onClick={() =>
                         applyOverrides({
@@ -1296,13 +1300,13 @@ export function AppearanceEditorControls({
                   onBeforeMutate={ensurePreview}
                 />
                 <SegmentedControl size="sm" aria-label="Sidebar material">
-                  {MATERIALS.map((mat) => (
+                  {materialChoices.map((mat) => (
                     <SegmentedControlItem
                       key={mat}
                       size="sm"
-                      aria-pressed={appearance.materials.navigation === mat}
+                      aria-pressed={visibleMaterial(appearance.materials.navigation) === mat}
                       data-pressed={
-                        appearance.materials.navigation === mat ? '' : undefined
+                        visibleMaterial(appearance.materials.navigation) === mat ? '' : undefined
                       }
                       onClick={() =>
                         applyOverrides({
@@ -1410,13 +1414,13 @@ export function AppearanceEditorControls({
                   onBeforeMutate={ensurePreview}
                 />
                 <SegmentedControl size="sm" aria-label="Message bubble material">
-                  {MATERIALS.map((mat) => (
+                  {materialChoices.map((mat) => (
                     <SegmentedControlItem
                       key={mat}
                       size="sm"
-                      aria-pressed={appearance.materials['user-message'] === mat}
+                      aria-pressed={visibleMaterial(appearance.materials['user-message']) === mat}
                       data-pressed={
-                        appearance.materials['user-message'] === mat
+                        visibleMaterial(appearance.materials['user-message']) === mat
                           ? ''
                           : undefined
                       }
@@ -3556,13 +3560,13 @@ export function AppearanceEditorControls({
                     onBeforeMutate={ensurePreview}
                   />
                   <SegmentedControl size="sm" aria-label={label}>
-                    {MATERIALS.map((mat) => (
+                    {materialChoices.map((mat) => (
                       <SegmentedControlItem
                         key={mat}
                         size="sm"
-                        aria-pressed={appearance.materials[role] === mat}
+                        aria-pressed={visibleMaterial(appearance.materials[role]) === mat}
                         data-pressed={
-                          appearance.materials[role] === mat ? '' : undefined
+                          visibleMaterial(appearance.materials[role]) === mat ? '' : undefined
                         }
                         onClick={() =>
                           applyOverrides({
@@ -4417,6 +4421,7 @@ export function AppearanceEditorControls({
                       profile: activeRec,
                       resolved: appearance.cdfProfile,
                       format: exportFormat,
+                      personal: { preset, overrides, customProfiles },
                       customPalette: overrides.customPalette,
                       mode: (theme as 'light' | 'dark' | 'system') ?? 'system',
                     })
@@ -4432,7 +4437,7 @@ export function AppearanceEditorControls({
                 ? 'Replaces only the color palette (leaves fonts, materials, corners, motion, density and geometry untouched).'
                 : exportFormat === 'profile-only'
                   ? 'Imports and selects this design profile without overwriting unrelated device preferences.'
-                  : 'Full appearance backup: replaces preset, profile selection, personal overrides, custom palette and display mode.'}
+                  : 'Preview your saved styles, personal settings and display mode before restoring them.'}
             </p>
           </div>
 
@@ -4466,6 +4471,8 @@ export function AppearanceEditorControls({
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
+                variant="outline"
+                disabled={!importDraft.trim()}
                 onClick={() => {
                   let raw = importDraft
                   try {
@@ -4492,18 +4499,47 @@ export function AppearanceEditorControls({
                       )
                       return
                     }
+                    if (parsed?.format === 'full-backup') {
+                      try {
+                        const warnings = useAppearance
+                          .getState()
+                          .previewFullBackup(parsed)
+                        setImportStatus(
+                          [
+                            'Previewing backup. Save replaces your settings and personal profiles. Cancel keeps them.',
+                            ...warnings,
+                          ].join(' '),
+                        )
+                      } catch (error) {
+                        setImportStatus(
+                          'Could not restore this backup. ' +
+                            (error instanceof Error
+                              ? error.message
+                              : 'Invalid settings.'),
+                        )
+                      }
+                      return
+                    }
                     if (parsed?.profile) {
                       raw = JSON.stringify(parsed.profile)
+                      const id = parsed.profile.id
+                      if (
+                        typeof id === 'string' &&
+                        Object.hasOwn(allProfiles, id) &&
+                        JSON.stringify(allProfiles[id]) === raw
+                      ) {
+                        selectCdfProfile(id, activeScope)
+                        setImportStatus('Selected the matching saved style.')
+                        return
+                      }
                     }
                   } catch {
                     // Let importCdfProfile handle invalid JSON error cleanly
                   }
-                  const receipt = importCdfProfile(raw, {
-                    allowRevisionOverwrite: true,
-                  })
+                  const receipt = importCdfProfile(raw)
                   setImportStatus(
                     receipt.accepted
-                      ? `Imported profile "${receipt.profileId}" (${receipt.profileRevision}).`
+                      ? `Imported profile "${receipt.profileId}" (${receipt.profileRevision}). ${receipt.warnings?.join(' ') ?? ''}`
                       : `Import refused: ${receipt.rejectedReason}`,
                   )
                 }}

@@ -547,7 +547,18 @@ describe('useSpeechHighlightStore (playback clock, no-word-marks fallback, stale
     p2.textContent = 'Middle sentence.'
     const p3 = document.createElement('p')
     p3.textContent = 'Repeated sentence.'
-    container.append(p1, p2, p3)
+    // An unrelated identical string before the message defeats ordinal matching.
+    const unrelated = document.createElement('div')
+    unrelated.textContent = p1.textContent
+    for (const [node, start] of [
+      [p1, 0],
+      [p2, 20],
+      [p3, 38],
+    ] as const) {
+      node.dataset.speechStart = String(start)
+      node.dataset.speechEnd = String(start + node.textContent!.length)
+    }
+    container.append(unrelated, p1, p2, p3)
     document.body.appendChild(container)
 
     // Mock CSS.highlights and Highlight constructor in Happy DOM

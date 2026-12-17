@@ -217,6 +217,7 @@ export function CdfProfileScope({
           'data-density': profile.density,
           'data-corner-shape': profile.cornerShape,
         }
+    dataAttributes['data-cdf-scope'] = ''
     if (effWorkspaceId) dataAttributes['data-cdf-workspace-id'] = effWorkspaceId
     if (effSurfaceFamily)
       dataAttributes['data-cdf-surface-family'] = effSurfaceFamily
@@ -253,7 +254,6 @@ export function CdfProfileScope({
         value={resolvedAppearance ?? rootAppearance}
       >
         <div
-          data-cdf-scope=""
           {...scope.dataAttributes}
           style={wrapperStyle}
           className={className}

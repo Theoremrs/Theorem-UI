@@ -30,6 +30,7 @@ import {
 import type { CdfControlGroup } from './cdf/controls-registry'
 import { cornerShapeToExponent } from './cdf/color-material'
 import type { CornerRecipe, CornerShapeKind } from './cdf/color-material'
+import { inspectFontCapability } from './cdf/typography'
 import {
   BUILTIN_CDF_PROFILES,
   importCdfProfilePayload,
@@ -465,6 +466,12 @@ export type CornerRoleKey = (typeof cornerRoleKeys)[number]
 export const roleCornerOverrideSchema = z.strictObject({
   shape: cornerShapeSchema.optional(),
   radiusPx: z.number().min(0).max(48).optional(),
+  perCorner: z
+    .partialRecord(
+      z.enum(['topLeft', 'topRight', 'bottomRight', 'bottomLeft']),
+      z.number().min(0).max(48),
+    )
+    .optional(),
   exponent: z.number().min(2).max(12).optional(),
   borderPx: z.number().min(0).max(4).optional(),
 })
@@ -1040,8 +1047,7 @@ export function resolveAppearance(
       rk === 'composer'
         ? cdfProfile.composerRadiusPx
         : DEFAULT_ROLE_RADII_PX[rk]
-    const rRadius =
-      rShape === 'square' ? 0 : (roleOv?.radiusPx ?? baseRadius)
+    const rRadius = rShape === 'square' ? 0 : (roleOv?.radiusPx ?? baseRadius)
     const rExponent = cornerShapeToExponent(
       rShape,
       roleOv?.exponent ?? effective.corners?.exponent,
@@ -1050,6 +1056,7 @@ export function resolveAppearance(
     resolvedRoles[rk] = {
       shape: rShape,
       radiusPx: rRadius,
+      perCorner: roleOv?.perCorner,
       exponent: rExponent,
       borderPx: rBorder,
     }
@@ -1058,6 +1065,7 @@ export function resolveAppearance(
   const composerCornerRecipe: CornerRecipe = {
     shape: resolvedRoles.composer.shape,
     radiusPx: resolvedRoles.composer.radiusPx,
+    perCorner: resolvedRoles.composer.perCorner,
     exponent: resolvedRoles.composer.exponent,
   }
 
@@ -1068,8 +1076,7 @@ export function resolveAppearance(
   const sectionSpacing = effective.readingMeasure?.sectionSpacing ?? 1.25
   const listIndentEm = effective.readingMeasure?.listIndentEm ?? 1.5
   const codeWrapping = effective.readingMeasure?.codeWrapping ?? 'nowrap'
-  const diagramMaxWidthPx =
-    effective.readingMeasure?.diagramMaxWidthPx ?? 920
+  const diagramMaxWidthPx = effective.readingMeasure?.diagramMaxWidthPx ?? 920
 
   const geometry = {
     composerLineBudget:
@@ -1115,10 +1122,48 @@ export function resolveAppearance(
     codePolicy: effective.readingAloud?.codePolicy ?? ('summarize' as const),
   }
 
+  // The sheet and WebGL must sample the same palette-derived field. Explicit
+  // field choices (including a deliberately solid field) take precedence.
+  const paletteField = (mode: 'light' | 'dark'): ThemeFieldDescription => {
+    const field = cdfProfile.backgroundFields[mode]
+    if (
+      !customPalette ||
+      resolvedPalette !== 'custom' ||
+      fieldPresetId ||
+      customLightField ||
+      customDarkField ||
+      (field.kind !== 'legacy-vertical' && field.kind !== 'solid')
+    )
+      return field
+    const colors = customPalette[mode]
+    const from = colors['surface-neutral'] ?? field.solidColor
+    const edge = colors['surface-sidebar']
+    const shade =
+      edge && edge !== from
+        ? edge
+        : mode === 'dark'
+          ? from === '#000000'
+            ? '#191b20'
+            : '#000000'
+          : from === '#e5e8ec'
+            ? '#ffffff'
+            : '#e5e8ec'
+    return {
+      ...field,
+      kind: 'multistop-linear',
+      angleDeg: 180,
+      solidColor: from,
+      depth: 1,
+      stops: [
+        { position: 0, color: from },
+        { position: 1, color: shade },
+      ],
+    }
+  }
   const backgroundFields = {
     presetId: fieldPresetId ?? cdfProfile.backgroundFieldPreset,
-    light: applyDepth(customLightField ?? cdfProfile.backgroundFields.light),
-    dark: applyDepth(customDarkField ?? cdfProfile.backgroundFields.dark),
+    light: applyDepth(customLightField ?? paletteField('light')),
+    dark: applyDepth(customDarkField ?? paletteField('dark')),
   }
 
   return {
@@ -1567,6 +1612,7 @@ export interface AppearanceState extends AppearanceSelection {
   dismissConflictNotice: () => void
   dismissRejectedEdit: () => void
   /** Preview a light/dark/system mode as part of the open preview (undoable, saved only with it). */
+  previewFullBackup: (bundle: unknown) => string[]
   setPreviewThemeMode: (mode: AppearanceMode) => void
   clearCommittedThemeMode: () => void
 
@@ -2751,6 +2797,48 @@ function createAppearanceStore() {
       dismissConflictNotice: () => set({ conflictNotice: null }),
       dismissRejectedEdit: () => set({ rejectedEdit: null }),
 
+      previewFullBackup: (bundle) => {
+        const { personal, mode } = z.object({
+          bundleSchema: z.literal('theorem.cdf-export-bundle/1.3'),
+          format: z.literal('full-backup'),
+          personal: appearanceSelectionSchema.extend({customProfiles: z.record(z.string(), z.unknown())}),
+          mode: z.enum(['system','light','dark']),
+        }).parse(bundle)
+        const {preset, overrides} = personal
+        const profiles: Record<string,CdfProfileRecord> = {}
+        const pending = new Map(Object.entries(personal.customProfiles))
+        const warnings = new Set<string>()
+        while (pending.size) {
+          const before = pending.size
+          for (const [id, raw] of pending) {
+            const record = z.object({id:z.literal(id), parentId:z.string().optional()}).parse(raw)
+            if (record.parentId && pending.has(record.parentId)) continue
+            const {profile,receipt} = importCdfProfilePayload(JSON.stringify(raw), {...BUILTIN_CDF_PROFILES, ...profiles})
+            if (!profile || profile.id !== id || id in Object.prototype) throw new Error(receipt.rejectedReason ?? 'Invalid profile')
+            profiles[id] = profile
+            for (const message of receipt.warnings ?? []) warnings.add(message)
+            pending.delete(id)
+          }
+          if (before === pending.size) throw new Error('Circular profile ancestry')
+        }
+        if (overrides.cdfProfileId && !Object.hasOwn({...BUILTIN_CDF_PROFILES,...profiles}, overrides.cdfProfileId)) throw new Error('Missing selected profile')
+        const resolved = resolveAppearance({preset, overrides}, profiles)
+        for (const leaf of Object.values(resolved.cdfProfile.typographyHierarchy.leaves)) {
+          if (!inspectFontCapability(leaf.effectiveFamily).known) warnings.add(`Check that “${leaf.effectiveFamily}” is installed on this device.`)
+        }
+        if (!get().previewTransaction) get().beginPreview()
+        set(state => {
+          const tx = state.previewTransaction!
+          return computeEffectiveView({
+            committedSelection: state.committedSelection, committedCustomProfiles: state.committedCustomProfiles,
+            environment: state.environment, safeMode: state.safeMode, activeWorkspaceId: state.activeWorkspaceId,
+            previewTransaction: {...tx, currentSnapshot:{preset,overrides,customProfiles:profiles,mode},
+              undoStack:[...tx.undoStack.slice(-29),tx.currentSnapshot],redoStack:[],compareWithSaved:false},
+          })
+        })
+        return [...warnings]
+      },
+
       setPreviewThemeMode: (mode) =>
         set((state) => {
           const tx = state.previewTransaction
@@ -2897,7 +2985,7 @@ function createAppearanceStore() {
         }
         const source = all[sourceProfileId]
         const cleanId = newId.trim()
-        if (!source || !cleanId || cleanId in BUILTIN_CDF_PROFILES)
+        if (!source || !cleanId || cleanId in all)
           return null
         const copy: CdfProfileRecord = {
           ...structuredClone(source),
@@ -3343,6 +3431,7 @@ export function appearanceScopeProperties(
   const tempo = appearance.motionPolicy.tempo
 
   const props: Record<string, string | undefined> = {
+    '--cdf-contrast-target': String(appearance.cdfProfile.proseTargetContrast),
     '--cdf-unit': `${appearance.cdfProfile.unitCssPx}px`,
     '--cdf-track-gap': `${appearance.cdfProfile.trackGapPx}px`,
     '--cdf-group-gap': `${appearance.cdfProfile.groupGapPx}px`,

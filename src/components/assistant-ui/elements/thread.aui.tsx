@@ -41,6 +41,7 @@ import { FaceSlot } from '@/components/face/face-mark'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { computeCalibratedMeasureCssPx } from '@/lib/cdf/typography'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { useComposerSurface } from '@/lib/surfaces'
@@ -361,6 +362,51 @@ const ThreadRoot: FC<{
   const unseen = useUnseenFrom(covered)
   const viewportRef = useRef<HTMLDivElement>(null)
   const viewport = useComposedRefs(viewportRef, unseen.ref)
+  const reading = useScopedAppearance()
+  useLayoutEffect(() => {
+    const track = viewportRef.current?.querySelector<HTMLElement>(
+      '[data-appearance-part="conversation-track"]',
+    )
+    if (!track || !window.CanvasRenderingContext2D) return
+    const ctx = document.createElement('canvas').getContext('2d')
+    if (!ctx) return
+    const measure = () => {
+      const style = getComputedStyle(track)
+      ctx.font = [
+        style.fontStyle,
+        style.fontWeight,
+        style.fontSize,
+        style.fontFamily,
+      ].join(' ')
+      const sample =
+        'The quick brown fox jumps over the lazy dog. A reading column adapts to the selected typeface.'
+      const advance =
+        ctx.measureText(sample).width / sample.length +
+        (parseFloat(style.letterSpacing) || 0)
+      if (!advance) return
+      const target =
+        reading.reading === 'custom'
+          ? reading.readingMeasure.customChars
+          : reading.reading === 'wide'
+            ? 100
+            : 80
+      // The track's CSS min() applies the available-width limit, including its gutters.
+      const width = computeCalibratedMeasureCssPx({
+        availableWidthCssPx: Infinity,
+        targetCharacters: target,
+        advancePerGraphemeCssPx: advance,
+      })
+      track.style.setProperty('--appearance-prose-measure', width + 'px')
+    }
+    measure()
+    document.fonts?.addEventListener('loadingdone', measure)
+    window.addEventListener('resize', measure)
+    return () => {
+      document.fonts?.removeEventListener('loadingdone', measure)
+      window.removeEventListener('resize', measure)
+      track.style.removeProperty('--appearance-prose-measure')
+    }
+  }, [reading])
   useAppearanceScrollAnchor(viewportRef)
   useSpeechAutoFollow(viewportRef)
   const surface = useComposerSurface()
@@ -1158,7 +1204,7 @@ const UserMessageBody: FC = () => {
   const live = useArrivedLive()
   const contentRef = useRef<HTMLDivElement>(null)
   const surface = useKitSurface()
-  useLiquidGlass(contentRef, material === 'liquid')
+  useLiquidGlass(contentRef, material === 'liquid' || material === 'glass')
   // C13-10: Send at final geometry with 130 ms opacity entry (no cross-column flight or spring overshoot).
   useLayoutEffect(() => {
     takeLaunch()
@@ -1193,8 +1239,10 @@ const UserMessageBody: FC = () => {
           {...appearancePair('primary', 'user-message')}
           className={cn(
             'appearance-surface aui-user-message-content relative text-ink min-w-0 border px-3.5 py-2 whitespace-pre-wrap wrap-break-word empty:hidden',
-            composerSurface(material),
-            material !== 'glass' && material !== 'liquid' && 'border-transparent',
+            composerSurface(material === 'glass' ? 'liquid' : material),
+            material !== 'glass' &&
+              material !== 'liquid' &&
+              'border-transparent',
           )}
         >
           <SurfaceOpticalLayer
@@ -1203,9 +1251,10 @@ const UserMessageBody: FC = () => {
             cornerRecipe={{
               shape: userCorner.shape,
               radiusPx: userCorner.radiusPx,
+              perCorner: userCorner.perCorner,
               exponent: userCorner.exponent,
             }}
-            borderPx={0}
+            borderPx={userCorner.borderPx}
           />
           <div className="relative z-10">
             <MessagePrimitive.Parts

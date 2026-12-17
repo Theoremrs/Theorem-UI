@@ -69,10 +69,11 @@ export function FloatingCard({
             material={liquid ? 'liquid' : material}
             cornerRecipe={{
               shape: navCorner.shape,
+              perCorner: navCorner.perCorner,
               radiusPx: navCorner.radiusPx,
               exponent: navCorner.exponent,
             }}
-            borderPx={0}
+            borderPx={navCorner.borderPx}
           />
           {/* Its menus are panes of its glass (glass/menu-glass). */}
           <MenuGlass surface="navigation">

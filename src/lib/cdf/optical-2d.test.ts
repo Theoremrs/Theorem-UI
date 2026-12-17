@@ -6,6 +6,9 @@ import type { MenuGlassSurface } from '@/components/glass/menu-glass'
 import { DEFAULT_APPEARANCE, useAppearance } from '@/lib/appearance'
 import { cleanup, render } from '../../../test/blocks/render'
 import {
+  BUILTIN_CDF_PROFILES,
+  exportPortableCdfProfileBundle,
+  importCdfProfilePayload,
   BUILTIN_THEME_FIELD_PRESETS,
   compositeLinearPremultiplied,
   compute2dContrastVeilGrid,
@@ -51,6 +54,70 @@ describe('CDF 1.3 Continuous 2D Spatial Optical Contrast Compensation (C13-07..0
 
   afterEach(async () => {
     await cleanup()
+  })
+
+  test('full backup round trips personal profiles, overrides and mode through one cancellable preview', () => {
+    const store = useAppearance.getState
+    const profile = store().duplicateProfile(
+      'theorem-calm-v13',
+      'personal-test',
+      'My profile',
+    )!
+    expect(profile).toBeTruthy()
+    store().setOverrides({
+      scales: { content: 1.15 },
+      corners: { roleCorners: { composer: { perCorner: { bottomLeft: 8 } } } },
+    })
+    const { preset, overrides, customProfiles, appearance } = store()
+    const bundle = JSON.parse(
+      JSON.stringify(
+        exportPortableCdfProfileBundle({
+          profile,
+          resolved: appearance.cdfProfile,
+          format: 'full-backup',
+          mode: 'dark',
+          personal: { preset, overrides, customProfiles },
+        }),
+      ),
+    )
+    resetAppearanceStore()
+    const before = store().committedSelection
+    store().previewFullBackup(bundle)
+    expect(store().committedSelection).toEqual(before)
+    expect(store().previewTransaction?.currentSnapshot.mode).toBe('dark')
+    expect(
+      store().appearance.corners.composerCornerRecipe.perCorner?.bottomLeft,
+    ).toBe(8)
+    store().cancelPreview()
+    expect(store().customProfiles).toEqual({})
+    expect(store().overrides).toEqual(before.overrides)
+    store().previewFullBackup(bundle)
+    expect(store().commitPreview()).toBe(true)
+    expect(store().committedSelection.overrides).toEqual(overrides)
+    expect(store().customProfiles[profile.id]?.label).toBe(profile.label)
+    expect(store().committedThemeMode).toBe('dark')
+    store().clearCommittedThemeMode()
+    expect(() =>
+      store().previewFullBackup({ ...bundle, personal: undefined }),
+    ).toThrow()
+    expect(store().previewTransaction).toBeNull()
+  })
+
+  test('imports warn about unbundled faces and refuse an existing id even at the same revision', () => {
+    const profile = {
+      ...BUILTIN_CDF_PROFILES['theorem-calm-v13']!,
+      id: 'new-profile',
+      values: { typography: { mainFamily: 'Unavailable Test Face' } },
+    }
+    const json = JSON.stringify(profile)
+    const result = importCdfProfilePayload(json)
+    expect(result.receipt.accepted).toBe(true)
+    expect(result.receipt.warnings?.join(' ')).toContain(
+      'Unavailable Test Face',
+    )
+    expect(
+      importCdfProfilePayload(json, { [profile.id]: profile }).receipt.accepted,
+    ).toBe(false)
   })
 
   test('upper-right hotspot repairs locally to >= 7:1 while preserving lower-right, upper-left, and lower-left translucency', () => {
@@ -332,11 +399,15 @@ describe('CDF 1.3 Continuous 2D Spatial Optical Contrast Compensation (C13-07..0
     expect(popupAfter.className).toBe('surface-paper')
   })
 
-  test('ThemeFieldBackdrop respects flat Calm and custom palette defaults unless overrides.backgroundField is explicitly set', async () => {
+  test('ThemeFieldBackdrop keeps Calm light flat and gives custom palettes depth unless explicitly overridden', async () => {
     // 1. Calm default (materials.canvas === 'flat', no overrides.backgroundField) -> no canvas paint
     useAppearance.getState().selectPreset('calm')
     const { container } = await render(
-      createElement('div', { className: 'sheet' }, createElement(ThemeFieldBackdrop)),
+      createElement(
+        'div',
+        { className: 'sheet' },
+        createElement(ThemeFieldBackdrop),
+      ),
     )
     expect(container.querySelector('[data-theme-field-canvas]')).toBeNull()
 
@@ -350,7 +421,7 @@ describe('CDF 1.3 Continuous 2D Spatial Optical Contrast Compensation (C13-07..0
       container.querySelector('[data-theme-field-canvas="obsidian-dual-lobe"]'),
     ).not.toBeNull()
 
-    // 3. Custom palette WITHOUT explicit backgroundField -> does NOT paint canvas
+    // 3. Custom palette derives light and dark ramps from its own colors
     await act(async () => {
       resetAppearanceStore()
       useAppearance.getState().selectPreset('expressive')
@@ -363,7 +434,13 @@ describe('CDF 1.3 Continuous 2D Spatial Optical Contrast Compensation (C13-07..0
         },
       })
     })
-    expect(container.querySelector('[data-theme-field-canvas]')).toBeNull()
+    expect(container.querySelector('[data-theme-field-canvas]')).not.toBeNull()
+    for (const mode of ['light', 'dark'] as const) {
+      const field = useAppearance.getState().appearance.backgroundFields[mode]
+      expect(sampleThemeFieldAt(field, 0.5, 0).cssHex).not.toBe(
+        sampleThemeFieldAt(field, 0.5, 1).cssHex,
+      )
+    }
 
     // 4. Custom palette WITH explicit backgroundField -> DOES paint canvas
     await act(async () => {
@@ -372,7 +449,9 @@ describe('CDF 1.3 Continuous 2D Spatial Optical Contrast Compensation (C13-07..0
       })
     })
     expect(
-      container.querySelector('[data-theme-field-canvas="porcelain-warm-field"]'),
+      container.querySelector(
+        '[data-theme-field-canvas="porcelain-warm-field"]',
+      ),
     ).not.toBeNull()
 
     // 5. Safe mode disables canvas painting even with explicit backgroundField

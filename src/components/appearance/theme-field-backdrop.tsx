@@ -79,17 +79,16 @@ export function ThemeFieldBackdrop() {
   // Paint canvas when not in safe mode:
   // - Respects a flat canvas the person chose, and Calm's flat light canvas; Calm's dark default keeps
   //   the sheet's field (appearance.css), so its depth and layered fields paint here too.
-  //   and Custom palette default unless `backgroundField` or a multi-lobe/multistop profile field is active.
+
   const needsCanvasPaint =
     !safeMode &&
     !(
       canvasMaterial === 'flat' &&
-      (appearance.canvasMaterialChosen || mode === 'light') &&
+      (appearance.canvasMaterialChosen || (mode === 'light' && palette !== 'custom')) &&
       !hasExplicitBgOverride &&
       !hasProfileLayeredField
     ) &&
-    !(palette === 'custom' && !hasExplicitBgOverride) &&
-    (hasExplicitBgOverride ||
+    (palette === 'custom' || hasExplicitBgOverride ||
       hasProfileLayeredField ||
       field.kind === 'solid' ||
       Math.abs(field.depth - 1) > 0.001)

@@ -383,13 +383,13 @@
    stops. Keep the whole shared canvas on that validated surface, including the
    dark-mode vignette. CSS aliases follow palette edits and mode changes; the
    scroll-responsive faint text uses the same validated secondary ink. */
-:root[data-palette='custom'] {
+:is(:root, [data-cdf-scope])[data-palette='custom'] {
   --surface-raised: var(--popover);
   --surface-frame: var(--surface-sidebar);
   --surface-rail: var(--surface-sidebar);
   --sheet-from: var(--surface-neutral);
-  --sheet-to: var(--surface-neutral);
-  --sheet-shade: var(--surface-neutral);
+  --sheet-to: var(--surface-sidebar);
+  --sheet-shade: var(--surface-sidebar);
   --ink-faint: var(--ink-muted);
   --ink-faint-top: var(--ink-muted);
   --ink-faint-bottom: var(--ink-muted);
@@ -678,7 +678,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--appearance-editor-toolbar-gap);
   padding: var(--appearance-composer-padding);
-  border-width: var(--appearance-border);
+  border-width: var(--appearance-border-composer, var(--appearance-border));
   border-radius: var(--appearance-radius-composer);
   --composer-radius: var(--appearance-radius-composer);
 }
@@ -2216,6 +2216,33 @@
 }
 
 /* Per-role corner radii, borders, and square/round/squircle bindings */
+[data-cdf-contour] {
+  --cdf-clip: none;
+  --cdf-radii: initial;
+}
+[data-cdf-contour='popover'] {
+  border-radius: var(--cdf-radii, var(--appearance-radius-popover));
+  border-width: var(--appearance-border-popover);
+}
+[data-cdf-contour='control'], button[data-appearance-radius-role='control'] {
+  border-radius: var(--cdf-radii, var(--appearance-radius-control));
+  border-width: var(--appearance-border-control);
+}
+[data-appearance-part='navigation'] {
+  border-width: var(--appearance-border-navigation);
+}
+[data-cdf-contour][data-corner-shape='squircle'] {
+  corner-shape: squircle;
+}
+[data-cdf-contour]:not(:focus-visible) {
+  clip-path: var(--cdf-clip, none);
+}
+[data-cdf-contour][style*='--cdf-clip']:not(:focus-visible) {
+  border-radius: 0;
+}
+[data-effective-radii][style*='--cdf-radii']:not([style*='--cdf-clip']) {
+  border-radius: var(--cdf-radii);
+}
 [data-appearance-part='popover'] {
   border-radius: var(--appearance-radius-popover, var(--radius-lg));
   border-width: var(--appearance-border-popover, var(--appearance-border));
@@ -2308,15 +2335,15 @@
    contour (surface-optical-veil.tsx), its ring and shadows are drawn again
    around it, and its blur sits in `[data-squircle-liquid-backdrop]` outside
    the clip. */
-.surface-liquid[data-liquid='live'][data-liquid-see='none'] {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+.surface-liquid[data-liquid='live'] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 [data-squircle-liquid-backdrop] {
   display: block;
 }
-.surface-liquid[data-liquid-see='none'] > [data-squircle-liquid-backdrop],
+[data-squircle-liquid-backdrop]:has(+ [data-liquid='live']),
 :root[data-cdf-optical-diagnostic='neither'] [data-squircle-liquid-backdrop],
 :root[data-cdf-optical-diagnostic='webgl-only'] [data-squircle-liquid-backdrop],
 :root[data-cdf-optical-diagnostic='silhouette'] [data-squircle-liquid-backdrop] {
@@ -2394,6 +2421,7 @@
   .milkdown
   .ProseMirror
   :is(h1, h2, h3, h4, h5, h6),
+.theorem-composer.note-engine.theorem-note .theorem-composer-engine [data-kind='heading'][data-level],
 .theorem-composer .ce-header {
   font: var(--recipe-composer-heading, 600 1.0625rem / 1.4117647059 var(--font-human));
   margin-block: 0.25rem 0.125rem;

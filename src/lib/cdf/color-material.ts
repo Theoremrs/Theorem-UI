@@ -533,6 +533,11 @@ export type LocalContrastRepairResult = {
   passesTarget: boolean
 }
 
+/** Linear luminance boundary shared by the CPU solver and live pane shader. */
+export function contrastBoundary(ink: number, target: number) {
+  return ink <= 0.18 ? target * (ink + 0.05) - 0.05 : (ink + 0.05) / target - 0.05
+}
+
 export function computeLocalContrastRepair(params: {
   foregroundEncodedSrgb: EncodedRgb
   backdropEncodedSrgb: EncodedRgb
@@ -551,7 +556,7 @@ export function computeLocalContrastRepair(params: {
   // Dark foreground uses a lighter veil; light foreground uses a darker veil.
   const direction: 'lighten' | 'darken' = F <= 0.18 ? 'lighten' : 'darken'
   const T =
-    direction === 'lighten' ? K * (F + 0.05) - 0.05 : (F + 0.05) / K - 0.05
+    contrastBoundary(F, K)
 
   let requiredAlpha = 0
   let infeasible = false

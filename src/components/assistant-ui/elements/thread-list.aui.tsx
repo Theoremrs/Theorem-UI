@@ -1,5 +1,7 @@
 "use client";
 
+import { useSmallContour } from '@/components/appearance/use-small-contour'
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import {
   threadDisplayTitle,
   useRecoveredSearchTitles,
@@ -554,6 +556,8 @@ const contextMenuItem =
  * its own.
  */
 export const ThreadListItem: FC = () => {
+  const popupContour = useSmallContour('popover')
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   const aui = useAui();
   const itemId = useAuiState((s) => s.threadListItem.id);
   const remoteId = useAuiState((s) => s.threadListItem.remoteId);
@@ -668,8 +672,12 @@ export const ThreadListItem: FC = () => {
               >
                 {origin && <OriginMark kind={origin.kind} />}
                 <ThreadDisplayTitle />
-                {origin && <span className="sr-only">, {originLabel[origin.kind]}</span>}
-                {status && <span className="sr-only">, {statusLabel[status]}</span>}
+                {origin && (
+                  <span className="sr-only">, {originLabel[origin.kind]}</span>
+                )}
+                {status && (
+                  <span className="sr-only">, {statusLabel[status]}</span>
+                )}
               </ThreadListItemPrimitive.Trigger>
               {hasChildren && (
                 <Collapsible.Trigger
@@ -708,6 +716,10 @@ export const ThreadListItem: FC = () => {
           <ContextMenu.Positioner className="z-50">
             {/* Focus stays put on close, so a rename's field keeps it. */}
             <ContextMenu.Popup
+              ref={popupContour}
+              {...dataAttributes}
+              style={scopeStyle}
+              data-surface-role="popover"
               finalFocus={false}
               className="bg-popover text-popover-foreground shadow-popover border-separator min-w-36 origin-(--transform-origin) rounded-lg border p-1 outline-none transition-[opacity,scale] duration-100 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0"
             >

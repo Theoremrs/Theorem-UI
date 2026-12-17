@@ -213,7 +213,7 @@ function findDomRangeForCue(
 ): { range: Range | null; block: HTMLElement | null } {
   if (cue.blockKind === 'mermaid') {
     const diagrams = container.querySelectorAll<HTMLElement>(
-      '[data-mermaid-diagram], [data-slot="mermaid-diagram"]',
+      '[data-mermaid-diagram]',
     )
     const occurrence = countPriorBlockKind(segments, cue)
     const block = diagrams[occurrence] ?? diagrams[0] ?? container
@@ -229,12 +229,45 @@ function findDomRangeForCue(
     return { range: null, block }
   }
 
+  // Use Markdown source intervals before considering legacy, unannotated DOM.
+  const runs = container.querySelectorAll<HTMLElement>(
+    '[data-speech-start][data-speech-end]',
+  )
+  if (runs.length) {
+    const overlapping = Array.from(runs).filter(
+      (run) =>
+        Number(run.dataset.speechStart) < cue.sourceEnd &&
+        Number(run.dataset.speechEnd) > cue.sourceStart,
+    )
+    const first = overlapping[0]
+    const last = overlapping.at(-1)
+    if (first?.firstChild?.nodeType === 3 && last?.firstChild?.nodeType === 3) {
+      const range = document.createRange()
+      const offset = (run: HTMLElement, pos: number) =>
+        Math.min(
+          run.firstChild?.textContent?.length ?? 0,
+          Math.max(0, pos - Number(run.dataset.speechStart)),
+        )
+      range.setStart(first.firstChild, offset(first, cue.sourceStart))
+      range.setEnd(last.firstChild, offset(last, cue.sourceEnd))
+      if (!range.collapsed)
+        return {
+          range,
+          block: first.closest<HTMLElement>('p,li,h1,h2,h3,h4,h5,h6') ?? first,
+        }
+    }
+    return { range: null, block: first ?? container }
+  }
+
   // Collect visible text nodes along with collapsed character offsets.
   if (typeof document.createTreeWalker !== 'function') {
     return { range: null, block: container }
   }
 
-  const walker = document.createTreeWalker(container, 4 /* NodeFilter.SHOW_TEXT */)
+  const walker = document.createTreeWalker(
+    container,
+    4 /* NodeFilter.SHOW_TEXT */,
+  )
   const textNodes: Array<{
     node: Text
     flatStart: number
@@ -304,7 +337,10 @@ function findDomRangeForCue(
   if (matchIdx === -1) {
     const candidates = [
       needle.endsWith('.') ? needle.slice(0, -1) : '',
-      needle.replace(/\ba link\b/gi, '').replace(/\s+/g, ' ').trim(),
+      needle
+        .replace(/\ba link\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim(),
       needle.split(/\s+/).slice(0, 6).join(' '),
     ].filter((cand) => cand.length >= 3)
 
@@ -331,7 +367,11 @@ function findDomRangeForCue(
   let endEntry: { node: Text; offset: number } | null = null
 
   for (const entry of textNodes) {
-    if (!startEntry && matchIdx >= entry.flatStart && matchIdx < entry.flatEnd) {
+    if (
+      !startEntry &&
+      matchIdx >= entry.flatStart &&
+      matchIdx < entry.flatEnd
+    ) {
       const localOffset = entry.offsets[matchIdx - entry.flatStart] ?? 0
       startEntry = { node: entry.node, offset: localOffset }
     }

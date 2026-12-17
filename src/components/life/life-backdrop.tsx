@@ -1,4 +1,5 @@
 // SOURCING: coss Toolbar with the app's TooltipIconButton for the visible pause/hide; textmode.js through mountLife; assistant-ui useAuiState for the working turn (as ide/follow reads it); ResizeObserver to keep the canvas at its box; MutationObserver on <html> to repaint when next-themes or the palette changes; Base UI context menu for the controls, styled as the thread list's
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { useAuiState } from '@assistant-ui/react'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
@@ -346,6 +347,7 @@ function useTurnPulses(game: LifeGame | undefined) {
 }
 
 function LifeMenu({ game }: { game: LifeGame | undefined }) {
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   const { playing, brush, companion } = useLifeControls()
   const shown = useLifeShown()
   const { population, pace } = useLifeCounts()
@@ -355,7 +357,7 @@ function LifeMenu({ game }: { game: LifeGame | undefined }) {
   return (
     <ContextMenu.Portal>
       <ContextMenu.Positioner className="z-50">
-        <ContextMenu.Popup ref={attachGlass} className={cn('min-w-48', glassClass)}>
+        <ContextMenu.Popup {...dataAttributes} style={scopeStyle} data-surface-role="popover" ref={attachGlass} className={cn('min-w-48', glassClass)}>
           {game && (
             <>
               <ContextMenu.Group>
@@ -396,7 +398,7 @@ function LifeMenu({ game }: { game: LifeGame | undefined }) {
                 </ContextMenu.SubmenuTrigger>
                 <ContextMenu.Portal>
                   <ContextMenu.Positioner className="z-50" alignOffset={-4}>
-                    <ContextMenu.Popup ref={attachSubGlass} className={cn('min-w-48', subGlassClass)}>
+                    <ContextMenu.Popup {...dataAttributes} style={scopeStyle} data-surface-role="popover" ref={attachSubGlass} className={cn('min-w-48', subGlassClass)}>
                       <ContextMenu.RadioGroup
                         value={brush}
                         onValueChange={(value) => isBrush(value) && set({ brush: value })}

@@ -1,6 +1,8 @@
 // SOURCING: glass/liquid-glass (useLiquidGlass, the renderer the composer and the navigation panel run), the surface materials from lib/appearance, and a React context so the menus a surface opens follow it through their portals; a callback ref because Base UI and Floating UI mount a popup only while it is open, after the menu's own component has mounted.
 import { createContext, useContext, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useSmallContour } from '@/components/appearance/use-small-contour'
+import { useComposedRefs } from '@/lib/composition'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { useScopedCdfIdentity } from '@/components/ui/cdf-profile-scope'
 import { useAppearance, useSurfaceMaterial } from '@/lib/appearance'
@@ -64,7 +66,7 @@ export function useMenuGlass(surface?: MenuGlassSurface) {
   useLiquidGlass(ref, liquid)
 
   return {
-    attach: setNode,
+    attach: useComposedRefs<HTMLElement>(setNode, useSmallContour('popover')),
     material,
     className: liquid
       ? 'surface-liquid glass-menu'

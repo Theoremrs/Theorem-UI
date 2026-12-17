@@ -225,11 +225,12 @@ function describeControlResolution(
     case 'material.tuning': {
       const targetDef = CUSTOMIZE_TARGETS[useCustomizeUi.getState().targetId]
       const role = targetDef.surfaceRole
-      const reqMat = appearance.requestedMaterials[role]
-      const effMat = appearance.materials[role]
+      const label = (value: string) => value === 'liquid' ? 'glass' : value
+      const reqMat = label(appearance.requestedMaterials[role])
+      const effMat = label(appearance.materials[role])
       const matOrigin = profile.origins[`materials.${role}`]
       const matOv = overrides.materials as Record<string, string> | undefined
-      requestedValue = matOv?.[role] ?? reqMat
+      requestedValue = label(matOv?.[role] ?? reqMat)
       inheritedValue = appearance.preset === 'expressive' ? reqMat : 'flat'
       resolvedValue =
         control.id === 'material.tuning'
@@ -249,13 +250,9 @@ function describeControlResolution(
             : `materials.${role}`
       }
       rendererSupport =
-        effMat === 'liquid'
-          ? 'Refractive liquid glass with automatic local contrast protection and crisp text rendering.'
-          : effMat === 'glass'
-            ? env.backdropFilterSupported !== false
-              ? 'Soft frosted backdrop blur with automatic local contrast protection.'
-              : 'Backdrop blur unavailable on this display; adapted to a solid surface.'
-            : 'Solid or paper surface finish.'
+        effMat === 'glass'
+          ? 'WebGL glass adjusts tint for readability. Fallback surfaces use a fixed tint.'
+          : 'Solid or paper surface finish.'
 
       if (reqMat !== effMat) {
         const why = env.forcedColorsActive

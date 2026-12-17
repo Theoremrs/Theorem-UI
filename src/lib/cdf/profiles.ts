@@ -30,6 +30,7 @@ import {
   CDF12_FIXTURE_TYPE_RECIPES,
   CDF13_DEFAULT_TYPE_RECIPES,
   COMPAT_CURRENT_TYPE_RECIPES,
+  inspectFontCapability,
   breakTypographyLinkCycles,
   resolveTypographyHierarchy,
 } from './typography'
@@ -1322,6 +1323,18 @@ export function importCdfProfilePayload(
       values,
       relationships: parent.relationships,
     }
+    if (registry[migrated.id] && !options.allowRevisionOverwrite) {
+      return {
+        receipt: {
+          accepted: false,
+          migratedFromSchema: 'theorem-appearance/v1',
+          originalPayloadJson: rawJson,
+          preservedUnknownExtensions: [],
+          importedAtIso: now,
+          rejectedReason: 'This legacy style has already been imported.',
+        },
+      }
+    }
     return {
       profile: migrated,
       receipt: {
@@ -1405,12 +1418,11 @@ export function importCdfProfilePayload(
     }
   }
 
-  // Detect same profile ID with a different revision already in registry (`C13-04`).
+  // Even matching revisions may contain different personal settings.
   const existing = registry[obj.id]
   if (
     existing &&
-    existing.revision !== obj.revision &&
-    !options.allowRevisionOverwrite
+    (obj.id in BUILTIN_CDF_PROFILES || !options.allowRevisionOverwrite)
   ) {
     if (obj.id in BUILTIN_CDF_PROFILES) {
       return {
@@ -1486,12 +1498,23 @@ export function importCdfProfilePayload(
     extensions: extraExtensions,
   }
 
+  const warnings: string[] = []
   // Dry-run full resolution + relationship validation before accepting activation!
   try {
     const check = resolveCdfProfile({
       profileId: candidate.id,
       registry: { ...registry, [candidate.id]: candidate },
     })
+    for (const family of new Set(
+      Object.values(check.typographyHierarchy.leaves).map(
+        (leaf) => leaf.effectiveFamily,
+      ),
+    )) {
+      if (!inspectFontCapability(family).known)
+        warnings.push(
+          `“${family}” is not bundled. A fallback will be used if it is unavailable on this device.`,
+        )
+    }
     if (!check.relationships.canActivate) {
       return {
         receipt: {
@@ -1527,6 +1550,7 @@ export function importCdfProfilePayload(
       migratedFromSchema: String(obj.schema),
       originalPayloadJson: rawJson,
       profileId: candidate.id,
+      warnings,
       profileRevision: candidate.revision,
       preservedUnknownExtensions: Object.keys(extraExtensions),
       importedAtIso: now,
@@ -1600,9 +1624,16 @@ export function exportPortableCdfProfileBundle(params: {
   resolved: ResolvedCdfProfile
   format: 'profile-only' | 'palette-only' | 'full-backup'
   customPalette?: unknown
+  personal?: {
+    preset: string
+    overrides: unknown
+    customProfiles: Record<string, CdfProfileRecord>
+  }
   mode?: 'light' | 'dark' | 'system'
 }) {
   const { profile, resolved, format, customPalette, mode } = params
+  if (format === 'full-backup' && !params.personal)
+    throw new Error('Missing personal settings for full backup')
   const replacesDescription =
     format === 'palette-only'
       ? 'Replaces only the color palette (leaves fonts, materials, corners, motion, density and geometry untouched).'
@@ -1639,6 +1670,7 @@ export function exportPortableCdfProfileBundle(params: {
       format === 'palette-only' || format === 'full-backup'
         ? { selected: resolved.palette, customPalette }
         : undefined,
+    personal: format === 'full-backup' ? params.personal : undefined,
     mode: format === 'full-backup' ? (mode ?? 'system') : undefined,
     fontAssetIdentities: Object.values(
       resolved.typographyHierarchy.parentFamilies,

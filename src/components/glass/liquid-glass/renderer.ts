@@ -32,10 +32,9 @@ export interface Material {
   sheen: number
   stroke: number
   shade: number
-  /** How much of what lies behind shows through the body unchanged, 0 to 1:
-   *  the pane's own blur there is the browser's backdrop-filter, which sees
-   *  the conversation as well as the field. The rim stays the pane's. */
-  show: number
+  /** Linear background luminance limit for this pane’s foreground. */
+  boundary: number
+  lighten: boolean
 }
 
 /** What a pane sits on: the sheet's gradient and the field drawn over it. */
@@ -60,7 +59,7 @@ export interface Scene {
 export interface Pane {
   /** The pane's border box, in client pixels. */
   rect: DOMRect
-  radius: number
+  radii: number[]
   /** Superellipse corner exponent: 4 for squircle, 2 for circular round (C13-09). */
   cornerExponent?: number
   /** How far the bevel runs past each side, CSS pixels: left, top, right, bottom. */
@@ -109,7 +108,8 @@ const UNIFORMS = [
   'u_sheen',
   'u_stroke',
   'u_shade',
-  'u_show',
+  'u_boundary',
+  'u_lighten',
 ] as const
 
 type Uniforms = Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>
@@ -269,7 +269,7 @@ export class GlassRenderer {
     gl.uniform2f(u.u_size, width, height)
     gl.uniform2f(u.u_sceneSize, sceneWidth, sceneHeight)
     gl.uniform1f(u.u_margin, MARGIN)
-    gl.uniform1f(u.u_radius, pane.radius)
+    gl.uniform4fv(u.u_radius, pane.radii)
     gl.uniform1f(u.u_cornerExponent, pane.cornerExponent ?? 4)
     gl.uniform4f(u.u_extend, ...pane.extend)
     // In the shader's pane coordinates: the pane's centre at 0, y down the
@@ -303,7 +303,8 @@ export class GlassRenderer {
     gl.uniform1f(u.u_sheen, material.sheen)
     gl.uniform1f(u.u_stroke, material.stroke)
     gl.uniform1f(u.u_shade, material.shade)
-    gl.uniform1f(u.u_show, material.show)
+    gl.uniform1f(u.u_boundary, material.boundary)
+    gl.uniform1f(u.u_lighten, material.lighten ? 1 : 0)
     this.quadDraw(program)
     gl.activeTexture(gl.TEXTURE0)
 

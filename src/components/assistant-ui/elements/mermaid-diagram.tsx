@@ -1,5 +1,6 @@
 "use client";
 
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import type { renderMermaidSVG } from "beautiful-mermaid";
 import { Minus } from "lucide-react";
 import { Icon } from "@/components/icons";
@@ -482,6 +483,7 @@ type MermaidZoomProps = {
 };
 
 function MermaidZoom({ svg, children, extraActions }: MermaidZoomProps) {
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   const [isOpen, setIsOpen] = useState(false);
   const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -633,6 +635,8 @@ function MermaidZoom({ svg, children, extraActions }: MermaidZoomProps) {
         createPortal(
           <div
             ref={overlayRef}
+            {...dataAttributes}
+            style={scopeStyle}
             data-slot="mermaid-zoom-overlay"
             role="dialog"
             aria-modal="true"
@@ -708,11 +712,14 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({
   className,
   streaming = false,
 }) => {
-  const renderer = useRenderer();
-  const scopedApp = useScopedAppearance();
-  const [sourceOpen, setSourceOpen] = useState(false);
-  const themeKey = `${scopedApp.palette}:${scopedApp.preset}:${scopedApp.cdfProfileId}`;
-  const description = useMemo(() => describeMermaidDiagram(code), [code]);
+  // Reserve the same responsive viewport during loading and display. Very
+  // tall graphs scroll inside it and remain available at full size in Zoom.
+  const diagramHeight = `min(60vh, ${Math.max(10, Math.min(36, 6 + code.trim().split(/\n|;/).length * 2))}rem)`
+  const renderer = useRenderer()
+  const scopedApp = useScopedAppearance()
+  const [sourceOpen, setSourceOpen] = useState(false)
+  const themeKey = `${scopedApp.palette}:${scopedApp.preset}:${scopedApp.cdfProfileId}`
+  const description = useMemo(() => describeMermaidDiagram(code), [code])
   const result = useMemo(() => {
     if (renderer.error) return { svg: null, error: renderer.error };
     if (streaming || !renderer.render) return null;
@@ -723,17 +730,25 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({
       code,
       description.title,
       description.summary,
-    );
-  }, [renderer, streaming, code, themeKey, description.title, description.summary]);
+    )
+  }, [
+    renderer,
+    streaming,
+    code,
+    themeKey,
+    description.title,
+    description.summary,
+  ])
 
   if (!result) {
     return (
       <div
         data-mermaid-diagram=""
         data-slot="mermaid-skeleton"
+        style={{ height: diagramHeight }}
         aria-label="Rendering diagram"
         className={cn(
-          "aui-mermaid-skeleton bg-muted flex h-32 w-full max-w-(--cdf-diagram-max-width,57.5rem) animate-pulse items-center justify-center gap-3 rounded-b-lg p-4",
+          'aui-mermaid-skeleton bg-muted flex w-full max-w-(--cdf-diagram-max-width,57.5rem) animate-pulse items-center justify-center gap-3 rounded-b-lg p-4',
           className,
         )}
       >
@@ -793,6 +808,7 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({
       >
         <MermaidSvg
           data-slot="mermaid-diagram"
+          style={{ height: diagramHeight, overflow: 'auto' }}
           role="img"
           aria-label={description.summary}
           className={cn(
