@@ -511,7 +511,8 @@ export function AppearanceEditorControls({
   compact?: boolean
   showTargetJump?: boolean
 }) {
-  const { theme, resolvedTheme, setTheme } = useTheme()
+  const { theme, resolvedTheme } = useTheme()
+  const setPreviewThemeMode = useAppearance((s) => s.setPreviewThemeMode)
   const preset = useAppearance((s) => s.preset)
   const overrides = useAppearance((s) => s.overrides)
   const customProfiles = useAppearance((s) => s.customProfiles)
@@ -626,8 +627,6 @@ export function AppearanceEditorControls({
     return () => obs.disconnect()
   }, [resolvedTheme])
   // Remember pre-preview display mode (`next-themes`) so Cancel / Compare rolls it back cleanly!
-  const savedThemeBeforePreviewRef = useRef<string | undefined>(undefined)
-  const previewThemeCandidateRef = useRef<string | undefined>(undefined)
 
   const { isCopied, copyToClipboard } = useCopyToClipboard()
   const targetDef = CUSTOMIZE_TARGETS[targetId]
@@ -703,8 +702,6 @@ export function AppearanceEditorControls({
 
   const ensurePreview = () => {
     if (!useAppearance.getState().previewTransaction) {
-      savedThemeBeforePreviewRef.current = theme
-      previewThemeCandidateRef.current = undefined
       beginPreview()
     }
   }
@@ -888,50 +885,20 @@ export function AppearanceEditorControls({
               size="sm"
               variant="outline"
               aria-pressed={previewTx.compareWithSaved}
-              onClick={() => {
-                const nextCompare = !previewTx.compareWithSaved
-                setCompareWithSaved(nextCompare)
-                if (
-                  nextCompare &&
-                  savedThemeBeforePreviewRef.current &&
-                  previewThemeCandidateRef.current
-                ) {
-                  setTheme(savedThemeBeforePreviewRef.current)
-                } else if (
-                  !nextCompare &&
-                  previewThemeCandidateRef.current
-                ) {
-                  setTheme(previewThemeCandidateRef.current)
-                }
-              }}
+              onClick={() => setCompareWithSaved(!previewTx.compareWithSaved)}
             >
               {previewTx.compareWithSaved ? 'Preview' : 'Compare'}
             </Button>
             <Button
               size="sm"
               variant="outline"
-              onClick={() => {
-                if (
-                  savedThemeBeforePreviewRef.current &&
-                  previewThemeCandidateRef.current
-                ) {
-                  setTheme(savedThemeBeforePreviewRef.current)
-                }
-                savedThemeBeforePreviewRef.current = undefined
-                previewThemeCandidateRef.current = undefined
-                cancelPreview()
-              }}
+              onClick={cancelPreview}
             >
               Cancel
             </Button>
             <Button
               size="sm"
-              onClick={() => {
-                if (commitPreview()) {
-                  savedThemeBeforePreviewRef.current = undefined
-                  previewThemeCandidateRef.current = undefined
-                }
-              }}
+              onClick={() => commitPreview()}
             >
               Save
             </Button>
@@ -2388,12 +2355,10 @@ export function AppearanceEditorControls({
                       aria-pressed={theme === m}
                       data-pressed={theme === m ? '' : undefined}
                       onClick={() => {
+                        // Part of the preview: shown now, saved only with it
+                        // (PreviewThemeBridge in routes/__root).
                         ensurePreview()
-                        if (!savedThemeBeforePreviewRef.current) {
-                          savedThemeBeforePreviewRef.current = theme
-                        }
-                        previewThemeCandidateRef.current = m
-                        setTheme(m)
+                        setPreviewThemeMode(m)
                       }}
                     >
                       {m[0]!.toUpperCase() + m.slice(1)}

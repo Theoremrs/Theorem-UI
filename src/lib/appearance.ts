@@ -1521,6 +1521,11 @@ export interface AppearanceState extends AppearanceSelection {
   conflictNotice: ConcurrentCommitConflict | null
   /** Why the last edit was refused before it applied (C13-03), until the next accepted edit. */
   rejectedEdit: string | null
+  /**
+   * The light/dark/system mode a just-saved preview chose, for the theme
+   * bridge to write to next-themes' committed key, then clear.
+   */
+  committedThemeMode: AppearanceMode | null
   storageError: string | null
   safeMode: boolean
   agentProposals: AgentAppearanceProposal[]
@@ -1561,6 +1566,9 @@ export interface AppearanceState extends AppearanceSelection {
   cancelPreview: () => void
   dismissConflictNotice: () => void
   dismissRejectedEdit: () => void
+  /** Preview a light/dark/system mode as part of the open preview (undoable, saved only with it). */
+  setPreviewThemeMode: (mode: AppearanceMode) => void
+  clearCommittedThemeMode: () => void
 
   restoreRevision: (revisionId: string) => boolean
   restoreLastKnownGood: () => boolean
@@ -2283,6 +2291,7 @@ function createAppearanceStore() {
       lastImportReceipt: null,
       conflictNotice: null,
       rejectedEdit: null,
+      committedThemeMode: null,
       storageError: null,
       safeMode: initialSafe,
       agentProposals: [],
@@ -2700,7 +2709,7 @@ function createAppearanceStore() {
           overrides: tx.initialSnapshot.overrides,
         }
 
-        return commitDurableSelection({
+        const saved = commitDurableSelection({
           label: 'Saved appearance preview',
           baseRevisionId: tx.baseRevisionId,
           baseSelection: baseSel,
@@ -2709,6 +2718,9 @@ function createAppearanceStore() {
           fromPreview: tx,
           forceOverwriteConflicts: options?.forceOverwriteConflicts,
         })
+        if (saved && tx.currentSnapshot.mode)
+          set({ committedThemeMode: tx.currentSnapshot.mode })
+        return saved
       },
 
       cancelPreview: () =>
@@ -2738,6 +2750,23 @@ function createAppearanceStore() {
 
       dismissConflictNotice: () => set({ conflictNotice: null }),
       dismissRejectedEdit: () => set({ rejectedEdit: null }),
+
+      setPreviewThemeMode: (mode) =>
+        set((state) => {
+          const tx = state.previewTransaction
+          if (!tx || tx.currentSnapshot.mode === mode) return {}
+          return {
+            previewTransaction: {
+              ...tx,
+              undoStack: [...tx.undoStack.slice(-29), tx.currentSnapshot],
+              redoStack: [],
+              currentSnapshot: { ...tx.currentSnapshot, mode },
+              compareWithSaved: false,
+            },
+          }
+        }),
+
+      clearCommittedThemeMode: () => set({ committedThemeMode: null }),
 
       restoreRevision: (revisionId) => {
         const state = get()

@@ -210,4 +210,49 @@ describe('CDF 1.3 Three Entry Points, One Editor (C13-01, C13-02, C13-04, V11)',
     expect(useAppearance.getState().safeMode).toBe(false)
     expect(useAppearance.getState().appearance.css).toBe('')
   })
+
+  test('Closing Customize with unsaved preview edits asks first: Discard drops them, Save keeps them', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true, writable: true })
+    window.dispatchEvent(new Event('resize'))
+    const trigger = document.createElement('div')
+    trigger.setAttribute('data-appearance-part', 'composer')
+    document.body.appendChild(trigger)
+    const closeButton = (c: Element) =>
+      c.querySelector<HTMLButtonElement>('button[aria-label="Close Customize inspector"]')!
+    const promptButton = (c: Element, label: string) =>
+      [...c.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(
+        (b) => b.textContent === label,
+      )!
+
+    useCustomizeUi.getState().openCustomizeForElement(trigger)
+    const { container } = await render(<CustomizeInspectorHost />)
+    useAppearance.getState().beginPreview()
+    useAppearance.getState().setOverrides({ density: 'compact' })
+    await click(closeButton(container))
+    expect(useCustomizeUi.getState().open).toBe(true)
+    expect(container.querySelector('[role="alertdialog"]')).not.toBeNull()
+    await click(promptButton(container, 'Discard'))
+    expect(useCustomizeUi.getState().open).toBe(false)
+    expect(useAppearance.getState().previewTransaction).toBeNull()
+    expect(useAppearance.getState().appearance.density).toBe('comfortable')
+
+    useCustomizeUi.getState().openCustomizeForElement(trigger)
+    await new Promise((r) => setTimeout(r, 0))
+    useAppearance.getState().beginPreview()
+    useAppearance.getState().setOverrides({ density: 'compact' })
+    await click(closeButton(document.body))
+    await click(promptButton(document.body, 'Save'))
+    expect(useCustomizeUi.getState().open).toBe(false)
+    expect(useAppearance.getState().appearance.density).toBe('compact')
+    expect(window.localStorage.getItem(APPEARANCE_STORAGE_KEY)).toContain('compact')
+
+    // With nothing changed, Close just closes and ends the empty preview.
+    useCustomizeUi.getState().openCustomizeForElement(trigger)
+    await new Promise((r) => setTimeout(r, 0))
+    useAppearance.getState().beginPreview()
+    await click(closeButton(document.body))
+    expect(useCustomizeUi.getState().open).toBe(false)
+    expect(useAppearance.getState().previewTransaction).toBeNull()
+    trigger.remove()
+  })
 })

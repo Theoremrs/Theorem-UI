@@ -233,12 +233,74 @@ function TargetBoundaryHighlight() {
   )
 }
 
+/** Whether the open preview holds edits that closing would lose. */
+function previewHasEdits(): boolean {
+  const tx = useAppearance.getState().previewTransaction
+  return tx !== null && tx.undoStack.length > 0
+}
+
+/**
+ * Closing with unsaved preview edits asks first (C13-04: nothing is lost or
+ * kept without a choice); with none it ends the empty preview and closes.
+ */
+function UnsavedPreviewPrompt({
+  onDone,
+  onKeepEditing,
+}: {
+  onDone: () => void
+  onKeepEditing: () => void
+}) {
+  const saveRef = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => saveRef.current?.focus(), [])
+  return (
+    <div
+      role="alertdialog"
+      aria-labelledby="customize-unsaved-title"
+      className="flex flex-col gap-2 rounded-md border border-separator bg-surface-raised p-2.5 text-xs"
+    >
+      <p id="customize-unsaved-title" className="font-medium text-ink">
+        Keep the changes you are previewing?
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        <Button
+          ref={saveRef}
+          size="sm"
+          onClick={() => {
+            if (useAppearance.getState().commitPreview()) onDone()
+          }}
+        >
+          Save
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            useAppearance.getState().cancelPreview()
+            onDone()
+          }}
+        >
+          Discard
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onKeepEditing}>
+          Keep editing
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function InspectorBody({
   closeButtonRef,
   onClose,
+  confirmingClose,
+  onConfirmed,
+  onKeepEditing,
 }: {
   closeButtonRef: React.RefObject<HTMLButtonElement | null>
   onClose: () => void
+  confirmingClose: boolean
+  onConfirmed: () => void
+  onKeepEditing: () => void
 }) {
   const targetId = useCustomizeUi((s) => s.targetId)
   const activeTab = useCustomizeUi((s) => s.activeTab)
@@ -267,6 +329,12 @@ function InspectorBody({
             Close
           </Button>
         </div>
+        {confirmingClose ? (
+          <UnsavedPreviewPrompt
+            onDone={onConfirmed}
+            onKeepEditing={onKeepEditing}
+          />
+        ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <select
@@ -339,6 +407,31 @@ export function CustomizeInspectorHost() {
   const portalAttrs = useCdfPortalAttributes()
   const closeBtnRef = useRef<HTMLButtonElement | null>(null)
   const dockedRef = useRef<HTMLElement | null>(null)
+  const [confirmingClose, setConfirmingClose] = useState(false)
+
+  const close = () => {
+    setConfirmingClose(false)
+    closeCustomize()
+  }
+  const requestClose = () => {
+    if (previewHasEdits()) {
+      setConfirmingClose(true)
+      return
+    }
+    if (useAppearance.getState().previewTransaction)
+      useAppearance.getState().cancelPreview()
+    close()
+  }
+  const bodyProps = {
+    closeButtonRef: closeBtnRef,
+    onClose: requestClose,
+    confirmingClose,
+    onConfirmed: close,
+    onKeepEditing: () => {
+      setConfirmingClose(false)
+      closeBtnRef.current?.focus()
+    },
+  }
 
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window === 'undefined' ? 1280 : window.innerWidth,
@@ -359,6 +452,11 @@ export function CustomizeInspectorHost() {
   // Dock on the outer right ONLY when the remaining workspace stays >= minMain + rail margin!
   const canDockRight = viewportWidth - inspectorWidth >= minMain + 64
 
+  const requestCloseRef = useRef(requestClose)
+  useEffect(() => {
+    requestCloseRef.current = requestClose
+  })
+
   // Escape key closes the docked inspector when focus is inside it and restores focus cleanly.
   useEffect(() => {
     if (!open || !canDockRight) return
@@ -369,12 +467,12 @@ export function CustomizeInspectorHost() {
         dockedRef.current?.contains(e.target as Node)
       ) {
         e.preventDefault()
-        closeCustomize()
+        requestCloseRef.current()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, canDockRight, closeCustomize])
+  }, [open, canDockRight])
 
   if (!open) return null
 
@@ -390,16 +488,13 @@ export function CustomizeInspectorHost() {
           style={{ width: `${inspectorWidth}px` }}
           className="relative z-45 h-full shrink-0 border-l border-separator bg-background shadow-lg"
         >
-          <InspectorBody
-            closeButtonRef={closeBtnRef}
-            onClose={closeCustomize}
-          />
+          <InspectorBody {...bodyProps} />
         </aside>
       ) : (
         <Dialog.Root
           open={open}
           onOpenChange={(next) => {
-            if (!next) closeCustomize()
+            if (!next) requestClose()
           }}
         >
           <Dialog.Portal>
@@ -416,10 +511,7 @@ export function CustomizeInspectorHost() {
                 <Dialog.Title className="sr-only">
                   Customize appearance
                 </Dialog.Title>
-                <InspectorBody
-                  closeButtonRef={closeBtnRef}
-                  onClose={closeCustomize}
-                />
+                <InspectorBody {...bodyProps} />
               </Dialog.Popup>
             </Dialog.Viewport>
           </Dialog.Portal>
