@@ -88,7 +88,7 @@ pub enum Msg {
     /// companion leaves out what the sheet beside it already shows.
     Companion(bool),
     /// Whether the workbench is the immersive workspace: panes tiled edge to
-    /// edge with page-drawn seams, each strip carrying its pane controls.
+    /// edge, split by one cell of rule, each strip carrying its pane controls.
     Immersive(bool),
     Host(HostMessage),
     Completion(Completion),

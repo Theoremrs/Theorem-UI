@@ -191,7 +191,7 @@ function RetainedRail({
 
 /**
  * Second working pane opened beside the originating Pi agent workspace (PRES-05, PRES-07).
- * Demonstrates tight seams, shared typography, direct local input, and human-input fencing
+ * Demonstrates one rule between panes, shared typography, direct local input, and human-input fencing
  * where typing fences conflicting agent writes while selection/copy never fences.
  */
 function SecondaryTerminalPane({
@@ -219,7 +219,7 @@ function SecondaryTerminalPane({
       data-terminal-type=""
       data-fenced={fenced ? 'true' : 'false'}
       data-design-id="secondary-work-pane"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[6px] bg-term-canvas text-term-ink"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-term-line bg-term text-term-ink"
     >
       <div className="flex min-h-8 shrink-0 items-center justify-between gap-2 border-b border-term-line bg-term px-2.5 text-xs">
         <span className="flex min-w-0 items-center gap-2">
@@ -463,16 +463,16 @@ function PresenceJourneyFixture({
         </div>
 
         {/* Immersive full workspace: fills the entire content area beside the retained rail,
-            with zero composer clearance, Pi agent-terminal treatment, tight 3px seams,
+            with zero composer clearance, Pi agent-terminal treatment, panes split by one rule,
             single movable Theo presence, and optional second pane beside it (PRES-04..08). */}
         {workbenchEverMounted && (
           <div
             hidden={!full}
             data-workbench-placement={full ? 'full' : 'closed'}
             data-design-id="immersive-workspace"
-            className="flex min-h-0 flex-1 flex-col overflow-hidden bg-term p-[3px]"
+            className="flex min-h-0 flex-1 flex-col overflow-hidden bg-term"
           >
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[6px] bg-term-canvas">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-term">
               <OriginatingWorkStrip
                 binding={active.binding}
                 revealStatus="revealed"
@@ -483,18 +483,18 @@ function PresenceJourneyFixture({
                 finderOpen={finderOpen}
               />
 
-              <div className="relative flex min-h-0 flex-1 gap-[3px] bg-term p-[3px]">
+              <div className="relative flex min-h-0 flex-1 bg-term">
                 {/* Primary originating work pane: Pi agent terminal (real WASM Workbench)
                     + honest retained command output for non-PTY/completed records. */}
                 <div
                   data-slot="primary-work-pane"
                   data-design-id="primary-work-pane"
-                  className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[6px] bg-term-canvas"
+                  className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-term"
                 >
                   {showRetainedOutput && (
                     <RetainedCommandView
                       binding={active.binding}
-                      className="max-h-52 shrink-0 border-b border-term-line"
+                      className="max-h-52 shrink-0"
                     />
                   )}
                   <div className="min-h-0 flex-1 overflow-hidden">

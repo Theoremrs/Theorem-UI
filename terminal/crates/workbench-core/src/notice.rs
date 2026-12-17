@@ -17,9 +17,9 @@ use ratatui::layout::Rect;
 
 /// The columns the immersive workspace keeps at either side of the dock.
 pub const IMMERSIVE_MARGIN_COLS: u16 = 1;
-/// The columns between side-by-side panes in the immersive workspace: half
-/// of it is room inside each pane's frame, the seam is drawn at its middle.
-pub const IMMERSIVE_GUTTER_COLS: u16 = 2;
+/// The columns between side-by-side panes in the immersive workspace: one,
+/// the rule the panes are split by.
+pub const IMMERSIVE_GUTTER_COLS: u16 = 1;
 
 use crate::arrangement::ArrangementNotice;
 use crate::ids::{Actor, PanelInstanceId};
@@ -231,9 +231,8 @@ impl Model {
 
     /// The cells the dock is solved in for a frame of `full`: all of it, less
     /// the notice row while one shows. The immersive workspace also keeps a
-    /// column at either side, the margin the page draws the outer seams in
-    /// (`set_immersive`), so a pane at the edge has the room inside its frame
-    /// that a pane beside a gutter has.
+    /// column at either side (`set_immersive`), so text at a pane's outer edge
+    /// does not touch the window's.
     pub fn dock_area_in(&self, full: Rect) -> Rect {
         let area = match self.notice_row(full) {
             Some(_) => Rect::new(full.x, full.y, full.width, full.height - 1),

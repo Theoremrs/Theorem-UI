@@ -411,7 +411,7 @@ export function WorkbenchTerminalStory({
 
 /**
  * `workbench-immersive`: the full-screen workspace (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §M1).
- * The panes tile edge to edge with their controls in each strip and the page draws the seams.
+ * The panes tile edge to edge with their controls in each strip, split by rules the core draws.
  */
 export function WorkbenchImmersiveStory() {
   return (
