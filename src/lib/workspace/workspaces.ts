@@ -213,11 +213,29 @@ export function useWorkspaceEntry(
   })
 }
 
+/**
+ * A check that is true the first time it sees an event. A client hands one
+ * event object to every listener, so state several listeners share (one cached
+ * tree, one family of queries) is updated once per event, not once per
+ * listener: each extra invalidation cancelled and restarted the same read.
+ */
+export function eachEventOnce() {
+  const answered = new WeakSet<WorkspaceEvent>()
+  return (event: WorkspaceEvent) => {
+    if (answered.has(event)) return false
+    answered.add(event)
+    return true
+  }
+}
+
+/** Events a cached tree has already taken, whichever view followed them. */
+const treeTook = eachEventOnce()
+
 /** Keeps a workspace's cached tree current with its events. */
 function followTree(client: WorkspaceClient, queryClient: QueryClient) {
   const queryKey = workspaceTreeKey(client.workspace.id)
   return client.subscribe((event) => {
-    if (event.type === 'indexed') return
+    if (event.type === 'indexed' || !treeTook(event)) return
     // A tree still on its way may predate the event, so fetch it again.
     if (
       event.type === 'resync' ||

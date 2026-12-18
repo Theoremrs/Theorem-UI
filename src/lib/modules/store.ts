@@ -24,12 +24,9 @@ import { deviceCache } from '@/lib/theorem/device-cache'
 import type { VaultAbsence } from '@/lib/workspace/theorem-client'
 import { WorkspaceRequestError } from '@/lib/workspace/desktop-client'
 import { WorkspaceConflictError } from '@/lib/workspace/types'
-import type {
-  WorkspaceClient,
-  WorkspaceEntry,
-  WorkspaceEvent,
-} from '@/lib/workspace/types'
+import type { WorkspaceClient, WorkspaceEntry } from '@/lib/workspace/types'
 import {
+  eachEventOnce,
   useWorkspaceTree,
   useWorkspaces,
   workspaceClient,
@@ -158,13 +155,11 @@ const isMissing = (error: unknown) =>
   error instanceof WorkspaceRequestError && error.status === 404
 
 /**
- * Resyncs already answered. A client hands one event object to every
- * listener, and /code mounts several of these hooks, so the first to see a
- * resync reads the workspace's module queries again and the rest leave it:
- * each extra invalidation cancelled and restarted the same reads (the F5 live
- * trace listed Modules/ four times on one reopen).
+ * Resyncs already answered. /code mounts several of these hooks, so the first
+ * to see a resync reads the workspace's module queries again and the rest
+ * leave it (the F5 live trace listed Modules/ four times on one reopen).
  */
-const answeredResyncs = new WeakSet<WorkspaceEvent>()
+const moduleResyncTook = eachEventOnce()
 
 /**
  * Reads a file's query again when the file changes in the vault, by its own
@@ -183,8 +178,7 @@ function useRefetchOnChange(
     () =>
       client.subscribe((event) => {
         if (event.type === 'resync') {
-          if (answeredResyncs.has(event)) return
-          answeredResyncs.add(event)
+          if (!moduleResyncTook(event)) return
           // Module keys are ['modules', kind, workspace id, ...].
           void queryClient.invalidateQueries({
             predicate: ({ queryKey }) =>
