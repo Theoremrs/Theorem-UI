@@ -50,6 +50,7 @@ function changesOf(status: ScmStatusResult): ScmChange[] {
 export function createScmPort(scm: Scm): OwnerPort<Of<'scm'>> {
   let reviewed: IndexReview | undefined
   const seen = new Map<string, ConflictSides>()
+  const seenPatchHashes = new Map<string, string>()
 
   /** The staged side as it stands now, after a change this port just made. */
   async function review(
@@ -95,11 +96,20 @@ export function createScmPort(scm: Scm): OwnerPort<Of<'scm'>> {
             },
           }))
         }
-        case 'scmDiff':
-          return reply(
-            await scm.diff({ requestId, ...effect.payload }),
-            (diff) => ({ value: { type: 'scmDiff', ...diff } }),
-          )
+        case 'scmDiff': {
+          const done = await scm.diff({ requestId, ...effect.payload })
+          if (
+            done.outcome === 'accepted' &&
+            !effect.payload.staged &&
+            effect.payload.path &&
+            done.value.patchSha256
+          ) {
+            seenPatchHashes.set(effect.payload.path, done.value.patchSha256)
+          }
+          return reply(done, (diff) => ({
+            value: { type: 'scmDiff', ...diff },
+          }))
+        }
         case 'scmShow':
           return reply(
             await scm.show({ requestId, ...effect.payload }),
@@ -122,10 +132,15 @@ export function createScmPort(scm: Scm): OwnerPort<Of<'scm'>> {
           return reply(done, stateOnly)
         }
         case 'scmDiscard': {
+          const expectedPatchSha256 = seenPatchHashes.get(effect.payload.path)
           const done = await scm.discard({
             requestId,
             path: effect.payload.path,
+            ...(expectedPatchSha256 !== undefined
+              ? { expectedPatchSha256 }
+              : {}),
           })
+          seenPatchHashes.delete(effect.payload.path)
           await afterWrite(requestId, done.outcome)
           return reply(done, ({ path, restoreId, state }) => ({
             value: {

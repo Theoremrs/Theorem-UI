@@ -1,0 +1,5 @@
+Fault: the aligned layout loses its gap between the two 4ch tracks (gap-2 to gap-0) in src/components/code/diff-stat-label.tsx (applied from a cp, restored by trap in the same command).
+41c41
+<           : 'inline-grid grid-cols-[4ch_4ch] gap-2 text-right align-middle tabular-nums',
+---
+>           : 'inline-grid grid-cols-[4ch_4ch] gap-0 text-right align-middle tabular-nums',

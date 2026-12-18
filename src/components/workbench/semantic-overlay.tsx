@@ -249,9 +249,12 @@ export function SemanticOverlay({
     const element = layer.current
     if (!element || !handle) return
     let frame = 0
+    let lastJson = ''
     const measure = () => {
       const json = handle.cell_size()
       if (!json) return false
+      if (json === lastJson) return true
+      lastJson = json
       const cell = JSON.parse(json) as { width: number; height: number }
       element.style.setProperty('--wb-cell-w', `${cell.width}px`)
       element.style.setProperty('--wb-cell-h', `${cell.height}px`)

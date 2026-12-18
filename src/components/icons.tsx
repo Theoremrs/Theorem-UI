@@ -477,6 +477,12 @@ const Microphone = painted(CONTROL_LAYERS.microphone, 0, true)
 const Refresh = painted(CONTROL_LAYERS.refresh, 180, true)
 /** A tool call or request the person allowed; a menu's tick stays Check. */
 const Approved = painted(CONTROL_LAYERS.approved, 135, true, true)
+// Owner's 2026-12-05 Code sidebar navigation set: Sessions (coding window),
+// Automations (graph on page), Review (code with magnifier), and Graph (hierarchy).
+const CodeSessions = painted(CONTROL_LAYERS.codeSessions, 180, true)
+const Automations = painted(CONTROL_LAYERS.automations, 180, true)
+const CodeReview = painted(CONTROL_LAYERS.codeReview, 180, true)
+const CodeGraph = painted(CONTROL_LAYERS.codeGraph, 180, true)
 
 export const Icon = {
   Group: SquareDashed,
@@ -603,6 +609,10 @@ export const Icon = {
   WebSearch,
   Plugins,
   CodeMode,
+  CodeSessions,
+  Automations,
+  CodeReview,
+  CodeGraph,
   ReadAloudControl,
   SkillControl,
   Agent,

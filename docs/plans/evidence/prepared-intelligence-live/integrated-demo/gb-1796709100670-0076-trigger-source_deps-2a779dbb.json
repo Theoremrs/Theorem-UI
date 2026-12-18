@@ -1,0 +1,19 @@
+{
+  "observed_at": "2026-12-08T06:03:35.451Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner:http://localhost:3102/graphql triggerTopicsForEvent",
+  "raw": {
+    "data": {
+      "triggerTopicsForEvent": {
+        "tenant": "claude-e2e",
+        "receipt_id": "topic_event_receipt:2d22f271278183f2551d8f1be14d64441427e376c4b26c63ce50fa0f9068cebc",
+        "topic_ids": [
+          "deps-2a779dbb"
+        ],
+        "scheduled": 1
+      }
+    }
+  }
+}

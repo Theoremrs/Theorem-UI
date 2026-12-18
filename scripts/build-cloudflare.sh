@@ -1,9 +1,17 @@
 #!/bin/sh
-# Builds the theorem-ui Worker: the agent terminal's WebAssembly, the
-# browser-only Theia IDE served under /theia, the browser Q8 producer's code
-# assets, then the app with Nitro's cloudflare_module preset.
+# Builds the theorem-ui Worker: the Ratzilla Terminal IDE WebAssembly, the
+# browser Q8 producer's code assets, then the app with Nitro's cloudflare_module preset.
 set -eu
 cd "$(dirname "$0")/.."
+
+# The predeploy authority gate (scripts/auth-authority.live.test.ts): sign in
+# the way the deployed Worker will, with its own variables, against the
+# authority it is configured with, before the long build. Workers Builds
+# deploys what this builds, so a failed gate keeps the running version.
+# THEOREM_AUTH_GATE=skip in the build's environment bypasses it.
+if [ "${WORKERS_CI:-}" = 1 ] && [ "${THEOREM_AUTH_GATE:-}" != skip ]; then
+  THEOREM_AUTH_LIVE=1 bun test scripts/auth-authority.live.test.ts
+fi
 
 # Workers Builds starts from a clean checkout. Provision the Rust tools only
 # there; local developers keep their existing toolchain and credentials.
@@ -28,10 +36,7 @@ if [ "${WORKERS_CI:-}" = 1 ]; then
   fi
 fi
 
-bun install --cwd ide --frozen-lockfile
 sh terminal/build.sh
-bun run --cwd ide build:extensions
-bun run --cwd ide/applications/browser build:prod
 # The browser Q8 producer's pinned code assets ship as Worker static assets;
 # its weights exceed the 25 MiB asset limit and are streamed by the Worker.
 bun scripts/semantic-q8/stage.mjs --code-only

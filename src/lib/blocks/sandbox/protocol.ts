@@ -214,6 +214,7 @@ export type LiveConstructionAction =
   | 'set_params'
   | 'prepare'
   | 'activate'
+  | 'cancel_prepared'
   | 'extract_component'
   | 'install_component'
 
@@ -222,6 +223,11 @@ export interface LiveConstructionRequest {
   nodeId?: string
   params?: Record<string, unknown>
   label?: string
+  expectedRevision?: number
+  expectedBindingRevision?: string
+  writeSet?: Array<string>
+  operationKey?: string
+  legacyMode?: boolean
   plan?: Record<string, unknown>
   preparedId?: string
   opType?: string
@@ -590,6 +596,16 @@ export interface SandboxMethods {
   'frame.adopt_state': {
     params: { snapshot: FrameHandoffSnapshot }
     result: FrameHandoffAdoptionResult
+  }
+  /** Export post-snapshot concurrent mutation deltas since `sinceSeq` (`PAP-T08`). */
+  'frame.export_deltas_since': {
+    params: { sinceSeq: number }
+    result: Array<Record<string, unknown>>
+  }
+  /** Reconcile post-snapshot concurrent mutation deltas idempotently on standby (`PAP-T08`). */
+  'frame.apply_deltas': {
+    params: { deltas: Array<Record<string, unknown>> }
+    result: { appliedDeltaIds: Array<string> }
   }
   /** Address an already-running live construction world through the real app.control product path. */
   'world.operate': {

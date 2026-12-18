@@ -18,7 +18,7 @@ let drawn: ReturnType<typeof spyOn> | undefined
 
 function surfaces() {
   measured ??= spyOn(
-    HTMLElement.prototype,
+    Element.prototype,
     'getBoundingClientRect',
   ).mockImplementation(() => FRAME)
   const context = {

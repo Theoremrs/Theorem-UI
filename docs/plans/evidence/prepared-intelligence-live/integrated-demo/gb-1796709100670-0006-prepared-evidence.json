@@ -1,0 +1,32 @@
+{
+  "observed_at": "2026-12-08T05:53:36.684Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3102/code [data-code-module=review] [data-prepared-evidence]",
+  "raw": {
+    "review_mounted": true,
+    "section": true,
+    "status": null,
+    "buttons": [
+      "Running…"
+    ],
+    "watches": [
+      {
+        "topic": "deps-2a779dbb",
+        "status": "stale",
+        "refused": false,
+        "role": null,
+        "rows": [],
+        "links": [],
+        "receipt_id": null,
+        "receipt": null,
+        "limits": "These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.",
+        "ran": null,
+        "run_failed": null,
+        "text": "deps-2a779dbb · deps-2a779dbb.toml\nstale\nRunning…\n\nStale: the inputs changed after this result was committed\n\nNo committed rows.\n\nThese are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics."
+      }
+    ],
+    "diagnostics": null
+  }
+}

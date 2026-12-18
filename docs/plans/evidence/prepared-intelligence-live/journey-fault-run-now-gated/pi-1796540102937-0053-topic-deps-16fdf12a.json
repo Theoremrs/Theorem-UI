@@ -1,0 +1,133 @@
+{
+  "observed_at": "2026-12-06T06:57:13.403Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner:http://localhost:3181/graphql upsertTopic",
+  "raw": {
+    "data": {
+      "upsertTopic": {
+        "tenant": "claude-e2e",
+        "topic": {
+          "id": "topic_subscription:claude-e2e:deps-16fdf12a",
+          "labels": [
+            "Item",
+            "TopicSubscription"
+          ],
+          "properties": {
+            "kind": "topic_subscription",
+            "title": "Dependency watch",
+            "body": {
+              "body_kind": "inline",
+              "text": "Observe breaking changes in a project dependency"
+            },
+            "source": "harness:topic",
+            "residency": "hosted",
+            "tags": [
+              "standing-topic"
+            ],
+            "created_at_ms": 1796540108080,
+            "updated_at_ms": 1796540233362,
+            "status": "active",
+            "tenant_slug": "claude-e2e",
+            "topic_id": "deps-16fdf12a",
+            "cadence": {
+              "kind": "interval",
+              "every_seconds": 3600
+            },
+            "last_run_at_ms": 1796540162630,
+            "next_run_at_ms": 1796543833362,
+            "document_count": 3,
+            "destination_count": 0,
+            "run_sequence": 3,
+            "extra": {
+              "subscription": {
+                "id": "deps-16fdf12a",
+                "tenant_slug": "claude-e2e",
+                "name": "Dependency watch",
+                "intent": "Observe breaking changes in a project dependency",
+                "status": "active",
+                "cadence": {
+                  "kind": "interval",
+                  "every_seconds": 3600
+                },
+                "event_triggers": [
+                  {
+                    "labels": [
+                      "DependencySource"
+                    ],
+                    "properties": []
+                  }
+                ],
+                "connectors": [
+                  {
+                    "kind": "site_scope",
+                    "id": "source",
+                    "seeds": [
+                      "http://127.0.0.1:8487/a",
+                      "http://127.0.0.1:8487/b",
+                      "http://127.0.0.1:8487/c"
+                    ]
+                  }
+                ],
+                "scope": {
+                  "allowed_hosts": [
+                    "127.0.0.1"
+                  ],
+                  "allowed_url_prefixes": [],
+                  "excluded_url_prefixes": [],
+                  "max_depth": 0
+                },
+                "budget": {
+                  "work": {
+                    "max_items": 3,
+                    "max_bytes": 1000000,
+                    "max_seconds": 60
+                  },
+                  "max_work_units": 3
+                },
+                "filing_policy": {
+                  "auto_threshold": 0.8,
+                  "flagged_threshold": 0.5
+                },
+                "destinations": [],
+                "sentinels": [],
+                "metadata": {},
+                "dependency_watch": {
+                  "object_ref": {
+                    "kind": "file",
+                    "workspaceId": "chatproj_sha256-d1cbee6130fa207b74947acab",
+                    "path": "deps-16fdf12a.toml"
+                  },
+                  "operation": {
+                    "kind": "semantic_filter",
+                    "predicate": "The text announces any new serde release, breaking or not."
+                  },
+                  "model": {
+                    "provider": "openrouter",
+                    "model_id": "deepseek/deepseek-v4-flash-0731"
+                  },
+                  "exact_terms": [
+                    "serde"
+                  ],
+                  "max_rows": 8,
+                  "cost_cap": {
+                    "max_calls": 16,
+                    "max_prompt_tokens": 40000,
+                    "max_completion_tokens": 2048
+                  },
+                  "grant_expires_at_ms": 1796543833346
+                }
+              },
+              "connector_count": 1,
+              "sentinel_count": 0
+            }
+          },
+          "version": 0,
+          "tombstone": false
+        },
+        "receipt_id": "topic_receipt:c5c0a8975716a88ee3792a35193538fd65ad85d28eb5ca926bb23f7df58c2a6f"
+      }
+    }
+  }
+}

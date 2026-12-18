@@ -96,3 +96,16 @@ test('a panel left at the version 9 default of 210 opens at 240', async () => {
   expect(useShell.getState().panelWidth).toBe(300)
   localStorage.removeItem('theorem-ui:shell')
 })
+
+test('opening the workbench clears any lingering sideDrawer gallery overlay', () => {
+  useShell.setState({ sideDrawer: 'outputs', workbench: 'closed' })
+  useShell.getState().setWorkbench('side')
+  expect(useShell.getState().workbench).toBe('side')
+  expect(useShell.getState().sideDrawer).toBeUndefined()
+
+  useShell.setState({ sideDrawer: 'outputs' })
+  useShell.getState().setWorkbench('full')
+  expect(useShell.getState().workbench).toBe('full')
+  expect(useShell.getState().sideDrawer).toBeUndefined()
+  localStorage.removeItem('theorem-ui:shell')
+})

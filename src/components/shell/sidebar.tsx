@@ -9,6 +9,7 @@ import { IndexPanel } from '@/components/index/index-panel'
 import { NewProjectDialog } from '@/components/organize/new-project-dialog'
 import { OrganizedPanel } from '@/components/organize/organized-panel'
 import { SessionsPanel } from '@/components/organize/sessions-panel'
+import { CodeStatusBar } from '@/components/code/code-status-bar'
 import { Button } from '@/components/ui/button'
 import { FoldersSection } from '@/components/workspace/folders'
 import {
@@ -173,7 +174,7 @@ export function ContextPanel({
 }: { sections?: ReactNode; footer?: ReactNode } = {}) {
   const mode = useShellMode()
   const filesShown = useShell((s) => s.filesShown)
-  const threads = !hasOwnView(mode) && mode !== 'ide'
+  const threads = !hasOwnView(mode) && mode !== 'code'
   return (
     <SidebarProvider
       data-appearance-recipe="ui.label"
@@ -183,7 +184,7 @@ export function ContextPanel({
         <div hidden={filesShown || !threads} className="min-h-0 flex-1">
           <OrganizedPanel />
         </div>
-        {mode === 'ide' && (
+        {mode === 'code' && (
           <div hidden={filesShown} className="min-h-0 flex-1">
             <SessionsPanel switcher={<ProjectSwitcher stay />} />
           </div>
@@ -221,6 +222,8 @@ export function ContextPanel({
           <FoldersSection fill={filesShown} />
         )}
         {sections}
+        {/* Code's branch, changes and Follow, as the sidebar's own toolbar. */}
+        {mode === 'code' && <CodeStatusBar />}
         {footer}
       </Sidebar>
     </SidebarProvider>

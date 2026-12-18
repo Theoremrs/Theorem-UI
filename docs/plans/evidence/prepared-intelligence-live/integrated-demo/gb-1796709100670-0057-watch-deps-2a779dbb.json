@@ -1,0 +1,295 @@
+{
+  "observed_at": "2026-12-08T05:59:22.899Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner:http://localhost:3102/graphql dependencyWatch(deps-2a779dbb)",
+  "raw": {
+    "data": {
+      "dependencyWatch": {
+        "tenant": "claude-e2e",
+        "topic_id": "deps-2a779dbb",
+        "object_ref": {
+          "kind": "file",
+          "workspaceId": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+          "path": "deps-2a779dbb.toml"
+        },
+        "operator": "semantic_filter",
+        "status": "paused",
+        "live_basis": "sha256:88eec002aa0fcac03c2fe231a9550cb647d15dd845727ea82c0d7b1c25293d21",
+        "live_error": null,
+        "state": {
+          "generation": 2,
+          "desired_basis": "sha256:88eec002aa0fcac03c2fe231a9550cb647d15dd845727ea82c0d7b1c25293d21",
+          "committed_basis": "sha256:88eec002aa0fcac03c2fe231a9550cb647d15dd845727ea82c0d7b1c25293d21",
+          "phase": "committed",
+          "pending_since_ms": null,
+          "committed_at_ms": 1796709332909,
+          "last_failure": null
+        },
+        "result": {
+          "basis": "sha256:88eec002aa0fcac03c2fe231a9550cb647d15dd845727ea82c0d7b1c25293d21",
+          "evaluated": 2,
+          "rows": [
+            {
+              "item_id": "topic_document:43d427a7191d53076594ebee71ff9321948fe627f84d9844521e5661766dbf62",
+              "source_url": "http://127.0.0.1:8487/2a779dbb-a",
+              "content_hash": "sha256:bad7e28d020a8efac9461fc3b478994c83321af1014b5d61596036acbfcdadc2",
+              "fetch_receipt": "topic-fetch:topic_work:ca02b926126ff93f3e9db00d506a89b6917ad5d2a7c5e85ee0229b296f4c624d:0",
+              "fetched_at_ms": 1796709291862,
+              "kept": true,
+              "output": null,
+              "produced_by": "watch-0832937610971592b6d871910a72a848"
+            }
+          ]
+        },
+        "receipt": {
+          "receipt_id": "dependency_watch_receipt:23f545e2c080cec3820ac09972014f11e7c8f09d27a3014960ffbc30da5a0c51",
+          "tenant_slug": "claude-e2e",
+          "topic_id": "deps-2a779dbb",
+          "object_ref": {
+            "kind": "file",
+            "workspaceId": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+            "path": "deps-2a779dbb.toml"
+          },
+          "generation": 2,
+          "explicit": false,
+          "input_basis": {
+            "fingerprint": "sha256:88eec002aa0fcac03c2fe231a9550cb647d15dd845727ea82c0d7b1c25293d21",
+            "spec_hash": "sha256:095ae34d0ad50f851aaf58cda20588622f072359bf67bd3626a39886838d6817",
+            "engine": {
+              "backend": "lotus",
+              "revision": "aa81339c813e828bc2e4f51d4209a853c81ce7a2",
+              "adapter_sha256": "sha256:cc1ac80d86856954a9adac8d4d593866d7d2e9e1a7c55f00ff74e43ec314d243"
+            },
+            "rows": [
+              {
+                "item_id": "topic_document:392e184585dfd0481a8934b9b48c046a8bc364caf195b87812026ce9a6f38cc4",
+                "content_hash": "sha256:d4a624ec700ffbc64dfcb1a63814fb11af83dfd7bb4ccc3c231464f56a5582b5"
+              },
+              {
+                "item_id": "topic_document:43d427a7191d53076594ebee71ff9321948fe627f84d9844521e5661766dbf62",
+                "content_hash": "sha256:bad7e28d020a8efac9461fc3b478994c83321af1014b5d61596036acbfcdadc2"
+              }
+            ]
+          },
+          "sources": [
+            {
+              "item_id": "topic_document:392e184585dfd0481a8934b9b48c046a8bc364caf195b87812026ce9a6f38cc4",
+              "source_url": "http://127.0.0.1:8487/2a779dbb-b",
+              "fetch_receipt": "topic-fetch:topic_work:2cfbad8a75acc63aec3b22c21d071823a4ef8d4bdaac8108a731bd3b1070b434:0",
+              "content_hash": "sha256:d4a624ec700ffbc64dfcb1a63814fb11af83dfd7bb4ccc3c231464f56a5582b5",
+              "fetched_at_ms": 1796709295431
+            },
+            {
+              "item_id": "topic_document:43d427a7191d53076594ebee71ff9321948fe627f84d9844521e5661766dbf62",
+              "source_url": "http://127.0.0.1:8487/2a779dbb-a",
+              "fetch_receipt": "topic-fetch:topic_work:ca02b926126ff93f3e9db00d506a89b6917ad5d2a7c5e85ee0229b296f4c624d:0",
+              "content_hash": "sha256:bad7e28d020a8efac9461fc3b478994c83321af1014b5d61596036acbfcdadc2",
+              "fetched_at_ms": 1796709291862
+            }
+          ],
+          "rows": {
+            "evaluated": 2,
+            "current": 1,
+            "reused": 0,
+            "computed": 2
+          },
+          "worker": {
+            "dispatched": true,
+            "invocation": "watch-0832937610971592b6d871910a72a848",
+            "operation": {
+              "operator": "semantic_filter",
+              "parameter_sha256": "sha256:cd661b2cebc83beac3331e6fa449ca9c03902b963d2faac6c8faa959bda33e07",
+              "backend": "lotus",
+              "revision": "aa81339c813e828bc2e4f51d4209a853c81ce7a2",
+              "adapter_sha256": "sha256:cc1ac80d86856954a9adac8d4d593866d7d2e9e1a7c55f00ff74e43ec314d243",
+              "manifest": {
+                "protocol": 1,
+                "backend": "lotus",
+                "backend_version": "aa81339c813e828bc2e4f51d4209a853c81ce7a2",
+                "library_version": "1.2.4",
+                "adapter_version": "1",
+                "operators": [
+                  "semantic_filter",
+                  "semantic_map"
+                ],
+                "min_models": 1,
+                "max_models": 1
+              }
+            },
+            "model": {
+              "provider": "openrouter",
+              "model_id": "deepseek/deepseek-v4-flash-0731",
+              "resolved": "openrouter/deepseek/deepseek-v4-flash-0731"
+            },
+            "usage": {
+              "calls": 2,
+              "unsettled_calls": 0,
+              "prompt_tokens": 269,
+              "completion_tokens": 8,
+              "provider_calls_dispatched": 2,
+              "replayed_from_attempt_store": false
+            },
+            "calls": [
+              {
+                "alias": "watch-model",
+                "model_id": "openrouter/deepseek/deepseek-v4-flash-0731",
+                "reservation": {
+                  "reservation_id": "sha256:8ae08f956ac243b8a96bfbb62fd7e61348715eb9ba132fd4efb00ac16ed93e10",
+                  "operation_id": "watch",
+                  "invocation_id": "sha256:74b10f2ed4fe8eaf5f6b6fd3f7fab602fed44732d5d6042031c1b63529b48fe4",
+                  "kind": "semantic_work",
+                  "estimated": {
+                    "prompt_tokens": 928,
+                    "completion_tokens": 64,
+                    "gpu_seconds": 0,
+                    "cpu_ms": 0,
+                    "latency_ms": 0,
+                    "quality": 0
+                  },
+                  "estimated_dollars": null
+                },
+                "receipt": {
+                  "operation_id": "watch",
+                  "kind": "neural_synthesis",
+                  "executor": "cheap_model",
+                  "model_id": "openrouter/deepseek/deepseek-v4-flash-0731",
+                  "cost": {
+                    "prompt_tokens": 135,
+                    "completion_tokens": 4,
+                    "gpu_seconds": 0,
+                    "cpu_ms": 0,
+                    "latency_ms": 458.046917,
+                    "quality": 0
+                  },
+                  "cpu_time_observation": "unobserved",
+                  "output": {
+                    "invocation": "sha256:74b10f2ed4fe8eaf5f6b6fd3f7fab602fed44732d5d6042031c1b63529b48fe4",
+                    "request_digest": "sha256:4a9b5ad26be1b746ae04e07c64e8fd42bbeb930db660c36c321f8ff163442b61",
+                    "response_digest": "sha256:886ebbf4003623fdd14949662b434f8d16b7cd28946f5683eddf132bdba2d0c6"
+                  },
+                  "evidence": [
+                    "structural_validation"
+                  ],
+                  "receipt_hash": "sha256:d4d3dd4f640a51134a74dbc6005185c8eb14aecb5381dbc9c92e3c34be1837cb"
+                }
+              },
+              {
+                "alias": "watch-model",
+                "model_id": "openrouter/deepseek/deepseek-v4-flash-0731",
+                "reservation": {
+                  "reservation_id": "sha256:f0490e1fb1eddcb778ffea5c986c4fad112dbd14e414cc1f5150239325a8d72a",
+                  "operation_id": "watch",
+                  "invocation_id": "sha256:426b0e7609169336f58e50926ae720dbe64662005e6775bca73f0c9a28edf2e2",
+                  "kind": "semantic_work",
+                  "estimated": {
+                    "prompt_tokens": 956,
+                    "completion_tokens": 64,
+                    "gpu_seconds": 0,
+                    "cpu_ms": 0,
+                    "latency_ms": 0,
+                    "quality": 0
+                  },
+                  "estimated_dollars": null
+                },
+                "receipt": {
+                  "operation_id": "watch",
+                  "kind": "neural_synthesis",
+                  "executor": "cheap_model",
+                  "model_id": "openrouter/deepseek/deepseek-v4-flash-0731",
+                  "cost": {
+                    "prompt_tokens": 134,
+                    "completion_tokens": 4,
+                    "gpu_seconds": 0,
+                    "cpu_ms": 0,
+                    "latency_ms": 686.594791,
+                    "quality": 0
+                  },
+                  "cpu_time_observation": "unobserved",
+                  "output": {
+                    "invocation": "sha256:426b0e7609169336f58e50926ae720dbe64662005e6775bca73f0c9a28edf2e2",
+                    "request_digest": "sha256:cb49bbf17360b7f3af34834a2dff4ff727daeb0291d347a4f5e9f6274593c312",
+                    "response_digest": "sha256:ad5e2b2add55466ddfeb823764ea3cce81457d018dba4cb8a27589f02d102612"
+                  },
+                  "evidence": [
+                    "structural_validation"
+                  ],
+                  "receipt_hash": "sha256:d9c3104b8d59279b0c417f9ed89206a76d959333079f05689d244c6cc60cd376"
+                }
+              }
+            ],
+            "coverage": {
+              "scope": "full",
+              "evaluated": 2,
+              "total": 2,
+              "omissions": []
+            },
+            "lineage": [
+              {
+                "row": "topic_document:43d427a7191d53076594ebee71ff9321948fe627f84d9844521e5661766dbf62",
+                "pointer": "/0",
+                "parents": [
+                  {
+                    "relation": "watch-input",
+                    "snapshot": "sha256:88eec002aa0fcac03c2fe231a9550cb647d15dd845727ea82c0d7b1c25293d21",
+                    "row": "topic_document:43d427a7191d53076594ebee71ff9321948fe627f84d9844521e5661766dbf62"
+                  }
+                ],
+                "sources": [
+                  {
+                    "id": "topic_document:43d427a7191d53076594ebee71ff9321948fe627f84d9844521e5661766dbf62",
+                    "revision": "sha256:bad7e28d020a8efac9461fc3b478994c83321af1014b5d61596036acbfcdadc2",
+                    "extraction": "rustyweb-main-text-v1",
+                    "locator": {
+                      "kind": "whole"
+                    }
+                  }
+                ]
+              }
+            ],
+            "backend_details": {
+              "execution": "lazy_frame",
+              "optimizer": "direct_filter"
+            },
+            "resource": {
+              "contract": "theorem.resource-lease/1",
+              "claim_id": "dependency-watch:deps-2a779dbb",
+              "holder": "dependency-watch:deps-2a779dbb#2",
+              "priority": "background",
+              "resource_id": "extension:theorem.compute:semantic-worker:local",
+              "observation_revision": 1796709300484,
+              "slots": 1,
+              "fencing_token": 1,
+              "grant_id": "deps-2a779dbb",
+              "granted_at_ms": 1796709300484,
+              "released_at_ms": 1796709332852,
+              "observed_duration_ms": 32368,
+              "estimated_duration_ms": null,
+              "outcome": {
+                "status": "completed"
+              }
+            }
+          },
+          "committed_at_ms": 1796709332909
+        },
+        "history": [
+          {
+            "id": "dependency_watch_history:f6db28de764bbc8f57b75908e8b17aa902526401dec3780a4d0e1dfe0e8685cd",
+            "outcome": "committed",
+            "generation": 2,
+            "basis": "sha256:88eec002aa0fcac03c2fe231a9550cb647d15dd845727ea82c0d7b1c25293d21",
+            "recorded_at_ms": 1796709332909
+          },
+          {
+            "id": "dependency_watch_history:af55716f70ebc78df750146596db56b56df706663f15e0b270e6f95aad88e47c",
+            "outcome": "committed",
+            "generation": 1,
+            "basis": "sha256:014a61e989f4762bff62272e80e024536d1665e285060aa34041bc7decf93475",
+            "recorded_at_ms": 1796709217065
+          }
+        ]
+      }
+    }
+  }
+}

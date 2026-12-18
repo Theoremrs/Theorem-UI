@@ -9,6 +9,7 @@
  */
 import { CablesPatchHost } from '@theorem/cables'
 import { refuse } from '@theorem/sdk'
+import { createFieldOperators } from './field-operators'
 import {
   cloneGeometry,
   createBoxGeometry,
@@ -845,6 +846,7 @@ update();`,
 
   const map = new Map<string, OperatorDefinition>()
   for (const op of ops) map.set(op.opType, op)
+  for (const fieldOp of createFieldOperators()) map.set(fieldOp.opType, fieldOp)
   return map
 }
 
@@ -852,8 +854,13 @@ update();`,
  * Compiles a user- or agent-authored procedural operator from JavaScript source
  * through the public extension contract.
  *
- * The source receives `(inputs, params, ctx)` and must return an object mapping
- * declared output port names to values (e.g. `{ geometry: nextStream }` or `{ value: 0.5 }`).
+ * Supports:
+ * - Standard operator bodies receiving `(inputs, params, ctx)` and returning
+ *   an object mapping declared output port names to values.
+ * - `export function evaluate(inputs, params, ctx) { ... }` modules.
+ * - Value-stream operator bodies using `(samples, gain, bias)` directly across
+ *   arbitrary domains (`PAP-T05`), automatically wrapping array outputs as
+ *   `{ values, samples }`.
  */
 export function compileAuthoredOperator(spec: AuthoredOperatorSpec): OperatorDefinition {
   if (!spec.opType.trim() || !spec.source.trim()) {
@@ -864,17 +871,32 @@ export function compileAuthoredOperator(spec: AuthoredOperatorSpec): OperatorDef
     inputs: Record<string, unknown>,
     params: Record<string, unknown>,
     ctx: OperatorContext,
+    samples: unknown,
+    gain: unknown,
+    bias: unknown,
   ) => unknown
 
   try {
-    // Support either a function body (`return { ... }`) OR `export function evaluate(inputs, params, ctx) { ... }`
     const cleaned = spec.source.trim()
     if (/^(export\s+)?function\s+evaluate\b/.test(cleaned)) {
       const stripped = cleaned.replace(/^export\s+/, '')
-      const factory = new Function(`"use strict";\n${stripped}\nreturn evaluate;`) as () => typeof fn
-      fn = factory()
+      const factory = new Function(`"use strict";\n${stripped}\nreturn evaluate;`) as () => (
+        inputs: Record<string, unknown>,
+        params: Record<string, unknown>,
+        ctx: OperatorContext,
+      ) => unknown
+      const inner = factory()
+      fn = (inputs, params, ctx) => inner(inputs, params, ctx)
     } else {
-      fn = new Function('inputs', 'params', 'ctx', `"use strict";\n${cleaned}`) as typeof fn
+      fn = new Function(
+        'inputs',
+        'params',
+        'ctx',
+        'samples',
+        'gain',
+        'bias',
+        `"use strict";\n${cleaned}`,
+      ) as typeof fn
     }
   } catch (err) {
     throw refuse(
@@ -894,9 +916,15 @@ export function compileAuthoredOperator(spec: AuthoredOperatorSpec): OperatorDef
     authored: true,
     source: spec.source,
     evaluate: (inputs, params, ctx) => {
-      const out = fn(inputs, params, ctx)
+      const samples = inputs.samples ?? inputs.values ?? params.samples ?? params.values ?? []
+      const gain = inputs.gain ?? params.gain ?? 1
+      const bias = inputs.bias ?? params.bias ?? 0
+      const out = fn(inputs, params, ctx, samples, gain, bias)
+      if (Array.isArray(out)) {
+        return { values: out, samples: out }
+      }
       if (!out || typeof out !== 'object') {
-        throw new Error(`Authored operator "${spec.opType}" must return an object of output ports.`)
+        throw new Error(`Authored operator "${spec.opType}" must return an object of output ports or value array.`)
       }
       return out as Record<string, unknown>
     },

@@ -1,0 +1,27 @@
+{
+  "observed_at": "2026-12-07T23:01:08.243Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "theorem-ide-host:documents.head",
+  "raw": {
+    "status": 200,
+    "ok": true,
+    "body": {
+      "authority": {
+        "durable": true,
+        "kind": "redcore",
+        "location": "/Users/travisgilbert/.theorem/e2e/ide-host/root/chatproj_sha256-5787ec26b434a0dc36df989f6/authority"
+      },
+      "content_hash": "b5d8341c2e0543e1456d52bbb48ecb60d51ded835b7f53d56868ecaeb2eab341",
+      "disk_hash": "5166274a08cd5b4e831970a160374fac5561b29ee9beec5388be74af53390d4c",
+      "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+      "path_generation": 0,
+      "resource_id": "editing-cb76f372.txt",
+      "retired": false,
+      "revision": 29,
+      "text": "alpha delta epsilon gamma first line cb76f372 café 😀\r\nsecond line\r\nOTHER-cb76f372\n",
+      "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6"
+    }
+  }
+}

@@ -1,4 +1,4 @@
-// SOURCING: none — an in-memory stand-in for the part of Theorem's /graphql the CRM talks to (dataModel, lifeContext, installLifeContextTypes, bindSelfPerson, recordChanges, invokeRecordVerb, declareSchema), for unit tests and for mocked screenshots. The built-in types mirror rustyred-thg-schema's life_context declarations; the refusals carry the server's own codes. It is test data, never shipped behaviour: nothing in the app imports it.
+// SOURCING: none — an in-memory stand-in for the part of Theorem's /graphql the CRM talks to (dataModel, lifeContext, installLifeContextTypes, bindSelfPerson, recordChanges, invokeRecordVerb, declareSchema, relationSuggestions, decideRelationSuggestion), for unit tests and for mocked screenshots. The built-in types mirror rustyred-thg-schema's life_context declarations; the refusals carry the server's own codes. It is test data, never shipped behaviour: nothing in the app imports it.
 import type {
   DataModel,
   FieldSpec,
@@ -347,6 +347,51 @@ export type FixtureOptions = {
   missing?: string[]
   /** Built-in fields, by type name and key, a type was installed without. */
   missingFields?: Record<string, string[]>
+  /** Theorem's suggested links, as `relationSuggestions` answers them. */
+  suggestions?: FixtureSuggestion[]
+  /** A refusal `decideRelationSuggestion` answers with, by request id. */
+  refuseDecision?: Record<string, string>
+}
+
+/** One suggested link as the server sends it (snake_case). */
+export type FixtureSuggestion = {
+  request_id: string
+  subject_id: string
+  object_type_id: string
+  field_key: string
+  cardinality: 'one' | 'many'
+  suggested: { id: string; label?: string; object_type_id?: string }
+  guessed_by: { provider: string; model: string }
+  source_id?: string
+  claim_id?: string
+  claim_text?: string
+  mention?: string
+  recorded_at_ms: number
+}
+
+/** "Avery works at Kiln Street Studio": a guess for Avery's empty organization. */
+export function fixtureSuggestion(
+  overrides: Partial<FixtureSuggestion> = {},
+): FixtureSuggestion {
+  return {
+    request_id: 'activity-request:avery-org',
+    subject_id: 'person:avery',
+    object_type_id: FIXTURE_TYPE.person,
+    field_key: 'organization',
+    cardinality: 'one',
+    suggested: {
+      id: 'org:kiln',
+      label: 'Kiln Street Studio',
+      object_type_id: FIXTURE_TYPE.organization,
+    },
+    guessed_by: { provider: 'theorem', model: 'extraction_weight' },
+    source_id: 'artifact:workspace:notes',
+    claim_id: 'claim:notes:0',
+    claim_text: 'Avery teaches at Kiln Street Studio.',
+    mention: 'Kiln Street Studio',
+    recorded_at_ms: FIXTURE_NOW - HOUR,
+    ...overrides,
+  }
 }
 
 type Body = { query?: string; variables?: Record<string, unknown> }
@@ -384,6 +429,9 @@ export function createFixtureServer(options: FixtureOptions = {}) {
     clock: FIXTURE_NOW,
     /** Every declareSchema input, in order. */
     declares: [] as Record<string, unknown>[],
+    suggestions: [...(options.suggestions ?? [])],
+    /** Every decideRelationSuggestion call, in order. */
+    decisions: [] as { requestId: string; decision: string }[],
   }
   const readOnly = new Set(options.readOnly ?? [])
   const unreadable = new Set(options.unreadable ?? [])
@@ -670,9 +718,81 @@ export function createFixtureServer(options: FixtureOptions = {}) {
     }
   }
 
+  /** Confirm or reject a suggested link, as the record owner would. */
+  function decide(requestId: string, decision: string): Answer {
+    state.decisions.push({ requestId, decision })
+    const refusal = options.refuseDecision?.[requestId]
+    if (refusal) return refuse(refusal)
+    const suggestion = state.suggestions.find((s) => s.request_id === requestId)
+    if (!suggestion)
+      return refuse(
+        `reasoning_request_not_found: reasoning request \`${requestId}\` was not found`,
+      )
+    if (decision !== 'accept' && decision !== 'decline')
+      return refuse(
+        `decision must be \`accept\` or \`decline\`, not \`${decision}\``,
+      )
+    state.suggestions = state.suggestions.filter((s) => s !== suggestion)
+    if (decision === 'decline')
+      return {
+        data: {
+          decideRelationSuggestion: {
+            request: { id: requestId },
+            owner: { declined: true },
+          },
+        },
+      }
+    const record = state.nodes.find((n) => n.id === suggestion.subject_id)
+    if (!record) return refuse('record_not_found')
+    const held = record.properties[suggestion.field_key]
+    const to =
+      suggestion.cardinality === 'many'
+        ? [...(Array.isArray(held) ? held : []), suggestion.suggested.id]
+        : suggestion.suggested.id
+    const previous = record.version
+    record.properties = { ...record.properties, [suggestion.field_key]: to }
+    record.version += 1
+    state.clock += 60_000
+    const change = {
+      id: `change:${requestId}`,
+      record_id: record.id,
+      object_type_id: suggestion.object_type_id,
+      kind: 'updated' as const,
+      previous_revision: previous,
+      revision: record.version,
+      changed: { [suggestion.field_key]: { from: held ?? null, to } },
+      actor: 'user:avery',
+      at_ms: state.clock,
+    }
+    state.changes.unshift(change)
+    return {
+      data: {
+        decideRelationSuggestion: {
+          request: { id: requestId },
+          owner: { change_id: change.id, replayed: false },
+        },
+      },
+    }
+  }
+
   function handle(body: Body): Answer {
     const query = body.query ?? ''
     const variables = body.variables ?? {}
+    if (query.includes('decideRelationSuggestion'))
+      return decide(String(variables.requestId), String(variables.decision))
+    if (query.includes('relationSuggestions'))
+      return {
+        data: {
+          relationSuggestions: {
+            suggestions: state.suggestions.filter(
+              (s) =>
+                variables.recordId === undefined ||
+                variables.recordId === null ||
+                s.subject_id === variables.recordId,
+            ),
+          },
+        },
+      }
     if (query.includes('invokeRecordVerb'))
       return verb(
         String(variables.objectTypeId),

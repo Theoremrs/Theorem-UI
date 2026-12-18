@@ -34,18 +34,57 @@ export {
   createOperatorContext,
 } from './operators'
 export {
+  ProceduralPlayCanvasRenderer,
+} from './playcanvas-renderer'
+export type {
+  ProceduralPlayCanvasRendererOptions,
+  ProceduralPlayCanvasTelemetry,
+  ProceduralPresentationMode,
+} from './playcanvas-renderer'
+export {
   ProceduralWebGLRenderer,
   buildViewProjection,
   projectPoint,
 } from './webgl-renderer'
 export type { ProceduralRenderReceipt } from './webgl-renderer'
+export {
+  LocalMaximaTracker,
+  applyOrderedBayerDither4x4,
+  buildDecorativeDelaunayOverlay,
+  computeAffineScalarField,
+  computeSobel3x3,
+  createFieldOperators,
+  delaunayTriangulate2D,
+  evaluateLocalMaximaSequence,
+  evaluateRecordedBandModulation,
+  extractIsolineContour,
+  subdivideQuadtree,
+  traceStreamlineCase,
+} from './field-operators'
+export type {
+  BayerDitherOutput,
+  BayerDitherSpec,
+  LocalMaximaFeature,
+  LocalMaximaFrameInput,
+  LocalMaximaFrameOutput,
+  QuadtreeLeaf,
+  QuadtreeSubdivisionSpec,
+  RecordedBandModulationSpec,
+  RecordedBandTrack,
+  SobelGradientSample,
+  StreamlineCaseInput,
+  StreamlineOutput,
+  StreamlinePoint,
+} from './field-operators'
 export { ProceduralWorld } from './world'
 export type {
   ActivationOutcome,
+  DurableBlobOwner,
   ExtensionEditPlan,
   PreparedExtensionHandle,
   ProceduralHandoffAdoption,
   ProceduralHandoffSnapshot,
+  ViewPresentationState,
 } from './world'
 export { ProceduralStageView } from './workspace-ui'
 export type {

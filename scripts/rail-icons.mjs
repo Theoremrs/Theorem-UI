@@ -157,6 +157,24 @@ export const CONTROLS = [
     name: 'layout',
     source: 'control/source/streamline-composition-layout-3.png',
   },
+  // Owner's 2026-12-05 set for the Code sidebar navigation: Sessions,
+  // Automations, Review, and Graph (replacing Wiki).
+  {
+    name: 'codeSessions',
+    source: 'control/source/streamline-app-window-code.png',
+  },
+  {
+    name: 'automations',
+    source: 'control/source/streamline-code-write-1.png',
+  },
+  {
+    name: 'codeReview',
+    source: 'control/source/streamline-file-code-search-1.png',
+  },
+  {
+    name: 'codeGraph',
+    source: 'control/source/streamline-hierarchy-2.png',
+  },
 ]
 
 /**

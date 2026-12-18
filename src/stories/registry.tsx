@@ -93,7 +93,14 @@ import {
   WorkbenchImmersiveStory,
 } from '@/components/workbench/workbench-story'
 import { WorkbenchTerminalProgramReportStory } from '@/components/workbench/workbench-program-report-story'
+import {
+  PresenceExpandedSingleStory,
+  PresenceExpandedSplitStory,
+  PresenceInlineJourneyStory,
+} from '@/components/workbench/presence-journey-story'
+import { PresenceTwoAgentsTaskStory } from '@/components/workbench/presence-two-agents-story'
 import { WorkbenchAppearanceStory } from '@/components/workbench/workbench-appearance-story'
+import { WorkbenchDockA11yStory } from '@/components/workbench/workbench-dock-a11y-story'
 import { WorkbenchSemanticOverlayStory } from '@/components/workbench/workbench-semantic-overlay-story'
 import {
   WorkbenchChangesBinaryConflictStory,
@@ -153,6 +160,7 @@ import { SceneryHopfieldStory } from './scenery-hopfield-story'
 import { SceneryGradientDescentStory } from './scenery-gradient-descent-story'
 import { SceneryWorkbenchStory } from './scenery-workbench-story'
 import { LiveComputationWorkbenchStory } from './live-computation-workbench-story'
+import { PlayCanvasArtifactPipelineStory } from './playcanvas-artifact-pipeline-story'
 import { LiveAppHostStory } from './live-app-host-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
@@ -173,6 +181,23 @@ import {
   WorkbenchDeltaParityStory,
 } from '@/components/workbench/workbench-delta-parity-story'
 import { WorkbenchChangesReviewStory } from '@/components/workbench/workbench-review-story'
+import {
+  CodeCompositionHistoryStory,
+  CodeCompositionMovedStory,
+  CodeCompositionSplitStory,
+  CodeReviewPreparedEvidenceFreshStory,
+  CodeReviewPreparedEvidenceRefusedStory,
+  CodeReviewPreparedEvidenceStaleStory,
+  CodeSearchEverywhereProviderFailedStory,
+  CodeSearchEverywhereStory,
+} from '@/components/code/code-composition-story'
+import {
+  CodeDiffStatLabelStory,
+  CodeReviewStory,
+  CodeVoiceWaveformStory,
+  CodeReviewShellStory,
+} from '@/components/code/code-review-story'
+import { CodePanelTabsStory } from '@/components/pages/panel-tabs-story'
 import { WorkbenchTheoBlocksStory } from '@/components/workbench/workbench-theo-blocks-story'
 import { WorkbenchTheoComposerStory } from '@/components/workbench/workbench-theo-composer-story'
 import GRAY_SCOTT from './fixtures/gray-scott.html?raw'
@@ -1687,6 +1712,51 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'workbench-delta-parity': WorkbenchDeltaParityStory,
   'workbench-delta-parity-before': WorkbenchDeltaParityBeforeStory,
   'workbench-changes-review': WorkbenchChangesReviewStory,
+  'code-review': CodeReviewStory,
+  'code-composition-split': () => (
+    <WithRuntime>
+      <CodeCompositionSplitStory />
+    </WithRuntime>
+  ),
+  'code-composition-moved': () => (
+    <WithRuntime>
+      <CodeCompositionMovedStory />
+    </WithRuntime>
+  ),
+  'code-composition-history': () => (
+    <WithRuntime>
+      <CodeCompositionHistoryStory />
+    </WithRuntime>
+  ),
+  'code-search-everywhere': () => (
+    <WithRuntime>
+      <CodeSearchEverywhereStory />
+    </WithRuntime>
+  ),
+  'code-search-everywhere-provider-failed': () => (
+    <WithRuntime>
+      <CodeSearchEverywhereProviderFailedStory />
+    </WithRuntime>
+  ),
+  'code-review-prepared-evidence-fresh': () => (
+    <WithRuntime>
+      <CodeReviewPreparedEvidenceFreshStory />
+    </WithRuntime>
+  ),
+  'code-review-prepared-evidence-stale': () => (
+    <WithRuntime>
+      <CodeReviewPreparedEvidenceStaleStory />
+    </WithRuntime>
+  ),
+  'code-review-prepared-evidence-refused': () => (
+    <WithRuntime>
+      <CodeReviewPreparedEvidenceRefusedStory />
+    </WithRuntime>
+  ),
+  'code-voice-waveform': CodeVoiceWaveformStory,
+  'code-diff-stat-label': CodeDiffStatLabelStory,
+  'code-review-shell': CodeReviewShellStory,
+  'code-panel-tabs': CodePanelTabsStory,
   'workbench-theo-blocks': WorkbenchTheoBlocksStory,
   'workbench-terminal-readability': () => (
     <FixtureStory
@@ -1745,6 +1815,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'workbench-keyboard-journey': WorkbenchKeyboardJourneyStory,
   'workbench-studio-fractal': WorkbenchStudioFractalStory,
   'workbench-appearance': WorkbenchAppearanceStory,
+  'workbench-dock-a11y': WorkbenchDockA11yStory,
   'workbench-markdown-visual': WorkbenchMarkdownVisualStory,
   'workbench-markdown-source': WorkbenchMarkdownSourceStory,
   'workbench-markdown-split': WorkbenchMarkdownSplitStory,
@@ -1827,6 +1898,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'scenery-gradient-descent': SceneryGradientDescentStory,
   'scenery-workbench': SceneryWorkbenchStory,
   'live-computation-workbench': LiveComputationWorkbenchStory,
+  'playcanvas-artifact-pipeline': PlayCanvasArtifactPipelineStory,
   'live-app-host': LiveAppHostStory,
   'activity-approval-high': threadStory(
     'approval',
@@ -1863,6 +1935,10 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
     expanded: true,
     selected: 'thread:thread-app-gallery',
   }),
+  'presence-inline-journey': PresenceInlineJourneyStory,
+  'presence-expanded-single': PresenceExpandedSingleStory,
+  'presence-expanded-split': PresenceExpandedSplitStory,
+  'presence-two-agents-task': PresenceTwoAgentsTaskStory,
   'face-bench': FaceBench,
   'face-book': FaceBook,
   'face-in-shell': ShellCompareStory,

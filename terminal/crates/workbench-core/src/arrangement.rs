@@ -971,6 +971,7 @@ impl Model {
         self.dock = dock;
         // A new dock holds nothing a companion hid; settle looks again.
         self.companion_hid = None;
+        self.companion_hid_threads = None;
         self.panels = entries;
         if tools_stand {
             self.dismiss_resting_picker();

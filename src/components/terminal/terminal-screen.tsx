@@ -587,6 +587,7 @@ export function TerminalScreen({
   tabbed,
   tabs,
   active,
+  shown = true,
   onAction,
   closable = true,
   observedSnapshot,
@@ -595,6 +596,7 @@ export function TerminalScreen({
   tabbed: boolean
   tabs: readonly { id: string; title: string }[]
   active: string
+  shown?: boolean
   onAction: (action: TerminalAction) => void
   closable?: boolean
   /** An owner-supplied transcript with no local runtime or prompt. */
@@ -644,8 +646,13 @@ export function TerminalScreen({
     return () => {
       disposed = true
       unsubscribe?.()
+      handle.current?.set_visible(false)
     }
   }, [readOnly, tabbed, icons])
+
+  useEffect(() => {
+    mounted?.set_visible(shown)
+  }, [mounted, shown])
 
   // A tab the terminal has not seen starts blank, so every snapshot follows
   // the list.

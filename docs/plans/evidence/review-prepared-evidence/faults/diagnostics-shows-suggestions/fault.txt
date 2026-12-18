@@ -1,0 +1,13 @@
+fault: diagnostics-shows-suggestions
+file: src/components/pages/code-modules.tsx
+--- replaced
+        label="Diagnostics"
+        shown={visible}
+        onHostEvent={handleHostEvent}
+      />
+--- with
+        label="Diagnostics"
+        shown={visible}
+        onHostEvent={handleHostEvent}
+      />
+      <PreparedEvidence workspaceId={workspaceId} />

@@ -4,6 +4,7 @@ import { PAGE_SCHEMA, pageText, parsePage } from './contract'
 import { findCycle } from './connections'
 import {
   BUILTIN_TEMPLATES,
+  CODE_TEMPLATE,
   CODING_TEMPLATE,
   INDEX_TEMPLATE,
   MODE_PAGES,
@@ -12,6 +13,7 @@ import {
   modePagePath,
   modeTemplatePage,
   pageFromTemplate,
+  resolvePageMode,
 } from './templates'
 
 test('every built-in template is a page file that parses, with no value cycle', () => {
@@ -45,41 +47,88 @@ test('templates are page files directly in Templates; modes are pages in Modes',
   expect(isTemplatePath('Pages/Desk.page.json')).toBe(false)
   expect(isTemplatePath('Templates/Desk.md')).toBe(false)
   expect(modePagePath('index')).toBe('Modes/index.page.json')
-  expect(isPageMode('ide')).toBe(true)
+  expect(modePagePath('code')).toBe('Modes/code.page.json')
+  expect(isPageMode('code')).toBe(true)
+  expect(resolvePageMode('ide')).toBe('code')
   expect(isPageMode('chat')).toBe(false)
   expect(isPageMode('constructor')).toBe(false)
   for (const mode of Object.keys(MODE_PAGES) as Array<keyof typeof MODE_PAGES>)
     expect(modeTemplatePage(mode).title).toBe(MODE_PAGES[mode].title)
 })
 
-// IDE mode once held an agent terminal that could not be closed. The terminal
-// is the shell's now, opened and closed as everywhere else; the arrangement is
-// the conversation with Theia beside it, and Add to chat goes to that
-// conversation's composer.
-test("IDE mode's built-in arrangement is the conversation beside Theia, with no agent terminal", () => {
-  expect(MODE_PAGES.ide.template).toBe(CODING_TEMPLATE)
-  expect(CODING_TEMPLATE.layout.root.props).toMatchObject({ fill: true })
-  const [split] = CODING_TEMPLATE.layout.content
+// Code mode is an actual saved composition of individual panels (Conversation
+// beside tabbed Review, Editor, Files, and Terminal) over the shared workspace
+// runtime, with explicit event routes and no nested monolithic app or legacy
+// agent-terminal drawer.
+test("Code mode's built-in arrangement composes Conversation with Review, Editor, Files, and Terminal panels", () => {
+  expect(MODE_PAGES.code.template).toBe(CODE_TEMPLATE)
+  expect(CODING_TEMPLATE).toBe(CODE_TEMPLATE)
+  expect(CODE_TEMPLATE.layout.root.props).toMatchObject({ fill: true })
+  const [split] = CODE_TEMPLATE.layout.content
   expect(split).toMatchObject({
     type: 'theorem.split',
     props: {
       first: [{ type: 'theorem.conversation', props: { id: 'conversation' } }],
       second: [
         {
-          type: 'theorem.ide',
+          type: 'theorem.tabs',
           props: {
-            id: 'ide',
-            chat: 'conversation',
-            on: {
-              added: [{ to: { instance: 'conversation', action: 'attach' } }],
-            },
+            id: 'code-panels',
+            labelA: 'Review',
+            labelB: 'Editor',
+            labelC: 'Files',
+            labelD: 'Terminal',
+            tabA: [
+              {
+                type: 'theorem.code.review',
+                props: {
+                  id: 'review',
+                  on: {
+                    added: [
+                      { to: { instance: 'conversation', action: 'attach' } },
+                    ],
+                    editFile: [{ to: { instance: 'editor', action: 'open' } }],
+                  },
+                },
+              },
+            ],
+            tabB: [
+              {
+                type: 'theorem.code.editor',
+                props: {
+                  id: 'editor',
+                  on: {
+                    added: [
+                      { to: { instance: 'conversation', action: 'attach' } },
+                    ],
+                  },
+                },
+              },
+            ],
+            tabC: [
+              {
+                type: 'theorem.code.files',
+                props: {
+                  id: 'files',
+                  on: {
+                    opened: [{ to: { instance: 'editor', action: 'open' } }],
+                  },
+                },
+              },
+            ],
+            tabD: [
+              {
+                type: 'theorem.code.terminal',
+                props: { id: 'terminal' },
+              },
+            ],
           },
         },
       ],
     },
   })
-  expect(CODING_TEMPLATE.layout.content).toHaveLength(1)
-  expect(JSON.stringify(CODING_TEMPLATE.layout)).not.toContain(
-    'theorem.terminal',
+  expect(CODE_TEMPLATE.layout.content).toHaveLength(1)
+  expect(JSON.stringify(CODE_TEMPLATE.layout)).not.toContain(
+    '"theorem.terminal"',
   )
 })

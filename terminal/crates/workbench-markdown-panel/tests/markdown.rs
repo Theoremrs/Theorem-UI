@@ -258,7 +258,13 @@ impl Rig {
     }
 
     fn start_with(path: &str, drafts: &Drafts, width: u16, refs: Option<Refs>) -> Self {
+        Self::start_as("", path, drafts, width, refs)
+    }
+
+    /// As `start_with`, in the page session the host named `client`.
+    fn start_as(client: &str, path: &str, drafts: &Drafts, width: u16, refs: Option<Refs>) -> Self {
         let mut m = model(&CAPS, drafts, width, refs);
+        m.set_client(client);
         update(
             &mut m,
             Msg::Action {
@@ -811,6 +817,22 @@ fn a_change_elsewhere_is_merged_under_the_open_block_without_a_conflict() {
 }
 
 // ---- 5: the owner's answers ---------------------------------------------------
+
+#[test]
+fn two_page_sessions_over_one_workspace_never_mint_the_same_operation_id() {
+    // The owner journals every operation id it accepted for the workspace's life, past any one page,
+    // and refuses one it has seen (duplicate_operation). A reloaded page opens the same panel with the
+    // same effect ids, so its first edit must still carry an id the last page never sent.
+    let mut ids = vec![];
+    for client in ["page-a", "page-b"] {
+        let mut rig = Rig::start_as(client, PATH, &Drafts::new(), 500, None);
+        rig.answer_open("hello\n", 1);
+        rig.alt('2');
+        let edit = the_edit(&rig.key(Key::Char('a')));
+        ids.push(op_id(&edit));
+    }
+    assert_ne!(ids[0], ids[1]);
+}
 
 #[test]
 fn edits_leave_one_at_a_time_in_order_with_the_base_revision_and_an_operation_id() {
@@ -1495,6 +1517,43 @@ fn the_view_state_survives_a_save_and_restore_of_the_layout() {
     let restored = other.state();
     assert_eq!(restored["mode"].as_str().unwrap().to_lowercase(), "split");
     assert_eq!(restored["view"]["selection"], state["view"]["selection"]);
+}
+
+#[test]
+fn a_visual_block_being_typed_in_survives_a_move_to_a_fresh_panel() {
+    // A move (split, maximize, another region) unmounts the panel and mounts a
+    // new one from the saved state, with drafts of its own: the text typed in
+    // the open block has not gone to the owner yet, so the saved state is all
+    // that carries it.
+    let text = "# Title\n\nbody\n";
+    let mut rig = Rig::opened(text);
+    rig.key(Key::Enter);
+    rig.typed("moved-draft");
+    let layout = rig.m.document();
+
+    let mut other = Rig::start_file("b.txt", &Drafts::new(), 200);
+    let _ = other.m.restore(layout);
+    other.id = other
+        .m
+        .panel_ids()
+        .find(|(_, k)| k.as_str() == "markdown")
+        .map(|(id, _)| id.clone())
+        .expect("the restored panel");
+    other.kind = "markdown".into();
+    let fx = other.tick();
+    other.open = of_kind(&fx, EffectKind::DocumentOpen)
+        .into_iter()
+        .find(|e| e.resource == doc())
+        .cloned();
+    other.answer_open(text, 1);
+    let s = other.screen();
+    assert!(s.contains("moved-draft"), "the open block keeps what was typed: {s}");
+    assert_eq!(
+        other.state()["view"]["open"]["typed"].as_str().map(|t| t.contains("moved-draft")),
+        Some(true),
+        "{}",
+        other.state()
+    );
 }
 
 // ---- the drafts ------------------------------------------------------------------

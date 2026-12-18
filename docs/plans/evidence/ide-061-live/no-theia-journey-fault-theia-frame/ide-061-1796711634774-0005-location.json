@@ -1,0 +1,15 @@
+{
+  "observed_at": "2026-12-08T06:35:22.500Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3102 window.location",
+  "raw": {
+    "href": "http://localhost:3102/theia",
+    "pathname": "/theia",
+    "search": "",
+    "hash": "",
+    "history_length": 4,
+    "code_modules": 0
+  }
+}

@@ -1,0 +1,6 @@
+fault: run-now-gated-live
+file: src/components/code/prepared-evidence.tsx
+--- replaced
+disabled={run?.state === 'running'}
+--- with
+disabled={run?.state === 'running' || view.status === 'current'}

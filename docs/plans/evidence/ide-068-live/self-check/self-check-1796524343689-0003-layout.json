@@ -1,0 +1,34 @@
+{
+  "observed_at": "2026-12-06T02:32:30.691Z",
+  "readback_class": [
+    "dom",
+    "hit_test",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3171/code",
+  "raw": {
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "device_scale_factor": 1
+    },
+    "focus_target": "code:editor",
+    "composer": {
+      "visible": false,
+      "input_rect": {
+        "x": 0,
+        "y": 0,
+        "width": 0,
+        "height": 0
+      },
+      "center_hit_point": null,
+      "center_hit_target": null,
+      "draft": ""
+    },
+    "terminal_input_rect": null,
+    "focus_accessible": {
+      "role": "textbox",
+      "name": "Editor (self-check-c330dd56.md) input"
+    }
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "observed_at": "2026-12-08T05:21:41.528Z",
+  "readback_class": [
+    "dom",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3102/code",
+  "raw": {
+    "mounts": [
+      {
+        "module": "review",
+        "instance": "review",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "runtime": "claude-e2e:sha256:4f28cb6cad8fe45a28ef057393432f8b02196e3302dcb70a196904efb95e8cb8\u0000chatproj_sha256:5787ec26b434a0dc36df989f6",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": null,
+        "hidden_panels": [],
+        "continuity_key": null,
+        "input_label": null,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": null,
+        "module_text": "Working treeNo differences in working tree.",
+        "writable_inputs": [],
+        "readonly_marks": 0,
+        "text_fields": []
+      },
+      {
+        "module": "editor",
+        "instance": "editor",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "runtime": "claude-e2e:sha256:4f28cb6cad8fe45a28ef057393432f8b02196e3302dcb70a196904efb95e8cb8\u0000chatproj_sha256:5787ec26b434a0dc36df989f6",
+        "editor_path": "code-cd0473eb.rs",
+        "editor_modified": "false",
+        "editor_historical": "false",
+        "panel_kind": "document",
+        "hidden_panels": [],
+        "continuity_key": "editor",
+        "input_label": "code-cd0473eb.rs",
+        "rect": {
+          "x": 768.84375,
+          "y": 35,
+          "width": 668.15625,
+          "height": 862
+        },
+        "shown": true,
+        "focused": true,
+        "rendered_text": "1 fn main() {                                                                           \n2     println!(\"cd0473eb\");                                                             \n3 }                                                                                     \n4                                                                                       \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \ncode-cd0473eb.rs                                       Ln 1, Col 1 (graphemes) | LF | r0",
+        "module_text": null,
+        "writable_inputs": [
+          {
+            "tag": "textarea",
+            "label": "code-cd0473eb.rs",
+            "role": null
+          }
+        ],
+        "readonly_marks": 0,
+        "text_fields": [
+          {
+            "label": "code-cd0473eb.rs",
+            "read_only": false,
+            "value": "fn main() {\n    println!(\"cd0473eb\");\n}\n"
+          }
+        ]
+      },
+      {
+        "module": "files",
+        "instance": "files",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "runtime": "claude-e2e:sha256:4f28cb6cad8fe45a28ef057393432f8b02196e3302dcb70a196904efb95e8cb8\u0000chatproj_sha256:5787ec26b434a0dc36df989f6",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": null,
+        "hidden_panels": [
+          "files"
+        ],
+        "continuity_key": null,
+        "input_label": null,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": null,
+        "module_text": "    .claude/                                                                                .github/                                                                                .vscode/                                                                                desktop/                                                                                docs/                                                                                   mobile/                                                                                 nushell/                                                                                packages/                                                                               patches/                                                                                scripts/                                                                                src/                                                                                    terminal/                                                                               test/                                                                                   tests/                                                                                  vendor/                                                                                 .cta.json                                                                               .env.example                                                                            .gitignore                                                                              .prettierignore                                                                         bun.lock                                                                                bunfig.toml                                                                             code-0208ab0a.rs                                                                        code-cd0473eb.rs                                                                        components.json                                                                         eslint.config.js                                                                        LICENSE                                                                                 markdown-0208ab0a.md                                                                    markdown-cd0473eb.md                                                                    package.json                                                                            prettier.config.js                                                                      README.md                                                                               refuse-0208ab0a.md                                                                      refuse-cd0473eb.md                                                                      skills-lock.json                                                                        THIRD_PARTY_NOTICES.md                                                                  tsconfig.json                                                                           tsr.config.json                                                                         vite.config.ts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      ",
+        "writable_inputs": [],
+        "readonly_marks": 0,
+        "text_fields": []
+      },
+      {
+        "module": "terminal",
+        "instance": "terminal",
+        "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6",
+        "runtime": "claude-e2e:sha256:4f28cb6cad8fe45a28ef057393432f8b02196e3302dcb70a196904efb95e8cb8\u0000chatproj_sha256:5787ec26b434a0dc36df989f6",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": null,
+        "hidden_panels": [
+          "shell"
+        ],
+        "continuity_key": null,
+        "input_label": null,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": null,
+        "module_text": "",
+        "writable_inputs": [],
+        "readonly_marks": 0,
+        "text_fields": []
+      }
+    ],
+    "focused_accessible": {
+      "role": "textbox",
+      "name": "code-cd0473eb.rs"
+    }
+  }
+}

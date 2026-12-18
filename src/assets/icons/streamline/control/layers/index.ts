@@ -137,6 +137,21 @@ import readAloudPaper from './readAloud-paper.svg'
 import skillLine from './skill-line.svg'
 import layoutLine from './layout-line.svg'
 import layoutAccent from './layout-accent.svg'
+import codeSessionsLine from './codeSessions-line.svg'
+import codeSessionsAccent from './codeSessions-accent.svg'
+import codeSessionsTint from './codeSessions-tint.svg'
+import codeSessionsPaper from './codeSessions-paper.svg'
+import automationsLine from './automations-line.svg'
+import automationsAccent from './automations-accent.svg'
+import automationsTint from './automations-tint.svg'
+import automationsPaper from './automations-paper.svg'
+import codeReviewLine from './codeReview-line.svg'
+import codeReviewAccent from './codeReview-accent.svg'
+import codeReviewTint from './codeReview-tint.svg'
+import codeReviewPaper from './codeReview-paper.svg'
+import codeGraphLine from './codeGraph-line.svg'
+import codeGraphAccent from './codeGraph-accent.svg'
+import codeGraphPaper from './codeGraph-paper.svg'
 
 /** Each control mark's masks: the SVG's shape is the layer. */
 export const CONTROL_LAYERS = {
@@ -186,6 +201,10 @@ export const CONTROL_LAYERS = {
   readAloud: { line: readAloudLine, accent: readAloudAccent, paper: readAloudPaper },
   skill: { line: skillLine },
   layout: { line: layoutLine, accent: layoutAccent },
+  codeSessions: { line: codeSessionsLine, accent: codeSessionsAccent, tint: codeSessionsTint, paper: codeSessionsPaper },
+  automations: { line: automationsLine, accent: automationsAccent, tint: automationsTint, paper: automationsPaper },
+  codeReview: { line: codeReviewLine, accent: codeReviewAccent, tint: codeReviewTint, paper: codeReviewPaper },
+  codeGraph: { line: codeGraphLine, accent: codeGraphAccent, paper: codeGraphPaper },
 } as const
 
 export type ControlIcon = keyof typeof CONTROL_LAYERS

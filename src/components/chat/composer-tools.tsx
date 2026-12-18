@@ -117,12 +117,18 @@ export const useCodeMode = threadMode()
 /**
  * The turn option Code mode adds: the coding execution mode the agent
  * terminal runs every turn in, so Theorem treats the request as a coding task.
+ * In Code mode (`/code`), turns default to coding execution automatically so
+ * workspace edits and review diffs work without a separate toggle.
  */
 export function codingTurnOptions(
   localId: string,
   remoteId: string | undefined,
 ): { executionMode?: 'coding' } {
-  return modeOn(useCodeMode, localId, remoteId)
+  const onCodeRoute =
+    typeof window !== 'undefined' &&
+    (window.location.pathname === '/code' ||
+      window.location.pathname.startsWith('/code/'))
+  return modeOn(useCodeMode, localId, remoteId) || onCodeRoute
     ? { executionMode: 'coding' }
     : {}
 }

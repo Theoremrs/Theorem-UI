@@ -8,7 +8,7 @@ use theorem_workbench_dock::{GroupFrame, GroupId, Role as DockRole, SolvedFrame,
 use crate::caret::escaped;
 use crate::ids::{ActionId, PanelInstanceId, ResourceRef};
 use crate::model::Model;
-use crate::panel::ViewCtx;
+use crate::panel::{Panel, ViewCtx};
 use crate::panels::{ACTION_TAB_CLOSE, ACTION_TAB_FOCUS};
 use crate::registry::Availability;
 use crate::semantics::{Node, NodeAction, NodeId, Role, SemanticTree};
@@ -29,6 +29,9 @@ pub fn semantics(model: &Model) -> SemanticTree {
             )],
         };
     };
+    if model.surface_mode() == crate::model::SurfaceMode::SinglePanel {
+        return single_panel_semantics(model, vp.area);
+    }
     let solved;
     let frame = match model.frame() {
         Some(f) => f,
@@ -79,7 +82,7 @@ pub fn semantics(model: &Model) -> SemanticTree {
     for (id, why) in &frame.suppressed {
         // What a companion leaves out is the conversation beside it, not a
         // group to find and show.
-        if model.companion_hidden() == Some(*id) {
+        if model.is_companion_hidden(*id) {
             continue;
         }
         let reason = match why {
@@ -98,14 +101,7 @@ pub fn semantics(model: &Model) -> SemanticTree {
             &mut nodes,
         ));
     }
-    // The notice row, by the same words it is drawn with.
-    if let (Some(row), Some(line)) = (model.notice_rect(vp.area), model.notice_line()) {
-        let mut node = Node::new("notice", Role::Status, &line.text, row);
-        node.state.description = Some(if line.persistent {
-            format!("{}, standing", line.severity.word())
-        } else {
-            line.severity.word().to_owned()
-        });
+    if let Some(node) = notice_node(model, vp.area) {
         root.children.push(node.id.clone());
         nodes.push(node);
     }
@@ -461,4 +457,91 @@ fn describe_presentation(model: &Model, panel: &PanelInstanceId, node: &mut Node
 
 fn scoped(panel: &PanelInstanceId, local: &NodeId) -> NodeId {
     NodeId::new(format!("{}/{}", panel.as_str(), local.as_str()))
+}
+
+/// The notice row, by the same words it is drawn with, where it is drawn in a
+/// frame of `area`.
+fn notice_node(model: &Model, area: Rect) -> Option<Node> {
+    let (row, line) = (model.notice_rect(area)?, model.notice_line()?);
+    let mut node = Node::new("notice", Role::Status, &line.text, row);
+    node.state.description = Some(if line.persistent {
+        format!("{}, standing", line.severity.word())
+    } else {
+        line.severity.word().to_owned()
+    });
+    Some(node)
+}
+
+fn single_panel_semantics(model: &Model, area: Rect) -> SemanticTree {
+    let theme = Theme::plain();
+    let window = model.focus().window;
+    let label = model
+        .single_panel_tab_label()
+        .map(|l| l.title)
+        .unwrap_or_else(|| crate::panels::WORKBENCH_LABEL.to_owned());
+    let mut root = Node::new(ROOT, Role::Region, &label, area);
+    root.state.focused = window;
+    let mut nodes = vec![];
+    if let Some(pid) = model.single_panel_id()
+        && let Some(entry) = model.panels.get(pid)
+    {
+        // Under the open chooser the panel does not hold the keys.
+        let cx = ViewCtx {
+            theme: &theme,
+            workspace: model.workspace(),
+            focused: window && !model.focus().modal,
+            panel: Some(pid),
+            picker: None,
+            capabilities: model.capabilities(),
+        };
+        let mut panel_nodes = entry.panel.semantics(area, &cx);
+        if !panel_nodes.is_empty() {
+            for node in &mut panel_nodes {
+                node.id = scoped(pid, &node.id);
+                node.children = node.children.iter().map(|c| scoped(pid, c)).collect();
+            }
+            root.children.push(panel_nodes[0].id.clone());
+            nodes.extend(panel_nodes);
+        }
+        if let Some(binding) = entry.panel.binding() {
+            root.binding = binding.resource;
+            root.revision = binding.revision;
+        }
+        // The hosted panel's node offers the ways to show its document, as a
+        // tab does in the workbench.
+        describe_presentation(model, pid, &mut root);
+    }
+    // The presentation chooser over the panel, as the picker names itself.
+    if let Some(picker) = model.picker_view() {
+        let cx = ViewCtx {
+            theme: &theme,
+            workspace: model.workspace(),
+            focused: window,
+            panel: None,
+            picker: Some(&picker),
+            capabilities: model.capabilities(),
+        };
+        let chooser = PanelInstanceId::new(crate::panels::PICKER_KIND);
+        let mut picker_nodes = crate::panels::PickerPanel.semantics(area, &cx);
+        if !picker_nodes.is_empty() {
+            for node in &mut picker_nodes {
+                node.id = scoped(&chooser, &node.id);
+                node.children = node.children.iter().map(|c| scoped(&chooser, c)).collect();
+            }
+            root.children.push(picker_nodes[0].id.clone());
+            nodes.extend(picker_nodes);
+        }
+    }
+    // What an operation did or refused, as the frame draws it over the panel.
+    if let Some(node) = notice_node(model, area) {
+        root.children.push(node.id.clone());
+        nodes.push(node);
+    }
+    nodes.insert(0, root);
+    title_actions(model, &mut nodes);
+    nodes.iter_mut().for_each(spell_out);
+    SemanticTree {
+        root: NodeId::new(ROOT),
+        nodes,
+    }
 }

@@ -610,6 +610,36 @@ describe('focus, without moving it', () => {
     expect(byNode('edit').hasAttribute('aria-hidden')).toBe(false)
   })
 
+  test('hands the input back under the name its owner gives it now, not the one it had when the text field took it', async () => {
+    // The Editor's input is named for its file (`Editor (main.rs) input`); a file opened while the
+    // text field holds the input renames it (`data-label`), and letting go must not bring the old name back.
+    const t = setup()
+    t.field.dataset.label = 'Editor (main.rs) input'
+    t.field.setAttribute('aria-label', 'Editor (main.rs) input')
+    await t.mount()
+    await t.push(
+      full(
+        'r',
+        node('r', ['edit', 'tab']),
+        editor('draft', 5, 5),
+        node('tab', [], { role: 'tab', name: 'T' }),
+      ),
+    )
+    expect(t.field.getAttribute('aria-label')).toBe('Message')
+    t.field.dataset.label = 'Editor (README.md) input'
+    await t.push(
+      diff({
+        changed: [
+          withState(editor('draft', 5, 5), { focused: false }),
+          withState(node('tab', [], { role: 'tab', name: 'T' }), {
+            focused: true,
+          }),
+        ],
+      }),
+    )
+    expect(t.field.getAttribute('aria-label')).toBe('Editor (README.md) input')
+  })
+
   test('a field with text and no caret, as the composer is published today, is read from its element, not mirrored', async () => {
     const t = setup()
     await t.mount()

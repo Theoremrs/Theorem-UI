@@ -6,7 +6,7 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test'
 import type { ComponentProps } from 'react'
 import { cleanup, render } from '../../../test/workspace'
 import * as thread from '@/components/assistant-ui/elements/thread.aui'
-import { IdePageShown } from '@/components/ide/ide-page'
+import { CodePageShown } from '@/components/code/code-page-context'
 import * as life from '@/components/life/life-backdrop'
 import { BUILTIN_MODULES } from './builtins'
 import { PageRuntimeProvider } from './page-runtime'
@@ -32,7 +32,7 @@ async function renderOnIdePage(shown: boolean) {
   )
   const { container } = await render(
     <PageRuntimeProvider>
-      <IdePageShown value={shown}>
+      <CodePageShown value={shown}>
         <Component
           instanceId="conversation"
           path="conversation"
@@ -42,7 +42,7 @@ async function renderOnIdePage(shown: boolean) {
           emit={() => {}}
           arranging={false}
         />
-      </IdePageShown>
+      </CodePageShown>
     </PageRuntimeProvider>,
   )
   return container.querySelector('[data-slot="thread"]')?.textContent

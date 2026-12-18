@@ -1,0 +1,35 @@
+{
+  "observed_at": "2026-12-06T06:46:49.174Z",
+  "readback_class": [
+    "dom",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3181/code [data-search-everywhere]",
+  "raw": {
+    "open": true,
+    "label": "Search Everywhere",
+    "query": "deps-eb426be5",
+    "focused_in_dialog": true,
+    "chord": "Mod+Shift+E",
+    "notice": "",
+    "providers": [
+      {
+        "id": "text",
+        "state": "done",
+        "role": null,
+        "text": "Text: 0 results"
+      },
+      {
+        "id": "maintained",
+        "state": "loading",
+        "role": null,
+        "text": "Maintained: searching…"
+      }
+    ],
+    "results": [],
+    "focus_accessible": {
+      "role": "combobox",
+      "name": "Search Everywhere"
+    }
+  }
+}

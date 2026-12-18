@@ -1,0 +1,15 @@
+{
+  "observed_at": "2026-12-06T06:54:13.827Z",
+  "readback_class": [
+    "dom",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3181/code [data-search-everywhere]",
+  "raw": {
+    "open": false,
+    "focus_accessible": {
+      "role": "textbox",
+      "name": "deps-34865338.toml"
+    }
+  }
+}

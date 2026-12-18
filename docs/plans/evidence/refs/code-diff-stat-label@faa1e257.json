@@ -1,0 +1,1310 @@
+{
+  "row": "C02",
+  "story": "code-diff-stat-label",
+  "lane": "translation",
+  "repo": "https://github.com/pingdotgg/t3code",
+  "pin": "faa1e25734893046e25bd2838e74dbc9857e4075",
+  "source": "apps/web/src/components/chat/DiffStatLabel.tsx",
+  "source_url": "https://github.com/pingdotgg/t3code/blob/faa1e25734893046e25bd2838e74dbc9857e4075/apps/web/src/components/chat/DiffStatLabel.tsx",
+  "blob": "acb2063a77708f90211952a1843101f3a68e27d2",
+  "source_sha256": "042c1aa1a7dfdfcec06f5f33f67c409a9fb7d07a174dda415b6dfc8add6299dd",
+  "license": "MIT, Copyright (c) 2026 T3 Tools Inc. (docs/plans/theorem-code-1.0/LICENSE-T3CODE)",
+  "export": "DiffStatLabel",
+  "reference": "docs/plans/evidence/refs/code-diff-stat-label@faa1e257.png",
+  "reference_sha256": "50d2cd7ab67e58351dee1dfbc4caf0052b803de466a6438d9203393b8f683fba",
+  "fixture": {
+    "path": "src/components/code/diff-stat-label-fixture.json",
+    "sha256": "42aa48d69044a21f07516a5fcc41fb41f8cf300dba414cdaf6f82116bf0e9e13",
+    "value": {
+      "cell": {
+        "columns": 2,
+        "width": 180,
+        "height": 32,
+        "padding": 16,
+        "inset": 12,
+        "fontSize": 13,
+        "lineHeight": 1.5
+      },
+      "cases": [
+        {
+          "name": "both-aligned",
+          "props": {
+            "additions": 14,
+            "deletions": 3,
+            "layout": "aligned"
+          }
+        },
+        {
+          "name": "both-inline",
+          "props": {
+            "additions": 14,
+            "deletions": 3,
+            "layout": "inline"
+          }
+        },
+        {
+          "name": "additions-only-aligned",
+          "props": {
+            "additions": 128,
+            "deletions": 0,
+            "layout": "aligned"
+          }
+        },
+        {
+          "name": "additions-only-inline",
+          "props": {
+            "additions": 128,
+            "deletions": 0,
+            "layout": "inline"
+          }
+        },
+        {
+          "name": "deletions-only-aligned",
+          "props": {
+            "additions": 0,
+            "deletions": 57,
+            "layout": "aligned"
+          }
+        },
+        {
+          "name": "deletions-only-inline",
+          "props": {
+            "additions": 0,
+            "deletions": 57,
+            "layout": "inline"
+          }
+        },
+        {
+          "name": "zero-aligned",
+          "props": {
+            "additions": 0,
+            "deletions": 0,
+            "layout": "aligned"
+          }
+        },
+        {
+          "name": "zero-inline",
+          "props": {
+            "additions": 0,
+            "deletions": 0,
+            "layout": "inline"
+          }
+        },
+        {
+          "name": "single-aligned",
+          "props": {
+            "additions": 1,
+            "deletions": 1,
+            "layout": "aligned"
+          }
+        },
+        {
+          "name": "single-inline",
+          "props": {
+            "additions": 1,
+            "deletions": 1,
+            "layout": "inline"
+          }
+        },
+        {
+          "name": "thousands-aligned",
+          "props": {
+            "additions": 1234,
+            "deletions": 45678,
+            "layout": "aligned"
+          }
+        },
+        {
+          "name": "thousands-inline",
+          "props": {
+            "additions": 1234,
+            "deletions": 45678,
+            "layout": "inline"
+          }
+        },
+        {
+          "name": "millions-aligned",
+          "props": {
+            "additions": 3400000,
+            "deletions": 999499,
+            "layout": "aligned"
+          }
+        },
+        {
+          "name": "millions-inline",
+          "props": {
+            "additions": 3400000,
+            "deletions": 999499,
+            "layout": "inline"
+          }
+        },
+        {
+          "name": "billions-aligned",
+          "props": {
+            "additions": 2500000000,
+            "deletions": 12,
+            "layout": "aligned"
+          }
+        },
+        {
+          "name": "billions-inline",
+          "props": {
+            "additions": 2500000000,
+            "deletions": 12,
+            "layout": "inline"
+          }
+        }
+      ]
+    }
+  },
+  "harness": {
+    "stylesheet": "apps/web/src/index.css",
+    "stylesheet_sha256": "8d0fccb14b95ca393d9ba738f6f1aacadcedb74697e39c950b516dfa71259061",
+    "root_class": "dark",
+    "aliases": {
+      "gt-react": "shims/gt-react.mjs",
+      "~/lib/utils": "shims/cn.mjs"
+    },
+    "dependencies": {
+      "react": "19.3.0",
+      "react-dom": "19.3.0",
+      "tailwindcss": "4.3.3",
+      "@tailwindcss/vite": "4.3.3",
+      "tailwind-merge": "3.6.0",
+      "class-variance-authority": "0.7.1",
+      "vite": "8.3.5",
+      "@vitejs/plugin-react": "6.2.1"
+    },
+    "install": "bun install --ignore-scripts",
+    "sheet": "src/stories/reference-sheet.tsx",
+    "notes": "Dependency versions are the upstream lockfile's at the pin (react, react-dom, tailwindcss, @tailwindcss/vite, tailwind-merge, class-variance-authority); vite and @vitejs/plugin-react only build the harness (upstream builds with vite-plus-core 8.3.8001). faceTracks: the aligned layout's two 4ch tracks. inkBudgetPixels: fewer than the smallest glyph (the minus sign) may fall where the other image has no ink."
+  },
+  "container": {
+    "browser": "chromium",
+    "version": "156.0.8078.4",
+    "playwright_core": "1.64.1",
+    "viewport": {
+      "width": 1280,
+      "height": 288
+    },
+    "clip": {
+      "x": 0,
+      "y": 0,
+      "width": 392,
+      "height": 288
+    },
+    "deviceScaleFactor": 1,
+    "colorScheme": "dark",
+    "reducedMotion": "reduce",
+    "platform": "darwin 27.0.0"
+  },
+  "face_tracks": 8,
+  "ink_budget_pixels": 8,
+  "structure": {
+    "sheet": {
+      "x": 0,
+      "y": 0,
+      "width": 392,
+      "height": 288
+    },
+    "cases": [
+      {
+        "name": "both-aligned",
+        "cell": {
+          "x": 16,
+          "y": 16,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "14 additions, 3 deletions",
+          "display": "grid",
+          "ch": 8.19,
+          "grid_columns_ch": [
+            4,
+            4
+          ],
+          "column_gap": 8,
+          "text_align": "right",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 73.5,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+14",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-3",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 40.75,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "both-inline",
+        "cell": {
+          "x": 196,
+          "y": 16,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "14 additions, 3 deletions",
+          "display": "flex",
+          "ch": 8.19,
+          "grid_columns_ch": null,
+          "column_gap": 4,
+          "text_align": "start",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 43.14,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+14",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 23.48,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-3",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 27.48,
+              "y": 0,
+              "width": 15.66,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "additions-only-aligned",
+        "cell": {
+          "x": 16,
+          "y": 48,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "128 additions, 0 deletions",
+          "display": "grid",
+          "ch": 8.19,
+          "grid_columns_ch": [
+            4,
+            4
+          ],
+          "column_gap": 8,
+          "text_align": "right",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 73.5,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+128",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-0",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 40.75,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "additions-only-inline",
+        "cell": {
+          "x": 196,
+          "y": 48,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "128 additions, 0 deletions",
+          "display": "flex",
+          "ch": 8.19,
+          "grid_columns_ch": null,
+          "column_gap": 4,
+          "text_align": "start",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 50.97,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+128",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 31.31,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-0",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 35.31,
+              "y": 0,
+              "width": 15.66,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "deletions-only-aligned",
+        "cell": {
+          "x": 16,
+          "y": 80,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "0 additions, 57 deletions",
+          "display": "grid",
+          "ch": 8.19,
+          "grid_columns_ch": [
+            4,
+            4
+          ],
+          "column_gap": 8,
+          "text_align": "right",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 73.5,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+0",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-57",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 40.75,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "deletions-only-inline",
+        "cell": {
+          "x": 196,
+          "y": 80,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "0 additions, 57 deletions",
+          "display": "flex",
+          "ch": 8.19,
+          "grid_columns_ch": null,
+          "column_gap": 4,
+          "text_align": "start",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 43.14,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+0",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 15.66,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-57",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 19.66,
+              "y": 0,
+              "width": 23.48,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "zero-aligned",
+        "cell": {
+          "x": 16,
+          "y": 112,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "0 additions, 0 deletions",
+          "display": "grid",
+          "ch": 8.19,
+          "grid_columns_ch": [
+            4,
+            4
+          ],
+          "column_gap": 8,
+          "text_align": "right",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 73.5,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+0",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-0",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 40.75,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "zero-inline",
+        "cell": {
+          "x": 196,
+          "y": 112,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "0 additions, 0 deletions",
+          "display": "flex",
+          "ch": 8.19,
+          "grid_columns_ch": null,
+          "column_gap": 4,
+          "text_align": "start",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 35.31,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+0",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 15.66,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-0",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 19.66,
+              "y": 0,
+              "width": 15.66,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "single-aligned",
+        "cell": {
+          "x": 16,
+          "y": 144,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "1 additions, 1 deletions",
+          "display": "grid",
+          "ch": 8.19,
+          "grid_columns_ch": [
+            4,
+            4
+          ],
+          "column_gap": 8,
+          "text_align": "right",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 73.5,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+1",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-1",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 40.75,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "single-inline",
+        "cell": {
+          "x": 196,
+          "y": 144,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "1 additions, 1 deletions",
+          "display": "flex",
+          "ch": 8.19,
+          "grid_columns_ch": null,
+          "column_gap": 4,
+          "text_align": "start",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 35.31,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+1",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 15.66,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-1",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 19.66,
+              "y": 0,
+              "width": 15.66,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "thousands-aligned",
+        "cell": {
+          "x": 16,
+          "y": 176,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "1234 additions, 45678 deletions",
+          "display": "grid",
+          "ch": 8.19,
+          "grid_columns_ch": [
+            4,
+            4
+          ],
+          "column_gap": 8,
+          "text_align": "right",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 73.5,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+1.2k",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-46k",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 40.75,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "thousands-inline",
+        "cell": {
+          "x": 196,
+          "y": 176,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "1234 additions, 45678 deletions",
+          "display": "flex",
+          "ch": 8.19,
+          "grid_columns_ch": null,
+          "column_gap": 4,
+          "text_align": "start",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 74.45,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+1.2k",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 39.14,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-46k",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 43.14,
+              "y": 0,
+              "width": 31.31,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "millions-aligned",
+        "cell": {
+          "x": 16,
+          "y": 208,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "3400000 additions, 999499 deletions",
+          "display": "grid",
+          "ch": 8.19,
+          "grid_columns_ch": [
+            4,
+            4
+          ],
+          "column_gap": 8,
+          "text_align": "right",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 73.5,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+3.4m",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-999k",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 40.75,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "millions-inline",
+        "cell": {
+          "x": 196,
+          "y": 208,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "3400000 additions, 999499 deletions",
+          "display": "flex",
+          "ch": 8.19,
+          "grid_columns_ch": null,
+          "column_gap": 4,
+          "text_align": "start",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 82.28,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+3.4m",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 39.14,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-999k",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 43.14,
+              "y": 0,
+              "width": 39.14,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "billions-aligned",
+        "cell": {
+          "x": 16,
+          "y": 240,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "2500000000 additions, 12 deletions",
+          "display": "grid",
+          "ch": 8.19,
+          "grid_columns_ch": [
+            4,
+            4
+          ],
+          "column_gap": 8,
+          "text_align": "right",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 73.5,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+2.5b",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-12",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 40.75,
+              "y": 0,
+              "width": 32.75,
+              "height": 19.5
+            }
+          }
+        ]
+      },
+      {
+        "name": "billions-inline",
+        "cell": {
+          "x": 196,
+          "y": 240,
+          "width": 180,
+          "height": 32
+        },
+        "root": {
+          "tag": "span",
+          "role": "group",
+          "aria_label": "2500000000 additions, 12 deletions",
+          "display": "flex",
+          "ch": 8.19,
+          "grid_columns_ch": null,
+          "column_gap": 4,
+          "text_align": "start",
+          "vertical_align": "middle",
+          "font_variant_numeric": "tabular-nums",
+          "box": {
+            "x": 12,
+            "y": 6.25,
+            "width": 66.63,
+            "height": 19.5
+          }
+        },
+        "children": [
+          {
+            "tag": "span",
+            "text": "+2.5b",
+            "aria_hidden": "true",
+            "rgb": [
+              0,
+              212,
+              146
+            ],
+            "hue": 161,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 39.14,
+              "height": 19.5
+            }
+          },
+          {
+            "tag": "span",
+            "text": "-12",
+            "aria_hidden": "true",
+            "rgb": [
+              255,
+              100,
+              103
+            ],
+            "hue": 359,
+            "monospace": true,
+            "font_family": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+            "box": {
+              "x": 43.14,
+              "y": 0,
+              "width": 23.48,
+              "height": 19.5
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "command": "PLAYWRIGHT_BROWSERS_PATH=<dir> STORY_ORIGIN=<origin> node scripts/e2e/upstream-reference/capture.mjs scripts/e2e/upstream-reference/rows/c02-diff-stat-label.json --checkout <checkout at faa1e257>"
+}

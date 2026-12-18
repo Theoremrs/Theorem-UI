@@ -1,0 +1,33 @@
+{
+  "schema": "theorem.ascii-font-metrics/1",
+  "source": "textmode.js@0.18.2-builtin-tileset",
+  "atlasWidth": 128,
+  "atlasHeight": 128,
+  "atlasColumns": 16,
+  "atlasRows": 16,
+  "tileWidth": 8,
+  "tileHeight": 8,
+  "cellAspect": 1,
+  "workloadCellWidthPixels": 12,
+  "workloadCellHeightPixels": 12,
+  "glyphRamp": " .:-=+*#%@",
+  "glyphCount": 256,
+  "glyphMap": [
+    "☺☻♥♦♣♠•◘○◙♂♀♪♫☼",
+    "►◄↕‼¶§▬↨↑↓→←∟↔▲▼",
+    " !\"#$%&'()*+,-./",
+    "0123456789:;<=>?",
+    "@ABCDEFGHIJKLMNO",
+    "PQRSTUVWXYZ[\\]^_",
+    "`abcdefghijklmno",
+    "pqrstuvwxyz{|}~⌂",
+    "ÇüéâäàåçêëèïîìÄÅ",
+    "ÉæÆôöòûùÿÖÜ¢£¥₧ƒ",
+    "áíóúñÑªº¿⌐¬½¼¡«»",
+    "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐",
+    "└┴┬├─┼╞╟╚╔╩╦╠═╬╧",
+    "╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀",
+    "αßΓπΣσµτΦΘΩδ∞φε∩",
+    "≡±≥≤⌠⌡÷≈°∙·√ⁿ²■□"
+  ]
+}

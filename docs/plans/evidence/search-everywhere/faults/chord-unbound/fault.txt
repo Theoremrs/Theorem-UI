@@ -1,0 +1,6 @@
+fault: chord-unbound
+file: src/components/code/search-everywhere.tsx
+--- replaced
+export const DEFAULT_SEARCH_CHORD = 'Mod+Shift+E'
+--- with
+export const DEFAULT_SEARCH_CHORD = ''

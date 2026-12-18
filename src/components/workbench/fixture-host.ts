@@ -156,7 +156,18 @@ export interface FixtureOptions {
   deviceLayout?: boolean
   /** Called with the kind of each effect the core asked the host for. */
   performed?: (kind: string, effect: Effect) => void
+  /**
+   * The accounts' documents, layout and checkpoints, shared with other hosts made from the same value: one host per
+   * mounted panel of one workspace runtime, over one documents owner, as the real panels share theirs. A draft one
+   * panel leaves is what the next panel to open the path reads. Absent: this host keeps its own.
+   */
+  shared?: FixtureAccounts
 }
+
+/** What `FixtureOptions.shared` holds: each account's state, by account name. */
+export type FixtureAccounts = Map<string, Kept>
+
+export const createFixtureAccounts = (): FixtureAccounts => new Map()
 
 /** What a story can still do to the host once it is running: say something the host would say. */
 export interface FixtureHost extends Adapter {
@@ -378,7 +389,7 @@ export function createFixtureHost(
   /** `holdEdits`: the host is reachable again once a kept draft has been offered back. */
   let hostBack = false
   const tree = options.tree ?? TREE
-  const accounts = new Map<string, Kept>()
+  const accounts = options.shared ?? new Map<string, Kept>()
   let account = options.account ?? 'ada'
   const keep = (name: string): Kept => {
     let held = accounts.get(name)

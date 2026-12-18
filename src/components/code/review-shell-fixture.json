@@ -1,0 +1,43 @@
+{
+  "cell": {
+    "columns": 1,
+    "width": 560,
+    "height": 216,
+    "padding": 16,
+    "inset": 0,
+    "fontSize": 14,
+    "lineHeight": 1.5
+  },
+  "states": {
+    "expanded": "drawn: every file open, as the panel mounts",
+    "collapsed": "reached by clicking the compared file's collapse toggle (both pages hold the fold as internal state; neither takes it as a prop)",
+    "expanded-again": "a second click on the same toggle",
+    "collapsed-by-key": "Enter on the toggle, which kept focus from the click"
+  },
+  "cases": [
+    {
+      "name": "two-files",
+      "props": {
+        "compare": "src/components/review/summary-line.tsx",
+        "files": [
+          {
+            "path": "src/lib/review/format.ts",
+            "lines": [
+              " export function formatCount(n: number) {",
+              "-  return String(n)",
+              "+  return n.toLocaleString('en-US')"
+            ]
+          },
+          {
+            "path": "src/components/review/summary-line.tsx",
+            "lines": [
+              " export function SummaryLine({ files }: Props) {",
+              "-  return <p>{files.length} files</p>",
+              "+  return <p>{plural(files.length, 'file')}</p>"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

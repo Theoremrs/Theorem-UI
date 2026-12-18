@@ -1,0 +1,11 @@
+{
+  "observed_at": "2026-12-08T05:22:06.074Z",
+  "readback_class": [
+    "fs"
+  ],
+  "source": "filesystem:/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/markdown-cd0473eb.md",
+  "raw": {
+    "path": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/markdown-cd0473eb.md",
+    "bytes_base64": "IyBIZWFkaW5nIGNkMDQ3M2ViCgpGaXJzdCBwYXJhZ3JhcGggY2QwNDczZWIuCg=="
+  }
+}
