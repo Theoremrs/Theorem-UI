@@ -150,11 +150,13 @@ export function reconcileTools(
         })
     group = added.group
   }
-  // The tab row keeps the registry's order.
+  // The tab row keeps the registry's order. Moving a tab must not choose it:
+  // dockview's moveTo makes the moved tab the group's active one unless told
+  // otherwise, which showed (and so mounted) each tool it moved.
   if (group)
     wanted.forEach((tool, index) => {
       const panel = api.getPanel(toolPaneId(tool.id))
       if (panel && group.panels.indexOf(panel) !== index)
-        panel.api.moveTo({ group, index })
+        panel.api.moveTo({ group, index, skipSetActive: true })
     })
 }
