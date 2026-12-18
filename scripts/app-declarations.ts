@@ -159,12 +159,16 @@ export function libraryDeclarations(): Record<string, Record<string, string>> {
     const cablesFiles = libraryFiles('@theorem/cables', 'cables', closurePaths)
     cablesFiles['runtime.d.ts'] = readFileSync(cablesDts, 'utf8')
     const cables = write('@theorem/cables', sorted(cablesFiles))
+    const playcanvas = write('@theorem/playcanvas', libraryFiles('@theorem/playcanvas', 'playcanvas', { ...written }))
+    const ascii = write('@theorem/ascii', libraryFiles('@theorem/ascii', 'ascii', { ...written }))
     const procedural = write('@theorem/procedural', libraryFiles('@theorem/procedural', 'procedural', { ...written }))
     return {
       '@theorem/annotate': annotate,
+      '@theorem/ascii': ascii,
       '@theorem/cables': cables,
       '@theorem/luma': luma,
       '@theorem/phaser': phaser,
+      '@theorem/playcanvas': playcanvas,
       '@theorem/procedural': procedural,
       '@theorem/rapier': rapier,
       '@theorem/runtime': runtime,

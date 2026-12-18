@@ -194,7 +194,7 @@ impl MarkdownPanel {
             // For a resource the panel is no longer bound to: not the current
             // state, so not shown.
             _ if cached => {}
-            Task::Open => self.on_open(c),
+            Task::Open => self.on_open(c, cx.client()),
             Task::Edit(op) => {
                 let Some(d) = self.doc_mut() else { return };
                 let step =
@@ -223,7 +223,7 @@ impl MarkdownPanel {
         }
     }
 
-    fn on_open(&mut self, c: Completion) {
+    fn on_open(&mut self, c: Completion, client: &str) {
         let effect = c.effect;
         let opened = match (&c.outcome, c.payload) {
             (Outcome::Accepted, Some(CompletionPayload::DocumentOpened(o))) => o,
@@ -276,7 +276,9 @@ impl MarkdownPanel {
         };
         let restored = kept.is_some();
         let mut md = kept.unwrap_or_else(|| {
-            let client = format!("{}.{}", self.panel_name(), effect.0);
+            // The owner journals operation ids past this page: the page session's name keeps a
+            // reloaded page from minting the last one's (Model::set_client).
+            let client = theorem_workbench_core::client_scoped(client, &format!("{}.{}", self.panel_name(), effect.0));
             MarkdownDoc::new(&opened.text, revision, client)
         });
         match self.restore.take() {

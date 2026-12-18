@@ -11,8 +11,10 @@ type Cell = { width: number; height: number }
 /** Theo's face on the status row of a Theo panel, over the grid it is drawn on. Renders nothing while the face is off. */
 export function WorkbenchFace({
   host,
+  active = true,
 }: {
   host: Pick<WorkbenchHandle, 'set_face' | 'face_geometry' | 'cell_size'>
+  active?: boolean
 }) {
   const wanted = useFaceStage((state) => state.mounted)
   const chrome = useTerminalTheme((state) => state.roles.chrome)
@@ -21,9 +23,10 @@ export function WorkbenchFace({
 
   useEffect(() => {
     host.set_face(wanted)
-    if (!wanted) return
+    if (!wanted || !active) return
     let epoch = 0
     let frame = 0
+    let lastCellJson = ''
     const tick = () => {
       const json = host.face_geometry(epoch)
       if (json) {
@@ -35,7 +38,8 @@ export function WorkbenchFace({
         setCells(next.cells)
       }
       const measured = host.cell_size()
-      if (measured) {
+      if (measured && measured !== lastCellJson) {
+        lastCellJson = measured
         const next = JSON.parse(measured) as Cell
         setCell((held) =>
           held && held.width === next.width && held.height === next.height
@@ -50,7 +54,7 @@ export function WorkbenchFace({
       cancelAnimationFrame(frame)
       host.set_face(false)
     }
-  }, [host, wanted])
+  }, [host, wanted, active])
 
   if (!wanted || !cell) return null
   return (

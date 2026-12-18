@@ -950,11 +950,11 @@ mod tests {
         assert_eq!(
             titles,
             [
+                "New terminal",
+                "IDE",
+                "Gallery",
                 "Changes",
-                "Shell",
-                "Files",
                 "Side chat",
-                "New page",
                 "More tools"
             ]
         );
@@ -966,14 +966,14 @@ mod tests {
         let caps = Capabilities::of(["files"]);
         let rows = reg.picker_rows(&caps, &no_pins());
         assert_eq!(rows.len(), 6);
-        let shell = rows.iter().find(|r| r.title == "Shell").unwrap();
+        let shell = rows.iter().find(|r| r.title == "New terminal").unwrap();
         let Availability::Unavailable { reason } = &shell.availability else {
             panic!("shell should be unavailable")
         };
         assert!(reason.contains("environment"));
         assert!(
             rows.iter()
-                .find(|r| r.title == "Files")
+                .find(|r| r.title == "IDE")
                 .unwrap()
                 .availability
                 .is_available()
@@ -1076,8 +1076,7 @@ mod tests {
         let reg = registry();
         let (caps, pins) = (Capabilities::of(["files"]), no_pins());
         let mut picker = Picker::default();
-        picker.update(PickerMsg::Open, &reg, &caps, &pins);
-        picker.update(PickerMsg::Next, &reg, &caps, &pins); // Shell
+        picker.update(PickerMsg::Open, &reg, &caps, &pins); // Row 0 is New terminal (requires environment)
         let preview = picker.preview(&reg, &caps, &pins).expect("a row");
         assert!(preview.unavailable.is_some());
     }
@@ -1103,10 +1102,10 @@ mod tests {
             PickerOutcome::Nothing
         );
         assert!(picker.is_open() && picker.selected() == 3);
-        let outcome = picker.update(PickerMsg::ChooseAt(1), &reg, &caps, &pins);
+        let outcome = picker.update(PickerMsg::ChooseAt(0), &reg, &caps, &pins);
         assert_eq!(
             outcome,
-            PickerOutcome::Chosen(ActionId::new("shell.choose"))
+            PickerOutcome::Chosen(ActionId::new("shell.new"))
         );
         assert!(!picker.is_open());
     }
@@ -1127,7 +1126,7 @@ mod tests {
         let mut picker = Picker::default();
         picker.update(PickerMsg::Open, &reg, &few, &pins);
         assert!(matches!(
-            picker.update(PickerMsg::ChooseAt(1), &reg, &few, &pins),
+            picker.update(PickerMsg::ChooseAt(0), &reg, &few, &pins),
             PickerOutcome::Unavailable { .. }
         ));
         assert!(picker.is_open());
@@ -1139,11 +1138,11 @@ mod tests {
         let (caps, pins) = (all_caps(), no_pins());
         let mut picker = Picker::default();
         picker.update(PickerMsg::Open, &reg, &caps, &pins);
-        picker.update(PickerMsg::Next, &reg, &caps, &pins); // Shell
+        picker.update(PickerMsg::Next, &reg, &caps, &pins); // IDE
         let outcome = picker.update(PickerMsg::Choose, &reg, &caps, &pins);
         assert_eq!(
             outcome,
-            PickerOutcome::Chosen(ActionId::new("shell.choose"))
+            PickerOutcome::Chosen(ActionId::new("ide.open"))
         );
         assert!(!picker.is_open());
     }
@@ -1153,8 +1152,7 @@ mod tests {
         let reg = registry();
         let (caps, pins) = (Capabilities::of(["files"]), no_pins());
         let mut picker = Picker::default();
-        picker.update(PickerMsg::Open, &reg, &caps, &pins);
-        picker.update(PickerMsg::Next, &reg, &caps, &pins); // Shell
+        picker.update(PickerMsg::Open, &reg, &caps, &pins); // New terminal (unavailable)
         let outcome = picker.update(PickerMsg::Choose, &reg, &caps, &pins);
         assert!(matches!(outcome, PickerOutcome::Unavailable { .. }));
         assert!(picker.is_open());
@@ -1169,7 +1167,9 @@ mod tests {
         assert_eq!(
             titles,
             [
-                "Artifacts",
+                "Files",
+                "Change profile / Attach session",
+                "New page",
                 "Diagnostics",
                 "Run output",
                 "Search",
@@ -1179,16 +1179,16 @@ mod tests {
             ]
         );
 
-        let pins: BTreeSet<_> = [PanelKind::new("cabinet")].into();
+        let pins: BTreeSet<_> = [PanelKind::new("diagnostics")].into();
         let main = reg.picker_rows(&caps, &pins);
         // After the initial rows, before the row that leads to More tools.
         let titles: Vec<_> = main.iter().map(|r| r.title.as_str()).collect();
-        assert_eq!(titles[5..], ["Artifacts", "More tools"]);
+        assert_eq!(titles[5..], ["Diagnostics", "More tools"]);
         assert!(main[5].pinned);
         assert!(
             !reg.more_tools(&caps, &pins)
                 .iter()
-                .any(|r| r.title == "Artifacts")
+                .any(|r| r.title == "Diagnostics")
         );
     }
 

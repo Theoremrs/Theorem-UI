@@ -179,12 +179,15 @@ export const XanaduInviteForm: FC<XanaduInviteFormProps> = ({
       ? ['read_context', 'invite_peer']
       : ['read_context']
     const placementId = marginPlacement?.placementId
+    const scopedPlacementId =
+      audience === 'margin_only' ? (placementId ?? null) : null
     const fingerprint = JSON.stringify([
       runtime,
       modelRef,
       folder.trim(),
       name,
       audience,
+      scopedPlacementId,
       capabilities,
     ])
     if (attempt.current?.fingerprint !== fingerprint) {
@@ -698,6 +701,10 @@ export type XanaduLaneListProps = {
   onCancelLane?: (laneId: string) => void
   /** What each lane's run is waiting on you to approve, by run id. */
   approvals?: Readonly<Record<string, readonly TheoremApproval[]>>
+  /** Approvals whose decision is currently being sent. */
+  pendingApprovalIds?: ReadonlySet<string>
+  /** Last error when sending a lane approval decision failed. */
+  approvalError?: string | null
   /** Answer one approval of one lane's run: allow once, or deny. */
   onDecideApproval?: (
     lane: ExecutionLaneRecord,
@@ -716,6 +723,8 @@ export const XanaduLaneList: FC<XanaduLaneListProps> = ({
   participants,
   onCancelLane,
   approvals,
+  pendingApprovalIds,
+  approvalError,
   onDecideApproval,
 }) => {
   if (lanes.length === 0) return null
@@ -723,7 +732,7 @@ export const XanaduLaneList: FC<XanaduLaneListProps> = ({
   return (
     <details
       data-slot="xanadu-lane-list"
-      open={running || undefined}
+      open={running || Boolean(approvalError) || undefined}
       className="text-xs text-ink-muted"
     >
       <summary
@@ -761,43 +770,59 @@ export const XanaduLaneList: FC<XanaduLaneListProps> = ({
               )}
               {lane.state === 'running' &&
                 onDecideApproval &&
-                (approvals?.[lane.runId] ?? []).map((approval) => (
-                  <span
-                    key={approval.approvalId}
-                    data-slot="xanadu-lane-approval"
-                    data-approval-id={approval.approvalId}
-                    role="group"
-                    aria-label={`${name} asks to use ${approval.toolName}`}
-                    className="inline-flex basis-full flex-wrap items-center gap-2 text-ochre-ink"
-                  >
-                    <span>
-                      {name} asks to use{' '}
-                      <code className="font-mono">{approval.toolName}</code>
+                (approvals?.[lane.runId] ?? []).map((approval) => {
+                  const pending =
+                    pendingApprovalIds?.has(approval.approvalId) ?? false
+                  return (
+                    <span
+                      key={approval.approvalId}
+                      data-slot="xanadu-lane-approval"
+                      data-approval-id={approval.approvalId}
+                      data-pending={pending ? 'true' : undefined}
+                      role="group"
+                      aria-label={`${name} asks to use ${approval.toolName}`}
+                      className="inline-flex basis-full flex-wrap items-center gap-2 text-ochre-ink"
+                    >
+                      <span>
+                        {name} asks to use{' '}
+                        <code className="font-mono">{approval.toolName}</code>
+                      </span>
+                      <button
+                        type="button"
+                        data-decision="allow"
+                        disabled={pending}
+                        aria-label={`Allow ${approval.toolName} once for ${name}`}
+                        onClick={() => onDecideApproval(lane, approval, true)}
+                        className={quietButton}
+                      >
+                        Allow once
+                      </button>
+                      <button
+                        type="button"
+                        data-decision="deny"
+                        disabled={pending}
+                        aria-label={`Deny ${approval.toolName} for ${name}`}
+                        onClick={() => onDecideApproval(lane, approval, false)}
+                        className={quietButton}
+                      >
+                        Deny
+                      </button>
                     </span>
-                    <button
-                      type="button"
-                      data-decision="allow"
-                      aria-label={`Allow ${approval.toolName} once for ${name}`}
-                      onClick={() => onDecideApproval(lane, approval, true)}
-                      className={quietButton}
-                    >
-                      Allow once
-                    </button>
-                    <button
-                      type="button"
-                      data-decision="deny"
-                      aria-label={`Deny ${approval.toolName} for ${name}`}
-                      onClick={() => onDecideApproval(lane, approval, false)}
-                      className={quietButton}
-                    >
-                      Deny
-                    </button>
-                  </span>
-                ))}
+                  )
+                })}
             </li>
           )
         })}
       </ul>
+      {approvalError && (
+        <p
+          role="alert"
+          data-slot="xanadu-lane-approval-error"
+          className="mt-1 text-xs text-error-ink"
+        >
+          {approvalError}
+        </p>
+      )}
     </details>
   )
 }

@@ -426,14 +426,16 @@ describe('output and reconnect', () => {
     expect(r.session.state.offset).toBe(5)
   })
 
-  test('keys typed without waiting reach the host in typed order', async () => {
+  test('keys typed without waiting reach the host in typed order and coalesce while a send is in flight', async () => {
     const r = rig()
     await opened(r)
     r.handlers.input = () => ({ accepted: true })
-    // No await between keys: each joins the send queue in the turn it was typed, with no hop before it.
+    // First key dispatches immediately; keys typed while that send is in flight coalesce into one
+    // follow-up request in exact typed order instead of queuing N sequential round trips.
     const keys = ['l', 's', ' ', '-', 'a', '\n']
     await Promise.all(keys.map((key) => r.session.input(key, 'human')))
-    expect(r.of('input').map((call) => call.bytes)).toEqual(keys)
+    expect(r.of('input').map((call) => call.bytes)).toEqual(['l', 's -a\n'])
+    expect(r.of('input').map((call) => call.bytes).join('')).toBe('ls -a\n')
   })
 
   test('after a dropped connection it reattaches from the last applied offset and says so', async () => {
@@ -567,8 +569,8 @@ describe('input', () => {
     expect(second.outcome).toBe('accepted')
   })
 
-  test('keys typed faster than the host answers reach it in the order they were typed', async () => {
-    // Each key is its own request; the page sends them without waiting, as fast typing does.
+  test('keys typed faster than the host answers coalesce in typed order into one follow-up request', async () => {
+    // First key leaves immediately; keys typed while it is over the wire batch into one next request.
     const r = rig()
     await opened(r)
     const answers: (() => void)[] = []
@@ -587,7 +589,8 @@ describe('input', () => {
       'accepted',
       'accepted',
     ])
-    expect(r.of('input').map((c) => c.bytes)).toEqual(['e', 'c', 'h', 'o'])
+    expect(r.of('input').map((c) => c.bytes)).toEqual(['e', 'cho'])
+    expect(r.of('input').map((c) => c.bytes).join('')).toBe('echo')
   })
 
   test('a view of a terminal another view also has types, pastes and resizes', async () => {

@@ -9,14 +9,13 @@
 //    exactly and offers the authorization code grant with S256 PKCE.
 // 2. The app's sign-in redirects to that issuer's authorization endpoint with the client id, the
 //    callback on the app's origin, the scopes, the resource and an S256 challenge.
-// 3. The authorization endpoint accepts that client and callback: it hands the browser to the
-//    login provider instead of answering an error. Theorem records the attempt only in memory,
-//    with a short expiry; nothing durable is written and no one signs in.
+// 3. Cloudflare Access challenges the browser before the private authorization endpoint.
+//    This cannot verify GitHub consent or token exchange behind that challenge.
 //
 // It also records which authority each discovery document names, so a change on the API host
 // (the MCP serving tier answering RFC 8414 with WorkOS, say) shows up before a deploy, not after.
 // It prints one JSON line per check with hosts and paths only, never a state, challenge,
-// verifier, code, cookie or token. Skipped unless THEOREM_AUTH_LIVE=1.
+// verifier, code, cookie or token. Only the network check requires THEOREM_AUTH_LIVE=1.
 import { expect, mock, test } from 'bun:test'
 import { theoremAuthority, theoremVars } from '../theorem-vars'
 
@@ -33,6 +32,17 @@ const DOCUMENT = {
 
 const record = (check: string, detail: Record<string, unknown>) =>
   console.log(JSON.stringify({ gate: 'auth-authority', check, ...detail }))
+
+// The old Fly issuer still passes discovery. A healthy but wrong deployment
+// must not be able to replace the pilot on the next Workers Build.
+test('the Worker targets the Hostinger pilot and isolates its sessions', () => {
+  expect(theoremVars).toMatchObject({
+    THEOREM_API_URL: 'https://api.theorem.rs',
+    THEOREM_OAUTH_ISSUER: 'https://api.theorem.rs',
+    THEOREM_OAUTH_RESOURCE: 'https://api.theorem.rs/mcp',
+    THEOREM_SESSION_COOKIE: 'theorem_hostinger_pilot',
+  })
+})
 
 test.skipIf(!live)(
   'the deployment signs in at the authority it is configured with',
@@ -91,6 +101,7 @@ test.skipIf(!live)(
       to: authorize.origin + authorize.pathname,
     })
     expect(signedIn.status).toBe(302)
+    expect(jar.has(theoremVars.THEOREM_SESSION_COOKIE)).toBe(true)
     expect(authorize.origin + authorize.pathname).toBe(
       String(metadata.authorization_endpoint),
     )
@@ -113,8 +124,11 @@ test.skipIf(!live)(
     })
     expect([302, 303, 307]).toContain(handed.status)
     expect(provider).toBeDefined()
-    // An error sent back to the callback means the client, callback or scopes were refused.
-    expect(provider!.origin).not.toBe(new URL(APP_ORIGIN).origin)
+    expect(provider!.protocol).toBe('https:')
+    expect(provider!.hostname).toEndWith('.cloudflareaccess.com')
+    expect(provider!.pathname).toBe(
+      `/cdn-cgi/access/login/${authorize.hostname}`,
+    )
     expect(provider!.searchParams.get('error')).toBeNull()
   },
   30_000,

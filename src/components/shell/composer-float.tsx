@@ -23,6 +23,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
+import { refreshLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { keepClear } from '@/lib/blocks/ui/obstacles'
 
 /** The fixed layer's two elements: the box's parent and the composer's box. */
@@ -394,6 +396,15 @@ export function useFloatingComposerInset(fallbackPx = 0): {
 
 export function ComposerFloatHost() {
   const track = useRef<HTMLElement | null>(null)
+  const draggable = useArtifactComposerSlot((s) => s.draggable)
+  const stageTone = useArtifactComposerSlot((s) => s.stageTone)
+  const dragOffset = useArtifactComposerSlot((s) => s.dragOffset)
+  const dragging = useArtifactComposerSlot((s) => s.dragging)
+  const bottomInsetPx = useArtifactComposerSlot((s) => s.bottomInsetPx)
+  const announcement = useArtifactComposerSlot((s) => s.announcement)
+  useEffect(() => {
+    refreshLiquidGlass()
+  }, [stageTone])
   const attach = useCallback((element: HTMLDivElement | null) => {
     const box = element?.querySelector<HTMLElement>(
       '[data-composer-float-track]',
@@ -423,18 +434,41 @@ export function ComposerFloatHost() {
       sizes?.disconnect()
       cleanup()
     }
-  }, [])
+  }, [dragOffset, bottomInsetPx])
+
+  const tx = dragOffset ? dragOffset.x : 0
+  const ty = dragOffset ? dragOffset.y : bottomInsetPx > 0 ? -bottomInsetPx : 0
+  const hasTransform = dragOffset !== null || bottomInsetPx > 0
+
   return (
     <div
       ref={attach}
       data-composer-float=""
       data-cdf-surface="bottom-composer"
       data-surface-role="composer"
-      className="appearance-conversation-track pointer-events-none fixed z-[31] flex flex-col"
+      data-composer-moved={dragOffset ? 'true' : undefined}
+      data-stage-tone={stageTone ?? undefined}
+      className={`appearance-conversation-track pointer-events-none fixed z-[31] flex flex-col${
+        stageTone === 'dark' ? ' dark' : ''
+      }`}
     >
+      {draggable && (
+        <div className="sr-only" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
+      )}
       <div
         data-composer-float-track=""
-        className="appearance-composer-track pointer-events-auto"
+        style={
+          hasTransform
+            ? { transform: `translate3d(${tx}px, ${ty}px, 0)` }
+            : undefined
+        }
+        className={`appearance-composer-track pointer-events-auto${
+          draggable && !dragging
+            ? ' transition-transform duration-300 ease-out motion-reduce:transition-none'
+            : ''
+        }`}
       />
     </div>
   )

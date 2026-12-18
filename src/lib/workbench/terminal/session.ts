@@ -282,8 +282,29 @@ export class TerminalSession {
   private readonly ledger = new Map<string, Sent>()
   /** The launch ids this session has sent, each with the body it asked for. */
   private readonly launches = new Map<string, string>()
-  /** The last input sent: the next waits for its answer, so keys reach the host in typed order. */
+  /** The last serialized input sent: the next serialized write waits for its answer, so keys reach the host in typed order. */
   private inputTail: Promise<unknown> = Promise.resolve()
+  /** Active pipelined WebSocket writes; serialized/HTTP fallbacks wait behind them to preserve FIFO order. */
+  private streamTail: Promise<unknown> = Promise.resolve()
+  /** Number of currently unacknowledged pipelined WebSocket input writes. */
+  private streamInFlight = 0
+  /** Whether a serialized input request is currently queued/in flight. */
+  private inputInFlight = false
+  /** Coalesced human UTF-8 text waiting behind an in-flight input request, flushed as one HTTP call. */
+  private pendingBatch:
+    | {
+        inputId: string
+        bytes: string
+        claimKey: string
+        claim: WriteClaim
+        targetKey: string
+        target: InputTarget | undefined
+        entries: Array<{ inputId: string; sent: Sent }>
+        promise: Promise<
+          Outcome<{ inputId: string; duplicate: boolean; discarded: boolean }>
+        >
+      }
+    | undefined
   /** Names this session sent that the host replaced with one it minted, with the binding epoch they were replaced in. */
   private readonly superseded = new Map<string, number | undefined>()
   private catchingUp: Promise<Outcome<Bound>> | undefined
@@ -551,16 +572,20 @@ export class TerminalSession {
     }
     const claim = this.claim(options.claim)
     if ('outcome' in claim) return claim
-    return this.send(inputId, {
-      body: chosen,
-      kind,
-      claim,
-      uncertain: false,
-      epoch: this.current.bindingEpoch,
-      fingerprint,
-      suppliedClaim,
-      ...(options.target ? { target: options.target } : {}),
-    })
+    return this.send(
+      inputId,
+      {
+        body: chosen,
+        kind,
+        claim,
+        uncertain: false,
+        epoch: this.current.bindingEpoch,
+        fingerprint,
+        suppliedClaim,
+        ...(options.target ? { target: options.target } : {}),
+      },
+      true,
+    )
   }
 
   async resize(
@@ -760,36 +785,211 @@ export class TerminalSession {
     })
   }
 
-  private async send(inputId: string, sent: Sent) {
+  private async send(
+    inputId: string,
+    sent: Sent,
+    allowCoalesce = false,
+  ): Promise<
+    Outcome<{ inputId: string; duplicate: boolean; discarded: boolean }>
+  > {
     this.ledger.set(inputId, sent)
     const oldest = this.ledger.keys().next().value
     if (this.ledger.size > LEDGER_SIZE && oldest !== undefined) {
       this.ledger.delete(oldest)
     }
     sent.uncertain = true
-    const receipt = { uncertain: false }
-    const turn = this.inputTail.then(() => {
-      // Its turn has come: the destination is checked again, after any wait behind earlier input.
+
+    // Fast-path: when a persistent WebSocket terminal stream is open and within its
+    // bounded in-flight window (and no serialized HTTP request or coalesced batch is
+    // already ahead of us), pipeline interactive human keystrokes immediately onto
+    // the wire in strict FIFO order without waiting for one HTTP RTT per keystroke.
+    if (
+      allowCoalesce &&
+      sent.kind === 'human' &&
+      !this.inputInFlight &&
+      !this.pendingBatch &&
+      this.host.stream?.canPipeline()
+    ) {
       const moved = this.moved(sent.target)
-      if (moved) return moved
-      return this.write(async (id) => {
-        const reply = await this.host.input({
-          session: id,
-          ...sent.body,
-          input_id: inputId,
-          kind: sent.kind,
-          ...sent.claim,
+      if (moved) {
+        this.ledger.delete(inputId)
+        return moved
+      }
+      const receipt = { uncertain: false }
+      this.streamInFlight += 1
+      const pipelined = (async () => {
+        try {
+          return await this.write(async (id) => {
+            const reply = await this.host.input({
+              session: id,
+              ...sent.body,
+              input_id: inputId,
+              kind: sent.kind,
+              ...sent.claim,
+            })
+            receipt.uncertain =
+              reply.uncertain === true ||
+              reply.code === 'terminal_input_uncertain'
+            return {
+              inputId,
+              duplicate: reply.duplicate === true,
+              discarded: reply.discarded === true,
+            }
+          })
+        } finally {
+          this.streamInFlight = Math.max(0, this.streamInFlight - 1)
+        }
+      })()
+      this.streamTail = Promise.allSettled([this.streamTail, pipelined]).then(
+        () => undefined,
+      )
+      const result = await pipelined
+      if (receipt.uncertain && result.outcome === 'accepted') {
+        sent.blocked =
+          'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'
+        sent.body = { bytes: '' }
+        return this.answer<never>({
+          outcome: 'uncertain',
+          reason: sent.blocked,
         })
-        // The receipt itself can say the bytes may or may not have been delivered.
-        receipt.uncertain =
-          reply.uncertain === true || reply.code === 'terminal_input_uncertain'
-        return {
-          inputId,
-          duplicate: reply.duplicate === true,
-          discarded: reply.discarded === true,
+      }
+      if (result.outcome !== 'uncertain') {
+        sent.uncertain = false
+        sent.body = { bytes: '' }
+      }
+      return result
+    }
+
+    // While an input request is already in flight (either HTTP fallback or a full
+    // WebSocket pipeline window applying backpressure), coalesce consecutive human
+    // UTF-8 keystrokes targeting the same terminal/epoch/claim into one follow-up
+    // write instead of queueing N sequential round-trips.
+    const canCoalesce =
+      allowCoalesce &&
+      (this.inputInFlight || this.streamInFlight > 0) &&
+      sent.kind === 'human' &&
+      'bytes' in sent.body
+    if (canCoalesce && 'bytes' in sent.body) {
+      const claimKey = JSON.stringify(sent.claim)
+      const targetKey = JSON.stringify(sent.target ?? null)
+      if (
+        this.pendingBatch &&
+        this.pendingBatch.claimKey === claimKey &&
+        this.pendingBatch.targetKey === targetKey
+      ) {
+        this.pendingBatch.bytes += sent.body.bytes
+        this.pendingBatch.entries.push({ inputId, sent })
+        const result = await this.pendingBatch.promise
+        return result.outcome === 'accepted'
+          ? { ...result, value: { ...result.value, inputId } }
+          : result
+      }
+      const batch: NonNullable<TerminalSession['pendingBatch']> = {
+        inputId,
+        bytes: sent.body.bytes,
+        claimKey,
+        claim: sent.claim,
+        targetKey,
+        target: sent.target,
+        entries: [{ inputId, sent }],
+        promise: Promise.resolve() as never,
+      }
+      const runBatch = Promise.allSettled([
+        this.inputTail,
+        this.streamTail,
+      ]).then(async () => {
+        if (this.pendingBatch === batch) this.pendingBatch = undefined
+        const moved = this.moved(batch.target)
+        if (moved) {
+          for (const entry of batch.entries) this.ledger.delete(entry.inputId)
+          return moved
+        }
+        const receipt = { uncertain: false }
+        this.inputInFlight = true
+        try {
+          const result = await this.write(async (id) => {
+            const reply = await this.host.input({
+              session: id,
+              bytes: batch.bytes,
+              input_id: batch.inputId,
+              kind: 'human',
+              ...batch.claim,
+            })
+            receipt.uncertain =
+              reply.uncertain === true ||
+              reply.code === 'terminal_input_uncertain'
+            return {
+              inputId: batch.inputId,
+              duplicate: reply.duplicate === true,
+              discarded: reply.discarded === true,
+            }
+          })
+          if (receipt.uncertain && result.outcome === 'accepted') {
+            const blocked =
+              'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'
+            for (const entry of batch.entries) {
+              entry.sent.blocked = blocked
+              entry.sent.body = { bytes: '' }
+            }
+            return this.answer<never>({
+              outcome: 'uncertain',
+              reason: blocked,
+            })
+          }
+          if (result.outcome !== 'uncertain') {
+            for (const entry of batch.entries) {
+              entry.sent.uncertain = false
+              entry.sent.body = { bytes: '' }
+            }
+          }
+          return result
+        } finally {
+          if (!this.pendingBatch) this.inputInFlight = false
         }
       })
-    })
+      batch.promise = runBatch
+      this.pendingBatch = batch
+      this.inputTail = runBatch.catch(() => undefined)
+      return runBatch
+    }
+
+    // Non-coalesced input (first idle HTTP keystroke, retry, non-human, or raw bytes):
+    // breaks any open batch boundary and waits for prior pipelined/HTTP writes so strict FIFO order is preserved.
+    this.pendingBatch = undefined
+    this.inputInFlight = true
+    const receipt = { uncertain: false }
+    const turn = Promise.allSettled([this.inputTail, this.streamTail]).then(
+      async () => {
+        // Its turn has come: the destination is checked again, after any wait behind earlier input.
+        const moved = this.moved(sent.target)
+        if (moved) {
+          if (!this.pendingBatch) this.inputInFlight = false
+          return moved
+        }
+        try {
+          return await this.write(async (id) => {
+            const reply = await this.host.input({
+              session: id,
+              ...sent.body,
+              input_id: inputId,
+              kind: sent.kind,
+              ...sent.claim,
+            })
+            // The receipt itself can say the bytes may or may not have been delivered.
+            receipt.uncertain =
+              reply.uncertain === true ||
+              reply.code === 'terminal_input_uncertain'
+            return {
+              inputId,
+              duplicate: reply.duplicate === true,
+              discarded: reply.discarded === true,
+            }
+          })
+        } finally {
+          if (!this.pendingBatch) this.inputInFlight = false
+        }
+      },
+    )
     this.inputTail = turn.catch(() => undefined)
     const result = await turn
     if (

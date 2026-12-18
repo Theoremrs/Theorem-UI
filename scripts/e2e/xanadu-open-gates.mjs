@@ -102,7 +102,9 @@ try {
   assert.equal(blocksA1.length, 4, '4 settled blocks from 5-char split SSE stream (X03/X05)')
   assert.ok(blocksA1[0].markdown.includes('Café e\u0301'))
   assert.ok(blocksA1[0].markdown.includes('漢字 😀 𝔘'))
-  assert.ok(blocksA1[2].markdown.includes('https://example.org/courtyard'))
+  const courtyardLink =
+    String(blocksA1[2].markdown ?? '').match(/https?:\/\/[^\s)>]+/)?.[0] ?? ''
+  assert.equal(new URL(courtyardLink).href, 'https://example.org/courtyard')
   assert.ok(blocksA1[3].markdown.includes('pub fn phase_lag_hours'))
 
   // Second turn with identical text produces distinct blockId & revisionId (X04)

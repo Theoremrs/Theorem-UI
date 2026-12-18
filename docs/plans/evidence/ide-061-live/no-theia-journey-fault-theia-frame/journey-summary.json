@@ -1,0 +1,302 @@
+{
+  "result": "failed",
+  "failures": [
+    "/code, the file workflow and the /ide link made no request under /theia and loaded no frame from it"
+  ],
+  "checks": 7,
+  "rows": [
+    {
+      "check": "positive control: the build inventory is real (assets and server entry present, the terminal wasm among the assets)",
+      "ok": true,
+      "assets": 1130,
+      "modules": 1329,
+      "entrypoints": [
+        ".output/server/__23tanstack-start-server-fn-resolver-CnVtMN7F.mjs",
+        ".output/server/_chat-DqUFbebh.mjs",
+        ".output/server/_chat-p5Z5SLcr.mjs",
+        ".output/server/_index_-BtI1MiaX.mjs",
+        ".output/server/_runtime.mjs",
+        ".output/server/_tanstack-start-manifest_v-B19N97vc.mjs",
+        ".output/server/_theorem_esbuild-wasm-DfYoH0Mz.mjs",
+        ".output/server/_theorem_esbuild-wasm-asset-qOPQ-55Q.mjs",
+        ".output/server/_theorem_esbuild-wasm-asset.mjs",
+        ".output/server/_theorem_esbuild-wasm.mjs",
+        ".output/server/_theorem_pierre-diffs-react-ApMsEduS.mjs",
+        ".output/server/_theorem_pierre-diffs-react-BEe000yj.mjs",
+        ".output/server/_theorem_pierre-diffs-react.mjs",
+        ".output/server/_theorem_rapier2d-compat-CoY2tW8I.mjs",
+        ".output/server/_theorem_rapier2d-compat.mjs",
+        ".output/server/_theorem_rustyred-browser-e5sQvih6.mjs",
+        ".output/server/_theorem_rustyred-browser.mjs",
+        ".output/server/index.mjs"
+      ],
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-061-live/no-theia-journey-fault-theia-frame/ide-061-1796711634774-0001-build-inventory.json"
+      ]
+    },
+    {
+      "check": "the production build holds no Theia asset or server module",
+      "ok": true,
+      "theia_assets": [],
+      "theia_modules": [],
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-061-live/no-theia-journey-fault-theia-frame/ide-061-1796711634774-0001-build-inventory.json"
+      ]
+    },
+    {
+      "check": "the workflow ran: the edit typed in the mounted Editor was saved to the checkout",
+      "ok": true,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-061-live/no-theia-journey-fault-theia-frame/ide-061-1796711634774-0002-disk-no-theia-32e0e5c5.txt.json"
+      ]
+    },
+    {
+      "check": "the legacy /ide link resolves to /code",
+      "ok": true,
+      "to": "http://localhost:3102/code?file=no-theia-32e0e5c5.txt",
+      "code_modules": 4,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-061-live/no-theia-journey-fault-theia-frame/ide-061-1796711634774-0003-location.json"
+      ]
+    },
+    {
+      "check": "positive control: the capture saw this run (requests recorded, the /code page loaded the terminal wasm)",
+      "ok": true,
+      "requests": 2104,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-061-live/no-theia-journey-fault-theia-frame/ide-061-1796711634774-0004-network.json"
+      ]
+    },
+    {
+      "check": "/code, the file workflow and the /ide link made no request under /theia and loaded no frame from it",
+      "ok": false,
+      "theia_requests": [
+        {
+          "at_ms": 31962,
+          "url": "http://localhost:3102/theia/index.html",
+          "method": "GET",
+          "resource_type": "document",
+          "frame_url": "",
+          "outcome": "sent"
+        },
+        {
+          "at_ms": 32004,
+          "url": "http://localhost:3102/assets/styles-DK9nu3EN.css",
+          "method": "GET",
+          "resource_type": "stylesheet",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "sent"
+        },
+        {
+          "at_ms": 32004,
+          "url": "http://localhost:3102/assets/styles-DK9nu3EN.css",
+          "method": "GET",
+          "resource_type": "stylesheet",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "finished",
+          "status": 200
+        },
+        {
+          "at_ms": 32005,
+          "url": "http://localhost:3102/assets/index-CspcnNSm.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "sent"
+        },
+        {
+          "at_ms": 32005,
+          "url": "http://localhost:3102/assets/index-CspcnNSm.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "finished",
+          "status": 200
+        },
+        {
+          "at_ms": 32005,
+          "url": "http://localhost:3102/assets/rolldown-runtime-Bjp52BOI.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "sent"
+        },
+        {
+          "at_ms": 32005,
+          "url": "http://localhost:3102/assets/rolldown-runtime-Bjp52BOI.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "finished",
+          "status": 200
+        },
+        {
+          "at_ms": 32005,
+          "url": "http://localhost:3102/assets/react-oZKmjzt7.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "sent"
+        },
+        {
+          "at_ms": 32005,
+          "url": "http://localhost:3102/assets/react-oZKmjzt7.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "finished",
+          "status": 200
+        },
+        {
+          "at_ms": 32005,
+          "url": "http://localhost:3102/assets/client-BAmSxPe0.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "sent"
+        },
+        {
+          "at_ms": 32005,
+          "url": "http://localhost:3102/assets/client-BAmSxPe0.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "finished",
+          "status": 200
+        },
+        {
+          "at_ms": 32005,
+          "url": "http://localhost:3102/assets/react-dom-BkHzm-9A.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "sent"
+        },
+        {
+          "at_ms": 32005,
+          "url": "http://localhost:3102/assets/react-dom-BkHzm-9A.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "finished",
+          "status": 200
+        },
+        {
+          "at_ms": 32006,
+          "url": "http://localhost:3102/assets/sign-in-B3Wrz995.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "sent"
+        },
+        {
+          "at_ms": 32006,
+          "url": "http://localhost:3102/assets/sign-in-B3Wrz995.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "finished",
+          "status": 200
+        },
+        {
+          "at_ms": 32006,
+          "url": "http://localhost:3102/assets/useMatch-D9mONvuP.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "sent"
+        },
+        {
+          "at_ms": 32006,
+          "url": "http://localhost:3102/assets/useMatch-D9mONvuP.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "finished",
+          "status": 200
+        },
+        {
+          "at_ms": 32006,
+          "url": "http://localhost:3102/assets/useSelector-C4ll6qbT.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "sent"
+        },
+        {
+          "at_ms": 32006,
+          "url": "http://localhost:3102/assets/useSelector-C4ll6qbT.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "finished",
+          "status": 200
+        },
+        {
+          "at_ms": 32007,
+          "url": "http://localhost:3102/assets/with-selector-C_sTpG4p.js",
+          "method": "GET",
+          "resource_type": "script",
+          "frame_url": "http://localhost:3102/theia/index.html",
+          "outcome": "sent"
+        }
+      ],
+      "theia_frames": [
+        {
+          "url": "http://localhost:3102/theia/index.html",
+          "name": "",
+          "main": false
+        },
+        {
+          "tag": "iframe",
+          "src": "/theia/index.html",
+          "title": null
+        }
+      ],
+      "frames": [
+        {
+          "url": "http://localhost:3102/code?file=no-theia-32e0e5c5.txt",
+          "name": "",
+          "main": true
+        },
+        {
+          "url": "http://localhost:3102/theia/index.html",
+          "name": "",
+          "main": false
+        }
+      ],
+      "frame_elements": [
+        {
+          "tag": "iframe",
+          "src": "/theia/index.html",
+          "title": null
+        }
+      ],
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-061-live/no-theia-journey-fault-theia-frame/ide-061-1796711634774-0004-network.json"
+      ]
+    },
+    {
+      "check": "/theia/ serves no Theia application: nothing beneath /theia is loaded and no IDE frame mounts",
+      "ok": true,
+      "document": {
+        "url": "http://localhost:3102/theia/",
+        "status": 307
+      },
+      "landed": "http://localhost:3102/theia",
+      "beneath_theia": [],
+      "frames": [
+        {
+          "url": "http://localhost:3102/theia",
+          "name": "",
+          "main": true
+        }
+      ],
+      "frame_elements": [],
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-061-live/no-theia-journey-fault-theia-frame/ide-061-1796711634774-0005-location.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-061-live/no-theia-journey-fault-theia-frame/ide-061-1796711634774-0006-network.json"
+      ]
+    }
+  ]
+}

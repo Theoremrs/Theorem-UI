@@ -1,0 +1,17 @@
+{
+  "result": "blocked",
+  "failures": [],
+  "not_run": [],
+  "checks": 1,
+  "captured": {},
+  "rows": [
+    {
+      "check": "the topic owner accepted the watch over the three pages, with a 60 s interval",
+      "ok": true,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/prepared-intelligence-live/integrated-demo/gb-1796707596741-0001-topic-deps-230dda11.json"
+      ]
+    }
+  ],
+  "not_run_rows": []
+}

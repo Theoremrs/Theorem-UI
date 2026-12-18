@@ -20,6 +20,7 @@ import { Route as ChatChar91indexChar93RouteImport } from './routes/_chat/[index
 import { Route as DotwellKnownAppleAppSiteAssociationRouteImport } from './routes/[.]well-known/apple-app-site-association'
 import { Route as ChatIndexRouteImport } from './routes/_chat/index'
 import { Route as ChatCanvasRouteImport } from './routes/_chat/canvas'
+import { Route as ChatCodeRouteImport } from './routes/_chat/code'
 import { Route as ChatIdeRouteImport } from './routes/_chat/ide'
 import { Route as ChatNotesRouteImport } from './routes/_chat/notes'
 import { Route as ChatPagesRouteImport } from './routes/_chat/pages'
@@ -46,7 +47,6 @@ import { Route as SettingsStylesRouteImport } from './routes/settings/styles'
 import { Route as SettingsWorkRouteImport } from './routes/settings/work'
 import { Route as StoryAssetsSceneHostDothtmlRouteImport } from './routes/story-assets.scene-host[.]html'
 import { Route as StoryIdRouteImport } from './routes/story.$id'
-import { Route as TheiaSplatRouteImport } from './routes/theia/$'
 import { Route as ChatCThreadIdRouteImport } from './routes/_chat/c.$threadId'
 import { Route as ChatNotesDocumentIdRouteImport } from './routes/_chat/notes.$documentId'
 import { Route as ChatPagesPageIdRouteImport } from './routes/_chat/pages.$pageId'
@@ -164,6 +164,11 @@ const ChatIndexRoute = ChatIndexRouteImport.update({
 const ChatCanvasRoute = ChatCanvasRouteImport.update({
   id: '/canvas',
   path: '/canvas',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCodeRoute = ChatCodeRouteImport.update({
+  id: '/code',
+  path: '/code',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatIdeRoute = ChatIdeRouteImport.update({
@@ -295,11 +300,6 @@ const StoryAssetsSceneHostDothtmlRoute =
 const StoryIdRoute = StoryIdRouteImport.update({
   id: '/story/$id',
   path: '/story/$id',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const TheiaSplatRoute = TheiaSplatRouteImport.update({
-  id: '/theia/$',
-  path: '/theia/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChatCThreadIdRoute = ChatCThreadIdRouteImport.update({
@@ -655,6 +655,7 @@ export interface FileRoutesByFullPath {
   '/stories.json': typeof StoriesDotjsonRoute
   '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/canvas': typeof ChatCanvasRoute
+  '/code': typeof ChatCodeRoute
   '/ide': typeof ChatIdeRoute
   '/index': typeof ChatChar91indexChar93Route
   '/notes': typeof ChatNotesRouteWithChildren
@@ -681,7 +682,6 @@ export interface FileRoutesByFullPath {
   '/settings/work': typeof SettingsWorkRoute
   '/story-assets/scene-host.html': typeof StoryAssetsSceneHostDothtmlRoute
   '/story/$id': typeof StoryIdRoute
-  '/theia/$': typeof TheiaSplatRoute
   '/settings/': typeof SettingsIndexRoute
   '/c/$threadId': typeof ChatCThreadIdRoute
   '/notes/$documentId': typeof ChatNotesDocumentIdRoute
@@ -755,6 +755,7 @@ export interface FileRoutesByTo {
   '/stories.json': typeof StoriesDotjsonRoute
   '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/canvas': typeof ChatCanvasRoute
+  '/code': typeof ChatCodeRoute
   '/ide': typeof ChatIdeRoute
   '/index': typeof ChatChar91indexChar93Route
   '/notes': typeof ChatNotesRouteWithChildren
@@ -781,7 +782,6 @@ export interface FileRoutesByTo {
   '/settings/work': typeof SettingsWorkRoute
   '/story-assets/scene-host.html': typeof StoryAssetsSceneHostDothtmlRoute
   '/story/$id': typeof StoryIdRoute
-  '/theia/$': typeof TheiaSplatRoute
   '/': typeof ChatIndexRoute
   '/settings': typeof SettingsIndexRoute
   '/c/$threadId': typeof ChatCThreadIdRoute
@@ -859,6 +859,7 @@ export interface FileRoutesById {
   '/stories.json': typeof StoriesDotjsonRoute
   '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/_chat/canvas': typeof ChatCanvasRoute
+  '/_chat/code': typeof ChatCodeRoute
   '/_chat/ide': typeof ChatIdeRoute
   '/_chat/index': typeof ChatChar91indexChar93Route
   '/_chat/notes': typeof ChatNotesRouteWithChildren
@@ -885,7 +886,6 @@ export interface FileRoutesById {
   '/settings/work': typeof SettingsWorkRoute
   '/story-assets/scene-host.html': typeof StoryAssetsSceneHostDothtmlRoute
   '/story/$id': typeof StoryIdRoute
-  '/theia/$': typeof TheiaSplatRoute
   '/_chat/': typeof ChatIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/_chat/c/$threadId': typeof ChatCThreadIdRoute
@@ -964,6 +964,7 @@ export interface FileRouteTypes {
     | '/stories.json'
     | '/.well-known/apple-app-site-association'
     | '/canvas'
+    | '/code'
     | '/ide'
     | '/index'
     | '/notes'
@@ -990,7 +991,6 @@ export interface FileRouteTypes {
     | '/settings/work'
     | '/story-assets/scene-host.html'
     | '/story/$id'
-    | '/theia/$'
     | '/settings/'
     | '/c/$threadId'
     | '/notes/$documentId'
@@ -1064,6 +1064,7 @@ export interface FileRouteTypes {
     | '/stories.json'
     | '/.well-known/apple-app-site-association'
     | '/canvas'
+    | '/code'
     | '/ide'
     | '/index'
     | '/notes'
@@ -1090,7 +1091,6 @@ export interface FileRouteTypes {
     | '/settings/work'
     | '/story-assets/scene-host.html'
     | '/story/$id'
-    | '/theia/$'
     | '/'
     | '/settings'
     | '/c/$threadId'
@@ -1167,6 +1167,7 @@ export interface FileRouteTypes {
     | '/stories.json'
     | '/.well-known/apple-app-site-association'
     | '/_chat/canvas'
+    | '/_chat/code'
     | '/_chat/ide'
     | '/_chat/index'
     | '/_chat/notes'
@@ -1193,7 +1194,6 @@ export interface FileRouteTypes {
     | '/settings/work'
     | '/story-assets/scene-host.html'
     | '/story/$id'
-    | '/theia/$'
     | '/_chat/'
     | '/settings/'
     | '/_chat/c/$threadId'
@@ -1278,7 +1278,6 @@ export interface RootRouteChildren {
   LoginCodeRoute: typeof LoginCodeRoute
   StoryAssetsSceneHostDothtmlRoute: typeof StoryAssetsSceneHostDothtmlRoute
   StoryIdRoute: typeof StoryIdRoute
-  TheiaSplatRoute: typeof TheiaSplatRoute
   ApiArtifactsSplatRoute: typeof ApiArtifactsSplatRoute
   ApiConnectionsSplatRoute: typeof ApiConnectionsSplatRoute
   ApiIndexSplatRoute: typeof ApiIndexSplatRoute
@@ -1415,6 +1414,13 @@ declare module '@tanstack/react-router' {
       path: '/canvas'
       fullPath: '/canvas'
       preLoaderRoute: typeof ChatCanvasRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/code': {
+      id: '/_chat/code'
+      path: '/code'
+      fullPath: '/code'
+      preLoaderRoute: typeof ChatCodeRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/ide': {
@@ -1597,13 +1603,6 @@ declare module '@tanstack/react-router' {
       path: '/story/$id'
       fullPath: '/story/$id'
       preLoaderRoute: typeof StoryIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/theia/$': {
-      id: '/theia/$'
-      path: '/theia/$'
-      fullPath: '/theia/$'
-      preLoaderRoute: typeof TheiaSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_chat/c/$threadId': {
@@ -2076,6 +2075,7 @@ const ChatPagesRouteWithChildren = ChatPagesRoute._addFileChildren(
 
 interface ChatRouteChildren {
   ChatCanvasRoute: typeof ChatCanvasRoute
+  ChatCodeRoute: typeof ChatCodeRoute
   ChatIdeRoute: typeof ChatIdeRoute
   ChatChar91indexChar93Route: typeof ChatChar91indexChar93Route
   ChatNotesRoute: typeof ChatNotesRouteWithChildren
@@ -2089,6 +2089,7 @@ interface ChatRouteChildren {
 
 const ChatRouteChildren: ChatRouteChildren = {
   ChatCanvasRoute: ChatCanvasRoute,
+  ChatCodeRoute: ChatCodeRoute,
   ChatIdeRoute: ChatIdeRoute,
   ChatChar91indexChar93Route: ChatChar91indexChar93Route,
   ChatNotesRoute: ChatNotesRouteWithChildren,
@@ -2160,7 +2161,6 @@ const rootRouteChildren: RootRouteChildren = {
   LoginCodeRoute: LoginCodeRoute,
   StoryAssetsSceneHostDothtmlRoute: StoryAssetsSceneHostDothtmlRoute,
   StoryIdRoute: StoryIdRoute,
-  TheiaSplatRoute: TheiaSplatRoute,
   ApiArtifactsSplatRoute: ApiArtifactsSplatRoute,
   ApiConnectionsSplatRoute: ApiConnectionsSplatRoute,
   ApiIndexSplatRoute: ApiIndexSplatRoute,

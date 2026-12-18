@@ -22,6 +22,7 @@ import {
   CrmTableView,
   RecordsHome as RecordsHome_,
 } from '@/components/crm/index-views'
+import { SuggestedLinks as SuggestedLinks_ } from '@/components/crm/suggested-links'
 import { NamedTypeIcon } from '@/components/crm/type-icons'
 import { DataModelView } from '@/components/records/data-model'
 import { WORK_COMPONENT_NAMES, workComponents } from '@/components/work/library'
@@ -897,6 +898,22 @@ const RecordsHome = defineComponent({
   },
 })
 
+const SuggestedLinks = defineComponent({
+  name: 'SuggestedLinks',
+  description:
+    'The links Theorem guessed from what was filed and the person has not confirmed or rejected, across every record; several can be confirmed or rejected at once. Reads Theorem itself; takes no props.',
+  props: z.object({}),
+  component: function SuggestedLinksComponent() {
+    return (
+      <InHostPlace>
+        <div className={RECORD_FRAME}>
+          <SuggestedLinks_ />
+        </div>
+      </InHostPlace>
+    )
+  },
+})
+
 const DataModel = defineComponent({
   name: 'DataModel',
   description:
@@ -1004,6 +1021,7 @@ function buildLibrary(withWork: boolean) {
       RecordTable,
       RecordPage,
       RecordsHome,
+      SuggestedLinks,
       DataModel,
       ActionButton,
       ...(withWork ? WORK_COMPONENTS() : []),
@@ -1027,7 +1045,13 @@ function buildLibrary(withWork: boolean) {
       },
       {
         name: 'Records',
-        components: ['RecordTable', 'RecordPage', 'RecordsHome', 'DataModel'],
+        components: [
+          'RecordTable',
+          'RecordPage',
+          'RecordsHome',
+          'SuggestedLinks',
+          'DataModel',
+        ],
       },
       ...(withWork
         ? [{ name: 'Work', components: [...WORK_COMPONENT_NAMES] }]
@@ -1085,7 +1109,7 @@ const PROMPT_RULES = [
   'Results: items and used_together bindings return {items, total}; collections returns {collections}; filing_history returns {receipts}; map returns {snapshot}.',
   'Keep views calm: one primary list or comparison, a search field when the material is long, at most one Callout.',
   'Never invent document ids; use the ids the request gives you.',
-  'RecordTable("<object>"), RecordPage("<object>", "<record id>"), RecordsHome() and DataModel() read Theorem\'s schema register themselves and take no Query; name objects by their name_singular.',
+  'RecordTable("<object>"), RecordPage("<object>", "<record id>"), RecordsHome(), SuggestedLinks() and DataModel() read Theorem\'s schema register themselves and take no Query; name objects by their name_singular.',
 ]
 
 const WORK_RULE =

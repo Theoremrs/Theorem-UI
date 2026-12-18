@@ -74,10 +74,22 @@ function pendingEdits(value: unknown): PendingEdit[] {
         'A kept edit is not in the shape this version writes',
       )
     }
+    const sent =
+      Array.isArray(entry.sent) &&
+      entry.sent.every(
+        (edit) =>
+          isObject(edit) &&
+          typeof edit.start === 'number' &&
+          typeof edit.end === 'number' &&
+          typeof edit.insert === 'string',
+      )
+        ? (entry.sent as NonNullable<PendingEdit['sent']>)
+        : undefined
     return {
       operationId: entry.operationId,
       baseRevision: { scheme: 'seq', value: entry.baseRevision.value },
       edits: entry.edits as PendingEdit['edits'],
+      ...(sent ? { sent } : {}),
       state: 'restored',
     }
   })
@@ -134,10 +146,11 @@ export function createDraftStore(options: {
         path,
         revision: draft.revision,
         draft: JSON.stringify(
-          draft.pending.map(({ operationId, baseRevision, edits }) => ({
+          draft.pending.map(({ operationId, baseRevision, edits, sent }) => ({
             operationId,
             baseRevision,
             edits,
+            ...(sent ? { sent } : {}),
           })),
         ),
         savedAtMs,

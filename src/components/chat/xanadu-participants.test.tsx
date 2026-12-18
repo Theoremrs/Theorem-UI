@@ -337,6 +337,7 @@ describe('invite: a Codex runtime peer', () => {
     expect(starts()[0]!.body).toMatchObject({
       agentId: 'codex',
       projectId: 'proj_1',
+      role: 'participant',
       cwd: '/Users/me/Code/repo',
     })
     const [call] = invites()
@@ -516,6 +517,57 @@ describe('invite: refusals and double submission', () => {
     expect(invites()).toHaveLength(2)
     expect(invites()[1]!.key).toBe(invites()[0]!.key)
     expect(starts()).toHaveLength(1)
+  })
+
+  test('changing marginPlacement mints a fresh idempotency key even when all other fields stay identical', async () => {
+    installInviteServer({
+      inviteStatus: 503,
+      inviteBody: { code: 'temporary_unavailable' },
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const view = await render(
+      <QueryClientProvider client={client}>
+        <XanaduInviteForm
+          threadId="thread_a"
+          projectId="proj_1"
+          marginPlacement={{ placementId: 'place_1', label: 'Note 1' }}
+          onInvited={() => {}}
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    )
+    await waitFor(
+      () => field<HTMLSelectElement>(view.container, 'model').options.length > 1,
+    )
+    await act(async () => form(view.container).dispatchEvent(submitEvent()))
+    await waitFor(() => invites().length === 1)
+    await waitFor(() => alertText(view.container))
+
+    await view.rerender(
+      <QueryClientProvider client={client}>
+        <XanaduInviteForm
+          threadId="thread_a"
+          projectId="proj_1"
+          marginPlacement={{ placementId: 'place_2', label: 'Note 2' }}
+          onInvited={() => {}}
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    )
+    await act(async () => form(view.container).dispatchEvent(submitEvent()))
+    await waitFor(() => invites().length === 2)
+
+    expect(invites()[0]!.body.request.audience).toEqual({
+      kind: 'margin_only',
+      placementId: 'place_1',
+    })
+    expect(invites()[1]!.body.request.audience).toEqual({
+      kind: 'margin_only',
+      placementId: 'place_2',
+    })
+    expect(invites()[1]!.key).not.toBe(invites()[0]!.key)
   })
 })
 

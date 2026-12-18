@@ -1,4 +1,5 @@
 // SOURCING: the platform's URLPattern and window.fetch. Stories answer the client's own requests, so the real hooks and the real SDK client run. Not msw: lib/theorem/client already calls window.fetch at call time, and msw's service worker would ship through public/ into production builds.
+import { resetSessionBootstrap } from '@/lib/theorem/client'
 
 export type FakeAnswer = (
   params: Record<string, string>,
@@ -54,9 +55,11 @@ export function installFakeTheorem(
     // A page with no origin of its own (about:blank, as a test has) has no other hosts to tell apart.
     const here = window.location.origin
     const ours = here === 'null' || url.origin === here
-    if (!ours || !url.pathname.startsWith('/api/')) return real(input, init)
+    // Reading `input` into `request` took its body when `input` was a Request (the SDK's passthrough sends
+    // one), so what goes on to the page's fetch is `request`, which holds that body now.
+    if (!ours || !url.pathname.startsWith('/api/')) return real(request)
     if ((options.live ?? []).some((prefix) => url.pathname.startsWith(prefix)))
-      return real(input, init)
+      return real(request)
     for (const { method, pattern, answer } of table) {
       if (method !== request.method) continue
       const match = pattern.exec(url)
@@ -67,11 +70,13 @@ export function installFakeTheorem(
     }
     return json(404, { title: 'Not in this story', path: url.pathname })
   }
+  resetSessionBootstrap()
   window.fetch = Object.assign(fake, {
     preconnect: real.preconnect,
     [PAGE_FETCH]: real,
   })
   return () => {
     window.fetch = real
+    resetSessionBootstrap()
   }
 }

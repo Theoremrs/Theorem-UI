@@ -66,6 +66,8 @@ export const crmKeys = {
   records: (objectTypeId: string) => [...CRM, 'records', objectTypeId] as const,
   record: (id: string) => [...CRM, 'record', id] as const,
   changes: (id: string) => [...CRM, 'changes', id] as const,
+  /** Theorem's suggested links, which a write to a relation field can settle. */
+  suggestions: [...CRM, 'suggestions'] as const,
 }
 
 /** A refusal is an answer, not a blip: only an unexplained failure is tried again. */
@@ -436,6 +438,12 @@ export function useCrmWrites(objectType: ObjectType) {
           void client.invalidateQueries({
             queryKey: crmKeys.changes(edit.recordId),
           })
+          // A field set by hand leaves a suggestion for it nothing to add.
+          if (
+            objectType.fields.find((f) => f.key === edit.fieldKey)?.field_type
+              .kind === 'relation'
+          )
+            void client.invalidateQueries({ queryKey: crmKeys.suggestions })
           return record
         } catch (error) {
           if (!replaced())

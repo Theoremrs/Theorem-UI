@@ -32,6 +32,7 @@ import type {
 import type { ActivitySource } from '@/lib/workbench/activity/sources'
 import { LIST_INTERVAL_MS, useActivity } from '@/lib/workbench/activity/use-activity'
 import { NativeActivityDrawer } from './native-activity-drawer'
+import { DRAWER_TRUNCATED_CIRCLE_CUT_PX, useTruncatedCircleClip } from './truncated-circle'
 
 /** The space kept between the view and the composer it stays above. */
 const GAP = 8
@@ -115,7 +116,21 @@ function useComposerClearance(frame: HTMLElement | null) {
     follow()
     // Composers mount and remount as the route changes, and panels show and hide by attribute:
     // follow both.
-    const mutations = new MutationObserver(() => {
+    const mutations = new MutationObserver((records) => {
+      // Typing in a composer mutates its editor constantly; only a composer appearing,
+      // leaving or changing visibility moves the edge. ResizeObserver follows its height.
+      const relevant = records.some((record) => {
+        if (record.type === 'attributes') {
+          const el = record.target instanceof Element ? record.target : null
+          return Boolean(el && (el.matches(COMPOSERS) || el.querySelector(COMPOSERS)))
+        }
+        return [...record.addedNodes, ...record.removedNodes].some(
+          (node) =>
+            node instanceof Element &&
+            (node.matches(COMPOSERS) || Boolean(node.querySelector(COMPOSERS))),
+        )
+      })
+      if (!relevant) return
       follow()
       schedule()
     })
@@ -150,8 +165,12 @@ function useWidth(element: HTMLElement | null) {
 }
 
 /** Shows the workspace beside the conversation if it is closed. Starts nothing. */
-function revealWorkspace() {
+function revealWorkspace(full = false) {
   const shell = useShell.getState()
+  if (full) {
+    shell.setWorkbench('full')
+    return
+  }
   if (!shell.workbench || shell.workbench === 'closed')
     shell.setWorkbench(shell.lastCompanion)
 }
@@ -165,7 +184,7 @@ function useOpenWork(projectId: string, source: ActivitySource | undefined) {
   const [notice, setNotice] = useState<string>()
   const pending = useRef<AbortController>(undefined)
   useEffect(() => () => pending.current?.abort(), [projectId, source])
-  const open = async (entry: ActivityEntry) => {
+  const open = async (entry: ActivityEntry, preferFull = false) => {
     pending.current?.abort()
     const request = new AbortController()
     pending.current = request
@@ -196,7 +215,7 @@ function useOpenWork(projectId: string, source: ActivitySource | undefined) {
     try {
       const shown = await reveal?.(entry.resource, request.signal)
       if (request.signal.aborted) return
-      if (shown) revealWorkspace()
+      if (shown) revealWorkspace(preferFull)
       else setNotice('This work is unavailable to open in this workspace.')
     } catch {
       if (!request.signal.aborted) setNotice('Could not reach the owner of this work.')
@@ -312,7 +331,7 @@ function useConversationWork(entry: ActivityEntry | undefined, enabled: boolean)
   const snapshot = snapshotOf(
     history.messages.map(({ message }) => message),
     Boolean(liveRun && (!runId || liveRun.runId === runId)),
-    record.title ?? entry.label,
+    record.title || entry.label,
     [],
   )
   return { work: <ObservedTerminal title={entry.label} snapshot={snapshot.json} /> }
@@ -415,7 +434,9 @@ function ActivityCompact({
   const shown = items.filter(
     (item) => active(item) || item.entry.key === focus.row,
   )
-  if (!shown.length && !focus.within) return null
+  const visible = shown.length > 0 || focus.within
+  const { ref: surfaceRef, clipPath } = useTruncatedCircleClip(visible)
+  if (!visible) return null
   const waiting = live.filter((i) => i.entry.execution === 'waiting').length
   const working = live.length - waiting
   const summary =
@@ -440,8 +461,14 @@ function ActivityCompact({
         if (!event.currentTarget.contains(event.relatedTarget))
           setFocus({ within: false })
       }}
-      className="absolute end-(--sheet-inset) z-30 w-72 max-w-[calc(100%-2*var(--sheet-inset))] bg-term text-term-ink shadow-lg"
+      className="absolute end-(--sheet-inset) z-30 w-72 max-w-[calc(100%-2*var(--sheet-inset))] text-term-ink [filter:var(--filter-terminal-lift)]"
     >
+      <div
+        ref={surfaceRef}
+        data-truncated-circle=""
+        style={clipPath ? { clipPath } : undefined}
+        className={cn('overflow-hidden bg-term', !clipPath && 'rounded-[10px]')}
+      >
       <NativeActivityDrawer
         items={shown}
         selected={shown.find((item) => item.entry.key === view.selected)}
@@ -464,6 +491,7 @@ function ActivityCompact({
           else if (key && action === 'select') view.select(key)
         }}
       />
+      </div>
     </section>
   )
 }
@@ -493,10 +521,15 @@ export function ActivityView({
   const region = useRef<HTMLElement>(null)
   const [revealAttempt, setRevealAttempt] = useState(0)
   const { open: revealWork, notice } = useOpenWork(projectId, source)
-  const openWork = (entry: ActivityEntry) => {
+  const openWork = (entry: ActivityEntry, preferFull = false) => {
     if (!workbenchHost || !canShowWork(entry, projectId))
-      return revealWork(entry)
+      return revealWork(entry, preferFull)
     if (arranged?.items[entry.key]?.listed === false) return
+    // Expanding live workspace work hands it to the full Workbench.
+    if (preferFull) {
+      view.close()
+      return revealWork(entry, true)
+    }
     if (view.selected === entry.key)
       setRevealAttempt((attempt) => attempt + 1)
     view.select(entry.key)
@@ -560,6 +593,13 @@ export function ActivityView({
   const conversation = useConversationWork(entry, view.open && !showWorkbench && !preview)
   const work = showWorkbench ? workbench.work : preview || conversation.work
   const workMessage = showWorkbench ? workbench.message : conversation.message
+  const placement = view.expanded
+    ? 'full'
+    : effectivePlacement(view.placement, width)
+  const { ref: rightSurfaceRef, clipPath: rightClipPath } = useTruncatedCircleClip(
+    view.open && placement === 'right',
+    DRAWER_TRUNCATED_CIRCLE_CUT_PX,
+  )
   if (!view.open)
     return (
       <ActivityCompact
@@ -570,9 +610,6 @@ export function ActivityView({
       />
     )
 
-  const placement = view.expanded
-    ? 'full'
-    : effectivePlacement(view.placement, width)
   const room =
     placement === 'bottom'
       ? frameHeight - clearance - GAP
@@ -609,13 +646,23 @@ export function ActivityView({
         ...(placement === 'right' ? { width: size } : {}),
       }}
       className={cn(
-        // Activity opens above an already visible terminal drawer.
-        'absolute z-40 flex flex-col overflow-hidden bg-term text-term-ink shadow-lg',
-        placement === 'bottom' && 'inset-x-(--sheet-inset)',
+        // Activity opens above an already visible terminal drawer. A lifted shadow, not an
+        // outline, sets it off the sheet.
+        'absolute z-40 flex flex-col text-term-ink',
+        placement !== 'right' && 'overflow-hidden bg-term shadow-(--shadow-terminal-lift)',
+        placement === 'bottom' && 'inset-x-(--sheet-inset) rounded-xl',
         placement === 'right' && 'top-(--sheet-inset) end-(--sheet-inset)',
-        placement === 'full' && 'top-(--sheet-inset) inset-x-(--sheet-inset)',
+        placement === 'full' && 'top-(--sheet-inset) inset-x-(--sheet-inset) rounded-lg',
       )}
     >
+      {/* A clip-path cuts off a shadow, so the right drawer's shadow sits on an unclipped
+          layer behind its truncated-circle surface. */}
+      {placement === 'right' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[14px] bg-term shadow-(--shadow-terminal-lift)"
+        />
+      )}
       {placement !== 'full' && (
         <ResizeEdge
           placement={placement}
@@ -624,6 +671,16 @@ export function ActivityView({
           onSize={(next) => view.setSize(placement, next)}
         />
       )}
+      <div
+        ref={rightSurfaceRef}
+        data-truncated-circle={placement === 'right' ? '' : undefined}
+        style={placement === 'right' && rightClipPath ? { clipPath: rightClipPath } : undefined}
+        className={cn(
+          'relative flex min-h-0 flex-1 flex-col',
+          placement === 'right' && 'overflow-hidden bg-term',
+          placement === 'right' && !rightClipPath && 'rounded-xl',
+        )}
+      >
       <NativeActivityDrawer
         items={items}
         selected={selected}
@@ -643,7 +700,11 @@ export function ActivityView({
           switch (action) {
             case 'profile': return identity?.open()
             case 'close': return view.close()
-            case 'expand': return view.setExpanded(!view.expanded)
+            case 'expand':
+              // Expanding live workspace work hands it to the full Workbench.
+              if (!view.expanded && entry && workbenchHost && canShowWork(entry, projectId))
+                return void openWork(entry, true)
+              return view.setExpanded(!view.expanded)
             case 'placement': return view.setPlacement(placement === 'right' ? 'bottom' : 'right')
             case 'project': return view.setScope('project')
             case 'all': return view.setScope('all')
@@ -670,6 +731,7 @@ export function ActivityView({
         }}
         work={work}
       />
+      </div>
     </section>
   )
 }

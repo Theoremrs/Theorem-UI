@@ -4,7 +4,7 @@ import { Menu } from '@base-ui/react/menu'
 import { appearancePair } from '@/lib/appearance-policy'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChromeMenuPopup, menuItem } from '@/components/shell/chrome-menu'
+import { menuItem } from '@/components/shell/chrome-menu'
 import {
   CanvasSplitBody,
   CanvasSplitDocument,

@@ -10,7 +10,7 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import { CellProbe, loadWasm } from '@/components/terminal/terminal-screen'
-import { bootstrap, mutate, mutateThread, theorem } from '@/lib/theorem/client'
+import { mutate, mutateThread, theorem } from '@/lib/theorem/client'
 import { readOrganization } from '@/lib/theorem/organization'
 import { createAdapter } from '@/lib/workbench/adapter'
 import { setWorkbenchHandle } from '@/lib/workbench/agent/store'
@@ -21,12 +21,7 @@ import {
 } from '@/lib/workbench/appearance/appearance'
 import type { AccountAdapter, Adapter } from '@/lib/workbench/adapter'
 import { SignIn } from '@/components/auth/sign-in'
-import { accountKey, createAccountWatch } from '@/lib/workbench/account'
 import { statusOf } from '@/lib/workbench/environment/result'
-import {
-  connectEnvironment,
-  connectTerminalHost,
-} from '@/lib/workbench/environment/connect'
 import { createConversation } from '@/lib/workbench/conversation/conversation'
 import { createConversationPort } from '@/lib/workbench/conversation/port'
 import { createThreadsPort } from '@/lib/workbench/threads/port'
@@ -36,28 +31,14 @@ import { createSideChatModel } from '@/lib/workbench/conversation/side-chat-mode
 import { createSideChats } from '@/lib/workbench/conversation/side-chats'
 import { registerActivitySource } from '@/lib/workbench/activity/sources'
 import { useConversationRuntime } from '@/lib/workbench/conversation/use-conversation-runtime'
-import { createLanguage } from '@/lib/workbench/language/language'
 import { deliverReducedMotion, languagePortFor } from './mount-wiring'
-import { createRunner } from '@/lib/workbench/run/run'
 import { createRunPort } from '@/lib/workbench/run/port'
-import { createSearch } from '@/lib/workbench/search/search'
 import { createSearchPort } from '@/lib/workbench/search/port'
-import { createDocuments } from '@/lib/workbench/documents/documents'
-import { createDraftStore } from '@/lib/workbench/documents/local'
 import { createDocumentsPort } from '@/lib/workbench/documents/port'
 import { createHistory } from '@/lib/workbench/documents/history'
-import { createDelegations } from '@/lib/workbench/delegations/delegations'
 import { createDelegationsPort } from '@/lib/workbench/delegations/port'
-import { createFiles } from '@/lib/workbench/files/files'
-import {
-  checkpointDirectory,
-  createCheckpoints,
-  createLayout,
-  createLocalStore,
-} from '@/lib/workbench/layout'
-import { createScm } from '@/lib/workbench/scm/scm'
 import { createScmPort } from '@/lib/workbench/scm/port'
-import { TerminalSession } from '@/lib/workbench/terminal'
+import { acquireWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import type {
   ArrangementMsg,
   Effect,
@@ -71,6 +52,7 @@ import { isMac, isPasteChord } from './paste-chord'
 import { WorkbenchCabinet } from '@/components/cabinet/workbench-cabinet'
 import { WorkbenchFace } from './workbench-face'
 import { WorkbenchAppearance } from './workbench-appearance'
+import { WorkbenchLauncher } from './workbench-launcher'
 import type { TerminalPalette } from '@/lib/workbench/terminal-appearance'
 import { IconLayer } from './icon-layer'
 import { WorkspacePresence } from './workbench-presence'
@@ -96,11 +78,19 @@ export interface SurfaceHost {
     session: string,
     backend: TerminalBackend,
   ) => boolean
+  revealFile: (
+    workspace: string,
+    path: string,
+    line?: number,
+    column?: number,
+  ) => boolean
   revealSideChat: (
     project: string,
     conversation: string,
     reopen?: string,
   ) => boolean
+  /** Run a human-initiated built-in action on the mounted core (same path as the semantic overlay). */
+  act: (action: string, panel?: string) => string
   /** The person's key overrides (the core's `Overrides`, JSON): what the key table is rebuilt from. */
   setKeys: (overridesJson: string) => void
 }
@@ -252,6 +242,22 @@ export function WorkbenchSurface({
 
   const [feed] = useState(createFeed)
   const [icons] = useState(createIconStore)
+  const pendingMove = useRef<{ json: string; frame: number } | null>(null)
+  const flushMove = useCallback(() => {
+    const pending = pendingMove.current
+    if (!pending) return
+    pendingMove.current = null
+    if (pending.frame) cancelAnimationFrame(pending.frame)
+    handle.current?.pointer(pending.json)
+  }, [])
+  useEffect(
+    () => () => {
+      if (pendingMove.current?.frame)
+        cancelAnimationFrame(pendingMove.current.frame)
+      pendingMove.current = null
+    },
+    [],
+  )
 
   useEffect(() => {
     const element = host.current
@@ -288,9 +294,19 @@ export function WorkbenchSurface({
           },
           revealTerminal: (workspace, session, backend) =>
             !disposed && mounted.reveal_terminal(workspace, session, backend),
+          revealFile: (workspace, path, line, column) =>
+            !disposed && mounted.reveal_file(workspace, path, line, column),
           revealSideChat: (project, conversation, reopen) =>
             !disposed &&
             mounted.reveal_side_chat(project, conversation, reopen),
+          act: (action, panel) =>
+            disposed
+              ? JSON.stringify({
+                  outcome: 'refused',
+                  code: 'unavailable',
+                  reason: 'Workbench is disposed.',
+                })
+              : mounted.act(action, panel),
           setKeys: (json) => {
             if (!disposed) mounted.set_keys(json)
           },
@@ -357,7 +373,7 @@ export function WorkbenchSurface({
       <div
         ref={setRoot}
         data-terminal-type=""
-        className="relative flex h-full min-h-0 w-full flex-1 flex-col"
+        className="relative flex h-full min-h-0 w-full flex-1 flex-col focus-within:ring-1 focus-within:ring-inset focus-within:ring-term-sage/60"
         onKeyDown={(event) => {
           // Keys pressed during an IME composition belong to the composition, never to the
           // workbench; some browsers report them only as keyCode 229.
@@ -387,19 +403,34 @@ export function WorkbenchSurface({
           onMouseDown={(event) => {
             event.preventDefault()
             input.current?.focus({ preventScroll: true })
+            flushMove()
             handle.current?.pointer(pointerJson('down', event))
           }}
           onPointerDown={(event) =>
             event.currentTarget.setPointerCapture(event.pointerId)
           }
-          onPointerUp={(event) =>
+          onPointerUp={(event) => {
+            flushMove()
             handle.current?.pointer(pointerJson('up', event))
-          }
-          onPointerMove={(event) =>
-            handle.current?.pointer(pointerJson('move', event))
-          }
+          }}
+          onPointerMove={(event) => {
+            const json = pointerJson('move', event)
+            if (pendingMove.current) {
+              pendingMove.current.json = json
+              return
+            }
+            const entry = {
+              json,
+              frame: requestAnimationFrame(() => {
+                const current = pendingMove.current
+                pendingMove.current = null
+                if (current) handle.current?.pointer(current.json)
+              }),
+            }
+            pendingMove.current = entry
+          }}
           onContextMenu={(event) => event.preventDefault()}
-          className="relative min-h-0 flex-1 cursor-default touch-none overflow-hidden bg-term whitespace-pre text-term-ink outline-none"
+          className="relative min-h-0 flex-1 cursor-default touch-none overflow-hidden [contain:layout_style_paint] bg-term whitespace-pre text-term-ink outline-none"
         />
         {/* The host-input service (ARCHITECTURE section 8): the one real text control. It takes
             IME composition, typed text and paste, and forwards what was committed. It sits
@@ -409,6 +440,7 @@ export function WorkbenchSurface({
             input.current = element
             setInputElement(element)
           }}
+          name="workbench-input"
           aria-label={`${WORKBENCH_LABEL} input`}
           autoCapitalize="off"
           autoComplete="off"
@@ -468,7 +500,18 @@ export function WorkbenchSurface({
         <IconLayer store={icons} handle={mountedHandle} />
         {/* The seams, under the icons' layer in order but never over a cell the core drew. */}
         {mountedHandle ? (
-          <WorkbenchSeams host={mountedHandle} palette={workspacePalette} />
+          <WorkbenchSeams
+            host={mountedHandle}
+            palette={workspacePalette}
+            active={shown}
+          />
+        ) : null}
+        {mountedHandle && shown ? (
+          <WorkbenchLauncher
+            host={mountedHandle}
+            immersive={immersive}
+            focusInput={() => input.current?.focus({ preventScroll: true })}
+          />
         ) : null}
         {mountedHandle && project ? (
           <WorkbenchCabinet
@@ -476,19 +519,23 @@ export function WorkbenchSurface({
             overlay={root}
             projectId={project.id}
             projectTitle={project.title}
+            active={shown}
           />
         ) : null}
-        {mountedHandle ? <WorkbenchFace host={mountedHandle} /> : null}
+        {mountedHandle ? (
+          <WorkbenchFace host={mountedHandle} active={shown} />
+        ) : null}
         {/* The look the layout records for the workspace and each pane, and its editor. */}
         {mountedHandle ? (
           <WorkbenchAppearance
             host={mountedHandle}
             root={root}
+            active={shown}
             onWorkspacePalette={setWorkspacePalette}
           />
         ) : null}
         {/* Theo loose in the immersive workspace; the layer reads the core's frame and renders nothing elsewhere. */}
-        {mountedHandle && immersive ? (
+        {mountedHandle && immersive && shown ? (
           <WorkspacePresence host={mountedHandle} />
         ) : null}
         {children?.(feed, {
@@ -527,6 +574,7 @@ export function Workbench({
   companion = false,
   immersive = false,
   focusOnMount = true,
+  onSurfaceHost,
   children,
 }: {
   projectId: string
@@ -538,6 +586,8 @@ export function Workbench({
   /** The immersive workspace (WorkbenchSurface). */
   immersive?: boolean
   focusOnMount?: boolean
+  /** Receives the live SurfaceHost once WASM is mounted, and undefined on dispose. */
+  onSurfaceHost?: (host: SurfaceHost | undefined) => void
   children?: (feed: SemanticsFeed) => ReactNode
 }) {
   const runtime = useConversationRuntime()
@@ -555,6 +605,10 @@ export function Workbench({
   if (side.projectId !== projectId) setSide(ownSideChats())
   const sideChats = side.chats
   const surfaceHost = useRef<SurfaceHost>(undefined)
+  const onSurfaceHostRef = useRef(onSurfaceHost)
+  useEffect(() => {
+    onSurfaceHostRef.current = onSurfaceHost
+  }, [onSurfaceHost])
   const [layoutStatus, setLayoutStatus] = useState<LayoutStatus>({
     kind: 'pending',
     operation: 'restore',
@@ -567,6 +621,7 @@ export function Workbench({
     (dispatch: Dispatch, surface: SurfaceHost): Adapter => {
       let disposed = false
       surfaceHost.current = surface
+      onSurfaceHostRef.current?.(surface)
       let current: Owners | undefined
       /** Effects asked for while no adapter serves (before the account is known, or between accounts). */
       let waiting: Effect[] = []
@@ -577,11 +632,29 @@ export function Workbench({
       )
 
       async function build(force: boolean): Promise<Owners> {
-        const identity = await bootstrap(force)
-        const account = accountKey(identity)
-        const directory = checkpointDirectory(account)
-        const environment = connectEnvironment(projectId)
-        const workspaceId = environment.workspaceId
+        // Acquire the single shared account- and workspace-scoped runtime so
+        // standalone Workbench and independently placed panels share one
+        // Environment, Documents, Files, SCM, Delegations, and TerminalHost.
+        const shared = await acquireWorkspaceRuntime(projectId, {
+          forceBootstrap: force,
+        })
+        const {
+          account,
+          environment,
+          workspaceId,
+          layout,
+          terminalHost: host,
+          files,
+          language,
+          runner,
+          search,
+          documents: documentOwner,
+          scm,
+          delegations,
+          watch,
+          store,
+          createTerminalSession,
+        } = shared
         // The core is told which workspace it shows as soon as it is known, and again when the
         // host's environment (its epoch) changes.
         let announced: string | undefined
@@ -599,27 +672,10 @@ export function Workbench({
         }
         announce()
         const unsubscribe = environment.subscribe(announce)
-        // One store per account: the layout checkpoint and the document drafts share it.
-        const store = createLocalStore({ directory, account })
-        const checkpoints = createCheckpoints({ directory, account, store })
         let stopped = false
-        const layout = createLayout({
-          environment,
-          checkpoints,
-          // The same account store the device copy and the drafts are in: a save's frozen bytes outlive
-          // this page, so a layout edit made just before a reload is still sent after it.
-          store,
-          scope: { account, tenant: identity.tenantId },
-          onStatus: (status) => {
-            if (!disposed && !stopped) setLayoutStatus(status)
-          },
+        const stopLayoutStatus = shared.onLayoutStatus((status) => {
+          if (!disposed && !stopped) setLayoutStatus(status)
         })
-        // The terminal owner and its live stream come from the environment's own SDK build.
-        const { host, stop: stopTerminal } = connectTerminalHost(environment)
-        const files = createFiles(environment)
-        const language = createLanguage(environment)
-        const runner = createRunner(environment)
-        const search = createSearch(environment)
         const conversation = createConversation({
           runtime,
           sideChats: sideChats.sideChats,
@@ -643,21 +699,10 @@ export function Workbench({
           openThread = snapshot.conversationId
           threads.refresh()
         })
-        const drafts = createDraftStore({ store, workspaceId })
-        const documentOwner = createDocuments(environment, { drafts })
         const documents = createDocumentsPort({
           documents: documentOwner,
           files,
           history: (flush) => createHistory(environment, { flush }),
-        })
-        const watch = createAccountWatch({
-          identify: () => bootstrap(true),
-          initial: identity,
-        })
-        const delegations = createDelegations({
-          workspaceId,
-          client: theorem(),
-          onAccountChange: (listener) => watch.onChange(() => listener()),
         })
         // The drawer and compact preview read these owners' listings.
         const stopActivity = registerActivitySource(projectId, {
@@ -705,9 +750,8 @@ export function Workbench({
               ...(chat.threadId ? { threadId: chat.threadId } : {}),
               ...(chat.detached ? { detached: true } : {}),
             })),
+          act: (action, panel) => surface.act(action, panel),
         })
-        const refresh = () => void watch.refresh()
-        window.addEventListener('focus', refresh)
         const terminalKey = `theorem-terminal-views.1:${JSON.stringify([account, workspaceId])}`
         let loadingLayout: Effect['id'] | null | undefined
         const saveTerminalViews = () => {
@@ -723,10 +767,10 @@ export function Workbench({
         const adapter = createAdapter({
           environment,
           files,
-          terminal: { create: () => new TerminalSession(host), host },
+          terminal: { create: createTerminalSession, host },
           layout,
           documents,
-          scm: createScmPort(createScm(environment)),
+          scm: createScmPort(scm),
           language: languagePortFor(language, documents),
           run: createRunPort(runner),
           search: createSearchPort(search),
@@ -773,7 +817,7 @@ export function Workbench({
             }
           },
           account: watch,
-          retiring: [store, { retire: () => documentOwner.dispose() }],
+          retiring: [store],
         })
         return {
           adapter,
@@ -784,21 +828,14 @@ export function Workbench({
           },
           stop() {
             stopped = true
+            stopLayoutStatus()
             stopActivity()
-            window.removeEventListener('focus', refresh)
             window.removeEventListener('pagehide', saveTerminalViews)
-            watch.dispose()
             unsubscribe()
             adapter.dispose()
-            language.dispose()
-            delegations.dispose()
-            runner.dispose()
-            search.dispose()
             stopFollowing()
             conversation.dispose()
-            stopTerminal()
-            void checkpoints.dispose()
-            environment.dispose()
+            shared.release()
           },
         }
       }
@@ -844,7 +881,10 @@ export function Workbench({
         },
         dispose() {
           disposed = true
-          if (surfaceHost.current === surface) surfaceHost.current = undefined
+          if (surfaceHost.current === surface) {
+            surfaceHost.current = undefined
+            onSurfaceHostRef.current?.(undefined)
+          }
           stopTelling()
           waiting = []
           current?.stop()

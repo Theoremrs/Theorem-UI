@@ -1,0 +1,6 @@
+fault: picker-padding-shift
+file: src/components/code/search-everywhere.tsx
+--- replaced
+className="flex flex-col gap-0.5 px-5 pb-2 text-xs text-muted-foreground"
+--- with
+className="flex flex-col gap-0.5 px-5 pb-8 text-xs text-muted-foreground"

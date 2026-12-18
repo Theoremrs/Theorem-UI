@@ -68,7 +68,7 @@ export type ResourceRefRecord =
 
 export type ResourceLocationRecord = {
   resource: ResourceRefRecord
-  revision?: number | string
+  revision?: number | string | { kind: string; [key: string]: unknown }
   anchor?: { kind: string; id: string }
 }
 

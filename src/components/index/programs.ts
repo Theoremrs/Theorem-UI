@@ -43,6 +43,8 @@ export const DATA_MODEL_VIEW_ID = 'default:data-model'
 export const RECORDS_HOME_VIEW_ID = 'default:records'
 /** One record's page: `default:record:<name_singular>/<id>`. */
 export const RECORD_PAGE_PREFIX = 'default:record:'
+/** Theorem's guesses at how records relate, to confirm or reject. */
+export const SUGGESTED_LINKS_VIEW_ID = 'default:suggested-links'
 
 export const recordsViewId = (nameSingular: string) =>
   `${RECORDS_PREFIX}${nameSingular}`
@@ -61,7 +63,7 @@ export const dataModelViewId = (focus?: string) =>
 
 /** Programs that draw tables, diagrams or the work tracker's screens take the view's full width. */
 export const isWideProgram = (program: string) =>
-  /\b(RecordTable|RecordPage|RecordsHome|DataModel|Work(View|List|Board|ViewBar|Inbox|Item|Projects|Project))\(/.test(
+  /\b(RecordTable|RecordPage|RecordsHome|SuggestedLinks|DataModel|Work(View|List|Board|ViewBar|Inbox|Item|Projects|Project))\(/.test(
     program,
   )
 /**
@@ -69,7 +71,9 @@ export const isWideProgram = (program: string) =>
  * is the whole view: it draws its own header and scrolls inside itself.
  */
 export const isFullBleedProgram = (program: string) =>
-  /^\s*root = (RecordTable|RecordPage|RecordsHome)\([^\n]*\)\s*$/.test(program)
+  /^\s*root = (RecordTable|RecordPage|RecordsHome|SuggestedLinks)\([^\n]*\)\s*$/.test(
+    program,
+  )
 export const isDefaultView = (viewId: string) =>
   viewId.startsWith(DEFAULT_PREFIX)
 
@@ -197,6 +201,20 @@ export const recordsHomeView = () =>
     }),
   )
 
+/** Theorem's suggested links across every record, to confirm or reject several at once. */
+export const suggestedLinksView = () =>
+  defaultView(
+    SUGGESTED_LINKS_VIEW_ID,
+    { kind: 'home' },
+    revision({
+      title: 'Suggested links',
+      purpose:
+        'The links Theorem guessed from what was filed and the person has not decided, to confirm or reject.',
+      program: 'root = SuggestedLinks()',
+      bindings: {},
+    }),
+  )
+
 /** The schema: what objects there are, how they relate, and what is not declared yet. */
 export const dataModelView = (focus?: string, labelPlural?: string) =>
   defaultView(
@@ -254,6 +272,7 @@ export function resolveDefaultView(
 ): IndexView | undefined {
   if (viewId === ATLAS_VIEW_ID) return atlasView()
   if (viewId === RECORDS_HOME_VIEW_ID) return recordsHomeView()
+  if (viewId === SUGGESTED_LINKS_VIEW_ID) return suggestedLinksView()
   const page = parseRecordPageViewId(viewId)
   if (page)
     return recordPageView(

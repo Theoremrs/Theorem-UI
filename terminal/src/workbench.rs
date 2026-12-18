@@ -25,12 +25,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use theorem_workbench_core::{
     ActionId, Actor, ArrangementMsg, Button, Capability, Caret, CaretPhase, CaretShape,
-    Composition, DockMsg, Effect, Inbound, Model, Msg, PanelFactories, PlacedIcon, Pointer, PointerKind,
-    RestoreError, Theme,
+    Composition, DockMsg, Effect, HostEvent, Inbound, Model, Msg, OpenTarget, PanelFactories,
+    PanelKind, PlacedIcon, Pointer, PointerKind, RestoreError, SurfaceMode, Theme,
     agent::{AgentOutcome, action_msg, agent_outcome, agent_request},
     builtin,
     ids::ResourceKind,
-    keys::{KeyIssue, KeyTable, Overrides, Platform, active_contexts},
+    keys::{KeyIssue, KeyTable, Overrides, Platform},
     registry::{Capabilities, Presentation},
     semantics,
     semantics::{Publish, SemanticPublisher},
@@ -614,6 +614,8 @@ impl<T> FirstFrame<T> {
 /// What one animation frame owes the page.
 struct Step {
     effects: Vec<Effect>,
+    /// Cross-panel intents emitted while running in single-panel mode.
+    host_events: Vec<HostEvent>,
     /// The semantic tree or the diff since the last one sent, as JSON.
     semantics: Option<String>,
     redraw: bool,
@@ -643,6 +645,9 @@ struct Core {
     /// Theo, the main region's principal panel, has been asked for (or a saved
     /// layout replaced the default).
     theo_opened: bool,
+    /// The companion drawer's initial usable terminal has been opened (or a saved
+    /// layout / explicit reveal replaced the first-entry default).
+    shell_opened: bool,
     /// The newest conversation snapshot the model was given, for the panels the
     /// core has not bound to a conversation yet.
     conversations: Directory,
@@ -653,6 +658,9 @@ struct Core {
     /// The layout geometry last handed to the page and its epoch, so a page
     /// layer polling each frame is told only when the panes moved.
     geometry: (u64, String),
+    /// Set when model or layout state changes so idle `layout_geometry` polls
+    /// return `None` in O(1) without recomputing or serializing JSON.
+    geometry_dirty: bool,
     /// Which cells of the last frame hold something to read, kept only while a
     /// presence layer asks (`set_presence`): the layer prefers empty cells.
     occupancy: Option<Occupancy>,
@@ -748,6 +756,9 @@ impl Core {
         let mut model = Model::new(registry, factories, keys, Capabilities::default(), dock);
         // The core draws its own notice row; nothing here takes notices from the queue.
         model.set_notice_queue(false);
+        // Each mount is its own page session: the ids its panels mint for owners that outlive it
+        // (document operation ids) must never repeat another mount's.
+        model.set_client(crate::page_session());
         Self {
             model,
             publisher: SemanticPublisher::default(),
@@ -761,10 +772,12 @@ impl Core {
             changes_opened: false,
             threads_opened: false,
             theo_opened: false,
+            shell_opened: false,
             conversations,
             cabinet,
             typed_at: 0.0,
             geometry: (0, String::new()),
+            geometry_dirty: true,
             occupancy: None,
             workspace_palette: None,
             pane_palettes: Default::default(),
@@ -772,16 +785,40 @@ impl Core {
         }
     }
 
+    fn single_panel(platform: Platform, kind: &str, state: &Value) -> Self {
+        let mut core = Self::with_editor_first(platform, true);
+        core.files_opened = true;
+        core.changes_opened = true;
+        core.threads_opened = true;
+        core.theo_opened = true;
+        core.shell_opened = true;
+        let _ = core.model.mount_single_panel(&PanelKind::new(kind), state);
+        core
+    }
+
     fn update(&mut self, msg: Msg) -> Vec<Effect> {
-        self.touched = true;
-        if matches!(
-            msg,
-            Msg::Key(_) | Msg::Text(_) | Msg::Paste(_) | Msg::Composition(_)
-        ) {
-            self.typed_at = now();
+        let is_tick = matches!(msg, Msg::Tick);
+        let is_pointer_move = matches!(
+            &msg,
+            Msg::Pointer(p) if matches!(p.kind, PointerKind::Move)
+        );
+        if !is_tick && !is_pointer_move {
+            self.touched = true;
+            self.geometry_dirty = true;
+            if matches!(
+                msg,
+                Msg::Key(_) | Msg::Text(_) | Msg::Paste(_) | Msg::Composition(_)
+            ) {
+                self.typed_at = now();
+            }
+            self.conversations.observe(&msg);
         }
-        self.conversations.observe(&msg);
-        update(&mut self.model, msg)
+        let effects = update(&mut self.model, msg);
+        if (is_tick || is_pointer_move) && !effects.is_empty() {
+            self.touched = true;
+            self.geometry_dirty = true;
+        }
+        effects
     }
 
     fn receive(&mut self, msg: Msg, visible: bool) -> Vec<Effect> {
@@ -797,10 +834,12 @@ impl Core {
     /// A saved layout replaces the default arrangement, which is then never opened.
     fn restore(&mut self, value: Value) -> Result<(), RestoreError> {
         self.touched = true;
+        self.geometry_dirty = true;
         self.files_opened = true;
         self.changes_opened = true;
         self.threads_opened = true;
         self.theo_opened = true;
+        self.shell_opened = true;
         self.model.restore(value).map(|_| ())
     }
 
@@ -895,20 +934,10 @@ impl Core {
     fn reported_key(&mut self, input: KeyInput) -> (bool, Vec<Effect>) {
         let focus = self.model.focus();
         let owner = focus.panel.as_ref();
-        let kind = owner.and_then(|id| {
-            self.model
-                .panel_ids()
-                .find(|(p, _)| *p == id)
-                .map(|(_, kind)| kind.clone())
-        });
         let text_entry = owner
             .and_then(|id| self.model.panel(id))
             .is_some_and(|panel| panel.text_entry());
-        let resolved = self
-            .model
-            .keys()
-            .resolve(&input, &active_contexts(kind.as_ref(), text_entry))
-            .is_some();
+        let resolved = self.model.resolve_key_action(&input, owner).is_some();
         if focus.modal || resolved {
             return (true, self.update(Msg::Key(input)));
         }
@@ -933,53 +962,62 @@ impl Core {
     fn step(&mut self, area: Rect, cell: CellMetrics, theme: Theme) -> Step {
         let mut effects = self.resize(area, cell);
         let has = |core: &Self, name: &str| core.model.capabilities().has(&Capability::new(name));
-        // The default arrangement: Threads alone in the first group; Changes with Files beside
-        // it in the last, Changes showing. Each opens as soon as the host grants what it needs
-        // (the focus action is the core's own and is refused until then). All are asked for in
-        // one step when the host serves them together, so Changes is the first tab whichever
-        // answer reached the page first.
-        let threads = !self.threads_opened && has(self, "threads");
-        let changes = !self.changes_opened && has(self, "scm");
-        let files = !self.files_opened && has(self, "files");
-        let opening_defaults = !self.theo_opened || threads || changes || files;
-        let selected = opening_defaults.then(|| self.model.focus().panel).flatten();
-        if !self.theo_opened {
-            self.theo_opened = true;
-            effects.extend(self.focus("theo.focus"));
-            // A fresh workbench (a restored layout sets `theo_opened`) whose last group has
-            // nothing to show rests the picker there without taking keys, so it is never a dead
-            // end: the composer keeps the focus.
-            if !(changes || files) {
-                self.model.rest_picker();
+        if self.model.surface_mode() == SurfaceMode::SinglePanel {
+            // Single-panel host: never spawn dock defaults; only tick the hosted panel.
+        } else if self.model.is_companion() {
+            // Opening the drawer for the first time starts one usable terminal using the
+            // configured default profile — no Threads column, no resting "Add tool" page,
+            // and no duplicate processes on reopen. An explicit reveal (e.g. expanding an
+            // inline agent terminal) takes precedence and stays focused.
+            let selected = self.model.focus().panel;
+            if selected.is_some() || self.model.has_panel_kind("shell") {
+                self.shell_opened = true;
             }
-        }
-        if threads {
-            self.threads_opened = true;
-            effects.extend(self.focus("threads.focus"));
-        }
-        if changes {
-            self.changes_opened = true;
-            effects.extend(self.focus("changes.open"));
-        }
-        if files {
-            self.files_opened = true;
-            effects.extend(self.focus("files.focus"));
+            if !self.shell_opened && has(self, "environment") {
+                self.shell_opened = true;
+                effects.extend(self.focus("shell.open"));
+            }
+            if !self.theo_opened {
+                self.theo_opened = true;
+                effects.extend(self.focus("theo.focus"));
+                if let Some(panel) = selected {
+                    effects.extend(self.update(Msg::Dock(DockMsg::FocusPanel(panel))));
+                } else if self.model.has_panel_kind("shell") {
+                    effects.extend(self.focus("shell.open"));
+                }
+            }
+        } else {
+            // The default full-workspace arrangement: Threads in Left, Theo in Main,
+            // Changes and Files in Tools. Never leaves a resting "Add tool" explanation page.
+            let threads = !self.threads_opened && has(self, "threads");
+            let changes = !self.changes_opened && has(self, "scm");
+            let files = !self.files_opened && has(self, "files");
+            let opening_defaults = !self.theo_opened || threads || changes || files;
+            let selected = opening_defaults.then(|| self.model.focus().panel).flatten();
+            if !self.theo_opened {
+                self.theo_opened = true;
+                effects.extend(self.focus("theo.focus"));
+            }
+            if threads {
+                self.threads_opened = true;
+                effects.extend(self.focus("threads.focus"));
+            }
             if changes {
+                self.changes_opened = true;
                 effects.extend(self.focus("changes.open"));
             }
-        }
-        if threads || changes || files {
-            if changes || files {
-                // Real tools stand where the picker waited.
-                self.model.dismiss_resting_picker();
+            if files {
+                self.files_opened = true;
+                effects.extend(self.focus("files.focus"));
+                if changes {
+                    effects.extend(self.focus("changes.open"));
+                }
             }
-        }
-        // An explicit reveal can select a pane before the first draw. Opening
-        // default tabs or adding tools after host admission keeps that selection.
-        if let Some(panel) = selected {
-            effects.extend(self.update(Msg::Dock(DockMsg::FocusPanel(panel))));
-        } else if threads || changes || files {
-            effects.extend(self.focus("theo.focus"));
+            if let Some(panel) = selected {
+                effects.extend(self.update(Msg::Dock(DockMsg::FocusPanel(panel))));
+            } else if threads || changes || files {
+                effects.extend(self.focus("theo.focus"));
+            }
         }
         effects.extend(self.update(Msg::Tick));
         if theme != self.theme {
@@ -987,10 +1025,15 @@ impl Core {
             self.repaint = true;
         }
         let redraw = self.model.take_dirty() | std::mem::take(&mut self.repaint);
+        if redraw {
+            self.geometry_dirty = true;
+        }
         let semantics = (redraw || self.touched).then(|| self.publish()).flatten();
+        let host_events = self.model.take_host_events();
         self.touched = false;
         Step {
             effects,
+            host_events,
             semantics,
             redraw,
         }
@@ -1040,6 +1083,62 @@ impl Core {
 /// for, an agent run or (left out) the person.
 fn effect_json(effect: &Effect) -> serde_json::Result<String> {
     serde_json::to_string(effect)
+}
+
+fn host_event_json(event: &HostEvent) -> serde_json::Result<String> {
+    let value = match event {
+        HostEvent::Open(target) => {
+            let reveal = target.reveal().map(|(line, column)| {
+                json!({ "line": line, "column": column })
+            });
+            let target_kind = match target {
+                OpenTarget::File { .. } => "file",
+                OpenTarget::FileView { .. } => "fileView",
+                OpenTarget::FileAt { .. } => "fileAt",
+                OpenTarget::Commit { .. } => "commit",
+                OpenTarget::Revision { .. } => "revision",
+                OpenTarget::Untitled { .. } => "untitled",
+                OpenTarget::Delegation { .. } => "delegation",
+                OpenTarget::Terminal { .. } => "terminal",
+                OpenTarget::SideChat { .. } => "sideChat",
+                OpenTarget::Studio { .. } => "studio",
+                _ => "other",
+            };
+            json!({
+                "type": "open",
+                "targetKind": target_kind,
+                "fallbackKind": target.fallback_kind(),
+                "state": target.state(),
+                "reveal": reveal,
+            })
+        }
+        HostEvent::Reference(reference) => json!({
+            "type": "reference",
+            "reference": reference,
+        }),
+        HostEvent::SwitchConversation { project, thread } => json!({
+            "type": "switchConversation",
+            "project": project,
+            "thread": thread,
+        }),
+    };
+    serde_json::to_string(&value)
+}
+
+fn deliver_host_events(on_host_event: Option<&js_sys::Function>, events: &[HostEvent]) {
+    let Some(callback) = on_host_event else {
+        return;
+    };
+    for event in events {
+        match host_event_json(event) {
+            Ok(json) => {
+                let _ = callback.call1(&JsValue::NULL, &JsValue::from_str(&json));
+            }
+            Err(error) => web_sys::console::error_1(&JsValue::from_str(&format!(
+                "workbench: host event not serializable: {error}"
+            ))),
+        }
+    }
 }
 
 fn deliver(
@@ -1160,7 +1259,10 @@ struct Mounted {
     on_semantics: js_sys::Function,
     /// Receives the frame's icons (JSON) when they differ from the last ones sent.
     on_icons: js_sys::Function,
+    /// Receives cross-panel intents and label updates in single-panel mode.
+    on_host_event: Option<js_sys::Function>,
     sent_icons: Option<String>,
+    sent_label: Option<String>,
     cell: (f32, f32),
     first_frame: Rc<RefCell<FirstFrame<js_sys::Function>>>,
 }
@@ -1196,6 +1298,21 @@ impl Drawn for Mounted {
             &step.effects,
             step.semantics.as_deref(),
         );
+        deliver_host_events(self.on_host_event.as_ref(), &step.host_events);
+        if let Some(callback) = self.on_host_event.as_ref() {
+            let label_json = self
+                .core
+                .borrow()
+                .model
+                .single_panel_tab_label()
+                .map(|l| json!({"type": "tabLabel", "title": l.title, "modified": l.modified}).to_string());
+            if label_json != self.sent_label {
+                if let Some(json) = &label_json {
+                    let _ = callback.call1(&JsValue::NULL, &JsValue::from_str(json));
+                }
+                self.sent_label = label_json;
+            }
+        }
         step.redraw
     }
 
@@ -1247,8 +1364,12 @@ pub struct WorkbenchHandle {
     frames: Rc<crate::FrameLoop>,
     core: Rc<RefCell<Core>>,
     parent: web_sys::Element,
+    /// Cached `(left, top, measured_at_ms)` of `parent` so `pointermove` does not
+    /// trigger synchronous layout reflows (`getBoundingClientRect`) on every pixel.
+    parent_origin: std::cell::Cell<Option<(f64, f64, f64)>>,
     on_effect: js_sys::Function,
     on_semantics: js_sys::Function,
+    on_host_event: Option<js_sys::Function>,
     first_frame: Rc<RefCell<FirstFrame<js_sys::Function>>>,
 }
 
@@ -1264,18 +1385,27 @@ impl WorkbenchHandle {
     }
 
     fn send(&self, msg: Msg) {
-        let effects = self.core.borrow_mut().update(msg);
+        let (effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let effects = core.update(msg);
+            let host_events = core.model.take_host_events();
+            (effects, host_events)
+        };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
     }
 
     /// A completion or a host message (JSON), as the adapter produces them.
     pub fn dispatch(&self, json: &str) -> Result<(), JsValue> {
         let msg = inbound(json).map_err(js_error)?;
-        let effects = self
-            .core
-            .borrow_mut()
-            .receive(msg, self.frames.visible.get());
+        let (effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let effects = core.receive(msg, self.frames.visible.get());
+            let host_events = core.model.take_host_events();
+            (effects, host_events)
+        };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
         Ok(())
     }
 
@@ -1285,8 +1415,14 @@ impl WorkbenchHandle {
         let platform = self.core.borrow().platform;
         let mods = Modifiers::of(&event).mods(platform);
         let (reported, positional) = key_inputs(&event.key(), &event.code(), mods, platform);
-        let (consumed, effects) = self.core.borrow_mut().press(reported, positional);
+        let (consumed, effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let (consumed, effects) = core.press(reported, positional);
+            let host_events = core.model.take_host_events();
+            (consumed, effects, host_events)
+        };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
         consumed
     }
 
@@ -1295,7 +1431,21 @@ impl WorkbenchHandle {
     /// cell is worked out here from the grid's position and the measured cell.
     pub fn pointer(&self, json: &str) -> Result<(), JsValue> {
         let input: PointerInput = serde_json::from_str(json).map_err(js_error)?;
-        let rect = self.parent.get_bounding_client_rect();
+        let now_ms = now();
+        let origin = match self.parent_origin.get() {
+            Some((left, top, at))
+                if matches!(input.kind, PointerType::Move) && now_ms - at < 250.0 =>
+            {
+                (left, top)
+            }
+            _ => {
+                let rect = self.parent.get_bounding_client_rect();
+                let measured = (rect.left(), rect.top());
+                self.parent_origin
+                    .set(Some((measured.0, measured.1, now_ms)));
+                measured
+            }
+        };
         let (cell, rows, platform) = {
             let core = self.core.borrow();
             let rows = core.model.viewport().map_or(0, |v| v.area.height);
@@ -1305,13 +1455,7 @@ impl WorkbenchHandle {
         let Some(cell) = cell else {
             return Ok(());
         };
-        self.send(pointer_msg(
-            &input,
-            (rect.left(), rect.top()),
-            cell,
-            rows,
-            platform,
-        ));
+        self.send(pointer_msg(&input, origin, cell, rows, platform));
         Ok(())
     }
 
@@ -1365,6 +1509,58 @@ impl WorkbenchHandle {
         self.send(Msg::Immersive(immersive));
     }
 
+    /// Serialized view state of the hosted panel in single-panel mode (JSON).
+    pub fn panel_state(&self) -> Option<String> {
+        self.core
+            .borrow()
+            .model
+            .single_panel_state()
+            .map(|value| value.to_string())
+    }
+
+    /// Current tab label (`{title, modified}`) of the hosted panel in single-panel mode.
+    pub fn panel_tab_label(&self) -> Option<String> {
+        self.core
+            .borrow()
+            .model
+            .single_panel_tab_label()
+            .map(|l| json!({"title": l.title, "modified": l.modified}).to_string())
+    }
+
+    /// Retarget or remount the single hosted panel from `(kind, state_json)`.
+    pub fn set_panel(&self, kind: &str, state_json: &str) -> Result<(), JsValue> {
+        let state: Value = if state_json.trim().is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(state_json).map_err(js_error)?
+        };
+        let (effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let effects = core.model.mount_single_panel(&PanelKind::new(kind), &state);
+            core.touched = true;
+            core.repaint = true;
+            core.geometry_dirty = true;
+            let host_events = core.model.take_host_events();
+            (effects, host_events)
+        };
+        deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
+        Ok(())
+    }
+
+    /// Tear down the hosted single panel with detach-only semantics (never ending
+    /// running terminal processes or destroying workspace files).
+    pub fn teardown_panel(&self) {
+        let effects = {
+            let mut core = self.core.borrow_mut();
+            core.touched = true;
+            core.model.teardown_single_panel()
+        };
+        if !effects.is_empty() {
+            deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        }
+    }
+
     /// Take hold of the splitter `path` (as `layout_geometry` names it) from
     /// the page's pixel handle on a seam: the pointer moves that follow, sent
     /// through `pointer`, drag it until the pointer comes up.
@@ -1380,6 +1576,12 @@ impl WorkbenchHandle {
     /// handles and presence layer read it; none of them lay anything out.
     pub fn layout_geometry(&self, since: f64) -> Option<String> {
         let mut core = self.core.borrow_mut();
+        if !core.geometry_dirty {
+            let (epoch, json) = &core.geometry;
+            return (*epoch > 0 && *epoch as f64 != since)
+                .then(|| format!("{{\"epoch\":{epoch},\"geometry\":{json}}}"));
+        }
+        core.geometry_dirty = false;
         let geometry = theorem_workbench_core::geometry::layout_geometry(&core.model)?;
         let json = serde_json::to_string(&geometry).ok()?;
         if json != core.geometry.1 {
@@ -1584,6 +1786,42 @@ impl WorkbenchHandle {
             .reveal_terminal(workspace, session, backend))
     }
 
+    /// Open or focus a workspace file in the native Ratzilla editor panel,
+    /// optionally placing the caret at a 1-based line and UTF-16 column.
+    pub fn reveal_file(
+        &self,
+        workspace: String,
+        path: String,
+        line: Option<u32>,
+        column: Option<u32>,
+    ) -> bool {
+        let (opened, effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let (opened, mut effects) = if core.model.surface_mode() == SurfaceMode::SinglePanel {
+                core.model
+                    .reveal_single_panel_file(workspace, path, line, column)
+            } else {
+                (
+                    core.model.reveal_file(workspace, path, line, column),
+                    Vec::new(),
+                )
+            };
+            if opened {
+                core.touched = true;
+                core.repaint = true;
+                core.geometry_dirty = true;
+                effects.extend(core.update(Msg::Tick));
+            }
+            let host_events = core.model.take_host_events();
+            (opened, effects, host_events)
+        };
+        if !effects.is_empty() {
+            deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        }
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
+        opened
+    }
+
     /// Reveal the activity entry through the existing side-chat panel and owner.
     pub fn reveal_side_chat(
         &self,
@@ -1644,13 +1882,15 @@ impl WorkbenchHandle {
         panel: Option<String>,
         args: Option<String>,
     ) -> String {
-        let (outcome, effects) = self.core.borrow_mut().agent_act(
-            action,
-            run_id,
-            panel.as_deref(),
-            args.as_deref(),
-        );
+        let (outcome, effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let (outcome, effects) =
+                core.agent_act(action, run_id, panel.as_deref(), args.as_deref());
+            let host_events = core.model.take_host_events();
+            (outcome, effects, host_events)
+        };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
         serde_json::to_string(&outcome).unwrap_or_default()
     }
 
@@ -1660,8 +1900,14 @@ impl WorkbenchHandle {
     /// the actor is the person, so human-only actions are allowed here and only
     /// here.
     pub fn act(&self, action: &str, panel: Option<String>) -> String {
-        let (outcome, effects) = self.core.borrow_mut().person_act(action, panel.as_deref());
+        let (outcome, effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let (outcome, effects) = core.person_act(action, panel.as_deref());
+            let host_events = core.model.take_host_events();
+            (outcome, effects, host_events)
+        };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
         serde_json::to_string(&outcome).unwrap_or_default()
     }
 
@@ -1712,7 +1958,7 @@ pub fn mount_workbench(
     on_semantics: js_sys::Function,
     on_icons: js_sys::Function,
 ) -> Result<WorkbenchHandle, JsValue> {
-    let screen = Screen::new(parent_id)?;
+    let screen = Screen::new_fast(parent_id)?;
     let platform = platform_of(&web_sys::window().ok_or("no window")?);
     let core = Rc::new(RefCell::new(Core::new(platform)));
     let parent = screen.parent.clone();
@@ -1724,7 +1970,9 @@ pub fn mount_workbench(
             on_effect: on_effect.clone(),
             on_semantics: on_semantics.clone(),
             on_icons,
+            on_host_event: None,
             sent_icons: None,
+            sent_label: None,
             cell: (0.0, 0.0),
             first_frame: first_frame.clone(),
         })),
@@ -1733,8 +1981,60 @@ pub fn mount_workbench(
         frames,
         core,
         parent,
+        parent_origin: std::cell::Cell::new(None),
         on_effect,
         on_semantics,
+        on_host_event: None,
+        first_frame,
+    })
+}
+
+/// Mounts a single chromeless workbench panel (`document`, `files`, `shell`,
+/// `diagnostics`, etc.) into `parent_id` without inner dock tabs, splitters, or
+/// status chrome. Cross-panel intents (`open`, `reference`, `switchConversation`)
+/// and live label changes (`tabLabel`) are delivered to `on_host_event`.
+#[wasm_bindgen]
+pub fn mount_panel(
+    parent_id: &str,
+    kind: &str,
+    initial_state_json: &str,
+    on_effect: js_sys::Function,
+    on_semantics: js_sys::Function,
+    on_icons: js_sys::Function,
+    on_host_event: js_sys::Function,
+) -> Result<WorkbenchHandle, JsValue> {
+    let state: Value = if initial_state_json.trim().is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(initial_state_json).map_err(js_error)?
+    };
+    let screen = Screen::new_fast(parent_id)?;
+    let platform = platform_of(&web_sys::window().ok_or("no window")?);
+    let core = Rc::new(RefCell::new(Core::single_panel(platform, kind, &state)));
+    let parent = screen.parent.clone();
+    let first_frame = Rc::new(RefCell::new(FirstFrame::new()));
+    let frames = run_frames(
+        screen,
+        Rc::new(RefCell::new(Mounted {
+            core: core.clone(),
+            on_effect: on_effect.clone(),
+            on_semantics: on_semantics.clone(),
+            on_icons,
+            on_host_event: Some(on_host_event.clone()),
+            sent_icons: None,
+            sent_label: None,
+            cell: (0.0, 0.0),
+            first_frame: first_frame.clone(),
+        })),
+    );
+    Ok(WorkbenchHandle {
+        frames,
+        core,
+        parent,
+        parent_origin: std::cell::Cell::new(None),
+        on_effect,
+        on_semantics,
+        on_host_event: Some(on_host_event),
         first_frame,
     })
 }
@@ -2190,16 +2490,13 @@ mod tests {
     }
 
     #[test]
-    fn the_picker_rests_in_the_last_group_when_neither_changes_nor_files_can_open() {
+    fn no_resting_picker_tab_is_left_when_neither_changes_nor_files_can_open() {
         let mut core = core();
         granted(&mut core, &["threads", "conversation"]);
         core.step(AREA, CELL, Theme::plain());
         assert_eq!(groups(&core)[0].1, vec!["threads"]);
-        assert_eq!(
-            tools_of(&core),
-            (vec!["picker".to_owned()], Some("picker".to_owned()))
-        );
-        assert!(core.model.picker().is_resting());
+        assert_eq!(tools_of(&core), (vec![], None));
+        assert!(!core.model.picker().is_open());
         assert_eq!(focused_kind(&core).as_deref(), Some("theo"));
     }
 
@@ -2357,7 +2654,8 @@ mod tests {
         core.step(WIDE, CELL, Theme::plain());
         let shown = shown_kinds(&core);
         assert!(!shown.contains(&"theo".to_owned()), "{shown:?}");
-        assert!(shown.contains(&"threads".to_owned()), "{shown:?}");
+        assert!(!shown.contains(&"threads".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"files".to_owned()), "{shown:?}");
         assert_ne!(focused_kind(&core).as_deref(), Some("theo"));
         // Nor does the tree the agent reads list it, shown or not.
         let tree = semantics(&core.model);
@@ -4073,5 +4371,903 @@ mod tests {
             let wire: Value = serde_json::from_str(&effect_json(effect).unwrap()).unwrap();
             assert!(wire.get("actor").is_none(), "{wire}");
         }
+    }
+
+    #[test]
+    fn first_drawer_open_starts_one_usable_terminal_with_no_add_tool_or_threads_and_reopen_does_not_duplicate() {
+        let mut core = core();
+        granted(
+            &mut core,
+            &[
+                "conversation",
+                "threads",
+                "files",
+                "artifacts",
+                "environment",
+                "terminal.herdr",
+                "terminal.native",
+            ],
+        );
+        core.update(Msg::Companion(true));
+        core.step(WIDE, CELL, Theme::plain());
+
+        let shown = shown_kinds(&core);
+        assert!(
+            shown.iter().any(|k| k == "shell"),
+            "first companion drawer open starts a terminal: {shown:?}"
+        );
+        assert_eq!(
+            shown.iter().filter(|k| k.as_str() == "shell").count(),
+            1,
+            "starts exactly one terminal: {shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|k| k == "picker"),
+            "no resting Add tool tab: {shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|k| k == "threads"),
+            "Threads hidden in companion drawer: {shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|k| k == "theo"),
+            "Theo hidden in companion drawer: {shown:?}"
+        );
+
+        // Close/leave companion and reopen: must NOT create a second terminal.
+        core.update(Msg::Companion(false));
+        core.step(WIDE, CELL, Theme::plain());
+        core.update(Msg::Companion(true));
+        core.step(WIDE, CELL, Theme::plain());
+        let shell_count = core
+            .model
+            .panel_ids()
+            .filter(|(_, k)| k.as_str() == "shell")
+            .count();
+        assert_eq!(shell_count, 1, "reopening drawer must not duplicate terminals");
+    }
+
+    #[test]
+    fn new_terminal_numbers_tabs_and_gallery_opens_without_starting_a_shell() {
+        let mut core = core();
+        granted(&mut core, &["artifacts", "environment", "terminal.herdr"]);
+        core.step(WIDE, CELL, Theme::plain());
+
+        // Opening Gallery does not create any shell process.
+        let (said, _) = core.person_act("cabinet.open", None);
+        assert_eq!(serde_json::to_value(&said).unwrap()["outcome"], "accepted");
+        core.step(WIDE, CELL, Theme::plain());
+        assert!(
+            shown_kinds(&core).iter().any(|k| k == "cabinet"),
+            "Gallery tab opened"
+        );
+        assert_eq!(
+            core.model
+                .panel_ids()
+                .filter(|(_, k)| k.as_str() == "shell")
+                .count(),
+            0,
+            "opening Gallery must never spawn a shell"
+        );
+        assert!(
+            drawn(&core).contains("Gallery"),
+            "consistent Gallery tab title: {}",
+            drawn(&core)
+        );
+
+        // Two independent terminals get distinguishable tab labels: Terminal, Terminal 2.
+        core.person_act("shell.new", None);
+        core.person_act("shell.new", None);
+        core.step(WIDE, CELL, Theme::plain());
+        let screen = drawn(&core);
+        assert!(screen.contains("Terminal 2"), "numbered second terminal tab: {screen}");
+    }
+
+    #[test]
+    fn routine_layout_notice_expires_on_tick() {
+        let mut core = core();
+        granted(&mut core, &["conversation", "files", "terminal.herdr"]);
+        core.step(WIDE, CELL, Theme::plain());
+        core.person_act("workbench.layout.default", None);
+        core.step(WIDE, CELL, Theme::plain());
+        assert!(
+            drawn(&core).contains("Layout:"),
+            "layout confirmation shows briefly: {}",
+            drawn(&core)
+        );
+        for _ in 0..250 {
+            core.update(Msg::Tick);
+        }
+        assert!(
+            !drawn(&core).contains("Layout:"),
+            "routine layout notice must auto-expire: {}",
+            drawn(&core)
+        );
+    }
+
+    #[test]
+    fn files_panel_opens_actual_file_without_changing_theos_active_conversation() {
+        let (mut core, open_effect) = opening_from_files("cache.ts", false);
+        assert!(
+            shown_kinds(&core).iter().any(|k| k == "document"),
+            "workspace file opens in document editor: {:?}",
+            shown_kinds(&core)
+        );
+        assert_eq!(
+            open_effect.resource,
+            theorem_workbench_core::ResourceRef::Document {
+                workspace: "w".into(),
+                resource_id: "cache.ts".into(),
+            },
+            "file open targets the exact workspace file, never a chat thread"
+        );
+        // Bind Theo to an active conversation thread, open a second file, and verify
+        // Theo's active conversation thread never changes.
+        let snapshot = serde_json::json!({
+            "conversationId": "thread-keep",
+            "loading": false,
+            "revision": 1,
+            "messages": [],
+            "run": {"state": "idle"},
+            "queued": []
+        });
+        core.update(
+            inbound(
+                &serde_json::json!({
+                    "channel": "host",
+                    "type": "conversationSnapshot",
+                    "resource": {"type": "conversation", "project": "p1", "thread": "thread-keep"},
+                    "revision": {"scheme": "seq", "value": 1},
+                    "conversationId": "thread-keep",
+                    "snapshot": snapshot.to_string()
+                })
+                .to_string(),
+            )
+            .unwrap(),
+        );
+        core.step(WIDE, CELL, Theme::plain());
+        let theo_id = core
+            .model
+            .panel_ids()
+            .find(|(_, k)| k.as_str() == "theo")
+            .map(|(id, _)| id.clone())
+            .unwrap();
+        let before_binding = core.model.panel(&theo_id).unwrap().binding();
+        core.person_act("files.focus", None);
+        core.step(WIDE, CELL, Theme::plain());
+        let after_binding = core.model.panel(&theo_id).unwrap().binding();
+        assert_eq!(
+            after_binding, before_binding,
+            "interacting with Files must never change the active chat thread"
+        );
+    }
+
+    #[test]
+    fn switching_off_gallery_to_terminal_and_ide_in_companion_drawer() {
+        let focused_kind = |c: &Core| {
+            let panel = c.model.focus().panel?;
+            c.model
+                .panel_ids()
+                .find(|(id, _)| **id == panel)
+                .map(|(_, k)| k.as_str().to_owned())
+        };
+        let mut core = core();
+        core.update(Msg::Companion(true));
+        granted(
+            &mut core,
+            &["artifacts", "environment", "files", "terminal.herdr"],
+        );
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("shell"));
+
+        // Turn on Gallery tab in companion drawer.
+        let (said, _) = core.person_act("cabinet.open", None);
+        assert_eq!(serde_json::to_value(&said).unwrap()["outcome"], "accepted");
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("cabinet"));
+        let _ = drawn(&core);
+        core.cabinet.frame_end();
+        let cab_json = core.cabinet.geometry_json(0).expect("cabinet published");
+        assert!(
+            !serde_json::from_str::<Value>(&cab_json).unwrap()["geometry"].is_null(),
+            "Gallery geometry published while active"
+        );
+        let cab_epoch = serde_json::from_str::<Value>(&cab_json).unwrap()["epoch"]
+            .as_u64()
+            .unwrap();
+
+        // Switching off Gallery to Terminal reveals the existing shell and clears cabinet geometry.
+        let (said, _) = core.person_act("shell.open", None);
+        assert_eq!(serde_json::to_value(&said).unwrap()["outcome"], "accepted");
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("shell"));
+        let _ = drawn(&core);
+        core.cabinet.frame_end();
+        let after_term = core
+            .cabinet
+            .geometry_json(cab_epoch)
+            .expect("cabinet cleared after switching to Terminal");
+        assert!(
+            serde_json::from_str::<Value>(&after_term).unwrap()["geometry"].is_null(),
+            "Gallery geometry must clear on switch to Terminal"
+        );
+
+        // Return to Gallery, then switch off Gallery to IDE (`files`).
+        core.person_act("cabinet.open", None);
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("cabinet"));
+
+        let (said, _) = core.person_act("ide.open", None);
+        assert_eq!(serde_json::to_value(&said).unwrap()["outcome"], "accepted");
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("files"));
+
+        // Return to Gallery, then start a second terminal and verify non-duplicated numbering.
+        core.person_act("cabinet.open", None);
+        core.step(WIDE, CELL, Theme::plain());
+        let (said, _) = core.person_act("shell.new", None);
+        assert_eq!(serde_json::to_value(&said).unwrap()["outcome"], "accepted");
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("shell"));
+        let screen = drawn(&core);
+        assert!(screen.contains("Terminal 2"), "second terminal numbered: {screen}");
+        assert!(
+            !screen.contains("Terminal 2 2"),
+            "second terminal must not double-number: {screen}"
+        );
+        let tree = serde_json::to_string(&semantics(&core.model)).unwrap();
+        assert!(
+            !tree.contains("Terminal 2 2"),
+            "semantic tree must not double-number Terminal 2: {tree}"
+        );
+    }
+
+    #[test]
+    fn two_mounts_over_one_workspace_send_their_first_edit_under_different_operation_ids() {
+        // The documents owner journals every operation id it accepted for the workspace's life and
+        // refuses one it has seen (duplicate_operation). A reloaded page mounts the same editor with the
+        // same panel and effect ids; its first edit must still be one the owner takes.
+        use theorem_workbench_core::{
+            Completion, CompletionPayload, EffectBody, Outcome, Revision, completion::DocumentOpened,
+        };
+        let first_edit = || {
+            let mut core = Core::single_panel(
+                Platform::Mac,
+                "document",
+                &json!({ "workspace": "ws-1", "path": "src/app.ts" }),
+            );
+            core.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "ws-1".into(),
+                environment: Some("e1".into()),
+            }));
+            granted(&mut core, &["documents", "files"]);
+            let step = core.step(AREA, CELL, Theme::plain());
+            let open = step
+                .effects
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::DocumentOpen { .. }))
+                .expect("editor emits documentOpen");
+            let completion = Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
+                .with_revision(Revision::Seq(1))
+                .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+                    text: "const x = 1\n".into(),
+                    revision: Revision::Seq(1),
+                    saved_revision: Some(Revision::Seq(1)),
+                    dirty: false,
+                    read_only: None,
+                    pending: vec![],
+                }));
+            let completion = match open.generation {
+                Some(g) => completion.with_generation(g),
+                None => completion,
+            };
+            let mut effects = core.update(Msg::Completion(completion));
+            effects.extend(core.update(Msg::Text("x".into())));
+            effects.extend(core.step(AREA, CELL, Theme::plain()).effects);
+            effects
+                .iter()
+                .find_map(|e| match &e.body {
+                    EffectBody::DocumentEdit(edit) => Some(edit.operation_id.clone()),
+                    _ => None,
+                })
+                .expect("the typed text is sent as an edit")
+        };
+        assert_ne!(first_edit(), first_edit());
+    }
+
+    #[test]
+    fn single_panel_editor_mounts_chromeless_edits_undoes_and_emits_no_layout_save() {
+        use theorem_workbench_core::{
+            Completion, CompletionPayload, EffectBody, EffectKind, Outcome, Revision,
+            completion::DocumentOpened,
+        };
+        let mut core = Core::single_panel(
+            Platform::Mac,
+            "document",
+            &json!({ "workspace": "ws-1", "path": "src/app.ts" }),
+        );
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-1".into(),
+            environment: Some("e1".into()),
+        }));
+        granted(&mut core, &["documents", "files"]);
+        let step = core.step(AREA, CELL, Theme::plain());
+        assert_eq!(core.model.surface_mode(), SurfaceMode::SinglePanel);
+        assert!(
+            !step.effects.iter().any(|e| e.kind() == EffectKind::LayoutSave),
+            "single-panel mode must never emit layoutSave"
+        );
+        let open = step
+            .effects
+            .iter()
+            .find(|e| matches!(e.body, EffectBody::DocumentOpen { .. }))
+            .expect("editor emits documentOpen");
+        let completion = Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
+            .with_revision(Revision::Seq(1))
+            .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+                text: "const x = 1\n".into(),
+                revision: Revision::Seq(1),
+                saved_revision: Some(Revision::Seq(1)),
+                dirty: false,
+                read_only: None,
+                pending: vec![],
+            }));
+        let completion = match open.generation {
+            Some(g) => completion.with_generation(g),
+            None => completion,
+        };
+        let _ = core.update(Msg::Completion(completion));
+        core.step(AREA, CELL, Theme::plain());
+
+        // Chromeless draw: file contents start on row 0 without a dock tab strip.
+        let screen = drawn(&core);
+        assert!(screen.contains("const x = 1"), "editor drew text: {screen}");
+        let first_line = screen.lines().next().unwrap_or("");
+        assert!(
+            first_line.contains("const x = 1"),
+            "row 0 should be editor body, not an inner dock tab strip: {first_line:?}"
+        );
+
+        // Semantic tree has no dock TabList wrapper and exposes the editor's live selection.
+        let tree = semantics(&core.model);
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|n| n.role == theorem_workbench_core::semantics::Role::TabList),
+            "single-panel semantics must not wrap in a dock TabList"
+        );
+        let textbox = tree
+            .nodes
+            .iter()
+            .find(|n| n.role == theorem_workbench_core::semantics::Role::TextBox)
+            .expect("editor textbox node is exposed in semantics");
+        assert!(textbox.selection.is_some(), "editor exposes text selection");
+        assert_eq!(textbox.rect.map(|r| r.y), Some(0), "editor starts at row 0");
+
+        // Typing updates text and marks label modified; Cmd+Z undoes it cleanly.
+        let _ = core.update(Msg::Text("//! ".into()));
+        core.step(AREA, CELL, Theme::plain());
+        let label = core
+            .model
+            .single_panel_tab_label()
+            .expect("editor reports tab label");
+        assert_eq!(label.title, "app.ts");
+        assert!(label.modified, "dirty edit marks tab label modified");
+        assert!(drawn(&core).contains("//! const x = 1"));
+
+        // Cmd+Z undoes inside the single-panel editor (reported_key delivers the chord to the panel).
+        let _ = core.press(Some(parse_chord("cmd+z", Platform::Mac).unwrap()), None);
+        core.step(AREA, CELL, Theme::plain());
+        assert!(
+            !drawn(&core).contains("//! const x = 1"),
+            "Cmd+Z undone inside single-panel editor: {}",
+            drawn(&core)
+        );
+
+        // Teardown detaches via documentClose without destroying.
+        let teardown = core.model.teardown_single_panel();
+        assert!(
+            teardown
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::DocumentClose)),
+            "teardown emits documentClose"
+        );
+    }
+
+    /// IDE-068: /code's Editor module mounts kind `document` and, when it is
+    /// moved, remounts from the state it saved. A Markdown file shown the other
+    /// way (the Markdown panel, Visual mode) with a block being typed in must
+    /// come back as that panel with that draft, not as the plain editor.
+    #[test]
+    fn a_moved_single_panel_keeps_the_markdown_presentation_and_its_visual_draft() {
+        use theorem_workbench_core::{
+            Completion, CompletionPayload, EffectBody, Outcome, Revision,
+            completion::DocumentOpened,
+        };
+        let text = "# Title\n\nbody\n";
+        let answer_opens = |core: &mut Core, effects: Vec<Effect>| {
+            for open in effects
+                .iter()
+                .filter(|e| matches!(e.body, EffectBody::DocumentOpen { .. }))
+            {
+                let done = Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
+                    .with_revision(Revision::Seq(1))
+                    .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+                        text: text.into(),
+                        revision: Revision::Seq(1),
+                        saved_revision: Some(Revision::Seq(1)),
+                        dirty: false,
+                        read_only: None,
+                        pending: vec![],
+                    }));
+                let done = match open.generation {
+                    Some(g) => done.with_generation(g),
+                    None => done,
+                };
+                let _ = core.update(Msg::Completion(done));
+            }
+            core.step(AREA, CELL, Theme::plain());
+        };
+        let mount = |state: &Value| {
+            let mut core = Core::single_panel(Platform::Mac, "document", state);
+            core.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "ws-1".into(),
+                environment: Some("e1".into()),
+            }));
+            granted(&mut core, &["documents", "files"]);
+            let effects = core.step(AREA, CELL, Theme::plain()).effects;
+            answer_opens(&mut core, effects);
+            core
+        };
+        let hosted = |core: &Core| {
+            core.model
+                .panel_ids()
+                .next()
+                .map(|(id, kind)| (id.as_str().to_owned(), kind.as_str().to_owned()))
+                .expect("the hosted panel")
+        };
+
+        let mut core = mount(&json!({ "workspace": "ws-1", "path": "notes/a.md" }));
+        let (id, kind) = hosted(&core);
+        assert_eq!(kind, "document", "/code opens a Markdown file in the editor");
+        let (outcome, effects) = core.person_act("panel.presentation.use:markdown", Some(&id));
+        assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
+        let mut effects = effects;
+        effects.extend(core.step(AREA, CELL, Theme::plain()).effects);
+        answer_opens(&mut core, effects);
+        assert_eq!(hosted(&core).1, "markdown");
+
+        // A block opened in Visual mode and typed in, not yet committed.
+        let _ = core.press(Some(parse_chord("enter", Platform::Mac).unwrap()), None);
+        let _ = core.update(Msg::Text("moved-draft".into()));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(drawn(&core).contains("moved-draft"), "{}", drawn(&core));
+
+        // The module moves: PanelSurface saves `panel_state` and remounts its
+        // kind (`document`) from it.
+        let saved = core.model.single_panel_state().expect("the panel's state");
+        let _ = core.model.teardown_single_panel();
+        let moved = mount(&saved);
+        assert_eq!(hosted(&moved).1, "markdown", "the presentation the person chose");
+        assert!(
+            drawn(&moved).contains("moved-draft"),
+            "the open block keeps what was typed: {}",
+            drawn(&moved)
+        );
+
+        // A named presentation that cannot show the document is not honoured.
+        let source = mount(&json!({
+            "workspace": "ws-1", "path": "src/a.rs", "presentation": "markdown"
+        }));
+        assert_eq!(hosted(&source).1, "document");
+    }
+
+    /// Answer every `documentOpen` among `effects` with `text`, then draw a frame.
+    fn answer_single_opens(core: &mut Core, effects: Vec<Effect>, text: &str) {
+        use theorem_workbench_core::{
+            Completion, CompletionPayload, EffectBody, Outcome, Revision,
+            completion::DocumentOpened,
+        };
+        for open in effects
+            .iter()
+            .filter(|e| matches!(e.body, EffectBody::DocumentOpen { .. }))
+        {
+            let done = Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
+                .with_revision(Revision::Seq(1))
+                .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+                    text: text.into(),
+                    revision: Revision::Seq(1),
+                    saved_revision: Some(Revision::Seq(1)),
+                    dirty: false,
+                    read_only: None,
+                    pending: vec![],
+                }));
+            let done = match open.generation {
+                Some(g) => done.with_generation(g),
+                None => done,
+            };
+            let _ = core.update(Msg::Completion(done));
+        }
+        core.step(AREA, CELL, Theme::plain());
+    }
+
+    /// /code's Editor module: kind `document` hosted alone from `state`, its
+    /// document answered with `text`.
+    fn single_document(state: &Value, text: &str) -> Core {
+        let mut core = Core::single_panel(Platform::Other, "document", state);
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-1".into(),
+            environment: Some("e1".into()),
+        }));
+        granted(&mut core, &["documents", "files"]);
+        let effects = core.step(AREA, CELL, Theme::plain()).effects;
+        answer_single_opens(&mut core, effects, text);
+        core
+    }
+
+    fn hosted_kind(core: &Core) -> String {
+        core.model
+            .panel_ids()
+            .next()
+            .map(|(_, kind)| kind.as_str().to_owned())
+            .expect("the hosted panel")
+    }
+
+    /// In /code a person reaches the presentations of the hosted document by
+    /// the default chords; a panel with no other way to show it keeps them.
+    #[test]
+    fn a_single_markdown_document_swaps_by_chord_and_other_panels_keep_the_key() {
+        let text = "# Title\n\nbody\n";
+        let mut core = single_document(&json!({ "workspace": "ws-1", "path": "notes/a.md" }), text);
+        assert_eq!(hosted_kind(&core), "document");
+        let (consumed, effects) = core.key(press("Mod+Alt+F8"));
+        assert!(consumed, "the presentation chord is the workbench's here");
+        let mut effects = effects;
+        effects.extend(core.step(AREA, CELL, Theme::plain()).effects);
+        answer_single_opens(&mut core, effects, text);
+        assert_eq!(hosted_kind(&core), "markdown", "shown as the Markdown panel");
+        let (consumed, _) = core.key(press("Mod+Alt+F8"));
+        assert!(consumed);
+        assert_eq!(hosted_kind(&core), "document", "and back");
+
+        // Negative controls: a source file and a terminal keep the chord.
+        let mut source = single_document(
+            &json!({ "workspace": "ws-1", "path": "src/a.rs" }),
+            "fn main() {}\n",
+        );
+        let (consumed, _) = source.key(press("Mod+Alt+F8"));
+        assert!(!consumed, "a source file has no other way: the key is not taken");
+        assert_eq!(hosted_kind(&source), "document");
+        let mut shell = Core::single_panel(
+            Platform::Other,
+            "shell",
+            &json!({ "v": 1, "workspace": "ws-1", "session": "pty-7", "backend": "native" }),
+        );
+        granted(&mut shell, &["environment"]);
+        shell.step(AREA, CELL, Theme::plain());
+        for key in ["Mod+Alt+F7", "Mod+Alt+F8"] {
+            let (consumed, _) = shell.key(press(key));
+            assert!(!consumed, "{key} stays the terminal program's");
+            assert!(!shell.model.focus().modal);
+        }
+        assert_eq!(hosted_kind(&shell), "shell");
+    }
+
+    /// The chooser opens over the hosted panel, a choice swaps it, and Escape
+    /// gives the keys back to the panel with its draft as it was.
+    #[test]
+    fn a_single_panel_chooser_swaps_on_choice_and_escape_returns_to_the_draft() {
+        let text = "# Title\n\nbody\n";
+        let mut core = single_document(&json!({ "workspace": "ws-1", "path": "notes/a.md" }), text);
+        let (consumed, _) = core.key(press("Mod+Alt+F7"));
+        assert!(consumed);
+        assert!(core.model.focus().modal, "the chooser holds the keys");
+        let rows = core
+            .model
+            .picker()
+            .rows(core.model.registry(), core.model.capabilities(), core.model.pinned());
+        let at = rows
+            .iter()
+            .position(|r| r.panel.as_str() == "markdown")
+            .expect("Markdown is listed");
+        let screen = drawn(&core);
+        assert!(screen.contains("Show as"), "{screen}");
+        assert!(screen.contains(&rows[at].title), "{screen}");
+        // Typing narrows the rows to Markdown's; Enter chooses it.
+        for c in rows[at].title.chars().filter(char::is_ascii_alphabetic) {
+            let (consumed, _) = core.key(press(&c.to_string()));
+            assert!(consumed, "the chooser reads what is typed");
+        }
+        let (_, effects) = core.key(press("Enter"));
+        let mut effects = effects;
+        effects.extend(core.step(AREA, CELL, Theme::plain()).effects);
+        answer_single_opens(&mut core, effects, text);
+        assert!(!core.model.focus().modal);
+        assert_eq!(hosted_kind(&core), "markdown");
+
+        // A Visual block typed in, not committed.
+        let _ = core.key(press("Enter"));
+        let _ = core.update(Msg::Text("kept-draft".into()));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(drawn(&core).contains("kept-draft"), "{}", drawn(&core));
+
+        // The chooser opened and closed with Escape leaves the draft, and the
+        // keyboard is the panel's again.
+        core.key(press("Mod+Alt+F7"));
+        assert!(core.model.focus().modal);
+        assert!(!drawn(&core).contains("kept-draft"), "drawn over the panel");
+        core.key(press("Escape"));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(!core.model.focus().modal);
+        let _ = core.update(Msg::Text("+more".into()));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(drawn(&core).contains("kept-draft+more"), "{}", drawn(&core));
+
+        // A way that cannot show the document is refused; panel and draft stay.
+        let id = core.model.panel_ids().next().unwrap().0.as_str().to_owned();
+        let (outcome, _) = core.person_act("panel.presentation.use:shell", Some(&id));
+        assert!(matches!(outcome, AgentOutcome::Refused { .. }), "{outcome:?}");
+        core.step(AREA, CELL, Theme::plain());
+        assert_eq!(hosted_kind(&core), "markdown");
+        assert!(drawn(&core).contains("kept-draft+more"), "{}", drawn(&core));
+
+        // The hosted panel's node offers the ways, as a tab does.
+        let tree = semantics(&core.model);
+        let root = tree.nodes.iter().find(|n| n.id == tree.root).unwrap();
+        let offered = |action: &str| {
+            root.actions
+                .iter()
+                .find(|a| a.id.as_str() == action)
+                .map(|a| a.enabled)
+        };
+        assert_eq!(offered("panel.presentation.use:document"), Some(true));
+        assert_eq!(offered("panel.presentation.use:markdown"), Some(false));
+    }
+
+    /// Unsaved edits in the hosted editor refuse the swap and stay.
+    #[test]
+    fn a_single_panel_swap_with_unsaved_edits_is_refused_and_keeps_them() {
+        let text = "# Title\n\nbody\n";
+        let mut core = single_document(&json!({ "workspace": "ws-1", "path": "notes/a.md" }), text);
+        let _ = core.update(Msg::Text("unsaved ".into()));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(core.model.single_panel_tab_label().unwrap().modified);
+        let tree = semantics(&core.model);
+        let root = tree.nodes.iter().find(|n| n.id == tree.root).unwrap();
+        assert!(
+            root.actions
+                .iter()
+                .any(|a| a.id.as_str() == "panel.presentation.use:markdown" && a.enabled),
+            "{:?}",
+            root.actions
+        );
+        core.model.capture_notices();
+        let (consumed, _) = core.key(press("Mod+Alt+F8"));
+        assert!(consumed);
+        let refused = core.model.take_captured();
+        assert!(
+            refused.iter().any(|n| format!("{n:?}").contains("not saved")),
+            "{refused:?}"
+        );
+        core.step(AREA, CELL, Theme::plain());
+        assert_eq!(hosted_kind(&core), "document");
+        assert!(core.model.single_panel_tab_label().unwrap().modified);
+        assert!(drawn(&core).contains("unsaved # Title"), "{}", drawn(&core));
+    }
+
+    /// The refusal is told to the person: drawn on the hosted panel and on its
+    /// tree, by the same words, until the next key press has read it. It
+    /// reaches the page in the frame and the tree only, never as a notice of
+    /// its own (the host takes none).
+    #[test]
+    fn a_single_panel_refused_swap_says_why_until_the_next_key() {
+        const WHY: &str = "This panel has changes that are not saved.";
+        // The status on the tree that says it, as a child of the hosted panel's node.
+        let notice = |core: &Core| {
+            let tree = semantics(&core.model);
+            let root = tree.nodes.iter().find(|n| n.id == tree.root).cloned()?;
+            tree.nodes
+                .into_iter()
+                .find(|n| {
+                    n.role == theorem_workbench_core::semantics::Role::Status
+                        && n.name.contains(WHY)
+                })
+                .map(|n| (n.name, root.children.contains(&n.id)))
+        };
+        let text = "# Title\n\nbody\n";
+        let mut core = single_document(&json!({ "workspace": "ws-1", "path": "notes/a.md" }), text);
+        let _ = core.update(Msg::Text("unsaved ".into()));
+        core.step(AREA, CELL, Theme::plain());
+        // Control: nothing is said before anything is refused.
+        assert!(!drawn(&core).contains(WHY));
+        assert_eq!(notice(&core), None);
+
+        let (consumed, _) = core.key(press("Mod+Alt+F8"));
+        assert!(consumed);
+        core.step(AREA, CELL, Theme::plain());
+        assert_eq!(hosted_kind(&core), "document");
+        let screen = drawn(&core);
+        assert!(
+            screen.lines().last().unwrap_or("").contains(WHY),
+            "on the bottom row: {screen}"
+        );
+        assert!(
+            screen.contains("unsaved # Title"),
+            "the draft is not covered: {screen}"
+        );
+        assert_eq!(
+            notice(&core).map(|(_, under_root)| under_root),
+            Some(true),
+            "{:?}",
+            semantics(&core.model).nodes
+        );
+        assert!(
+            core.model.take_notice().is_none(),
+            "nothing queued for the host"
+        );
+
+        // The next key press has read it; the draft stays.
+        let _ = core.key(press("Escape"));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(!drawn(&core).contains(WHY), "{}", drawn(&core));
+        assert_eq!(notice(&core), None);
+        assert!(core.model.single_panel_tab_label().unwrap().modified);
+        assert!(drawn(&core).contains("unsaved # Title"), "{}", drawn(&core));
+    }
+
+    /// A document's history saved with a presentation mounts as what it is:
+    /// the kind asked for, read only, never the live, writable Markdown panel.
+    #[test]
+    fn a_single_panel_history_snapshot_never_remounts_as_a_writable_presentation() {
+        use theorem_workbench_core::EffectBody;
+        let state = json!({
+            "workspace": "ws-1", "repository": "repo", "commit": "abc1234def",
+            "path": "notes/a.md", "revision": true, "presentation": "markdown"
+        });
+        let mut core = Core::single_panel(Platform::Other, "document", &state);
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-1".into(),
+            environment: Some("e1".into()),
+        }));
+        granted(&mut core, &["documents", "files"]);
+        let effects = core.step(AREA, CELL, Theme::plain()).effects;
+        assert_eq!(hosted_kind(&core), "document", "never another presentation");
+        let id = core.model.panel_ids().next().unwrap().0.clone();
+        assert!(core.model.is_unavailable(&id), "read only: no live panel");
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::DocumentOpen { .. })),
+            "the live document is not opened: {effects:?}"
+        );
+        let typed = core.update(Msg::Text("x".into()));
+        assert!(typed.is_empty(), "nothing to write: {typed:?}");
+        assert!(core.model.presentations_of(&id).is_empty());
+        let (consumed, _) = core.key(press("Mod+Alt+F8"));
+        assert!(!consumed, "history has no other way to be shown");
+        assert_eq!(core.model.single_panel_state(), Some(state));
+    }
+
+    #[test]
+    fn single_panel_files_routes_open_to_host_event_and_roundtrips_selection() {
+        use theorem_workbench_core::{
+            Completion, CompletionPayload, EffectBody, Outcome,
+            completion::{FileEntry, FileKind, FileListing},
+        };
+        let mut core = Core::single_panel(
+            Platform::Other,
+            "files",
+            &json!({ "expanded": ["src"], "selected": "src/main.rs", "scroll": 0 }),
+        );
+        let mut init_effects = core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-1".into(),
+            environment: Some("e1".into()),
+        }));
+        init_effects.extend(core.update(Msg::Host(HostMessage::CapabilitiesChanged {
+            capabilities: Capabilities::of(["files"]),
+        })));
+        let step = core.step(AREA, CELL, Theme::plain());
+        init_effects.extend(step.effects);
+        let list = init_effects
+            .iter()
+            .find(|e| matches!(&e.body, EffectBody::FilesList(p) if p.path.is_empty()))
+            .expect("files panel requests directory list");
+        let done = Completion::new(list.id, list.resource.clone(), Outcome::Accepted)
+            .with_payload(CompletionPayload::Files(FileListing {
+                entries: vec![
+                    FileEntry::new("src", FileKind::Directory),
+                    FileEntry::new("README.md", FileKind::File),
+                ],
+                partial: false,
+            }));
+        let done = match list.generation {
+            Some(g) => done.with_generation(g),
+            None => done,
+        };
+        let mut after_root = core.update(Msg::Completion(done));
+        after_root.extend(core.step(AREA, CELL, Theme::plain()).effects);
+        let sub = init_effects
+            .iter()
+            .chain(after_root.iter())
+            .find(|e| matches!(&e.body, EffectBody::FilesList(path) if path.path == "src"))
+            .expect("expanded src dir requests FilesList(src)");
+        let sub_done = Completion::new(sub.id, sub.resource.clone(), Outcome::Accepted)
+            .with_payload(CompletionPayload::Files(FileListing {
+                entries: vec![FileEntry::new("main.rs", FileKind::File)],
+                partial: false,
+            }));
+        let sub_done = match sub.generation {
+            Some(g) => sub_done.with_generation(g),
+            None => sub_done,
+        };
+        let _ = core.update(Msg::Completion(sub_done));
+        core.step(AREA, CELL, Theme::plain());
+
+        // Serialized state keeps the selected path and expanded folder.
+        let saved = core
+            .model
+            .single_panel_state()
+            .expect("files panel serializes state");
+        assert_eq!(saved["selected"], json!("src/main.rs"));
+
+        // Pressing Enter emits HostEvent::Open instead of spawning an internal dock tab.
+        let _ = core.key(press("Enter"));
+        let events = core.model.take_host_events();
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                HostEvent::Open(OpenTarget::File { workspace, path })
+                    if workspace == "ws-1" && path == "src/main.rs"
+            )),
+            "Enter on Files emits HostEvent::Open for src/main.rs: {events:?}"
+        );
+        assert_eq!(
+            core.model.panel_ids().count(),
+            1,
+            "single-panel Files must not open an internal editor tab"
+        );
+    }
+
+    #[test]
+    fn single_panel_terminal_detaches_without_ending_and_restores_same_session() {
+        use theorem_workbench_core::{EffectBody, EffectKind};
+        let mut core = Core::single_panel(
+            Platform::Other,
+            "shell",
+            &json!({ "v": 1, "workspace": "ws-1", "session": "pty-42", "backend": "native" }),
+        );
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-1".into(),
+            environment: Some("e1".into()),
+        }));
+        granted(&mut core, &["environment"]);
+        let step = core.step(AREA, CELL, Theme::plain());
+        assert!(
+            step.effects
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::TerminalAttach { .. })),
+            "restored terminal reattaches to existing session instead of opening a new one: {:?}",
+            step.effects
+        );
+        assert!(
+            !step
+                .effects
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::TerminalOpen { .. })),
+            "restored terminal must never spawn a new process"
+        );
+        let state = core
+            .model
+            .single_panel_state()
+            .expect("terminal serializes session");
+        assert_eq!(state["session"], json!("pty-42"));
+        let teardown = core.model.teardown_single_panel();
+        assert!(
+            !teardown
+                .iter()
+                .any(|e| e.kind() == EffectKind::TerminalEnd),
+            "teardown must detach, never kill the PTY"
+        );
     }
 }

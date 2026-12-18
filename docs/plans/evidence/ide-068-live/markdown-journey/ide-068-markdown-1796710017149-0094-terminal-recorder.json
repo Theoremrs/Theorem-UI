@@ -1,0 +1,18 @@
+{
+  "observed_at": "2026-12-08T06:08:38.670Z",
+  "readback_class": [
+    "pty"
+  ],
+  "source": "pty-recorder:/var/folders/5f/gw6fzw9n1z15vht733bcn7jr0000gn/T/theorem-ide-fx-ZQ3v9b/pty-recorder-state.json",
+  "raw": {
+    "process_id": "39820",
+    "incarnation": "75272eca-817c-4527-9546-c836f87f38ea",
+    "lines": [
+      "after-chord-105d841e"
+    ],
+    "size": {
+      "cols": 80,
+      "rows": 24
+    }
+  }
+}

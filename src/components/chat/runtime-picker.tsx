@@ -1,6 +1,6 @@
 // SOURCING: coss ui Menu over Base UI Menu and coss Popover + Input (the folder a runtime's sessions run in, sent as the session's cwd) (MenuRadioGroup / MenuRadioItem for the one choice, as the effort menu beside it; opening it changes nothing until an item is chosen), lib/theorem/agent-runtime (the runtime each conversation chose and what this host can run, from GET /api/chat/v1/acp/agents)
 import { useAuiState } from '@assistant-ui/react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { FC, FormEvent, ReactNode } from 'react'
 import {
   Menu,
@@ -18,6 +18,7 @@ import { Icon } from '@/components/icons'
 import {
   RUNTIME_CHOICES,
   chosenRuntime,
+  chosenRuntimeEntry,
   runtimeLabel,
   runtimeReadiness,
   useChosenRuntime,
@@ -104,14 +105,14 @@ const lastSegment = (path: string) => path.replace(/\/+$/, '').split('/').pop() 
 export const RuntimeFolder: FC = () => {
   const { local, conversation } = useRuntimeKeys()
   const runtime = useChosenRuntime((s) => chosenRuntime(s, conversation, local))
-  const chosen = useChosenRuntime((s) => s.chosen[conversation])
+  const chosen = useChosenRuntime((s) => chosenRuntimeEntry(s, conversation, local))
   const setFolder = useChosenRuntime((s) => s.setFolder)
   const [open, setOpen] = useState(false)
   if (runtime === 'theorem') return null
   const folder = chosen?.folder
   const fixed = Object.keys(chosen?.sessions ?? {}).length > 0
   const save = (value: string) => {
-    setFolder(conversation, value)
+    setFolder(conversation, value, local)
     setOpen(false)
   }
   return (
@@ -131,6 +132,7 @@ export const RuntimeFolder: FC = () => {
 }
 
 function FolderForm(props: { runtime: RuntimeChoice; folder: string | undefined; fixed: boolean; onSave: (value: string) => void }) {
+  const inputId = useId()
   const [draft, setDraft] = useState(props.folder ?? '')
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -138,11 +140,11 @@ function FolderForm(props: { runtime: RuntimeChoice; folder: string | undefined;
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-2">
-      <label htmlFor="runtime-folder" className="text-sm text-ink">
+      <label htmlFor={inputId} className="text-sm text-ink">
         Folder {runtimeLabel(props.runtime)} works in
       </label>
       <Input
-        id="runtime-folder"
+        id={inputId}
         name="runtime-folder"
         value={draft}
         onChange={(event) => setDraft(event.currentTarget.value)}

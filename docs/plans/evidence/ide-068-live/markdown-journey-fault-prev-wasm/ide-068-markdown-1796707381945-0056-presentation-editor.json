@@ -1,0 +1,179 @@
+{
+  "observed_at": "2026-12-08T05:24:31.866Z",
+  "readback_class": [
+    "dom",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3102/code [data-module-instance=editor] [data-semantic-overlay] + Accessibility.getFullAXTree",
+  "raw": {
+    "mounted": true,
+    "hidden_panels": [],
+    "surface_kind": "document",
+    "overlay": true,
+    "root": {
+      "id": "workbench",
+      "role": "region",
+      "name": "code-c728b16d.rs",
+      "description": null,
+      "disabled": false,
+      "selected": false
+    },
+    "presentation": null,
+    "chooser": {
+      "open": false
+    },
+    "alerts": [
+      {
+        "id": "p2/status",
+        "role": "status",
+        "name": "code-c728b16d.rs  Ln 1, Col 1 (graphemes) | LF | r0",
+        "description": null,
+        "disabled": false,
+        "selected": false
+      }
+    ],
+    "input_focused": true,
+    "input_label": "code-c728b16d.rs",
+    "input_activedescendant": null,
+    "node_count": 4,
+    "accessible": {
+      "described": [
+        {
+          "role": "button",
+          "name": "Search Everywhere",
+          "description": "Search Everywhere (⇧ ⌘ E)"
+        },
+        {
+          "role": "button",
+          "name": "Home",
+          "description": "Drag to reorder, or press Alt with the up or down arrow to move this destination."
+        },
+        {
+          "role": "button",
+          "name": "Index",
+          "description": "Drag to reorder, or press Alt with the up or down arrow to move this destination."
+        },
+        {
+          "role": "button",
+          "name": "Notes",
+          "description": "Drag to reorder, or press Alt with the up or down arrow to move this destination."
+        },
+        {
+          "role": "button",
+          "name": "Pages",
+          "description": "Drag to reorder, or press Alt with the up or down arrow to move this destination."
+        },
+        {
+          "role": "button",
+          "name": "Vault",
+          "description": "Drag to reorder, or press Alt with the up or down arrow to move this destination."
+        },
+        {
+          "role": "button",
+          "name": "Spaces",
+          "description": "Drag to reorder, or press Alt with the up or down arrow to move this destination."
+        },
+        {
+          "role": "button",
+          "name": "Canvas",
+          "description": "Drag to reorder, or press Alt with the up or down arrow to move this destination."
+        },
+        {
+          "role": "button",
+          "name": "Code",
+          "description": "Drag to reorder, or press Alt with the up or down arrow to move this destination."
+        },
+        {
+          "role": "button",
+          "name": "Search workspace",
+          "description": "Search workspace (⌘K)"
+        },
+        {
+          "role": "button",
+          "name": "Hide the sidebar",
+          "description": "Hide the sidebar"
+        },
+        {
+          "role": "button",
+          "name": "Search sessions",
+          "description": "Search sessions"
+        },
+        {
+          "role": "button",
+          "name": "New session",
+          "description": "New session"
+        },
+        {
+          "role": "button",
+          "name": "More",
+          "description": "More"
+        },
+        {
+          "role": "link",
+          "name": "Settings",
+          "description": "Settings"
+        },
+        {
+          "role": "generic",
+          "name": "",
+          "description": "Branch feat/terminal-ide-0.3 (156fca0)"
+        },
+        {
+          "role": "button",
+          "name": "Follow on",
+          "description": "Following agent edits (click to pause)"
+        },
+        {
+          "role": "button",
+          "name": "Open a panel",
+          "description": "Open a panel"
+        },
+        {
+          "role": "button",
+          "name": "Split panels side by side",
+          "description": "Split panels side by side"
+        },
+        {
+          "role": "button",
+          "name": "Maximize panel",
+          "description": "Maximize panel"
+        },
+        {
+          "role": "button",
+          "name": "Close Review",
+          "description": "Close Review"
+        },
+        {
+          "role": "button",
+          "name": "Close code-c728b16d.rs",
+          "description": "Close code-c728b16d.rs"
+        },
+        {
+          "role": "button",
+          "name": "Close Files",
+          "description": "Close Files"
+        },
+        {
+          "role": "button",
+          "name": "Close Terminal",
+          "description": "Close Terminal"
+        },
+        {
+          "role": "textbox",
+          "name": "code-c728b16d.rs",
+          "description": "saved; line 1, column 1 in graphemes (0 in UTF-16 units). Unavailable: There is nothing to save.. Other actions: Undo (unavailable: There is nothing to undo.); Redo (unavailable: There is nothing to redo.); Find in file; Next match (unavailable: There are no matches.); Previous match (unavailable: There are no matches.); Replace in file; Keep recovered (unavailable: No edits were recovered from this device.); Discard recovered (unavailable: No edits were recovered from this device.); Rename symbol; Format document; Apply the rename (unavailable: No rename is planned.); Show hover; Complete; Go to definition; Find references; Check the file; Add selection to chat; Show history; Restore this version (unavailable: Open the history first.)"
+        },
+        {
+          "role": "textbox",
+          "name": "Message input",
+          "description": "Enter sends. Shift+Enter inserts a new line."
+        }
+      ],
+      "choosers": [],
+      "focused": {
+        "role": "textbox",
+        "name": "code-c728b16d.rs"
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "observed_at": "2026-12-07T23:30:12.597Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:/code Review panel",
+  "raw": {
+    "source": "staged",
+    "run": null,
+    "loading": false,
+    "commit_offered": true,
+    "text": "Commit messageCommit stagedStaged review-a-161aa562.txt.DismissStagedreview-a-161aa562.txt+1-0Edit fileUnstage11 a12+a2"
+  }
+}

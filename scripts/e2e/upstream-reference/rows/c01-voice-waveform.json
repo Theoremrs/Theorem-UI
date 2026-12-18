@@ -1,0 +1,42 @@
+{
+  "row": "C01",
+  "story": "code-voice-waveform",
+  "repo": "https://github.com/pingdotgg/t3code",
+  "pin": "faa1e25734893046e25bd2838e74dbc9857e4075",
+  "license": "MIT, Copyright (c) 2026 T3 Tools Inc. (docs/plans/theorem-code-1.0/LICENSE-T3CODE)",
+  "source": "apps/web/src/components/chat/VoiceInputPill.tsx",
+  "blob": "03485c4923fe3dd16ac67a2895d05409555edbe4",
+  "sha256": "fafc634b1e43d4d3713c0266c2f6deb818745e055a05c78f410df2a7d822f804",
+  "export": "VoiceInputPill",
+  "composition": "compositions/c01-recording-pill.jsx",
+  "structureKind": "voice-pill",
+  "fixture": "src/components/code/voice-waveform-fixture.json",
+  "stylesheet": "apps/web/src/index.css",
+  "rootClass": "dark",
+  "strictMode": true,
+  "aliases": {
+    "~/hooks/useMediaQuery": "checkout:apps/web/src/hooks/useMediaQuery.ts",
+    "~/lib/utils": "shims/cn.mjs"
+  },
+  "dependencies": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "tailwindcss": "4.3.3",
+    "@tailwindcss/vite": "4.3.3",
+    "tailwind-merge": "3.6.0",
+    "class-variance-authority": "0.7.1",
+    "vite": "8.3.5",
+    "@vitejs/plugin-react": "6.2.1"
+  },
+  "inkRadius": 1,
+  "inkBudgetPixels": 8,
+  "motion": {
+    "declared": [
+      {
+        "name": "hidden span: pulse",
+        "reason": "Theorem's recording dot pulses (animate-pulse, motion-reduce:animate-none in composer-voice.tsx); upstream's dot is still (ComposerSpeechButton.tsx RecordingStatus). Recorded as a translation change in LEDGER.md row C01."
+      }
+    ]
+  },
+  "notes": "Dependency versions are the upstream lockfile's at the pin (react, react-dom, tailwindcss, @tailwindcss/vite, tailwind-merge, class-variance-authority); vite and @vitejs/plugin-react only build the harness. ~/hooks/useMediaQuery resolves to the checkout's own file (it imports only react); ~/lib/utils to the cn shim. strictMode: upstream mounts its app in React.StrictMode (apps/web/src/main.tsx) and so does our story page (TanStack Start's default client entry); in development both run a mounting effect twice, and the waveform records a sample per run, so the harness mounts the same way. The composition re-states RecordingStatus from ComposerSpeechButton.tsx by class (see its header). inkRadius: 1px of anti-aliasing (reduced motion holds upstream bars at scaleY 0.4 and Theorem's at 0.45 of a 16px track, 0.4px at each end). inkBudgetPixels: fewer than one bar's ink."
+}

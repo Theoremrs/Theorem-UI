@@ -619,4 +619,216 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
       ).toBe(4)
     })
   })
+
+  describe('lane approvals and recipient lifecycle regressions', () => {
+    test('lane approval failures render visibly even when no recipient is selected, and one in-flight approval does not block another lane', async () => {
+      const PEER_TWO = {
+        ...CODEX,
+        membershipId: 'mem_claude',
+        participantId: 'claude-2',
+        displayName: 'Claude',
+        modelFamily: 'claude',
+        modelId: 'claude',
+      }
+      const LANE_TWO = {
+        ...LANE,
+        laneId: 'lane_2',
+        participantId: 'claude-2',
+        runId: 'run_claude_0002',
+        modelId: 'claude',
+      }
+      const approvalFor = (runId: string, approvalId: string) => ({
+        schema: 'theorem.chat/1',
+        runId,
+        threadId: 'thread_a',
+        status: 'running',
+        terminal: false,
+        actor: null,
+        undeliveredMessages: [],
+        nextAfterSeq: 1,
+        hasMore: false,
+        events: [
+          {
+            schema: 'theorem.chat/1',
+            runId,
+            seq: 1,
+            kind: 'CHAT.MESSAGE.PART',
+            sourceEventType: 'CHAT.MESSAGE.PART',
+            stateHashAfter: 'h',
+            idempotencyKey: `k-${approvalId}`,
+            payload: {
+              part: {
+                type: 'tool_approval',
+                approvalId,
+                toolCallId: `call-${approvalId}`,
+                toolName: 'activity_post',
+                summary: 'Approve activity_post',
+                risk: 'external_agent_declared',
+                status: 'requires_action',
+                options: [
+                  { optionId: 'opt-allow', kind: 'allow_once', name: 'Allow' },
+                  { optionId: 'opt-deny', kind: 'reject_once', name: 'Reject' },
+                ],
+              },
+            },
+          },
+        ],
+      })
+
+      restore = installFakeTheorem(
+        routes(
+          {
+            'GET /api/chat/v1/runs/:runId': (params) =>
+              params.runId === 'run_codex_0001'
+                ? approvalFor('run_codex_0001', 'appr_lane_1')
+                : approvalFor('run_claude_0002', 'appr_lane_2'),
+          },
+          [CODEX, PEER_TWO],
+          [LANE, LANE_TWO],
+        ),
+      )
+
+      let releaseFirst!: () => void
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve
+      })
+      const fakeFetch = window.fetch
+      const answerCommands = async (
+        input: RequestInfo | URL,
+        init?: RequestInit,
+      ) => {
+        const request = new Request(input, init)
+        const pathname = new URL(request.url).pathname
+        if (
+          request.method === 'POST' &&
+          pathname === '/v1/theorem/agent/stream/run_codex_0001/commands'
+        ) {
+          await note(request)
+          await firstGate
+          return new Response(
+            JSON.stringify({ detail: 'Approval rejected by upstream.' }),
+            { status: 500, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (
+          request.method === 'POST' &&
+          pathname === '/v1/theorem/agent/stream/run_claude_0002/commands'
+        ) {
+          await note(request)
+          return new Response(JSON.stringify({ accepted: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return fakeFetch(input, init)
+      }
+      window.fetch = Object.assign(answerCommands, fakeFetch)
+      const restoreFake = restore
+      restore = () => {
+        window.fetch = fakeFetch
+        restoreFake()
+      }
+
+      const { container } = await mountWorkspace()
+      const allowOne = await waitFor(() =>
+        container.querySelector<HTMLButtonElement>(
+          '[data-approval-id="appr_lane_1"] button[data-decision="allow"]',
+        ),
+      )
+      const allowTwo = await waitFor(() =>
+        container.querySelector<HTMLButtonElement>(
+          '[data-approval-id="appr_lane_2"] button[data-decision="allow"]',
+        ),
+      )
+
+      await click(allowOne)
+      await waitFor(() => posts('/run_codex_0001/commands').length === 1)
+      expect(allowOne.disabled).toBe(true)
+      expect(allowTwo.disabled).toBe(false)
+
+      // While lane 1's approval is still in flight, lane 2's approval goes through.
+      await click(allowTwo)
+      await waitFor(() => posts('/run_claude_0002/commands').length === 1)
+
+      // When lane 1 fails and no recipients are selected, the error renders visibly.
+      releaseFirst()
+      const alert = await waitFor(() =>
+        container.querySelector('[data-slot="xanadu-lane-approval-error"]'),
+      )
+      expect(alert.getAttribute('role')).toBe('alert')
+      expect(alert.textContent).toBeTruthy()
+    })
+
+    test('muting a selected participant clears it from recipients and does not silently re-select on unmute', async () => {
+      let currentState: 'active' | 'muted' = 'active'
+      let revision = 3
+      restore = installFakeTheorem(
+        routes(
+          {
+            'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+              threadId: 'thread_a',
+              participants: [{ ...CODEX, state: currentState, revision }],
+              activeFamilyCounts: {},
+            }),
+            'PATCH /api/xanadu/v1/participants/:membershipId/state': async (
+              _p,
+              request,
+            ) => {
+              const body = (await request.json()) as {
+                state: 'active' | 'muted'
+              }
+              currentState = body.state
+              revision += 1
+              return {
+                record: { ...CODEX, state: currentState, revision },
+              }
+            },
+          },
+          [CODEX],
+          [],
+        ),
+      )
+
+      const { container } = await mountWorkspace()
+      const chip = () =>
+        container.querySelector<HTMLButtonElement>(
+          '[data-participant-id="codex-1"] button[aria-pressed]',
+        )!
+      await waitFor(() => chip())
+      await click(chip())
+      expect(chip().getAttribute('aria-pressed')).toBe('true')
+      expect(
+        container.querySelector('[data-slot="xanadu-direct-request"]'),
+      ).not.toBeNull()
+
+      // Mute via the inspect popover.
+      await click(container.querySelector('[aria-label="Inspect Codex"]')!)
+      const muteBtn = await waitFor(() =>
+        document.querySelector<HTMLButtonElement>(
+          '[data-slot="xanadu-participant-inspect"] button[data-action="mute"]',
+        ),
+      )
+      await click(muteBtn)
+      await waitFor(
+        () =>
+          container.querySelector('[data-slot="xanadu-direct-request"]') ===
+          null,
+      )
+      await waitFor(() => chip().textContent?.includes('(muted)'))
+      expect(chip().getAttribute('aria-pressed')).toBe('false')
+
+      // Unmute via the inspect popover: must stay unselected until explicitly clicked again.
+      const unmuteBtn = await waitFor(() =>
+        document.querySelector<HTMLButtonElement>(
+          '[data-slot="xanadu-participant-inspect"] button[data-action="unmute"]',
+        ),
+      )
+      await click(unmuteBtn)
+      await waitFor(() => !chip().textContent?.includes('(muted)'))
+      expect(chip().getAttribute('aria-pressed')).toBe('false')
+      expect(
+        container.querySelector('[data-slot="xanadu-direct-request"]'),
+      ).toBeNull()
+    })
+  })
 })

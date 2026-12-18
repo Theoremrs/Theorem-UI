@@ -429,25 +429,6 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   const activeTraceBlockId =
     traceState.threadId === threadId ? traceState.blockId : null
-  const selectedRecipientIds =
-    recipientState.threadId === threadId ? recipientState.participantIds : []
-  const toggleRecipient = useCallback(
-    (participantId: string) => {
-      setRecipientState((current) => {
-        const ids = current.threadId === threadId ? current.participantIds : []
-        return {
-          threadId,
-          participantIds: ids.includes(participantId)
-            ? ids.filter((id) => id !== participantId)
-            : ids.length >= MAX_REQUEST_RESPONDENTS
-              ? ids
-              : [...ids, participantId],
-        }
-      })
-      setDirectNotice(null)
-    },
-    [threadId],
-  )
   const placementScope =
     placementScopeState?.threadId === threadId ? placementScopeState : null
   const scopeToPlacement = useCallback(
@@ -922,7 +903,23 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       record: ActivityParticipantRecord
       state: 'active' | 'muted' | 'left'
     }) => updateParticipantState(record.membershipId, record.revision, state),
-    onSuccess: () => invalidateThreadXanadu(),
+    onSuccess: (_data, { record, state }) => {
+      if (state === 'muted' || state === 'left') {
+        setRecipientState((current) => {
+          if (current.threadId !== threadId) return current
+          if (!current.participantIds.includes(record.participantId)) {
+            return current
+          }
+          return {
+            threadId,
+            participantIds: current.participantIds.filter(
+              (id) => id !== record.participantId,
+            ),
+          }
+        })
+      }
+      invalidateThreadXanadu()
+    },
   })
 
   const requestMutation = useMutation({
@@ -1228,6 +1225,49 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   const participantRecords =
     rosterQuery.data?.participants ?? EMPTY_PARTICIPANTS
+  const scopePlacementId = placementScope?.placementId ?? null
+  const addressableRecipientIds = useMemo<ReadonlySet<string> | null>(() => {
+    if (!rosterQuery.data) return null
+    const ids = new Set<string>()
+    for (const rec of participantRecords) {
+      if (rec.state !== 'active') continue
+      if (
+        rec.audience.kind === 'margin_only' &&
+        rec.audience.placementId !== scopePlacementId
+      ) {
+        continue
+      }
+      ids.add(rec.participantId)
+    }
+    return ids
+  }, [participantRecords, rosterQuery.data, scopePlacementId])
+  const selectedRecipientIds = useMemo(() => {
+    const raw =
+      recipientState.threadId === threadId ? recipientState.participantIds : []
+    return addressableRecipientIds
+      ? raw.filter((id) => addressableRecipientIds.has(id))
+      : raw
+  }, [addressableRecipientIds, recipientState, threadId])
+  const toggleRecipient = useCallback(
+    (participantId: string) => {
+      setRecipientState((current) => {
+        const raw = current.threadId === threadId ? current.participantIds : []
+        const ids = addressableRecipientIds
+          ? raw.filter((id) => addressableRecipientIds.has(id))
+          : raw
+        return {
+          threadId,
+          participantIds: ids.includes(participantId)
+            ? ids.filter((id) => id !== participantId)
+            : ids.length >= MAX_REQUEST_RESPONDENTS
+              ? ids
+              : [...ids, participantId],
+        }
+      })
+      setDirectNotice(null)
+    },
+    [addressableRecipientIds, threadId],
+  )
   const participants = useMemo(
     () => participantRecords.map(toActiveParticipant),
     [participantRecords],
@@ -1257,6 +1297,18 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   runningLaneRunIds.forEach((runId, index) => {
     laneApprovals[runId] = laneApprovalQueries[index]?.data ?? []
   })
+  const [pendingApprovalIds, setPendingApprovalIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set())
+  const pendingApprovalsRef = useRef(new Set<string>())
+  const [laneApprovalErrorState, setLaneApprovalErrorState] = useState<{
+    threadId?: string
+    message: string | null
+  }>({ threadId, message: null })
+  const laneApprovalError =
+    laneApprovalErrorState.threadId === threadId
+      ? laneApprovalErrorState.message
+      : null
   const laneApprovalMutation = useMutation({
     mutationFn: ({
       runId,
@@ -1271,15 +1323,38 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       if (!choice) throw new Error('This approval offers no answer to send.')
       return sendApprovalDecision(runId, approval, choice)
     },
-    onSettled: (_data, _error, { runId }) =>
-      queryClient.invalidateQueries({
+    onSettled: (_data, _error, { runId, approval }) => {
+      pendingApprovalsRef.current.delete(approval.approvalId)
+      setPendingApprovalIds(new Set(pendingApprovalsRef.current))
+      void queryClient.invalidateQueries({
         queryKey: xanaduKeys.laneApprovals(runId),
-      }),
+      })
+    },
     onError: (err) =>
-      setDirectNotice(
-        err instanceof Error ? err.message : 'The approval was not sent.',
-      ),
+      setLaneApprovalErrorState({
+        threadId,
+        message:
+          err instanceof Error ? err.message : 'The approval was not sent.',
+      }),
   })
+  const decideLaneApproval = useCallback(
+    (
+      lane: ExecutionLaneRecord,
+      approval: TheoremApproval,
+      allow: boolean,
+    ) => {
+      if (pendingApprovalsRef.current.has(approval.approvalId)) return
+      pendingApprovalsRef.current.add(approval.approvalId)
+      setPendingApprovalIds(new Set(pendingApprovalsRef.current))
+      setLaneApprovalErrorState({ threadId, message: null })
+      laneApprovalMutation.mutate({
+        runId: lane.runId,
+        approval,
+        allow,
+      })
+    },
+    [laneApprovalMutation, threadId],
+  )
   const runningLanes = useMemo<ActiveExecutionLaneView[]>(
     () =>
       laneRecords
@@ -2148,14 +2223,9 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               participants={participantRecords}
               onCancelLane={(laneId) => cancelLaneMutation.mutate(laneId)}
               approvals={laneApprovals}
-              onDecideApproval={(lane, approval, allow) => {
-                if (laneApprovalMutation.isPending) return
-                laneApprovalMutation.mutate({
-                  runId: lane.runId,
-                  approval,
-                  allow,
-                })
-              }}
+              pendingApprovalIds={pendingApprovalIds}
+              approvalError={laneApprovalError}
+              onDecideApproval={decideLaneApproval}
             />
             {placementScope && (
               <div

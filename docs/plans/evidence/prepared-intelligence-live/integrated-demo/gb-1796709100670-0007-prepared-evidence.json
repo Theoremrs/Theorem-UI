@@ -1,0 +1,32 @@
+{
+  "observed_at": "2026-12-08T05:53:39.687Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3102/code [data-code-module=review] [data-prepared-evidence]",
+  "raw": {
+    "review_mounted": true,
+    "section": true,
+    "status": null,
+    "buttons": [
+      "Run now"
+    ],
+    "watches": [
+      {
+        "topic": "deps-2a779dbb",
+        "status": "current",
+        "refused": false,
+        "role": null,
+        "rows": [],
+        "links": [],
+        "receipt_id": "dependency_watch_receipt:6e8f3ad5e2320aaa2ed7552a0c2272ed2401a01ec3a5a2c444f65ab4b5891cd3",
+        "receipt": "Receiptdependency_watch_receipt:6e8f3ad5e2320aaa2ed7552a0c2272ed2401a01ec3a5a2c444f65ab4b5891cd3 · generation 1 · explicit runBasiscommitted sha256:014a6 · live sha256:014a6Committed2026-12-08 05:53 UTCEnginelotus@aa81339c813e",
+        "limits": "These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.0 sources evaluated; 0 computed in this run, 0 reused from the previous result.",
+        "ran": "Ran now: stage run, commit committed; receipt dependency_watch_receipt:6e8f3ad5e2320aaa2ed7552a0c2272ed2401a01ec3a5a2c444f65ab4b5891cd3, generation 1",
+        "run_failed": null,
+        "text": "deps-2a779dbb · deps-2a779dbb.toml\ncurrent\nRun now\n\nCurrent: the committed result answers the current inputs\n\nRan now: stage run, commit committed; receipt dependency_watch_receipt:6e8f3ad5e2320aaa2ed7552a0c2272ed2401a01ec3a5a2c444f65ab4b5891cd3, generation 1\n\nNo committed rows.\n\nReceipt\ndependency_watch_receipt:6e8f3ad5e2320aaa2ed7552a0c2272ed2401a01ec3a5a2c444f65ab4b5891cd3 · generation 1 · explicit run\nBasis\ncommitted sha256:014a6 · live sha256:014a6\nCommitted\n2026-12-08 05:53 UTC\nEngine\nlotus@aa81339c813e\nThese are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.\n0 sources evaluated; 0 computed in this run, 0 reused from the previous result."
+      }
+    ],
+    "diagnostics": null
+  }
+}

@@ -22,7 +22,12 @@ import { cleanup, render, waitFor } from '../../../test/workspace'
 import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
 import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
-import { acpTurnOptions, ensureAcpBinding, useChosenRuntime } from './agent-runtime'
+import {
+  acpTurnOptions,
+  chosenRuntimeEntry,
+  ensureAcpBinding,
+  useChosenRuntime,
+} from './agent-runtime'
 import { usePickedModels } from './models'
 import {
   bootstrap,
@@ -2092,4 +2097,113 @@ test('a Theorem send is unchanged: no acp request and no binding', async () => {
   expect(acpRequests).toEqual([])
   expect(await acpTurnOptions(threadId, 'theorem', undefined)).toEqual({})
   chat.queryClient.clear()
+})
+
+test('ensureAcpBinding selects the foreground session regardless of session listing order and never adopts a participant session', async () => {
+  acpAgents = [
+    { agentId: 'claude', label: 'Claude Code', available: true },
+    { agentId: 'codex', label: 'Codex', available: true },
+  ]
+  const threadA = `thread-${crypto.randomUUID()}`
+  acpSessions = [
+    {
+      agentId: 'claude',
+      sessionId: 'claude-margin-reviewer',
+      role: 'participant',
+      available: true,
+      threadId: threadA,
+      workspaceId: 'ws-margin',
+    },
+    {
+      agentId: 'claude',
+      sessionId: 'claude-foreground',
+      role: 'foreground',
+      available: true,
+      threadId: threadA,
+      workspaceId: 'ws-fg',
+    },
+  ]
+  expect(await ensureAcpBinding(threadA, 'claude', undefined)).toEqual({
+    acpBinding: { agentId: 'claude', sessionId: 'claude-foreground' },
+    workspaceId: 'ws-fg',
+  })
+
+  // Reversing the order of the two Claude sessions still selects the foreground one.
+  const threadB = `thread-${crypto.randomUUID()}`
+  acpSessions = [
+    {
+      agentId: 'claude',
+      sessionId: 'claude-foreground-b',
+      role: 'foreground',
+      available: true,
+      threadId: threadB,
+      workspaceId: 'ws-fg-b',
+    },
+    {
+      agentId: 'claude',
+      sessionId: 'claude-margin-reviewer-b',
+      role: 'participant',
+      available: true,
+      threadId: threadB,
+      workspaceId: 'ws-margin-b',
+    },
+  ]
+  expect(await ensureAcpBinding(threadB, 'claude', undefined)).toEqual({
+    acpBinding: { agentId: 'claude', sessionId: 'claude-foreground-b' },
+    workspaceId: 'ws-fg-b',
+  })
+  expect(acpStarts).toHaveLength(0)
+
+  // When only a participant session exists on the thread (either via role or cached roster),
+  // ensureAcpBinding starts a new foreground session rather than hijacking the peer.
+  const threadC = `thread-${crypto.randomUUID()}`
+  titleThreads.set(threadC, { title: 'C', revision: 1, text: '' })
+  const client = new QueryClient()
+  client.setQueryData(['xanadu', 'roster', threadC], {
+    threadId: threadC,
+    participants: [
+      {
+        participantId: 'claude-peer',
+        runtimeBinding: { agentId: 'claude', sessionId: 'legacy-peer-session' },
+      },
+    ],
+    activeFamilyCounts: {},
+  })
+  acpSessions = [
+    {
+      agentId: 'claude',
+      sessionId: 'claude-only-participant',
+      role: 'participant',
+      available: true,
+      threadId: threadC,
+      workspaceId: 'ws-peer',
+    },
+    {
+      agentId: 'claude',
+      sessionId: 'legacy-peer-session',
+      available: true,
+      threadId: threadC,
+      workspaceId: 'ws-legacy-peer',
+    },
+  ]
+  const started = await ensureAcpBinding(threadC, 'claude', client)
+  expect(acpStarts).toEqual([{ agentId: 'claude', projectId: 'project' }])
+  expect(started).toEqual({
+    acpBinding: { agentId: 'claude', sessionId: 'acp-session-1' },
+    workspaceId: 'ws-1',
+  })
+  client.clear()
+})
+
+test('draft local runtime folder fallback works before adopt moves it to durable conversation id', () => {
+  const local = `local-${crypto.randomUUID()}`
+  const durable = `durable-${crypto.randomUUID()}`
+  useChosenRuntime.getState().choose(local, 'codex')
+  useChosenRuntime.getState().setFolder(durable, '/Users/me/draft', local)
+  expect(chosenRuntimeEntry(useChosenRuntime.getState(), durable, local)?.folder).toBe(
+    '/Users/me/draft',
+  )
+  useChosenRuntime.getState().adopt(local, durable)
+  expect(useChosenRuntime.getState().chosen[durable]?.folder).toBe('/Users/me/draft')
+  expect(useChosenRuntime.getState().chosen[local]).toBeUndefined()
 })

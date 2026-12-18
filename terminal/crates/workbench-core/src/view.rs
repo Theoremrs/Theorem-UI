@@ -4,6 +4,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Direction, Rect};
 use ratatui::style::Style;
+use ratatui::widgets::{Clear, Widget};
 use theorem_workbench_dock::{
     GroupFrame, PaneControl, Presentation, SolvedFrame, Suppressed, TabFrame,
 };
@@ -11,7 +12,8 @@ use theorem_workbench_dock::{
 use crate::icons::{PlacedIcon, take_icons};
 use crate::ids::PanelInstanceId;
 use crate::model::Model;
-use crate::panel::ViewCtx;
+use crate::panel::{Panel, ViewCtx};
+use crate::panels::PickerPanel;
 use crate::theme::Theme;
 use theorem_workbench_text::visible::{hidden, joins_emoji};
 
@@ -33,6 +35,50 @@ pub fn view(model: &Model, area: Rect, buf: &mut Buffer, theme: &Theme) -> Vec<P
 fn draw_frame(model: &Model, area: Rect, buf: &mut Buffer, theme: &Theme) {
     let area = area.intersection(buf.area);
     buf.set_style(area, theme.bg);
+    if model.surface_mode() == crate::model::SurfaceMode::SinglePanel {
+        if let Some(id) = model.single_panel_id()
+            && let Some(entry) = model.panels.get(id)
+        {
+            let panel_theme = model.pane_theme(id).unwrap_or(theme);
+            if model.pane_theme(id).is_some() {
+                buf.set_style(area, panel_theme.bg);
+            }
+            entry.panel.view(
+                area,
+                buf,
+                &ViewCtx {
+                    theme: panel_theme,
+                    workspace: &model.workspace,
+                    focused: model.focus().window,
+                    panel: Some(id),
+                    picker: None,
+                    capabilities: &model.caps,
+                },
+            );
+        }
+        // The presentation chooser, over the panel's body: the picker's own
+        // drawing, where its layout puts it, on a cleared ground.
+        if let Some(picker) = model.picker_view() {
+            Clear.render(area, buf);
+            buf.set_style(area, theme.bg);
+            PickerPanel.view(
+                area,
+                buf,
+                &ViewCtx {
+                    theme,
+                    workspace: &model.workspace,
+                    focused: model.focus().window,
+                    panel: None,
+                    picker: Some(&picker),
+                    capabilities: &model.caps,
+                },
+            );
+        }
+        // What an operation did or refused, over the panel as over the dock.
+        draw_notice(model, area, buf, theme);
+        strip_unsafe(buf);
+        return;
+    }
     let Some(vp) = model.viewport() else {
         return;
     };

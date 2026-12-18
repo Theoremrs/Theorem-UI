@@ -11,7 +11,9 @@ import type { Store } from './tree'
  * under the node's name and is the node's one accessible owner (the node's element steps aside).
  * `mirror` is told what the field holds, so the input path forwards only what was typed. During an IME
  * composition the field belongs to the IME; the mirror is updated and the field is put back to it when
- * the composition ends (workbench.tsx does, from `mirror`). Returns the function that lets go.
+ * the composition ends (workbench.tsx does, from `mirror`). The field's own name is its owner's
+ * `data-label` when it has one (read when the field is handed back, so a rename while a text field held
+ * it is not undone), else the `aria-label` it had when bound. Returns the function that lets go.
  */
 export function bindInput(
   field: HTMLTextAreaElement,
@@ -19,7 +21,8 @@ export function bindInput(
   store: Store,
   prefix: string,
 ): () => void {
-  const label = field.getAttribute('aria-label')
+  const bound = field.getAttribute('aria-label')
+  const ownLabel = () => field.dataset.label ?? bound
   let composing = false
   const start = () => {
     composing = true
@@ -48,6 +51,7 @@ export function bindInput(
     if (held) {
       mirror.current = undefined
       if (!composing) settle(field, undefined)
+      const label = ownLabel()
       if (label) field.setAttribute('aria-label', label)
       field.removeAttribute('aria-describedby')
       held = false
@@ -65,6 +69,7 @@ export function bindInput(
     mirror.current = undefined
     field.removeAttribute('aria-activedescendant')
     field.removeAttribute('aria-describedby')
+    const label = ownLabel()
     if (label) field.setAttribute('aria-label', label)
   }
 }

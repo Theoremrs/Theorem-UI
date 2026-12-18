@@ -1,0 +1,89 @@
+{
+  "observed_at": "2026-12-06T06:46:56.131Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "owner:http://localhost:3181/graphql dependencyWatch(deps-eb426be5)",
+  "raw": {
+    "data": {
+      "dependencyWatch": {
+        "tenant": "claude-e2e",
+        "topic_id": "deps-eb426be5",
+        "object_ref": {
+          "kind": "file",
+          "workspaceId": "chatproj_sha256-d1cbee6130fa207b74947acab",
+          "path": "deps-eb426be5.toml"
+        },
+        "operator": "semantic_filter",
+        "status": "current",
+        "live_basis": "sha256:9f4d5f54f244de74b5c7f0c3c47870f8945f660e54cfded588726221f5aa223c",
+        "live_error": null,
+        "state": {
+          "generation": 1,
+          "desired_basis": "sha256:9f4d5f54f244de74b5c7f0c3c47870f8945f660e54cfded588726221f5aa223c",
+          "committed_basis": "sha256:9f4d5f54f244de74b5c7f0c3c47870f8945f660e54cfded588726221f5aa223c",
+          "phase": "committed",
+          "pending_since_ms": null,
+          "committed_at_ms": 1796539614178,
+          "last_failure": null
+        },
+        "result": {
+          "basis": "sha256:9f4d5f54f244de74b5c7f0c3c47870f8945f660e54cfded588726221f5aa223c",
+          "evaluated": 0,
+          "rows": []
+        },
+        "receipt": {
+          "receipt_id": "dependency_watch_receipt:26fd8ea9251af8e6d7d5803b7c9133e24a1bb747931ff33563cd0432499272e5",
+          "tenant_slug": "claude-e2e",
+          "topic_id": "deps-eb426be5",
+          "object_ref": {
+            "kind": "file",
+            "workspaceId": "chatproj_sha256-d1cbee6130fa207b74947acab",
+            "path": "deps-eb426be5.toml"
+          },
+          "generation": 1,
+          "explicit": true,
+          "input_basis": {
+            "fingerprint": "sha256:9f4d5f54f244de74b5c7f0c3c47870f8945f660e54cfded588726221f5aa223c",
+            "spec_hash": "sha256:d0bac01b8ff583d12288249d2004eedca3fd3860b22b9a4f5e054763ed3bdbd3",
+            "engine": {
+              "backend": "lotus",
+              "revision": "aa81339c813e828bc2e4f51d4209a853c81ce7a2",
+              "adapter_sha256": "sha256:cc1ac80d86856954a9adac8d4d593866d7d2e9e1a7c55f00ff74e43ec314d243"
+            },
+            "rows": []
+          },
+          "sources": [],
+          "rows": {
+            "evaluated": 0,
+            "current": 0,
+            "reused": 0,
+            "computed": 0
+          },
+          "worker": {
+            "dispatched": false,
+            "reason": "no row needs semantic work",
+            "usage": {
+              "calls": 0,
+              "unsettled_calls": 0,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "provider_calls_dispatched": 0,
+              "replayed_from_attempt_store": false
+            }
+          },
+          "committed_at_ms": 1796539614178
+        },
+        "history": [
+          {
+            "id": "dependency_watch_history:b32ada1a41ba16250b5d2d18306fc70de350923da82bbeb5515cb4f768d9e8f7",
+            "outcome": "committed",
+            "generation": 1,
+            "basis": "sha256:9f4d5f54f244de74b5c7f0c3c47870f8945f660e54cfded588726221f5aa223c",
+            "recorded_at_ms": 1796539614178
+          }
+        ]
+      }
+    }
+  }
+}

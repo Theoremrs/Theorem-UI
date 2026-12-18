@@ -97,7 +97,7 @@ export function detectExplicitReadinessPolicy(
       requireSceneEvidence: true,
     }
   }
-  if (/from\s+['"]@theorem\/(three|luma|cables)['"]/.test(html)) {
+  if (/from\s+['"]@theorem\/(three|luma|cables|playcanvas|ascii)['"]/.test(html)) {
     return {
       explicitOnly: true,
       kind: '3d',
@@ -237,7 +237,39 @@ export async function handoffStandbyState(
       }
     }
 
-    if (exportedGen !== undefined) {
+    // Reconcile any concurrent edits accepted on the active owner between
+    // snapshot export and atomic activation (`PAP-T08`). When delta sync runs,
+    // skip the coarse generation abort since deltas carry those mutations.
+    const watermark =
+      typeof snapshot.payload?.deltaSeqWatermark === 'number'
+        ? snapshot.payload.deltaSeqWatermark
+        : undefined
+    let syncedDeltas = false
+    if (watermark !== undefined) {
+      try {
+        const deltas = await withTimeout(
+          call<SandboxMethods, 'frame.export_deltas_since'>(
+            activeRpc,
+            'frame.export_deltas_since',
+            { sinceSeq: watermark },
+          ),
+          1500,
+          () => [],
+        )
+        syncedDeltas = true
+        if (deltas.length > 0) {
+          await call<SandboxMethods, 'frame.apply_deltas'>(
+            standbyRpc,
+            'frame.apply_deltas',
+            { deltas },
+          )
+        }
+      } catch {
+        // Older active/standby frames without delta sync continue cleanly.
+      }
+    }
+
+    if (exportedGen !== undefined && !syncedDeltas) {
       let currentGen: number | undefined
       try {
         const genResult = await withTimeout(
@@ -265,7 +297,6 @@ export async function handoffStandbyState(
         }
       }
     }
-
     return { ok: true }
   }
 

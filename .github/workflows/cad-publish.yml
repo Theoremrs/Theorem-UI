@@ -92,6 +92,10 @@ jobs:
           THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID: ${{ secrets.THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID }}
           THEOREM_CAD_R2_PUBLISH_SECRET_ACCESS_KEY: ${{ secrets.THEOREM_CAD_R2_PUBLISH_SECRET_ACCESS_KEY }}
         run: |
+          # A bare `run` is `bash -e` without pipefail, so a refusal from
+          # publish.mjs was hidden by `| tee` and the step passed. Run
+          # 49480880976 refused spatial on provenance and still showed success.
+          set -o pipefail
           node scripts/cad/publish.mjs "$UNIT" "$RUNNER_TEMP/package" \
             --root "$RUNNER_TEMP/candidate" --commit "$SHA" --repository "$GITHUB_REPOSITORY" \
             | tee "$RUNNER_TEMP/publish.log"

@@ -39,6 +39,7 @@ import {
   parseManifest,
   parsePage,
 } from './contract'
+import { migrateLayoutAliases } from './layout'
 import { moduleDigest } from './grants'
 import { fromManifest, setInstalled } from './registry'
 import type { ModuleDefinition } from './registry'
@@ -46,6 +47,7 @@ import {
   TEMPLATES_FOLDER,
   isModePagePath,
   isTemplatePath,
+  legacyModePagePaths,
   modePagePath,
   modeTemplatePage,
   pageFromTemplate,
@@ -598,8 +600,14 @@ export function useRestorePage(client: WorkspaceClient) {
  */
 export interface ModePageSource {
   path: string
+  /**
+   * When reading from a legacy path (e.g. `Modes/ide.page.json`) before the
+   * canonical `Modes/code.page.json` exists, records the legacy path so the
+   * legacy file remains untouched and recoverable until explicitly saved.
+   */
+  migratedFrom?: string
   page: PageDocument
-  /** The file's hash; null while there is no file. */
+  /** The file's hash at `path` (null while `path` does not yet exist in the vault). */
   hash: string | null
   /** The page is the template, not a file in the vault. */
   template: boolean
@@ -608,20 +616,42 @@ export interface ModePageSource {
 
 export function useModePage(client: WorkspaceClient, mode: PageMode) {
   const path = modePagePath(mode)
+  const legacyPaths = useMemo(() => legacyModePagePaths(mode), [mode])
   const tree = useWorkspaceTree(client)
-  const entry = tree.data?.find((e) => e.path === path && e.kind === 'file')
+  const canonicalEntry = tree.data?.find(
+    (e) => e.path === path && e.kind === 'file',
+  )
+  const legacyEntry = !canonicalEntry
+    ? legacyPaths
+        .map((legacy) =>
+          tree.data?.find((e) => e.path === legacy && e.kind === 'file'),
+        )
+        .find((found) => found !== undefined)
+    : undefined
+  const readPath = canonicalEntry?.path ?? legacyEntry?.path ?? path
+  const entry = canonicalEntry ?? legacyEntry
   const key = useCallback(
     (at: string) => modeKey(client.workspace.id, at),
     [client],
   )
-  const matches = useCallback((at: string) => at === path, [path])
+  const matches = useCallback(
+    (at: string) => at === path || legacyPaths.includes(at),
+    [path, legacyPaths],
+  )
   useRefetchOnChange(client, key, matches)
   const query = useQuery({
-    queryKey: key(path),
+    queryKey: key(readPath),
     queryFn: async (): Promise<ModeRead> => {
-      const { text, hash } = await client.readText(path)
+      const { text, hash } = await client.readText(readPath)
       try {
-        return { page: parsePage(path, text), hash }
+        const parsed = parsePage(readPath, text)
+        return {
+          page: {
+            ...parsed,
+            layout: migrateLayoutAliases(parsed.layout),
+          },
+          hash,
+        }
       } catch (error) {
         return { hash, problem: (error as Error).message }
       }
@@ -641,17 +671,25 @@ export function useModePage(client: WorkspaceClient, mode: PageMode) {
           template: true,
         }
       if (!data) return undefined
+      const fromLegacy = legacyEntry !== undefined && !canonicalEntry
       return data.page
-        ? { path, page: data.page, hash: data.hash, template: false }
+        ? {
+            path,
+            ...(fromLegacy ? { migratedFrom: legacyEntry.path } : {}),
+            page: data.page,
+            hash: fromLegacy ? null : data.hash,
+            template: false,
+          }
         : {
             path,
+            ...(fromLegacy ? { migratedFrom: legacyEntry.path } : {}),
             page: modeTemplatePage(mode),
-            hash: data.hash,
+            hash: fromLegacy ? null : data.hash,
             template: true,
             problem: data.problem,
           }
     },
-    [entry, path, mode],
+    [entry, legacyEntry, canonicalEntry, path, mode],
   )
   const data = useMemo(
     () => (tree.data ? sourceOf(query.data) : undefined),
@@ -673,12 +711,30 @@ export function useModePage(client: WorkspaceClient, mode: PageMode) {
   }
 }
 
-/** Removes a mode's page, so the mode shows its template again. */
+/**
+ * Removes a mode's canonical page, so the mode shows its template again.
+ * When `expectedHash` is provided, verifies the current revision before
+ * removing so a safe reset never overwrites a newer revision (AC-02).
+ */
 export function useResetModePage(client: WorkspaceClient) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (mode: PageMode) => {
+    mutationFn: async (
+      input: PageMode | { mode: PageMode; expectedHash?: string | null },
+    ) => {
+      const mode = typeof input === 'string' ? input : input.mode
+      const expectedHash =
+        typeof input === 'string' ? undefined : input.expectedHash
       const path = modePagePath(mode)
+      if (expectedHash !== undefined) {
+        const current = await client
+          .readText(path)
+          .then((result) => result.hash)
+          .catch(() => null)
+        if (current !== expectedHash) {
+          throw new WorkspaceConflictError(path, current)
+        }
+      }
       await client.remove(path)
       noteWritten(path, null)
       await queryClient.invalidateQueries({

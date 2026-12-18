@@ -16,6 +16,7 @@ import type {
   ProviderResult,
 } from './everywhere'
 import { operationsProvider, textProvider } from './providers'
+import type { OperationDeclaration } from './providers'
 import { createPagedQuery } from './query-pages'
 import { createSearch } from './search'
 
@@ -251,8 +252,14 @@ describe('operations are previewed, never run by search (IDE-016, SDK-013)', () 
           operations: () => ops,
           declare: (name) =>
             name === 'scm.commit'
-              ? { requiresArguments: ['message'], requiresAuthorization: true }
-              : undefined,
+              ? {
+                  effect: 'write',
+                  requiresArguments: ['message'],
+                  requiresAuthorization: true,
+                }
+              : name === 'scm.status'
+                ? { effect: 'read' }
+                : undefined,
         }),
       ],
       {
@@ -285,7 +292,8 @@ describe('operations are previewed, never run by search (IDE-016, SDK-013)', () 
     expect(await sea.preview('operations:scm.commit')).toEqual({
       type: 'operation',
       operation: 'scm.commit',
-      mutating: true,
+      // The descriptor declares `write`; the picker is told it changes something.
+      effect: 'mutating',
       requiresArguments: ['message'],
       requiresAuthorization: true,
       executed: false,
@@ -351,6 +359,159 @@ describe('operations are previewed, never run by search (IDE-016, SDK-013)', () 
     expect(await sea.invoke('files:a.ts')).toMatchObject({
       code: 'not_an_operation',
     })
+  })
+})
+
+describe('the descriptor, not the name, classifies the effect (SDK-013)', () => {
+  /** The host's listing plus what each operation's canonical descriptor declares. */
+  function rigged(
+    declarations: Record<string, OperationDeclaration>,
+    options: { declare?: boolean; authorized?: boolean } = {},
+  ) {
+    const dispatched: [string, Record<string, unknown>][] = []
+    const authorizations: string[] = []
+    const provider = operationsProvider({
+      operations: () =>
+        Object.keys(declarations).map((name) => ({
+          name,
+          state: { state: 'available' as const },
+        })),
+      ...(options.declare === false
+        ? {}
+        : { declare: (name: string) => declarations[name] }),
+    })
+    const sea = make([provider], {
+      authorize: async (operation) => {
+        authorizations.push(operation)
+        return options.authorized === true
+      },
+      dispatch: async (operation, args) => {
+        dispatched.push([operation, args])
+        return 'done'
+      },
+    })
+    return { sea, dispatched, authorizations }
+  }
+
+  test("a mutation whose name sounds like a read is classified from the descriptor's effect", async () => {
+    // `show` is one of the verbs the name table used to call a read.
+    const { sea, dispatched, authorizations } = rigged({
+      'scm.show': { effect: 'write' },
+    })
+    await sea.setQuery('scm.show')
+    expect(sea.state().items[0]).toMatchObject({
+      key: 'scm.show',
+      detail: 'Changes something',
+      target: { effect: 'mutating', requiresAuthorization: true },
+    })
+    // Being classified does not run it: invocation still goes through authorization.
+    expect(await sea.invoke('operations:scm.show', {})).toMatchObject({
+      type: 'refused',
+      code: 'authorization_required',
+    })
+    expect(authorizations).toEqual(['scm.show'])
+    expect(dispatched).toEqual([])
+  })
+
+  test('a read with an unusual name is not flagged mutating by guesswork', async () => {
+    const { sea, dispatched, authorizations } = rigged({
+      'workspace.describe': { effect: 'read' },
+    })
+    await sea.setQuery('workspace.describe')
+    expect(sea.state().items[0]).toMatchObject({
+      detail: 'Reads',
+      target: { effect: 'read', requiresAuthorization: false },
+    })
+    expect(await sea.preview('operations:workspace.describe')).toEqual({
+      type: 'operation',
+      operation: 'workspace.describe',
+      effect: 'read',
+      requiresArguments: [],
+      requiresAuthorization: false,
+      executed: false,
+    })
+    // A declared read needs no authorization ceremony to invoke.
+    expect(await sea.invoke('operations:workspace.describe', {})).toMatchObject(
+      { type: 'invoked' },
+    )
+    expect(authorizations).toEqual([])
+    expect(dispatched).toEqual([['workspace.describe', {}]])
+  })
+
+  test('every declared effect but `read` is a change: a pure-looking computation keeps its route', async () => {
+    // `status` is a verb the name table used to call a read, whatever the descriptor said.
+    for (const effect of [
+      'compute',
+      'modify_properties',
+      'write',
+      'destructive',
+    ] as const) {
+      const { sea } = rigged({ 'scm.status': { effect } })
+      await sea.setQuery('scm.status')
+      expect(sea.state().items[0]?.target).toMatchObject({
+        effect: 'mutating',
+        requiresAuthorization: true,
+      })
+    }
+  })
+
+  test('a descriptor that declares no effect is reported as undeclared, never guessed, and stays authorization-gated', async () => {
+    const { sea, dispatched } = rigged({ 'documents.reconcile': {} })
+    await sea.setQuery('documents.reconcile')
+    const [item] = sea.state().items
+    expect(item).toMatchObject({
+      target: { effect: 'undeclared', requiresAuthorization: true },
+    })
+    expect(item!.detail).toContain('no effect')
+    expect(await sea.preview('operations:documents.reconcile')).toMatchObject({
+      effect: 'undeclared',
+      requiresAuthorization: true,
+      executed: false,
+    })
+    expect(
+      await sea.invoke('operations:documents.reconcile', {}),
+    ).toMatchObject({
+      type: 'refused',
+      code: 'authorization_required',
+    })
+    expect(dispatched).toEqual([])
+  })
+
+  test('an older host that declares nothing at all leaves every operation undeclared', async () => {
+    const { sea, dispatched } = rigged({ 'scm.status': {} }, { declare: false })
+    await sea.setQuery('scm.status')
+    expect(sea.state().items[0]?.target).toMatchObject({
+      effect: 'undeclared',
+      requiresAuthorization: true,
+    })
+    expect(await sea.invoke('operations:scm.status', {})).toMatchObject({
+      type: 'refused',
+      code: 'authorization_required',
+    })
+    expect(dispatched).toEqual([])
+  })
+
+  test('a declaration that names authorization keeps it, whatever the effect says', async () => {
+    const { sea } = rigged({
+      'scm.status': { effect: 'read', requiresAuthorization: true },
+    })
+    await sea.setQuery('scm.status')
+    expect(sea.state().items[0]?.target).toMatchObject({
+      effect: 'read',
+      requiresAuthorization: true,
+    })
+  })
+
+  test('a declared read still does nothing until it is explicitly invoked', async () => {
+    const { sea, dispatched } = rigged({ 'scm.status': { effect: 'read' } })
+    await sea.setQuery('scm.status')
+    sea.select('operations:scm.status')
+    await sea.preview('operations:scm.status')
+    expect(await sea.open('operations:scm.status')).toMatchObject({
+      type: 'refused',
+      code: 'use_invoke',
+    })
+    expect(dispatched).toEqual([])
   })
 })
 
@@ -501,6 +662,128 @@ describe('moved and stale results (IDE-018)', () => {
       location: { line: 52 },
       note: 'Location mapped from revision 3 to 7',
     })
+  })
+
+  /** A result whose line carries no revision: nothing states what it was computed against. */
+  const unrecorded = file('src/a.ts', { location: { line: 40, character: 2 } })
+
+  test('a result that recorded no revision opens the file but selects no line', async () => {
+    const sea = await one(unrecorded, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+        revision: 7,
+      }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({
+      type: 'stale_location',
+      resourceId: 'src/a.ts',
+      path: 'src/a.ts',
+    })
+    expect(outcome).not.toHaveProperty('location')
+    const { note } = outcome as { note: string }
+    expect(note).toContain('no revision')
+    expect(note).not.toContain('undefined')
+  })
+
+  test('a resolver that reports no current revision does not establish the line is accurate', async () => {
+    const sea = await one(located, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+      }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({ type: 'stale_location' })
+    expect(outcome).not.toHaveProperty('location')
+    const { note } = outcome as { note: string }
+    // The result's own revision is still named, so the person can see what it was found in.
+    expect(note).toContain('revision 3')
+    expect(note).not.toContain('undefined')
+  })
+
+  test('neither side stating a revision is a refusal to select, not a match', async () => {
+    const sea = await one(unrecorded, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+      }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({ type: 'stale_location' })
+    expect(outcome).not.toHaveProperty('location')
+    expect((outcome as { note: string }).note).not.toContain('undefined')
+  })
+
+  test('an unrecorded revision is not mapped: a mapping needs the revision the line was found in', async () => {
+    const sea = await one(unrecorded, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+        revision: 7,
+      }),
+      mapLocation: () => ({ line: 52 }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({ type: 'stale_location' })
+    expect(outcome).not.toHaveProperty('location')
+  })
+
+  test('a known revision against an unreported current revision still uses the host mapping, and says what it mapped from', async () => {
+    const sea = await one(located, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+      }),
+      mapLocation: () => ({ line: 52 }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({ type: 'navigate', location: { line: 52 } })
+    const { note } = outcome as { note: string }
+    expect(note).toContain('revision 3')
+    expect(note).not.toContain('undefined')
+  })
+
+  test('a moved file with no recorded revision is still followed, and selects no line', async () => {
+    const sea = await one(unrecorded, {
+      resolve: async () => ({
+        status: 'moved',
+        resourceId: 'lib/a.ts',
+        path: 'lib/a.ts',
+        revision: 3,
+      }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({
+      type: 'stale_location',
+      resourceId: 'lib/a.ts',
+    })
+    expect(outcome).not.toHaveProperty('location')
+    expect((outcome as { note?: string }).note).toContain('Moved from')
+  })
+
+  test('a preview of an unrecorded location reads the resource and claims no line', async () => {
+    const sea = await one(unrecorded, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+        revision: 7,
+      }),
+      readPreview: async () => 'let x = 1',
+    })
+    expect(await sea.preview('text:r')).toEqual({
+      type: 'resource',
+      text: 'let x = 1',
+    })
+    // The two paths agree: the preview reads the file, the open refuses the line.
+    expect(await sea.open('text:r')).toMatchObject({ type: 'stale_location' })
   })
 
   test('a deleted file reports it is gone and opens nothing', async () => {

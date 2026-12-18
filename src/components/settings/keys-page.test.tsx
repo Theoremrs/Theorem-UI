@@ -89,7 +89,15 @@ describe('Settings -> API keys & Machines', () => {
       }
       if (url.endsWith('/api/chat/v1/machines') && method === 'POST') {
         const parsed = bodyText ? JSON.parse(bodyText) : {}
-        const isRunPod = String(parsed.url ?? '').includes('runpod.io')
+        const parsedHost = (() => {
+          try {
+            return new URL(String(parsed.url ?? '')).hostname
+          } catch {
+            return ''
+          }
+        })()
+        const isRunPod =
+          parsedHost === 'runpod.io' || parsedHost.endsWith('.runpod.io')
         const created: ComputeMachine = {
           id: isRunPod ? 'runpod' : 'gpu-studio',
           name: parsed.name || (isRunPod ? 'RunPod' : 'gpu-studio'),
@@ -184,7 +192,9 @@ describe('Settings -> API keys & Machines', () => {
       (req) =>
         req.method === 'POST' &&
         req.url.endsWith('/api/chat/v1/machines') &&
-        req.body?.includes('https://api.runpod.io/v2'),
+        Boolean(req.body) &&
+        (JSON.parse(req.body!) as { url?: string }).url ===
+          'https://api.runpod.io/v2',
     )
     expect(runpodPost).toBeTruthy()
     expect(JSON.parse(runpodPost!.body!)).toEqual({
@@ -225,7 +235,11 @@ describe('Settings -> API keys & Machines', () => {
       () =>
         container.textContent?.includes('Studio Box') &&
         container.textContent?.includes('Connected · ····9876') &&
-        container.textContent?.includes('https://compute.example.net') &&
+        Array.from(container.querySelectorAll('*')).some(
+          (el) =>
+            el.children.length === 0 &&
+            el.textContent?.trim() === 'https://compute.example.net',
+        ) &&
         container.textContent?.includes('spatial_conditioning') &&
         container.textContent?.includes('mitsuba'),
     )
@@ -237,7 +251,9 @@ describe('Settings -> API keys & Machines', () => {
       (req) =>
         req.method === 'POST' &&
         req.url.endsWith('/api/chat/v1/machines') &&
-        req.body?.includes('https://compute.example.net'),
+        Boolean(req.body) &&
+        (JSON.parse(req.body!) as { url?: string }).url ===
+          'https://compute.example.net',
     )
     expect(postReq).toBeTruthy()
     expect(JSON.parse(postReq!.body!)).toEqual({

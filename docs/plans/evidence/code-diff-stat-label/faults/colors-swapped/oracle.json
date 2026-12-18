@@ -1,0 +1,359 @@
+{
+  "story": "code-diff-stat-label",
+  "reference": "docs/plans/evidence/refs/code-diff-stat-label@faa1e257.png",
+  "reference_sha256": "50d2cd7ab67e58351dee1dfbc4caf0052b803de466a6438d9203393b8f683fba",
+  "source_url": "https://github.com/pingdotgg/t3code/blob/faa1e25734893046e25bd2838e74dbc9857e4075/apps/web/src/components/chat/DiffStatLabel.tsx",
+  "tolerance": {
+    "threshold": 0.2,
+    "note": "Translation reference (ledger C02): t3code DiffStatLabel at the pin, rendered in its own stylesheet (dark) on the same sheet. Compared: structure and geometry (cell origins, layout kind, 4ch columns, gaps, text, sign order, colour role). Differs by design: mono and sans faces, the green and red tokens, the page surface; so glyph pixels differ. The differing share is reported, never a verdict."
+  },
+  "checks": {
+    "the same cases, in the same order": true,
+    "the sheet sits at the same origin (±0.5px)": true,
+    "each cell at the reference cell origin and size (±0.5px)": true,
+    "the root has the same element, role and layout kind (display)": true,
+    "grid column tracks equal in ch of the root (aligned: 4ch 4ch)": true,
+    "the gap between the counts is equal (±0.5px)": true,
+    "the same text alignment, vertical alignment and tabular numbers": true,
+    "the same signed counts, in the same order, each hidden from the accessibility tree": true,
+    "each count is set in a monospace face where the reference is": true,
+    "each count plays the reference colour role (hue within 45 degrees)": false,
+    "the counts read left to right in the reference order, on one line (±1px)": true,
+    "the summary label names both counts, in the same order": true,
+    "ink placement: at most 8 px fall where the other image has no ink within 5 px": true
+  },
+  "failures": {
+    "each count plays the reference colour role (hue within 45 degrees)": [
+      "both-aligned",
+      "both-inline",
+      "additions-only-aligned",
+      "additions-only-inline",
+      "deletions-only-aligned",
+      "deletions-only-inline",
+      "zero-aligned",
+      "zero-inline",
+      "single-aligned",
+      "single-inline",
+      "thousands-aligned",
+      "thousands-inline",
+      "millions-aligned",
+      "millions-inline",
+      "billions-aligned",
+      "billions-inline"
+    ]
+  },
+  "geometry": {
+    "max_abs_px": {
+      "dx": 1.5600000000000023,
+      "dy": 0,
+      "dw": 1.5599999999999987,
+      "dh": 0
+    },
+    "root_ch_px": {
+      "reference": 8.19,
+      "ours": 7.8
+    },
+    "deltas": [
+      {
+        "case": "both-aligned",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "both-aligned",
+        "child": 1,
+        "dx": -1.5600000000000023,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "both-inline",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": 0.17999999999999972,
+        "dh": 0
+      },
+      {
+        "case": "both-inline",
+        "child": 1,
+        "dx": 0.17999999999999972,
+        "dy": 0,
+        "dw": 0.11999999999999922,
+        "dh": 0
+      },
+      {
+        "case": "additions-only-aligned",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "additions-only-aligned",
+        "child": 1,
+        "dx": -1.5600000000000023,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "additions-only-inline",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": 0.22000000000000242,
+        "dh": 0
+      },
+      {
+        "case": "additions-only-inline",
+        "child": 1,
+        "dx": 0.21999999999999886,
+        "dy": 0,
+        "dw": 0.11999999999999922,
+        "dh": 0
+      },
+      {
+        "case": "deletions-only-aligned",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "deletions-only-aligned",
+        "child": 1,
+        "dx": -1.5600000000000023,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "deletions-only-inline",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": 0.11999999999999922,
+        "dh": 0
+      },
+      {
+        "case": "deletions-only-inline",
+        "child": 1,
+        "dx": 0.120000000000001,
+        "dy": 0,
+        "dw": 0.17999999999999972,
+        "dh": 0
+      },
+      {
+        "case": "zero-aligned",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "zero-aligned",
+        "child": 1,
+        "dx": -1.5600000000000023,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "zero-inline",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": 0.11999999999999922,
+        "dh": 0
+      },
+      {
+        "case": "zero-inline",
+        "child": 1,
+        "dx": 0.120000000000001,
+        "dy": 0,
+        "dw": 0.11999999999999922,
+        "dh": 0
+      },
+      {
+        "case": "single-aligned",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "single-aligned",
+        "child": 1,
+        "dx": -1.5600000000000023,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "single-inline",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": 0.11999999999999922,
+        "dh": 0
+      },
+      {
+        "case": "single-inline",
+        "child": 1,
+        "dx": 0.120000000000001,
+        "dy": 0,
+        "dw": 0.11999999999999922,
+        "dh": 0
+      },
+      {
+        "case": "thousands-aligned",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "thousands-aligned",
+        "child": 1,
+        "dx": -1.5600000000000023,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "thousands-inline",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": 0.269999999999996,
+        "dh": 0
+      },
+      {
+        "case": "thousands-inline",
+        "child": 1,
+        "dx": 0.269999999999996,
+        "dy": 0,
+        "dw": 0.22000000000000242,
+        "dh": 0
+      },
+      {
+        "case": "millions-aligned",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "millions-aligned",
+        "child": 1,
+        "dx": -1.5600000000000023,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "millions-inline",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": 0.269999999999996,
+        "dh": 0
+      },
+      {
+        "case": "millions-inline",
+        "child": 1,
+        "dx": 0.269999999999996,
+        "dy": 0,
+        "dw": 0.269999999999996,
+        "dh": 0
+      },
+      {
+        "case": "billions-aligned",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "billions-aligned",
+        "child": 1,
+        "dx": -1.5600000000000023,
+        "dy": 0,
+        "dw": -1.5599999999999987,
+        "dh": 0
+      },
+      {
+        "case": "billions-inline",
+        "child": 0,
+        "dx": 0,
+        "dy": 0,
+        "dw": 0.269999999999996,
+        "dh": 0
+      },
+      {
+        "case": "billions-inline",
+        "child": 1,
+        "dx": 0.269999999999996,
+        "dy": 0,
+        "dw": 0.17999999999999972,
+        "dh": 0
+      }
+    ]
+  },
+  "label_differences": [
+    {
+      "case": "single-aligned",
+      "reference": "1 additions, 1 deletions",
+      "ours": "1 addition, 1 deletion"
+    },
+    {
+      "case": "single-inline",
+      "reference": "1 additions, 1 deletions",
+      "ours": "1 addition, 1 deletion"
+    }
+  ],
+  "ink": {
+    "radius": 5,
+    "ink_threshold": 40,
+    "surfaces": {
+      "reference": [
+        3,
+        3,
+        3
+      ],
+      "render": [
+        28,
+        29,
+        30
+      ]
+    },
+    "ink_pixels": {
+      "reference": 3099,
+      "render": 2488
+    },
+    "off_placement": {
+      "missing": 0,
+      "extra": 0,
+      "share": 0
+    },
+    "perceptual": {
+      "threshold": 0.2,
+      "differing": 3093,
+      "share": 0.0273968962585034
+    },
+    "pixels": 112896
+  },
+  "ink_budget_pixels": 8
+}

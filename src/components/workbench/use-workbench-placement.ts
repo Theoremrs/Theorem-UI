@@ -2,6 +2,7 @@
 import { useEffect, useEffectEvent, useSyncExternalStore } from 'react'
 import { useShellMode } from '@/components/shell/modes'
 import { useShell } from '@/components/shell/shell-state'
+import { useActivityView } from '@/lib/workbench/activity/arrangement'
 import { dockPresentation, placementOf, toggledPlacement } from './placement'
 import type { Companion, Placement } from './placement'
 import { readWorkbenchSwitch } from './workbench-switch'
@@ -36,9 +37,15 @@ export function useWorkbenchPlacement(): {
   const placement = dockPresentation(requestedPlacement, viewport)
   const toggle = (wanted?: Companion) => {
     const shell = useShell.getState()
-    shell.setWorkbench(
-      toggledPlacement(requestedPlacement, shell.lastCompanion, wanted),
+    const next = toggledPlacement(
+      requestedPlacement,
+      shell.lastCompanion,
+      wanted,
     )
+    if (next !== 'closed' && useActivityView.getState().open) {
+      useActivityView.setState({ open: false, expanded: false })
+    }
+    shell.setWorkbench(next)
   }
   return { placement, requestedPlacement, toggle }
 }

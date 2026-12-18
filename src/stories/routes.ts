@@ -215,21 +215,27 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
     // first resolves (a full preview), the second fails (the Sources row).
     'GET /api/link-preview/v1/*': (_params, request) => {
       const url = new URL(request.url).searchParams.get('url') ?? ''
-      if (url.includes('notes.example.com'))
+      let host = ''
+      try {
+        host = new URL(url).hostname
+      } catch {
+        host = ''
+      }
+      if (host === 'notes.example.com')
         return {
           href: url,
           title: 'Retrieval latency notes',
           description: 'Weekly p50 measurements for the Search and Read paths.',
           siteName: 'Example Notes',
         }
-      if (url.includes('docs.example.com'))
+      if (host === 'docs.example.com')
         return {
           href: url,
           title: 'Tile module layout',
           description: 'Where the published tile helpers live in the package.',
           siteName: 'Example Docs',
         }
-      if (url.includes('opencanvas.example.com'))
+      if (host === 'opencanvas.example.com')
         return {
           href: url,
           title: 'Open Canvas — Collaborative AI Workspace',
@@ -253,7 +259,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
             },
           },
         }
-      if (url.includes('specs.example.com'))
+      if (host === 'specs.example.com')
         return {
           href: url,
           title: 'Theorem Semantic Preview Specification',
@@ -277,7 +283,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
             },
           },
         }
-      if (url.includes('textonly.example.com'))
+      if (host === 'textonly.example.com')
         return {
           href: url,
           title: 'Text-Only Research Note',
@@ -285,7 +291,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
             'Deliberate text-only fallback card when no approved thumbnail exists.',
           siteName: 'Research Notes',
         }
-      if (url.includes('untrusted-publisher.example'))
+      if (host === 'untrusted-publisher.example')
         return {
           href: url,
           title: 'Untrusted Publisher Media Control',
@@ -295,7 +301,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
           image: 'https://untrusted-publisher.example/tracker-hero.png',
           favicon: 'https://untrusted-publisher.example/tracker-icon.ico',
         }
-      if (url.includes('intl.example.com'))
+      if (host === 'intl.example.com')
         return {
           href: url,
           title:
@@ -313,7 +319,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
             },
           },
         }
-      if (url.includes('overflow.example.com'))
+      if (host === 'overflow.example.com')
         return {
           href: url,
           title: url.includes('source-7')

@@ -25,8 +25,14 @@ export const runtimeLabel = (id: RuntimeChoice) =>
 /** The optional session settings a person sets for the agent; sent when a session starts. */
 export type RuntimeSettings = { model?: string; effort?: string }
 
+export type AcpSessionRole = 'foreground' | 'participant'
+
 /** A session a turn runs in, with the workspace the server admitted it to. */
 export type AcpSessionRef = { sessionId: string; workspaceId: string }
+
+type AcpSessionItem = Theorem.AcpSession & {
+  role?: AcpSessionRole
+}
 
 type Chosen = {
   runtime: RuntimeChoice
@@ -45,9 +51,9 @@ interface ChosenRuntimeState {
   chosen: Readonly<Record<string, Chosen>>
   /** `null` or `'theorem'` returns the conversation to Theorem. */
   choose: (conversation: string, runtime: RuntimeChoice | null) => void
-  setSettings: (conversation: string, settings: RuntimeSettings | undefined) => void
+  setSettings: (conversation: string, settings: RuntimeSettings | undefined, local?: string) => void
   /** Ignored once the conversation has a session: a session's folder never changes. */
-  setFolder: (conversation: string, folder: string) => void
+  setFolder: (conversation: string, folder: string, local?: string) => void
   bindSession: (conversation: string, runtime: AgentRuntimeId, session: AcpSessionRef) => void
   adopt: (local: string, durable: string) => void
 }
@@ -72,19 +78,22 @@ export const useChosenRuntime = create<ChosenRuntimeState>()(
           }
           return { chosen }
         }),
-      setSettings: (conversation, settings) =>
+      setSettings: (conversation, settings, local = conversation) =>
         set((state) => {
-          const current = state.chosen[conversation]
-          if (!current) return state
-          return { chosen: { ...state.chosen, [conversation]: { ...current, settings } } }
+          const key = state.chosen[conversation] ? conversation : state.chosen[local] ? local : null
+          if (!key) return state
+          const current = state.chosen[key]!
+          return { chosen: { ...state.chosen, [key]: { ...current, settings } } }
         }),
-      setFolder: (conversation, folder) =>
+      setFolder: (conversation, folder, local = conversation) =>
         set((state) => {
-          const current = state.chosen[conversation]
-          if (!current || hasSessions(current)) return state
+          const key = state.chosen[conversation] ? conversation : state.chosen[local] ? local : null
+          if (!key) return state
+          const current = state.chosen[key]!
+          if (hasSessions(current)) return state
           const next = { ...current, folder: folder.trim() || undefined }
           if (!next.folder) delete next.folder
-          return { chosen: { ...state.chosen, [conversation]: next } }
+          return { chosen: { ...state.chosen, [key]: next } }
         }),
       bindSession: (conversation, runtime, session) =>
         set((state) => {
@@ -111,13 +120,22 @@ export const useChosenRuntime = create<ChosenRuntimeState>()(
   ),
 )
 
+/** The stored runtime record for a conversation, falling back to its draft local key before adoption. */
+export function chosenRuntimeEntry(
+  state: Pick<ChosenRuntimeState, 'chosen'>,
+  conversation: string,
+  local = conversation,
+): Chosen | undefined {
+  return state.chosen[conversation] ?? state.chosen[local]
+}
+
 /** The runtime a conversation's next turn runs on; Theorem unless one was chosen. */
 export function chosenRuntime(
   state: Pick<ChosenRuntimeState, 'chosen'>,
   conversation: string,
   local = conversation,
 ): RuntimeChoice {
-  return (state.chosen[conversation] ?? state.chosen[local])?.runtime ?? 'theorem'
+  return chosenRuntimeEntry(state, conversation, local)?.runtime ?? 'theorem'
 }
 
 // ── what this host can run ──────────────────────────────────────────────────
@@ -208,11 +226,25 @@ export function ensureAcpBinding(
         `${runtimeLabel(runtime)} can't be used: ${ready.state === 'unavailable' ? ready.reason : 'availability is unknown'}.`,
       )
     }
-    // A session another tab or device started for this thread is this thread's.
+    // A foreground session another tab or device started for this thread is this
+    // thread's; peer participant sessions on the thread are never adopted here.
+    const cachedRoster = client?.getQueryData<{
+      participants?: ReadonlyArray<{ runtimeBinding?: { sessionId?: string } }>
+    }>(['xanadu', 'roster', conversation])
+    const participantSessionIds = new Set(
+      cachedRoster?.participants?.flatMap((participant) =>
+        participant.runtimeBinding?.sessionId ? [participant.runtimeBinding.sessionId] : [],
+      ) ?? [],
+    )
     const { sessions } = await theorem().acp.list({})
-    const found = sessions.find(
+    const found = (sessions as ReadonlyArray<AcpSessionItem>).find(
       (session) =>
-        session.threadId === conversation && session.agentId === runtime && session.available && session.workspaceId,
+        session.threadId === conversation &&
+        session.agentId === runtime &&
+        (session.role ?? 'foreground') === 'foreground' &&
+        !participantSessionIds.has(session.sessionId) &&
+        session.available &&
+        Boolean(session.workspaceId),
     )
     const session = found ?? (await startSession(conversation, runtime))
     if (!session.workspaceId) throw new Error(`${runtimeLabel(runtime)} started without a workspace, so it can't run.`)
@@ -268,13 +300,16 @@ export async function startPeerSession(input: {
 }): Promise<{ sessionId: string; workspaceId?: string }> {
   const folder = input.folder?.trim()
   const session = await mutate(
-    (headers) =>
-      theorem().acp.start({
+    (headers) => {
+      const request = {
         ...headers,
         agentId: input.agentId,
         projectId: input.projectId,
+        role: 'participant' as const,
         ...(folder ? { cwd: folder } : {}),
-      }),
+      }
+      return theorem().acp.start(request)
+    },
     input.idempotencyKey,
   )
   return { sessionId: session.sessionId, workspaceId: session.workspaceId }

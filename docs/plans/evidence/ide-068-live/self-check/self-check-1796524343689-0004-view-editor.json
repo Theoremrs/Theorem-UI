@@ -1,0 +1,100 @@
+{
+  "observed_at": "2026-12-06T02:32:30.977Z",
+  "readback_class": [
+    "dom",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3171/code",
+  "raw": {
+    "mounts": [
+      {
+        "module": "review",
+        "instance": "review",
+        "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2",
+        "runtime": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": null,
+        "continuity_key": null,
+        "input_label": null,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": null
+      },
+      {
+        "module": "editor",
+        "instance": "editor",
+        "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2",
+        "runtime": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+        "editor_path": "self-check-c330dd56.md",
+        "editor_modified": "false",
+        "editor_historical": "false",
+        "panel_kind": "document",
+        "continuity_key": "editor",
+        "input_label": "Editor (self-check-c330dd56.md) input",
+        "rect": {
+          "x": 768.84375,
+          "y": 35,
+          "width": 668.15625,
+          "height": 844
+        },
+        "shown": true,
+        "focused": true,
+        "rendered_text": "[Visual Alt+1] [Source Alt+2] [Split Alt+3] [Preview Alt+4]                             \n▏# Self check                                                                           \n                                                                                        \nself-check-c330dd56.md                                                                  \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \n                                                                                        \nself-check-c330dd56.md [visual]            heading 1 1/2 | Ln 1, Col 13 (graphemes) | r0"
+      },
+      {
+        "module": "files",
+        "instance": "files",
+        "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2",
+        "runtime": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": "files",
+        "continuity_key": "files",
+        "input_label": "Files input",
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": "    self-check-c330dd56.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      "
+      },
+      {
+        "module": "terminal",
+        "instance": "terminal",
+        "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2",
+        "runtime": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": "shell",
+        "continuity_key": "terminal",
+        "input_label": "Terminal input",
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": ""
+      }
+    ],
+    "focused_accessible": {
+      "role": "textbox",
+      "name": "Editor (self-check-c330dd56.md) input"
+    }
+  }
+}
