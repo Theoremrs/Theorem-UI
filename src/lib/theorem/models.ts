@@ -179,9 +179,15 @@ export function parseModelList(raw: unknown): ModelList {
     models: parseModelOptions(body.models),
     openrouter: status === 'live' || status === 'cached' || status === 'stale' ? status : 'unavailable',
   }
-  if (status === 'unavailable') {
+  // An outage is explicit: Theorem names an error, or says it is serving the
+  // bundled snapshot. A missing status alone is not evidence of one.
+  const bootstrap = status === 'unavailable' && directory?.bootstrap === true
+  if (
+    status === 'unavailable' &&
+    (bootstrap || (typeof directory?.error === 'string' && directory.error.trim()))
+  ) {
     list.openrouterError = 'unavailable'
-    if (directory?.bootstrap === true) list.openrouterBootstrap = true
+    if (bootstrap) list.openrouterBootstrap = true
   }
   if (typeof body.defaultRef === 'string') list.defaultRef = body.defaultRef
   const defaultError = parseDefaultError(body.defaultError)

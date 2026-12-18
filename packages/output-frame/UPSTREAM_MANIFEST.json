@@ -1,0 +1,113 @@
+{
+  "schema": "theorem.upstream-extraction/1",
+  "repository": "https://github.com/nteract/nteract",
+  "commit": "29fbe1dd35157de90f42d44e840a5c17353dc021",
+  "upstreamPath": "packages/output-frame",
+  "package": "@nteract/output-frame",
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "npmRegistryStatus": "unpublished-E404-verified-2026-12-10",
+  "dependencies": {
+    "rxjs": {
+      "range": "^7.8.2",
+      "resolved": "7.8.2",
+      "license": "Apache-2.0",
+      "integrity": "sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA=="
+    }
+  },
+  "localModifications": [],
+  "files": {
+    "LICENSE": {
+      "bytes": 1495,
+      "sha256": "2a8015873382ee8cf0754fe9e3558a7c74a71425e5270d59acaaf234f73cf9b5"
+    },
+    "README.md": {
+      "bytes": 26831,
+      "sha256": "b92a239ce2146c2f6ba96bf0898abf669dd21f18635a050589c4302ce9927733"
+    },
+    "package.json": {
+      "bytes": 929,
+      "sha256": "f219166fd1d5499351960883f4040ed4460533f1e7ff0b8eb5210d4ca7a9a7ff"
+    },
+    "src/anywidget.ts": {
+      "bytes": 20807,
+      "sha256": "94d5ac53e63109eac4a0a0e6267a9a0c820eda3d57e794d2dd5b3687b405734c"
+    },
+    "src/bootstrap.ts": {
+      "bytes": 2725,
+      "sha256": "4164b02d7d79714f68d5b53094ebf84c423bed691d4369de32213a1610d23303"
+    },
+    "src/byte-source.ts": {
+      "bytes": 10295,
+      "sha256": "26a77a5b54aa7bc87f46dccb1ca8fd88b66482c1870107d7a61484e682fa2d8a"
+    },
+    "src/column-set.ts": {
+      "bytes": 4717,
+      "sha256": "d5fe2cc265096aea62b361790982d0176e02389a009b147094b27d7640de7d6c"
+    },
+    "src/context.ts": {
+      "bytes": 2817,
+      "sha256": "8ff26f24c4d010553c2b5ea722d9ed13b63f71b0b476de8ec10ac62a2265b319"
+    },
+    "src/data.ts": {
+      "bytes": 4816,
+      "sha256": "1011631ad7eb2a95a5ec617315e9226a89028c9eeb05d7b6f016eddfa5d27baa"
+    },
+    "src/file-object.ts": {
+      "bytes": 6517,
+      "sha256": "28ce303e21cc0216081a771a3b618b763962ec92d7da2a9c0af2b27a534c875b"
+    },
+    "src/host.ts": {
+      "bytes": 18994,
+      "sha256": "f4f7dcbb78f239ced07d75e932e97133408dffa0f71d75a260918fe7f41720bc"
+    },
+    "src/import-map.ts": {
+      "bytes": 1016,
+      "sha256": "e785a62ceb03409828af0a03951daec835a3395282007c38098e7a896ee79714"
+    },
+    "src/lifecycle.ts": {
+      "bytes": 6033,
+      "sha256": "e4fced0b343485b1c1eab8d7154704b42328e43a4a204f44428f389626b29459"
+    },
+    "src/payload.ts": {
+      "bytes": 8307,
+      "sha256": "0c52fcd9a8d84afc34582526f4ef54bb54c3e038188915c77c0f5bae64a9fa88"
+    },
+    "src/read-budget.ts": {
+      "bytes": 7980,
+      "sha256": "6a437c2c41930ad29e7c93ed7d68b6699e43240a55b01c0a285bc0c15f353c0e"
+    },
+    "src/runtime.ts": {
+      "bytes": 11752,
+      "sha256": "0b0886be74419d99ff31dc99a5396ee92f92b8182bc0baac8cbfa81694a662c5"
+    },
+    "src/schema.ts": {
+      "bytes": 5896,
+      "sha256": "890ec9fcda07cd6c5a285fb5e5edf638f666bcde41139bad7aa43af00742a9f7"
+    },
+    "src/snapshot.ts": {
+      "bytes": 3342,
+      "sha256": "8b3d33e60811397acf9c4dc73abfbb8f1c2a7150a63e46a83d41dc860690cd41"
+    },
+    "src/styles.css": {
+      "bytes": 3939,
+      "sha256": "d8b3323c0429c40f6f5c34d38c31a7f523376a4c7d0804dc507735a7c8394bb1"
+    },
+    "src/table.ts": {
+      "bytes": 5942,
+      "sha256": "729d292d69acb5ba3611c9c874880e6d566e9e436ea270825b0dc10f643b8da4"
+    },
+    "src/tooltip.ts": {
+      "bytes": 3452,
+      "sha256": "d69493c0e2d8029d754467c3497c16e6a0359615fe220706ec08e861592e272e"
+    },
+    "src/types.ts": {
+      "bytes": 11897,
+      "sha256": "b4cc130fcacce3e3555bc198b379ea5dd1bc08d82b6b6953330fd87160c48124"
+    },
+    "src/whole-file-total.ts": {
+      "bytes": 5826,
+      "sha256": "fe167972781ec79b9fbf0ba3560f367ae89b9eb518e6d9502616cc6787156c7a"
+    }
+  }
+}

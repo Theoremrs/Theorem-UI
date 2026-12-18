@@ -33,6 +33,7 @@ import {
 import { ComposerPlus } from '@/components/chat/composer-plus'
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
 import { ModelPicker } from '@/components/chat/model-picker'
+import { OnlyOnTheorem, RuntimeFolder, RuntimePicker, useRuntimeKeys } from '@/components/chat/runtime-picker'
 import {
   RunInputStatus,
   useBusyComposerInput,
@@ -49,6 +50,7 @@ import {
 import type { ComposerReview } from '@/components/review/review-target'
 import { Button } from '@/components/ui/button'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
+import { useRuntimeReadiness } from '@/lib/theorem/agent-runtime'
 import { useConversationRecipient } from '@/lib/theorem/conversation-recipient'
 import { useAppearance } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
@@ -92,7 +94,9 @@ export const Composer: FC<{
   autoFocus: boolean
   layout?: ComposerLayout | undefined
   slots?: ComposerSlots | undefined
-}> = ({ autoFocus, layout, slots }) => {
+  /** Whether Theo and Kit may perch on the composer's top edge (disabled in Spaces where WorkbenchDock sits above it). */
+  perch?: boolean | undefined
+}> = ({ autoFocus, layout, slots, perch = true }) => {
   const aui = useAui()
   const recovery = useSavedSendStatus()
   // While the mic listens the editor stays mounted (its draft, undo history,
@@ -104,6 +108,8 @@ export const Composer: FC<{
   const review = useComposerReview()
   const boundRecipient = useConversationRecipient()
   const recipient = layout === 'sidecar' ? null : boundRecipient
+  const runtimeKeys = useRuntimeKeys()
+  const { readiness: runtimeReady } = useRuntimeReadiness(runtimeKeys.conversation, runtimeKeys.local)
   const openAgents = useOrganizationAgentsDialog((state) => state.setOpen)
   const shellRef = useRef<HTMLDivElement>(null)
   const surface = useComposerSurface()
@@ -158,6 +164,19 @@ export const Composer: FC<{
             toastManager.add({ type: 'error', title: 'Choose a recipient before sending' })
             return
           }
+          // A runtime this host cannot run is never sent to; the draft stays.
+          if (runtimeReady.state !== 'ready') {
+            event.preventDefault()
+            toastManager.add({
+              type: 'error',
+              title: 'This runtime is not ready',
+              description:
+                runtimeReady.state === 'unavailable'
+                  ? runtimeReady.reason
+                  : 'Theorem is still checking what this host can run.',
+            })
+            return
+          }
           if (busyInput.onSubmit(event)) return
           if (recovery) {
             event.preventDefault()
@@ -198,8 +217,8 @@ export const Composer: FC<{
               data-surface-role="composer"
               data-material={surface}
               data-appearance-spacing-role="composer-padding"
-              data-kit-perch="composer"
-              data-face-perch="composer"
+              data-kit-perch={perch ? 'composer' : undefined}
+              data-face-perch={perch ? 'composer' : undefined}
               className={cn(
                 composerSurface(surface === 'glass' ? 'liquid' : surface),
                 'appearance-surface appearance-composer-box data-[dragging=true]:border-focus w-full cursor-text rounded-(--composer-radius) border transition-[border-color] duration-100 data-[dragging=true]:border-dashed',
@@ -489,7 +508,11 @@ export const ComposerTools: FC = () => {
 
 export const ComposerSettings: FC = () => (
   <>
-    <ModelPicker />
+    <RuntimePicker />
+    <RuntimeFolder />
+    <OnlyOnTheorem>
+      <ModelPicker />
+    </OnlyOnTheorem>
     <AuiIf condition={(s) => s.thread.capabilities.dictation}>
       <AuiIf condition={(s) => s.composer.dictation == null}>
         <ComposerPrimitive.Dictate

@@ -4,11 +4,18 @@
 // an Idempotency-Key on writes, exact resolution. For bun:test only.
 import { digestBytes } from '../../src/lib/blocks/artifact-runtime'
 import {
+  ARTIFACT_SOURCE_HEAD_SCHEMA,
+  MAX_BLOB_BYTES,
   artifactStore,
   base64Of,
   bytesOf,
 } from '../../src/lib/theorem/artifact-store'
-import type { TraceChunk } from '../../src/lib/theorem/artifact-store'
+import type {
+  ArtifactSourceHead,
+  ArtifactSourceHeadUpdate,
+  EventSourceLike,
+  TraceChunk,
+} from '../../src/lib/theorem/artifact-store'
 
 export function backend(
   options: { staleToken?: boolean; pageChunks?: number } = {},
@@ -17,29 +24,124 @@ export function backend(
   const chunks: Array<TraceChunk> = []
   const runs = new Map<string, string>()
   const results = new Map<string, string>()
+  const sourceHeads = new Map<string, ArtifactSourceHead>()
+  const headListeners = new Map<
+    string,
+    Set<{ type: string; listener: (event: MessageEvent) => void }>
+  >()
   const log: Array<string> = []
   let token = options.staleToken ? 'old' : 'current'
   const refuse = (status: number, code: string) =>
     new Response(JSON.stringify({ code, message: code }), { status })
   const ok = (body: unknown) =>
     new Response(JSON.stringify(body), { status: 200 })
+
+  const emitHeadEvent = (head: ArtifactSourceHead) => {
+    const eventType = head.retired
+      ? 'source_head.retired'
+      : 'source_head.updated'
+    const subs = headListeners.get(head.headId)
+    if (!subs) return
+    const payload = JSON.stringify(head)
+    for (const sub of [...subs]) {
+      if (sub.type === eventType) {
+        sub.listener({ data: payload } as MessageEvent)
+      }
+    }
+  }
+
+  const eventSource = (input: string): EventSourceLike => {
+    const url = new URL(input, 'https://theorem.test')
+    const headId = url.searchParams.get('head_id') ?? ''
+    let set = headListeners.get(headId)
+    if (!set) {
+      set = new Set()
+      headListeners.set(headId, set)
+    }
+    const owned: Array<{ type: string; listener: (event: MessageEvent) => void }> =
+      []
+    return {
+      addEventListener(type, listener) {
+        const entry = { type, listener }
+        owned.push(entry)
+        set.add(entry)
+      },
+      removeEventListener(type, listener) {
+        for (const entry of set) {
+          if (entry.type === type && entry.listener === listener) {
+            set.delete(entry)
+          }
+        }
+      },
+      close() {
+        for (const entry of owned) set.delete(entry)
+      },
+    }
+  }
+
   const request = async (input: string, init: RequestInit) => {
     const url = new URL(input, 'https://theorem.test')
-    const route = url.pathname.split('/').at(-1)!
-    if (init.method === 'POST' && route !== 'resolve') {
-      const headers = init.headers as Record<string, string>
+    const prefix = '/api/apps/v1/artifacts/'
+    const route = url.pathname.startsWith(prefix)
+      ? url.pathname.slice(prefix.length)
+      : url.pathname.split('/').at(-1)!
+    const method = init.method ?? 'GET'
+    const headers = (init.headers ?? {}) as Record<string, string>
+    if (
+      (method === 'POST' || method === 'PUT') &&
+      route !== 'resolve'
+    ) {
       if (headers['X-CSRF-Token'] !== 'current')
         return refuse(403, 'csrf_refused')
       if (!headers['Idempotency-Key'])
         return refuse(400, 'idempotency_key_missing')
     }
-    const body = init.body
-      ? (JSON.parse(init.body as string) as Record<string, unknown>)
-      : {}
-    log.push(`${init.method} ${route}`)
-    switch (`${init.method} ${route}`) {
+    log.push(`${method} ${route}`)
+
+    if (`${method} ${route}` === 'POST blobs/raw') {
+      const rawBody = init.body
+      const bytes =
+        rawBody instanceof Uint8Array
+          ? new Uint8Array(rawBody)
+          : rawBody instanceof ArrayBuffer
+            ? new Uint8Array(rawBody)
+            : typeof rawBody === 'string'
+              ? new TextEncoder().encode(rawBody)
+              : new Uint8Array()
+      if (bytes.length === 0 || bytes.length > MAX_BLOB_BYTES)
+        return refuse(400, 'artifact_blob_invalid')
+      const digest = await digestBytes(bytes)
+      const expected = headers['X-Theorem-Blob-Sha256']
+      if (expected && expected !== digest)
+        return refuse(400, 'artifact_blob_digest_mismatch')
+      blobs.set(digest, bytes)
+      return ok({ digest, bytes: String(bytes.length) })
+    }
+
+    if (`${method} ${route}` === 'GET blobs/raw') {
+      const digest = url.searchParams.get('digest')!
+      const bytes = blobs.get(digest)
+      if (!bytes) return refuse(404, 'artifact_blob_not_found')
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-length': String(bytes.byteLength),
+          'X-Theorem-Blob-Sha256': digest,
+        },
+      })
+    }
+
+    const body =
+      typeof init.body === 'string' && init.body.length > 0
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : {}
+
+    switch (`${method} ${route}`) {
       case 'POST blobs': {
         const bytes = bytesOf(body.base64 as string)
+        if (bytes.length === 0 || bytes.length > MAX_BLOB_BYTES)
+          return refuse(400, 'artifact_blob_invalid')
         const digest = await digestBytes(bytes)
         blobs.set(digest, bytes)
         return ok({ digest, bytes: String(bytes.length) })
@@ -49,6 +151,48 @@ export function backend(
         return bytes
           ? ok({ base64: base64Of(bytes) })
           : refuse(404, 'artifact_blob_not_found')
+      }
+      case 'GET source-heads': {
+        const head = sourceHeads.get(url.searchParams.get('head_id')!)
+        return head
+          ? ok(head)
+          : refuse(404, 'artifact_source_head_not_found')
+      }
+      case 'PUT source-heads': {
+        const update = body as unknown as ArtifactSourceHeadUpdate
+        if (update.target.kind === 'blob') {
+          if (!blobs.has(update.target.digest))
+            return refuse(400, 'artifact_blob_missing')
+        } else {
+          const held = results.get(update.target.resultId)
+          if (!held || !blobs.has(update.target.contentDigest))
+            return refuse(400, 'artifact_result_missing')
+        }
+        const existing = sourceHeads.get(update.headId)
+        if (existing) {
+          if (update.expectedRevision !== existing.revision)
+            return refuse(409, 'artifact_source_head_conflict')
+        } else if (
+          update.expectedRevision !== undefined &&
+          update.expectedRevision !== '0'
+        ) {
+          return refuse(409, 'artifact_source_head_conflict')
+        }
+        const nextRevision = existing ? String(Number(existing.revision) + 1) : '1'
+        const saved: ArtifactSourceHead = {
+          schema: ARTIFACT_SOURCE_HEAD_SCHEMA,
+          headId: update.headId,
+          revision: nextRevision,
+          target: update.target,
+          mediaType: update.mediaType,
+          ...(update.runId !== undefined && { runId: update.runId }),
+          updatedBy: 'test-principal',
+          updatedAtMs: String(Date.now()),
+          retired: Boolean(update.retired),
+        }
+        sourceHeads.set(update.headId, saved)
+        emitHeadEvent(saved)
+        return ok(saved)
       }
       case 'POST runs': {
         const text = JSON.stringify(body)
@@ -131,9 +275,12 @@ export function backend(
     blobs,
     chunks,
     runs,
+    sourceHeads,
+    eventSource,
     log,
     store: artifactStore({
       request,
+      eventSource,
       csrf: async (fresh) => {
         if (fresh) token = 'current'
         return token

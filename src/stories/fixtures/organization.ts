@@ -63,9 +63,27 @@ export function organizationFixture(now: number): Organization {
     text: 'Filed Python SDK in Theorem',
     why: 'It adds a Python client for the Theorem chat routes, and the conversation names this repository.',
     trigger: 'first_message',
+    evidence: {
+      messageIds: ['sdk-draft'],
+      inputChars: 420,
+      model: 'anthropic/claude-sonnet-4-5',
+    },
     reversible: true,
   }
   const others: OrganizeEvent[] = [
+    {
+      ...filed,
+      eventId: 'event-filed-gallery',
+      atMs: now - 30_000,
+      threadId: 'thread-app-gallery',
+      threadTitle: 'App gallery layout',
+      text: 'Filed App gallery layout in Theorem',
+      evidence: {
+        messageIds: ['message-answer'],
+        inputChars: 680,
+        model: 'google/gemini-2.5-pro',
+      },
+    },
     {
       ...filed,
       eventId: 'event-filed-loop',
@@ -73,6 +91,24 @@ export function organizationFixture(now: number): Organization {
       threadId: 'thread-learning-loop',
       threadTitle: 'PR learning loop',
       text: 'Filed PR learning loop in Theorem',
+      evidence: {
+        messageIds: ['loop-1'],
+        inputChars: 310,
+        model: 'anthropic/claude-sonnet-4-5',
+      },
+    },
+    {
+      ...filed,
+      eventId: 'event-filed-graph',
+      atMs: now - 48_000,
+      threadId: 'thread-graph-memory',
+      threadTitle: 'Graph memory',
+      text: 'Filed Graph memory in Theorem',
+      evidence: {
+        messageIds: ['graph-1'],
+        inputChars: 510,
+        model: 'openai/gpt-5',
+      },
     },
     {
       ...filed,

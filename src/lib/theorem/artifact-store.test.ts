@@ -21,6 +21,7 @@ import {
   chunkBytes,
 } from './artifact-store'
 import type {
+  ArtifactSourceHeadEvent,
   ArtifactStore,
   ChunkObservation,
   TraceChunk,
@@ -551,4 +552,107 @@ test('a refusal that is not JSON keeps the backend\u2019s own words', async () =
     code: 'http_422',
     message: reason,
   })
+})
+
+test('blobs above 1 MiB stream raw binary up to 5 MiB with SHA-256 verification and source-head SSE push', async () => {
+  const fake = backend()
+  const payload = new Uint8Array(1_500_000)
+  for (let i = 0; i < payload.length; i++) payload[i] = (i * 31) & 0xff
+  const stored = await fake.store.putBlob(payload)
+  expect(Number(stored.bytes)).toBe(payload.length)
+  expect(fake.log).toContain('POST blobs/raw')
+  expect(fake.log).not.toContain('POST blobs')
+
+  const roundtripped = await fake.store.blobRaw(stored.digest)
+  expect(roundtripped.byteLength).toBe(payload.length)
+  expect(await digestBytes(roundtripped)).toBe(stored.digest)
+
+  // Scoped mutable source-head CAS + SSE push
+  const events: Array<{ type: string; revision?: string; retired?: boolean }> =
+    []
+  const head1 = await fake.store.putSourceHead({
+    headId: 'telemetry/latest',
+    target: { kind: 'blob', digest: stored.digest },
+    mediaType: 'application/octet-stream',
+  })
+  expect(head1.revision).toBe('1')
+  const unsub = fake.store.subscribeSourceHead('telemetry/latest', (event) => {
+    if (event.type === 'resync') {
+      events.push({ type: 'resync' })
+    } else {
+      events.push({
+        type: event.type,
+        revision: event.head.revision,
+        retired: event.head.retired,
+      })
+    }
+  })
+  const small = new TextEncoder().encode('{"v":2}')
+  const stored2 = await fake.store.putBlobRaw(small)
+  const head2 = await fake.store.putSourceHead({
+    headId: 'telemetry/latest',
+    expectedRevision: head1.revision,
+    target: { kind: 'blob', digest: stored2.digest },
+    mediaType: 'application/json',
+  })
+  expect(head2.revision).toBe('2')
+  // Stale expectedRevision fails with 409 conflict
+  await expect(
+    fake.store.putSourceHead({
+      headId: 'telemetry/latest',
+      expectedRevision: head1.revision,
+      target: { kind: 'blob', digest: stored2.digest },
+      mediaType: 'application/json',
+    }),
+  ).rejects.toMatchObject({ status: 409, code: 'artifact_source_head_conflict' })
+  // Retirement emits retired SSE event
+  const head3 = await fake.store.putSourceHead({
+    headId: 'telemetry/latest',
+    expectedRevision: head2.revision,
+    target: { kind: 'blob', digest: stored2.digest },
+    mediaType: 'application/json',
+    retired: true,
+  })
+  expect(head3.retired).toBe(true)
+  expect(events).toContainEqual({
+    type: 'updated',
+    revision: '2',
+    retired: false,
+  })
+  expect(events).toContainEqual({
+    type: 'retired',
+    revision: '3',
+    retired: true,
+  })
+  unsub()
+
+  // Fatal EventSource close (readyState === 2, e.g. HTTP 403) triggers resync while transient CONNECTING (0) does not.
+  const errListeners = new Map<string, Set<(event: MessageEvent) => void>>()
+  let state = 0
+  const customStore = artifactStore({
+    eventSource: () => ({
+      get readyState() {
+        return state
+      },
+      addEventListener(type, fn) {
+        const set = errListeners.get(type) ?? new Set()
+        set.add(fn)
+        errListeners.set(type, set)
+      },
+      removeEventListener(type, fn) {
+        errListeners.get(type)?.delete(fn)
+      },
+      close() {},
+    }),
+  })
+  const resyncEvents: ArtifactSourceHeadEvent[] = []
+  const unsubErr = customStore.subscribeSourceHead('telemetry/latest', (ev) =>
+    resyncEvents.push(ev),
+  )
+  for (const fn of errListeners.get('error') ?? []) fn({} as MessageEvent)
+  expect(resyncEvents).toHaveLength(0)
+  state = 2
+  for (const fn of errListeners.get('error') ?? []) fn({} as MessageEvent)
+  expect(resyncEvents).toEqual([{ type: 'resync' }])
+  unsubErr()
 })

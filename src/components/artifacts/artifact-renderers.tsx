@@ -5,8 +5,10 @@
 // representation with no mounted renderer gets the Theorem card, which says
 // what the artifact is and shows its fallbackText.
 import {
+  Suspense,
   createElement,
   isValidElement,
+  lazy,
   useContext,
   useEffect,
   useMemo,
@@ -33,6 +35,7 @@ import { DocumentCard } from './document-card'
 import { AppRevision } from './app-history'
 import { NotebookArtifact, NotebookRuntime } from './notebook-artifact'
 import { OpenUIArtifact } from './openui/renderer'
+import { LiveMixedArtifact } from './live-mixed-artifact'
 import {
   SceneFromElsewhere,
   SceneInConversation,
@@ -308,6 +311,36 @@ const SceneArtifact: FC<RendererProps> = ({ artifact }) => {
   )
 }
 
+const LiveMixedArtifactRenderer: FC<RendererProps> = ({ artifact }) => (
+  <LiveMixedArtifact
+    artifactId={artifact.artifactId}
+    initialWire={artifact.mixedArtifact}
+    title={artifact.title}
+    inPanel
+  />
+)
+
+const LazyOutputFrameArtifact = lazy(() =>
+  import('./output-frame-renderer').then((m) => ({
+    default: m.OutputFrameArtifact,
+  })),
+)
+
+const OutputArtifact: FC<RendererProps> = (props) => (
+  <Suspense
+    fallback={
+      <div
+        role="status"
+        className="rounded-lg border border-separator bg-raised px-3 py-2 text-xs text-ink-muted"
+      >
+        Loading interactive output…
+      </div>
+    }
+  >
+    <LazyOutputFrameArtifact {...props} />
+  </Suspense>
+)
+
 mountRenderers(
   {
     'theorem-document.reply': DocumentCard,
@@ -324,6 +357,8 @@ mountRenderers(
     'theorem-openui': OpenUIArtifact,
     'theorem-scene.reply': SceneReplyArtifact,
     'theorem-scene': SceneArtifact,
+    'theorem-mixed-artifact': LiveMixedArtifactRenderer,
+    'theorem-output': OutputArtifact,
   },
   {
     // A notebook carries its own line of status, Ask and Open, so the reply
@@ -334,6 +369,7 @@ mountRenderers(
       'theorem-graph',
       'theorem-observable',
       'theorem-marimo',
+      'theorem-mixed-artifact',
     ],
     cards: ['theorem-document.reply'],
     fills: ['theorem-scene'],

@@ -35,6 +35,7 @@ import {
   suspendGrant,
 } from '@/lib/program/api'
 import { useProgramDoc } from '@/lib/program/store'
+import { formatDisplayLabel } from '@/lib/program/parameters'
 import { Choice, Labeled, Section, ToolError } from './section'
 
 const POLL_MS = 15_000
@@ -80,7 +81,12 @@ function TriggerFacts({ state }: { state: TriggerState }) {
           label="Last run"
           value={
             last
-              ? [last.status, when(last.at_ms)].filter(Boolean).join(', ')
+              ? [
+                  last.status ? formatDisplayLabel(last.status) : undefined,
+                  when(last.at_ms),
+                ]
+                  .filter(Boolean)
+                  .join(', ')
               : undefined
           }
         />
@@ -274,8 +280,11 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
           <p key={disclosure.id}>{disclosure.text}</p>
         ))}
         <dl className="flex flex-col gap-1">
-          <Fact label="Risk" value={proposal.risk_tier} />
-          <Fact label="Reversibility" value={proposal.reversibility} />
+          <Fact label="Risk" value={formatDisplayLabel(proposal.risk_tier)} />
+          <Fact
+            label="Reversibility"
+            value={formatDisplayLabel(proposal.reversibility)}
+          />
           <Fact label="Offer expires" value={when(proposal.expires_at_ms)} />
         </dl>
         <ToolError error={approve.error ?? dismiss.error} />

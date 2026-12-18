@@ -1,0 +1,293 @@
+import { describe, expect, test } from 'bun:test'
+import { digestBytes } from '../blocks/artifact-runtime'
+import {
+  createLiveAfmModel,
+  extractBinaryBuffersFromPatch,
+  injectBinaryBuffersIntoState,
+} from './live-comm-protocol'
+import { createLiveKernelCommClient } from './live-comm-client'
+import type { NotebookCommSnapshot } from './live-comm-protocol'
+
+const enc = new TextEncoder()
+
+async function sha256Prefixed(bytes: Uint8Array): Promise<string> {
+  return digestBytes(bytes)
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (const b of bytes) binary += String.fromCharCode(b)
+  return btoa(binary)
+}
+
+describe('live AFM comm protocol and model', () => {
+  test('extracts TypedArray/DataView/ArrayBuffer leaves into bufferPaths and rehydrates as DataViews', () => {
+    const backing = new Uint8Array([99, 10, 20, 30, 40, 88])
+    const subSlice = backing.subarray(1, 5) // exact 4-byte window [10, 20, 30, 40]
+    const floats = new Float32Array([1.5, -2.5])
+
+    const extracted = extractBinaryBuffersFromPatch({
+      count: 7,
+      slice: subSlice,
+      nested: { weights: [floats] },
+    })
+
+    expect(extracted.jsonPatch).toEqual({
+      count: 7,
+      slice: null,
+      nested: { weights: [null] },
+    })
+    expect(extracted.bufferPaths).toEqual([
+      ['slice'],
+      ['nested', 'weights', 0],
+    ])
+    expect(extracted.buffers).toHaveLength(2)
+    expect([...new Uint8Array(extracted.buffers[0]!)]).toEqual([10, 20, 30, 40])
+    expect(extracted.buffers[1]!.byteLength).toBe(8)
+
+    const hydrated = injectBinaryBuffersIntoState(
+      { count: 1, ...extracted.jsonPatch },
+      extracted.buffers,
+      extracted.bufferPaths,
+    )
+    expect(hydrated.changedKeys).toEqual(['slice', 'nested'])
+    const sliceView = hydrated.state.slice as DataView
+    expect(sliceView).toBeInstanceOf(DataView)
+    expect([...new Uint8Array(sliceView.buffer, sliceView.byteOffset, sliceView.byteLength)]).toEqual([
+      10, 20, 30, 40,
+    ])
+    const nestedWeights = (hydrated.state.nested as { weights: Array<DataView> })
+      .weights
+    expect(nestedWeights[0]).toBeInstanceOf(DataView)
+    expect(nestedWeights[0]!.getFloat32(0, true)).toBe(1.5)
+    expect(nestedWeights[0]!.getFloat32(4, true)).toBe(-2.5)
+  })
+
+  test('live AFM model batches save_changes(), delivers msg:custom DataViews, and fails closed when comm closes', () => {
+    const saved: Array<{
+      patch: Record<string, unknown>
+      buffers: Array<ArrayBuffer>
+      bufferPaths: Array<Array<string | number>>
+    }> = []
+    const customs: Array<{ content: unknown; buffers: Array<ArrayBuffer> }> = []
+
+    const model = createLiveAfmModel({
+      initialState: { count: 0, doubled: 0 },
+      onSaveChanges: (payload) => saved.push(payload),
+      onCustomSend: (content, buffers) => customs.push({ content, buffers }),
+    })
+
+    const changes: Array<string> = []
+    model.on('change:count', () => changes.push(`count=${String(model.get('count'))}`))
+    model.on('change:doubled', () =>
+      changes.push(`doubled=${String(model.get('doubled'))}`),
+    )
+    model.on('change', () => changes.push('any'))
+
+    // Local set fires listeners immediately, does not transmit until save_changes()
+    model.set('count', 3)
+    model.set('payload', new Uint8Array([7, 8, 9]))
+    expect(saved).toHaveLength(0)
+    expect(changes).toEqual(['count=3', 'any', 'any'])
+
+    model.save_changes()
+    expect(saved).toHaveLength(1)
+    expect(saved[0]!.patch).toEqual({ count: 3, payload: null })
+    expect(saved[0]!.bufferPaths).toEqual([['payload']])
+    expect([...new Uint8Array(saved[0]!.buffers[0]!)]).toEqual([7, 8, 9])
+
+    // Second save_changes() with no new dirty keys is a no-op
+    model.save_changes()
+    expect(saved).toHaveLength(1)
+
+    // Remote update from kernel updates model + DataView without marking keys dirty
+    const remoteBuf = new Uint8Array([1, 2, 3, 4]).buffer
+    model.applyRemoteUpdate({ doubled: 6, kernelBin: null }, [remoteBuf], [
+      ['kernelBin'],
+    ])
+    expect(model.get('doubled')).toBe(6)
+    expect(model.get('kernelBin')).toBeInstanceOf(DataView)
+    model.save_changes()
+    expect(saved).toHaveLength(1)
+
+    // Custom message roundtrip with sub-sliced TypedArray
+    const raw = new Uint8Array([0, 42, 43, 0])
+    const receivedCustom: Array<{ msg: unknown; bytes: Array<number> }> = []
+    model.on('msg:custom', ((msg: unknown, bufs?: Array<DataView>) => {
+      const dv = bufs?.[0]
+      receivedCustom.push({
+        msg,
+        bytes: dv
+          ? [...new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)]
+          : [],
+      })
+    }) as never)
+
+    model.send({ op: 'ping' }, undefined, [raw.subarray(1, 3)])
+    expect(customs).toHaveLength(1)
+    expect(customs[0]!.content).toEqual({ op: 'ping' })
+    expect([...new Uint8Array(customs[0]!.buffers[0]!)]).toEqual([42, 43])
+
+    model.deliverCustomMessage({ op: 'pong' }, [new Uint8Array([9, 8]).buffer])
+    expect(receivedCustom).toEqual([{ msg: { op: 'pong' }, bytes: [9, 8] }])
+
+    // Once closed or superseded, save_changes() and send() fail closed (never pretend to sync)
+    model.markClosed('Lease superseded by newer kernel runner (409)')
+    expect(() => {
+      model.set('count', 99)
+      model.save_changes()
+    }).toThrow(/superseded|closed/i)
+    expect(() => model.send({ op: 'after-close' })).toThrow(/superseded|closed/i)
+  })
+})
+
+describe('LiveKernelCommClient host transport', () => {
+  test('debounces scalar state updates (50ms), suppresses 500ms self-echoes, resolves ArtifactStore blobs, and surfaces 409 lease supersession', async () => {
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = []
+    const blobBytes = enc.encode('binary-tensor-payload-from-kernel')
+    const blobDigest = await sha256Prefixed(blobBytes)
+
+    let nextStatus = 200
+    const initialComm: NotebookCommSnapshot = {
+      commId: 'comm-1',
+      targetName: 'jupyter.widget',
+      modelModule: 'anywidget',
+      modelName: 'AnyModel',
+      seq: 1,
+      state: { count: 0, doubled: 0 },
+      bufferPaths: [],
+      buffers: [],
+      closed: false,
+    }
+
+    const remoteUpdates: Array<{
+      delta: Record<string, unknown>
+      buffers: Array<ArrayBuffer>
+      bufferPaths: Array<Array<string | number>>
+    }> = []
+    const remoteCustoms: Array<{
+      content: unknown
+      buffers: Array<ArrayBuffer>
+    }> = []
+    const statuses: Array<string> = []
+
+    const client = createLiveKernelCommClient({
+      notebookId: 'nb-1',
+      sessionId: 'sess-1',
+      commId: 'comm-1',
+      leaseEpoch: 3,
+      debounceMs: 25,
+      echoGraceMs: 500,
+      fetchFn: async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >
+        requests.push({ url, body })
+        if (nextStatus === 409) {
+          return Response.json(
+            {
+              code: 'artifact_outputs_superseded',
+              detail: 'Kernel lease epoch 3 superseded by epoch 4',
+            },
+            { status: 409 },
+          )
+        }
+        if (body.action === 'update') {
+          const delta = (body.stateDelta ?? {}) as Record<string, unknown>
+          const count = typeof delta.count === 'number' ? delta.count : 0
+          return Response.json({
+            comm: {
+              ...initialComm,
+              state: { ...initialComm.state, ...delta, doubled: count * 2 },
+            },
+            // Echoes count (should be suppressed by echoGraceMs) + derived doubled (must arrive!) + blob-backed buffer
+            stateDelta: { count, doubled: count * 2, tensor: null },
+            bufferPaths: [['tensor']],
+            buffers: [
+              {
+                digest: blobDigest,
+                bytes: blobBytes.byteLength,
+                mediaType: 'application/octet-stream',
+              },
+            ],
+            customMessages: [],
+            commsHeads: ['head-2'],
+          })
+        }
+        if (body.action === 'custom') {
+          return Response.json({
+            comm: initialComm,
+            customMessages: [
+              {
+                content: { reply: 'ack', sent: body.content },
+                buffers: [
+                  {
+                    digest: await sha256Prefixed(new Uint8Array([5, 6, 7])),
+                    bytes: 3,
+                    base64: toBase64(new Uint8Array([5, 6, 7])),
+                  },
+                ],
+              },
+            ],
+            commsHeads: ['head-2'],
+          })
+        }
+        return Response.json({ closed: true, commsHeads: ['head-3'] })
+      },
+      mutateFn: async (run) =>
+        run({
+          'X-CSRF-Token': 'csrf-1',
+          'Idempotency-Key': 'idem-1',
+        }),
+      readBlobBytes: async (digest) => {
+        if (digest !== blobDigest) throw new Error(`unexpected digest ${digest}`)
+        return blobBytes
+      },
+      onRemoteUpdate: (delta, buffers, bufferPaths) =>
+        remoteUpdates.push({ delta, buffers, bufferPaths }),
+      onRemoteCustom: (content, buffers) =>
+        remoteCustoms.push({ content, buffers }),
+      onStatusChange: (status) => statuses.push(`${status.state}:${status.reason ?? ''}`),
+    })
+
+    // Rapid scalar writes coalesce into 1 HTTP POST
+    client.queueStateUpdate({ count: 1, label: 'a' }, [], [])
+    client.queueStateUpdate({ count: 5 }, [], [])
+    expect(requests).toHaveLength(0)
+
+    await new Promise((r) => setTimeout(r, 60))
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.body.leaseEpoch).toBe(3)
+    expect(requests[0]!.body.stateDelta).toEqual({ count: 5, label: 'a' })
+
+    // Echoed `count: 5` was suppressed, while Python-computed `doubled: 10` and blob-backed `tensor` arrived!
+    expect(remoteUpdates).toHaveLength(1)
+    expect(remoteUpdates[0]!.delta).toEqual({ doubled: 10, tensor: null })
+    expect(remoteUpdates[0]!.bufferPaths).toEqual([['tensor']])
+    expect(new TextDecoder().decode(remoteUpdates[0]!.buffers[0])).toBe(
+      'binary-tensor-payload-from-kernel',
+    )
+
+    // Custom message roundtrip
+    await client.sendCustom({ cmd: 'compute' }, [new Uint8Array([1, 2]).buffer])
+    expect(requests).toHaveLength(2)
+    expect(requests[1]!.body.action).toBe('custom')
+    expect(remoteCustoms).toHaveLength(1)
+    expect(remoteCustoms[0]!.content).toEqual({
+      reply: 'ack',
+      sent: { cmd: 'compute' },
+    })
+    expect([...new Uint8Array(remoteCustoms[0]!.buffers[0]!)]).toEqual([5, 6, 7])
+
+    // Lease supersession (409) transitions client to `superseded` immediately
+    nextStatus = 409
+    await expect(
+      client.sendCustom({ cmd: 'stale-runner-write' }, []),
+    ).rejects.toThrow(/superseded|409/i)
+    expect(statuses.some((s) => s.startsWith('superseded:'))).toBe(true)
+
+    client.dispose()
+  })
+})

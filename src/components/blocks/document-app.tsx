@@ -1,6 +1,7 @@
 // Reuse the HTML App sandbox, CodeMirror source editor, and native document owner.
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -9,6 +10,10 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
+import { QueryClientContext } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
+import { useArtifactView } from '@/components/artifacts/artifact-view'
+import { useShell } from '@/components/shell/shell-state'
 import { SavedReceipts } from '@/components/artifacts/saved-receipts'
 import { askAbout } from '@/components/chat/composer-references'
 import {
@@ -33,15 +38,40 @@ import {
 import type { AppProblem } from '@/lib/blocks/app-source'
 import { traceFrameError } from '@/lib/blocks/app-trace'
 import { documentAppHost, useDocumentReplica } from '@/lib/blocks/document-app'
-import * as hosted from '@/lib/blocks/hosted-app'
-import { trackRunningApp } from '@/lib/blocks/running-apps'
+import * as hostedApp from '@/lib/blocks/hosted-app'
+import { useReciprocalControl } from '@/lib/blocks/reciprocal-control'
+import { runningApp, trackRunningApp } from '@/lib/blocks/running-apps'
 import type { AppDossier } from '@/lib/blocks/bridge'
+import { call } from '@/lib/blocks/sandbox/protocol'
 import type {
   AppSelection,
   DossierState,
   FrameError,
+  SandboxExperimentInput,
+  SandboxExperimentRecord,
+  SandboxMethods,
+  SandboxObservation,
 } from '@/lib/blocks/sandbox/protocol'
 import { describeError, mutate, theorem } from '@/lib/theorem/client'
+import {
+  listThreadExperiments,
+  listThreadHypotheses,
+  placeResourceOnThread,
+  recordEnvironmentObservation,
+  recordThreadExperiments,
+  startActivityFromResource,
+  updateHypothesis,
+  xanaduKeys,
+} from '@/lib/theorem/xanadu'
+import type {
+  ExecutableHypothesisRecord,
+  HypothesisStance,
+  ObservationStratum,
+  QuantitativeEvidenceEnvelope,
+  ResourceLocationRecord,
+} from '@/lib/theorem/xanadu'
+import { useXanaduDock } from '@/lib/theorem/xanadu-dock'
+import { useXanaduInstrumentLinks } from '@/lib/theorem/xanadu-instruments'
 import { appDocumentFor } from '@/lib/theorem/apps'
 import {
   APP_PENDING_CONTEXT_MESSAGE,
@@ -94,6 +124,79 @@ export type AppRunReport = {
   failed: boolean
   /** The frame runs the saved revision's own source. */
   current?: boolean
+  /** Standby state handoff aborted due to conflict or incompatible migration. */
+  handoffConflict?: string
+}
+
+function defaultObservationStratum(
+  observation: SandboxObservation,
+): ObservationStratum {
+  if (observation.stratum) return observation.stratum
+  switch (observation.kind) {
+    case 'selection':
+      return 'human_interaction'
+    case 'constraint_violation':
+      return 'computational_result'
+    case 'finding_preserved':
+      return observation.evidence
+        ? 'computational_result'
+        : 'committed_state_change'
+    case 'peer_evidence':
+      return 'intellectual_interpretation'
+    case 'parameter_change':
+    case 'instrument_linked':
+      return 'committed_state_change'
+  }
+}
+
+function buildQuantitativeEvidence(
+  source: ResourceLocationRecord,
+  sourceDigest: string | undefined,
+  observation?: SandboxObservation,
+  statePayload?: Record<string, unknown>,
+  hypothesisEvaluation?: {
+    hypothesisId: string
+    stance: HypothesisStance
+    note?: string
+  },
+): QuantitativeEvidenceEnvelope | undefined {
+  const obsEvidence = observation?.evidence
+  const evalEntry =
+    hypothesisEvaluation ??
+    (obsEvidence?.hypothesisId && obsEvidence.stance
+      ? {
+          hypothesisId: obsEvidence.hypothesisId,
+          stance: obsEvidence.stance,
+          ...(obsEvidence.note !== undefined ? { note: obsEvidence.note } : {}),
+        }
+      : undefined)
+  const inputSnapshot = obsEvidence?.inputSnapshot ?? statePayload
+  const hasAny =
+    Boolean(obsEvidence) ||
+    Boolean(inputSnapshot && Object.keys(inputSnapshot).length > 0) ||
+    Boolean(evalEntry) ||
+    Boolean(sourceDigest)
+  if (!hasAny) return undefined
+  return {
+    ...(sourceDigest
+      ? {
+          programRevision: {
+            location: source,
+            sourceDigest,
+          },
+        }
+      : {}),
+    ...(inputSnapshot !== undefined ? { inputSnapshot } : {}),
+    ...(obsEvidence?.runReference !== undefined
+      ? { runReference: obsEvidence.runReference }
+      : {}),
+    ...(obsEvidence?.units !== undefined ? { units: obsEvidence.units } : {}),
+    ...(obsEvidence?.assumptions !== undefined
+      ? { assumptions: obsEvidence.assumptions }
+      : {}),
+    ...(obsEvidence?.result !== undefined ? { result: obsEvidence.result } : {}),
+    ...(evalEntry ? { hypothesisEvaluation: evalEntry } : {}),
+  }
 }
 
 function errorText(error: unknown): string {
@@ -135,7 +238,7 @@ function useHostedPreview(snapshot: AppSnapshot, ready: Promise<void> | undefine
   useEffect(() => {
     if (!ready) return
     let active = true
-    void Promise.all([hosted.hostedAppDocument(html), ready]).then(
+    void Promise.all([hostedApp.hostedAppDocument(html), ready]).then(
       ([page]) => {
         if (!active) return
         const src = URL.createObjectURL(new Blob([page], { type: 'text/html' }))
@@ -233,6 +336,9 @@ function AppPreview({
   app,
   snapshot,
   onSelection,
+  onObservation,
+  onRecordExperiments,
+  onListExperiments,
   dossier,
   displayedRef,
   onStart,
@@ -244,6 +350,13 @@ function AppPreview({
   app: AppDocument
   snapshot: AppSnapshot
   onSelection: (value: AppSelectionContext | undefined) => void
+  onObservation?: (observation: SandboxObservation) => boolean | void | Promise<boolean | void>
+  onRecordExperiments?: (
+    entries: Array<SandboxExperimentInput>,
+  ) => number | Promise<number>
+  onListExperiments?: () =>
+    | Array<SandboxExperimentRecord>
+    | Promise<Array<SandboxExperimentRecord>>
   dossier: AppDossier
   displayedRef: { current: Displayed }
   /** Called each time a frame starts the App: its startup runs. */
@@ -261,6 +374,7 @@ function AppPreview({
   const { shown } = preview
   const [swapStatus, setSwapStatus] = useState<SwapStatusSnapshot>()
   const [standbyFailure, setStandbyFailure] = useState<StandbyFailure>()
+  const [handoffConflict, setHandoffConflict] = useState<string>()
   const postedActivations = useRef(new Set<string>())
   const activeRunId = useAuiState((s) => {
     const thread = s.optional.thread
@@ -280,6 +394,7 @@ function AppPreview({
   const handleActivated = useCallback(
     (receipt: VisibleActivationReceipt) => {
       setStandbyFailure(undefined)
+      setHandoffConflict(undefined)
       const runId = activeRunIdRef.current
       if (!runId || !receipt.documentId || !receipt.sourceRevision) return
       const key = `${runId}:${receipt.documentId}:${receipt.sourceRevision}:${receipt.visibleActive ? 'v' : 'h'}`
@@ -300,6 +415,9 @@ function AppPreview({
   )
   const handleStandbyFailed = useCallback((failure: StandbyFailure) => {
     setStandbyFailure(failure)
+  }, [])
+  const handleSwapAborted = useCallback((failure: StandbyFailure) => {
+    setHandoffConflict(failure.reason)
   }, [])
   // What a question names: the revision running, not merely the latest saved.
   useEffect(() => {
@@ -328,16 +446,17 @@ function AppPreview({
       building: (!runsCurrent && !failedBuild) || Boolean(swapStatus?.preparing),
       failed: !runsCurrent && failedBuild,
       current: runsCurrent,
+      ...(handoffConflict ? { handoffConflict } : {}),
     })
-  }, [runningPosition, runsCurrent, failedBuild, swapStatus?.preparing])
+  }, [runningPosition, runsCurrent, failedBuild, swapStatus?.preparing, handoffConflict])
   const start = useRef(onStart)
   useEffect(() => {
     start.current = onStart
   })
   const connected = useCallback(
-    (connection: Parameters<typeof hosted.followTheme>[0]) => {
+    (connection: Parameters<typeof hostedApp.followTheme>[0]) => {
       start.current?.()
-      const unfollow = hosted.followTheme(connection)
+      const unfollow = hostedApp.followTheme(connection)
       const untrack = trackRunningApp(app.documentId, snapshot.title, connection)
       return () => {
         untrack()
@@ -369,7 +488,7 @@ function AppPreview({
   const onError = useCallback(
     (failure: FrameError) => {
       if (!shown) return
-      const problem = traceFrameError(failure, hosted.hostedBuild(shown.page))
+      const problem = traceFrameError(failure, hostedApp.hostedBuild(shown.page))
       setThrown((previous) => {
         const before = previous?.src === shown.src ? previous.problems : []
         const repeat = before.some(
@@ -407,6 +526,9 @@ function AppPreview({
           )
           onSelection(context)
         },
+        ...(onObservation ? { onObservation } : {}),
+        ...(onRecordExperiments ? { onRecordExperiments } : {}),
+        ...(onListExperiments ? { onListExperiments } : {}),
       },
     [
       app,
@@ -415,6 +537,9 @@ function AppPreview({
       state,
       databases,
       onSelection,
+      onObservation,
+      onRecordExperiments,
+      onListExperiments,
       onError,
       dossier,
     ],
@@ -424,7 +549,7 @@ function AppPreview({
   const standbyProblems: Array<AppProblem> = standbyFailure
     ? [
         standbyFailure.error && shown
-          ? traceFrameError(standbyFailure.error, hosted.hostedBuild(shown.page))
+          ? traceFrameError(standbyFailure.error, hostedApp.hostedBuild(shown.page))
           : {
               kind: 'runtime',
               message: standbyFailure.reason,
@@ -474,8 +599,8 @@ function AppPreview({
     </>
   )
   const readinessPolicy = useMemo(
-    () => (shown ? detectExplicitReadinessPolicy(shown.html) : undefined),
-    [shown?.html],
+    () => (shownHtml ? detectExplicitReadinessPolicy(shownHtml) : undefined),
+    [shownHtml],
   )
   // A holder fills the stage: the frame is the whole rectangle, and what the
   // App has to say about itself floats over it rather than shortening it (D2).
@@ -506,6 +631,7 @@ function AppPreview({
           documentId={app.documentId}
           onActivated={handleActivated}
           onStandbyFailed={handleStandbyFailed}
+          onSwapAborted={handleSwapAborted}
           onSwapStatus={setSwapStatus}
           className={fills ? 'absolute inset-0' : undefined}
         />
@@ -692,6 +818,12 @@ function AppToolbar({
   toggle,
   edit,
   about,
+  preserveFinding,
+  preservingFinding = false,
+  startInvestigation,
+  startingInvestigation = false,
+  proactiveWatch,
+  onToggleProactiveWatch,
   selected,
   reload,
   attention,
@@ -708,6 +840,15 @@ function AppToolbar({
   edit: () => void
   /** Left out when the App's conversation is not the one on screen. */
   about?: () => void
+  /** Records a durable `finding_preserved` observation for the active thread. */
+  preserveFinding?: () => void
+  preservingFinding?: boolean
+  /** Originates an investigation directly from this instrument without starting in chat. */
+  startInvestigation?: () => void
+  startingInvestigation?: boolean
+  /** Explicit owner-authorized watch grant permitting proactive discussion on changes. */
+  proactiveWatch?: boolean
+  onToggleProactiveWatch?: () => void
   selected: boolean
   reload: () => void
   /** The source editor is open, with an edit that is not saved. */
@@ -734,13 +875,17 @@ function AppToolbar({
         data-runtime-exclusion=""
         // The frame's end corner, where it stood when the row was in flow: the
         // stack over a filled frame puts it there (D2).
-        className="flex self-end"
+        className="flex items-center gap-1 self-end"
       >
         <AppActions
           running={running}
           toggle={toggle}
           edit={edit}
           about={about}
+          preserveFinding={preserveFinding}
+          startInvestigation={startInvestigation}
+          proactiveWatch={proactiveWatch}
+          onToggleProactiveWatch={onToggleProactiveWatch}
           selected={selected}
           reload={reload}
           pending={Boolean(snapshot.pendingState)}
@@ -774,6 +919,39 @@ function AppToolbar({
           {selected ? 'Ask about selection' : 'Ask about this App'}
         </Button>
       )}
+      {startInvestigation && (
+        <Button
+          size="xs"
+          variant="ghost"
+          data-action="start-investigation-from-resource"
+          onClick={startInvestigation}
+          disabled={snapshot.pendingState || startingInvestigation}
+        >
+          {startingInvestigation ? 'Starting…' : 'Start investigation'}
+        </Button>
+      )}
+      {preserveFinding && (
+        <Button
+          size="xs"
+          variant="ghost"
+          data-action="preserve-finding"
+          onClick={preserveFinding}
+          disabled={snapshot.pendingState || preservingFinding}
+        >
+          {preservingFinding ? 'Preserving…' : 'Preserve finding'}
+        </Button>
+      )}
+      {onToggleProactiveWatch && (
+        <Button
+          size="xs"
+          variant={proactiveWatch ? 'secondary' : 'ghost'}
+          data-action="toggle-proactive-watch"
+          aria-pressed={Boolean(proactiveWatch)}
+          onClick={onToggleProactiveWatch}
+        >
+          {proactiveWatch ? 'Auto-discuss: on' : 'Auto-discuss changes'}
+        </Button>
+      )}
       <Button size="xs" variant="ghost" onClick={reload}>
         Reload
       </Button>
@@ -793,6 +971,10 @@ function AppActions({
   toggle,
   edit,
   about,
+  preserveFinding,
+  startInvestigation,
+  proactiveWatch,
+  onToggleProactiveWatch,
   selected,
   reload,
   pending,
@@ -802,6 +984,10 @@ function AppActions({
   toggle: () => void
   edit: () => void
   about?: () => void
+  preserveFinding?: () => void
+  startInvestigation?: () => void
+  proactiveWatch?: boolean
+  onToggleProactiveWatch?: () => void
   selected: boolean
   reload: () => void
   pending: boolean
@@ -821,6 +1007,23 @@ function AppActions({
         {about && (
           <MenuItem disabled={pending} onClick={about}>
             {selected ? 'Ask about selection' : 'Ask about this App'}
+          </MenuItem>
+        )}
+        {startInvestigation && (
+          <MenuItem disabled={pending} onClick={startInvestigation}>
+            Start investigation
+          </MenuItem>
+        )}
+        {preserveFinding && (
+          <MenuItem disabled={pending} onClick={preserveFinding}>
+            Preserve finding
+          </MenuItem>
+        )}
+        {onToggleProactiveWatch && (
+          <MenuItem onClick={onToggleProactiveWatch}>
+            {proactiveWatch
+              ? 'Auto-discuss changes (on)'
+              : 'Auto-discuss changes'}
           </MenuItem>
         )}
         <MenuItem onClick={reload}>Reload</MenuItem>
@@ -868,6 +1071,100 @@ function useAppSelection(app: AppDocument) {
 const NO_MESSAGES: ReadonlyArray<ConversationMessage> = []
 const CLOSED: DossierState = { available: false, running: false, messages: [] }
 
+type DossierHostContext = {
+  aui: ReturnType<typeof useAui>
+  openSource: (reveal: { file: string; line: number }) => void
+  running: boolean
+  conversation: string | undefined
+  elsewhere: boolean
+}
+
+function createDossierStore(
+  app: AppDocument,
+  displayedRef: { current: Displayed },
+) {
+  let state = CLOSED
+  let said = JSON.stringify(state)
+  let hostContext: DossierHostContext | undefined
+  const listeners = new Set<(next: DossierState) => void>()
+  const send = (question: Omit<Queued, 'id' | 'failed'>) => {
+    const current = hostContext
+    if (!current || current.elsewhere)
+      throw new Error('This App’s conversation is not the one open.')
+    const { thread } = current.aui
+    if (!thread.source)
+      throw new Error('This App is not shown in a conversation.')
+    if (question.conversation !== current.conversation)
+      throw new Error('The conversation it was asked in is no longer the one open.')
+    const { running: revision, binding } = question.asked
+    thread.append({
+      role: 'user',
+      content: [{ type: 'text', text: question.text }],
+      metadata: {
+        custom: {
+          [DOSSIER_METADATA]: {
+            documentId: question.documentId,
+            ...(binding.subject && { subject: binding.subject }),
+          },
+        },
+      },
+      runConfig: {
+        custom: {
+          theoremContextReferences: [
+            dossierReference(revision, withOperations(question.context, revision.html), binding),
+          ],
+        },
+      },
+    })
+  }
+  return {
+    setHostContext(next: DossierHostContext) {
+      hostContext = next
+    },
+    set(next: DossierState) {
+      const saying = JSON.stringify(next)
+      if (saying === said) return
+      state = next
+      said = saying
+      for (const listener of listeners) listener(next)
+    },
+    state: () => state,
+    subscribe(listener: (next: DossierState) => void) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    send,
+    async ask(text: string, context: Record<string, unknown>) {
+      const current = hostContext
+      if (!current || current.elsewhere)
+        throw new Error('This App’s conversation is not the one open.')
+      // Captured now: a later build or selection does not change what was asked about.
+      // A revision saved while it waits is not the one it was asked about.
+      const question: Omit<Queued, 'id' | 'failed'> = {
+        text,
+        context,
+        asked: questionBinding({ ...displayedRef.current }, app.getSnapshot(), context),
+        conversation: current.conversation,
+        documentId: app.documentId,
+      }
+      if (!current.aui.thread.source)
+        throw new Error('This App is not shown in a conversation.')
+      if (current.running) {
+        hold({ id: `queued:${crypto.randomUUID()}`, ...question })
+        return
+      }
+      send(question)
+    },
+    source(name: string) {
+      const current = app.getSnapshot()
+      const files = current && editableFiles(current.html)
+      const place = files ? sourceOf(files, name) : undefined
+      if (place) hostContext?.openSource(place)
+      return Boolean(place)
+    },
+  }
+}
+
 /**
  * The page's conversation as an App's dossier reaches it: one conversation,
  * whichever part of the App a question is asked from. A question goes to the
@@ -894,90 +1191,14 @@ function useAppDossier(
   const messages = useAuiState(
     (s) => s.optional.thread?.messages ?? NO_MESSAGES,
   ) as ReadonlyArray<ConversationMessage>
-  const latest = useRef({ aui, openSource, running, conversation, elsewhere })
-  useEffect(() => {
-    latest.current = { aui, openSource, running, conversation, elsewhere }
-  })
-  // What this App is holding in this conversation, from the queue's store: a
-  // revision flip unmounts this view and mounts the next, and the questions
-  // still waiting come with it.
   const held = useQueued(conversation, app.documentId)
-  const dossier = useMemo(() => {
-    let state = CLOSED
-    let said = JSON.stringify(state)
-    const listeners = new Set<(next: DossierState) => void>()
-    const send = (question: Omit<Queued, 'id' | 'failed'>) => {
-      const { thread } = latest.current.aui
-      if (latest.current.elsewhere)
-        throw new Error('This App’s conversation is not the one open.')
-      if (!thread.source)
-        throw new Error('This App is not shown in a conversation.')
-      if (question.conversation !== latest.current.conversation)
-        throw new Error('The conversation it was asked in is no longer the one open.')
-      const { running: revision, binding } = question.asked
-      thread.append({
-        role: 'user',
-        content: [{ type: 'text', text: question.text }],
-        metadata: {
-          custom: {
-            [DOSSIER_METADATA]: {
-              documentId: question.documentId,
-              ...(binding.subject && { subject: binding.subject }),
-            },
-          },
-        },
-        runConfig: {
-          custom: {
-            theoremContextReferences: [
-              dossierReference(revision, withOperations(question.context, revision.html), binding),
-            ],
-          },
-        },
-      })
-    }
-    return {
-      set(next: DossierState) {
-        const saying = JSON.stringify(next)
-        if (saying === said) return
-        state = next
-        said = saying
-        for (const listener of listeners) listener(next)
-      },
-      state: () => state,
-      subscribe(listener: (next: DossierState) => void) {
-        listeners.add(listener)
-        return () => void listeners.delete(listener)
-      },
-      send,
-      async ask(text: string, context: Record<string, unknown>) {
-        // Captured now: a later build or selection does not change what was asked about.
-        // A revision saved while it waits is not the one it was asked about.
-        const question: Omit<Queued, 'id' | 'failed'> = {
-          text,
-          context,
-          asked: questionBinding({ ...displayedRef.current }, app.getSnapshot(), context),
-          conversation: latest.current.conversation,
-          documentId: app.documentId,
-        }
-        if (latest.current.elsewhere)
-          throw new Error('This App’s conversation is not the one open.')
-        if (!latest.current.aui.thread.source)
-          throw new Error('This App is not shown in a conversation.')
-        if (latest.current.running) {
-          hold({ id: `queued:${crypto.randomUUID()}`, ...question })
-          return
-        }
-        send(question)
-      },
-      source(name: string) {
-        const current = app.getSnapshot()
-        const files = current && editableFiles(current.html)
-        const place = files ? sourceOf(files, name) : undefined
-        if (place) latest.current.openSource(place)
-        return Boolean(place)
-      },
-    }
-  }, [app, displayedRef])
+  const dossier = useMemo(
+    () => createDossierStore(app, displayedRef),
+    [app, displayedRef],
+  )
+  useEffect(() => {
+    dossier.setHostContext({ aui, openSource, running, conversation, elsewhere })
+  })
   // Held questions go, in order, once the turn that was running ends, and
   // only to the conversation each was asked in: one asked elsewhere waits for
   // its conversation to be open again. One that cannot be sent stays, marked
@@ -1042,10 +1263,261 @@ export function DocumentAppView({
   names?: (position: string) => string | undefined
 }) {
   const { snapshot, error, attempt } = useAppSnapshot(app, pinnedPosition)
+  const queryClient = useContext(QueryClientContext)
+  const router = useRouter({ warn: false }) as
+    | ReturnType<typeof useRouter>
+    | undefined
+  const shellProjectId = useShell((s) => s.projectId)
+  const auiThreadId = useAuiState((s) => s.optional.threadListItem?.remoteId)
+  const artifactThreadId = useArtifactView((s) => s.threadId)
+  const activeThreadId = elsewhere ? undefined : (auiThreadId ?? artifactThreadId)
+  const activeThreadIdRef = useRef(activeThreadId)
+  useEffect(() => {
+    activeThreadIdRef.current = activeThreadId
+  }, [activeThreadId])
+  const hasInstrumentLink = useXanaduInstrumentLinks((s) =>
+    Boolean(s.findForDocument(app.documentId, activeThreadId)),
+  )
+  const reciprocalReceipt = useReciprocalControl(
+    (s) => s.receiptsByDocument[app.documentId],
+  )
   const [edit, setEdit] = useState<Edit>()
   const [running, setRunning] = useState(initiallyRunning)
   const [selection, setSelection] = useAppSelection(app)
+  const [latestObservation, setLatestObservation] = useState<SandboxObservation>()
+  const [ownerProactiveWatch, setOwnerProactiveWatch] = useState(false)
+  const ownerProactiveWatchRef = useRef(ownerProactiveWatch)
+  useEffect(() => {
+    ownerProactiveWatchRef.current = ownerProactiveWatch
+  }, [ownerProactiveWatch])
+  const [loadedHypotheses, setLoadedHypotheses] = useState<{
+    threadId: string
+    items: ExecutableHypothesisRecord[]
+  }>({ threadId: '', items: [] })
+  const threadHypotheses = useMemo(
+    () =>
+      activeThreadId && loadedHypotheses.threadId === activeThreadId
+        ? loadedHypotheses.items
+        : [],
+    [activeThreadId, loadedHypotheses],
+  )
+  const [selectedHypothesisId, setSelectedHypothesisId] = useState('')
+  const [selectedHypothesisStance, setSelectedHypothesisStance] =
+    useState<HypothesisStance>('supports')
+  const [preservingFinding, setPreservingFinding] = useState(false)
+  const [startingInvestigation, setStartingInvestigation] = useState(false)
+  const [undoingReciprocal, setUndoingReciprocal] = useState(false)
+  const [preservedReceipt, setPreservedReceipt] = useState<{
+    observationId?: string
+    summary: string
+    state?: Record<string, unknown>
+    revision: string
+    pinned?: boolean
+    evaluatedHypothesisId?: string
+  }>()
+  const recordedReciprocalIdsRef = useRef(new Set<string>())
   const displayedRef = useRef<Displayed>({})
+
+  useEffect(() => {
+    if (!activeThreadId || !queryClient) return
+    let active = true
+    void listThreadHypotheses(activeThreadId)
+      .then((list) => {
+        if (active) setLoadedHypotheses({ threadId: activeThreadId, items: list })
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [activeThreadId, queryClient])
+
+  // Record an attributed committed_state_change observation whenever Theo or a
+  // deterministic program acts on this running App via `app.control` (Spec §2.3).
+  useEffect(() => {
+    if (!reciprocalReceipt || !activeThreadId) return
+    if (recordedReciprocalIdsRef.current.has(reciprocalReceipt.id)) return
+    const currentSnapshot = app.getSnapshot()
+    if (!currentSnapshot) return
+    recordedReciprocalIdsRef.current.add(reciprocalReceipt.id)
+    const source: ResourceLocationRecord = {
+      resource: {
+        kind: 'graph-object',
+        objectId: app.documentId,
+        objectType: 'theorem.app',
+      },
+      revision: String(currentSnapshot.revision.position),
+    }
+    const link = useXanaduInstrumentLinks
+      .getState()
+      .getLink(activeThreadId, app.documentId)
+    void recordEnvironmentObservation(activeThreadId, {
+      source,
+      kind: 'parameter_change',
+      stratum: 'committed_state_change',
+      warrant: 'owner_committed_state',
+      actorKind: reciprocalReceipt.actorKind,
+      summary: `${reciprocalReceipt.actorLabel}: ${reciprocalReceipt.summary}`,
+      ...(reciprocalReceipt.state ? { state: reciprocalReceipt.state } : {}),
+      delivery: 'context_only',
+      ...(link?.derivedFrom ? { derivedFrom: link.derivedFrom } : {}),
+      ...(link?.placementId ? { placementId: link.placementId } : {}),
+    })
+      .then(() => {
+        void queryClient?.invalidateQueries({
+          queryKey: xanaduKeys.observations(activeThreadId),
+        })
+      })
+      .catch(() => {})
+  }, [activeThreadId, app, queryClient, reciprocalReceipt])
+
+  const handleUndoReciprocalControl = useCallback(() => {
+    if (!reciprocalReceipt) return
+    const rpc = runningApp(app.documentId)
+    if (!rpc) {
+      useReciprocalControl.getState().clearReceipt(app.documentId)
+      return
+    }
+    setUndoingReciprocal(true)
+    void attempt(async () => {
+      try {
+        if (reciprocalReceipt.priorSnapshot) {
+          await call<SandboxMethods, 'frame.adopt_state'>(
+            rpc,
+            'frame.adopt_state',
+            { snapshot: reciprocalReceipt.priorSnapshot },
+          )
+        } else if (
+          reciprocalReceipt.controlName &&
+          reciprocalReceipt.priorControlValue !== undefined
+        ) {
+          await call<SandboxMethods, 'controls.act'>(rpc, 'controls.act', {
+            name: reciprocalReceipt.controlName,
+            action: 'set',
+            value: reciprocalReceipt.priorControlValue,
+          })
+        }
+        useReciprocalControl.getState().clearReceipt(app.documentId)
+      } finally {
+        setUndoingReciprocal(false)
+      }
+    })
+  }, [app.documentId, attempt, reciprocalReceipt])
+
+  const handleObservation = useCallback(
+    async (observation: SandboxObservation) => {
+      setLatestObservation(observation)
+      const targetThreadId = activeThreadIdRef.current
+      const currentSnapshot = app.getSnapshot()
+      if (!targetThreadId || !currentSnapshot) return false
+      const store = useXanaduInstrumentLinks.getState()
+      const link = store.getLink(targetThreadId, app.documentId)
+      store.setLatestObservation(targetThreadId, app.documentId, observation)
+      const source: ResourceLocationRecord = {
+        resource: {
+          kind: 'graph-object',
+          objectId: app.documentId,
+          objectType: 'theorem.app',
+        },
+        revision: String(currentSnapshot.revision.position),
+        ...(observation.anchorId
+          ? { anchor: { kind: 'parameter', id: observation.anchorId } }
+          : {}),
+      }
+      const evidence = buildQuantitativeEvidence(
+        source,
+        currentSnapshot.revision.contentDigest,
+        observation,
+        observation.state,
+      )
+      const allowProactive = ownerProactiveWatchRef.current
+      const delivery =
+        observation.delivery === 'proactive_turn' && !allowProactive
+          ? 'safe_checkpoint'
+          : (observation.delivery ?? 'safe_checkpoint')
+      await recordEnvironmentObservation(targetThreadId, {
+        source,
+        kind: observation.kind,
+        stratum: defaultObservationStratum(observation),
+        warrant: 'app_reported',
+        actorKind: allowProactive ? 'human' : 'sandbox_app',
+        untrustedSandboxOrigin: observation.fromSandbox !== false && !allowProactive,
+        ...(allowProactive ? { ownerProactiveWatch: true } : {}),
+        summary: observation.summary,
+        ...(observation.state ? { state: observation.state } : {}),
+        ...(observation.coalescingKey
+          ? { coalescingKey: observation.coalescingKey }
+          : {}),
+        ...(evidence ? { evidence } : {}),
+        delivery,
+        ...(link?.derivedFrom ? { derivedFrom: link.derivedFrom } : {}),
+        ...(link?.placementId ? { placementId: link.placementId } : {}),
+      })
+      void queryClient?.invalidateQueries({
+        queryKey: xanaduKeys.observations(targetThreadId),
+      })
+      void queryClient?.invalidateQueries({
+        queryKey: xanaduKeys.hypotheses(targetThreadId),
+      })
+      void queryClient?.invalidateQueries({
+        queryKey: xanaduKeys.events(targetThreadId),
+      })
+      return true
+    },
+    [app, queryClient],
+  )
+
+  const handleRecordExperiments = useCallback(
+    async (entries: Array<SandboxExperimentInput>) => {
+      const targetThreadId = activeThreadIdRef.current
+      const currentSnapshot = app.getSnapshot()
+      if (!targetThreadId || !currentSnapshot || entries.length === 0) return 0
+      const instrumentLocation: ResourceLocationRecord = {
+        resource: {
+          kind: 'graph-object',
+          objectId: app.documentId,
+          objectType: 'theorem.app',
+        },
+        revision: String(currentSnapshot.revision.position),
+      }
+      const res = await recordThreadExperiments(targetThreadId, {
+        experiments: entries.map((entry) => ({
+          ...entry,
+          instrument: instrumentLocation,
+          warrant: 'app_reported',
+        })),
+      })
+      void queryClient?.invalidateQueries({
+        queryKey: xanaduKeys.experiments(targetThreadId),
+      })
+      return res.records.length
+    },
+    [app, queryClient],
+  )
+
+  const handleListExperiments = useCallback(async (): Promise<
+    Array<SandboxExperimentRecord>
+  > => {
+    const targetThreadId = activeThreadIdRef.current
+    if (!targetThreadId) return []
+    const records = await listThreadExperiments(targetThreadId, app.documentId)
+    return records.map((record) => ({
+      experimentId: record.experimentId,
+      threadId: record.threadId,
+      instrumentId: record.instrumentId,
+      label: record.label,
+      inputs: record.inputs,
+      outputs: record.outputs,
+      units: record.units,
+      assumptions: record.assumptions,
+      constraintViolated: record.constraintViolated,
+      hypothesisId: record.hypothesisId,
+      executorKind:
+        record.executorKind === 'solver'
+          ? 'deterministic_program'
+          : record.executorKind,
+      createdAtMs: record.createdAtMs,
+    }))
+  }, [app.documentId])
   const dossier = useAppDossier(
     app,
     (reveal) => {
@@ -1073,6 +1545,9 @@ export function DocumentAppView({
             building: run.building,
             failed: run.failed,
             runsCommittedSource: run.current,
+            ...(run.handoffConflict
+              ? { handoffConflict: run.handoffConflict }
+              : {}),
           }
         : { building: false, failed: false }),
       stopped: !running,
@@ -1094,6 +1569,261 @@ export function DocumentAppView({
   )
   // What was pointed at, while it is still this revision that is on screen.
   const pointed = snapshot && selectionForSource(snapshot, selection)
+  const canPreserveFinding = Boolean(
+    activeThreadId &&
+      snapshot &&
+      !snapshot.pendingState &&
+      (pointed || latestObservation),
+  )
+  const canStartInvestigation = Boolean(
+    !elsewhere &&
+      snapshot &&
+      !snapshot.pendingState &&
+      (!activeThreadId || !hasInstrumentLink || pointed),
+  )
+  const handleStartInvestigation = useCallback(() => {
+    const currentSnapshot = app.getSnapshot()
+    if (!currentSnapshot || currentSnapshot.pendingState) return
+    const activeSelection = selectionForSource(currentSnapshot, selection)?.selection
+    const originResource: ResourceLocationRecord = {
+      resource: {
+        kind: 'graph-object',
+        objectId: app.documentId,
+        objectType: 'theorem.app',
+      },
+      revision: String(currentSnapshot.revision.position),
+    }
+    const selectionSnapshot: Record<string, unknown> = {
+      title: currentSnapshot.title,
+      ...(activeSelection?.entityLabel ? { label: activeSelection.entityLabel } : {}),
+      ...(activeSelection?.text.trim()
+        ? { excerpt: activeSelection.text.trim().slice(0, 300) }
+        : latestObservation?.summary
+          ? { excerpt: latestObservation.summary }
+          : {}),
+      ...(activeSelection?.state
+        ? { state: activeSelection.state }
+        : latestObservation?.state
+          ? { state: latestObservation.state }
+          : {}),
+    }
+    setStartingInvestigation(true)
+    void attempt(async () => {
+      try {
+        const envelope = await startActivityFromResource({
+          ...(shellProjectId ? { projectId: shellProjectId } : {}),
+          title: currentSnapshot.title,
+          originResource,
+          selectionSnapshot,
+        })
+        const created = envelope.record.discussion.thread
+        useXanaduInstrumentLinks
+          .getState()
+          .bindInstrument(created.threadId, app.documentId, {
+            derivedFrom: originResource,
+          })
+        void queryClient?.invalidateQueries({ queryKey: xanaduKeys.all })
+        const docked = useXanaduDock.getState().openDiscussionBeside({
+          discussionThreadId: created.threadId,
+          ...(shellProjectId ? { projectId: shellProjectId } : {}),
+          title: created.title ?? currentSnapshot.title,
+        })
+        if (!docked) {
+          void router?.navigate({
+            to: '/c/$threadId',
+            params: { threadId: created.threadId },
+          })
+        }
+      } finally {
+        setStartingInvestigation(false)
+      }
+    })
+  }, [
+    app,
+    attempt,
+    latestObservation,
+    queryClient,
+    router,
+    selection,
+    shellProjectId,
+  ])
+  const handlePreserveFinding = useCallback(() => {
+    const targetThreadId = activeThreadIdRef.current
+    const currentSnapshot = app.getSnapshot()
+    if (!targetThreadId || !currentSnapshot || currentSnapshot.pendingState) return
+    const activeSelection = selectionForSource(currentSnapshot, selection)?.selection
+    const summary =
+      latestObservation?.summary ||
+      activeSelection?.entityLabel ||
+      activeSelection?.text.trim().slice(0, 240) ||
+      `${currentSnapshot.title} (revision ${String(currentSnapshot.revision.position)})`
+    const combinedState: Record<string, unknown> = {
+      ...(latestObservation?.state ?? {}),
+      ...(activeSelection?.state ?? {}),
+      ...(activeSelection?.ids?.length ? { ids: activeSelection.ids } : {}),
+    }
+    const statePayload =
+      Object.keys(combinedState).length > 0 ? combinedState : undefined
+    const revisionStr = String(currentSnapshot.revision.position)
+    const source: ResourceLocationRecord = {
+      resource: {
+        kind: 'graph-object',
+        objectId: app.documentId,
+        objectType: 'theorem.app',
+      },
+      revision: revisionStr,
+      ...(latestObservation?.anchorId
+        ? { anchor: { kind: 'parameter', id: latestObservation.anchorId } }
+        : {}),
+    }
+    const evidence = buildQuantitativeEvidence(
+      source,
+      currentSnapshot.revision.contentDigest,
+      latestObservation,
+      statePayload,
+      selectedHypothesisId
+        ? {
+            hypothesisId: selectedHypothesisId,
+            stance: selectedHypothesisStance,
+          }
+        : undefined,
+    )
+    const link = useXanaduInstrumentLinks
+      .getState()
+      .getLink(targetThreadId, app.documentId)
+    setPreservingFinding(true)
+    void attempt(async () => {
+      try {
+        const res = await recordEnvironmentObservation(targetThreadId, {
+          source,
+          kind: 'finding_preserved',
+          stratum: evidence ? 'computational_result' : 'committed_state_change',
+          warrant: latestObservation?.fromSandbox
+            ? 'app_reported'
+            : 'owner_committed_state',
+          actorKind: 'human',
+          summary,
+          ...(statePayload ? { state: statePayload } : {}),
+          ...(evidence ? { evidence } : {}),
+          delivery: 'context_only',
+          ...(link?.derivedFrom ? { derivedFrom: link.derivedFrom } : {}),
+          ...(link?.placementId ? { placementId: link.placementId } : {}),
+        })
+        setPreservedReceipt({
+          observationId: res.record.observationId,
+          summary,
+          state: statePayload,
+          revision: revisionStr,
+          ...(selectedHypothesisId
+            ? { evaluatedHypothesisId: selectedHypothesisId }
+            : {}),
+        })
+        void queryClient?.invalidateQueries({
+          queryKey: xanaduKeys.observations(targetThreadId),
+        })
+        void queryClient?.invalidateQueries({
+          queryKey: xanaduKeys.hypotheses(targetThreadId),
+        })
+        void queryClient?.invalidateQueries({
+          queryKey: xanaduKeys.events(targetThreadId),
+        })
+      } finally {
+        setPreservingFinding(false)
+      }
+    })
+  }, [
+    app,
+    attempt,
+    latestObservation,
+    queryClient,
+    selectedHypothesisId,
+    selectedHypothesisStance,
+    selection,
+  ])
+  const handleEvaluateHypothesisWithFinding = useCallback(() => {
+    const targetThreadId = activeThreadIdRef.current
+    if (!targetThreadId || !preservedReceipt?.observationId || !selectedHypothesisId)
+      return
+    const target = threadHypotheses.find(
+      (h) => h.hypothesisId === selectedHypothesisId,
+    )
+    if (!target) return
+    void attempt(async () => {
+      await updateHypothesis(target.hypothesisId, target.revision, {
+        evaluateFinding: {
+          findingId: preservedReceipt.observationId!,
+          stance: selectedHypothesisStance,
+        },
+      })
+      setPreservedReceipt((prev) =>
+        prev ? { ...prev, evaluatedHypothesisId: target.hypothesisId } : prev,
+      )
+      void queryClient?.invalidateQueries({
+        queryKey: xanaduKeys.hypotheses(targetThreadId),
+      })
+    })
+  }, [
+    attempt,
+    preservedReceipt,
+    queryClient,
+    selectedHypothesisId,
+    selectedHypothesisStance,
+    threadHypotheses,
+  ])
+  const handlePinPreservedFinding = useCallback(() => {
+    const targetThreadId = activeThreadIdRef.current
+    const currentSnapshot = app.getSnapshot()
+    if (!targetThreadId || !currentSnapshot || !preservedReceipt) return
+    const activeSelection = selectionForSource(currentSnapshot, selection)?.selection
+    const source: ResourceLocationRecord = {
+      resource: {
+        kind: 'graph-object',
+        objectId: app.documentId,
+        objectType: 'theorem.app',
+      },
+      revision: preservedReceipt.revision,
+    }
+    void attempt(async () => {
+      await placeResourceOnThread({
+        targetThreadId,
+        surface: { kind: 'margin' },
+        resourceLocation: source,
+        linkedInstrument: source,
+        selectionSnapshot: {
+          title: currentSnapshot.title,
+          label: activeSelection?.entityLabel ?? currentSnapshot.title,
+          excerpt: preservedReceipt.summary,
+          ...(activeSelection?.entityId ? { entityId: activeSelection.entityId } : {}),
+          ...(activeSelection?.rowId ? { rowId: activeSelection.rowId } : {}),
+          ...(activeSelection?.ids?.length ? { ids: activeSelection.ids } : {}),
+          ...(preservedReceipt.state ? { state: preservedReceipt.state } : {}),
+        },
+      })
+      setPreservedReceipt((prev) => (prev ? { ...prev, pinned: true } : prev))
+      void queryClient?.invalidateQueries({
+        queryKey: xanaduKeys.placements(targetThreadId),
+      })
+    })
+  }, [app, attempt, preservedReceipt, queryClient, selection])
+  const handleCitePreservedFinding = useCallback(() => {
+    const currentSnapshot = app.getSnapshot()
+    if (!currentSnapshot || currentSnapshot.pendingState || !preservedReceipt) return
+    askAbout({
+      label: `${currentSnapshot.title}: finding`,
+      location: {
+        resource: {
+          kind: 'graph-object',
+          objectId: currentSnapshot.documentId,
+          objectType: 'theorem.app',
+        },
+        revision: preservedReceipt.revision,
+      },
+      excerpt: JSON.stringify({
+        finding: preservedReceipt.summary,
+        ...(preservedReceipt.state ? { state: preservedReceipt.state } : {}),
+      }),
+    })
+  }, [app, preservedReceipt])
   if (!snapshot)
     return (
       <BlockMessage tone={error ? 'error' : undefined}>
@@ -1124,6 +1854,18 @@ export function DocumentAppView({
                   askAbout(appContextReference(app.getSnapshot()!, selection))
                 })
         }
+        preserveFinding={canPreserveFinding ? handlePreserveFinding : undefined}
+        preservingFinding={preservingFinding}
+        startInvestigation={
+          canStartInvestigation ? handleStartInvestigation : undefined
+        }
+        startingInvestigation={startingInvestigation}
+        proactiveWatch={ownerProactiveWatch}
+        onToggleProactiveWatch={
+          activeThreadId
+            ? () => setOwnerProactiveWatch((prev) => !prev)
+            : undefined
+        }
         selected={Boolean(selectionForSource(snapshot, selection))}
         reload={() => void attempt(() => app.load())}
         attention={Boolean(error || snapshot.saveError)}
@@ -1131,6 +1873,124 @@ export function DocumentAppView({
         hosted={hosted}
         receipts={receipts}
       />
+      {reciprocalReceipt && (
+        <div
+          role="status"
+          data-slot="reciprocal-control-receipt"
+          data-actor-kind={reciprocalReceipt.actorKind}
+          className="flex flex-wrap items-center gap-2 rounded-md bg-surface-raised/90 px-2.5 py-1.5 text-xs text-ink-muted backdrop-blur-sm"
+        >
+          <span className="font-medium text-ink">
+            Updated by {reciprocalReceipt.actorLabel}
+          </span>
+          <span className="min-w-0 flex-1 truncate">
+            {reciprocalReceipt.summary}
+          </span>
+          {(reciprocalReceipt.priorSnapshot ||
+            (reciprocalReceipt.controlName &&
+              reciprocalReceipt.priorControlValue !== undefined)) && (
+            <Button
+              size="xs"
+              variant="ghost"
+              data-action="undo-reciprocal-control"
+              disabled={undoingReciprocal}
+              onClick={handleUndoReciprocalControl}
+            >
+              {undoingReciprocal ? 'Undoing…' : 'Undo'}
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-label="Dismiss update receipt"
+            onClick={() =>
+              useReciprocalControl.getState().clearReceipt(app.documentId)
+            }
+          >
+            ×
+          </Button>
+        </div>
+      )}
+      {preservedReceipt && (
+        <div
+          role="status"
+          data-slot="finding-preserved-receipt"
+          className="flex flex-wrap items-center gap-2 rounded-md bg-surface-raised/90 px-2.5 py-1.5 text-xs text-ink-muted backdrop-blur-sm"
+        >
+          <span className="font-medium text-ink">Finding preserved</span>
+          <span className="min-w-0 flex-1 truncate">{preservedReceipt.summary}</span>
+          {threadHypotheses.length > 0 &&
+            preservedReceipt.observationId &&
+            !preservedReceipt.evaluatedHypothesisId && (
+              <span className="inline-flex flex-wrap items-center gap-1">
+                <select
+                  aria-label="Link finding to hypothesis"
+                  value={selectedHypothesisId}
+                  onChange={(e) => setSelectedHypothesisId(e.target.value)}
+                  className="rounded border border-separator bg-surface-raised px-1.5 py-0.5 text-xs text-ink"
+                >
+                  <option value="">Evaluate hypothesis…</option>
+                  {threadHypotheses.map((h) => (
+                    <option key={h.hypothesisId} value={h.hypothesisId}>
+                      {h.claim.slice(0, 48)}
+                    </option>
+                  ))}
+                </select>
+                {selectedHypothesisId && (
+                  <>
+                    <select
+                      aria-label="Hypothesis evaluation stance"
+                      value={selectedHypothesisStance}
+                      onChange={(e) =>
+                        setSelectedHypothesisStance(
+                          e.target.value as HypothesisStance,
+                        )
+                      }
+                      className="rounded border border-separator bg-surface-raised px-1.5 py-0.5 text-xs text-ink"
+                    >
+                      <option value="supports">supports</option>
+                      <option value="challenges">challenges</option>
+                      <option value="refines">refines</option>
+                    </select>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      data-action="evaluate-hypothesis-finding"
+                      onClick={handleEvaluateHypothesisWithFinding}
+                    >
+                      Apply
+                    </Button>
+                  </>
+                )}
+              </span>
+            )}
+          <Button
+            size="xs"
+            variant="ghost"
+            data-action="pin-finding-to-activity"
+            disabled={preservedReceipt.pinned}
+            onClick={handlePinPreservedFinding}
+          >
+            {preservedReceipt.pinned ? 'Pinned' : 'Pin to activity'}
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            data-action="cite-finding"
+            onClick={handleCitePreservedFinding}
+          >
+            Cite finding
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-label="Dismiss finding receipt"
+            onClick={() => setPreservedReceipt(undefined)}
+          >
+            ×
+          </Button>
+        </div>
+      )}
       {snapshot.pendingState && (
         <p role="status" className="text-sm text-ink-muted">
           {APP_PENDING_CONTEXT_MESSAGE}
@@ -1181,6 +2041,9 @@ export function DocumentAppView({
           app={app}
           snapshot={snapshot}
           onSelection={setSelection}
+          onObservation={handleObservation}
+          onRecordExperiments={handleRecordExperiments}
+          onListExperiments={handleListExperiments}
           dossier={dossier}
           displayedRef={displayedRef}
           onStart={onStart}

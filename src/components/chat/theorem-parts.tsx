@@ -44,11 +44,15 @@ import { ToolFallback } from '@/components/assistant-ui/elements/tool-fallback.a
 import { thingProps, toolState } from '@/lib/face/things'
 import {
   ARTIFACT_PART,
+  MIXED_ARTIFACT_PART,
   readArtifact,
+  readMixedArtifactPart,
 } from '@/components/artifacts/artifact-model'
 import { ArtifactMessage } from '@/components/artifacts/artifact-message'
+import { LiveMixedArtifact } from '@/components/artifacts/live-mixed-artifact'
 import { DELEGATION_RENDERERS } from '@/components/chat/delegation-parts'
 import { ContextManifestPart } from '@/components/crm/context-manifest-part'
+import { AcpPlanPart } from './acp-plan-part'
 import { SkillLoadPart } from '@/components/chat/skill-load-part'
 import {
   RecordChangeOutcomePart,
@@ -100,6 +104,11 @@ import type {
 } from '@/lib/theorem/approval'
 import { StoredAttachment } from '@/components/chat/stored-attachment'
 import { RESPONSE_BLOCKS_PART } from '@/components/chat/response-blocks'
+import {
+  conciseModelLabel,
+  humanizePrincipalLabel,
+  useXanaduSurface,
+} from '@/components/chat/xanadu-surface'
 import { DRAFT_PLAN } from '@/lib/theorem/plans'
 import { cn, humanize } from '@/lib/utils'
 import { appearancePair } from '@/lib/appearance-policy'
@@ -127,6 +136,22 @@ const ArtifactPart: DataMessagePartComponent = ({ data }) => {
     />
   ) : (
     <PartNotice name="theorem-artifact" />
+  )
+}
+
+const MixedArtifactPart: DataMessagePartComponent = ({ data }) => {
+  const parsed = readMixedArtifactPart(data)
+  return parsed ? (
+    <div className="my-2">
+      <LiveMixedArtifact
+        key={parsed.artifactId}
+        artifactId={parsed.artifactId}
+        initialWire={parsed.mixedArtifact}
+        title={parsed.title}
+      />
+    </div>
+  ) : (
+    <PartNotice name={MIXED_ARTIFACT_PART} />
   )
 }
 
@@ -1296,9 +1321,94 @@ const ReviewAnswerPart: DataMessagePartComponent = ({ data }) => {
   return reviewId ? <ReviewAnswerCard reviewId={reviewId} /> : null
 }
 
+const XanaduParticipantPart: DataMessagePartComponent = ({ data }) => {
+  const payload = object(data)
+  const rawName = str(payload.displayName) ?? str(payload.participantId)
+  const modelId = str(payload.modelId)
+  if (!rawName) return null
+  const displayName = humanizePrincipalLabel(rawName)
+  return (
+    <div
+      data-slot="xanadu-message-attribution"
+      data-appearance-recipe="metadata"
+      data-participant-id={str(payload.participantId)}
+      data-lane-id={str(payload.laneId)}
+      className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted"
+    >
+      <span className="font-medium text-ochre-ink">@{displayName}</span>
+      {modelId && (
+        <span className="text-ink-muted">· {conciseModelLabel(modelId)}</span>
+      )}
+    </div>
+  )
+}
+
+const XanaduAddressPart: DataMessagePartComponent = ({ data }) => {
+  const payload = object(data)
+  const rawName = str(payload.displayName) ?? str(payload.participantId)
+  if (!rawName) return null
+  const displayName = humanizePrincipalLabel(rawName)
+  return (
+    <div
+      data-slot="xanadu-message-address"
+      data-appearance-recipe="metadata"
+      data-participant-id={str(payload.participantId)}
+      className="mt-1 text-xs text-ochre-ink"
+    >
+      Addressed to @{displayName}
+    </div>
+  )
+}
+
+export const XanaduContributionPart: DataMessagePartComponent = ({ data }) => {
+  const payload = object(data)
+  const { participantNames } = useXanaduSurface()
+  // Only the owner and the named participants can read a private item: say so,
+  // and to whom, rather than leaving it indistinguishable from a shared note.
+  const audience = object(payload.audience)
+  const privateTo =
+    audience.kind === 'participants' && Array.isArray(audience.participantIds)
+      ? audience.participantIds
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => humanizePrincipalLabel(participantNames?.get(id) ?? id))
+      : []
+  const privateLabel =
+    privateTo.length > 0 ? `Private · ${privateTo.join(', ')}` : null
+  if (payload.nonInvoking !== true && !privateLabel) return null
+  const addressed =
+    str(payload.addressedDisplayName) ?? str(payload.addressedParticipantId)
+  const displayName = str(payload.displayName)
+  return (
+    <div
+      data-slot="xanadu-contribution-badge"
+      data-appearance-recipe="metadata"
+      className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-ink-muted"
+    >
+      {payload.nonInvoking === true && (
+        <span>
+          {addressed
+            ? `Note for @${humanizePrincipalLabel(addressed)}`
+            : displayName
+              ? `Observation · @${humanizePrincipalLabel(displayName)}`
+              : 'Note'}
+        </span>
+      )}
+      {privateLabel && (
+        <span
+          data-slot="xanadu-private-label"
+          title="Only you and the named participants can see this"
+        >
+          {privateLabel}
+        </span>
+      )}
+    </div>
+  )
+}
+
 const RENDERERS = (
   [
     [ARTIFACT_PART, ArtifactPart],
+    [MIXED_ARTIFACT_PART, MixedArtifactPart],
     [SCENE_PART, ScenePart],
     ['theorem-review_answer', ReviewAnswerPart],
     ['theorem-reasoning_summary', ReasoningSummaryPart],
@@ -1313,9 +1423,14 @@ const RENDERERS = (
     ['theorem-context_manifest', ContextManifestPart],
     ['theorem-tool_progress', ToolProgressPart],
     ['theorem-skill_load', SkillLoadPart],
+    // The steps an agent runtime (Claude Code, Codex) plans; each emission replaces the last.
+    ['theorem-plan', AcpPlanPart],
     // A change the assistant proposes to a saved record: nothing is saved until the person approves.
     ['theorem-record_change_proposal', RecordChangeProposalPart],
     ['theorem-record_change_outcome', RecordChangeOutcomePart],
+    ['theorem-xanadu_participant', XanaduParticipantPart],
+    ['theorem-xanadu_address', XanaduAddressPart],
+    ['theorem-xanadu_contribution', XanaduContributionPart],
     ...DELEGATION_RENDERERS,
   ] satisfies Array<[string, DataMessagePartComponent]>
 )

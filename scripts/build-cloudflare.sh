@@ -37,6 +37,8 @@ if [ "${WORKERS_CI:-}" = 1 ]; then
 fi
 
 sh terminal/build.sh
+sh spatial/build.sh
+bun scripts/build-output-frame-runtime.mjs
 # The browser Q8 producer's pinned code assets ship as Worker static assets;
 # its weights exceed the 25 MiB asset limit and are streamed by the Worker.
 bun scripts/semantic-q8/stage.mjs --code-only

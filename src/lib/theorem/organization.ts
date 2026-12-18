@@ -342,8 +342,8 @@ export const organizationQuery = () =>
     refetchInterval: (query) => {
       const data = query.state.data
       const busy =
-        data?.librarian.state === 'working' ||
-        data?.threads.some((thread) => thread.attention.running)
+        data?.librarian?.state === 'working' ||
+        data?.threads?.some((thread) => thread.attention?.running)
       return busy ? 4_000 : 15_000
     },
   })

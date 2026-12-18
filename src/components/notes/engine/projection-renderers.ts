@@ -15,9 +15,19 @@
 // magnitude larger than the note engine, and a note that holds no artifact pays
 // none of it. This is the same rule `notes/kinds/embed-block` follows for the
 // media and PDF panels.
-import { Suspense, createElement, lazy } from 'react'
+import { Suspense, createContext, createElement, lazy, useContext } from 'react'
 import type { ComponentType } from 'react'
 import type { ProjectionReference } from './projection'
+
+export const MAX_CANVAS_EMBED_DEPTH = 4
+
+export const CanvasEmbedDepthContext = createContext<{
+  readonly depth: number
+  readonly ancestors: readonly string[]
+}>({
+  depth: 0,
+  ancestors: [],
+})
 
 /**
  * What an installed projection renderer is given.
@@ -63,17 +73,118 @@ function ArtifactPlacement(props: ProjectionRendererProps) {
   )
 }
 
+function CanvasPlacement({ reference }: ProjectionRendererProps) {
+  const { depth, ancestors } = useContext(CanvasEmbedDepthContext)
+  const targetId = reference.id || 'canvas'
+  const isCycle = ancestors.includes(targetId)
+  const depthExceeded = depth >= MAX_CANVAS_EMBED_DEPTH
+  if (isCycle || depthExceeded) {
+    return createElement(
+      'div',
+      {
+        className:
+          'rounded-md border border-dashed border-separator bg-surface px-3 py-2 text-xs text-ink-muted',
+        'data-projection-kind': 'canvas',
+        'data-recursion-guarded': 'true',
+      },
+      isCycle
+        ? `Nested canvas cycle prevented for ${targetId}`
+        : `Canvas nesting depth limit (${MAX_CANVAS_EMBED_DEPTH}) reached for ${targetId}`,
+    )
+  }
+  return createElement(
+    CanvasEmbedDepthContext.Provider,
+    { value: { depth: depth + 1, ancestors: [...ancestors, targetId] } },
+    createElement(
+      'div',
+      {
+        className:
+          'rounded-md border border-separator bg-raised px-3 py-2 text-xs text-ink',
+        'data-projection-kind': 'canvas',
+        'data-canvas-id': targetId,
+        'data-embed-depth': String(depth + 1),
+      },
+      createElement('div', { className: 'font-medium' }, `Embedded canvas: ${targetId}`),
+      createElement(
+        'div',
+        { className: 'mt-0.5 text-[11px] text-ink-muted' },
+        reference.pinnedRevision
+          ? `Pinned revision ${reference.pinnedRevision}`
+          : 'Live canvas reference',
+      ),
+    ),
+  )
+}
+
+function ThreadPlacement({ reference }: ProjectionRendererProps) {
+  return createElement(
+    'div',
+    {
+      className:
+        'rounded-md border border-separator bg-raised px-3 py-2 text-xs text-ink',
+      'data-projection-kind': 'thread',
+      'data-thread-id': reference.id,
+    },
+    createElement('div', { className: 'font-medium' }, `Thread: ${reference.id}`),
+    createElement(
+      'div',
+      { className: 'mt-0.5 text-[11px] text-ink-muted' },
+      'Canonical conversation thread projection',
+    ),
+  )
+}
+
+function MetricPlacement({ reference }: ProjectionRendererProps) {
+  return createElement(
+    'div',
+    {
+      className:
+        'rounded-md border border-separator bg-raised px-3 py-2 text-xs text-ink',
+      'data-projection-kind': 'metric',
+      'data-metric-id': reference.id,
+    },
+    createElement('div', { className: 'font-medium' }, `Metric: ${reference.id}`),
+    createElement(
+      'div',
+      { className: 'mt-0.5 text-[11px] text-ink-muted' },
+      reference.pinnedRevision
+        ? `Pinned metric snapshot (${reference.pinnedRevision})`
+        : 'Live canonical metric projection',
+    ),
+  )
+}
+
+function RecordTablePlacement({ reference }: ProjectionRendererProps) {
+  return createElement(
+    'div',
+    {
+      className:
+        'rounded-md border border-separator bg-raised px-3 py-2 text-xs text-ink',
+      'data-projection-kind': 'record-table',
+      'data-collection-id': reference.id,
+    },
+    createElement('div', { className: 'font-medium' }, `Record table: ${reference.id}`),
+    createElement(
+      'div',
+      { className: 'mt-0.5 text-[11px] text-ink-muted' },
+      'Canonical graph query / collection projection',
+    ),
+  )
+}
+
 /**
  * The renderers this build installs, by the declaration's `rendererBinding`.
  *
- * One entry: a saved artifact is the one projection whose target is read by an
- * owner other than the document projection route (TR-U06). A transclusion or a
- * collection view has no entry and keeps the route's own drawing.
+ * A transclusion has no entry and keeps the route's own drawing.
  */
 export const PROJECTION_RENDERERS: Readonly<
   Record<string, ProjectionRenderer>
 > = Object.freeze({
   'theorem.block.artifact': ArtifactPlacement,
+  'theorem.block.canvas': CanvasPlacement,
+  'theorem.block.thread': ThreadPlacement,
+  'theorem.block.metric': MetricPlacement,
+  'theorem.block.record-table': RecordTablePlacement,
 })
 
 /** The renderer installed for a declaration's binding, when this build has one. */

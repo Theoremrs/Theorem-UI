@@ -40,15 +40,19 @@ export function FloatingCard({
   const liquid = material === 'liquid' || material === 'glass'
   useLiquidGlass(ref, liquid, EDGES)
   return (
-    <div data-panel-float="" className="h-full pe-(--panel-float)">
+    <div
+      data-panel-float=""
+      className="pointer-events-none h-full pe-(--panel-float)"
+    >
       <div
         className={cn(
-          'h-full rounded-e-(--panel-radius)',
+          'pointer-events-auto h-full rounded-e-(--panel-radius)',
           !grounded && 'panel-lift',
         )}
       >
         <div
           ref={ref}
+          data-runtime-exclusion=""
           data-appearance-part="navigation"
           data-appearance-width-role="navigation"
           data-surface-role="navigation"

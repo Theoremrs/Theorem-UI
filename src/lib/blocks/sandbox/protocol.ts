@@ -69,6 +69,204 @@ export interface AppSelection {
   state?: Record<string, unknown>
 }
 
+export const OBSERVATION_KINDS = [
+  'parameter_change',
+  'selection',
+  'constraint_violation',
+  'finding_preserved',
+  'instrument_linked',
+  'peer_evidence',
+] as const
+
+export type EnvironmentObservationKind = (typeof OBSERVATION_KINDS)[number]
+
+export const OBSERVATION_DELIVERIES = [
+  'context_only',
+  'safe_checkpoint',
+  'proactive_turn',
+] as const
+
+export type EnvironmentObservationDelivery =
+  (typeof OBSERVATION_DELIVERIES)[number]
+
+export const OBSERVATION_STRATA = [
+  'human_interaction',
+  'committed_state_change',
+  'computational_result',
+  'intellectual_interpretation',
+] as const
+
+export type ObservationStratum = (typeof OBSERVATION_STRATA)[number]
+
+export const HYPOTHESIS_STANCES = [
+  'supports',
+  'challenges',
+  'refines',
+] as const
+
+export type HypothesisStance = (typeof HYPOTHESIS_STANCES)[number]
+
+export interface SandboxObservationEvidence {
+  inputSnapshot?: Record<string, unknown>
+  units?: Record<string, string>
+  assumptions?: Array<string>
+  result?: unknown
+  hypothesisId?: string
+  stance?: HypothesisStance
+  note?: string
+  runReference?: string
+}
+
+export const EXPERIMENT_EXECUTOR_KINDS = [
+  'human_manipulation',
+  'deterministic_program',
+  'background_sweep',
+  'agent_control',
+] as const
+
+export type SandboxExperimentExecutorKind =
+  (typeof EXPERIMENT_EXECUTOR_KINDS)[number]
+
+export interface SandboxExperimentInput {
+  label?: string
+  inputs: Record<string, unknown>
+  outputs: Record<string, unknown>
+  units?: Record<string, string>
+  assumptions?: Array<string>
+  constraintViolated?: string
+  hypothesisId?: string
+  executorKind?: SandboxExperimentExecutorKind
+}
+
+export interface SandboxExperimentRecord extends SandboxExperimentInput {
+  experimentId: string
+  threadId?: string
+  instrumentId?: string
+  createdAtMs: number
+}
+
+export const MAX_OBSERVATION_SUMMARY = 1000
+export const MAX_OBSERVATION_STATE = 4096
+export const MAX_OBSERVATION_EVIDENCE = 16 * 1024
+export const MAX_OBSERVATION_COALESCING_KEY = 120
+export const OBSERVATION_DEBOUNCE_MS = 200
+
+export interface SandboxObservation {
+  kind: EnvironmentObservationKind
+  summary: string
+  state?: Record<string, unknown>
+  coalescingKey?: string
+  delivery?: EnvironmentObservationDelivery
+  anchorId?: string
+  stratum?: ObservationStratum
+  evidence?: SandboxObservationEvidence
+  /** Tagged by the host bridge when arriving from an untrusted sandbox iframe. */
+  fromSandbox?: boolean
+}
+
+/**
+ * Coalesces high-frequency transient environment observations
+ * (`human_interaction`, `parameter_change`, and `selection` previews) per
+ * `coalescingKey`, while NEVER coalescing or dropping `finding_preserved`,
+ * `constraint_violation`, or any `computational_result` observation carrying
+ * structured `evidence`.
+ */
+export function createObservationDispatcher(
+  send: (observation: SandboxObservation) => Promise<{ accepted: boolean }>,
+  debounceMs = OBSERVATION_DEBOUNCE_MS,
+): (observation: SandboxObservation) => Promise<{ accepted: boolean }> {
+  type PendingEntry = {
+    timer: ReturnType<typeof setTimeout>
+    payload: SandboxObservation
+    waiters: Array<{
+      resolve: (value: { accepted: boolean }) => void
+      reject: (reason?: unknown) => void
+    }>
+  }
+  const pending = new Map<string, PendingEntry>()
+
+  const normalize = (observation: SandboxObservation): SandboxObservation => ({
+    kind: observation.kind,
+    summary: observation.summary.trim().slice(0, MAX_OBSERVATION_SUMMARY),
+    ...(observation.state !== undefined && { state: observation.state }),
+    ...(observation.coalescingKey !== undefined && {
+      coalescingKey: observation.coalescingKey
+        .trim()
+        .slice(0, MAX_OBSERVATION_COALESCING_KEY),
+    }),
+    ...(observation.delivery !== undefined && {
+      delivery: observation.delivery,
+    }),
+    ...(observation.anchorId !== undefined && {
+      anchorId: observation.anchorId.trim().slice(0, 200),
+    }),
+    ...(observation.stratum !== undefined && {
+      stratum: observation.stratum,
+    }),
+    ...(observation.evidence !== undefined && {
+      evidence: observation.evidence,
+    }),
+  })
+
+  return (observation: SandboxObservation) => {
+    const payload = normalize(observation)
+    const isDurableRecord =
+      payload.kind === 'finding_preserved' ||
+      payload.kind === 'constraint_violation' ||
+      (payload.stratum === 'computational_result' &&
+        payload.evidence !== undefined)
+    const isTransientPreview =
+      payload.stratum === 'human_interaction' ||
+      payload.kind === 'parameter_change' ||
+      payload.kind === 'selection'
+    const shouldDebounce =
+      !isDurableRecord && isTransientPreview && debounceMs > 0
+    const key =
+      payload.coalescingKey || `${payload.kind}:${payload.anchorId ?? 'default'}`
+
+    if (!shouldDebounce) {
+      return send(payload)
+    }
+
+    return new Promise<{ accepted: boolean }>((resolve, reject) => {
+      const existing = pending.get(key)
+      if (existing) {
+        clearTimeout(existing.timer)
+        existing.payload = payload
+        existing.waiters.push({ resolve, reject })
+        existing.timer = setTimeout(() => {
+          pending.delete(key)
+          void send(existing.payload).then(
+            (result) => {
+              for (const waiter of existing.waiters) waiter.resolve(result)
+            },
+            (error) => {
+              for (const waiter of existing.waiters) waiter.reject(error)
+            },
+          )
+        }, debounceMs)
+        return
+      }
+      const entry: PendingEntry = {
+        payload,
+        waiters: [{ resolve, reject }],
+        timer: setTimeout(() => {
+          pending.delete(key)
+          void send(entry.payload).then(
+            (result) => {
+              for (const waiter of entry.waiters) waiter.resolve(result)
+            },
+            (error) => {
+              for (const waiter of entry.waiters) waiter.reject(error)
+            },
+          )
+        }, debounceMs),
+      }
+      pending.set(key, entry)
+    })
+  }
+}
+
 /** The reads a database answers. A subscription keeps one of them current. */
 export const DB_READS = [
   'inspect',
@@ -192,20 +390,46 @@ export interface FrameHandoffSnapshot {
   required?: boolean
   revision?: number
   stateDigest?: string
+  /** Monotonic state generation epoch in the exporting frame (Spec §3.2). */
+  stateGeneration?: number
+  /** Optional explicit schema version number for migration verification. */
+  schemaVersion?: number
   payload: Record<string, unknown>
+}
+
+/**
+ * Revision-fenced export envelope returned by `frame.export_state` (Spec §3.2).
+ */
+export interface ExportedFrameState {
+  hasExporter: boolean
+  state?: FrameHandoffSnapshot | null
+  stateGeneration: number
+  schemaVersion?: number
 }
 
 export type FrameHandoffAdoptionResult =
   | {
       ok: true
+      adopted?: boolean
+      migrated?: boolean
       adoptedSchema?: string
       revision?: number
       stateDigest?: string
       summary?: string
+      conflictReason?: string
     }
   | {
       ok: false
+      adopted?: false
       reason: string
+      conflictReason?: string
+    }
+  | {
+      adopted: boolean
+      migrated?: boolean
+      conflictReason?: string
+      ok?: boolean
+      reason?: string
     }
 
 /** Actions an agent may execute directly against an already-running live construction world. */
@@ -312,6 +536,18 @@ export interface PageMethods {
   }
   'db.unsubscribe': { params: { id: number }; result: null }
   'frame.selection': { params: AppSelection; result: null }
+  /** An instrument's coalesced environment observation for Xanadu activity context/checkpoints. */
+  'frame.observe': { params: SandboxObservation; result: { accepted: boolean } }
+  /** Appends one or more deterministic trial runs to the activity's durable experiment ledger. */
+  'experiments.record': {
+    params: { entries: Array<SandboxExperimentInput> }
+    result: { recorded: number }
+  }
+  /** Lists experiment runs recorded for this instrument in the active Xanadu activity. */
+  'experiments.list': {
+    params: Record<string, never>
+    result: { experiments: Array<SandboxExperimentRecord> }
+  }
   /** The frame's code threw and nothing caught it. */
   'frame.error': { params: FrameError; result: null }
   /** A notebook cell first showed its value or its failure. */
@@ -499,6 +735,22 @@ export interface PresentationExclusion {
   height: number
 }
 
+/** Rectangular convenience safe-area insets derived from host overlays, in CSS px (N-07). */
+export interface PresentationSafeArea {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+/** Primary unobstructed rectangular interaction region within the frame, in CSS px (N-07). */
+export interface PresentationClearBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 /** A frame's presentation: where it is shown and the CSS pixels it has to fill. */
 export interface Presentation {
   mode: PresentationMode
@@ -509,6 +761,10 @@ export interface Presentation {
   dpr?: number
   /** Host overlays to keep clear of, in CSS px from the frame's top-left. */
   exclusions?: Array<PresentationExclusion>
+  /** Rectangular convenience safe-area insets derived from host exclusions (N-07). */
+  safeArea?: PresentationSafeArea
+  /** Primary unobstructed usable interaction bounds within the frame (N-07). */
+  clearBounds?: PresentationClearBounds
   /** Whether the frame is on screen; a hidden frame should pause drawing. */
   visible?: boolean
 }
@@ -590,7 +846,12 @@ export interface SandboxMethods {
   /** Export live simulation/procedural/camera state for standby replacement handoff. */
   'frame.export_state': {
     params: Record<string, never>
-    result: FrameHandoffSnapshot | null
+    result: ExportedFrameState | FrameHandoffSnapshot | null
+  }
+  /** Read the exporting frame's monotonic state generation counter to detect concurrent edits. */
+  'frame.state_generation': {
+    params: Record<string, never>
+    result: { stateGeneration: number }
   }
   /** Adopt live state exported from the active frame before atomic standby swap. */
   'frame.adopt_state': {

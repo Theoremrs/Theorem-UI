@@ -195,3 +195,87 @@ test('App saves show the public problem detail and reference instead of the SDK 
   )
   expect(app.getSnapshot()?.saveError).not.toContain('Status code:')
 })
+
+test('anywidget and module-view publications roundtrip and watchHead reloads on SSE document.head events', async () => {
+  const widgetPub = {
+    form: 'anywidget',
+    title: 'Counter',
+    mediaType: 'application/vnd.anywidget.afm+json',
+    spec: {
+      _esm: 'export default { render({ el }) { el.textContent = "ok"; } }',
+      _esmDigest: `sha256:${'a'.repeat(64)}`,
+      state: { count: 1 },
+    },
+  }
+  const server = await fixture({
+    canonical: savedArtifactBody(widgetPub),
+    markdownProjection: '# Counter',
+  })
+  const listeners = new Map<string, Set<(event: MessageEvent) => void>>()
+  let closed = false
+  const streamState = { readyState: 1 }
+  const fakeEventSource = (url: string) => {
+    expect(url).toContain('/api/documents/v2/documents/app-document/events')
+    return {
+      get readyState() {
+        return streamState.readyState
+      },
+      addEventListener(type: string, fn: (event: MessageEvent) => void) {
+        const set = listeners.get(type) ?? new Set()
+        set.add(fn)
+        listeners.set(type, set)
+      },
+      removeEventListener(type: string, fn: (event: MessageEvent) => void) {
+        listeners.get(type)?.delete(fn)
+      },
+      close() {
+        closed = true
+      },
+    }
+  }
+  const app = new AppDocument(
+    'app-document',
+    server.api,
+    server.change,
+    fakeEventSource,
+  )
+  const first = await app.load()
+  expect(first.form).toBe('anywidget')
+  expect(first.publication).toEqual(widgetPub as never)
+
+  const headErrors: unknown[] = []
+  const unsub = app.watchHead((err) => headErrors.push(err))
+  await server.remote(
+    JSON.stringify({ ...widgetPub, title: 'Counter v2' }),
+  )
+  for (const fn of listeners.get('document.head') ?? []) {
+    fn({
+      data: JSON.stringify({
+        schema: 'theorem-document-head/1',
+        documentId: 'app-document',
+        revision: {
+          position: server.saved().summary.revision.position,
+          contentDigest: server.saved().summary.revision.contentDigest,
+        },
+        retired: false,
+        operation: 'revise',
+      }),
+    } as MessageEvent)
+  }
+  await new Promise((r) => setTimeout(r, 20))
+  expect(app.getSnapshot()?.revision.position).toBe(2)
+
+  // Fatal SSE stream closure (readyState === 2, e.g. HTTP 403 revocation) reloads and surfaces error.
+  server.api.get = async () => {
+    throw new TheoremError({ statusCode: 403, body: { code: 'tenant_scope' } })
+  }
+  streamState.readyState = 2
+  for (const fn of listeners.get('error') ?? []) {
+    fn({} as MessageEvent)
+  }
+  await new Promise((r) => setTimeout(r, 20))
+  expect(headErrors).toHaveLength(1)
+
+  unsub()
+  expect(closed).toBe(true)
+})

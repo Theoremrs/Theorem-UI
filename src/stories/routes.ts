@@ -4,6 +4,12 @@ import { applyPlacement } from '@/lib/theorem/organization'
 import type { PlacementChange } from '@/lib/theorem/organization'
 import type { LibraryItem } from '@/lib/theorem/project-context'
 import type { Review, ReviewResponse } from '@/lib/theorem/reviews'
+import {
+  STUDIO_CAPABILITY_GRAPH,
+  STUDIO_MEDIA_ASSETS,
+  STUDIO_MIXED_ARTIFACT,
+} from './fixtures/programmable-studio'
+import type { MixedArtifactWire } from '@/lib/tracker/api'
 import type { FakeRoutes } from './fake-theorem'
 import {
   canvasSpaceFixture,
@@ -59,6 +65,7 @@ export type StoryRouteOptions = {
 export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeRoutes {
   const organization = organizationFixture(now)
   let review: Review = reviewFixture(now)
+  let mixedArtifact: MixedArtifactWire = structuredClone(STUDIO_MIXED_ARTIFACT)
   const projects = organization.projects.map((project) => ({
     schema: 'theorem.chat.project.v1',
     projectId: project.projectId,
@@ -208,19 +215,119 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
     // first resolves (a full preview), the second fails (the Sources row).
     'GET /api/link-preview/v1/*': (_params, request) => {
       const url = new URL(request.url).searchParams.get('url') ?? ''
-      if (url.includes('notes.example.com'))
+      let host = ''
+      try {
+        host = new URL(url).hostname
+      } catch {
+        host = ''
+      }
+      if (host === 'notes.example.com')
         return {
           href: url,
           title: 'Retrieval latency notes',
           description: 'Weekly p50 measurements for the Search and Read paths.',
           siteName: 'Example Notes',
         }
-      if (url.includes('docs.example.com'))
+      if (host === 'docs.example.com')
         return {
           href: url,
           title: 'Tile module layout',
           description: 'Where the published tile helpers live in the package.',
           siteName: 'Example Docs',
+        }
+      if (host === 'opencanvas.example.com')
+        return {
+          href: url,
+          title: 'Open Canvas — Collaborative AI Workspace',
+          description:
+            'Build, edit, and inspect documents and code beside a live conversation.',
+          siteName: 'Open Canvas',
+          media: {
+            image: {
+              url: '/api/link-preview/v1/media?token=story_hero_canvas_01',
+              kind: 'card',
+              status: 'ready',
+              width: 768,
+              height: 432,
+            },
+            favicon: {
+              url: '/api/link-preview/v1/media?token=story_icon_canvas_01',
+              kind: 'favicon',
+              status: 'ready',
+              width: 32,
+              height: 32,
+            },
+          },
+        }
+      if (host === 'specs.example.com')
+        return {
+          href: url,
+          title: 'Theorem Semantic Preview Specification',
+          description:
+            'Full LinkPreview card anatomy, bounded collection layout, and media privacy.',
+          siteName: 'Theorem Specs',
+          media: {
+            image: {
+              url: '/api/link-preview/v1/media?token=story_hero_spec_02',
+              kind: 'card',
+              status: 'ready',
+              width: 768,
+              height: 432,
+            },
+            favicon: {
+              url: '/api/link-preview/v1/media?token=story_icon_spec_02',
+              kind: 'favicon',
+              status: 'ready',
+              width: 32,
+              height: 32,
+            },
+          },
+        }
+      if (host === 'textonly.example.com')
+        return {
+          href: url,
+          title: 'Text-Only Research Note',
+          description:
+            'Deliberate text-only fallback card when no approved thumbnail exists.',
+          siteName: 'Research Notes',
+        }
+      if (host === 'untrusted-publisher.example')
+        return {
+          href: url,
+          title: 'Untrusted Publisher Media Control',
+          description:
+            'Carries only an unapproved external publisher image URL that must stay blocked.',
+          siteName: 'Untrusted Publisher',
+          image: 'https://untrusted-publisher.example/tracker-hero.png',
+          favicon: 'https://untrusted-publisher.example/tracker-icon.ico',
+        }
+      if (host === 'intl.example.com')
+        return {
+          href: url,
+          title:
+            '🧬 原文 · العربية — Multilingual Source Card Typography & Reflow Calibration',
+          description:
+            'Verifies CJK, RTL, astral Unicode site initials, and scalable content recipes.',
+          siteName: '🧬 Intl Lab',
+          media: {
+            image: {
+              url: '/api/link-preview/v1/media?token=story_hero_intl_06',
+              kind: 'card',
+              status: 'ready',
+              width: 768,
+              height: 432,
+            },
+          },
+        }
+      if (host === 'overflow.example.com')
+        return {
+          href: url,
+          title: url.includes('source-7')
+            ? 'Overflow Source Seven'
+            : 'Overflow Source Eight',
+          description:
+            'Revealed on View all without eager acquisition while folded.',
+          siteName: 'Overflow Archive',
         }
       return new Response(JSON.stringify({ error: 'No preview metadata.' }), {
         status: 404,
@@ -336,6 +443,27 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       notes.set(id, await writtenMarkdown(request))
       return { document: (await snapshot(id))?.summary }
     },
+    [`GET /api/spaces/v1`]: () => ({
+      spaces: [
+        ...[...spaces.values()].map((entry) => ({
+          revision: entry.revision,
+          space: {
+            id: entry.space.id,
+            title: entry.space.title,
+            archived: false,
+          },
+        })),
+        {
+          revision: 2,
+          space: { id: 'canvas:architecture', title: 'Architecture Exploration', archived: false },
+        },
+        {
+          revision: 1,
+          space: { id: 'canvas:sprint-review', title: 'Sprint Review Board', archived: false },
+        },
+      ],
+    }),
+    'GET /api/spaces/v1/capability-graph': () => STUDIO_CAPABILITY_GRAPH,
     [`GET /api/spaces/v1/:spaceId`]: ({ spaceId = '' }) =>
       spaces.get(decodeURIComponent(spaceId)) ?? missing(),
     [`PUT /api/spaces/v1/:spaceId`]: async ({ spaceId = '' }, request) => {
@@ -450,6 +578,93 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       return document?.sourceRevision
         ? outputsAnswer(document.sourceRevision, document.runs, request)
         : missing()
+    },
+    'POST /api/environment/v1/tools/:name/call': async ({ name = '' }, request) => {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+      if (name === 'programmable_graph') {
+        if (body.action === 'validate_edge') {
+          return { ok: true, result: { status: 'compatible' } }
+        }
+        if (body.action === 'validate') {
+          return { ok: true, result: { ok: true, checks: [] } }
+        }
+        return {
+          ok: true,
+          result: {
+            catalog: { entries: [] },
+            entries: [],
+            programs: [],
+            proposals: [],
+            tables: [],
+            versions: [],
+          },
+        }
+      }
+      if (name === 'graph_compute' || name === 'graph_lint') {
+        return {
+          ok: true,
+          result: {
+            available: true,
+            engines: [],
+            report: { verdict: 'ok', diagnostics: [] },
+          },
+        }
+      }
+      return {
+        ok: true,
+        result: {
+          tool: name,
+          results: [],
+          items: [],
+          entries: [],
+          programs: [],
+          proposals: [],
+          grants: [],
+          events: [],
+          affordances: [],
+          matches: [],
+          attachments: [],
+          ...(body.action ? { action: body.action } : {}),
+        },
+      }
+    },
+    'GET /api/media/v1/assets/:assetId': ({ assetId = '' }) => {
+      const decoded = decodeURIComponent(assetId)
+      const svg = STUDIO_MEDIA_ASSETS[decoded] ?? STUDIO_MEDIA_ASSETS[assetId]
+      return svg
+        ? new Response(svg, { headers: { 'content-type': 'image/svg+xml' } })
+        : missing()
+    },
+    'GET /api/artifacts/v1/mixed/:artifactId': ({ artifactId = '' }) =>
+      artifactId === mixedArtifact.artifactId
+        ? { artifact: mixedArtifact }
+        : missing(),
+    'POST /api/artifacts/v1/mixed/:artifactId/feedback': async (
+      { artifactId = '' },
+      request,
+    ) => {
+      if (artifactId !== mixedArtifact.artifactId) return missing()
+      const body = (await request.json()) as {
+        summary: string
+        slotId?: string
+        source?: NonNullable<MixedArtifactWire['feedback']>[number]['source']
+      }
+      const entry = {
+        feedbackId: `fb:story-${(mixedArtifact.feedback?.length ?? 0) + 1}`,
+        artifactRevision: mixedArtifact.revision,
+        slotId: body.slotId ?? null,
+        source: body.source ?? ('human_review' as const),
+        status: 'open' as const,
+        summary: body.summary,
+        issues: [],
+        authorPrincipal: 'user:Travis-Gilbert',
+        createdAtMs: Date.now(),
+      }
+      mixedArtifact = {
+        ...mixedArtifact,
+        feedback: [...(mixedArtifact.feedback ?? []), entry],
+      }
+      return { artifact: mixedArtifact, feedback: entry }
     },
   }
 }

@@ -13,10 +13,11 @@ const aggregator=resolve(dirname(fileURLToPath(import.meta.url)),'aggregate.mjs'
 const output='docs/plans/composable-appearance/evidence/design-oracles-final'
 const server=process.env.ORACLE_URL??'http://127.0.0.1:3117/story'
 const engines=['chromium','firefox','webkit']
+const ALL_FIXTURES=['empty','long','preview','content','draft','stream','failure','navigation','reflow','rtl','continuity','markdown']
 const states=[
-  {preset:'calm',mode:'light',fixtures:['empty','long','preview','content','draft','stream','failure','navigation','reflow','rtl','continuity'],viewports:['1440x900']},
-  {preset:'calm',mode:'dark',fixtures:['empty','long','content','draft','navigation','continuity'],viewports:['1440x900']},
-  {preset:'expressive',mode:'light',fixtures:['long','content','draft','navigation','continuity'],viewports:['1440x900']},
+  {preset:'calm',mode:'light',fixtures:ALL_FIXTURES,viewports:['1440x900']},
+  {preset:'calm',mode:'dark',fixtures:['empty','long','content','draft','navigation','continuity','markdown'],viewports:['1440x900']},
+  {preset:'expressive',mode:'light',fixtures:['long','content','draft','navigation','continuity','markdown'],viewports:['1440x900']},
 ]
 const runs=[]
 for(const state of states)for(const engine of engines)for(const fixture of state.fixtures)for(const viewport of state.viewports)runs.push({state,engine,fixture,viewport})
@@ -24,7 +25,7 @@ for(const engine of engines)for(const fixture of ['draft','navigation','reflow',
 for(const engine of engines)for(const fixture of ['draft','navigation'])for(const viewport of ['1024x768','1920x1080'])runs.push({state:{preset:'calm',mode:'light'},engine,fixture,viewport})
 
 await mkdir(resolve(root,output),{recursive:true})
-const manifest={policy:'theorem-appearance-v1',plannedRuns:runs.map(({state,engine,fixture,viewport})=>({engine,...state,fixture,fixtureId:`F${String(['empty','long','preview','content','draft','stream','failure','navigation','reflow','rtl','continuity'].indexOf(fixture)+1).padStart(2,'0')}`,viewport,report:`report-${engine}-${state.preset}-${state.mode}-${viewport}-design-oracle-${fixture}.json`}))}
+const manifest={policy:'theorem-appearance-v1',plannedRuns:runs.map(({state,engine,fixture,viewport})=>({engine,...state,fixture,fixtureId:`F${String(ALL_FIXTURES.indexOf(fixture)+1).padStart(2,'0')}`,viewport,report:`report-${engine}-${state.preset}-${state.mode}-${viewport}-design-oracle-${fixture}.json`}))}
 await writeFile(resolve(root,output,'matrix-manifest.json'),`${JSON.stringify(manifest,null,2)}\n`)
 if(process.argv.includes('--manifest-only')){console.log(`Manifest: ${runs.length} required browser reports`);process.exit(0)}
 
@@ -49,7 +50,7 @@ const worker=async()=>{
       child.on('close',code=>resolveStatus(code??1))
     })
     if(status!==0)nonzeroRuns++
-    console.log(`[${index+1}/${runs.length}] ${engine} ${state.preset}/${state.mode} ${viewport} F${String(['empty','long','preview','content','draft','stream','failure','navigation','reflow','rtl','continuity'].indexOf(fixture)+1).padStart(2,'0')} ${status===0?'completed':'recorded; see aggregate verdict'}`)
+    console.log(`[${index+1}/${runs.length}] ${engine} ${state.preset}/${state.mode} ${viewport} F${String(ALL_FIXTURES.indexOf(fixture)+1).padStart(2,'0')} ${status===0?'completed':'recorded; see aggregate verdict'}`)
   }
 }
 await Promise.all(Array.from({length:Math.min(3,runs.length)},()=>worker()))

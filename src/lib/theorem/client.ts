@@ -110,7 +110,19 @@ export const TERMINAL_RUN_EVENTS: ReadonlySet<string> = new Set([
 ])
 
 let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
+let latestCsrfToken: string | undefined
 let forgetsOnLeave = false
+
+/** Returns the most recently fetched CSRF token without triggering a network call. */
+export function cachedCsrfToken(): string | undefined {
+  return latestCsrfToken
+}
+
+/** Clears the cached session bootstrap and CSRF token (on page leave or fake-server swap). */
+export function resetSessionBootstrap(): void {
+  bootstrapPromise = undefined
+  latestCsrfToken = undefined
+}
 
 /**
  * A page the browser leaves keeps no session. One it restores from the
@@ -120,9 +132,7 @@ let forgetsOnLeave = false
 function forgetSessionOnLeave() {
   if (forgetsOnLeave || typeof window === 'undefined') return
   forgetsOnLeave = true
-  window.addEventListener('pagehide', () => {
-    bootstrapPromise = undefined
-  })
+  window.addEventListener('pagehide', resetSessionBootstrap)
 }
 
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
@@ -131,6 +141,10 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   if (force || !bootstrapPromise) {
     bootstrapPromise = theorem()
       .session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
+      .then((session) => {
+        if (session.csrfToken) latestCsrfToken = session.csrfToken
+        return session
+      })
       .catch((error: unknown) => {
         bootstrapPromise = undefined
         throw error
@@ -144,11 +158,16 @@ export type MutationHeaders = {
   'Idempotency-Key': string
 }
 
-/** Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403. */
+/**
+ * Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403.
+ * A caller that must make a repeat of the same submission idempotent (a dialog that can be
+ * submitted again after a failure) passes the key it keeps for that submission.
+ */
 export async function mutate<T>(
   run: (headers: MutationHeaders) => Promise<T>,
+  idempotencyKey?: string,
 ): Promise<T> {
-  const key = crypto.randomUUID()
+  const key = idempotencyKey ?? crypto.randomUUID()
   const session = await bootstrap()
   try {
     return await run({
