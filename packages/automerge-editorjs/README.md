@@ -27,7 +27,9 @@ Editor.js over a **page**: a `theorem.page` Automerge document (`automerge/1`), 
     document. Redo of a step is itself one change. With `{ joinPrevious: true }` the batch joins the undo
     step still open (the typing just before a grammar step, until a pause, `closeGroup` or remote bytes
     close it), so one undo reverts both; with none open it starts its own, and it never reopens a closed
-    step. The step closes when the batch ends. A refused batch reverts only its own writes.
+    step. The step closes when the batch ends unless `keepOpen` is set. The composer uses
+    this for a typed code fence: the language word that follows can join the same undo step.
+    A refused batch reverts only its own writes.
   - `splitBlock(id, at, newId, capabilities, { kind, attrs })` is Enter: the text after `at` (with the marks
     the new kind accepts) becomes a new block, a paragraph unless named, placed as the first child when the
     block has children and as its next sibling otherwise; a checklist's flags go with their lines.

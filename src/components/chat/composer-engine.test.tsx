@@ -59,11 +59,13 @@ function Harness({ text, sent }: { text: string; sent: AppendMessage[] }) {
 async function mounted(markdown = '') {
   const sent: AppendMessage[] = []
   const { container } = await render(<Harness text={markdown} sent={sent} />)
-  const block = await waitFor(() =>
-    container.querySelector<HTMLElement>(
+  const block = await waitFor(() => {
+    if (container.querySelector('[data-composer-ready="true"]') === null)
+      return null
+    return container.querySelector<HTMLElement>(
       '[data-block-id][contenteditable="true"]',
-    ),
-  )
+    )
+  })
   return { container, sent, block }
 }
 
@@ -124,6 +126,7 @@ test('a double-invoked mount leaves one editor, and the first line is its own', 
   // The composer's own block is here, and it is the only editor in the holder:
   // the cancelled mount's editor is not.
   await waitFor(() =>
+    holder.querySelector('[data-composer-ready="true"]') !== null &&
     holder.querySelector('[data-block-id][contenteditable="true"]') !== null &&
     holder.querySelectorAll('.codex-editor').length === 1
       ? true
@@ -255,7 +258,10 @@ test('three backticks make a code block at once, and its word is its language', 
   )
   // The fence made the block on its third backtick, with nothing left over: the
   // backticks are the fence's punctuation, not the block's text.
-  expect(block.dataset.kind).toBe('code')
+  // Editor.js replaces the tool on a kind change; logical identity stays.
+  expect(code.closest<HTMLElement>('[data-block-id]')?.dataset.blockId).toBe(
+    block.dataset.blockId,
+  )
   expect(code.textContent).toBe('')
   const blockElement =
     container.querySelector<HTMLElement>('[data-kind="code"]')!
@@ -334,15 +340,17 @@ test('one Backspace makes an empty code block the paragraph it was typed from', 
     container.querySelector<HTMLElement>('[data-kind="code"] .cm-content'),
   )
   await keyInCode(code, 'Backspace')
-  await waitFor(() => (block.dataset.kind === 'paragraph' ? block : null))
+  const prose = await waitFor(() =>
+    container.querySelector<HTMLElement>('[data-kind="paragraph"]'),
+  )
   // The same block, in place: no code block is left behind and no other block
   // takes its place, so what was written around it stays where it was.
-  expect(block.dataset.blockId).toBe(id)
+  expect(prose.dataset.blockId).toBe(id)
   expect(container.querySelectorAll('[data-block-id]')).toHaveLength(1)
   expect(container.querySelector('[data-kind="code"]')).toBeNull()
-  expect(block.textContent).toBe('')
+  expect(prose.textContent).toBe('')
   // The caret is in the paragraph that is that block, where the code was.
-  expect(document.activeElement).toBe(block)
+  expect(document.activeElement === prose).toBe(true)
 })
 test('a code block left for prose takes no fence word with it', async () => {
   const { container, block } = await mounted()
@@ -357,10 +365,13 @@ test('a code block left for prose takes no fence word with it', async () => {
     'py',
   )
   await keyInCode(code, 'Backspace')
-  await waitFor(() => (block.dataset.kind === 'paragraph' ? block : null))
+  const prose = await waitFor(() =>
+    container.querySelector<HTMLElement>('[data-kind="paragraph"]'),
+  )
+  expect(prose.dataset.blockId).toBe(block.dataset.blockId)
   // The same block typed into as a bare fence again: the code block it becomes
   // states no word of its own, because the one it had left with the kind.
-  for (const character of '```') await typeKey(block, character)
+  await fence(prose)
   const again = await waitFor(() =>
     container.querySelector<HTMLElement>('[data-kind="code"]'),
   )
@@ -396,12 +407,15 @@ test('one undo takes the fence back', async () => {
   await typeKey(code, 'p')
   await typeKey(code, ' ')
   await keyInCode(code, 'z', true)
-  await waitFor(() => block.dataset.kind === 'paragraph')
+  const restored = await waitFor(() =>
+    container.querySelector<HTMLElement>('[data-kind="paragraph"]'),
+  )
+  expect(restored.dataset.blockId).toBe(block.dataset.blockId)
   // The transform was one transaction, and here the word and the backticks are
   // within the history's merge interval too, so the whole gesture comes back in
   // one undo: no code block, and nothing of the fence left behind.
   expect(container.querySelector('[data-kind="code"]')).toBeNull()
-  expect(block.textContent).toBe('')
+  expect(restored.textContent).toBe('')
 })
 
 test('backticks inside a line are literal, not a fence', async () => {

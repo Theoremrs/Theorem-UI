@@ -814,20 +814,21 @@ export class PageSession {
    *
    * With `joinPrevious`, the batch joins the undo step still open (the typing just before a grammar step,
    * until a pause, `closeGroup` or remote bytes close it), so one undo reverts both; with no step open it
-   * starts its own. Either way the step closes when the batch ends. A failed batch reverts only its own
-   * writes; the step it joined keeps what it had.
+   * starts its own. `keepOpen` lets the next part of a gesture (the language
+   * typed after a code fence) join it; the default still closes the step.
+   * A failed batch reverts only its own writes; the step it joined keeps what it had.
    */
-  batch<T>(label: string, fn: (session: PageSession) => T, options: { joinPrevious?: boolean } = {}): T {
+  batch<T>(label: string, fn: (session: PageSession) => T, options: { joinPrevious?: boolean; keepOpen?: boolean } = {}): T {
     return this.grouped(label, options.joinPrevious === true, () => {
       const result = fn(this)
       if (typeof (result as { then?: unknown } | null)?.then === 'function') {
         throw new TypeError('a batch is synchronous: its function returned a promise')
       }
       return result
-    })
+    }, options.keepOpen)
   }
 
-  private grouped<T>(label: string | null, join: boolean, fn: () => T): T {
+  private grouped<T>(label: string | null, join: boolean, fn: () => T, keepOpen = false): T {
     const outer = this.depth === 0
     if (outer) {
       if (!join) this.closeGroup()
@@ -852,7 +853,7 @@ export class PageSession {
         const change = this.pending as PageChange
         this.pending = null
         this.label = null
-        this.closeGroup()
+        if (!done || !keepOpen) this.closeGroup()
         if (change.blocks.size > 0 || change.structure) this.emit(change)
       }
     }

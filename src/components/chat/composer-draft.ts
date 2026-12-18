@@ -1,53 +1,43 @@
-// SOURCING: the canonical schema and edit session of the Document Engine
-// (`@theorem/document-engine`: `TheoremSchemaAdapter`, the effective block
-// registration) over the generic binding (`@theorem/loro-editorjs`:
-// `LoroEditorSession`, semantic operations, per-block projection patches), and
-// the provider projection of ./composer-projection.
+// SOURCING: the page schema and `PageSession` of
+// `@theorem/automerge-editorjs`, the effective block registration
+// (./composer-registration), and the provider projection of
+// ./composer-projection.
 //
-// The composer's draft is a Loro document in the canonical block schema and
-// nothing else: no note in the graph, no document revision, no Markdown string
-// as its authority (SPEC §9.2). Typing is a native text operation; the text the
-// composer and the message carry is this document's projection, held per block
-// so an edit re-renders the block it touched and no other.
-//
-// The draft is scoped to the composer that owns it and lives in memory: a
-// message being written is not yet a document, and nothing here commits it. The
-// only boundary that produces the provider's payload is `capture()` -- one
-// reading, at submission, of the draft as it stood.
-import { LoroDoc } from 'loro-crdt/base64'
-import { LoroEditorSession } from '@theorem/loro-editorjs'
-
-/**
- * The origin a draft is imported under: the boundary the composer holds, which
- * is not one of the person's edits and is kept out of undo.
- */
-const ORIGIN_IMPORT = 'draft-import'
-import type { BlockId, Operation } from '@theorem/loro-editorjs'
+// The composer's draft is an Automerge `theorem.page` and nothing else: no note
+// in the graph, no document revision, no Markdown string as its authority. A
+// draft is scoped to the composer that owns it and lives in memory. The only
+// boundary that produces the provider's payload is `capture()` -- one reading,
+// at submission, of the draft as it stood.
 import {
-  DEFAULT_KIND,
-  createTheoremSchemaAdapter,
-} from '@theorem/document-engine'
-import type {
-  BlockRegistration,
-  TheoremSchemaAdapter,
-} from '@theorem/document-engine'
+  blockView,
+  createPage,
+  marksOf,
+  outline,
+  pageCapabilities,
+  PageSession,
+} from '@theorem/automerge-editorjs'
+import type { MarkExpand, PageCapabilities } from '@theorem/automerge-editorjs'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { List, PhrasingContent, Root, RootContent } from 'mdast'
 import {
   BLOCK_SEPARATOR,
+  linkHref,
   modelOffset,
   projectComposerBlock,
   projectionOffset,
 } from './composer-projection'
 import type { ProjectedBlock, ProjectionMark } from './composer-projection'
+import type { BlockRegistration } from './composer-registration'
+
+/** The kind a fresh draft starts with. */
+export const DEFAULT_KIND = 'paragraph'
 
 /**
  * The kinds the composer offers.
  *
  * A compact profile of the roster (SPEC §9.2): prose, the shapes a message
  * uses, and the two blocks its grammar can open. Everything else the roster
- * declares (an image, an embed, a table, a canvas) is a Notes block, not a
- * chat message.
+ * declares is a Notes block, not a chat message.
  */
 export const COMPOSER_KINDS = [
   'paragraph',
@@ -59,6 +49,8 @@ export const COMPOSER_KINDS = [
   'divider',
 ] as const
 
+export type BlockId = string
+
 /** One block the draft holds, as its author sees it. */
 export interface DraftBlock {
   readonly id: BlockId
@@ -68,7 +60,7 @@ export interface DraftBlock {
 
 /** The draft at one moment: what a submission sends, and which revision it is. */
 export interface ComposerCapture {
-  /** Counts authored transactions: later edits are a later revision. */
+  /** Counts authored changes: later edits are a later revision. */
   readonly revision: number
   /** The provider payload: the projection of the draft as it stood. */
   readonly text: string
@@ -82,11 +74,11 @@ export interface ComposerDraftOptions {
   readonly registration: BlockRegistration
   /** A draft to start from (a reopened draft, an edited message). */
   readonly text?: string
-  /** The peer this draft's operations are authored under, for tests. */
+  /** The actor this draft's changes are authored under, for tests. */
   readonly peer?: string
 }
 
-/** A block to create, in the canonical schema's own terms. */
+/** A block to create, in the page schema's own terms. */
 export interface DraftBlockSpec {
   readonly kind: string
   readonly text: string
@@ -95,15 +87,187 @@ export interface DraftBlockSpec {
 }
 
 /**
+ * One semantic edit against the page. The composer's grammar and controls
+ * produce these; `applyDraftOperations` writes them as one undo step.
+ */
+export type DraftOperation =
+  | {
+      readonly type: 'text'
+      readonly block: BlockId
+      readonly index: number
+      readonly remove: number
+      readonly insert: string
+    }
+  | {
+      readonly type: 'kind'
+      readonly block: BlockId
+      readonly kind: string
+      readonly attrs?: Readonly<Record<string, unknown>>
+    }
+  | {
+      readonly type: 'attrs'
+      readonly block: BlockId
+      readonly attrs: Readonly<Record<string, unknown>>
+    }
+  | {
+      readonly type: 'mark'
+      readonly block: BlockId
+      readonly start: number
+      readonly end: number
+      readonly mark: string
+      readonly value: string | true
+    }
+  | { readonly type: 'trash'; readonly block: BlockId }
+  | { readonly type: 'join'; readonly block: BlockId; readonly into: BlockId }
+  | {
+      readonly type: 'add'
+      readonly id: BlockId
+      readonly parent: BlockId | null
+      readonly after?: BlockId
+      readonly kind: string
+      readonly text: string
+      readonly attrs?: Readonly<Record<string, unknown>>
+    }
+
+/** A page block id unique to this client. */
+export function newBlockId(): BlockId {
+  return `b-${crypto.randomUUID()}`
+}
+
+/** How a mark grows when text is typed at its edge. */
+const expandForMark = (mark: string): MarkExpand =>
+  ['link', 'mention', 'citation', 'reference'].includes(mark) ? 'none' : 'after'
+
+/**
+ * Apply semantic edits as one `PageSession.batch`: one undo step and one
+ * change event. A refused edit rolls the whole batch back.
+ */
+export function applyDraftOperations(
+  session: PageSession,
+  capabilities: PageCapabilities,
+  operations: readonly DraftOperation[],
+  label: string,
+  options?: { joinPrevious?: boolean; keepOpen?: boolean },
+): void {
+  session.batch(
+    label,
+    (tx) => {
+      for (const operation of operations) {
+        switch (operation.type) {
+          case 'text':
+            if (operation.remove > 0)
+              tx.deleteText(operation.block, operation.index, operation.remove)
+            if (operation.insert !== '')
+              tx.insertText(operation.block, operation.index, operation.insert)
+            break
+          case 'kind':
+            tx.changeKind(
+              operation.block,
+              operation.kind,
+              capabilities,
+              operation.attrs ?? {},
+            )
+            break
+          case 'attrs':
+            tx.setAttrs(operation.block, operation.attrs, capabilities)
+            break
+          case 'mark':
+            tx.setMark(
+              operation.block,
+              operation.start,
+              operation.end,
+              operation.mark,
+              operation.value,
+              expandForMark(operation.mark),
+            )
+            break
+          case 'trash':
+            tx.trashBlock(operation.block)
+            break
+          case 'join':
+            tx.joinBlocks(operation.block, operation.into, capabilities)
+            break
+          case 'add':
+            tx.createBlock(
+              operation.id,
+              {
+                kind: operation.kind,
+                text: operation.text,
+                ...(operation.attrs === undefined
+                  ? {}
+                  : { attrs: operation.attrs }),
+              },
+              operation.parent,
+              operation.after === undefined
+                ? { at: 'last' }
+                : { at: 'after', block: operation.after },
+            )
+            break
+        }
+      }
+    },
+    options,
+  )
+}
+
+/** A block's visible children in sibling order. */
+export function childIds(
+  session: PageSession,
+  parent: BlockId | null,
+): BlockId[] {
+  return Object.keys(session.doc.blocks)
+    .map((id) => blockView(session.doc, id))
+    .filter((block) => !block.trashed && block.parent === parent)
+    .sort(
+      (a, b) =>
+        (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
+    .map((block) => block.id)
+}
+
+/** A block's parent, or null at the root. */
+export function parentOf(session: PageSession, block: BlockId): BlockId | null {
+  return blockView(session.doc, block).parent
+}
+
+/** A block's text. */
+export function blockText(session: PageSession, block: BlockId): string {
+  return blockView(session.doc, block).text
+}
+
+/** A block's marks, as the composer's projection names them. */
+export function blockMarks(
+  session: PageSession,
+  block: BlockId,
+): ProjectionMark[] {
+  return marksOf(session.doc, block).map((mark) => ({
+    start: mark.start,
+    end: mark.end,
+    mark: mark.name,
+    value: mark.value,
+  }))
+}
+
+/** A block's attributes. */
+export function blockAttrs(
+  session: PageSession,
+  block: BlockId,
+): Readonly<Record<string, unknown>> {
+  return blockView(session.doc, block).attrs
+}
+
+/**
  * A composer's draft document.
  *
- * One per composer. Reads (`text`, `offsetOf`) are cheap: each block's
- * projection is cached and only the blocks an edit touched are rendered again.
+ * Reads (`text`, `offsetOf`) are cheap: each block's projection is cached and
+ * only the blocks an edit touched are rendered again.
  */
 export class ComposerDraft {
-  readonly session: LoroEditorSession
-  readonly adapter: TheoremSchemaAdapter
+  readonly session: PageSession
+  readonly capabilities: PageCapabilities
 
+  private readonly actor: string
   private readonly parts = new Map<BlockId, ProjectedBlock>()
   private order: BlockId[] = []
   /** Where each block starts in `text`, by index into {@link order}. */
@@ -111,37 +275,24 @@ export class ComposerDraft {
   private assembled = ''
   private dirty = true
   private revision = 0
-  /** Blocks this draft has rendered: one per model block changed, never a
-   * whole-draft pass. Tested, and the invariant TR-U02 asks a composer for. */
+  /** Blocks this draft has rendered: one per model block changed. */
   private rendered = 0
   private readonly listeners = new Set<(revision: number) => void>()
   private readonly stop: () => void
 
   constructor(options: ComposerDraftOptions) {
-    this.adapter = createTheoremSchemaAdapter(options.registration)
-    const doc = new LoroDoc()
-    if (options.peer !== undefined) doc.setPeerId(options.peer as never)
-    this.session = new LoroEditorSession({
-      doc,
-      adapter: this.adapter,
-      // Importing a draft is the boundary, not an edit: a reopened message, a
-      // transcript, a reset on a thread switch. Undo is the person's own
-      // writing, so it must not step back through what the composer was
-      // holding before -- that would take a new insert back out of a draft
-      // that is no longer open, and leave the block editor with a block the
-      // draft never had.
-      undo: { excludeOriginPrefixes: [ORIGIN_IMPORT] },
-    })
-    this.stop = this.session.subscribe((batch) => {
-      for (const block of batch.affected) this.parts.delete(block)
+    this.actor = options.peer ?? `composer-${newBlockId()}`
+    this.capabilities = pageCapabilities(options.registration)
+    this.session = new PageSession(this.build(options.text))
+    this.stop = this.session.onChange((change) => {
+      for (const block of change.blocks) this.parts.delete(block)
       this.dirty = true
       this.revision += 1
       for (const listener of this.listeners) listener(this.revision)
     })
-    this.fill(options.text)
   }
 
-  /** Counts authored transactions; a capture states the one it read. */
+  /** Counts authored changes; a capture states the one it read. */
   get currentRevision(): number {
     return this.revision
   }
@@ -167,19 +318,13 @@ export class ComposerDraft {
   /** The blocks, in order. */
   blocks(): DraftBlock[] {
     this.settle()
-    return this.order.map((id) => ({
-      id,
-      kind: this.session.blockKind(id),
-      text: this.session.blockText(id),
-    }))
+    return this.order.map((id) => {
+      const block = blockView(this.session.doc, id)
+      return { id, kind: block.kind, text: block.text }
+    })
   }
 
-  /**
-   * Where a caret at `offset` in a block's own text sits in {@link text}.
-   *
-   * A typed position, read through the projection's own map: no serialization
-   * of the draft, and no stand-in character typed into it to find the caret.
-   */
+  /** Where a caret at `offset` in a block's own text sits in {@link text}. */
   offsetOf(block: BlockId, offset: number): number {
     this.settle()
     const index = this.order.indexOf(block)
@@ -189,12 +334,7 @@ export class ComposerDraft {
     return (this.starts[index] ?? 0) + projectionOffset(part, offset)
   }
 
-  /**
-   * The block a provider offset falls in, and the model offset inside it.
-   *
-   * Used by a pick, whose match arrives in the provider's own offsets: it
-   * becomes a typed position before anything is applied.
-   */
+  /** The block a provider offset falls in, and the model offset inside it. */
   positionOf(offset: number): { block: BlockId; at: number } | null {
     this.settle()
     if (this.order.length === 0) return null
@@ -217,7 +357,7 @@ export class ComposerDraft {
     }
   }
 
-  /** Hear about every authored transaction, with the revision it made. */
+  /** Hear about every authored change, with the revision it made. */
   subscribe(listener: (revision: number) => void): () => void {
     this.listeners.add(listener)
     return () => {
@@ -227,15 +367,12 @@ export class ComposerDraft {
 
   /**
    * Replace the whole draft (a draft reopened, an edited message, a transcript
-   * committed by dictation).
-   *
-   * This is a boundary import, not a typing path: the text is parsed once, into
-   * the blocks it describes, and replaces what was there.
+   * committed by dictation). This is a boundary import, not a typing path.
    */
   reset(text?: string): void {
     this.parts.clear()
     this.dirty = true
-    this.fill(text, this.session.rootIds())
+    this.session.replaceDocument(this.build(text))
   }
 
   /**
@@ -244,56 +381,38 @@ export class ComposerDraft {
    */
   insert(text: string): void {
     if (text === '') return
-    const last = this.session.rootIds().at(-1)
+    const last = outline(this.session.doc).ordered.at(-1)?.[0]
     if (last === undefined) {
-      this.create([{ kind: DEFAULT_KIND, text }])
+      this.reset(text)
       return
     }
-    const model = this.session.blockText(last)
+    const model = blockText(this.session, last)
     const written = model !== '' && !/\s$/u.test(model) ? ` ${text}` : text
-    this.session.insertText({
-      block: last,
-      at: { index: model.length, space: 'utf16' },
-      text: written,
+    this.session.batch('draft:insert', (tx) => {
+      tx.insertText(last, model.length, written)
     })
   }
 
-  /**
-   * Open an empty code block after the draft's last block.
-   *
-   * The + menu's Tools writes a `/` into the draft today; the profile opens the
-   * block the same gesture made, without the fence being typed by hand.
-   */
+  /** Open an empty code block after the draft's last block. */
   openCodeBlock(): BlockId {
-    const parent = null
-    const index = this.session.childIds(parent).length
-    const last = this.session.rootIds().at(-1)
-    // The block goes in before the empty one comes out, in one transaction: a
-    // projection that passed through an empty draft would let the block editor
-    // put a block of its own into the message (Editor.js's empty-editor
-    // placeholder), and that block belongs to nobody.
+    const id = newBlockId()
+    const roots = childIds(this.session, null)
+    const last = roots.at(-1)
     const emptying =
-      last !== undefined && this.session.blockText(last).trim() === ''
-        ? [{ type: 'block-trash' as const, block: last }]
-        : []
-    const ops: Operation[] = [
-      { type: 'block-add', parent, index, kind: 'code', text: '' },
-      ...emptying,
-    ]
-    const before = new Set(this.session.rootIds())
-    this.session.transact(ops, { group: 'draft:code' })
-    const created = this.session.rootIds().find((id) => !before.has(id))
-    return created ?? ''
+      last !== undefined && blockText(this.session, last).trim() === ''
+    this.session.batch('draft:code', (tx) => {
+      tx.createBlock(id, { kind: 'code', text: '' }, null, { at: 'last' })
+      if (emptying) tx.trashBlock(last)
+    })
+    return id
   }
 
   /**
    * Put a code block where the caret is, as one undo step.
    *
    * A paste of code belongs where the person was writing: the block they are
-   * in becomes the code block when it holds nothing (a fence replaces the line
-   * it was pasted onto, as it does when the fence is typed), and the code goes
-   * in after that block otherwise. The block's text and its fence word arrive
-   * together, so nothing is ever a code block without them.
+   * in becomes the code block when it holds nothing, and the code goes in after
+   * that block otherwise.
    */
   insertCodeBlock(input: {
     at: BlockId | null
@@ -302,60 +421,50 @@ export class ComposerDraft {
   }): BlockId {
     const session = this.session
     const at = input.at
-    const parent = at === null ? null : session.parentOf(at)
-    const siblings = at === null ? [] : session.childIds(parent)
-    const index = at === null ? -1 : siblings.indexOf(at)
+    const view = at === null ? null : blockView(session.doc, at)
     const replace =
       at !== null &&
-      index >= 0 &&
-      session.blockKind(at) === DEFAULT_KIND &&
-      session.blockText(at).trim() === ''
-    if (at !== null && replace) {
-      const held = session.blockText(at).length
-      const ops: Operation[] = []
-      if (held > 0)
-        ops.push({
-          type: 'text-delete',
-          block: at,
-          at: { index: 0, space: 'utf16' },
-          length: { index: held, space: 'utf16' },
-        })
-      if (input.text !== '')
-        ops.push({
-          type: 'text-insert',
-          block: at,
-          at: { index: 0, space: 'utf16' },
-          text: input.text,
-        })
-      ops.push({ type: 'block-kind', block: at, kind: 'code' })
-      if (input.language !== '')
-        ops.push({
-          type: 'block-attrs',
-          block: at,
-          attrs: { language: input.language },
-        })
-      session.transact(ops, { group: 'draft:code' })
+      view !== null &&
+      view.kind === DEFAULT_KIND &&
+      view.text.trim() === ''
+    if (at !== null && view !== null && replace) {
+      const held = view.text.length
+      session.batch('draft:code', (tx) => {
+        if (held > 0) tx.deleteText(at, 0, held)
+        tx.changeKind(
+          at,
+          'code',
+          this.capabilities,
+          input.language === '' ? {} : { language: input.language },
+        )
+        if (input.text !== '') tx.insertText(at, 0, input.text)
+      })
       return at
     }
-    const result = session.addBlock(
-      {
+    const id = newBlockId()
+    const parent = view?.parent ?? null
+    const siblings = childIds(session, parent)
+    const index = at === null ? -1 : siblings.indexOf(at)
+    session.batch('draft:code', (tx) => {
+      tx.createBlock(
+        id,
+        {
+          kind: 'code',
+          text: input.text,
+          ...(input.language === ''
+            ? {}
+            : { attrs: { language: input.language } }),
+        },
         parent,
-        ...(index >= 0 ? { index: index + 1 } : {}),
-        kind: 'code',
-        text: input.text,
-        ...(input.language !== ''
-          ? { attrs: { language: input.language } }
-          : {}),
-      },
-      { group: 'draft:code' },
-    )
-    return result.affected.at(-1) ?? ''
+        at !== null && index >= 0 ? { at: 'after', block: at } : { at: 'last' },
+      )
+    })
+    return id
   }
 
   dispose(): void {
     this.stop()
     this.listeners.clear()
-    this.session.dispose()
   }
 
   // ------------------------------------------------------------------ internals
@@ -363,7 +472,7 @@ export class ComposerDraft {
   /** Render what an edit touched, and join the blocks into the draft's text. */
   private settle(): void {
     if (!this.dirty) return
-    const order = this.session.rootIds()
+    const order = outline(this.session.doc).ordered.map(([id]) => id)
     const kept = new Map<BlockId, ProjectedBlock>()
     for (const id of order) {
       const cached = this.parts.get(id)
@@ -390,89 +499,79 @@ export class ComposerDraft {
 
   private project(id: BlockId): ProjectedBlock {
     this.rendered += 1
+    const block = blockView(this.session.doc, id)
     return projectComposerBlock({
-      kind: this.session.blockKind(id),
-      text: this.session.blockText(id),
-      marks: this.session.blockMarks(id),
-      attrs: this.session.blockAttrs(id),
+      kind: block.kind,
+      text: block.text,
+      marks: blockMarks(this.session, id),
+      attrs: block.attrs,
     })
   }
 
-  /**
-   * Seed or import the draft's blocks, as one transaction.
-   *
-   * `replacing` names blocks to take out of the draft in the same transaction,
-   * after the new ones are in: a projection never passes through an empty
-   * document, so the block editor never inserts a block of its own between the
-   * two states (see `openCodeBlock`).
-   */
-  private fill(text?: string, replacing: readonly BlockId[] = []): void {
-    const specs = text === undefined ? [] : importComposerBlocks(text)
-    this.create(
-      specs.length === 0 ? [{ kind: DEFAULT_KIND, text: '' }] : specs,
-      replacing,
-    )
-  }
-
-  private create(
-    specs: readonly DraftBlockSpec[],
-    replacing: readonly BlockId[] = [],
-  ): void {
-    const ops: Operation[] = []
-    specs.forEach((spec, index) => {
-      ops.push({
-        type: 'block-add',
-        parent: null,
-        index,
-        kind: spec.kind,
-        text: spec.text,
-        ...(spec.attrs === undefined ? {} : { attrs: spec.attrs }),
+  /** Build a fresh page for the import boundary. */
+  private build(text?: string): PageSession['doc'] {
+    const parsed = text === undefined ? [] : importComposerBlocks(text)
+    const specs: readonly DraftBlockSpec[] =
+      parsed.length === 0 ? [{ kind: DEFAULT_KIND, text: '' }] : parsed
+    const session = new PageSession(createPage(this.actor))
+    const ids = specs.map(() => newBlockId())
+    session.batch('draft:import', (tx) => {
+      specs.forEach((spec, index) => {
+        tx.createBlock(
+          ids[index]!,
+          {
+            kind: spec.kind,
+            text: spec.text,
+            ...(spec.attrs === undefined ? {} : { attrs: spec.attrs }),
+          },
+          null,
+          { at: 'last' },
+        )
+      })
+      specs.forEach((spec, index) => {
+        const id = ids[index]!
+        const allowed = new Set(
+          this.capabilities.kinds
+            .get(spec.kind)
+            ?.marks.map((mark) => mark.key) ?? [],
+        )
+        for (const mark of spec.marks ?? []) {
+          if (!allowed.has(mark.mark)) continue
+          const value =
+            typeof mark.value === 'string' || mark.value === true
+              ? mark.value
+              : mark.mark === 'link'
+                ? (linkHref(mark.value) ?? true)
+                : true
+          tx.setMark(
+            id,
+            mark.start,
+            mark.end,
+            mark.mark,
+            value,
+            expandForMark(mark.mark),
+          )
+        }
       })
     })
-    for (const block of replacing) ops.push({ type: 'block-trash', block })
-    // The identity a block was created with is the tree's, not the caller's:
-    // this schema has no id to choose. The draft names them by what the
-    // document now holds.
-    const before = new Set(this.session.rootIds())
-    this.session.transact(ops, { group: 'draft:create', origin: ORIGIN_IMPORT })
-    const created = this.session.rootIds().filter((id) => !before.has(id))
-    // Marks are placed once their blocks exist: a mark addresses a block's
-    // text, and that text is a block this same call just created. A boundary
-    // import may take two transactions; a keystroke never takes one.
-    const marks: Operation[] = []
-    specs.forEach((spec, index) => {
-      const id = created[index]!
-      for (const mark of spec.marks ?? [])
-        marks.push({
-          type: 'mark',
-          block: id,
-          range: {
-            start: { index: mark.start, space: 'utf16' },
-            end: { index: mark.end, space: 'utf16' },
-          },
-          mark: mark.mark,
-          value: mark.value,
-        })
-    })
-    if (marks.length > 0) this.session.transact(marks, { group: 'draft:marks' })
+    return session.doc
   }
 }
 
 /**
  * The operations that take a code block back to prose where it stands.
  *
- * The inverse of the fence's own conversion (a paragraph becomes the code block
- * typed into it): the block keeps its id, its text and its place among its
- * siblings, and only its kind changes. The fence word is the code block's own,
- * so it goes with the kind -- a paragraph states no language, and a block that
- * becomes code again states the word it is given then. One list, so leaving a
- * block is one transaction and one undo step, never a kind change followed by
- * a second write that a person would have to undo on its own.
+ * The block keeps its id, its text and its place; only its kind changes. The
+ * fence word is the code block's own, so it goes with the kind.
  */
-export function exitCodeOps(block: BlockId): Operation[] {
+export function exitCodeOps(block: BlockId): DraftOperation[] {
   return [
-    { type: 'block-kind', block, kind: DEFAULT_KIND },
-    { type: 'block-attrs', block, attrs: { language: '' } },
+    {
+      type: 'kind',
+      block,
+      kind: DEFAULT_KIND,
+      attrs: { language: '' },
+    },
   ]
 }
 
@@ -609,8 +708,6 @@ function inlineOf(nodes: readonly PhrasingContent[]): {
           start,
           end: text.length,
           mark: node.type === 'strong' ? 'bold' : 'italic',
-          // Loro keeps a mark whose value is present; a null value is not a
-          // mark over the run, so a boolean mark is written as `true`.
           value: true,
         })
         break
@@ -619,14 +716,13 @@ function inlineOf(nodes: readonly PhrasingContent[]): {
         const inner = inlineOf(node.children)
         text += inner.text
         marks.push(...shift(inner.marks, start))
+        // A page link's value is its href string. The page format does not
+        // carry a Markdown link title.
         marks.push({
           start,
           end: text.length,
           mark: 'link',
-          value: {
-            href: node.url,
-            ...(node.title ? { title: node.title } : {}),
-          },
+          value: node.url,
         })
         break
       }
