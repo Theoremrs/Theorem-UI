@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import * as A from '@automerge/automerge'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 import { AppDocument } from '../theorem/apps'
 import {
@@ -8,6 +9,8 @@ import {
   pinnedAppState,
 } from './document-app'
 import { serveBridge } from './bridge'
+import { appStateCodec } from './state-codec'
+import { fromBase64 } from './state'
 import { call, rpcOver } from './sandbox/protocol'
 import type { PageMethods } from './sandbox/protocol'
 
@@ -17,11 +20,7 @@ test('a sandbox state edit persists through the document owner and a fresh repli
   const snapshot = await app.load()
   const replica = documentAppState(app)
   await replica.ready
-  const host = documentAppHost(
-    app,
-    snapshot,
-    replica.state,
-  )
+  const host = documentAppHost(app, snapshot, replica.state)
   const channel = new MessageChannel()
   const stop = serveBridge(rpcOver(channel.port1), host)
   const frame = rpcOver(channel.port2)
@@ -32,6 +31,16 @@ test('a sandbox state edit persists through the document owner and a fresh repli
       value: { privacy: 'Edited' },
     })
     expect(store.saved().summary.revision.position).toBe(2)
+    // The state is in the App's own Automerge page bytes, not a side store.
+    const saved = store.saved()
+    if (saved.canonical.placement !== 'inline')
+      throw new Error('the App fixture must be inline')
+    const page = A.load<Record<string, unknown>>(
+      fromBase64(saved.canonical.bytesBase64),
+    )
+    expect(appStateCodec.read(page, 'rows')).toEqual({
+      firefox: { privacy: 'Edited' },
+    })
     const reopened = documentAppState(
       new AppDocument('app-document', store.api, store.change),
     )
@@ -71,11 +80,7 @@ test('a pinned revision reads its saved state, keeps edits in the frame and refu
   const seed = (await app.load()).canonical
   const pinned = pinnedAppState(seed)
   await pinned.ready
-  const host = pinnedAppHost(
-    '<p>Pinned</p>',
-    'app-document',
-    pinned.state,
-  )
+  const host = pinnedAppHost('<p>Pinned</p>', 'app-document', pinned.state)
   const channel = new MessageChannel()
   const stop = serveBridge(rpcOver(channel.port1), host)
   const frame = rpcOver(channel.port2)

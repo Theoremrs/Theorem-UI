@@ -1,12 +1,15 @@
-// SOURCING: @theoremharness/sdk documents client (Theorem Documents v2, to read and create a note) and files client (the Files write and read a note's body is saved through), @tanstack/react-query (note server state), zustand (save status), loro-crdt through note-canonical's mergeText (the same three-way text merge Theorem's Files write runs)
+// SOURCING: @theoremharness/sdk documents client (Theorem Documents v2, to read and create a note) and files client (the Files write and read a note's body is saved through), @tanstack/react-query (note server state), zustand (save status), and note-canonical's Automerge page helpers (the same three-way text merge Theorem's Files write runs).
 //
 // Notes are Theorem documents whose Markdown projection is the note. Theorem
-// owns the canonical block tree: a note's body is saved as Markdown through
-// the Files write at the note's vault path, under the hash of the Markdown the
-// editor started from, and Theorem merges and reconciles it into blocks. Every
-// editor of a document (a canvas card, the focused panel) writes through the
-// one query-cache entry and the one save queue here, so two views of a note
-// never race each other.
+// owns the canonical page: a note is created from Markdown through the native
+// Files transaction (the server parses it into page blocks), and a body save
+// goes through the Files write at the note's vault path, under the hash of the
+// Markdown the editor started from. The mounted block editor saves the page
+// itself through its sync binding; this module keeps the note's cache entry,
+// title, revision and canonical bytes coherent with those writes. Every editor
+// of a document (a canvas card, the focused panel) writes through the one
+// query-cache entry and the one save queue here, so two views of a note never
+// race each other.
 import { useQuery } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
@@ -52,13 +55,6 @@ export type Note = {
 export const isRetired = (summary: Theorem.DocumentSummary) =>
   (summary as { retired?: boolean }).retired === true
 
-/**
- * A Loro document whose kind the deployment has cut over to pages (TR-NC-013): Theorem refuses every
- * write to it until it is converted (./page-conversion). A server without the cutover has none.
- */
-export const isLegacyReadOnly = (summary: Theorem.DocumentSummary) =>
-  (summary as { legacyReadOnly?: boolean }).legacyReadOnly === true
-
 export const noteKey = (documentId: string) =>
   ['theorem', 'note', documentId] as const
 
@@ -91,12 +87,11 @@ function toNote(snapshot: Theorem.DocumentSnapshot): Note {
     origin: snapshot.summary.origin,
     retired: isRetired(snapshot.summary),
     // Theorem refuses writes to a retired document until it is restored. A
-    // saved artifact's one paragraph is its source, which a note save would
-    // file as an authored note.
+    // saved artifact's code block is its source, which a note save would file
+    // as an authored note.
     editable:
       !isRetired(snapshot.summary) &&
       !snapshot.summary.readOnly &&
-      !isLegacyReadOnly(snapshot.summary) &&
       snapshot.summary.documentKind !== APP_KIND &&
       snapshot.summary.origin.kind !== 'agent_encoded',
   }
@@ -123,9 +118,29 @@ async function writeBody(
   }
 }
 
+/**
+ * Creates a note. Markdown is parsed into page blocks by Theorem's own Files
+ * transaction, so a heading, list or mark is a real block in the mounted
+ * editor rather than literal text in one paragraph. A blank note has no
+ * Markdown to parse, so it is created directly as a page with one empty
+ * paragraph: the block editor mounts on it and typing works immediately.
+ */
 export async function createNote(markdown: string): Promise<Note> {
-  const canonical = encodeNote(markdown)
-  const body = await writeBody(canonical, markdown)
+  if (markdown.trim() !== '') {
+    const { documents } = await mutate((headers) =>
+      theorem().documents.transactMany({
+        ...headers,
+        schema: SCHEMA,
+        idempotencyKey: headers['Idempotency-Key'],
+        documents: [{ create: { markdown } }],
+      }),
+    )
+    const created = documents[0]
+    if (!created) throw new Error('The note could not be created.')
+    return fetchNote(created.documentId)
+  }
+  const canonical = encodeNote('')
+  const body = await writeBody(canonical, '')
   const { document } = await mutate((headers) =>
     theorem().documents.create({
       ...headers,
@@ -137,8 +152,8 @@ export async function createNote(markdown: string): Promise<Note> {
   return {
     documentId: document.documentId,
     title: document.title,
-    markdown,
-    savedMarkdown: markdown,
+    markdown: '',
+    savedMarkdown: '',
     revision: document.revision,
     canonical,
     documentKind: KIND,
@@ -234,6 +249,10 @@ async function save(queryClient: QueryClient, documentId: string) {
       const sent = markdown
       const written = await putBody(await pathOf(documentId), sent, baseHash)
       const head = written.markdown
+      // Files revises the page server-side, so the cached canonical is stale
+      // after a save. Read the page back for the mounted editor; a failed
+      // read leaves the previous bytes rather than failing the save.
+      const fresh = await fetchNote(documentId).catch(() => undefined)
       queryClient.setQueryData<Note>(key, (current) =>
         current
           ? {
@@ -241,6 +260,7 @@ async function save(queryClient: QueryClient, documentId: string) {
               title: titleOf(head),
               revision: written.revision ?? current.revision,
               savedMarkdown: head,
+              canonical: fresh?.canonical ?? current.canonical,
               // Text typed during the save merges onto the head; its own save is queued.
               markdown:
                 current.markdown === typed || current.markdown === sent

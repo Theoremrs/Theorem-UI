@@ -65,7 +65,8 @@ export async function appDocumentFixture(
       size: canonical.length,
       digest,
     },
-    markdownProjection: held.markdownProjection ?? '<p>Original</p>',
+    markdownProjection:
+      held.markdownProjection ?? appMarkdown('html-app', '<p>Original</p>'),
   }
   let fail = false
   const writes: Theorem.ReviseDocumentRequest[] = []
@@ -145,21 +146,21 @@ export async function appDocumentFixture(
         fromBase64(saved.canonical.bytesBase64),
         html,
       )
-      const digest = await contentDigest(bytes)
+      const revisionDigest = await contentDigest(bytes)
       saved = {
         ...saved,
         markdownProjection: appMarkdown('html-app', html),
         canonical: {
           placement: 'inline',
           bytesBase64: toBase64(bytes),
-          digest,
           size: bytes.length,
+          digest: revisionDigest,
         },
         summary: {
           ...saved.summary,
           revision: {
             position: Number(saved.summary.revision.position) + 1,
-            contentDigest: digest,
+            contentDigest: revisionDigest,
           },
         },
       }
@@ -173,14 +174,18 @@ type DocumentFixture = Awaited<ReturnType<typeof appDocumentFixture>>
  * What a fake Theorem answers for `documents`: each one read and revised as
  * the Documents API does, by its id, and the session a revision bootstraps.
  */
-export function documentRoutes(documents: ReadonlyArray<DocumentFixture>): FakeRoutes {
+export function documentRoutes(
+  documents: ReadonlyArray<DocumentFixture>,
+): FakeRoutes {
   const byId = (documentId = '') =>
     documents.find(
       (document) =>
         document.saved().summary.documentId === decodeURIComponent(documentId),
     )
   const missing = () =>
-    new Response(JSON.stringify({ detail: 'No such document' }), { status: 404 })
+    new Response(JSON.stringify({ detail: 'No such document' }), {
+      status: 404,
+    })
   return {
     'GET /api/chat/v1/bootstrap': () => ({
       schema: 'theorem.chat.bootstrap.v1',
@@ -192,7 +197,10 @@ export function documentRoutes(documents: ReadonlyArray<DocumentFixture>): FakeR
     }),
     'GET /api/documents/v2/documents/:documentId': ({ documentId }) =>
       byId(documentId)?.saved() ?? missing(),
-    'PUT /api/documents/v2/documents/:documentId': async ({ documentId }, request) => {
+    'PUT /api/documents/v2/documents/:documentId': async (
+      { documentId },
+      request,
+    ) => {
       const document = byId(documentId)
       if (!document) return missing()
       try {

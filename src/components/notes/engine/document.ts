@@ -1,49 +1,43 @@
-// SOURCING: `@theorem/document-engine`'s `TheoremDocumentSession` (Documents v2:
-// `documents.get` head, `documents.snapshot` bootstrap, the Loro document and its
-// editor session; `documents.blocks` registration), the shared sync core
-// (`@/lib/sync`: `createSync` over the Loro domain adapter and the SDK transport,
-// both from `@/lib/sync/loro`), and the host glue this surface gives that core
-// (./sync: the account's store, its scope, the typed native routes).
+// SOURCING: `@theorem/automerge-editorjs`'s `PageSession` and page codec
+// (`loadPage`), the shared sync core (`@/lib/sync`: `createSync`)
+// over the Automerge page adapter (`@/lib/sync/automerge`: `createPageAdapter`
+// and the page's head cursor `pageCursor`), the shared Documents v2 transport
+// (`@/lib/sync/document-transport`), and the host glue this surface gives that
+// core (./sync: the account's store, its scope, the typed native routes).
 //
-// One open document per note, kept while a pane is showing it. Opening reads the
+// One open page per note, kept while a pane is showing it. Opening reads the
 // head and its snapshot once; navigating away and back reuses the same session,
 // so a pane's note does not re-bootstrap ("cached opening"). The last pane to
-// let go disposes it.
+// let go disposes it. There is no Loro session and no Loro fallback: a note is
+// an `automerge/1` page or it is not opened here.
 //
 // Saving is the sync core's, not a bare `transact`: every batch the editor
 // commits is first written to this account's store as an outbox segment (durable
 // before anything is claimed), and the push is the core's coalesced delta from
-// the cursor the SERVER last named, never this session's own version vector and
-// never a whole snapshot. That is what makes the difference a person can see: an
-// edit taken while the authority is unreachable is still on the device, still
-// there after a reload, and goes out when it is reachable again -- and the status
-// chip only says `saved` once the authority has the bytes.
+// the cursor the SERVER last named, never this session's own heads and never a
+// whole snapshot. That is what makes the difference a person can see: an edit
+// taken while the authority is unreachable is still on the device, still there
+// after a reload, and goes out when it is reachable again -- and the status chip
+// only says `saved` once the authority has the bytes.
 //
-// Inbound bytes are the core's `applyRemote` -> `importRemote` path: an import,
-// never a local commit, so a note that arrived from another client cannot be
-// undone as if it were typed here, and is never pushed back.
-import {
-  DOCUMENT_SCHEMA,
-  TheoremDocumentSession,
-} from '@theorem/document-engine'
-import type {
-  BlockRegistration,
-  HeldDocument,
-  OpenTheoremDocumentOptions,
-  TheoremDocumentsTransport,
-} from '@theorem/document-engine'
+// Inbound bytes are the core's `applyRemote` -> `PageSession.importRemote` path:
+// an import, never a local change, so a note that arrived from another client
+// cannot be undone as if it were typed here, and is never pushed back.
+import * as A from '@automerge/automerge'
+import { decodeHeads, loadPage, PageSession } from '@theorem/automerge-editorjs'
 import { createSync, decodeHead, headId, readRecord } from '@/lib/sync'
 import type { Sync, SyncRevision, SyncScope, SyncState } from '@/lib/sync'
-import {
-  createDocumentTransport,
-  createLoroAdapter,
-  fromBase64,
-  toBase64,
-} from '@/lib/sync/loro'
-import type { DocumentRoutes, DocumentTransport } from '@/lib/sync/loro'
+import { createPageAdapter, pageCursor } from '@/lib/sync/automerge'
+import { fromBase64, toBase64 } from '@/lib/sync/base64'
+import { createDocumentTransport } from '@/lib/sync/document-transport'
+import type {
+  DocumentRoutes,
+  DocumentTransport,
+} from '@/lib/sync/document-transport'
 import type { Outcome } from '@/lib/workbench/environment/result'
 import type { LocalStore } from '@/lib/workbench/layout/checkpoint'
-import { bootstrap, theorem } from '@/lib/theorem/client'
+import { bootstrap } from '@/lib/theorem/client'
+import { contentDigest } from '@/lib/theorem/note-canonical'
 import { useNoteStatus } from '@/lib/theorem/notes'
 import type { SaveStatus } from '@/lib/theorem/notes'
 import {
@@ -55,6 +49,32 @@ import {
   saveStatusOf,
   whenReachable,
 } from './sync'
+
+/** The Documents v2 schema every note is read and written under. */
+const DOCUMENT_SCHEMA = 'theorem-document/2'
+
+/**
+ * A canonical snapshot that is not an Automerge document at all. Tagged so the
+ * open path can tell it from a server that could not answer: a malformed page
+ * is never a reason to open the device's older copy instead.
+ */
+class PageFormatError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'PageFormatError'
+  }
+}
+
+/** `pageCursor`, with a decode failure named as a format failure. */
+function pageCursorForOpen(bytes: Uint8Array): string {
+  try {
+    return pageCursor(bytes)
+  } catch (error) {
+    throw new PageFormatError('The note’s canonical bytes are not a page', {
+      cause: error,
+    })
+  }
+}
 
 /** How long an edit waits for the next one before it is committed. */
 export const COMMIT_DELAY_MS = 800
@@ -85,15 +105,11 @@ export interface NoteSyncDeps {
 }
 
 /**
- * What a document session needs from its surroundings.
+ * What an open page needs from its surroundings.
  */
 export interface EngineDocumentDeps {
-  /** The Documents v2 routes; `theorem().documents` in the app. */
-  readonly transport: TheoremDocumentsTransport
   /** Where the note's durable outbox lives; see `NoteSyncDeps`. */
   readonly sync: NoteSyncDeps
-  /** The effective block registration: one read per app session. */
-  readonly registration: () => Promise<BlockRegistration>
   /** A CSRF token, asked for per commit because it expires. */
   readonly csrfToken: () => Promise<string>
   /** Reports the note's save status where the Notes surface shows it. */
@@ -107,18 +123,20 @@ export interface EngineDocumentDeps {
 }
 
 /**
- * A note's document, open over Documents v2 and edited through the binding.
+ * A note's page, open over Documents v2 and edited through the binding.
  *
  * `retain()` returns the release: while any pane holds the document it stays
  * open, and the last release disposes it.
  */
 export class NoteEngineDocument {
   readonly documentId: string
-  readonly session: TheoremDocumentSession
+  readonly session: PageSession
 
   private readonly deps: EngineDocumentDeps
   /** This note's outbox, its frozen pushes and its status: the shared sync core. */
   private readonly sync: Sync
+  /** The authority revision the page was opened at, for the first `adopt`. */
+  private readonly openedRevision: SyncRevision | undefined
   private holders = 0
   private readonly committed = new Set<(documentId: string) => void>()
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -145,24 +163,23 @@ export class NoteEngineDocument {
 
   private constructor(
     documentId: string,
-    session: TheoremDocumentSession,
+    session: PageSession,
     sync: Sync,
     deps: EngineDocumentDeps,
+    openedRevision: SyncRevision | undefined,
   ) {
     this.documentId = documentId
     this.session = session
     this.sync = sync
     this.deps = deps
+    this.openedRevision = openedRevision
   }
 
   static async open(
     documentId: string,
     deps: EngineDocumentDeps,
   ): Promise<NoteEngineDocument> {
-    const [registration, scope] = await Promise.all([
-      deps.registration(),
-      deps.sync.scope(),
-    ])
+    const scope = await deps.sync.scope()
     // One account's records: the store, and the copy this device may have kept.
     const store = borrowed(deps.sync.store(scope.account))
     const transport = createDocumentTransport({
@@ -170,48 +187,35 @@ export class NoteEngineDocument {
       schema: DOCUMENT_SCHEMA,
       routes: deps.sync.routes,
       csrf: deps.csrfToken,
+      // A page's cursor is its Automerge heads, never a Loro version vector.
+      cursorOf: pageCursorForOpen,
     })
-    const options = {
-      transport: deps.transport,
-      registration,
-      documentId,
-      csrfToken: deps.csrfToken,
-      // This note's delivery is the sync core's: every batch the editor commits
-      // goes straight to the account's outbox, and the session keeps no second
-      // copy of the document's authored history. Saying so is what keeps one
-      // queue from existing twice (and keeps `commit()` from being taken as the
-      // way bytes leave here).
-      delivery: 'host' as const,
-    }
-    const session = await bound(options, transport, {
+    const { session, revision } = await openPage(
+      transport,
       store,
       scope,
       documentId,
-    })
-    // One document as the core's `crdt` payload kind: the Loro adapter reads and
-    // applies to the live editor session, and the SDK transport is the only way
-    // its bytes leave or arrive. A core's `dispose` closes its store, and this
-    // store is the account's -- shared with every other open note.
+    )
+    // One page as the core's `crdt` payload kind: the Automerge adapter reads
+    // and applies to the live page session, and the SDK transport is the only
+    // way its bytes leave or arrive. A core's `dispose` closes its store, and
+    // this store is the account's -- shared with every other open note.
     const sync = createSync<Uint8Array>({
       store,
-      adapter: createLoroAdapter(
-        { scope, recordId: documentId, session: session.editor },
+      adapter: createPageAdapter(
+        { scope, recordId: documentId, session },
         transport,
       ),
     })
-    const note = new NoteEngineDocument(documentId, session, sync, deps)
+    const note = new NoteEngineDocument(
+      documentId,
+      session,
+      sync,
+      deps,
+      revision,
+    )
     await note.start()
     return note
-  }
-
-  /** The revision this session's live state was read at, as the core states one. */
-  private revision(): SyncRevision {
-    return {
-      // Carried verbatim: `position` is a number while it is exact and a
-      // bigint past 2^53, and the core keeps it as decimal text.
-      position: this.session.revision.position,
-      digest: this.session.revision.contentDigest,
-    }
   }
 
   /**
@@ -232,7 +236,7 @@ export class NoteEngineDocument {
         // The head this session just opened is the base of the device's copy,
         // at the revision it was read at: without it, a batch kept here would
         // be a delta from history this device never wrote down.
-        this.record(await this.sync.adopt(this.revision()))
+        this.record(await this.sync.adopt(this.openedRevision))
       } else if (state.status !== 'idle') {
         // The copy is a state (base folded with every held batch): importing it
         // is a merge into the head just read, so an edit made before another
@@ -240,9 +244,7 @@ export class NoteEngineDocument {
         this.record(await this.sync.restore())
       }
     }
-    this.stopUpdates = this.session.editor.subscribeUpdates((bytes) => {
-      this.authored(bytes)
-    })
+    this.stopUpdates = this.followLocalChanges()
     // Coming back online is what a held push waits for, so the first thing asked
     // is a cycle that can send it; the head is then read so a note with nothing
     // to send still sees what another client did.
@@ -517,37 +519,112 @@ export class NoteEngineDocument {
     this.stopReachable?.()
     // The core is let go rather than disposed: it was given a borrowed view of
     // the account's store, and closing that would take the records of every
-    // other note open in this app with it.
-    this.session.dispose()
+    // other note open in this app with it. A PageSession owns no resource of
+    // its own; dropping the last reference is its disposal.
+  }
+
+  /**
+   * The local changes this session authored, as the bytes the outbox stores.
+   *
+   * `PageSession` reports a change after it lands and names its origin. The heads
+   * before it are the ones this listener last saw, so a local/undo/redo change
+   * exports exactly its own bytes. A remote import moves the same heads but is not
+   * this device's work: it is skipped, never re-queued, and never pushed back.
+   */
+  private followLocalChanges(): () => void {
+    let heads = this.session.heads()
+    return this.session.onChange((change) => {
+      const before = heads
+      heads = this.session.heads()
+      if (change.origin === 'remote') return
+      let bytes: Uint8Array
+      try {
+        bytes = this.session.exportSince(before)
+      } catch {
+        // A replaced document (origin `reset`) has no history in common with the
+        // heads before it. Notes never replaces a page; if one ever is, its bytes
+        // are in this tab's memory and nowhere durable, which is an error, never
+        // a save.
+        this.unretained += 1
+        this.report('error')
+        return
+      }
+      if (bytes.length > 0) this.authored(bytes)
+    })
   }
 }
 
 /**
- * The session for the note: the authority's head when it can be read, and this
+ * The page for the note: the authority's head when it can be read, and this
  * device's copy of it when the authority cannot be reached at all.
  *
  * The distinction is the whole point of the fallback. "I could not reach the
  * server" is a reason to show what the person already has. "The server says you
  * may not" is not: a copy on the device is not a way around a refusal, so a
  * sign-out, a forbidden read, a removed or retired document still fails loudly
- * and shows nothing.
+ * and shows nothing. There is no second document format to fall back to.
  */
-async function bound(
-  options: OpenTheoremDocumentOptions,
+async function openPage(
   transport: DocumentTransport,
-  where: { store: LocalStore; scope: SyncScope; documentId: string },
-): Promise<TheoremDocumentSession> {
+  store: LocalStore,
+  scope: SyncScope,
+  documentId: string,
+): Promise<{ session: PageSession; revision: SyncRevision | undefined }> {
+  // One actor per open: two tabs of one account must not write as the same
+  // Automerge actor. The actor names this session's changes, not the person.
+  const actor = crypto.randomUUID()
+  let head
   try {
-    return await TheoremDocumentSession.open(options)
+    head = await transport.bootstrap()
   } catch (error) {
-    const why = transport.classify(error)
+    // A malformed canonical is a format answer, not an unreachable server: it
+    // must never be replaced by a different page this device happens to hold.
+    if (error instanceof PageFormatError) throw error
+    const why = transport.classify(error, 'pull')
     // Only a server that could not answer: `uncertain` (no answer, a 5xx, a
     // timeout) and `retry` (rate limited). A refusal is the authority's answer.
     if (why.class !== 'uncertain' && why.class !== 'retry') throw error
-    const copy = await heldCopy(where.store, where.scope, where.documentId)
+    const copy = await heldCopy(store, scope, documentId)
     // Nothing kept, nothing to fall back to: the open fails as it always did.
     if (copy === undefined) throw error
-    return TheoremDocumentSession.openFrom(options, copy)
+    const session = new PageSession(loadPage(copy.bytes, actor))
+    // A kept copy is not the server's bytes and is not compared to the server's
+    // digest: coalescing folds this device's own unpushed changes into the base
+    // while the revision stays at the last accepted one. What it must be is a
+    // page that decodes and still holds the accepted head it names.
+    if (!A.hasHeads(session.doc, decodeHeads(fromBase64(copy.cursor)))) {
+      throw new Error('The kept copy does not hold the head it names')
+    }
+    return { session, revision: copy.revision }
+  }
+  // A page that is not a page is not an offline condition: it is a format this
+  // build cannot edit, and the caller shows the note's readable fallback. No
+  // empty or missing canonical is ever replaced by a fresh page's history.
+  const bytes = head.remote
+  if (bytes === undefined || bytes.length === 0) {
+    throw new Error('The note has no page state to open')
+  }
+  if (head.revision === undefined) {
+    throw new Error('The note’s page has no revision to verify')
+  }
+  await verifyPage(bytes, head.revision)
+  return {
+    session: new PageSession(loadPage(bytes, actor)),
+    revision: head.revision,
+  }
+}
+
+/**
+ * The bytes are the state the revision names. A server (or a device copy) whose
+ * bytes and digest disagree is not a page this editor may write on top of.
+ */
+async function verifyPage(
+  bytes: Uint8Array,
+  revision: SyncRevision,
+): Promise<void> {
+  const digest = await contentDigest(bytes)
+  if (digest !== revision.digest) {
+    throw new Error('The note’s page bytes do not match their revision')
   }
 }
 
@@ -560,7 +637,9 @@ async function heldCopy(
   store: LocalStore,
   scope: SyncScope,
   documentId: string,
-): Promise<HeldDocument | undefined> {
+): Promise<
+  { bytes: Uint8Array; cursor: string; revision: SyncRevision } | undefined
+> {
   const done = await readRecord(
     store,
     headId({ tenant: scope.tenant, kind: 'crdt', recordId: documentId }),
@@ -570,6 +649,7 @@ async function heldCopy(
   const head = done.value
   if (
     head.baseB64 === undefined ||
+    head.acceptedCursor === undefined ||
     head.revisionPosition === undefined ||
     head.revisionDigest === undefined
   ) {
@@ -577,9 +657,10 @@ async function heldCopy(
   }
   return {
     bytes: fromBase64(head.baseB64),
+    cursor: head.acceptedCursor,
     revision: {
       position: exactPositionOf(head.revisionPosition),
-      contentDigest: head.revisionDigest,
+      digest: head.revisionDigest,
     },
   }
 }
@@ -603,28 +684,15 @@ const openDocuments = new Map<string, OpenNote>()
 /** The account those documents belong to: one account at a time, by scope. */
 let openAccount: string | undefined
 
-/** The registration, read once per app session: it is the roster, not the note. */
-let registrationRead: Promise<BlockRegistration> | undefined
-
 /** The app's own dependencies: the SDK's document routes and CSRF bootstrap. */
 function appDeps(): EngineDocumentDeps {
   return {
-    transport: theorem().documents,
     // The account's store, its scope and the typed update routes: the durable
     // side of a save, shared with every other open note of this account.
     sync: {
       routes: documentRoutes(),
       store: noteStore,
       scope: appSyncScope,
-    },
-    registration: async () => {
-      registrationRead ??= theorem()
-        .documents.blocks({ schema: DOCUMENT_SCHEMA })
-        .catch((error: unknown) => {
-          registrationRead = undefined
-          throw error
-        })
-      return registrationRead
     },
     csrfToken: async () => (await bootstrap()).csrfToken,
     // The same status the Markdown editor's saves report, so the note's chip
@@ -700,6 +768,5 @@ async function releaseAll(): Promise<void> {
 /** Forget every open document (tests, and a signed-out app). */
 export async function closeEngineDocuments(): Promise<void> {
   openAccount = undefined
-  registrationRead = undefined
   await releaseAll()
 }

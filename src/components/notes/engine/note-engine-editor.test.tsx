@@ -1,71 +1,82 @@
 // SOURCING: the mounted Notes slice -- `NoteEngineEditor` over a fake Documents
-// v2 authority, with real Editor.js, real Loro and the real roster. What these
-// cases hold: the editor draws the note's blocks, a person's keys become
-// canonical blocks and marks, the save is this peer's own update bytes through
-// the sync core's `transact`, and a pane\'s caret survives leaving the note and
-// coming back.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt/base64'
+// v2 authority, with real Editor.js, the real Automerge page binding and the
+// real page codec. What these cases hold: the editor draws the note's blocks
+// under their own ids, a person's keys become canonical page changes, marks
+// survive an edit, the save is this peer's own update bytes through the sync
+// core's `transact`, and a pane's caret survives leaving the note and coming
+// back.
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import * as A from '@automerge/automerge'
 import {
-  ATTRS_PREFIX,
-  BLOCKS_TREE,
-  KIND_ATTR,
-  TEXT_PREFIX,
-  canonicalOutline,
-  contentDigest,
-  fromBase64,
-} from '@theorem/document-engine'
-import type { BlockRegistration } from '@theorem/document-engine'
+  blockView,
+  createPage,
+  marksOf,
+  PageSession,
+} from '@theorem/automerge-editorjs'
+import type { PageRoot } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
+import { encodeNote } from '@/lib/theorem/note-canonical'
+import { leavePage, noteKey, noteLibraryKey } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
-import { documentsServer } from '@/lib/sync/loro/test-documents'
-import type { DocumentsServer } from '@/lib/sync/loro/test-documents'
+import { fromBase64 } from '@/lib/sync/base64'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
-import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
 import { closeEngineDocuments, openEngineDocument } from './document'
 import type { EngineDocumentDeps } from './document'
 import { NoteEngineEditor, paneOnScreen } from './note-engine-editor'
+import { pagesServer } from './test-pages'
 
-const REGISTRATION = registrationJson as unknown as BlockRegistration
 const DOCUMENT = 'note-engine-1'
+const HEADING = 'heading'
+const BODY = 'body'
 
-/** A canonical document with a heading and a paragraph, as the authority holds it. */
+/** A page with a heading and a paragraph, as the authority holds it. */
 interface Seed {
-  readonly server: DocumentsServer
+  readonly server: ReturnType<typeof pagesServer>
   bytes: Uint8Array
   revision: { position: number | bigint; contentDigest: string }
   blocks: string[]
 }
 
+async function digestOf(bytes: Uint8Array): Promise<string> {
+  const hash = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>),
+  )
+  return `sha256:${Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
 async function seed(bodyText = 'Body'): Promise<Seed> {
-  const server = documentsServer({ documentId: DOCUMENT, contentDigest: true })
-  const doc = server.doc
-  const tree = doc.getTree(BLOCKS_TREE)
-  const heading = tree.createNode()
-  doc.getMap(`${ATTRS_PREFIX}${heading.id}`).set(KIND_ATTR, 'heading')
-  doc.getMap(`${ATTRS_PREFIX}${heading.id}`).set('level', 1)
-  doc.getText(`${TEXT_PREFIX}${heading.id}`).insert(0, 'Title')
-  const body = tree.createNode()
-  doc.getMap(`${ATTRS_PREFIX}${body.id}`).set(KIND_ATTR, 'paragraph')
-  doc.getText(`${TEXT_PREFIX}${body.id}`).insert(0, bodyText)
-  doc.commit()
+  const session = new PageSession(createPage('seed'))
+  session.createBlock(
+    HEADING,
+    { kind: 'heading', text: 'Title', attrs: { level: 1 } },
+    null,
+    { at: 'last' },
+  )
+  session.createBlock(BODY, { kind: 'paragraph', text: bodyText }, null, {
+    at: 'last',
+  })
+  const server = pagesServer({
+    documentId: DOCUMENT,
+    contentDigest: true,
+    page: session.doc,
+  })
   // One revision for the seed, as the authority would have moved it.
   server.position = 3n
-  const bytes = doc.export({ mode: 'snapshot' })
+  const bytes = A.save(session.doc)
   return {
     server,
     bytes,
-    revision: { position: 3n, contentDigest: await contentDigest(bytes) },
-    blocks: [heading.id, body.id],
+    revision: { position: 3n, contentDigest: await digestOf(bytes) },
+    blocks: [HEADING, BODY],
   }
 }
 
 interface Authority {
   readonly deps: EngineDocumentDeps
   readonly statuses: string[]
-  readonly server: DocumentsServer
+  readonly server: ReturnType<typeof pagesServer>
 }
 
 /** The note mounted over one authority and one device. */
@@ -76,9 +87,6 @@ function authorityFor(source: Seed): Authority {
     server: source.server,
     statuses,
     deps: {
-      // One fake serves both halves the app\'s own client serves: the session\'s
-      // `get`/`snapshot` and the sync core\'s `updates`/`transact`.
-      transport: source.server,
       sync: {
         routes: source.server,
         store: (account) =>
@@ -89,7 +97,6 @@ function authorityFor(source: Seed): Authority {
           }),
         scope: async () => ({ account: 't1:p1', tenant: 't1' }),
       },
-      registration: async () => REGISTRATION,
       csrfToken: async () => source.server.csrf,
       status: (_documentId, status) => {
         statuses.push(status)
@@ -123,27 +130,26 @@ function noteFor(source: Seed): Note {
   }
 }
 
-/** The contenteditable element presenting `block`. */
-function blockElement(container: HTMLElement, block: string): HTMLElement {
+/** The Editor.js holder for a page block id (`.ce-block[data-id]`). */
+function blockHolder(container: HTMLElement, block: string): HTMLElement {
   const element = container.querySelector<HTMLElement>(
-    `[data-block-id="${block}"]`,
+    `.ce-block[data-id="${block}"]`,
   )
   if (element === null) throw new Error(`no block ${block}`)
   return element
 }
 
-/** Type one character the way a browser reports it. */
+/** The editable element presenting `block`. */
+function blockElement(container: HTMLElement, block: string): HTMLElement {
+  const holder = blockHolder(container, block)
+  return holder.querySelector<HTMLElement>('[contenteditable="true"]') ?? holder
+}
+
+/** Append text the way a browser's insertion does: a text node and an input. */
 function type(element: HTMLElement, text: string): void {
-  const key = new KeyboardEvent('keydown', {
-    key: text,
-    bubbles: true,
-    cancelable: true,
-  })
-  element.dispatchEvent(key)
-  if (key.defaultPrevented) return
-  const event = new Event('beforeinput', { bubbles: true, cancelable: true })
-  Object.assign(event, { inputType: 'insertText', data: text })
-  element.dispatchEvent(event)
+  const doc = element.ownerDocument
+  element.append(doc.createTextNode(text))
+  element.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 /** Put a collapsed caret at `offset` inside `element`. */
@@ -166,8 +172,8 @@ afterEach(async () => {
   await closeEngineDocuments()
 })
 
-describe('the Notes editor on the Document Engine', () => {
-  test('draws the note’s blocks, in the notes layout, from the roster', async () => {
+describe('the Notes editor on the Automerge page', () => {
+  test('draws the note’s blocks under their own ids, in the notes layout', async () => {
     const seedValue = await seed()
     const authority = authorityFor(seedValue)
     const { container } = await render(
@@ -178,23 +184,19 @@ describe('the Notes editor on the Document Engine', () => {
       />,
     )
     await waitFor(
-      () => container.querySelectorAll('[data-block-id]').length === 2,
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
     )
 
     const root = container.querySelector('[data-note-engine]')
     expect(root?.classList.contains('theorem-note')).toBe(true)
-    expect(blockElement(container, seedValue.blocks[0]!).dataset.kind).toBe(
-      'heading',
-    )
-    expect(blockElement(container, seedValue.blocks[0]!).textContent).toBe(
-      'Title',
-    )
-    expect(blockElement(container, seedValue.blocks[1]!).textContent).toBe(
-      'Body',
-    )
+    // The page's own block ids are the Editor.js block ids: a reopen keeps them.
+    expect(blockHolder(container, HEADING).dataset.id).toBe(HEADING)
+    expect(blockElement(container, HEADING).tagName).toBe('H1')
+    expect(blockElement(container, HEADING).textContent).toBe('Title')
+    expect(blockElement(container, BODY).textContent).toBe('Body')
   })
 
-  test('a person’s keys become canonical blocks, and the save is incremental bytes', async () => {
+  test('a person’s keys become page changes, and the save is incremental bytes', async () => {
     const seedValue = await seed()
     const authority = authorityFor(seedValue)
     const { container, root } = await render(
@@ -205,10 +207,10 @@ describe('the Notes editor on the Document Engine', () => {
       />,
     )
     await waitFor(
-      () => container.querySelectorAll('[data-block-id]').length === 2,
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
     )
 
-    const body = blockElement(container, seedValue.blocks[1]!)
+    const body = blockElement(container, BODY)
     caretAt(body, 4)
     await act(async () => {
       type(body, '!')
@@ -218,7 +220,7 @@ describe('the Notes editor on the Document Engine', () => {
       root.unmount()
     })
 
-    await waitFor(() => transacts(authority).length === 1)
+    await waitFor(() => authority.server.applied.length === 1)
     expect(authority.statuses).toContain('saving')
     const request = transacts(authority)[0]!
     // The head the note opened at is the one the delivery names, verbatim.
@@ -228,16 +230,20 @@ describe('the Notes editor on the Document Engine', () => {
     )
     expect(request['If-Match']).toBe('3')
     // The bytes are the edit on top of the head: replayed on the head they
-    // produce the text the person typed.
-    const head = LoroDoc.fromSnapshot(seedValue.bytes)
-    for (const bytes of request.updatesBase64) head.import(fromBase64(bytes))
-    expect(head.getText(`text:${seedValue.blocks[1]!}`).toString()).toBe(
+    // produce the text the person typed, under the same block id.
+    const head = A.load<PageRoot>(seedValue.bytes)
+    const after = request.updatesBase64.reduce(
+      (doc, payload) => A.loadIncremental(doc, fromBase64(payload)),
+      head,
+    )
+    const block = after.blocks[BODY]
+    expect(typeof block?.richText === 'string' ? block.richText : '').toBe(
       'Body!',
     )
   })
 
-  test('the grammar runs through the mounted editor, into the canonical document', async () => {
-    const seedValue = await seed('')
+  test('leaving the page writes the DOM it still holds before flushing', async () => {
+    const seedValue = await seed()
     const authority = authorityFor(seedValue)
     const { container } = await render(
       <NoteEngineEditor
@@ -247,26 +253,114 @@ describe('the Notes editor on the Document Engine', () => {
       />,
     )
     await waitFor(
-      () => container.querySelectorAll('[data-block-id]').length === 2,
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
     )
 
-    const body = blockElement(container, seedValue.blocks[1]!)
-    // `##` and a space, on an empty paragraph, make a level 2 heading.
-    caretAt(body, 0)
     await act(async () => {
-      for (const character of '##') type(body, character)
-      caretAt(body, 2)
-      type(body, ' ')
+      type(blockElement(container, BODY), '!')
     })
-    expect(body.dataset.kind).toBe('heading')
-    // The canonical document says so too: the block is a heading, and its
-    // marker text is gone rather than stored as prose.
-    const document = await openEngineDocument(DOCUMENT, authority.deps)
-    const block = canonicalOutline(document.session.editor.doc).find(
-      (candidate) => candidate.id === seedValue.blocks[1],
+    // No unmount: the page is going away, and Editor.js has not reported the
+    // input yet. The handover must flush the binding first.
+    await act(async () => {
+      leavePage()
+    })
+    await waitFor(() => authority.server.applied.length === 1)
+    expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
+  })
+
+  test('a committed note refreshes the note and the library that lists it', async () => {
+    const seedValue = await seed()
+    const authority = authorityFor(seedValue)
+    const view = await render(
+      <NoteEngineEditor
+        note={noteFor(seedValue)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
     )
-    expect(block?.attrs.kind).toBe('heading')
-    expect(block?.text).toBe('')
+    await waitFor(
+      () => view.container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    const invalidated: unknown[] = []
+    const spy = spyOn(view.queryClient, 'invalidateQueries').mockImplementation(
+      (filters) => {
+        invalidated.push(filters)
+        return Promise.resolve()
+      },
+    )
+    try {
+      await act(async () => {
+        type(blockElement(view.container, BODY), '!')
+      })
+      // The page goes away while the editor is still mounted: its handover
+      // flushes the DOM, the commit lands, and the note and library queries
+      // are refreshed.
+      await act(async () => {
+        leavePage()
+      })
+      await waitFor(() => authority.server.applied.length === 1)
+      await waitFor(() =>
+        invalidated.some(
+          (filters) =>
+            JSON.stringify(filters) ===
+            JSON.stringify({ queryKey: noteLibraryKey }),
+        ),
+      )
+      expect(invalidated).toContainEqual({ queryKey: noteKey(DOCUMENT) })
+      expect(invalidated).toContainEqual({ queryKey: noteLibraryKey })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  test('marks on a block survive an edit around them', async () => {
+    const session = new PageSession(createPage('seed'))
+    session.createBlock(BODY, { kind: 'paragraph', text: 'Body' }, null, {
+      at: 'last',
+    })
+    session.setMark(BODY, 0, 4, 'bold', true, 'after')
+    const server = pagesServer({
+      documentId: DOCUMENT,
+      contentDigest: true,
+      page: session.doc,
+    })
+    server.position = 1n
+    const source: Seed = {
+      server,
+      bytes: A.save(session.doc),
+      revision: {
+        position: 1n,
+        contentDigest: await digestOf(A.save(session.doc)),
+      },
+      blocks: [BODY],
+    }
+    const authority = authorityFor(source)
+    const { container, root } = await render(
+      <NoteEngineEditor
+        note={noteFor(source)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
+    )
+    await waitFor(
+      () => container.querySelectorAll('.ce-block[data-id]').length === 1,
+    )
+    expect(blockElement(container, BODY).querySelector('b')?.textContent).toBe(
+      'Body',
+    )
+
+    await act(async () => {
+      type(blockElement(container, BODY), '!')
+    })
+    await act(async () => {
+      root.unmount()
+    })
+    await waitFor(() => authority.server.applied.length === 1)
+
+    const document = await openEngineDocument(DOCUMENT, authority.deps)
+    expect(marksOf(document.session.doc, BODY)).toEqual([
+      { name: 'bold', value: true, start: 0, end: 4 },
+    ])
   })
 
   test('a pane’s caret comes back when the note is opened again', async () => {
@@ -280,9 +374,9 @@ describe('the Notes editor on the Document Engine', () => {
       />,
     )
     await waitFor(
-      () => first.container.querySelectorAll('[data-block-id]').length === 2,
+      () => first.container.querySelectorAll('.ce-block[data-id]').length === 2,
     )
-    const body = blockElement(first.container, seedValue.blocks[1]!)
+    const body = blockElement(first.container, BODY)
     body.focus()
     caretAt(body, 2)
     await act(async () => {
@@ -297,9 +391,10 @@ describe('the Notes editor on the Document Engine', () => {
       />,
     )
     await waitFor(
-      () => second.container.querySelectorAll('[data-block-id]').length === 2,
+      () =>
+        second.container.querySelectorAll('.ce-block[data-id]').length === 2,
     )
-    blockElement(second.container, seedValue.blocks[1]!)
+    blockElement(second.container, BODY)
     await waitFor(() => {
       const selection = document.getSelection()
       return (
@@ -330,35 +425,111 @@ describe('the Notes editor on the Document Engine', () => {
     )
   })
 
-  test('a note this build cannot declare still opens, read-only, with its text', async () => {
-    const seedValue = await seed()
-    const authority = authorityFor(seedValue)
-    const { container } = await render(
+  test('a new blank page note is editable at once and keeps its block id', async () => {
+    // `createNote('')` writes exactly this: a page with one empty paragraph.
+    const canonical = encodeNote('')
+    const page = A.load<PageRoot>(canonical)
+    const [blockId] = Object.keys(page.blocks)
+    if (blockId === undefined) throw new Error('the blank note has no block')
+    const server = pagesServer({
+      documentId: DOCUMENT,
+      contentDigest: true,
+      page,
+    })
+    server.position = 1n
+    const source: Seed = {
+      server,
+      bytes: canonical,
+      revision: {
+        position: 1n,
+        contentDigest: await digestOf(canonical),
+      },
+      blocks: [blockId],
+    }
+    const authority = authorityFor(source)
+    const { container, root } = await render(
       <NoteEngineEditor
-        note={noteFor(seedValue)}
+        note={noteFor(source)}
         paneKey="pane-1"
         deps={authority.deps}
       />,
     )
     await waitFor(
-      () => container.querySelectorAll('[data-block-id]').length === 2,
+      () => container.querySelectorAll('.ce-block[data-id]').length === 1,
     )
-    const outline = canonicalOutline(LoroDoc.fromSnapshot(seedValue.bytes))
-    expect(outline.map((block) => block.attrs.kind)).toEqual([
-      'heading',
-      'paragraph',
-    ])
+    const body = blockElement(container, blockId)
+
+    await act(async () => {
+      type(body, 'Hello')
+    })
+    await act(async () => {
+      root.unmount()
+    })
+    await waitFor(() => authority.server.applied.length === 1)
+
+    const document = await openEngineDocument(DOCUMENT, authority.deps)
+    expect(blockView(document.session.doc, blockId).text).toBe('Hello')
+    // The block the editor typed in is the block the page already had.
+    expect(Object.keys(document.session.doc.blocks)).toEqual([blockId])
+  })
+
+  test('a block kind this build has no tool for is shown, read-only, with its text', async () => {
+    const session = new PageSession(createPage('seed'))
+    session.createBlock(
+      'unknown',
+      { kind: 'mystery', text: 'Kept verbatim' },
+      null,
+      { at: 'last' },
+    )
+    const server = pagesServer({
+      documentId: DOCUMENT,
+      contentDigest: true,
+      page: session.doc,
+    })
+    server.position = 1n
+    const source: Seed = {
+      server,
+      bytes: A.save(session.doc),
+      revision: {
+        position: 1n,
+        contentDigest: await digestOf(A.save(session.doc)),
+      },
+      blocks: ['unknown'],
+    }
+    const authority = authorityFor(source)
+    const { container } = await render(
+      <NoteEngineEditor
+        note={noteFor(source)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
+    )
+    const unknown = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>(
+        '.page-unknown-block',
+      )
+      if (element === null) throw new Error('not drawn yet')
+      return element
+    })
+    expect(unknown.textContent).toContain('mystery')
+    expect(unknown.textContent).toContain('Kept verbatim')
+    expect(unknown.contentEditable).toBe('false')
   })
 
   test('a server without the engine routes still shows the note, through the fallback', async () => {
     const seedValue = await seed()
     const authority = authorityFor(seedValue)
-    // A Theorem deployed before the Document Engine routes answers the block
-    // registration read with a 404, as the SDK reports it.
+    // A Theorem deployed before the page routes answers the read with a 404, as
+    // the SDK reports it.
     const deps: EngineDocumentDeps = {
       ...authority.deps,
-      registration: () =>
-        Promise.reject(Object.assign(new Error('Not Found'), { status: 404 })),
+      sync: {
+        ...authority.deps.sync,
+        scope: () =>
+          Promise.reject(
+            Object.assign(new Error('Not Found'), { status: 404 }),
+          ),
+      },
     }
     const { container } = await render(
       <NoteEngineEditor
@@ -374,6 +545,6 @@ describe('the Notes editor on the Document Engine', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       'Not Found',
     )
-    expect(container.querySelectorAll('[data-block-id]').length).toBe(0)
+    expect(container.querySelectorAll('.ce-block[data-id]').length).toBe(0)
   })
 })

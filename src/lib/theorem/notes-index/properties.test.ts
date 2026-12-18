@@ -1,4 +1,4 @@
-// SOURCING: bun:test over the real property client, the note cache and Loro merge (note-canonical), with installFakeTheorem answering the Files routes. NP-PROP-01, NP-PROP-02, NP-PROP-03
+// SOURCING: bun:test over the real property client, the note cache and Automerge merge (note-canonical), with installFakeTheorem answering the Files routes. NP-PROP-01, NP-PROP-02, NP-PROP-03
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { QueryClient } from '@tanstack/react-query'
 import { installFakeTheorem } from '@/stories/fake-theorem'

@@ -32,6 +32,8 @@ const automerge: Plugin = {
   name: 'theorem:automerge',
   enforce: 'pre',
   resolveId(id, importer) {
+    if (id === 'loro-crdt' || id.startsWith('loro-crdt/'))
+      this.error(`Loro is only for legacy fixtures, imported by ${importer}`)
     if (id !== '@automerge/automerge') return
     if (this.environment.name === 'client')
       return fileURLToPath(
@@ -190,7 +192,9 @@ const siftServerStub: Plugin = {
     if (id === '@nteract/sift') return '\0theorem:sift'
     if (id === '@nteract/sift-csv') return '\0theorem:sift-csv'
     if (id.startsWith('@nteract/sift/') || id.startsWith('@nteract/sift-csv/'))
-      return `\0theorem:sift-asset:${id}`
+      // This module exports a URL string. Retaining the original .css
+      // suffix makes Vite send the JS stub through the CSS minifier.
+      return '\0theorem:sift-asset'
   },
   load(id) {
     if (id === '\0theorem:sift') {
@@ -214,7 +218,7 @@ export const predicateToEnglish = () => ''
 export const setWasmUrl = () => {}
 `
     }
-    if (id.startsWith('\0theorem:sift-asset:')) return `export default ''\n`
+    if (id === '\0theorem:sift-asset') return `export default ''\n`
   },
 }
 
