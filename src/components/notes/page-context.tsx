@@ -1,5 +1,7 @@
 // SOURCING: the Paper reference's document (docs/plans/notes-redesign/PAPER-REFERENCE-2026-11-28.md, artboard 01 and 02): a meta row over the title (the class as a chip, the folder it is filed in) and Related concepts under the last line. Everything is read, never made up: the class from the object registry (lib/objects useObjectEntry), the folder chain from Theorem's document collections and the note's filing receipt (lib/theorem/note-folders useNoteFolders, useFiledFolder, folderPath), the related objects from the one-hop graph Explore reads (notes-explore useLocalGraph, connectedEntries); useOpenObject opens one. Theorem's document summary carries history positions, not dates, so the row shows none.
 import { useOpenObject } from '@/components/objects/object-actions'
+import { useObjectEntry } from '@/lib/objects/graph'
+import { useClassRegistry } from '@/lib/objects/register'
 import {
   folderPath,
   useFiledFolder,
@@ -10,7 +12,10 @@ import { connectedEntries, useLocalGraph } from './notes-explore'
 
 /** What a page is and where it is filed, above its title. */
 export function PageMeta({ documentId }: { documentId: string }) {
-  const { one } = useLocalGraph(documentId)
+  // The note's own entry, not its graph: the graph reads the vault's whole
+  // Files listing (files-namespace PLAN.md, "Not in scope here").
+  const { registry } = useClassRegistry()
+  const one = useObjectEntry(registry, documentId)
   const folders = useNoteFolders()
   const filed = useFiledFolder(documentId)
   const path = folderPath(folders.data, documentId, filed.data)
