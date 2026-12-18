@@ -96,6 +96,53 @@ test('a mode and its modules load without listing the whole workspace', async ()
   expect(fake.treeReads()).toBe(0)
 })
 
+// files-f5 live trace (theorem-ui 44cd9faa, l3/code-reads.json): a warm reopen
+// of /code listed Modules/ four times. Each of the mode's hooks answered the
+// event loop's one resync by invalidating every module query.
+test('one resync reads the mode and its modules again once each', async () => {
+  const fake = fakeWorkspace({
+    'Modes/code.page.json': pageText({
+      ...newPage('Code mode'),
+      title: 'Code mode',
+    }),
+    'Modules/first/module.json': newModuleFiles('vault.first', 'First')
+      .manifest,
+  })
+  const reads: string[] = []
+  const client: WorkspaceClient = {
+    ...fake.client,
+    workspace: fake.client.workspace,
+    children: (dir) => {
+      reads.push(`list ${dir}`)
+      return fake.client.children(dir)
+    },
+    readText: (path) => {
+      reads.push(`read ${path}`)
+      return fake.client.readText(path)
+    },
+  }
+  let ready = false
+  function Probe() {
+    const modules = useInstalledModules(client)
+    const mode = useModePage(client, 'code')
+    ready = !modules.isPending && mode.data !== undefined
+    return null
+  }
+  await render(<Probe />)
+  await waitFor(() => ready)
+  await waitFor(() => reads.length >= 3)
+  const before = reads.length
+
+  await fake.emit({ type: 'resync' })
+  await waitFor(() => reads.length >= before + 3)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(reads.slice(before).sort()).toEqual([
+    'list Modules',
+    'read Modes/code.page.json',
+    'read Modules/first/module.json',
+  ])
+})
+
 test("a mode's page is its template until the vault has one, and the template again for a file that does not parse", async () => {
   const fake = fakeWorkspace({})
   let seen: ModePageSource | undefined

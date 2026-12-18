@@ -24,7 +24,11 @@ import { deviceCache } from '@/lib/theorem/device-cache'
 import type { VaultAbsence } from '@/lib/workspace/theorem-client'
 import { WorkspaceRequestError } from '@/lib/workspace/desktop-client'
 import { WorkspaceConflictError } from '@/lib/workspace/types'
-import type { WorkspaceClient, WorkspaceEntry } from '@/lib/workspace/types'
+import type {
+  WorkspaceClient,
+  WorkspaceEntry,
+  WorkspaceEvent,
+} from '@/lib/workspace/types'
 import {
   useWorkspaceTree,
   useWorkspaces,
@@ -154,6 +158,15 @@ const isMissing = (error: unknown) =>
   error instanceof WorkspaceRequestError && error.status === 404
 
 /**
+ * Resyncs already answered. A client hands one event object to every
+ * listener, and /code mounts several of these hooks, so the first to see a
+ * resync reads the workspace's module queries again and the rest leave it:
+ * each extra invalidation cancelled and restarted the same reads (the F5 live
+ * trace listed Modules/ four times on one reopen).
+ */
+const answeredResyncs = new WeakSet<WorkspaceEvent>()
+
+/**
  * Reads a file's query again when the file changes in the vault, by its own
  * events: a change or a new file refetches. A rename reads what is now at
  * the path it went to, and leaves what was read at the path it left stale,
@@ -169,8 +182,15 @@ function useRefetchOnChange(
   useEffect(
     () =>
       client.subscribe((event) => {
-        if (event.type === 'resync')
-          void queryClient.invalidateQueries({ queryKey: ['modules'] })
+        if (event.type === 'resync') {
+          if (answeredResyncs.has(event)) return
+          answeredResyncs.add(event)
+          // Module keys are ['modules', kind, workspace id, ...].
+          void queryClient.invalidateQueries({
+            predicate: ({ queryKey }) =>
+              queryKey[0] === 'modules' && queryKey[2] === client.workspace.id,
+          })
+        }
         // A file that went is read again, so what was read of it goes too.
         else if (event.type === 'deleted' && matches(event.path))
           void queryClient.invalidateQueries({ queryKey: key(event.path) })
