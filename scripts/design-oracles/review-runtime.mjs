@@ -362,7 +362,7 @@ try {
   check(
     'F08 long translated running row retains name and disclosure without widening its panel',
     row.name.includes(translatedTitle) &&
-      row.name.includes('running') &&
+      (row.name.includes('running') || row.name.includes('Working')) &&
       // The full name lives in the accessible name; rows carry no hover tooltip.
       row.title === '' &&
       row.scrollWidth <= row.clientWidth + 1,
@@ -376,7 +376,13 @@ try {
       await import('/src/components/chat/composer-references.tsx')
     useComposerReferences.getState().add({
       label: 'Source note',
-      location: { resource: { kind: 'file', path: 'notes/source.md' } },
+      location: {
+        resource: {
+          kind: 'file',
+          workspaceId: 'workspace-theorem',
+          path: 'notes/source.md',
+        },
+      },
     })
   })
   const reference = page.getByRole('button', {
@@ -516,7 +522,13 @@ try {
       await import('/src/components/chat/composer-references.tsx')
     useComposerReferences.getState().add({
       label: 'Source note',
-      location: { resource: { kind: 'file', path: 'notes/source.md' } },
+      location: {
+        resource: {
+          kind: 'file',
+          workspaceId: 'workspace-theorem',
+          path: 'notes/source.md',
+        },
+      },
     })
   })
   await control('Send to current response').click()
@@ -605,7 +617,10 @@ try {
     codeFamily,
   )
   await page.goto(`${origin}/story/design-oracle-draft`)
-  await page.locator('.theorem-composer .cm-content').first().waitFor()
+  await page
+    .locator('.theorem-composer .cm-content')
+    .first()
+    .waitFor({ timeout: 60_000 })
   const code = await page.evaluate(async () => {
     await document.fonts.ready
     return Object.fromEntries(

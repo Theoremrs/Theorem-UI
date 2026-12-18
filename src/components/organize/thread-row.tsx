@@ -564,7 +564,7 @@ function Row({
                         current ? 'selected' : 'navigation',
                       )}
                       className={cn(
-                        'min-h-(--appearance-navigation-min,2.25rem) h-auto w-full min-w-0 translate-x-0 font-normal data-[organize-row=also]:bg-hover',
+                        'min-h-(--appearance-navigation-min,2.25rem) h-auto w-full min-w-0 translate-x-0 overflow-clip font-normal data-[organize-row=also]:bg-hover',
                         variant === 'card'
                           ? 'px-2.5 py-2'
                           : nested

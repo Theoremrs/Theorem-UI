@@ -9,6 +9,7 @@ import type { ThreadMessageLike } from '@assistant-ui/react'
 import { ArtifactPanel } from '@/components/artifacts/artifact-panel'
 import { ArtifactRuntimeHost } from '@/components/artifacts/artifact-runtime-host'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
+import { WorkspaceSurface } from '@/components/shell/workspace-surface'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 
 const artifactId = 'runtime-counter'
@@ -71,7 +72,11 @@ export function RuntimeAppStory() {
     <AssistantRuntimeProvider runtime={runtime}>
       <TheoremPartRenderers />
       <ArtifactRuntimeHost />
-      <div className="grid min-h-dvh grid-cols-2 gap-4 p-4">
+      <div
+        data-workspace-area=""
+        className="relative grid min-h-dvh grid-cols-2 gap-4 p-4"
+      >
+        <WorkspaceSurface />
         <section aria-label="Answer">
           <button type="button" onClick={() => setDocked(true)}>
             Open panel
