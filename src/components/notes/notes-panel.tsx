@@ -381,10 +381,17 @@ const navClass = 'min-h-0 flex-1 overflow-y-auto px-3 pb-3'
 
 /** The notes marked in the list (Shift-click, or any click while some are marked), and what can be done to them. */
 function SidebarSelection({ order }: { order: NoteOrder }) {
+  const marked = useSelection((s) => s.refs.size > 0)
+  // Nothing marked reads nothing: the Files paths behind Export come from the
+  // vault's whole listing, which opening Notes must not wait on
+  // (files-namespace PLAN.md, "Not in scope here").
+  return marked ? <MarkedNotes order={order} /> : null
+}
+
+function MarkedNotes({ order }: { order: NoteOrder }) {
   const { registry } = useClassRegistry()
   const library = useNoteLibrary('', 'notes', order)
   const collections = useCollections(registry)
-  const marked = useSelection((s) => s.refs.size > 0)
   const refs = useSelection((s) => s.refs)
   const paths = useNotePaths(useNotesVault())
   const entries = useMemo(
@@ -406,7 +413,6 @@ function SidebarSelection({ order }: { order: NoteOrder }) {
     .map(
       (note) => paths.byDocument.get(note.opens)?.path ?? notePath(note.title),
     )
-  if (!marked) return null
   return (
     <div className="shrink-0 px-2 pb-2">
       <SelectionBar

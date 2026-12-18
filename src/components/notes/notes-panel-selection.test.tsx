@@ -9,6 +9,8 @@ import {
 } from 'bun:test'
 import { act } from 'react'
 import { cleanup, waitFor } from '../../../test/blocks/render'
+import { fakeWorkspace } from '../../../test/workspace'
+import { NotesVaultContext } from '@/lib/theorem/notes-index/paths'
 import { createFixtureServer, fixtureFetch } from '@/components/crm/fixture'
 import { mountAt } from '@/components/crm/test-harness'
 import { useSelection } from '@/components/objects/views/selection'
@@ -314,6 +316,33 @@ test('NP-IO-03: Export in the selection bar downloads the marked notes as Markdo
   ])
   expect(exported[0]!.get('scope')).toBeNull()
   expect(downloads).toEqual(['notes.zip'])
+})
+
+test('the sidebar lists no vault until a note is marked, then exports under its Files path', async () => {
+  const vault = fakeWorkspace(
+    Object.fromEntries(
+      Array.from({ length: 40 }, (_, n) => [`Notes/Other ${n}.md`, 'x']),
+    ),
+  )
+  await mountAt('/', () => (
+    <NotesVaultContext.Provider value={vault.client}>
+      <NotesPanel />
+    </NotesVaultContext.Provider>
+  ))
+  const row = (n: number) =>
+    waitFor(() =>
+      document.querySelector<HTMLElement>(
+        `[data-notes-nav] [data-note-id="doc:${n}"] button`,
+      ),
+    )
+  await row(1)
+  expect(vault.treeReads()).toBe(0)
+
+  await shiftClick(await row(3))
+  await waitFor(() =>
+    document.querySelector('[role="toolbar"][aria-label="Selection"]'),
+  )
+  await waitFor(() => vault.treeReads() === 1)
 })
 
 test('NP-IO-03: New, Export as Markdown downloads every note', async () => {
