@@ -171,7 +171,6 @@ export function documentsServer(options: {
     },
     projectionDigest: head.contentDigest,
     readOnly: false,
-    legacyReadOnly: false,
     retired: false,
     revision: head,
   })

@@ -66,6 +66,24 @@ Browser Q8 model downloads use an optional [private R2 binding](docs/semantic-q8
 
 `bunfig.toml` holds back package versions published less than three days ago. Exemptions are listed there with the reason.
 
+## Documents v2 release compatibility
+
+Use the Automerge-only Theorem server with this UI. The mounted Notes
+editor uses `@theorem/automerge-editorjs` and `src/lib/sync/automerge`.
+An inline snapshot contains a `theorem.page`; edits send change batches
+under the accepted revision, and the `versionVectorBase64` wire field
+carries encoded Automerge heads. A Markdown projection is not a backup
+of block identities or concurrent edits.
+
+After `bun install --frozen-lockfile`, run `bun run build:output-frame`
+and `sh terminal/build.sh` before `bun run typecheck`. Use
+`bun run verify:output-frame` to check the generated runtime. The
+`packages/automerge-editorjs` tests use Rust-produced fixtures. Run
+`scripts/e2e/automerge-editorjs.mjs` against the matching server binary
+for the two-peer protocol and `bun run e2e:notes` against a disposable
+signed-in stack for the actual Notes screen. The latter changes the test
+account's layout; never run it against a personal workspace.
+
 ## Model request inspection
 
 A reply's **Details** opens its model request captures through the native chat API. The list reads only request metadata; selecting a request reads its captured body. Messages, system text, tool declarations, other request fields, and downloadable captured JSON retain what the node recorded. Event positions are shown separately from request order.

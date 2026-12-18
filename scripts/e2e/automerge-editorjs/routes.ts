@@ -3,12 +3,12 @@
 // `DocumentSessionTransaction`, `DocumentUpdates`, `DocumentSnapshot`), the write admission of
 // `rustyred-thg-server` (`Authorization: Bearer`, `X-CSRF-Token` from `GET /api/chat/v1/bootstrap`,
 // `Idempotency-Key` equal to the body's key, `If-Match` equal to `expectedRevision.position`) and the
-// structural `DocumentRoutes` of `src/lib/sync/loro/transport.ts`.
+// structural `DocumentRoutes` of `src/lib/sync/document-transport.ts`.
 //
 // The typed routes over plain `fetch`, for the two peers of the mounted page proof: the browser (same
 // origin, its token added by the harness proxy) and the agent (Node, its own token). Never MCP.
 
-import type { DocumentRoutes } from '../../../src/lib/sync/loro/transport'
+import type { DocumentRoutes } from '../../../src/lib/sync/document-transport'
 
 export const SCHEMA = 'theorem-document/2'
 
@@ -134,6 +134,6 @@ export function fromBase64(text: string): Uint8Array {
 }
 
 export async function sha256(bytes: Uint8Array): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)))
   return `sha256:${Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')}`
 }

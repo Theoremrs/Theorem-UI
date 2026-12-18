@@ -25,16 +25,22 @@ const workerRouteTree = fileURLToPath(
   new URL('./.tanstack/routeTree.worker.gen.ts', import.meta.url),
 )
 
-// loro's base64 build compiles its wasm from bytes when it loads, which a
-// Worker refuses. Its bundler build imports the .wasm instead, and nitro hands
-// that to the Worker as a module (loro-dev/loro#440). The browser keeps base64.
-const loroForWorkers: Plugin = {
-  name: 'theorem:loro-for-workers',
+// Only the browser edits documents. Use a single initialized instance for
+// both the app and the Editor.js binding. The SSR bundle must not compile
+// WebAssembly from bytes in the Worker.
+const automerge: Plugin = {
+  name: 'theorem:automerge',
   enforce: 'pre',
-  applyToEnvironment: (environment) => environment.name !== 'client',
   resolveId(id, importer) {
-    if (id === 'loro-crdt/base64')
-      return this.resolve('loro-crdt/bundler', importer, { skipSelf: true })
+    if (id !== '@automerge/automerge') return
+    if (this.environment.name === 'client')
+      return fileURLToPath(
+        new URL('./src/lib/sync/automerge/browser.ts', import.meta.url),
+      )
+    if (cloudflare)
+      return this.resolve('@automerge/automerge/slim', importer, {
+        skipSelf: true,
+      })
   },
 }
 const serverOnlyPackages = ['trash', '@rustyreddb/node']
@@ -364,7 +370,7 @@ const config = defineConfig({
   // desktop routes, and cannot pre-bundle these for the browser: rolldown
   // cannot load a .node file, and trash's globby needs unicorn-magic's Node
   // build. The client never imports them, so they are left out.
-  optimizeDeps: { exclude: serverOnlyPackages },
+  optimizeDeps: { exclude: [...serverOnlyPackages, '@automerge/automerge'] },
   // The composer's language detector imports its model weights (a .bin) as
   // an inlined asset in the chunk it loads on first use (chat/code-language).
   assetsInclude: ['**/*.bin'],
@@ -394,7 +400,10 @@ const config = defineConfig({
       {
         find: /^@theorem\/automerge-editorjs$/,
         replacement: fileURLToPath(
-          new URL('./packages/automerge-editorjs/src/index.ts', import.meta.url),
+          new URL(
+            './packages/automerge-editorjs/src/index.ts',
+            import.meta.url,
+          ),
         ),
       },
       {
@@ -421,7 +430,7 @@ const config = defineConfig({
     ],
   },
   plugins: [
-    cloudflare && loroForWorkers,
+    automerge,
     diffsServerStub,
     rustyredServerStub,
     esbuildServerStub,

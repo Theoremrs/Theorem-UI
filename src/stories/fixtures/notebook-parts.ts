@@ -182,7 +182,6 @@ export async function notebookDocument(
       documentKind: 'theorem.app',
       title: notebook.title,
       readOnly: false,
-      legacyReadOnly: false,
       retired: false,
       revision: { position: 1, contentDigest: digest },
       createdPosition: 1,

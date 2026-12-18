@@ -1,29 +1,25 @@
 import { TheoremError } from '@theoremharness/sdk'
-import { LoroDoc } from 'loro-crdt/base64'
-import { fromBase64, toBase64 } from '../../src/lib/blocks/state'
+import { fromBase64, toBase64 } from '../../src/lib/sync/base64'
 import type { FakeRoutes } from '../../src/stories/fake-theorem'
 import type { AppDocuments } from '../../src/lib/theorem/apps'
 import type { Theorem, mutate } from '../../src/lib/theorem/client'
 import {
+  appMarkdown,
   contentDigest,
-  encodeNote,
-  reviseNote,
+  encodeAppPage,
+  readAppPage,
+  reviseAppSource,
 } from '../../src/lib/theorem/note-canonical'
 
 /**
  * A saved artifact's body as the server writes one (conversation_apps.rs):
- * one paragraph whose attributes name its form, holding the publication.
+ * one code block whose `language` names its form, holding the publication,
+ * beside the page-root appState map.
  */
 export function savedArtifactBody(
   publication: { form: string } & Record<string, unknown>,
 ): Uint8Array {
-  const doc = new LoroDoc()
-  const block = doc.getTree('blocks').createNode().createNode()
-  doc.getMap(`attrs:${block.id}`).set('kind', 'paragraph')
-  doc.getMap(`attrs:${block.id}`).set('artifactForm', publication.form)
-  doc.getText(`text:${block.id}`).insert(0, JSON.stringify(publication))
-  doc.commit()
-  return doc.export({ mode: 'snapshot' })
+  return encodeAppPage(JSON.stringify(publication), publication.form)
 }
 
 /**
@@ -39,7 +35,8 @@ export async function appDocumentFixture(
     markdownProjection?: string
   } = {},
 ) {
-  const canonical = held.canonical ?? encodeNote('<p>Original</p>')
+  const canonical =
+    held.canonical ?? encodeAppPage('<p>Original</p>', 'html-app')
   const digest = await contentDigest(canonical)
   let saved: Theorem.DocumentSnapshot = {
     schema: 'theorem-document/2',
@@ -50,7 +47,6 @@ export async function appDocumentFixture(
       title: 'Comparison',
       revision: { position: held.position ?? 1, contentDigest: digest },
       readOnly: false,
-      legacyReadOnly: false,
       retired: false,
       createdPosition: 1,
       updatedPosition: 1,
@@ -96,10 +92,19 @@ export async function appDocumentFixture(
         })
       writes.push(request)
       const previousRevision = saved.summary.revision
+      // The server projects the page when the writer leaves the projection
+      // empty; mirror that so a saved App reads back as it would live.
+      const page =
+        request.body.canonical.placement === 'inline'
+          ? readAppPage(fromBase64(request.body.canonical.bytesBase64))
+          : undefined
+      const projection =
+        request.body.markdownProjection ||
+        (page ? appMarkdown(page.form, page.source) : '')
       saved = {
         ...saved,
         canonical: request.body.canonical,
-        markdownProjection: request.body.markdownProjection,
+        markdownProjection: projection,
         summary: {
           ...saved.summary,
           documentKind: request.body.documentKind,
@@ -136,11 +141,14 @@ export async function appDocumentFixture(
     async remote(html: string) {
       if (saved.canonical.placement !== 'inline')
         throw new Error('fixture must be inline')
-      const bytes = reviseNote(fromBase64(saved.canonical.bytesBase64), html)
+      const bytes = reviseAppSource(
+        fromBase64(saved.canonical.bytesBase64),
+        html,
+      )
       const digest = await contentDigest(bytes)
       saved = {
         ...saved,
-        markdownProjection: html,
+        markdownProjection: appMarkdown('html-app', html),
         canonical: {
           placement: 'inline',
           bytesBase64: toBase64(bytes),

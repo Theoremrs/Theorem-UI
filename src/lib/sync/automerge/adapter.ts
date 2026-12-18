@@ -1,5 +1,5 @@
 // SOURCING: ../adapter.ts (the `SyncDomainAdapter` seam and `withTransport`), ../loro/adapter.ts (the
-// `crdt` payload contract this mirrors member for member), ../loro/transport.ts (the same typed
+// `crdt` payload contract this mirrors member for member), ../document-transport.ts (the same typed
 // `/api/documents/v2` routes, given a page's cursor through `cursorOf`), `@theorem/automerge-editorjs`'s
 // `PageSession` and head cursor (`encodeHeads`: sorted 32-byte change hashes, the Rust page's
 // `PageDoc::encode_heads`), and `@automerge/automerge` 3.5.0-nteract.1 (`save`, `saveSince`, `load`,
@@ -18,8 +18,9 @@ import type { PageSession } from '@theorem/automerge-editorjs'
 import { decodeHeads, encodeHeads } from '@theorem/automerge-editorjs'
 import type { SyncDomainAdapter, SyncScope } from '../adapter'
 import { withTransport } from '../adapter'
-import { codedError, fromBase64, toBase64 } from '../loro'
-import type { DocumentTransport } from '../loro'
+import { fromBase64, toBase64 } from '../base64'
+import { codedError } from '../document-transport'
+import type { DocumentTransport } from '../document-transport'
 
 export interface PageAdapterOptions {
   scope: SyncScope

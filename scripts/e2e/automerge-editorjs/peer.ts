@@ -1,4 +1,4 @@
-// SOURCING: `src/lib/sync/automerge` (`createPageAdapter`, `pageCursor`), `src/lib/sync/loro/transport.ts`
+// SOURCING: `src/lib/sync/automerge` (`createPageAdapter`, `pageCursor`), `src/lib/sync/document-transport.ts`
 // (`createDocumentTransport`, given a page's cursor), and `@theorem/automerge-editorjs`'s `PageSession`.
 //
 // One live peer of a page: the app's sync adapter and transport over the real routes, driven by a small
@@ -7,7 +7,7 @@
 // what is exercised is every byte a page sends and takes, through the server that admits it.
 
 import { createPageAdapter, pageCursor } from '../../../src/lib/sync/automerge/adapter'
-import { createDocumentTransport } from '../../../src/lib/sync/loro/transport'
+import { createDocumentTransport } from '../../../src/lib/sync/document-transport'
 import type { SyncRefusal, SyncRevision } from '../../../src/lib/sync/adapter'
 import { PageSession, loadPage } from '../../../packages/automerge-editorjs/src/index.ts'
 import { SCHEMA, documentClient } from './routes'

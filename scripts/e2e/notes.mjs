@@ -5,6 +5,7 @@
 // Start the stack first (bun run e2e:stack) with a server that serves the
 // Documents v2 retirements and restorations routes.
 import { join } from 'node:path'
+import * as A from '@automerge/automerge'
 import { UI } from './config.mjs'
 import { READ, SHOTS, check, finish, log, open } from './lib.mjs'
 
@@ -22,7 +23,8 @@ const shot = (name) =>
 const SETTLE = 90_000
 const notesNav = page.getByRole('navigation', { name: 'Notes' })
 const trashNav = page.getByRole('navigation', { name: 'Trash' })
-const editor = page.locator('.ProseMirror').first()
+const editor = page.locator('[data-note-engine]:visible').first()
+const editable = editor.locator('.ce-block [contenteditable="true"]')
 const documentIdOf = () =>
   decodeURIComponent(new URL(page.url()).pathname.split('/')[2] ?? '')
 
@@ -124,7 +126,20 @@ const openMark = () =>
   notesNav
     .locator('button[aria-current="page"] [data-mark]')
     .getAttribute('data-mark', READ)
-await editor.click()
+let sawDelta = false
+let wroteFile = false
+page.on('request', (request) => {
+  const path = new URL(request.url()).pathname
+  if (
+    request.method() === 'POST' &&
+    path ===
+      `/api/documents/v2/documents/${encodeURIComponent(documentId)}/transactions`
+  )
+    sawDelta ||= request.postDataJSON().updatesBase64?.length > 0
+  if (request.method() === 'PUT' && path === '/api/files/v1/content')
+    wroteFile = true
+})
+await editable.first().click()
 await page.keyboard.type(`# ${TITLE}`)
 await page.keyboard.press('Enter')
 await page.keyboard.type(BODY)
@@ -139,6 +154,21 @@ while (
   saved = await readDocument(documentId)
 }
 check('Theorem holds the note', saved.status === 200, String(saved.status))
+check(
+  'the editor sent a page delta, not a Files rewrite',
+  sawDelta && !wroteFile,
+)
+const pageBlocks = (snapshot) => {
+  const bytes = Buffer.from(snapshot.canonical.bytesBase64, 'base64')
+  const doc = A.load(new Uint8Array(bytes))
+  if (String(doc.format) !== 'theorem.page')
+    throw new Error('Notes did not save an Automerge page')
+  return Object.entries(doc.blocks)
+}
+const bodyId = pageBlocks(saved.body).find(
+  ([, block]) => block.richText === BODY,
+)?.[0]
+check('the text is its own canonical block', Boolean(bodyId))
 check(
   'with the text that was typed',
   Boolean(saved.body?.markdownProjection?.includes(BODY)),
@@ -223,7 +253,7 @@ await notesNav.evaluate((nav) => {
   record()
   window.__noteMarks = seen
 })
-await editor.click()
+await editable.last().click()
 await page.keyboard.press('End')
 await page.keyboard.type(' It stayed.')
 // The editor reports its text a moment after the keys.
@@ -322,6 +352,13 @@ await agentFolder.click()
 // After a reload the editor shows what Theorem kept.
 await page.reload({ waitUntil: 'domcontentloaded', timeout: 120_000 })
 await editor.getByText(BODY).waitFor(READ)
+const reopened = await readDocument(documentId)
+check(
+  'the edited body kept its block identity across reload',
+  pageBlocks(reopened.body).some(
+    ([id, block]) => id === bodyId && block.richText.includes(' It stayed.'),
+  ),
+)
 check('a reload shows the saved text', true)
 
 // The tools sit in one row under the heading: New note, New folder, Sort,
@@ -506,7 +543,7 @@ await notesNav
   .getByRole('button', { name: second, exact: true })
   .first()
   .click()
-await editor.click()
+await editable.last().click()
 await page.keyboard.press('ControlOrMeta+End')
 await page.keyboard.type(' Seen again.')
 const movedBy = Date.now() + SETTLE
