@@ -101,12 +101,24 @@ pub fn register_with(factories: &mut PanelFactories, drafts: Drafts) {
     factories.register(KIND, move |state, _version| {
         Box::new(EditorPanel::restore(state, drafts.clone()))
     });
-    // A file at a place is a file: the root opens it, then sends the reveal.
+    factories.register_opener(KIND, opens_files);
+}
+
+/// A file at a place is a file: the root opens it, then sends the reveal.
+fn opens_files(target: &OpenTarget) -> bool {
+    matches!(
+        target,
+        OpenTarget::File { .. } | OpenTarget::FileView { .. } | OpenTarget::FileAt { .. }
+    )
+}
+
+/// Let the registered editor also open a file as a commit holds it. Only a
+/// host whose documents owner answers an open bound to
+/// [`ResourceRef::Revision`] calls this; elsewhere a past revision keeps the
+/// root's own "no panel can open" answer.
+pub fn open_revisions(factories: &mut PanelFactories) {
     factories.register_opener(KIND, |target| {
-        matches!(
-            target,
-            OpenTarget::File { .. } | OpenTarget::FileView { .. } | OpenTarget::FileAt { .. }
-        )
+        opens_files(target) || matches!(target, OpenTarget::Revision { .. })
     });
 }
 
@@ -387,6 +399,32 @@ pub struct EditorPanel {
     /// When opened explicitly read-only or as a historical revision, keep the
     /// session read-only even if the owner reports a writable live file.
     initial_read_only: Option<String>,
+    /// The commit the file is shown at, when it was opened as history
+    /// (`OpenTarget::Revision`). The panel is then bound to that revision and
+    /// to nothing else: it never reads, follows or writes the live file.
+    pinned: Option<Pinned>,
+}
+
+/// A file as one commit holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Pinned {
+    repository: String,
+    commit: String,
+}
+
+impl Pinned {
+    fn of(state: &Value) -> Option<Self> {
+        Some(Self {
+            repository: state.get("repository")?.as_str()?.to_owned(),
+            commit: state.get("commit")?.as_str()?.to_owned(),
+        })
+    }
+
+    /// The commit as a person reads it: a full id is cut, a name is not.
+    fn short(&self) -> &str {
+        let hex = self.commit.len() >= 40 && self.commit.bytes().all(|b| b.is_ascii_hexdigit());
+        if hex { &self.commit[..7] } else { &self.commit }
+    }
 }
 
 /// The scalar offset of `line` (from 1) and `column` (UTF-16 units, from 1),
@@ -429,22 +467,19 @@ impl EditorPanel {
                 left_cell: n(&state["scroll"]["left_cell"]),
             },
         });
+        let pinned = Pinned::of(state);
         let historical = state.get("commit").is_some()
             || state.get("revision").is_some_and(|r| r.as_u64().is_none());
         let initial_read_only = if state.get("readOnly").and_then(Value::as_bool) == Some(true)
             || historical
         {
-            Some(
-                state
-                    .get("readOnlyReason")
-                    .and_then(Value::as_str)
-                    .unwrap_or(if historical {
-                        "Historical revision is read-only."
-                    } else {
-                        "Opened read-only."
-                    })
-                    .to_owned(),
-            )
+            let given = state.get("readOnlyReason").and_then(Value::as_str);
+            Some(match (given, &pinned) {
+                (Some(reason), _) => reason.to_owned(),
+                (None, Some(p)) => format!("As it was at {}", p.short()),
+                (None, None) if historical => "Historical revision is read-only.".to_owned(),
+                (None, None) => "Opened read-only.".to_owned(),
+            })
         } else {
             None
         };
@@ -458,7 +493,8 @@ impl EditorPanel {
             body: (0, 0),
             phase: Phase::Waiting,
             documents: true,
-            language: true,
+            language: pinned.is_none(),
+            pinned,
             connection: None,
             releases: Vec::new(),
             outstanding: BTreeMap::new(),
@@ -494,6 +530,14 @@ impl EditorPanel {
     }
 
     fn resource(&self) -> ResourceRef {
+        if let Some(pinned) = &self.pinned {
+            return ResourceRef::Revision {
+                workspace: self.workspace.clone(),
+                repository: pinned.repository.clone(),
+                commit: pinned.commit.clone(),
+                path: self.path.clone(),
+            };
+        }
         ResourceRef::Document {
             workspace: self.workspace.clone(),
             resource_id: self.path.clone(),
@@ -754,13 +798,23 @@ impl Panel for EditorPanel {
             out["readOnly"] = json!(true);
             out["readOnlyReason"] = json!(reason);
         }
+        if let Some(pinned) = &self.pinned {
+            // What `OpenTarget::Revision` writes, so the view comes back as
+            // history and never as the live file.
+            out["repository"] = json!(pinned.repository);
+            out["commit"] = json!(pinned.commit);
+            out["revision"] = json!(true);
+        }
         out
     }
 
     fn tab_label(&self) -> Option<TabLabel> {
-        let title = self.path.rsplit('/').next().filter(|n| !n.is_empty())?;
+        let name = self.path.rsplit('/').next().filter(|n| !n.is_empty())?;
         Some(TabLabel {
-            title: title.to_owned(),
+            title: match &self.pinned {
+                Some(pinned) => format!("{name} @ {}", pinned.short()),
+                None => name.to_owned(),
+            },
             modified: self.doc().is_some_and(Doc::dirty),
         })
     }

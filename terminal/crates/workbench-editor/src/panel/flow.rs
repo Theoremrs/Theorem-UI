@@ -570,7 +570,8 @@ impl EditorPanel {
             }
             HostMessage::CapabilitiesChanged { capabilities } => {
                 self.documents = capabilities.has(&Capability::new("documents"));
-                self.language = capabilities.has(&Capability::new("language"));
+                self.language =
+                    self.pinned.is_none() && capabilities.has(&Capability::new("language"));
             }
             HostMessage::ConnectionChanged { state, .. } => self.connection = Some(state),
             _ => {}

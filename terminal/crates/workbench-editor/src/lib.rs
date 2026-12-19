@@ -26,7 +26,7 @@ pub use owner::{
     Checkpoint, Disk, Held, KEPT_BYTES, KEPT_EDITS, Level, Note, Owed, OwnerSync, Restored, Saving,
     Step, Unknown, revision_number,
 };
-pub use panel::{Drafts, EditorPanel, KIND, register, register_with};
+pub use panel::{Drafts, EditorPanel, KIND, open_revisions, register, register_with};
 pub use place::{EXCERPT_LIMIT, follow_offset, reference, reference_of};
 pub use styles::EditorStyles;
 pub use sync::{Changed, apply_owner_change, resync, step_before};

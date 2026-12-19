@@ -1223,3 +1223,123 @@ fn a27_child_terminal_ansi_rgb_and_256_pass_through_without_arbitrary_rewriting(
         "child terminal 256-color index must pass through without arbitrary rewriting"
     );
 }
+
+/// What the panel drawn at `area` says, as one string.
+fn screen(host: &HostCore, area: Rect) -> String {
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let _ = host.draw_into(area, &mut buf);
+    buf.content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect()
+}
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn at_commit() -> ResourceRef {
+    ResourceRef::Revision {
+        workspace: "ws-notes".into(),
+        repository: "repo".into(),
+        commit: COMMIT.into(),
+        path: "Orbit notes.md".into(),
+    }
+}
+
+fn history_host(nonce: &str, opens_revisions: bool) -> HostCore {
+    let mut host = HostCore::build(
+        EntryMode::DirectOpen,
+        Platform::Other,
+        SLATE,
+        ColorMode::TrueColor,
+        Preset::Minimal,
+        nonce,
+        true,
+        |factories| {
+            if opens_revisions {
+                theorem_workbench_editor::open_revisions(factories);
+            }
+        },
+    );
+    connect_workspace(&mut host, "ws-notes");
+    let _ = host.step(Rect::new(0, 0, 120, 36), CellMetrics::new(8.0, 16.0));
+    host
+}
+
+#[test]
+fn a_file_at_a_commit_is_read_from_that_commit_and_never_from_the_live_file() {
+    let area = Rect::new(0, 0, 120, 36);
+    let cell = CellMetrics::new(8.0, 16.0);
+
+    // A host whose documents owner cannot answer for a commit says so.
+    let mut without = history_host("nonce-rev-off", false);
+    let fx = without.open_historical_revision("ws-notes", "repo", COMMIT, "Orbit notes.md");
+    assert!(!has_effect(&fx, EffectKind::DocumentOpen), "{fx:?}");
+    let _ = without.step(area, cell);
+    assert!(screen(&without, area).contains("no panel that can open"));
+
+    // One that can opens it bound to the commit.
+    let mut host = history_host("nonce-rev-on", true);
+    let fx = host.open_historical_revision("ws-notes", "repo", COMMIT, "Orbit notes.md");
+    let opens: Vec<_> = fx
+        .iter()
+        .filter(|e| e.kind() == EffectKind::DocumentOpen)
+        .collect();
+    assert_eq!(opens.len(), 1, "{fx:?}");
+    assert_eq!(opens[0].resource, at_commit());
+    let answer = Completion::new(opens[0].id, at_commit(), Outcome::Accepted)
+        .with_revision(Revision::Seq(0))
+        .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+            text: "Meeting at 3 PM.\n".into(),
+            revision: Revision::Seq(0),
+            saved_revision: None,
+            dirty: false,
+            read_only: None,
+            pending: vec![],
+        }));
+    let mut after = host.update(Msg::Completion(answer));
+    after.extend(host.step(area, cell).effects);
+    let shown = screen(&host, area);
+    assert!(shown.contains("Meeting at 3 PM."), "{shown}");
+    assert!(shown.contains("read-only: As it was at 0123456"), "{shown}");
+    let focused = host.model().focus().panel.expect("the panel is focused");
+    let tab = host.model().panel(&focused).and_then(|p| p.tab_label());
+    assert_eq!(tab.map(|t| t.title).as_deref(), Some("Orbit notes.md @ 0123456"));
+
+    // Nothing typed, saved or asked for reaches the live file.
+    after.extend(host.text_input("9".into()));
+    after.extend(host.press(Some(KeyInput::new(Key::Backspace, Mods::NONE)), None).1);
+    after.extend(host.press(Some(KeyInput::new(Key::Char('s'), Mods::CTRL)), None).1);
+    for action in ["document.history", "document.save"] {
+        after.extend(host.update(Msg::Action {
+            id: ActionId::new(action),
+            actor: Actor::Human,
+        }));
+    }
+    after.extend(host.update(Msg::Tick));
+    let live = ResourceRef::Document {
+        workspace: "ws-notes".into(),
+        resource_id: "Orbit notes.md".into(),
+    };
+    assert!(after.iter().all(|e| e.resource != live), "{after:?}");
+    for kind in [
+        EffectKind::DocumentEdit,
+        EffectKind::DocumentSave,
+        EffectKind::DocumentHistoryList,
+    ] {
+        assert!(!has_effect(&after, kind), "{kind:?} in {after:?}");
+    }
+    let _ = host.step(area, cell);
+    assert!(screen(&host, area).contains("Meeting at 3 PM."));
+
+    // What is kept of it comes back as the same commit.
+    let layout = host.model().document();
+    let mut again = history_host("nonce-rev-again", true);
+    again.restore(layout).expect("the layout restores");
+    let fx = again.step(area, cell).effects;
+    let opens: Vec<_> = fx
+        .iter()
+        .filter(|e| e.kind() == EffectKind::DocumentOpen)
+        .collect();
+    assert_eq!(opens.len(), 1, "{fx:?}");
+    assert_eq!(opens[0].resource, at_commit());
+}

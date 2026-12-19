@@ -257,6 +257,22 @@ impl EditorPanel {
                 _ => Some("No document is open.".to_owned()),
             };
         };
+        if let Some(pinned) = &self.pinned
+            && matches!(
+                choice,
+                Choice::History
+                    | Choice::Restore
+                    | Choice::RestoreConfirm
+                    | Choice::AddSelection
+                    | Choice::OpenView
+            )
+        {
+            // Each of these speaks about the live file, not the commit shown.
+            return Some(format!(
+                "This is the file at {}; open the current file to do that.",
+                pinned.short()
+            ));
+        }
         let read_only = || d.sync.read_only.clone().map(|r| format!("Read-only: {r}"));
         let language = || {
             if !self.language {
