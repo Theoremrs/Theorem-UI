@@ -223,6 +223,7 @@ fn live(b: &Bound, area: Rect, cx: &ViewCtx, control: &str) -> Vec<Node> {
             link: true,
         } => Some(visible(&draw::loss_text(reason, next_step.as_deref()))),
         Status::Exited { reason, .. } | Status::Lost { reason, .. } => Some(visible(reason)),
+        Status::Running if b.access_expired => Some(draw::expired_access(b)),
         Status::Running => b.provenance.text(b.program, b.epoch),
     };
     status.binding = b.resource();

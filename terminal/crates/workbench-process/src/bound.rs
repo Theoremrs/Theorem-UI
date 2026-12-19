@@ -15,7 +15,7 @@ use theorem_workbench_core::effect::{
     TerminalResize,
 };
 use theorem_workbench_core::host::{
-    ConnectivityState, HostMessage, ProgramReport, TerminalAdoption, TerminalModes,
+    ConnectivityState, HostMessage, ProgramReport, TerminalAccess, TerminalAdoption, TerminalModes,
 };
 use theorem_workbench_core::ids::{Actor, EffectId, Generation, ResourceRef};
 use theorem_workbench_core::{Ctx, EmitError};
@@ -272,6 +272,8 @@ pub(crate) struct Bound {
     pub follows: Option<String>,
     /// The host settled its listing and the session was not in it.
     pub gone: bool,
+    /// The access to Theorem the program was started with has ended.
+    pub access_expired: bool,
     /// What the program says about itself (R32): its own word, kept apart
     /// from everything above, which is the pane's and the host's.
     pub report: ProgramReport,
@@ -326,6 +328,7 @@ impl Bound {
             control: Control::default(),
             follows: None,
             gone: false,
+            access_expired: false,
             report: ProgramReport::Unavailable,
         }
     }
@@ -368,10 +371,14 @@ impl Bound {
     /// or unavailable one, or from a host that does not say, a missing
     /// session may just not be found yet.
     pub(crate) fn listed(&mut self, data: &crate::catalog::CatalogData) {
-        let present = data
+        let row = data
             .sessions
             .iter()
-            .any(|s| s.session == self.session && s.workspace == self.workspace);
+            .find(|s| s.session == self.session && s.workspace == self.workspace);
+        let present = row.is_some();
+        if let Some(row) = row {
+            self.access_expired = row.access == Some(TerminalAccess::Expired);
+        }
         match data.adoption {
             Some(TerminalAdoption::Settled) => self.gone = !present,
             _ if present => self.gone = false,
@@ -382,10 +389,7 @@ impl Bound {
         if matches!(
             self.status,
             Status::Running | Status::Lost { link: true, .. }
-        ) && let Some(row) = data
-            .sessions
-            .iter()
-            .find(|s| s.session == self.session && s.workspace == self.workspace)
+        ) && let Some(row) = row
         {
             match row.state {
                 theorem_workbench_core::host::TerminalSessionState::Running => {

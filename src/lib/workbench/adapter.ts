@@ -79,6 +79,11 @@ function readInputController(value: unknown) {
     : undefined
 }
 
+/** What became of the access the host gave the program; a word the wire does not know is left out, never guessed. */
+function readAccess(value: unknown) {
+  return value === 'active' || value === 'expired' ? value : undefined
+}
+
 const MOUSE_PROTOCOLS: readonly MouseProtocol[] = [
   'none',
   'press',
@@ -590,8 +595,13 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       const modes = wireModes(row.modes)
       const held = sessions.get(row.session)
       const report = row.programReport
-      const extra = row as { host?: unknown; agent_input?: unknown }
+      const extra = row as {
+        host?: unknown
+        agent_input?: unknown
+        access?: unknown
+      }
       const controller = readInputController(extra.agent_input)
+      const access = readAccess(extra.access)
       // What its owner called it, else the program in its foreground (`claude`, `zsh`): either says
       // which terminal this is, where the profile alone would call every Herdr session the same.
       const name = row.name ?? row.command
@@ -599,10 +609,16 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       const owned = typeof extra.host === 'string' ? extra.host : undefined
       const profile = rowProfile(row, row.backend, held?.profile)
       if (terminals.has(row.session)) {
-        // The binding owns the rest of its entry; the host's modes, and what the terminal is called
-        // and where its program works, are still the host's to say.
+        // The binding owns the rest of its entry; the host's modes, what the terminal is called,
+        // where its program works and whether it still has access are still the host's to say.
         if (held) {
-          const { name: _name, cwd: _cwd, profile: _profile, ...rest } = held
+          const {
+            name: _name,
+            cwd: _cwd,
+            profile: _profile,
+            access: _access,
+            ...rest
+          } = held
           sessions.set(row.session, {
             ...rest,
             ...(controller ? { agentInput: controller } : {}),
@@ -611,6 +627,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
             ...(modes ? { modes } : {}),
             ...(name ? { name } : {}),
             ...(cwd ? { cwd } : {}),
+            ...(access ? { access } : {}),
           })
         }
         continue
@@ -630,6 +647,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
         state: row.state,
         ...(name ? { name } : {}),
         ...(cwd ? { cwd } : {}),
+        ...(access ? { access } : {}),
         ...(owned ? { host: owned } : {}),
       })
     }
@@ -737,7 +755,9 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       backend,
       workspace,
       ...(known?.modes ? { modes: known.modes } : {}),
-      // What the host called it and where it works: a binding knows neither, so they are kept.
+      // What the host called it, where it works and what access it has: a binding knows none of
+      // them, so they are kept.
+      ...(known?.access ? { access: known.access } : {}),
       ...(known?.name ? { name: known.name } : {}),
       ...(known?.cwd ? { cwd: known.cwd } : {}),
       ...(known?.command ? { command: known.command } : {}),

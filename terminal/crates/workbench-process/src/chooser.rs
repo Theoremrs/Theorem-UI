@@ -2,7 +2,7 @@
 //! started. Each row says workspace, host, profile and what persistence means
 //! for it.
 
-use theorem_workbench_core::host::TerminalAdoption;
+use theorem_workbench_core::host::{TerminalAccess, TerminalAdoption};
 use theorem_workbench_core::ids::WorkspaceIdentity;
 
 use crate::catalog::{
@@ -57,6 +57,9 @@ pub(crate) fn rows(data: &CatalogData, identity: &WorkspaceIdentity) -> Vec<Row>
             backend_word(s.backend),
             persistence(s.backend)
         );
+        if s.state == SessionState::Running && s.access == Some(TerminalAccess::Expired) {
+            detail.push_str(" | Theorem access expired");
+        }
         // The program's own word, for a program that is running, behind the
         // same provenance wording the pane uses.
         if s.state == SessionState::Running

@@ -9,7 +9,7 @@ use theorem_workbench_core::host::ConnectionState;
 use theorem_workbench_text::visible::visible;
 use theorem_workbench_vt::TerminalView;
 
-use crate::bound::{Bound, EndAsk, Status, Tone};
+use crate::bound::{Bound, EndAsk, Provenance, Status, Tone};
 use crate::catalog::{backend_word, persistence};
 use crate::chooser::{self, LineKind};
 use crate::panel::ProcessPanel;
@@ -139,6 +139,19 @@ pub(crate) fn loss_text(reason: &str, next_step: Option<&str>) -> String {
     )
 }
 
+/// What a running program whose access has ended can and cannot do. That a
+/// different program took the terminal's place is never left out for it.
+pub(crate) fn expired_access(b: &Bound) -> String {
+    let expired = "Program running \u{b7} Theorem access expired. Commands that need Theorem work in a new terminal.";
+    match &b.provenance {
+        Provenance::Replacement => format!(
+            "{} {expired}",
+            b.provenance.text(b.program, b.epoch).unwrap_or_default()
+        ),
+        _ => expired.to_owned(),
+    }
+}
+
 /// The footer's text and tone, most urgent first.
 pub(crate) fn footer(b: &Bound) -> Option<(String, Tone)> {
     match &b.end {
@@ -204,6 +217,9 @@ pub(crate) fn footer(b: &Bound) -> Option<(String, Tone)> {
             ),
             Tone::Warning,
         ));
+    }
+    if b.access_expired {
+        return Some((expired_access(b), Tone::Warning));
     }
     if let Some(from) = &b.follows {
         return Some((

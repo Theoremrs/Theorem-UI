@@ -2043,6 +2043,48 @@ describe('host events', () => {
       expect(mine()).not.toHaveProperty('cwd')
     })
 
+    test("what became of a program's access is the host's word, kept while the terminal is bound here", async () => {
+      const listed = (access?: unknown) => ({
+        sessions: [
+          {
+            ...row('t1', 'herdr'),
+            ...(access === undefined ? {} : { access }),
+          },
+        ],
+        adoption: { state: 'settled' },
+      })
+      let answer = listed('active')
+      const t = await setup(
+        {},
+        undefined,
+        {},
+        {
+          canList: async () => true,
+          list: async () => answer as unknown as TerminalListReply,
+        },
+      )
+      const mine = () =>
+        sessionLists(t)
+          .at(-1)!
+          .sessions.find((s) => s.session === 't1')!
+      const said = async (access?: unknown) => {
+        answer = listed(access)
+        t.announce({ kind: 'terminal.unadmitted', data: {} })
+        await t.settle()
+        return mine().access
+      }
+      await t.settle()
+      expect(mine().access).toBe('active')
+      expect(await said('expired')).toBe('expired')
+      t.adapter.perform(effectOf(1, 'terminalOpen'))
+      await t.settle()
+      expect(mine().access).toBe('expired')
+      // A word the wire does not know is left out, and so is one the host no longer says.
+      expect(await said('revoked by someone')).toBeUndefined()
+      expect(await said('expired')).toBe('expired')
+      expect(await said()).toBeUndefined()
+    })
+
     test('once admitted the same id is a session of the workspace, and a settled list drops what is no longer offered', async () => {
       const offered = {
         session: 'hc-mine',

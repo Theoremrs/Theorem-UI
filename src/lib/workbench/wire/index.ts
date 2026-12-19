@@ -214,6 +214,7 @@ export type { SpanEncoding } from "./SpanEncoding";
 export type { Stale } from "./Stale";
 export type { StatKind } from "./StatKind";
 export type { TerminalAbandonOpen } from "./TerminalAbandonOpen";
+export type { TerminalAccess } from "./TerminalAccess";
 export type { TerminalAdmit } from "./TerminalAdmit";
 export type { TerminalAdoption } from "./TerminalAdoption";
 export type { TerminalAgentControl } from "./TerminalAgentControl";

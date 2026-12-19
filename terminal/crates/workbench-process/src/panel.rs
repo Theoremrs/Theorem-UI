@@ -14,7 +14,7 @@ use theorem_workbench_core::effect::{
     ClipboardWrite, Effect, EffectBody, InputKind, TerminalAbandonOpen, TerminalBackend,
     TerminalClaim, TerminalControlAction, TerminalOpen,
 };
-use theorem_workbench_core::host::{ConnectionState, HostMessage};
+use theorem_workbench_core::host::{ConnectionState, HostMessage, TerminalAccess};
 use theorem_workbench_core::ids::{
     ActionId, Actor, EffectId, Generation, ResourceRef, WorkspaceIdentity,
 };
@@ -413,15 +413,17 @@ impl ProcessPanel {
         );
         // What the host says the program already asked of the terminal, so the
         // first key or mouse event is encoded before any output arrives.
-        let modes = self
+        if let Some(row) = self
             .catalog
             .snapshot(&self.identity.workspace)
             .sessions
             .iter()
             .find(|s| s.session == session && s.workspace == self.identity.workspace)
-            .and_then(|s| s.modes);
-        if let Some(modes) = modes {
-            bound.seed_modes(&modes);
+        {
+            if let Some(modes) = &row.modes {
+                bound.seed_modes(modes);
+            }
+            bound.access_expired = row.access == Some(TerminalAccess::Expired);
         }
         if bound.attach(cx, Purpose::Initial, 0) {
             self.note = None;

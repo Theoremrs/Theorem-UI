@@ -11,7 +11,8 @@ use theorem_workbench_core::builtin;
 use theorem_workbench_core::completion::{Completion, CompletionPayload, Outcome, TerminalOpened};
 use theorem_workbench_core::effect::{Effect, EffectBody, InputKind, TerminalBackend};
 use theorem_workbench_core::host::{
-    ConnectivityState, HostMessage, TerminalProfileInfo, TerminalSessionInfo, TerminalSessionState,
+    ConnectivityState, HostMessage, TerminalAccess, TerminalProfileInfo, TerminalSessionInfo,
+    TerminalSessionState,
 };
 use theorem_workbench_core::ids::{ActionId, Actor, EffectId, PanelInstanceId, ResourceRef};
 use theorem_workbench_core::keys::{KeyTable, Overrides, Platform};
@@ -70,6 +71,7 @@ fn session_named(name: &str, backend: TerminalBackend, profile: &str) -> Termina
         program: Some(1),
         state: TerminalSessionState::Running,
         agent_input: None,
+        access: None,
         reason: None,
         next_step: None,
         modes: None,
@@ -989,6 +991,54 @@ fn replacement_continuation_reattachment_and_host_reset_read_differently() {
     r.bytes(1, 0, b"abc");
     r.reset(1, 3, b"\x1b[Habc");
     assert!(r.screen().contains("host log reset") || r.screen().contains("host repainted"));
+}
+
+#[test]
+fn a_running_program_whose_access_ended_says_so_and_what_to_do() {
+    let with = |access| {
+        listing(
+            "w",
+            vec![TerminalSessionInfo {
+                access,
+                ..session("s1", TerminalBackend::Herdr)
+            }],
+        )
+    };
+    let expired = "Program running \u{b7} Theorem access expired";
+    let mut r = rig();
+    r.send(with(Some(TerminalAccess::Expired)));
+    let chooser = r.text(120, 20).join("\n");
+    assert!(chooser.contains("Theorem access expired"), "{chooser}");
+    // Attached to, it is the pane's own standing word, and the pane still works.
+    let fx = r.key(Key::Enter);
+    let attach = only_attach(&fx);
+    let fx = r.accept_attach(&attach, opened(1, 1, 80, 24, "adopted"));
+    r.settle_resize(fx);
+    assert!(r.screen().contains(expired), "{}", r.screen());
+    let tree = r.valid_tree();
+    let status = tree
+        .nodes
+        .iter()
+        .find(|n| n.id.as_str() == "status")
+        .expect("the pane's status");
+    assert!(
+        status
+            .state
+            .description
+            .as_deref()
+            .is_some_and(|d| d.starts_with(expired) && d.contains("new terminal")),
+        "{:?}",
+        status.state.description
+    );
+    assert_eq!(r.typed("x").len(), 1, "the program still takes input");
+    // The host's next word replaces it; a program with access, or one that
+    // never had any, is not talked about.
+    for access in [Some(TerminalAccess::Active), None] {
+        r.send(with(access));
+        assert!(!r.screen().contains("Theorem access"), "{}", r.screen());
+    }
+    r.send(with(Some(TerminalAccess::Expired)));
+    assert!(r.screen().contains(expired), "{}", r.screen());
 }
 
 // ---- 6. ended, lost, unavailable --------------------------------------------

@@ -71,6 +71,8 @@ export type ListedTerminals = Omit<
   sessions: (TerminalListReply['sessions'][number] & {
     /** The current controller kind as reported by the host. */
     agent_input?: string
+    /** `active` or `expired`: what became of the access the host gave the program. Absent when it gave none. */
+    access?: string
     programReport?: ProgramReport
     /** What the row says about reaching the terminal's core; absent when it says nothing (an older host). */
     connectivity?: Connectivity

@@ -106,6 +106,17 @@ pub struct LocalState {
     pub problem: Option<LocalProblem>,
 }
 
+/// Whether a terminal's program can still use the access to Theorem its host
+/// gave it when it was started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalAccess {
+    Active,
+    /// It ended, by the clock or with the host that gave it. The program runs on.
+    Expired,
+}
+
 /// A terminal session of the workspace a pane may attach to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -169,6 +180,11 @@ pub struct TerminalSessionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub agent_input: Option<String>,
+    /// What became of the access the host gave the program. Absent for a
+    /// program that was given none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub access: Option<TerminalAccess>,
 }
 
 /// The words the host maps a program's own status report to. `Unknown`

@@ -94,6 +94,7 @@ fn the_session_list_message_round_trips_and_defaults_what_the_host_leaves_out() 
             program: Some(2),
             state: TerminalSessionState::Exited,
             agent_input: None,
+            access: None,
             reason: None,
             next_step: None,
             modes: None,
