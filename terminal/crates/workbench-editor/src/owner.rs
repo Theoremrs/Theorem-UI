@@ -160,7 +160,7 @@ pub struct Step {
 }
 
 impl Step {
-    fn say(&mut self, level: Level, text: impl Into<String>) {
+    pub(crate) fn say(&mut self, level: Level, text: impl Into<String>) {
         self.notes.push(Note {
             text: text.into(),
             level,

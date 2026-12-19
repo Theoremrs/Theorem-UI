@@ -205,6 +205,7 @@ impl EditorPanel {
             Task::Edit(op) => self.on_edit(op, c, cx),
             Task::Save(revision) => self.on_save(revision, c, cx),
             Task::Reconcile(keep) => self.on_reconcile(keep, c, cx),
+            Task::Revert => self.on_revert(c, cx),
             Task::Rename(revision) => self.on_rename(revision, c),
             Task::Apply => self.on_apply(c),
             Task::Format => self.on_format(c),
@@ -340,6 +341,7 @@ impl EditorPanel {
             busy: None,
             followed: None,
             history: None,
+            discarding: false,
         };
         if let Some(n) = d
             .sync
@@ -381,6 +383,19 @@ impl EditorPanel {
     fn on_reconcile(&mut self, keep: ReconcileKeep, c: Completion, cx: &mut Ctx) {
         let Some(d) = self.doc_mut() else { return };
         let step = d.sync.reconcile_answered(&mut d.session, keep, c);
+        self.apply_step(step, cx);
+    }
+
+    fn on_revert(&mut self, c: Completion, cx: &mut Ctx) {
+        let Some(d) = self.doc_mut() else { return };
+        let done = c.outcome == Outcome::Accepted;
+        let mut step = d
+            .sync
+            .reconcile_answered(&mut d.session, ReconcileKeep::Disk, c);
+        if done && d.sync.desync.is_none() {
+            step.notes.clear();
+            step.say(Level::Info, "Your unsaved edits were discarded.");
+        }
         self.apply_step(step, cx);
     }
 
@@ -603,6 +618,13 @@ impl EditorPanel {
     pub(super) fn reconcile(&mut self, keep: ReconcileKeep, cx: &mut Ctx) {
         let body = EffectBody::DocumentReconcile(DocumentReconcile { keep });
         if let Err(e) = self.start(cx, Task::Reconcile(keep), body, None) {
+            self.say(emit_notice(e), Tone::Warn);
+        }
+    }
+
+    /// Go back to the file as it is saved. The person has confirmed it.
+    pub(super) fn revert(&mut self, cx: &mut Ctx) {
+        if let Err(e) = self.start(cx, Task::Revert, EffectBody::DocumentRevert, None) {
             self.say(emit_notice(e), Tone::Warn);
         }
     }

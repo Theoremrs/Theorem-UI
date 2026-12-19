@@ -249,6 +249,8 @@ pub(crate) struct Doc {
     pub followed: Option<usize>,
     /// The history drawer, when open: it takes the text's place.
     pub history: Option<history::History>,
+    /// Whether to discard the unsaved edits is being asked.
+    pub discarding: bool,
 }
 
 impl Doc {
@@ -260,6 +262,7 @@ impl Doc {
     /// last save is no longer true.
     pub fn touch(&mut self) {
         self.version += 1;
+        self.discarding = false;
         if self.notice.as_ref().is_some_and(|n| n.tone == Tone::Info) {
             self.notice = None;
         }
@@ -289,6 +292,8 @@ pub(crate) enum Task {
     Edit(OpId),
     Save(u64),
     Reconcile(ReconcileKeep),
+    /// Going back to the file, which drops the unsaved edits.
+    Revert,
     Clip(Clip),
     Rename(u64),
     Apply,

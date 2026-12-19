@@ -48,6 +48,10 @@ pub enum Choice {
     Resend,
     KeepDisk,
     KeepAuthority,
+    /// Ask whether to discard the unsaved edits.
+    Revert,
+    /// The answer that does it.
+    RevertConfirm,
     Create,
     AddSelection,
     History,
@@ -142,7 +146,7 @@ const fn sends(
     }
 }
 
-const TABLE: [Descriptor; 36] = [
+const TABLE: [Descriptor; 38] = [
     sends(
         Choice::Save,
         "document.save",
@@ -359,6 +363,29 @@ const TABLE: [Descriptor; 36] = [
         Some("documents"),
         EffectKind::DocumentReconcile,
     ),
+    // Asks first; only `document.revertConfirm` sends the effect.
+    Descriptor {
+        human_only: true,
+        ..sends(
+            Choice::Revert,
+            "document.revert",
+            "Discard unsaved edits",
+            "",
+            Some("documents"),
+            EffectKind::DocumentRevert,
+        )
+    },
+    Descriptor {
+        human_only: true,
+        ..sends(
+            Choice::RevertConfirm,
+            "document.revertConfirm",
+            "Discard",
+            "Alt+G",
+            Some("documents"),
+            EffectKind::DocumentRevert,
+        )
+    },
     // The registry lists `page.create` itself, for the `document` kind.
     Descriptor {
         emits: Some(EffectKind::DocumentCreate),

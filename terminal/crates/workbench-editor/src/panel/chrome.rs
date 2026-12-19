@@ -398,12 +398,17 @@ impl EditorPanel {
                 .disk
                 .is_none()
                 .then(|| "The file on disk has not changed under the editor.".to_owned()),
+            Choice::Revert => self.revert_unavailable(d),
+            Choice::RevertConfirm => self.revert_unavailable(d).or_else(|| {
+                (!d.discarding).then(|| "Discarding was not asked for.".to_owned())
+            }),
             Choice::AddSelection | Choice::History | Choice::Restore | Choice::RestoreConfirm => {
                 self.history_unavailable(choice, d)
             }
             Choice::Dismiss => (!(d.find.is_open()
                 || d.history.is_some()
                 || d.popup.is_some()
+                || d.discarding
                 || d.notice.is_some()
                 || d.sync.recoverable.is_some()
                 || d.plan.is_some()))
@@ -411,6 +416,29 @@ impl EditorPanel {
             Choice::Retry => Some("Nothing failed.".to_owned()),
             Choice::OpenView | Choice::Close => None,
         }
+    }
+
+    /// Why the unsaved edits cannot be discarded now. An edit the owner has
+    /// not answered yet could be put back on top of the file.
+    fn revert_unavailable(&self, d: &Doc) -> Option<String> {
+        let why = if !self.documents {
+            "The document service is not available."
+        } else if d.sync.restored.is_some() {
+            "Keep or discard the recovered edits first."
+        } else if d.session.has_conflict() {
+            "Settle the held text first."
+        } else if d.sync.desync.is_some() {
+            "Waiting for the owner's text."
+        } else if d.session.has_pending() {
+            "Wait until the owner has accepted the edits."
+        } else if d.sync.save.inflight.is_some() {
+            "Wait until the save is answered."
+        } else if !d.dirty() {
+            "There are no unsaved edits."
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
     }
 
     // ---- layout -----------------------------------------------------------
@@ -555,6 +583,13 @@ impl EditorPanel {
                 ),
                 Tone::Warn,
                 vec![Choice::Resend],
+            );
+        }
+        if d.discarding && d.dirty() {
+            return text(
+                "Discard your unsaved edits and go back to the saved file?".to_owned(),
+                Tone::Warn,
+                vec![Choice::RevertConfirm, Choice::Dismiss],
             );
         }
         if let Some(p) = &d.plan {

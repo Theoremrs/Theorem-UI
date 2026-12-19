@@ -1159,6 +1159,111 @@ fn a_file_changed_on_disk_offers_both_ways_and_reconciles_through_the_owner() {
     assert!(!rig.screen().contains("changed on disk"));
 }
 
+// ---- discarding ------------------------------------------------------------
+
+impl Rig {
+    fn action(&mut self, id: &str, actor: Actor) -> Vec<Effect> {
+        self.send(Msg::Action {
+            id: ActionId::new(id),
+            actor,
+        })
+    }
+}
+
+#[test]
+fn unsaved_edits_are_discarded_only_after_the_person_confirms() {
+    let question = "Discard your unsaved edits";
+    let mut rig = Rig::opened("hello\n");
+    none_of(
+        &rig.action("document.revert", Actor::Human),
+        EffectKind::DocumentRevert,
+    );
+    assert!(!rig.screen().contains(question), "nothing is unsaved yet");
+
+    let e = the_edit(&rig.key(Key::Char('X')));
+    none_of(
+        &rig.action("document.revert", Actor::Human),
+        EffectKind::DocumentRevert,
+    );
+    assert!(!rig.screen().contains(question), "the edit is not answered");
+    rig.accept(&e, 2);
+
+    // The confirming key says nothing before the question is asked.
+    none_of(
+        &rig.mods(Key::Char('g'), Mods::ALT),
+        EffectKind::DocumentRevert,
+    );
+    for cancel in [Key::Esc, Key::Char('Y')] {
+        let fx = rig.action("document.revert", Actor::Human);
+        none_of(&fx, EffectKind::DocumentRevert);
+        assert!(rig.screen().contains(question), "{}", rig.screen());
+        rig.tree_ok();
+        let fx = rig.key(cancel);
+        none_of(&fx, EffectKind::DocumentRevert);
+        assert!(!rig.screen().contains(question), "{cancel:?} cancels");
+        if cancel != Key::Esc {
+            rig.accept(&the_edit(&fx), 3);
+        }
+    }
+    assert_eq!(rig.text(), "XYhello");
+
+    rig.action("document.revert", Actor::Human);
+    let revert = one(
+        &rig.mods(Key::Char('g'), Mods::ALT),
+        EffectKind::DocumentRevert,
+    );
+    assert_eq!(rig.text(), "XYhello", "the owner has not answered yet");
+    rig.answer(
+        &revert,
+        Outcome::Accepted,
+        Some(CompletionPayload::DocumentReconciled(
+            theorem_workbench_core::completion::DocumentReconciled {
+                revision: seq(4),
+                text: "hello\n".into(),
+            },
+        )),
+    );
+    assert_eq!(rig.text(), "hello");
+    assert!(!rig.status().contains("modified"), "{}", rig.status());
+    assert!(rig.status().contains("discarded"), "{}", rig.status());
+}
+
+#[test]
+fn a_refused_discard_keeps_the_edits_and_an_agent_cannot_ask() {
+    let mut rig = Rig::opened("hello\n");
+    let e = the_edit(&rig.key(Key::Char('X')));
+    rig.accept(&e, 2);
+    let agent = || Actor::Agent {
+        run_id: "run".into(),
+    };
+    rig.action("document.revert", agent());
+    assert!(!rig.screen().contains("Discard your unsaved"));
+    rig.action("document.revert", Actor::Human);
+    none_of(
+        &rig.action("document.revertConfirm", agent()),
+        EffectKind::DocumentRevert,
+    );
+    let revert = one(
+        &rig.action("document.revertConfirm", Actor::Human),
+        EffectKind::DocumentRevert,
+    );
+    rig.answer(
+        &revert,
+        Outcome::Refused {
+            code: "disk_missing".into(),
+            reason: "The file is gone.".into(),
+        },
+        None,
+    );
+    assert_eq!(rig.text(), "Xhello");
+    assert!(rig.status().contains("modified"), "{}", rig.status());
+    assert!(
+        rig.status().contains("The file is gone."),
+        "{}",
+        rig.status()
+    );
+}
+
 // ---- search ----------------------------------------------------------------
 
 #[test]

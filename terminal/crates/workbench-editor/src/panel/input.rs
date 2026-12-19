@@ -82,7 +82,13 @@ impl EditorPanel {
                 .then_some(Command::Choose(Choice::History));
         }
         if let Some(choice) = chord(key) {
-            return Some(Command::Choose(choice));
+            // The same key answers the question that is asked.
+            let discards = d.discarding && choice == Choice::DiscardRecovered;
+            return Some(Command::Choose(if discards {
+                Choice::RevertConfirm
+            } else {
+                choice
+            }));
         }
         (d.find.is_open()
             && key.mods().contains(Mods::ALT)
@@ -555,6 +561,17 @@ impl EditorPanel {
             }
             Choice::KeepDisk => self.reconcile(ReconcileKeep::Disk, cx),
             Choice::KeepAuthority => self.reconcile(ReconcileKeep::Authority, cx),
+            Choice::Revert => {
+                if let Some(d) = self.doc_mut() {
+                    d.discarding = true;
+                }
+            }
+            Choice::RevertConfirm => {
+                if let Some(d) = self.doc_mut() {
+                    d.discarding = false;
+                }
+                self.revert(cx);
+            }
             Choice::AddSelection => self.add_selection(cx),
             Choice::History if self.history_open() => self.dismiss_history(),
             Choice::History => self.open_history(cx),
@@ -570,6 +587,8 @@ impl EditorPanel {
                         d.find.close();
                         d.in_find = false;
                         d.in_replace = false;
+                    } else if d.discarding {
+                        d.discarding = false;
                     } else {
                         d.notice = None;
                         d.sync.recoverable = None;
