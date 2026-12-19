@@ -75,6 +75,14 @@ export function useNotesVault(): WorkspaceClient | undefined {
   )
 }
 
+/** The vault's paths as a view reads them. */
+export type NotePaths = PathIndex & {
+  /** The listing has been read and nothing has put it out of date. Until then a note it does not name may still be filed somewhere. */
+  current: boolean
+  /** Why the listing could not be read. */
+  error: Error | null
+}
+
 const EMPTY: PathIndex = {
   byDocument: new Map(),
   byPath: new Map(),
@@ -86,12 +94,18 @@ const EMPTY: PathIndex = {
  * patched by every Files event, so a note created, renamed or deleted in
  * another tab shows here without a reload.
  */
-export function useNotePaths(client: WorkspaceClient | undefined) {
+export function useNotePaths(client: WorkspaceClient | undefined): NotePaths {
   // The tree hook needs a client; a stand-in that never resolves keeps the
   // hook order whether or not the vault is known yet.
   const tree = useWorkspaceTree(client ?? NO_VAULT)
   const entries = client ? tree.data : undefined
-  return useMemo(() => (entries ? buildPathIndex(entries) : EMPTY), [entries])
+  const index = useMemo(
+    () => (entries ? buildPathIndex(entries) : EMPTY),
+    [entries],
+  )
+  const current = entries !== undefined && !tree.isStale
+  const { error } = tree
+  return useMemo(() => ({ ...index, current, error }), [index, current, error])
 }
 
 const NO_VAULT = {

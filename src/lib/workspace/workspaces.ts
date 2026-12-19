@@ -215,9 +215,9 @@ export function useWorkspaceEntry(
 
 /**
  * A check that is true the first time it sees an event. A client hands one
- * event object to every listener, so state several listeners share (one cached
- * tree, one family of queries) is updated once per event, not once per
- * listener: each extra invalidation cancelled and restarted the same read.
+ * event object to every listener, so state several listeners share (one family
+ * of queries) is updated once per event, not once per listener: each extra
+ * invalidation cancelled and restarted the same read.
  */
 export function eachEventOnce() {
   const answered = new WeakSet<WorkspaceEvent>()
@@ -228,27 +228,50 @@ export function eachEventOnce() {
   }
 }
 
-/** Events a cached tree has already taken, whichever view followed them. */
-const treeTook = eachEventOnce()
+/** The workspaces whose cached tree takes their events, by the cache it is in. */
+const followed = new WeakMap<QueryClient, WeakSet<WorkspaceClient>>()
 
-/** Keeps a workspace's cached tree current with its events. */
+/**
+ * Keeps a workspace's cached tree current with its events, and the events
+ * coming while the caller needs them. The tree goes on taking them after its
+ * last view is gone: whatever else keeps the stream open would let it fall
+ * behind unseen, and once the stream closes the next one opens with a resync.
+ */
 function followTree(client: WorkspaceClient, queryClient: QueryClient) {
+  const trees = followed.get(queryClient) ?? new WeakSet()
+  followed.set(queryClient, trees)
+  if (!trees.has(client)) {
+    trees.add(client)
+    client.subscribe(treeFollower(client, queryClient), { passive: true })
+  }
+  return client.subscribe(() => {})
+}
+
+function treeFollower(client: WorkspaceClient, queryClient: QueryClient) {
   const queryKey = workspaceTreeKey(client.workspace.id)
-  return client.subscribe((event) => {
-    if (event.type === 'indexed' || !treeTook(event)) return
-    // A tree still on its way may predate the event, so fetch it again.
-    if (
-      event.type === 'resync' ||
-      queryClient.getQueryState(queryKey)?.fetchStatus === 'fetching'
-    ) {
-      void queryClient.invalidateQueries({ queryKey })
+  const readAgain = () => void queryClient.invalidateQueries({ queryKey })
+  let behind = false
+  return (event: WorkspaceEvent) => {
+    if (event.type === 'indexed') return
+    if (event.type === 'resync') return readAgain()
+    const query = queryClient.getQueryCache().find({ queryKey })
+    if (query?.state.fetchStatus !== 'fetching') {
+      queryClient.setQueryData<Array<WorkspaceEntry>>(
+        queryKey,
+        (entries) => entries && applyWorkspaceEvent(entries, event),
+      )
       return
     }
-    queryClient.setQueryData<Array<WorkspaceEntry>>(
-      queryKey,
-      (entries) => entries && applyWorkspaceEvent(entries, event),
-    )
-  })
+    // A tree still on its way may predate the event. It is read once more
+    // after it lands, however many events came meanwhile.
+    if (behind) return
+    behind = true
+    const landed = () => {
+      behind = false
+      readAgain()
+    }
+    void query.promise?.then(landed, landed)
+  }
 }
 
 /** A workspace's entries, updated from its events as they arrive. */

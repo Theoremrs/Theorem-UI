@@ -114,9 +114,10 @@ export function createDesktopWorkspaceClient(
 
   // One event stream per client, open while anyone listens.
   const listeners = new Set<(event: WorkspaceEvent) => void>()
+  const passive = new Set<(event: WorkspaceEvent) => void>()
   let source: EventSource | null = null
   const dispatch = (event: WorkspaceEvent) => {
-    for (const listener of listeners) listener(event)
+    for (const listener of [...passive, ...listeners]) listener(event)
   }
   function connect() {
     const stream = openEvents(url('events'))
@@ -204,7 +205,11 @@ export function createDesktopWorkspaceClient(
       const response = await post('trust', { trusted }, 'PUT')
       current = (await response.json()) as WorkspaceSummary
     },
-    subscribe(listener) {
+    subscribe(listener, { passive: overhear } = {}) {
+      if (overhear) {
+        passive.add(listener)
+        return () => void passive.delete(listener)
+      }
       listeners.add(listener)
       if (!source) connect()
       return () => {
