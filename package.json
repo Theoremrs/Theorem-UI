@@ -40,7 +40,7 @@
     "e2e:output-frame": "node scripts/e2e/output-frame.mjs",
     "build:output-frame": "bun scripts/build-output-frame-runtime.mjs",
     "verify:output-frame": "bun scripts/build-output-frame-runtime.mjs --verify",
-    "dev": "sh terminal/build.sh && node node_modules/vite/bin/vite.js dev --port 3000",
+    "dev": "sh terminal/build.sh && bun run build:output-frame && node node_modules/vite/bin/vite.js dev --port 3000",
     "generate-routes": "tsr generate",
     "build": "sh scripts/build.sh",
     "build:cloudflare": "sh scripts/build-cloudflare.sh",

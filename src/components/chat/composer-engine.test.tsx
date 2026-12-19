@@ -33,9 +33,18 @@ function Draft({ text }: { text: string }) {
   return null
 }
 
-function Harness({ text, sent }: { text: string; sent: AppendMessage[] }) {
+function Harness({
+  text,
+  sent,
+  disabled = false,
+}: {
+  text: string
+  sent: AppendMessage[]
+  disabled?: boolean
+}) {
   const runtime = useExternalStoreRuntime({
     messages: [],
+    isDisabled: disabled,
     convertMessage: (message: ThreadMessageLike) => message,
     isRunning: false,
     onNew: async (message) => {
@@ -54,6 +63,17 @@ function Harness({ text, sent }: { text: string; sent: AppendMessage[] }) {
     </AssistantRuntimeProvider>
   )
 }
+
+test('a composer disabled before Editor.js mounts opens read-only', async () => {
+  const { container } = await render(
+    <Harness text="Held draft" sent={[]} disabled />,
+  )
+  const ready = await waitFor(() =>
+    container.querySelector('[data-composer-ready="true"]'),
+  )
+  expect(ready.textContent).toContain('Held draft')
+  expect(ready.querySelector('[contenteditable="true"]')).toBeNull()
+})
 
 /** The block the composer's draft is drawn as, once the editor has mounted. */
 async function mounted(markdown = '') {

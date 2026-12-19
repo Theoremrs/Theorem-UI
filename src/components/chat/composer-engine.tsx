@@ -260,6 +260,7 @@ export function ComposerEngine({
         session: draft.session,
         holder: mount,
         EditorJS,
+        readOnly: live.current.isDisabled,
         tools: composerPageTools({
           session: draft.session,
           capabilities: draft.capabilities,
@@ -274,6 +275,11 @@ export function ComposerEngine({
           inlineToolbar: false,
         },
       })
+      // The disabled-state effect cannot reach a bridge still mounting.
+      // Reconcile changes during startup before the holder becomes interactive.
+      while (!abandoned() && binding.isReadOnly() !== live.current.isDisabled) {
+        await binding.setReadOnly(live.current.isDisabled)
+      }
       // Cleanup may already have detached the mount and disposed its draft.
       if (abandoned()) {
         retire()
