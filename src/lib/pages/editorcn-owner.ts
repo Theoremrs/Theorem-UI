@@ -71,6 +71,7 @@ const ORIGIN: Record<PageChange['origin'], ChangeOrigin> = {
   remote: 'remote',
   undo: 'history',
   redo: 'history',
+  reset: 'unknown',
 }
 
 const HYDRATING = 'The page is still opening'

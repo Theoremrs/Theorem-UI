@@ -200,7 +200,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     disposition: 'partial',
     acceptanceCases: ['CDF12-A06', 'CDF12-A10'],
     notes:
-      'Consumes CDF 1.2 prose/code recipes, canvas surface role, and shared notes.toggle-inspector keyboard/agent command on NotesWorkspace.',
+      'Notes uses measured CDF pane allocation, scoped navigation and document rhythm, and the Automerge heading outline. Notebook artifacts still require separate verification.',
   },
   {
     id: 'artifacts-and-inspectors',

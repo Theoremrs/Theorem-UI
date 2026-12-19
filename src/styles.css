@@ -11,6 +11,7 @@
 @import 'katex/dist/katex.min.css';
 @import './palettes.css';
 @import './appearance.css';
+@import './cdf-spacing.css';
 @import './generative-ui.css';
 /* Captured DOM evidence is output, not a source of application utilities. */
 @source not '../docs/plans/composable-appearance/evidence';
@@ -436,7 +437,7 @@
 }
 .notes-dock .dv-groupview > .dv-tabs-and-actions-container {
   align-items: center;
-  padding-inline: 8px;
+  padding-inline: var(--cdf-related);
   background: transparent;
 }
 .notes-dock .dv-groupview > .dv-content-container {
@@ -450,7 +451,7 @@
   box-shadow: var(--notes-shadow-two);
 }
 .notes-dock .dv-tabs-container {
-  gap: 14px;
+  gap: var(--cdf-group);
 }
 /* A tab is its label on the ground; the one showing is a pill of its paper. */
 .notes-dock .dv-tab {
@@ -562,11 +563,6 @@
 .notes-dock .dv-tab {
   flex: 0 1 auto;
   min-width: 2.5rem;
-}
-/* A tool's name is a word; it keeps it, and the ones that do not fit go to
-   the group's overflow list. */
-.notes-dock .dv-tab:has([data-tool-tab]) {
-  flex-shrink: 0;
 }
 /* A tab not showing is its label alone (Paper: 14px between labels); the
    one showing is a pill with its menu and close. */
@@ -3968,6 +3964,19 @@
 [data-palette='stone'] {
   --face-hue: 68;
 }
+/* The driver scales the 120px drawing to 32px at rest. Pad the hit box
+   in drawing coordinates, keeping the artwork and transform centre fixed. */
+[data-slot='face'] {
+  box-sizing: content-box;
+  padding-block: 8px;
+  margin-block: -8px;
+}
+@media (pointer: coarse), (max-width: 40rem) {
+  [data-slot='face'] {
+    padding: 45px 23px;
+    margin: -45px -23px;
+  }
+}
 .face-plate,
 .face-mark {
   --face-plate: oklch(0.17 0.012 255);
@@ -4172,4 +4181,100 @@
   --text-xs--letter-spacing: 0px;
   --text-sm--letter-spacing: 0px;
   letter-spacing: 0px;
+}
+
+/* Do not reserve a wider conversation track until a stage has a composer. */
+[data-composer-float-track]:empty {
+  inline-size: 0;
+}
+.dv-tab .dv-default-tab .dv-default-tab-action {
+  min-inline-size: 24px;
+  min-block-size: 24px;
+}
+/* The dock owns pane bounds. Keep its tool switcher available even when
+   several tools share the profile's narrowest column. */
+.notes-dock .dv-tab:has([data-tool-tab]):not(.dv-active-tab) {
+  display: none;
+}
+.notes-dock .dv-tab:has([data-tool-tab]) {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.notes-dock [data-tool-tab] {
+  padding-inline: var(--cdf-related);
+  gap: var(--cdf-step);
+}
+[data-notes-nav] .notes-nav-row {
+  font: var(--recipe-ui-label);
+}
+[data-notes-nav] .notes-nav-row[data-active] {
+  font-weight: 600;
+}
+[data-notes-nav] h3 {
+  min-block-size: var(--appearance-navigation-min);
+  font: var(--recipe-ui-section);
+}
+[data-notes-nav] section + section {
+  padding-block-start: var(--cdf-group);
+}
+[data-notes-workspace] [data-note-scroll] {
+  --note-gutter: clamp(var(--cdf-group), 6cqi, calc(3 * var(--cdf-group)));
+  --note-column: calc(var(--cdf-note-measure, 35.75rem) + 2 * var(--note-gutter));
+}
+[data-notes-workspace] [data-page-width='wide'] {
+  --note-column: calc(56rem + 2 * var(--note-gutter));
+}
+[data-notes-workspace] [data-page-width='full'] {
+  --note-column: none;
+}
+[data-notes-workspace] [data-note-scroll]:not(:has(.is-notes.has-margin))
+  :is(
+    .notes-page-aside,
+    .note-page:not(.record-page) .ce-block__content,
+    .note-page:not(.record-page) .ce-toolbar__content,
+    .note-page:not(.record-page) .milkdown .ProseMirror
+  ):not([data-block-children] *) {
+  max-width: var(--note-column);
+  padding-inline: var(--note-gutter);
+}
+[data-notes-workspace] .notes-page-meta {
+  flex-wrap: wrap;
+  gap: var(--cdf-step) var(--cdf-group);
+  padding-block-start: var(--cdf-section);
+  font: var(--recipe-metadata);
+  overflow-wrap: anywhere;
+}
+[data-notes-workspace] [data-note-properties] {
+  margin-block: var(--cdf-related) var(--cdf-group);
+}
+[data-notes-workspace] [data-note-properties]:first-child {
+  margin-block-start: var(--cdf-section);
+}
+[data-notes-workspace] [data-note-properties] + .note-page {
+  padding-top: 0;
+}
+[data-notes-workspace] .theorem-note.note-page.note-engine {
+  font: var(--recipe-notes-body, 400 1rem / 1.625 var(--font-notes-body));
+}
+[data-notes-workspace] [data-text-size='small'] .theorem-note.note-page.note-engine {
+  font-size: calc(0.9375rem * var(--appearance-scale-content));
+}
+[data-notes-workspace] [data-text-size='large'] .theorem-note.note-page.note-engine {
+  font-size: calc(1.125rem * var(--appearance-scale-content));
+}
+[data-notes-workspace] .note-page.note-engine .ce-header[data-level] {
+  font: var(--recipe-notes-heading, var(--recipe-heading-medium));
+  color: var(--notes-ink);
+  letter-spacing: -0.015em;
+  padding: 0;
+}
+[data-notes-workspace] .note-page.note-engine .ce-header[data-level='1'] {
+  font: var(--recipe-heading-large);
+  letter-spacing: -0.025em;
+}
+[data-notes-workspace] .theorem-note.note-page.note-engine .ce-block + .ce-block:has(.ce-header) {
+  margin-block-start: var(--cdf-section-before-gap);
+}
+[data-notes-workspace] .theorem-note.note-page.note-engine .ce-block:has(.ce-header) + .ce-block {
+  margin-block-start: var(--cdf-section-after-gap);
 }

@@ -2,6 +2,8 @@
 import type { Theorem } from '@/lib/theorem/client'
 import { embedFence } from '@/lib/theorem/embeds'
 import type { EmbedRef } from '@/lib/theorem/embeds'
+import { change, save } from '@automerge/automerge'
+import { createBlock, createPage } from '@theorem/automerge-editorjs'
 import { contentDigest, encodeNote } from '@/lib/theorem/note-canonical'
 import { blockFor, noteHolding } from '@/lib/theorem/note-kinds'
 import { titleOf } from '@/lib/theorem/notes'
@@ -133,7 +135,37 @@ export async function documentSnapshot(
   now: number,
   { documentKind = 'authored', title = titleOf(markdown) } = {},
 ) {
-  const canonical = encodeNote(markdown)
+  // The workspace specimen needs real heading blocks, as supplied by the
+  // documents service. Keep edited snapshots and other fixtures verbatim.
+  const canonical =
+    documentId === 'doc-proposal' && markdown === PROPOSAL
+      ? save(
+          change(createPage('story:proposal'), (draft) => {
+            PROPOSAL.trim()
+              .split('\n\n')
+              .forEach((line, index) => {
+                const level = line.startsWith('## ')
+                  ? 2
+                  : line.startsWith('# ')
+                    ? 1
+                    : 0
+                createBlock(
+                  draft,
+                  `proposal${index}`,
+                  level
+                    ? {
+                        kind: 'heading',
+                        text: line.slice(level + 1),
+                        attrs: { level },
+                      }
+                    : { kind: 'paragraph', text: line.replaceAll('**', '') },
+                  null,
+                  { at: 'last' },
+                )
+              })
+          }),
+        )
+      : encodeNote(markdown)
   // The digest a reader checks the bytes against, as the server records it.
   const digest = await contentDigest(canonical)
   const revision = { position: 1, contentDigest: digest }

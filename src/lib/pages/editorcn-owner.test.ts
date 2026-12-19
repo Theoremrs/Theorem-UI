@@ -40,8 +40,7 @@ const caps = pageCapabilities(registration)
 
 /**
  * The Rust fixture page (paragraphs a, b, c; heading h; `x-future-widget` u, which the registration does
- * not declare) plus a quote q, which it declares but this binding has no tool for. So q and u share
- * Editor.js's `pageUnknown` renderer and differ only by the page's kind.
+ * not declare) plus a quote q handled by the pageQuote tool.
  */
 function seedBytes(): Uint8Array {
   const seed = new PageSession(loadPage(fixture, 'seed'))
@@ -148,15 +147,15 @@ const action = (controller: EditorJsController, id: string) =>
   controller.describeActions().find((candidate) => candidate.id === id)
 
 describe('block id -> the page kind (real session, real registration)', () => {
-  test('two kinds sharing the pageUnknown renderer stay distinct, and both are read-only for their own reason', async () => {
+  test('a bound quote is editable while unknown and stale renderers stay read-only', async () => {
     const opened = open()
     await mountAttached(opened)
     const policy = opened.adapter.capabilities
-    const quote = policy({ id: 'q', tool: 'pageUnknown' })
+    const quote = policy({ id: 'q', tool: 'pageQuote' })
     const future = policy({ id: 'u', tool: 'pageUnknown' })
-    expect(quote).toMatchObject({ kind: 'quote', editable: false, movable: false })
+    expect(quote).toMatchObject({ kind: 'quote', editable: true, movable: true })
     expect(future).toMatchObject({ kind: 'x-future-widget', editable: false, movable: false })
-    expect(quote.reason).toBe('quote blocks are read-only here')
+    expect(policy({ id: 'q', tool: 'pageUnknown' })).toMatchObject({ editable: false, movable: false })
     expect(future.reason).toBe('The page does not register x-future-widget blocks')
   })
 
@@ -166,7 +165,7 @@ describe('block id -> the page kind (real session, real registration)', () => {
     const paragraph = opened.adapter.capabilities({ id: 'a', tool: 'paragraph' })
     expect(paragraph.kind).toBe('paragraph')
     expect(paragraph.editable).toBe(true)
-    expect(paragraph.convertsTo).toEqual(['heading'])
+    expect(paragraph.convertsTo).toEqual(['heading', 'list', 'checklist', 'quote', 'code'])
     expect(paragraph.marks).toEqual(caps.kinds.get('paragraph')!.marks.map((mark) => mark.key))
     expect(paragraph.marks).toContain('bold')
     // The registration declares no marks for code: a code block holds none, whatever the renderer offers.

@@ -38,7 +38,7 @@ import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { WorkspaceCommands } from '@/components/workspace/workspace-commands'
 import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
-import { useAppearance } from '@/lib/appearance'
+import { useAppearance, useScopedAppearance } from '@/lib/appearance'
 import { cn } from '@/lib/utils'
 import { useWorkspaceRole } from '@/lib/workspace-role'
 import {
@@ -279,6 +279,13 @@ function SheetSplit({
     null,
   )
   const preferredWidth = useShell((s) => s.panelWidth)
+  // Reserve the minimum working area for the dock, including its auxiliary
+  // pane. Each dock can independently collapse that pane as its width changes.
+  const { cdfProfile } = useScopedAppearance()
+  const dockMinimum =
+    cdfProfile.minMainCssPx +
+    cdfProfile.minInspectorCssPx +
+    cdfProfile.trackGapPx
   const customNavWidth = useAppearance((s) => {
     const ws = s.activeWorkspaceId
     const wsNav = ws
@@ -331,7 +338,7 @@ function SheetSplit({
       const root = parseFloat(
         getComputedStyle(document.documentElement).fontSize,
       )
-      setOverlay(element.clientWidth - preferredWidth < 35 * root)
+      setOverlay(element.clientWidth - preferredWidth < dockMinimum * (root / 16))
       const splitEl = element.querySelector<HTMLElement>('.sheet-split')
       if (splitEl && split) {
         split.layout(element.clientWidth, splitEl.clientHeight)
@@ -357,7 +364,7 @@ function SheetSplit({
       observer.disconnect()
       cancelAnimationFrame(frame)
     }
-  }, [preferredWidth, split])
+  }, [preferredWidth, split, dockMinimum])
 
   const onReady = ({ api }: SplitviewReadyEvent) => {
     const panelWidth = useShell.getState().panelWidth
@@ -464,6 +471,7 @@ function SheetSplit({
         ref={host}
         className="flex h-full min-w-0 flex-col"
         data-appearance-part="shell-allocation"
+        data-navigation-hidden={compactHeaderNeeded || undefined}
       >
         {compactHeaderNeeded && !(code && codeHeaderClaimed) && (
           <div className="appearance-compact-header">

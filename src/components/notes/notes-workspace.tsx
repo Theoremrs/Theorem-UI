@@ -16,10 +16,12 @@ import {
   useContext,
   useEffect,
   useRef,
+  useMemo,
   useState,
   useSyncExternalStore,
 } from 'react'
 import type { ReactNode } from 'react'
+import { usePaneAllocation } from '@/components/ui/cdf-two-pane'
 import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { useInspector } from '@/components/objects/object-inspector'
 import { useNewNote } from '@/lib/theorem/note-library'
@@ -46,6 +48,7 @@ import { NoteStatus } from './note-panel'
 import { installDefaultNotesTools } from './notes-tool-defaults'
 import {
   isToolPane,
+  MIN_TOOL_WIDTH,
   reconcileTools,
   TOOL,
   toolsFor,
@@ -72,7 +75,7 @@ installDefaultNotesCommands()
 const theme: DockviewTheme = {
   name: 'theorem-notes',
   className: 'dockview-theme-theorem notes-dock',
-  gap: 10,
+  gap: 0,
 }
 
 const readLayout = () => {
@@ -95,6 +98,13 @@ const subscribe =
   }
 
 /** The shell's panel controls, shown in the top-right pane's pill. */
+const CompactTools = createContext<
+  | {
+      open: boolean
+      toggle: (trigger: HTMLButtonElement) => void
+    }
+  | undefined
+>(undefined)
 const ShellActions = createContext<ReactNode>(null)
 /** What the tools act on: the document or record last focused. */
 const ToolSubjectContext = createContext<ToolSubject | undefined>(undefined)
@@ -113,16 +123,37 @@ function ToolPane({ params }: IDockviewPanelProps<{ key: string }>) {
 }
 
 /** A tool's tab: its name, and a close that keeps it closed on this device. */
-function ToolTab({ api, params }: IDockviewPanelHeaderProps<{ key: string }>) {
+function ToolTab({
+  api,
+  params,
+  containerApi,
+}: IDockviewPanelHeaderProps<{ key: string }>) {
   const label =
     useNotesTools((s) => s.tools.get(params.key)?.label) ?? api.title
+  useSyncExternalStore(subscribe(containerApi.onDidLayoutChange), () =>
+    api.group.panels.map((p) => p.id).join('|'),
+  )
   return (
     <div
       data-tab=""
       data-tool-tab=""
       className="flex h-full min-w-0 items-center gap-2.5 px-3"
     >
-      <span className="min-w-0 truncate">{label}</span>
+      <select
+        aria-label="Choose tool"
+        className="min-w-0 max-w-24 truncate bg-transparent"
+        value={api.id}
+        onPointerDown={(event) => event.stopPropagation()}
+        onChange={(event) =>
+          containerApi.getPanel(event.target.value)?.api.setActive()
+        }
+      >
+        {api.group.panels.map((panel) => (
+          <option key={panel.id} value={panel.id}>
+            {panel.title}
+          </option>
+        ))}
+      </select>
       <TabClose
         label={`Close ${label}`}
         onClose={() => {
@@ -177,9 +208,14 @@ function NoteTab({
     <div
       data-tab=""
       data-pinned={pinned || undefined}
-      className="group flex h-full min-w-0 items-center gap-1 ps-3 pe-2.5"
+      className="group flex h-full min-w-0 items-center gap-1 ps-4 pe-1"
     >
-      <span className="max-w-[16rem] min-w-0 truncate">{title}</span>
+      <span
+        title={title}
+        className="max-w-[clamp(5rem,100cqi-16rem,16rem)] min-w-0 truncate"
+      >
+        {title}
+      </span>
       {note && (
         <NoteMenu
           note={note}
@@ -195,7 +231,7 @@ function NoteTab({
           api.updateParameters({ pinned: !pinned })
           saveLayout(containerApi)
         }}
-        className={`flex size-4 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus ${pinned ? '' : 'opacity-0 group-hover:opacity-100'}`}
+        className={`flex size-6 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus ${pinned ? '' : 'opacity-0 group-hover:opacity-100'}`}
       >
         <Pin className="size-3" />
       </button>
@@ -269,6 +305,7 @@ function AddTab({ group, containerApi }: IDockviewHeaderActionsProps) {
 /** The pill at a pane's top right: the note's save state and Close, and in the corner pane the shell's controls. */
 function PaneActions({ group, containerApi }: IDockviewHeaderActionsProps) {
   const shell = useContext(ShellActions)
+  const compactTools = useContext(CompactTools)
   const corner = useTopRight(group, containerApi)
   const { active, documentId } = useShownNote(group)
   const kind = active && specOfPane(active.id)?.kind
@@ -282,11 +319,22 @@ function PaneActions({ group, containerApi }: IDockviewHeaderActionsProps) {
   return (
     <div className="flex h-full items-center gap-1 pe-1">
       {active && documentId && <NoteStatus documentId={documentId} />}
-      {active &&
+      {compactTools && (kind === 'note' || kind === 'record') ? (
+        <button
+          type="button"
+          className="min-h-8 px-2 text-sm"
+          aria-expanded={compactTools.open}
+          onClick={(e) => compactTools.toggle(e.currentTarget)}
+        >
+          Tools
+        </button>
+      ) : (
+        active &&
         (kind === TOOL ||
           (!toolsOpen && (kind === 'note' || kind === 'record'))) && (
           <ToolsToggle />
-        )}
+        )
+      )}
       {corner && shell && (
         <div className="flex h-8 items-center px-0.5">{shell}</div>
       )}
@@ -332,7 +380,45 @@ function useToolSubject(active: string | undefined): ToolSubject | undefined {
  */
 export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   const { documentId } = useParams({ strict: false })
+  return (
+    <CdfProfileScope
+      asContents
+      surfaceFamily="notes-editor"
+      surfaceFamilyLabel="All notes & pages"
+      instanceId={`notes:${documentId ?? 'library'}`}
+    >
+      <WorkspaceDock actions={actions} documentId={documentId} />
+    </CdfProfileScope>
+  )
+}
+
+function WorkspaceDock({
+  actions,
+  documentId,
+}: {
+  actions?: ReactNode
+  documentId?: string
+}) {
   const navigate = useNavigate()
+  const { containerRef, allocation } = usePaneAllocation({
+    minimumToolWidth: MIN_TOOL_WIDTH,
+  })
+  const compact = allocation.mode === 'overlay'
+  const [overlay, setOverlay] = useState<string>()
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const dismiss = () => {
+    setOverlay(undefined)
+    trigger.current?.focus()
+  }
+  // Dockview allocates its sash in the centre of the gap and subtracts
+  // half the gap from the painted width of each outer group.
+  const width = Math.round(
+    allocation.inspectorWidth + allocation.consumedInlineGap / 2,
+  )
+  const dockTheme = useMemo(
+    () => ({ ...theme, gap: allocation.consumedInlineGap }),
+    [allocation.consumedInlineGap],
+  )
   // Lists, links and open notes follow the vault's changes from anywhere.
   useNotesEvents(useQueryClient())
   const [api, setApi] = useState<DockviewApi>()
@@ -396,6 +482,13 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
     openInFocus(api, phone)
   }, [api])
 
+  const available = toolsFor(installed, subject)
+  const selected = available.find((t) => t.id === overlay) ?? available[0]
+  const OverlayTool = selected?.component
+  useEffect(() => {
+    if (!compact || !subject?.paneId) setOverlay(undefined)
+  }, [compact, subject?.paneId])
+
   // The tools' group shows what applies to the subject, less what was closed;
   // closing the last tab closes the group, and opening it brings all back.
   const subjectKey =
@@ -409,13 +502,44 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
       useClosedTools.getState().reset()
       return
     }
-    reconcileTools(api, toolsOpen && !empty ? wanted : [], subject?.paneId)
+    reconcileTools(
+      api,
+      !compact && toolsOpen && !empty ? wanted : [],
+      subject?.paneId,
+      width,
+    )
+    if (compact && reveal) {
+      setOverlay(reveal)
+      useClosedTools.setState({ reveal: undefined })
+      return
+    }
     if (reveal) {
       api.getPanel(`${TOOL}:${reveal}`)?.api.setActive()
       useClosedTools.setState({ reveal: undefined })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `subjectKey` names the subject
-  }, [api, installed, subjectKey, closed, toolsOpen, empty, reveal])
+  }, [
+    api,
+    installed,
+    subjectKey,
+    closed,
+    toolsOpen,
+    empty,
+    reveal,
+    compact,
+    width,
+  ])
+
+  // Rebalance restored layouts and resizes. A sash drag alone never runs this effect.
+  useEffect(() => {
+    if (!api || compact || !toolsOpen) return
+    const group = api.panels.find((p) => isToolPane(p.id))?.group
+    if (!group || !group.panels.every((p) => isToolPane(p.id))) return
+    const frame = requestAnimationFrame(() => {
+      if (api.groups.includes(group)) group.api.setSize({ width })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [api, compact, toolsOpen, width, allocation.contentWidth, groups])
 
   // Focus names the route, and every change to the arrangement is kept. A
   // tool's tab taking focus changes neither: the tools act on the subject.
@@ -466,65 +590,113 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
     <ShellActions.Provider value={actions}>
       <ToolSubjectContext.Provider value={subject}>
         <PeekLayer />
-        <CdfProfileScope
-          asContents
-          surfaceFamily="notes-editor"
-          surfaceFamilyLabel="All notes & pages"
-          instanceId={`notes:${documentId ?? 'library'}`}
+        <CompactTools.Provider
+          value={
+            compact && selected
+              ? {
+                  open: !!overlay,
+                  toggle: (button) => {
+                    trigger.current = button
+                    setOverlay(overlay ? undefined : selected.id)
+                  },
+                }
+              : undefined
+          }
         >
           <div
             data-notes-workspace=""
             data-groups={groups > 1 ? 'many' : 'one'}
             className="flex h-full bg-(--notes-ground) ps-1 pe-4 pb-4"
           >
-          {focused?.kind === 'note' && <WritingRole documentId={focused.key} />}
-          <div className="relative min-w-0 flex-1">
-            <DockviewReact
-              className="h-full w-full"
-              theme={theme}
-              components={components}
-              tabComponents={tabComponents}
-              defaultTabComponent={NoteTab}
-              leftHeaderActionsComponent={AddTab}
-              rightHeaderActionsComponent={PaneActions}
-              defaultRenderer="always"
-              onReady={onReady}
-              getTabContextMenuItems={({ panel, api: dock }) =>
-                panel.group.panels.length > 1
-                  ? [
-                      {
-                        label: 'Move to a pane on the right',
-                        action: () =>
-                          panel.api.moveTo({
-                            group: dock.addGroup({
-                              referenceGroup: panel.group,
-                              direction: 'right',
-                            }),
-                          }),
-                      },
-                      'separator',
-                      'close',
-                    ]
-                  : ['close']
-              }
-            />
-            {empty && (
-              // Above Dockview's empty watermark (z-index 1), which otherwise takes every click.
-              <div className="absolute inset-x-0 top-12 bottom-0 z-2 rounded-(--notes-pane-radius) bg-(--notes-pane) shadow-(--notes-shadow-one)">
-                {actions && (
-                  <div
-                    data-floating=""
-                    className="notes-pill absolute end-2.5 top-2 z-1 flex h-8 items-center px-0.5"
-                  >
-                    {actions}
-                  </div>
-                )}
-                <ObjectLibrary scope="all" />
-              </div>
+            {focused?.kind === 'note' && (
+              <WritingRole documentId={focused.key} />
             )}
+            <div
+              ref={containerRef}
+              data-cdf-mode={allocation.mode}
+              className="relative min-w-0 flex-1 [container-type:inline-size]"
+            >
+              {compact && overlay && selected && OverlayTool && subject && (
+                <aside
+                  aria-label="Note tools"
+                  className="absolute end-0 top-12 bottom-0 z-10 flex w-full max-w-sm flex-col rounded-lg border border-separator bg-(--notes-paper)"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') dismiss()
+                  }}
+                >
+                  <div className="flex items-center gap-2 p-2">
+                    <select
+                      autoFocus
+                      aria-label="Choose tool"
+                      className="min-h-8 flex-1 text-sm"
+                      value={selected.id}
+                      onChange={(e) => setOverlay(e.target.value)}
+                    >
+                      {available.map((tool) => (
+                        <option key={tool.id} value={tool.id}>
+                          {tool.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="min-h-8 px-2 text-sm"
+                      onClick={dismiss}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-auto">
+                    <OverlayTool subject={subject} />
+                  </div>
+                </aside>
+              )}
+              <DockviewReact
+                className="h-full w-full"
+                theme={dockTheme}
+                components={components}
+                tabComponents={tabComponents}
+                defaultTabComponent={NoteTab}
+                leftHeaderActionsComponent={AddTab}
+                rightHeaderActionsComponent={PaneActions}
+                defaultRenderer="always"
+                onReady={onReady}
+                getTabContextMenuItems={({ panel, api: dock }) =>
+                  panel.group.panels.length > 1
+                    ? [
+                        {
+                          label: 'Move to a pane on the right',
+                          action: () =>
+                            panel.api.moveTo({
+                              group: dock.addGroup({
+                                referenceGroup: panel.group,
+                                direction: 'right',
+                              }),
+                            }),
+                        },
+                        'separator',
+                        'close',
+                      ]
+                    : ['close']
+                }
+              />
+              {empty && (
+                // Above Dockview's empty watermark (z-index 1), which otherwise takes every click.
+                <div className="absolute inset-x-0 top-12 bottom-0 z-2 rounded-(--notes-pane-radius) bg-(--notes-pane) shadow-(--notes-shadow-one)">
+                  {actions && (
+                    <div
+                      data-floating=""
+                      className="notes-pill absolute end-2.5 top-2 z-1 flex h-8 items-center px-0.5"
+                    >
+                      {actions}
+                    </div>
+                  )}
+                  <ObjectLibrary scope="all" />
+                </div>
+              )}
+            </div>
           </div>
-          </div>
-        </CdfProfileScope>
+        </CompactTools.Provider>
       </ToolSubjectContext.Provider>
     </ShellActions.Provider>
   )

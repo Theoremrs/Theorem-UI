@@ -14,6 +14,7 @@ import {
   useSortable,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
+import { useEffect, useState } from 'react'
 import { CSS } from '@dnd-kit/utilities'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { focusAt } from '../commands/anchors'
@@ -84,6 +85,95 @@ export function dragSection(
   return !!tr
 }
 
+function NoHeadings() {
+  return (
+    <p className="p-4 text-sm text-ink-muted">
+      Add headings to this note to see them here.
+    </p>
+  )
+}
+
+/** The Automerge editor owns its DOM. Follow only the active pane, including
+ * late editor mounts and headings replaced by collaborative edits. */
+function PageOutline({ paneId }: { paneId: string }) {
+  const [rows, setRows] = useState<
+    { element: HTMLElement; text: string; level: number }[]
+  >([])
+  useEffect(() => {
+    let pane: HTMLElement | undefined
+    const read = () => {
+      const headings =
+        pane?.querySelectorAll<HTMLElement>(
+          '[data-note-engine] .ce-header[data-level]',
+        ) ?? []
+      const next = Array.from(headings, (element) => ({
+        element,
+        text: element.textContent || 'Untitled',
+        level: Number(element.dataset.level),
+      }))
+      setRows((prev) =>
+        prev.length === next.length &&
+        prev.every(
+          (r, i) =>
+            r.element === next[i]?.element &&
+            r.text === next[i]?.text &&
+            r.level === next[i]?.level,
+        )
+          ? prev
+          : next,
+      )
+    }
+    const observer = new MutationObserver(read)
+    const attach = () => {
+      pane = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-note-pane]'),
+      ).find((el) => el.dataset.notePane === paneId)
+      if (!pane) return
+      mounts.disconnect()
+      observer.observe(pane, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['data-level'],
+      })
+      read()
+    }
+    const mounts = new MutationObserver(attach)
+    mounts.observe(document.body, { subtree: true, childList: true })
+    attach()
+    return () => {
+      mounts.disconnect()
+      observer.disconnect()
+    }
+  }, [paneId])
+  if (!rows.length) return <NoHeadings />
+  const top = Math.min(...rows.map((row) => row.level))
+  return (
+    <ul aria-label="Outline" className="flex flex-col gap-1 p-3">
+      {rows.map(({ element, text, level }, i) => (
+        <li
+          key={i}
+          style={{
+            paddingInlineStart: `calc(${level - top} * var(--cdf-group))`,
+          }}
+        >
+          <button
+            type="button"
+            className="min-h-(--appearance-navigation-min) w-full rounded-md px-2 py-1 text-start text-sm wrap-anywhere hover:bg-hover"
+            onClick={() => {
+              element.focus({ preventScroll: true })
+              element.scrollIntoView({ block: 'center' })
+            }}
+          >
+            {text}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /** The focused note's headings as a tree: click to jump, drag to move a heading with its section. */
 export function OutlineTool({ subject }: { subject: ToolSubject }) {
   const view = useEditorView(subject.paneId)
@@ -93,8 +183,9 @@ export function OutlineTool({ subject }: { subject: ToolSubject }) {
       coordinateGetter: sortableKeyboardCoordinates,
     }),
   )
-  if (!view) return null
+  if (!view) return <PageOutline key={subject.paneId} paneId={subject.paneId} />
   const headings = headingsOf(view.state.doc)
+  if (!headings.length) return <NoHeadings />
   const cursor = view.state.selection.from
   const current = headings.filter((h) => h.pos < cursor).at(-1)?.key
 

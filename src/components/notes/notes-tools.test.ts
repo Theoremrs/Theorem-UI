@@ -178,9 +178,9 @@ function fakeDock(documents: string[]) {
   return { api: api as unknown as DockviewApi, docs, groups, added }
 }
 
-test('the tools open as one group at the right, inactive, at the width Paper draws, and the documents are untouched', () => {
+test('the tools open as one group at the right, inactive, at the allocated width, and the documents are untouched', () => {
   const dock = fakeDock(['note:doc-1', 'note:doc-2'])
-  reconcileTools(dock.api, [tool('insert', 10), tool('info', 40)])
+  reconcileTools(dock.api, [tool('insert', 10), tool('info', 40)], undefined, 304)
   expect(dock.docs.panels.map((p) => p.id)).toEqual([
     'note:doc-1',
     'note:doc-2',
@@ -192,7 +192,7 @@ test('the tools open as one group at the right, inactive, at the width Paper dra
   ])
   expect(dock.added[0]).toMatchObject({
     position: { direction: 'right' },
-    initialWidth: 498,
+    initialWidth: 304,
     inactive: true,
   })
   expect(dock.added[1]).toMatchObject({

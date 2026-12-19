@@ -1086,6 +1086,7 @@ export function resolveAppearance(
     composerWidthScale: effective.geometry?.composerWidthScale ?? 1.1,
     navigationWidthPx: effective.geometry?.navigationWidthPx ?? 248,
     inspectorWidthPx: effective.geometry?.inspectorWidthPx ?? 340,
+    preferredInspectorWidthPx: effective.geometry?.inspectorWidthPx,
     controlMinPx: effective.geometry?.controlMinPx,
     iconSizePx: effective.geometry?.iconSizePx,
   }
@@ -3428,6 +3429,14 @@ export function appearanceScopeProperties(
       ? `${Number((appearance.readingMeasure.customChars * advanceRatioEm).toFixed(2))}em`
       : undefined
 
+  // One physical column for metadata, text and editor controls. Resolving em
+  // separately on these elements would give each a different inline edge.
+  const noteMeasure =
+    appearance.reading === 'wide'
+      ? (font?.wideMeasure ?? 100 * advanceRatioEm)
+      : (appearance.reading === 'custom'
+          ? appearance.readingMeasure.customChars
+          : 80) * advanceRatioEm
   const tempo = appearance.motionPolicy.tempo
 
   const props: Record<string, string | undefined> = {
@@ -3512,6 +3521,7 @@ export function appearanceScopeProperties(
     '--appearance-measure-comfortable': font && `${font.comfortableMeasure}em`,
     '--appearance-measure-wide': font && `${font.wideMeasure}em`,
     '--appearance-measure-custom': customMeasureEm,
+    '--cdf-note-measure': `calc(${noteMeasure * proseSizeRem}rem * var(--appearance-scale-content))`,
 
     // Motion tempo + scaled CSS spring durations
     '--cdf-motion-tempo': `${tempo}`,
