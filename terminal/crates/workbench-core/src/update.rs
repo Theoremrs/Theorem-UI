@@ -496,6 +496,7 @@ impl Model {
         self.sync_tab_titles();
         self.follow_focus_for_picker();
         self.picker.set_layouts(self.arrangements());
+        self.refresh_commands();
         self.picker.clamp(&self.registry, &self.caps, &self.pinned);
         let Some(vp) = self.viewport else {
             self.frame = None;
@@ -912,14 +913,42 @@ impl Model {
             .is_ok_and(|r| r.action.intent == ActionIntent::Focus)
     }
 
-    /// The contexts a key resolves in while the picker holds the keyboard.
-    fn picker_key_contexts() -> [KeyContext; 2] {
-        [
-            KeyContext::Panel {
-                kind: PanelKind::new(PICKER_KIND),
-            },
-            KeyContext::Global,
-        ]
+    /// The contexts a key resolves in while the picker holds the keyboard. On
+    /// the command list a chord printed on a row works, so the panel the list
+    /// is about is asked too, but only for a real chord: a bare key is typing.
+    fn picker_key_contexts(&self, key: &KeyInput) -> Vec<KeyContext> {
+        let mut contexts = vec![KeyContext::Panel {
+            kind: PanelKind::new(PICKER_KIND),
+        }];
+        let chord = !key.mods().difference(Mods::SHIFT).is_empty()
+            || !matches!(
+                key.key(),
+                Key::Char(_)
+                    | Key::Esc
+                    | Key::Enter
+                    | Key::Up
+                    | Key::Down
+                    | Key::Left
+                    | Key::Right
+                    | Key::Home
+                    | Key::End
+                    | Key::PageUp
+                    | Key::PageDown
+                    | Key::Tab
+                    | Key::Backspace
+                    | Key::Delete
+            );
+        if chord
+            && self.picker.page() == crate::picker::Page::Commands
+            && let Some(target) = self.command_target()
+            && let Some(entry) = self.panels.get(&target)
+        {
+            contexts.push(KeyContext::Panel {
+                kind: entry.kind.clone(),
+            });
+        }
+        contexts.push(KeyContext::Global);
+        contexts
     }
 
     /// Whether `on_key` would act on this chord now, without running anything.
@@ -934,7 +963,7 @@ impl Model {
             let tool = !single
                 && self
                     .keys
-                    .resolve(key, &Self::picker_key_contexts())
+                    .resolve(key, &self.picker_key_contexts(key))
                     .is_some_and(|id| {
                         matches!(
                             id.as_str(),
@@ -968,7 +997,7 @@ impl Model {
         // Over a single hosted panel the chooser is the only page, and no
         // workbench chord reaches past it.
         let named = (self.surface_mode != SurfaceMode::SinglePanel)
-            .then(|| self.keys.resolve(&key, &Self::picker_key_contexts()))
+            .then(|| self.keys.resolve(&key, &self.picker_key_contexts(&key)))
             .flatten()
             .map(ActionId::as_str);
         match named {
@@ -989,7 +1018,7 @@ impl Model {
             Some(_) => {
                 if let Some(action) = self
                     .keys
-                    .resolve(&key, &Self::picker_key_contexts())
+                    .resolve(&key, &self.picker_key_contexts(&key))
                     .cloned()
                 {
                     if self
@@ -1127,9 +1156,11 @@ impl Model {
             return effects;
         }
         // An agent naming a row the open picker offers chooses it as a click
-        // would (the picker closes), and the tool runs for that agent.
+        // would (the picker closes), and the tool runs for that agent. Not from
+        // the command list: that is the person's, about the panel they were on.
         if !actor.is_human()
             && self.picker.is_open()
+            && self.picker.page() != crate::picker::Page::Commands
             && !self.picker.is_resting()
             && self
                 .picker
@@ -1145,6 +1176,9 @@ impl Model {
                 return vec![];
             }
         };
+        if id.as_str() == crate::picker::COMMANDS {
+            return self.open_commands();
+        }
         if kind.as_str() == PICKER_KIND {
             return self.picker_msg(PickerMsg::Open);
         }
@@ -1989,6 +2023,14 @@ impl Model {
                 // panel that is swapped is the one that has it.
                 self.leave_picker();
                 self.use_presentation(&kind, None)
+            }
+            PickerOutcome::Command(action) => {
+                // The keyboard goes back first: the command acts where the
+                // person was, not on the list.
+                let on = self.command_panel(&action);
+                self.leave_picker();
+                let who = self.acting.clone();
+                self.run_action(action, who, on)
             }
             PickerOutcome::Chosen(action) => {
                 // The chosen tool takes the picker's place.

@@ -743,6 +743,12 @@ impl Registry {
         }
     }
 
+    /// One action as a row, whether or not the picker lists it.
+    pub(crate) fn row_of(&self, id: &ActionId, caps: &Capabilities) -> Option<PickerRow> {
+        let (panel, action) = self.action(id)?;
+        Some(self.row(panel, action, caps, false))
+    }
+
     /// The picker's rows: the main rows in order, with the user's pinned tools
     /// after the initial rows and before the row that leads to More tools.
     /// Unavailable rows stay, with their reason.

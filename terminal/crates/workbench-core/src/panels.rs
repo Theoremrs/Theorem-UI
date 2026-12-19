@@ -10,8 +10,10 @@ use theorem_workbench_text::visible::visible;
 
 use crate::ids::ActionId;
 use crate::panel::{Ctx, Panel, PanelMsg, PickerView, ViewCtx};
+use crate::picker::HEADING_COMMANDS;
 use crate::picker_layout::{
-    BACK, HEADING_MAIN, HEADING_MORE, Layout, NO_MATCH, PAD, PINNED, UNPINNED, row_text_in,
+    BACK, HEADING_MAIN, HEADING_MORE, Layout, NO_COMMAND, NO_MATCH, PAD, PINNED, UNPINNED,
+    row_text_in,
 };
 use crate::registry::Availability;
 use crate::semantics::{Node, NodeAction, Role};
@@ -151,6 +153,15 @@ fn heading(view: &PickerView) -> &str {
     }
 }
 
+/// What an empty list says.
+fn no_match(view: &PickerView) -> &'static str {
+    if view.heading.as_deref() == Some(HEADING_COMMANDS) {
+        NO_COMMAND
+    } else {
+        NO_MATCH
+    }
+}
+
 impl Panel for PickerPanel {
     fn update(&mut self, _msg: PanelMsg, _cx: &mut Ctx) {}
 
@@ -180,7 +191,7 @@ impl Panel for PickerPanel {
         };
         draw(buf, layout.filter, 0, &prompt, cx.theme.text);
         if let Some(empty) = layout.empty {
-            draw(buf, empty, PAD, NO_MATCH, cx.theme.muted);
+            draw(buf, empty, PAD, no_match(view), cx.theme.muted);
         }
         // The chosen row is its letters (the focus colour while this panel holds the keyboard,
         // bright ink while it does not) on the selected band, when the theme draws one.
@@ -272,7 +283,12 @@ impl Panel for PickerPanel {
             });
             add(&mut root, node);
         }
-        let label = view.entry.as_deref().unwrap_or("Filter tools");
+        let commands = view.heading.as_deref() == Some(HEADING_COMMANDS);
+        let label = view.entry.as_deref().unwrap_or(if commands {
+            "Filter commands"
+        } else {
+            "Filter tools"
+        });
         let mut filter = Node::new("filter", Role::TextBox, label, layout.filter);
         // The typed text is the box's text, escaped, with the caret at its end;
         // it is not repeated in the description.
@@ -280,7 +296,10 @@ impl Panel for PickerPanel {
         crate::caret::caret_text(&view.filter, end, end).put(&mut filter);
         add(&mut root, filter);
         if let Some(empty) = layout.empty {
-            add(&mut root, Node::new("empty", Role::Status, NO_MATCH, empty));
+            add(
+                &mut root,
+                Node::new("empty", Role::Status, no_match(view), empty),
+            );
         }
         let n = view.rows.len();
         for (i, row) in view.rows.iter().enumerate() {

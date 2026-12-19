@@ -733,12 +733,12 @@ impl Model {
         self.dirty = true;
     }
 
-    /// Hand the picker the chord each of its actions has now.
+    /// Hand the picker the chord each action has now: the command list shows
+    /// any of them.
     pub(crate) fn sync_shortcuts(&mut self) {
         let labels = self
             .registry
             .actions()
-            .filter(|(_, a)| a.picker.is_some())
             .filter_map(|(_, a)| Some((a.id.clone(), self.keys.label(&a.id)?)))
             .collect();
         self.picker.set_shortcuts(labels);

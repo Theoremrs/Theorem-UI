@@ -237,6 +237,7 @@ impl fmt::Debug for PickerMsg {
             Self::ChooseRow(id) => f.debug_tuple("ChooseRow").field(id).finish(),
             Self::Layouts => f.write_str("Layouts"),
             Self::Presentations => f.write_str("Presentations"),
+            Self::Commands => f.write_str("Commands"),
             Self::SaveAs => f.write_str("SaveAs"),
             Self::RenameSelected => f.write_str("RenameSelected"),
             Self::NameTab(text) => f.debug_tuple("NameTab").field(&Size(text.len())).finish(),

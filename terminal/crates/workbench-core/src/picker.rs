@@ -44,6 +44,10 @@ const SAVED_MARK: &str = "\u{25a0}";
 pub const HEADING_LAYOUTS: &str = "Layouts";
 /// The presentation chooser's heading.
 pub const HEADING_PRESENTATIONS: &str = "Show as";
+/// The command list's heading.
+pub const HEADING_COMMANDS: &str = "Commands";
+/// Opens the command list.
+pub const COMMANDS: &str = "picker.commands";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -57,6 +61,9 @@ pub enum Page {
     Name,
     /// The ways to show the document a panel is bound to (R48, AC-59).
     Presentations,
+    /// Everything a person can do from where the keyboard was: that panel's
+    /// own actions, the tools, and the workbench's.
+    Commands,
 }
 
 /// What a name is being asked for.
@@ -112,6 +119,8 @@ pub enum PickerMsg {
     Layouts,
     /// The presentation chooser (from any page of an open picker).
     Presentations,
+    /// The command list (from any page of an open picker).
+    Commands,
     /// Ask for a name to save the arrangement under.
     SaveAs,
     /// Ask for a new name for the highlighted saved arrangement.
@@ -134,6 +143,9 @@ pub enum PickerOutcome {
     /// A row was chosen. The picker has closed; resolve the action through the
     /// registry.
     Chosen(ActionId),
+    /// A row of the command list was chosen. The picker has closed; the action
+    /// runs where the keyboard was before it opened.
+    Command(ActionId),
     /// An unavailable row was chosen. The picker stays open and says why.
     Unavailable {
         reason: String,
@@ -223,6 +235,11 @@ pub struct Picker {
     confirm: Option<String>,
     /// The rows the presentation chooser lists.
     presentations: Vec<PickerRow>,
+    /// The rows the command list has.
+    commands: Vec<PickerRow>,
+    /// The command list is where this picker began: going back from the
+    /// Layouts page returns to it.
+    from_commands: bool,
 }
 
 impl Default for Picker {
@@ -242,6 +259,8 @@ impl Default for Picker {
             name_from_layouts: false,
             confirm: None,
             presentations: Vec::new(),
+            commands: Vec::new(),
+            from_commands: false,
         }
     }
 }
@@ -279,6 +298,43 @@ impl Picker {
     /// The rows the presentation chooser lists.
     pub fn set_presentations(&mut self, rows: Vec<PickerRow>) {
         self.presentations = rows;
+    }
+
+    /// The rows the command list has now. A list already showing keeps its
+    /// order and its selected command, so a row does not move from under a
+    /// person when what it can do changes: only its words do. A command that
+    /// is new goes last.
+    pub fn set_commands(&mut self, mut rows: Vec<PickerRow>) {
+        if self.page != Page::Commands {
+            self.commands = rows;
+            return;
+        }
+        let chosen = self
+            .shown_commands()
+            .nth(self.selected)
+            .map(|r| r.action.clone());
+        let was: BTreeMap<&ActionId, usize> = self
+            .commands
+            .iter()
+            .enumerate()
+            .map(|(at, r)| (&r.action, at))
+            .collect();
+        rows.sort_by_key(|r| was.get(&r.action).copied().unwrap_or(usize::MAX));
+        self.commands = rows;
+        let at = chosen.and_then(|id| self.shown_commands().position(|r| r.action == id));
+        if let Some(at) = at {
+            self.selected = at;
+        }
+    }
+
+    /// The commands with every word of the filter in their title.
+    fn shown_commands(&self) -> impl Iterator<Item = &PickerRow> {
+        let needle = self.filter.to_lowercase();
+        let words: Vec<String> = needle.split_whitespace().map(str::to_owned).collect();
+        self.commands.iter().filter(move |r| {
+            let title = r.title.to_lowercase();
+            words.iter().all(|w| title.contains(w.as_str()))
+        })
     }
 
     /// The text the rows are narrowed by.
@@ -326,6 +382,18 @@ impl Picker {
             Page::More => registry.more_tools(caps, pinned),
             Page::Layouts => self.layout_rows(),
             Page::Presentations => self.presentations.clone(),
+            Page::Commands => {
+                return self
+                    .shown_commands()
+                    .cloned()
+                    .map(|mut r| {
+                        // A chord the table does not hold is one the panel
+                        // reads itself, and it said which.
+                        r.shortcut = self.shortcuts.get(&r.action).cloned().or(r.shortcut);
+                        r
+                    })
+                    .collect();
+            }
             Page::Name => Vec::new(),
         };
         let needle = self.filter.to_lowercase();
@@ -354,7 +422,8 @@ impl Picker {
     }
 
     /// The page and place of the available row whose action is `action`, on
-    /// the main page (pinned tools included) or under More tools.
+    /// the main page (pinned tools included) or under More tools. While the
+    /// command list shows, its own rows, whatever the filter hides.
     fn row_position(
         &self,
         action: &ActionId,
@@ -362,6 +431,13 @@ impl Picker {
         caps: &Capabilities,
         pinned: &BTreeSet<PanelKind>,
     ) -> Option<(Page, usize)> {
+        if self.page == Page::Commands {
+            return self
+                .commands
+                .iter()
+                .position(|r| &r.action == action && r.availability.is_available())
+                .map(|at| (Page::Commands, at));
+        }
         [
             (Page::Main, registry.picker_rows(caps, pinned)),
             (Page::More, registry.more_tools(caps, pinned)),
@@ -488,11 +564,12 @@ impl Picker {
             rows,
             selected: self.selected,
             filter: self.filter.clone(),
-            more: self.page != Page::Main,
+            more: !matches!(self.page, Page::Main | Page::Commands),
             heading: match self.page {
                 Page::Name if self.naming == Some(NameFor::Tab) => None,
                 Page::Layouts | Page::Name => Some(HEADING_LAYOUTS.to_owned()),
                 Page::Presentations => Some(HEADING_PRESENTATIONS.to_owned()),
+                Page::Commands => Some(HEADING_COMMANDS.to_owned()),
                 Page::Main | Page::More => None,
             },
             entry: self.naming.as_ref().map(|n| match n {
@@ -583,7 +660,11 @@ impl Picker {
                 }
             }
             PickerMsg::Back if self.open && self.page == Page::Layouts => {
-                self.page = Page::Main;
+                self.page = if self.from_commands {
+                    Page::Commands
+                } else {
+                    Page::Main
+                };
                 self.filter.clear();
                 self.selected = 0;
                 self.reason = None;
@@ -689,6 +770,15 @@ impl Picker {
                     .iter()
                     .position(|r| r.glyph.is_some())
                     .unwrap_or(0);
+                self.reason = None;
+                PickerOutcome::Nothing
+            }
+            PickerMsg::Commands if self.open => {
+                self.page = Page::Commands;
+                self.from_commands = true;
+                self.naming = None;
+                self.filter.clear();
+                self.selected = 0;
                 self.reason = None;
                 PickerOutcome::Nothing
             }
@@ -814,8 +904,13 @@ impl Picker {
                     return PickerOutcome::Nothing;
                 }
                 let chosen = row.action.clone();
+                let command = self.page == Page::Commands;
                 self.reset();
-                PickerOutcome::Chosen(chosen)
+                if command {
+                    PickerOutcome::Command(chosen)
+                } else {
+                    PickerOutcome::Chosen(chosen)
+                }
             }
             // A message to a closed picker does nothing.
             PickerMsg::Filter(_)
@@ -829,6 +924,7 @@ impl Picker {
             | PickerMsg::ChooseRow(_)
             | PickerMsg::Layouts
             | PickerMsg::Presentations
+            | PickerMsg::Commands
             | PickerMsg::SaveAs
             | PickerMsg::NameTab(_)
             | PickerMsg::RenameSelected

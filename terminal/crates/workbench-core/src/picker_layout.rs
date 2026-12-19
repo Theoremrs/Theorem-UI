@@ -31,6 +31,8 @@ pub const HEADING_MAIN: &str = "Tools";
 pub const HEADING_MORE: &str = "More tools";
 pub const BACK: &str = "\u{2039} Back";
 pub const NO_MATCH: &str = "No tools match";
+/// The same on the command list.
+pub const NO_COMMAND: &str = "No commands match";
 pub const PINNED: &str = "\u{25cf}";
 pub const UNPINNED: &str = "\u{25cb}";
 

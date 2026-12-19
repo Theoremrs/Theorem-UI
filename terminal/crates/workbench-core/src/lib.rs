@@ -11,6 +11,7 @@ pub mod agent;
 pub mod arrangement;
 pub mod builtin;
 pub mod caret;
+mod commands;
 pub mod completion;
 pub mod draft;
 pub mod effect;

@@ -157,6 +157,9 @@ pub fn registry() -> Registry {
         .build(vec![
             ActionDescriptor::new("picker.open", "Add tool", Open)
                 .key("Mod+Alt+T", KeyScope::Global),
+            // Everything that can be done from where the keyboard is, by name.
+            // No chord here: a host that has no palette of its own gives it one.
+            ActionDescriptor::new(crate::picker::COMMANDS, "Commands", Open),
             ActionDescriptor::new("picker.more", "More tools", Open)
                 .row(6)
                 .glyph("\u{25a6}"),
