@@ -6,8 +6,7 @@
 // the content attributes, the language support a fence word names), the
 // detection rule a bare fence is read by (./code-language-detect), the rule a
 // keystroke is to a fence word that is still being typed (./composer-fence) and
-// @theorem/loro-editorjs's minimal text delta (the model edit a CodeMirror
-// change is).
+// the minimal text delta (./composer-dom) a CodeMirror change becomes.
 //
 // The composer profile's code block: one block of the draft, edited through a
 // CodeMirror view of its own. The model block stays the editable authority --
@@ -19,8 +18,8 @@ import { languages } from '@codemirror/language-data'
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state'
 import type { Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
-import { computeMinimalTextDelta } from '@theorem/loro-editorjs'
 import { SETTLE_MS, detectCodeLanguage } from './code-language-detect'
+import { minimalTextDelta } from './composer-dom'
 import { fenceKey } from './composer-fence'
 import {
   codeLanguage,
@@ -41,7 +40,7 @@ export interface CodeBlockPort {
   /** The block's fence word, when it states one. */
   readonly language: () => string
   /** The block's fence word, written as one attribute. */
-  readonly setLanguage: (language: string) => void
+  readonly setLanguage: (language: string, origin?: 'fence') => void
   /** The draft's own history: an undo in code is an undo of the draft. */
   readonly history: (direction: 'undo' | 'redo') => boolean
   /**
@@ -58,6 +57,8 @@ export type CodeCaret = 'start' | 'end'
 
 /** One code block's editing surface, as the composer around it needs it. */
 export interface CodeSurface {
+  /** The view's current text. */
+  readonly text: () => string
   /** Read the block's text again. */
   readonly setText: (text: string) => void
   /** Read the block's fence word again. */
@@ -65,6 +66,10 @@ export interface CodeSurface {
   readonly focus: (at?: CodeCaret) => void
   /** The view's selection, when the caret is in it. */
   readonly selection: () => { from: number; to: number } | null
+  /** The collapsed caret's UTF-16 offset, or null when it is a range. */
+  readonly caret: () => number | null
+  /** Put the caret at a UTF-16 offset and focus the view. */
+  readonly setCaret: (index: number) => void
   /** Write text at the caret, as one edit. */
   readonly insert: (text: string) => void
   /**
@@ -251,10 +256,7 @@ export function createCodeSurface(
       ]),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged || applying) return
-        const delta = computeMinimalTextDelta(
-          port.text(),
-          update.state.doc.toString(),
-        )
+        const delta = minimalTextDelta(port.text(), update.state.doc.toString())
         if (delta === null) return
         port.edit(delta)
         detect()
@@ -291,7 +293,7 @@ export function createCodeSurface(
     if (port.language() !== '') return
     detected = null
     applyLanguage(pending)
-    port.setLanguage(pending)
+    port.setLanguage(pending, 'fence')
   }
 
   /** Only unmodified Backspace can leave the block. */
@@ -358,6 +360,12 @@ export function createCodeSurface(
   }
 
   host.addEventListener('keydown', onCodeKey, true)
+  // A slash in code belongs to CodeMirror. Let it handle the key first,
+  // then stop Editor.js from treating it as a toolbox shortcut.
+  const keepCodeSlash = (event: KeyboardEvent) => {
+    if (event.key === '/' || event.code === 'Slash') event.stopPropagation()
+  }
+  host.addEventListener('keydown', keepCodeSlash)
   // A paste is code, so the word is done before it arrives; leaving the block
   // (a click elsewhere, the composer's leave gesture, a send) writes it too.
   host.addEventListener('paste', endFence, true)
@@ -480,10 +488,13 @@ export function createCodeSurface(
   })
 
   const surface: CodeSurface = {
+    text() {
+      return view.state.doc.toString()
+    },
     setText(text) {
       const current = view.state.doc.toString()
       if (current === text) return
-      const delta = computeMinimalTextDelta(current, text)
+      const delta = minimalTextDelta(current, text)
       if (delta === null) return
       applying = true
       try {
@@ -515,6 +526,18 @@ export function createCodeSurface(
       const { from, to } = view.state.selection.main
       return { from, to }
     },
+    caret() {
+      const { from, to } = view.state.selection.main
+      return from === to ? from : null
+    },
+    setCaret(index) {
+      const at = Math.max(0, Math.min(Math.trunc(index), view.state.doc.length))
+      view.focus()
+      view.dispatch({
+        selection: EditorSelection.cursor(at),
+        scrollIntoView: true,
+      })
+    },
     insert(text) {
       endFence()
       const { from, to } = view.state.selection.main
@@ -532,6 +555,7 @@ export function createCodeSurface(
       clearTimeout(timer)
       document.removeEventListener('mousedown', dismiss)
       host.removeEventListener('keydown', onCodeKey, true)
+      host.removeEventListener('keydown', keepCodeSlash)
       host.removeEventListener('paste', endFence, true)
       view.contentDOM.removeEventListener('blur', onLeave)
       surfaces.delete(element)

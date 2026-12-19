@@ -8,8 +8,8 @@ import {
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { ArtifactPanel } from '@/components/artifacts/artifact-panel'
 import { ArtifactRuntimeHost } from '@/components/artifacts/artifact-runtime-host'
-import { WorkspaceSurface } from '@/components/shell/workspace-surface'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
+import { WorkspaceSurface } from '@/components/shell/workspace-surface'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 
 const artifactId = 'runtime-counter'
@@ -72,40 +72,44 @@ export function RuntimeAppStory() {
     <AssistantRuntimeProvider runtime={runtime}>
       <TheoremPartRenderers />
       <ArtifactRuntimeHost />
-      <div className="grid min-h-dvh grid-cols-2 gap-4 p-4">
-        <section aria-label="Answer" data-workspace-area="" className="relative">
-          <WorkspaceSurface />
-          <button type="button" onClick={() => setDocked(true)}>
-            Open panel
-          </button>
-          <button type="button" onClick={() => setAnswerOpen(!answerOpen)}>
-            {answerOpen ? 'Close answer' : 'Reopen answer'}
-          </button>
-          {answerOpen && (
-            <ThreadPrimitive.Messages components={{ Message: Answer }} />
+      {/* The shell's column: a focused artifact takes the workspace, as it
+          does in the app (D3). */}
+      <div data-workspace-area="" className="relative min-h-dvh">
+        <WorkspaceSurface />
+        <div className="grid min-h-dvh grid-cols-2 gap-4 p-4">
+          <section aria-label="Answer">
+            <button type="button" onClick={() => setDocked(true)}>
+              Open panel
+            </button>
+            <button type="button" onClick={() => setAnswerOpen(!answerOpen)}>
+              {answerOpen ? 'Close answer' : 'Reopen answer'}
+            </button>
+            {answerOpen && (
+              <ThreadPrimitive.Messages components={{ Message: Answer }} />
+            )}
+          </section>
+          {docked && (
+            <section aria-label="App panel" className="flex h-[75dvh] flex-col">
+              <ArtifactPanel
+                artifactId={artifactId}
+                onClose={() => setDocked(false)}
+                onOpenBeside={() => setBeside(true)}
+              />
+            </section>
           )}
-        </section>
-        {docked && (
-          <section aria-label="App panel" className="flex h-[75dvh] flex-col">
-            <ArtifactPanel
-              artifactId={artifactId}
-              onClose={() => setDocked(false)}
-              onOpenBeside={() => setBeside(true)}
-            />
-          </section>
-        )}
-        {beside && (
-          <section
-            aria-label="Second App panel"
-            className="col-start-2 flex h-[75dvh] flex-col"
-          >
-            <ArtifactPanel
-              artifactId={artifactId}
-              viewId="counter-second-panel"
-              onClose={() => setBeside(false)}
-            />
-          </section>
-        )}
+          {beside && (
+            <section
+              aria-label="Second App panel"
+              className="col-start-2 flex h-[75dvh] flex-col"
+            >
+              <ArtifactPanel
+                artifactId={artifactId}
+                viewId="counter-second-panel"
+                onClose={() => setBeside(false)}
+              />
+            </section>
+          )}
+        </div>
       </div>
     </AssistantRuntimeProvider>
   )

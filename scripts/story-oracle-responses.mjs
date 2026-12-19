@@ -65,14 +65,26 @@ export function scenarios(h) {
 
         await answer.getByRole('button', { name: 'Expand', exact: true }).click()
         const stage = page.locator('dialog[data-runtime-stage]')
-        const restore = stage.getByRole('button', { name: 'Show conversation', exact: true })
-        await restore.waitFor()
+        const showConversation = stage.getByRole('button', {
+          name: 'Show conversation',
+          exact: true,
+        })
+        await showConversation.waitFor()
+        // The focused runtime is drawn in the shell's workspace, not merely
+        // still running behind it.
+        await host.waitFor({ state: 'visible' })
         const expanded = await stillRunning()
-        await host.getByRole('button', { name: 'App actions', exact: true }).click()
-        await page.getByRole('menuitem', { name: 'Edit source', exact: true }).click()
+        // A healthy hosted App keeps its actions in one menu (D4).
+        await host
+          .getByRole('button', { name: 'App actions', exact: true })
+          .click()
+        await page
+          .locator('[data-slot="menu-item"]')
+          .filter({ hasText: 'Edit source' })
+          .click()
         await host.getByRole('button', { name: 'Save source', exact: true }).waitFor()
         await host.getByRole('button', { name: 'Cancel edit', exact: true }).click()
-        await restore.click()
+        await showConversation.click()
         const restored = await stillRunning()
 
         await panel.getByRole('button', { name: 'Close the canvas', exact: true }).click()

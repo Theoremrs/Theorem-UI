@@ -54,6 +54,7 @@ import { editorRead, useFieldEdit, useUnsavedEdits } from './queries'
 import type { CrmWrites, EditorRead, FieldEdit } from './queries'
 import { recordReference } from './reference'
 import { madeKind } from './made-links'
+import { useFieldSuggestions } from './suggestions'
 
 /** A refusal or failure in words the person can act on. */
 export const crmErrorText = (error: unknown, type: ObjectType | undefined) =>
@@ -336,7 +337,12 @@ function PropertyRow({
       opened ?? editorRead(record, field, edit),
     )
   }
-  const empty = isEmptyValue(value) && field.field_type.kind !== 'boolean'
+  // A relation Theorem has a guess for shows the guess instead of "Empty".
+  const suggested = useFieldSuggestions(record.id, field)
+  const empty =
+    isEmptyValue(value) &&
+    field.field_type.kind !== 'boolean' &&
+    !suggested.length
   // Plain writing, shown in full where there is a page to read it on. A cell
   // and the preview keep one line; a link or a rating keeps its own drawing.
   const kind = field.field_type.kind
@@ -393,6 +399,7 @@ function PropertyRow({
                   record={record}
                   field={field}
                   value={value}
+                  suggestions
                   onOpenRelated={onOpenRelated}
                   onToggle={
                     canEdit && changesInPlace(type, field) ? commit : undefined

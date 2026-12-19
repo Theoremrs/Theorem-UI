@@ -28,13 +28,24 @@ const newPage = async (width) => {
   })
   page.setDefaultTimeout(15_000)
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.goto(`${base}/story/shell-navigation`)
+  // Allow a cold Vite graph to load without extending interaction deadlines.
+  await page.goto(`${base}/story/shell-navigation`, { timeout: 60_000 })
   await page.locator('[data-shell-route="/vault"]').waitFor()
   return page
 }
 const drawerSelector = '[data-appearance-part="drawer"]'
 const trigger = (page, header) =>
   page.locator(`.appearance-${header}-header button[aria-label="Open sidebar"]`)
+const checklist = {
+  id: 'doc-checks',
+  title: 'Before shipping',
+  text: '# Before shipping- [ ] First thing- [ ] Second thing',
+}
+const runs = {
+  id: 'doc-data',
+  title: 'Runs',
+  text: '# Runs```csvname,valuefirst,1second,2```',
+}
 
 try {
   for (const width of [320, 390]) {
@@ -106,28 +117,23 @@ try {
             .getByRole('button', { name: 'Notes', exact: true })
             .click()
           await drawer.waitFor({ state: 'hidden' })
-          const paths = []
-          for (const title of ['Before shipping', 'Runs', 'Before shipping']) {
+          for (const { id, title, text } of [checklist, runs, checklist]) {
             await trigger(page, 'compact').click()
+            // On a return visit the same note is also listed under Recent.
             await drawer
-              .locator('[data-note-id]')
+              .locator(`[data-note-id="${id}"]`)
               .getByRole('button', { name: title, exact: true })
               .click()
             await drawer.waitFor({ state: 'hidden' })
-            paths.push(
-              await page
-                .locator('[data-shell-route]')
-                .getAttribute('data-shell-route'),
+            // Neither the previous note nor the read-only fallback counts.
+            const editor = page.locator(
+              `[data-shell-route="/notes/${id}"] [data-appearance-part="main"] [data-note-engine][aria-busy="false"]:visible`,
             )
-            await page
-              .locator('[data-appearance-part="main"] .milkdown')
-              .filter({ visible: true })
-              .first()
-              .waitFor()
+            const block = editor.locator('.ce-block [contenteditable="true"]')
+            await block.filter({ hasText: title }).waitFor()
+            assert.equal(await block.textContent(), text)
+            assert.equal(await editor.getByRole('alert').count(), 0)
           }
-          assert.notEqual(paths[0], paths[1])
-          assert.equal(paths[0], paths[2])
-          assert(paths.every((path) => path.startsWith('/notes/')))
         } finally {
           await page.close()
         }

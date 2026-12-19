@@ -79,6 +79,7 @@ function recorder(): {
           },
           projectionDigest: 'd1',
           readOnly: false,
+          legacyReadOnly: false,
           retired: false,
           revision: { position: 1n, contentDigest: 'd1' },
         },

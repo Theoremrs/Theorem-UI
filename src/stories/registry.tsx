@@ -211,8 +211,8 @@ import {
 } from './fixtures/presentation-notebook'
 import { ComposerGlassStory } from './composer-glass'
 
-// These workbenches register luma.gl 10 on globalThis. Loading either while
-// booting the shell stories prevents the face renderer from using luma.gl 9.
+// These workbenches load the App sandbox's luma.gl 10 directly. Eagerly
+// registering it on globalThis prevents the shell's luma.gl 9 from starting.
 const LiveComputationWorkbenchStory = lazy(() =>
   import('./live-computation-workbench-story').then((module) => ({
     default: module.LiveComputationWorkbenchStory,

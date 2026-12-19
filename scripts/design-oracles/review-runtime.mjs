@@ -292,21 +292,6 @@ const assertDomIdentity = () =>
     draft: editor.textContent,
     selection: window.getSelection()?.toString() ?? '',
   }))
-const addSourceNote = () =>
-  page.evaluate(async () => {
-    const { useComposerReferences } =
-      await import('/src/components/chat/composer-references.tsx')
-    useComposerReferences.getState().add({
-      label: 'Source note',
-      location: {
-        resource: {
-          kind: 'file',
-          workspaceId: 'story-workspace',
-          path: 'notes/source.md',
-        },
-      },
-    })
-  })
 const attach = async () => {
   const chooser = page.waitForEvent('filechooser')
   await control('Add Attachment').click()
@@ -319,6 +304,17 @@ const attach = async () => {
   })
   await page.locator('.aui-composer-attachments .aui-attachment-tile').waitFor()
 }
+const addSourceNote = () =>
+  page.evaluate(async () => {
+    const { useComposerReferences } =
+      await import('/src/components/chat/composer-references.tsx')
+    useComposerReferences.getState().add({
+      label: 'Source note',
+      location: {
+        resource: { kind: 'file', workspaceId: 'story', path: 'notes/source.md' },
+      },
+    })
+  })
 
 try {
   await page.goto(`${origin}/story/shell-compare`)

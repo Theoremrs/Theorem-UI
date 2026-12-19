@@ -1,9 +1,7 @@
 // SOURCING: bun:test over the captured fixtures in
 // docs/plans/document-engine-v2/fixtures/js-1.16.4 — documents loro-crdt 1.16.4
-// wrote through the app's own writers — read through the app's own readers:
-// lib/theorem/note-canonical, lib/blocks/state's StateReplica and
-// lib/server/desktop/blocks/state-document, and @theorem/document-engine's
-// canonical outline for the canonical block schema.
+// wrote through the app's earlier writers. The fixture decoder still reads
+// those bytes. The Pages-only authoring path must not accept them.
 //
 // Contract: DE2 TR-L02 (JS side). The upgraded loro-crdt must open documents an
 // earlier version wrote without changing content, block identities, marks or
@@ -92,26 +90,28 @@ describe('documents loro-crdt 1.16.4 wrote', () => {
     }
   })
 
-  test('a note opens with its Markdown, and its revision keeps the history', async () => {
+  test('legacy bytes retain their history but cannot be edited as a page', async () => {
     const expected = await json<{ note: string; revised: string }>(
       'note-canonical/expected.json',
     )
     const note = await bytes('note-canonical/note.snapshot.loro')
-    expect(isEditableNote(note)).toBe(true)
-    expect(noteMarkdown(note)).toBe(expected.note)
+    const text = (snapshot: Uint8Array) =>
+      canonicalOutline(LoroDoc.fromSnapshot(snapshot)).find(
+        (block) => block.attrs.kind === 'paragraph',
+      )?.text
+    expect(text(note)).toBe(expected.note)
+    expect(isEditableNote(note)).toBe(false)
+    expect(noteMarkdown(note)).toBeUndefined()
 
     const revised = await bytes('note-canonical/note.revised.snapshot.loro')
-    expect(noteMarkdown(revised)).toBe(expected.revised)
+    expect(text(revised)).toBe(expected.revised)
     // The revision is the same document plus the edit, not a new one.
     expect(
       LoroDoc.fromSnapshot(revised)
         .oplogVersion()
         .compare(LoroDoc.fromSnapshot(note).oplogVersion()),
     ).toBe(1)
-    // Revising it again with the same text changes nothing a reader sees.
-    expect(noteMarkdown(reviseNote(revised, expected.revised))).toBe(
-      expected.revised,
-    )
+    expect(() => reviseNote(revised, expected.revised)).toThrow()
   })
 
   test('the workspace state document reads back, from its updates and its file', async () => {

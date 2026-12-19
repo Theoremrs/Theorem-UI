@@ -1,0 +1,231 @@
+// SOURCING: bun:test rendering the CRM's record page, table and the Index's Suggested links view with React into happy-dom, inside a router that knows the Index's place (./test-harness); window.fetch is the in-memory fixture (./fixture), which answers relationSuggestions and decideRelationSuggestion as Theorem does
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  test,
+} from 'bun:test'
+import { act } from 'react'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  waitFor,
+} from '../../../test/blocks/render'
+import { SUGGESTED_LINKS_VIEW_ID } from '@/components/index/programs'
+import {
+  FIXTURE_TYPE,
+  createFixtureServer,
+  fixtureFetch,
+  fixtureSuggestion,
+} from './fixture'
+import type { FixtureServer } from './fixture'
+import { resetCrmWrites } from './queries'
+import { SuggestedLinks } from './suggested-links'
+import { IndexRecords, indexAt, mountAt, pageAt, tableAt } from './test-harness'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+beforeAll(() => page.setURL('http://localhost:3000/'))
+afterAll(() => page.setURL('about:blank'))
+
+let server: FixtureServer
+const realFetch = window.fetch
+const serve = (options?: Parameters<typeof createFixtureServer>[0]) => {
+  server = createFixtureServer(options)
+  window.fetch = fixtureFetch(server)
+}
+beforeEach(() => {
+  resetCrmWrites()
+  serve({ suggestions: [fixtureSuggestion()] })
+})
+afterEach(async () => {
+  await cleanup()
+  window.fetch = realFetch
+})
+
+const AVERY = pageAt('person', 'person:avery')
+const view = (path: string) => mountAt(path, () => <IndexRecords />)
+const suggested = (root: ParentNode) =>
+  root.querySelector<HTMLElement>('[data-suggested]')
+const labelled = (root: ParentNode, label: string) =>
+  root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+const avery = () => server.state.nodes.find((n) => n.id === 'person:avery')!
+const dispatch = (element: Element, event: Event) =>
+  act(async () => {
+    element.dispatchEvent(event)
+  })
+
+test('a guess waits in its field, lighter and dashed, until it is confirmed', async () => {
+  const { container } = await view(AVERY)
+  const chip = await waitFor(() => suggested(container))
+  // It stands in for "Empty", and it is not the field's value yet.
+  expect(chip.textContent).toContain('Kiln Street Studio')
+  const button = labelled(
+    chip,
+    'Kiln Street Studio, suggested for Organization',
+  )!
+  expect(button.className).toContain('border-dashed')
+  expect(button.getAttribute('title')).toBe(
+    'Suggested from “Avery teaches at Kiln Street Studio.”. Double-click to confirm.',
+  )
+  expect(avery().properties.organization).toBeUndefined()
+  // Nothing announces it: no alert, no count.
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+
+  await click(labelled(chip, 'Confirm Kiln Street Studio for Organization')!)
+  await waitFor(() => !suggested(container))
+  expect(server.state.decisions).toEqual([
+    { requestId: 'activity-request:avery-org', decision: 'accept' },
+  ])
+  expect(avery().properties.organization).toBe('org:kiln')
+  // The record is read again and holds the link in its ordinary form.
+  await waitFor(() =>
+    [...container.querySelectorAll('[title="Kiln Street Studio"]')].some(
+      (held) => !held.closest('[data-suggested]'),
+    ),
+  )
+})
+
+test('a double-click confirms, and nothing behind the guess opens', async () => {
+  const { container } = await view(AVERY)
+  const chip = await waitFor(() => suggested(container))
+  const button = labelled(
+    chip,
+    'Kiln Street Studio, suggested for Organization',
+  )!
+  await dispatch(button, new MouseEvent('click', { bubbles: true }))
+  await dispatch(button, new MouseEvent('dblclick', { bubbles: true }))
+  await waitFor(() => !suggested(container))
+  expect(server.state.decisions.map((d) => d.decision)).toEqual(['accept'])
+  // The row's own editor stayed shut.
+  expect(document.querySelector('[role="listbox"]')).toBeNull()
+})
+
+test('a rejected guess leaves and writes nothing to the record', async () => {
+  const { container } = await view(AVERY)
+  const chip = await waitFor(() => suggested(container))
+  const version = avery().version
+  await click(labelled(chip, 'Reject Kiln Street Studio for Organization')!)
+  await waitFor(() => !suggested(container))
+  expect(server.state.decisions).toEqual([
+    { requestId: 'activity-request:avery-org', decision: 'decline' },
+  ])
+  expect(avery().properties.organization).toBeUndefined()
+  expect(avery().version).toBe(version)
+  await waitFor(() => container.textContent.includes('Empty'))
+})
+
+test('the context menu offers Confirm and Reject', async () => {
+  const { container } = await view(AVERY)
+  const chip = await waitFor(() => suggested(container))
+  await dispatch(
+    chip,
+    new MouseEvent('contextmenu', { bubbles: true, clientX: 8, clientY: 8 }),
+  )
+  const items = await waitFor(() => {
+    const found = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ]
+    return found.length ? found : undefined
+  })
+  expect(items.map((item) => item.textContent)).toEqual(['Confirm', 'Reject'])
+  const reject = items.find((item) => item.textContent === 'Reject')!
+  await act(async () => reject.click())
+  await waitFor(() => !suggested(container))
+  expect(server.state.decisions.map((d) => d.decision)).toEqual(['decline'])
+})
+
+test('a guess the server refuses comes back with its reason', async () => {
+  serve({
+    suggestions: [fixtureSuggestion()],
+    refuseDecision: {
+      'activity-request:avery-org':
+        "relation_review_unauthorized: confirming a suggestion for person:avery needs the record owner's write access to it",
+    },
+  })
+  const { container } = await view(AVERY)
+  const chip = await waitFor(() => suggested(container))
+  await click(labelled(chip, 'Confirm Kiln Street Studio for Organization')!)
+  const alert = await waitFor(() =>
+    suggested(container)?.querySelector('[role="alert"]'),
+  )
+  expect(alert.textContent).toContain('needs the record owner')
+  expect(avery().properties.organization).toBeUndefined()
+})
+
+test('a server without suggested links shows the field as it always did', async () => {
+  const fixture = fixtureFetch(server)
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body =
+      input instanceof Request
+        ? await input.clone().text()
+        : String(init?.body ?? '')
+    if (body.includes('relationSuggestions'))
+      return Response.json({
+        errors: [
+          { message: 'Unknown field "relationSuggestions" on type "Query".' },
+        ],
+      })
+    return fixture(input, init)
+  }) as typeof fetch
+  const { container } = await view(AVERY)
+  await waitFor(() => container.textContent.includes('Avery Quinn'))
+  await waitFor(() => container.textContent.includes('Empty'))
+  expect(suggested(container)).toBeNull()
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+})
+
+test('a table cell shows the guess beside the record it is for', async () => {
+  const { container } = await view(tableAt('person'))
+  const chip = await waitFor(() => suggested(container))
+  const row = chip.closest('[role="row"]')!
+  expect(row.textContent).toContain('Avery Quinn')
+  // Inside the grid, the grid moves focus, not the tab key.
+  expect(
+    labelled(chip, 'Kiln Street Studio, suggested for Organization')!.tabIndex,
+  ).toBe(-1)
+})
+
+test('the Index facet confirms or rejects several at once', async () => {
+  serve({
+    suggestions: [
+      fixtureSuggestion(),
+      fixtureSuggestion({
+        request_id: 'activity-request:sister-org',
+        subject_id: 'tie:sister',
+        object_type_id: FIXTURE_TYPE.relationship,
+        field_key: 'to_organization',
+        claim_text: 'Noor is the sister who runs Kiln Street Studio.',
+      }),
+    ],
+  })
+  const { container } = await mountAt(
+    indexAt({ view: SUGGESTED_LINKS_VIEW_ID }),
+    () => <SuggestedLinks />,
+  )
+  await waitFor(() => container.querySelectorAll('li').length === 2)
+  expect(container.textContent).toContain(
+    '“Avery teaches at Kiln Street Studio.”',
+  )
+  // No count anywhere on the page.
+  expect(container.textContent).not.toMatch(/\b2\b/)
+  const all = await waitFor(() =>
+    [...container.querySelectorAll('label')].find(
+      (label) => label.textContent === 'Select all',
+    ),
+  )
+  await act(async () => all.click())
+  await click(await waitFor(() => buttonNamed(container, 'Reject selected')))
+  await waitFor(() =>
+    container.textContent.includes('Nothing is waiting to be linked.'),
+  )
+  expect(server.state.decisions.map((d) => d.decision)).toEqual([
+    'decline',
+    'decline',
+  ])
+  expect(server.state.suggestions).toEqual([])
+})

@@ -17,3 +17,67 @@ it came under. Packages installed from a registry carry their own licences in
   copied, and nothing was taken from the AGPL-licensed parts of that
   repository.
 - Full licence text: `src/components/crm/twenty/LICENSE-twenty.md`
+
+## nteract Sift (`@nteract/sift`, `@nteract/sift-csv`)
+
+- Source: https://github.com/nteract/nteract (`packages/sift`, `packages/sift-csv`),
+  installed from npm at exact pinned releases `@nteract/sift@0.8.0` and
+  `@nteract/sift-csv@0.4.0` (audited upstream commit
+  `29fbe1dd35157de90f42d44e840a5c17353dc021`)
+- Licence: BSD-3-Clause. Copyright (c) 2024, runtimed / nteract contributors
+- Where: `src/components/handlers/data/sift-explorer.tsx`,
+  `src/components/handlers/data/parquet-handler.tsx`,
+  `src/lib/sift/state.ts`
+- Compiled Rust WASM third-party crate notices are distributed in
+  `node_modules/@nteract/sift/lib/THIRD_PARTY_NOTICES.md` and
+  `node_modules/@nteract/sift-csv/lib/THIRD_PARTY_NOTICES.md` and must accompany
+  any redistribution shipping the WASM assets.
+
+## nteract Output Frame (`@nteract/output-frame`)
+
+- Source: https://github.com/nteract/nteract (`packages/output-frame`), pinned
+  verbatim at commit `29fbe1dd35157de90f42d44e840a5c17353dc021` (unpublished on
+  npm, verified E404 on 2026-12-10).
+- Licence: BSD-3-Clause. Copyright (c) 2024, runtimed / nteract contributors.
+- Full licence text: `packages/output-frame/LICENSE`.
+- Integrity manifest: `packages/output-frame/UPSTREAM_MANIFEST.json` (SHA-256
+  and byte-length lock for all 23 extracted files; verified by
+  `bun run verify:output-frame`).
+- Direct runtime dependency: `rxjs@7.8.2` (`Apache-2.0`, already locked in
+  `bun.lock`).
+- Generated browser IIFE runtimes: `src/lib/output-frame/frame-runtime.gen.ts`
+  (standalone `local-afm` + module views) and
+  `src/lib/output-frame/live-comm-runtime.gen.ts` (Slice 2b live kernel-backed
+  AFM comms booted on the same `/__output-frame/v2/` bootstrap; built locally
+  by `scripts/build-output-frame-runtime.mjs` via local `esbuild` with zero
+  remote install scripts and zero modifications to `packages/output-frame`).
+- Source/view binding, spec planning, and live Anywidget comm idioms in
+  `src/lib/output-frame/{spec.ts,source-resolver.ts,live-comm-protocol.ts,live-comm-client.ts}`
+  adapt concepts from `apps/pages/shared/{anywidget-spec,module-view,view-spec}.ts`,
+  `apps/pages/viewer/anywidget-view.ts`, and `packages/notebook-host` live
+  widget comm synchronization (50ms scalar debounce, binary buffer spill, 500ms
+  echo grace) at the same pinned commit onto Theorem's existing `AppDocument`,
+  `ArtifactStore`, `WorkspaceClient`, and notebook runtime session owners (no
+  Pages D1/DO backend or unauthenticated loopback blob server copied).
+
+## Loro fractional index (`loro_fractional_index`)
+
+- Source: https://github.com/loro-dev/loro, crate `loro_fractional_index`
+  1.18.0 (the version `theorem-doc-session` pins through Cargo.lock)
+- Licence: MIT. Copyright (c) 2024 Loro
+- Where: `packages/automerge-editorjs/src/fractional.ts`
+- What: a line-for-line TypeScript port of the unjittered key generation
+  (`FractionalIndex::new`), so a page block placed in the browser gets the
+  byte-identical `orderKey` the Rust page would give it. Checked against keys
+  the Rust page wrote (`packages/automerge-editorjs/test/fixtures/rust-order-keys.json`).
+
+## Automerge (`@automerge/automerge` 3.5.0-nteract.1)
+
+- Source: https://github.com/nteract/automerge, release
+  `js/automerge-3.5.0-nteract.1`, installed from its release tarball (not the
+  npm registry) and pinned by URL and sha512 integrity in `package.json` and
+  `bun.lock`
+- Licence: MIT. Copyright (c) 2019-present Automerge contributors
+- Where: the page model and binding in `packages/automerge-editorjs` and the
+  page sync adapter in `src/lib/sync/automerge`. Used as a dependency; no
+  source was copied.

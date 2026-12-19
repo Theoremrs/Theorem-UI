@@ -35,7 +35,7 @@ try {
   // Clearly named controls keep accessible names without hover popups.
   for (const name of [/Switch to (light|dark) mode/, 'Terminal']) {
     const control = page
-      .getByRole('button', { name })
+      .getByRole('button', { name, exact: true })
       .filter({ visible: true })
       .first()
     await control.hover()

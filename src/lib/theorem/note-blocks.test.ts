@@ -1,4 +1,4 @@
-// SOURCING: bun:test over lib/theorem/note-blocks, the Markdown split the block features write through (contract "Block identity in the Loro document": the ` ^id` suffix is the block's text)
+// SOURCING: bun:test over lib/theorem/note-blocks, the Markdown split the block features write through (contract "Block identity in the page": the ` ^id` suffix is the block's text)
 import { describe, expect, test } from 'bun:test'
 import { joinPieces, mintBlockId, splitBlocks } from './note-blocks'
 

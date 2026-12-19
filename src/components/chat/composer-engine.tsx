@@ -1,9 +1,10 @@
-// SOURCING: Editor.js through the binding's mount (`mountEditorJs`, the native
-// tool base and its caret helpers from `@theorem/loro-editorjs`), the composer's
-// draft document (./composer-draft), the interaction grammar the Notes editor
-// already types with (`@/components/notes/engine/grammar`: the three-backtick
-// fence, the three-hyphen divider, `#`/list/checklist/quote markers and mark
-// pairs, as pure rules), the directive syntax a chip is drawn from
+// SOURCING: Editor.js through the Automerge page binding
+// (`mountPage`, `PageSession`, `PageTextSurface` from
+// `@theorem/automerge-editorjs`), the composer's draft document
+// (./composer-draft), the interaction grammar the Notes editor already types
+// with (`@/components/notes/engine/grammar`: the three-backtick fence, the
+// three-hyphen divider, `#`/list/checklist/quote markers and mark pairs, as
+// pure rules), the directive syntax a chip is drawn from
 // (./composer-directive-text), and assistant-ui's headless composer seams
 // (`unstable_useComposerInput` for the text and its disabled state, the trigger
 // popover context for the `/` and `@` menus).
@@ -14,15 +15,14 @@
 // heading, a list, a quote, a code block and a checklist read as they do in a
 // note, at the composer's measure.
 //
-// The composer's input as a block editor over its own Loro draft. What the
-// person types is a native text operation in the draft; what the composer and
-// the message carry is the draft's projection, re-rendered only for the block an
+// The composer's input as a block editor over its own Automerge page. What the
+// person types is a text operation in the draft; what the composer and the
+// message carry is the draft's projection, re-rendered only for the block an
 // edit touched. A caret is a typed position (block + offset), and the `/` and
 // `@` menus are told where it is from the projection's own map -- never by
 // writing the draft out again with a stand-in character, which is what the
 // Markdown editor had to do.
 import EditorJS from '@editorjs/editorjs'
-import type { BlockToolConstructorOptions } from '@editorjs/editorjs'
 import {
   unstable_useComposerInput,
   unstable_useTriggerPopoverAriaProps,
@@ -43,653 +43,28 @@ import type {
   FocusEvent as ReactFocusEvent,
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import {
-  NativeTool,
-  caretOffsets,
-  mountEditorJs,
-  setCaretOffset,
-} from '@theorem/loro-editorjs'
-import type {
-  BlockId,
-  EditorBridge,
-  MarkRange,
-  NativeToolRegistration,
-  Operation,
-} from '@theorem/loro-editorjs'
-import {
-  capturedRegistration,
-  descriptorFor,
-  markDefinitions,
-} from '@theorem/document-engine'
-import type {
-  BlockDescriptor,
-  BlockRegistration,
-} from '@theorem/document-engine'
-import { grammarFor } from '@/components/notes/engine/grammar'
-import type {
-  GrammarKinds,
-  GrammarPlan,
-} from '@/components/notes/engine/grammar'
+import { mountPage } from '@theorem/automerge-editorjs'
+import type { PageBinding } from '@theorem/automerge-editorjs'
 import { cn } from '@/lib/utils'
-import { createCodeSurface, codeSurfaceOf } from './composer-code-block'
-import type { CodeSurface } from './composer-code-block'
+import { codeSurfaceOf } from './composer-code-block'
 import { fenceLine, pastedCode } from './composer-code-mirror'
 import type { PastedCode } from './composer-code-mirror'
+import { caretOffsets, setCaretOffset } from './composer-dom'
 import { COMPOSER_INSERT, COMPOSER_PASTE } from './composer-events'
-import { findDirectives } from './composer-directive-text'
-import { COMPOSER_KINDS, ComposerDraft, exitCodeOps } from './composer-draft'
+import {
+  ComposerDraft,
+  applyDraftOperations,
+  blockText,
+  childIds,
+  newBlockId,
+  parentOf,
+} from './composer-draft'
+import type { DraftOperation } from './composer-draft'
+import { composerPageTools } from './composer-page-tools'
+import { capturedRegistration, markDefinitions } from './composer-registration'
+import type { BlockRegistration } from './composer-registration'
 import { installComposerSelection } from './composer-selection'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
-
-const PROFILE = new Set<string>(COMPOSER_KINDS)
-
-/** The kinds the profile offers, from the roster's own registration. */
-const profileRegistration = (
-  registration: BlockRegistration,
-): BlockRegistration => ({
-  ...registration,
-  blocks: registration.blocks.filter((block) => PROFILE.has(block.kind)),
-})
-
-/** The grammar's view of the registration: what kinds and fields it declares. */
-function grammarKinds(registration: BlockRegistration): GrammarKinds {
-  const byKind = new Map(
-    registration.blocks.map((block) => [block.kind, block]),
-  )
-  return {
-    has: (kind) => byKind.has(kind),
-    fields: (kind) =>
-      (byKind.get(kind)?.dataSchema.fields ?? []).map((field) => field.name),
-  }
-}
-
-/** The plan as the session's own operations, in one transaction. */
-function operationsFor(block: BlockId, plan: GrammarPlan): Operation[] {
-  const ops: Operation[] = []
-  for (const edit of plan.edits) {
-    if (edit.remove > 0)
-      ops.push({
-        type: 'text-delete',
-        block,
-        at: { index: edit.at, space: 'utf16' },
-        length: { index: edit.remove, space: 'utf16' },
-      })
-    if (edit.insert.length > 0)
-      ops.push({
-        type: 'text-insert',
-        block,
-        at: { index: edit.at, space: 'utf16' },
-        text: edit.insert,
-      })
-  }
-  if (plan.kind !== undefined)
-    ops.push({ type: 'block-kind', block, kind: plan.kind })
-  if (plan.attrs !== undefined)
-    ops.push({ type: 'block-attrs', block, attrs: plan.attrs })
-  if (plan.mark !== undefined)
-    ops.push({
-      type: 'mark',
-      block,
-      range: {
-        start: { index: plan.mark.start, space: 'utf16' },
-        end: { index: plan.mark.start + plan.mark.length, space: 'utf16' },
-      },
-      mark: plan.mark.key,
-      value: true,
-    })
-  return ops
-}
-
-/** The input types the bridge applies as its own text edit. */
-const TEXT_INPUTS = new Set([
-  'insertText',
-  'insertReplacementText',
-  'deleteContentBackward',
-  'deleteContentForward',
-  'deleteWordBackward',
-  'deleteWordForward',
-  'deleteSoftLineBackward',
-  'deleteSoftLineForward',
-])
-
-/** Where a list's items are, and what each carries: the newline is the model's. */
-function itemFlags(attrs: Readonly<Record<string, unknown>>): boolean[] {
-  const raw = attrs.checked
-  if (typeof raw !== 'string') return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.map((flag) => flag === true) : []
-  } catch {
-    return []
-  }
-}
-
-/**
- * One composer block: the text, its marks, and the chip a directive reads as.
- *
- * A tool's own presentation only: it draws the model of the block it is bound
- * to and never reads or writes another.
- */
-function composerTool(
-  descriptor: BlockDescriptor,
-  registration: BlockRegistration,
-): NativeToolRegistration['tool'] {
-  const kinds = grammarKinds(profileRegistration(registration))
-
-  return class ComposerBlock extends NativeTool<{ text: string }> {
-    static readonly kind = descriptor.kind
-    static get toolbox() {
-      return undefined
-    }
-
-    private composing = false
-    private keystrokeCaret: number | null = null
-    private unsubscribe: (() => void) | null = null
-    /** The code block's own editor, while this block is a code block. */
-    private code: CodeSurface | null = null
-    /**
-     * A typed fence just opened this block, so its first word is the fence's.
-     *
-     * The grammar's fence rule fires on the third backtick (as it does in a
-     * note), and what Markdown writes after those backticks -- the fence word --
-     * is then typed into the block that was made. The surface reads it as the
-     * block's own word rather than as its first line of code (see
-     * ./composer-code-block).
-     */
-    private fence = false
-
-    constructor(options: BlockToolConstructorOptions) {
-      super(options)
-      this.bindGrammar()
-      this.renderModel()
-    }
-
-    private bound(): { bridge: EditorBridge; blockId: BlockId } {
-      return this as unknown as { bridge: EditorBridge; blockId: BlockId }
-    }
-
-    // ----------------------------------------------------------- presentation
-
-    protected override createContent(): HTMLElement {
-      const element = document.createElement('div')
-      element.dataset.kind = descriptor.kind
-      element.contentEditable = descriptor.textBearing ? 'true' : 'false'
-      if (descriptor.textBearing) element.spellcheck = true
-      return element
-    }
-
-    /**
-     * A code block's text is edited in its CodeMirror view, not in the block's
-     * own contenteditable: the base leaves the browser's typing path to the
-     * view, and the surface (see `codeEditor`) is what writes the model.
-     */
-    protected override get textEditable(): HTMLElement | null {
-      return this.code === null ? this.element : null
-    }
-
-    protected override setText(text: string): void {
-      // A code block's page is its CodeMirror view, which the code surface
-      // keeps equal to the model itself.
-      if (this.code !== null) {
-        this.code.setText(text)
-        return
-      }
-      // What the person typed is already on the page: a keystroke reaches the
-      // model from the DOM, so a matching text means the DOM is the projection
-      // and rebuilding it would take the caret out of the block they are typing
-      // in (and with it the caret the `/` and `@` menus are placed by).
-      if (this.element.textContent === text) return
-      this.renderModel(false)
-    }
-
-    protected override onMarks(): void {
-      this.renderModel(true)
-    }
-
-    protected override onKind(): void {
-      this.renderModel(true)
-    }
-
-    protected override onAttrs(): void {
-      this.renderModel(true)
-    }
-
-    private renderModel(holdCaret = true): void {
-      if (!this.isBound) return
-      const { bridge, blockId } = this.bound()
-      const session = bridge.session
-      const element = this.element
-      const kind = session.blockKind(blockId)
-      const text = session.blockText(blockId)
-      const marks = session.blockMarks(blockId)
-      const attrs = session.blockAttrs(blockId)
-      // A code block is written in its own editor; the block's page is that
-      // view and the surface is told what the model holds. Leaving the kind
-      // takes the view -- and only the view -- with it.
-      if (kind === 'code') {
-        element.classList.add('composer-code-block')
-        element.contentEditable = 'false'
-        delete element.dataset.level
-        delete element.dataset.style
-        const code = this.codeEditor()
-        code.setText(text)
-        code.setLanguage(
-          typeof attrs.language === 'string' ? attrs.language : '',
-        )
-        return
-      }
-      this.retireCodeEditor()
-      // The block is not code, so no word of it is a fence's.
-      this.fence = false
-      element.classList.remove('composer-code-block')
-      const held = holdCaret ? caretOffsets(element) : null
-      element.dataset.kind = kind
-      const current = descriptorFor(registration, kind)
-      if (current === undefined) {
-        element.contentEditable = 'false'
-        element.textContent = text
-        return
-      }
-      element.contentEditable = current.textBearing ? 'true' : 'false'
-      if (typeof attrs.level === 'number')
-        element.dataset.level = String(attrs.level)
-      else delete element.dataset.level
-      if (typeof attrs.style === 'string') element.dataset.style = attrs.style
-      else delete element.dataset.style
-      if (kind === 'divider') {
-        element.replaceChildren(document.createElement('hr'))
-        return
-      }
-      if (kind === 'list' || kind === 'checklist') {
-        element.replaceChildren(this.items(text, marks, attrs))
-      } else {
-        element.replaceChildren(this.fragment(text, marks))
-      }
-      if (held !== null) setCaretOffset(element, held.start)
-    }
-
-    /**
-     * This block's CodeMirror view, built the first time the block is code.
-     *
-     * What it is given is the model and nothing else: the text it reads, the
-     * one edit it may make, the fence word it states, the draft's history. A
-     * refused edit leaves the view to be corrected by the projection.
-     */
-    private codeEditor(): CodeSurface {
-      if (this.code !== null) return this.code
-      const { bridge, blockId } = this.bound()
-      const session = bridge.session
-      const element = this.element
-      element.dataset.kind = 'code'
-      const surface = createCodeSurface(
-        element,
-        {
-          readOnly: this.readOnly,
-          text: () => session.blockText(blockId),
-          edit: (change) => {
-            const ops: Operation[] = []
-            if (change.deleted > 0)
-              ops.push({
-                type: 'text-delete',
-                block: blockId,
-                at: { index: change.index, space: 'utf16' },
-                length: { index: change.deleted, space: 'utf16' },
-              })
-            if (change.inserted !== '')
-              ops.push({
-                type: 'text-insert',
-                block: blockId,
-                at: { index: change.index, space: 'utf16' },
-                text: change.inserted,
-              })
-            if (ops.length === 0) return
-            try {
-              session.transact(ops, { group: `code:${blockId}` })
-            } catch {
-              // A refused edit is the projection's to correct: the view is read
-              // again from the model the next time it is projected.
-            }
-          },
-          language: () => {
-            const value = session.blockAttrs(blockId).language
-            return typeof value === 'string' ? value : ''
-          },
-          setLanguage: (language) => {
-            try {
-              session.transact(
-                [{ type: 'block-attrs', block: blockId, attrs: { language } }],
-                { group: `code-language:${blockId}` },
-              )
-            } catch {
-              // A roster that does not declare the field keeps the block as it is.
-            }
-          },
-          history: (direction) => bridge.handleHistory(direction),
-          // Leaving the block is the model's, not the view's (./composer-draft).
-          exit: () => {
-            try {
-              session.transact(exitCodeOps(blockId), {
-                group: `code-exit:${blockId}`,
-              })
-            } catch {
-              return
-            }
-            // The projection has already taken the view with the kind (see
-            // `renderModel`); the caret is where the code block was, in the
-            // paragraph that is that same block.
-            element.focus()
-            setCaretOffset(element, 0)
-          },
-        },
-        { fence: this.fence },
-      )
-      this.fence = false
-      this.code = surface
-      return surface
-    }
-
-    private retireCodeEditor(): void {
-      this.code?.destroy()
-      this.code = null
-    }
-
-    /** A block's text, with each mark a span and each directive a chip. */
-    private fragment(
-      text: string,
-      marks: readonly MarkRange[],
-      offset = 0,
-    ): DocumentFragment {
-      const fragment = document.createDocumentFragment()
-      const directives = findDirectives(text)
-      let run: HTMLElement | null = null
-      let runKey = ''
-      let runChip = false
-      for (let index = 0; index < text.length; index += 1) {
-        const at = offset + index
-        const key = marks
-          .filter((mark) => mark.start <= at && at < mark.end)
-          .map((mark) => mark.mark)
-          .sort()
-          .join(' ')
-        const directive = directives.find(
-          (found) => index >= found.from && index < found.to,
-        )
-        const chip = directive !== undefined
-        if (run === null || runKey !== key || runChip !== chip) {
-          const span = document.createElement('span')
-          if (key !== '') span.dataset.mark = key
-          if (chip) {
-            // The directive's own text stays in the model and in the message;
-            // what a pick reads as is its label, as in the sent message.
-            span.dataset.chip = 'true'
-            span.dataset.label = directive.label
-            span.className = 'theorem-composer-directive'
-            span.setAttribute(
-              'aria-label',
-              `${directive.type}: ${directive.label}`,
-            )
-          }
-          fragment.append(span)
-          run = span
-          runKey = key
-          runChip = chip
-        }
-        run.append(text[index]!)
-      }
-      return fragment
-    }
-
-    /** A list's items: one line each, with the marker drawn rather than stored. */
-    private items(
-      text: string,
-      marks: readonly MarkRange[],
-      attrs: Readonly<Record<string, unknown>>,
-    ): DocumentFragment {
-      const fragment = document.createDocumentFragment()
-      const flags = itemFlags(attrs)
-      const lines = text === '' ? [''] : text.split('\n')
-      let offset = 0
-      lines.forEach((line, index) => {
-        if (index > 0) fragment.append('\n')
-        const element = document.createElement('span')
-        element.className = 'note-item'
-        element.dataset.item = String(index)
-        if (descriptor.kind === 'checklist') {
-          element.dataset.checked = flags[index] === true ? 'true' : 'false'
-          const box = document.createElement('input')
-          box.type = 'checkbox'
-          box.checked = flags[index] === true
-          box.contentEditable = 'false'
-          box.setAttribute('aria-label', 'Done')
-          box.addEventListener('mousedown', (event) => event.preventDefault())
-          box.addEventListener('click', () => this.toggle(index))
-          element.append(box)
-        }
-        const content = document.createElement('span')
-        content.className = 'note-item__text'
-        content.append(this.fragment(line, marks, offset))
-        element.append(content)
-        fragment.append(element)
-        offset += line.length + 1
-      })
-      return fragment
-    }
-
-    /** A checklist flag: one attribute write, from the line it belongs to. */
-    private toggle(index: number): void {
-      if (!this.isBound) return
-      const { bridge, blockId } = this.bound()
-      const session = bridge.session
-      const flags = itemFlags(session.blockAttrs(blockId)).slice()
-      while (flags.length <= index) flags.push(false)
-      flags[index] = !(flags[index] === true)
-      session.transact(
-        [
-          {
-            type: 'block-attrs',
-            block: blockId,
-            attrs: { checked: JSON.stringify(flags) },
-          },
-        ],
-        { group: `check:${blockId}` },
-      )
-    }
-
-    // --------------------------------------------------------------- grammar
-
-    private bindGrammar(): void {
-      if (!this.isBound || this.readOnly) return
-      const element = this.element
-      element.addEventListener('compositionstart', () => {
-        this.composing = true
-      })
-      element.addEventListener('compositionend', () => {
-        this.composing = false
-      })
-      element.addEventListener('keydown', (event) => this.onKeyDown(event))
-      element.addEventListener('beforeinput', (event) => {
-        if (this.code !== null) return
-        this.afterInput(event)
-      })
-      // An edit that arrived without a beforeinput of ours (a paste, a
-      // composition commit) may have been applied with the caret read back from
-      // before it; text that was written where nothing is selected leaves the
-      // caret after what it wrote rather than at the start of the line.
-      element.addEventListener('input', () => {
-        if (this.code !== null) return
-        const offsets = caretOffsets(this.element)
-        if (offsets === null || offsets.start > 0) return
-        setCaretOffset(this.element, this.element.textContent.length)
-      })
-      const session = this.bound().bridge.session
-      this.unsubscribe = session.subscribe(() => undefined)
-    }
-
-    private onKeyDown(event: globalThis.KeyboardEvent): void {
-      if (this.composing || !this.isBound) return
-      // Inside a code block the grammar is prose's, and the keys are the
-      // view's own: it is the surface that answers them.
-      if (this.code !== null) return
-      // A slash typed into prose is the message's own text and the composer's
-      // own menu. The block editor claims the key -- in an empty block it writes
-      // the character into the page itself (the model never sees it) and opens
-      // its block toolbox, and on `Ctrl`/`Cmd`+`/` it opens block settings -- so
-      // the key stops with this handler, after the caret the keystroke leaves is
-      // read, and the browser is left to type the character.
-      if (event.key === '/' || event.code === 'Slash')
-        event.stopImmediatePropagation()
-      const offsets = caretOffsets(this.element)
-      if (offsets === null || offsets.start !== offsets.end) return
-      if (!event.metaKey && !event.ctrlKey && !event.altKey) {
-        if (event.key.length === 1) this.keystrokeCaret = offsets.start + 1
-        else if (event.key === 'Backspace')
-          this.keystrokeCaret = Math.max(0, offsets.start - 1)
-        else if (event.key === 'Delete') this.keystrokeCaret = offsets.start
-      }
-      const { bridge, blockId } = this.bound()
-      const session = bridge.session
-      const kind = session.blockKind(blockId)
-      const current = descriptorFor(registration, kind)
-      const text = session.blockText(blockId)
-      // A code block takes its input literally: the grammar is prose's.
-      if (kind !== 'code') {
-        const plan = grammarFor({
-          text,
-          caret: offsets.start,
-          typed: event.key,
-          kind,
-          marks:
-            current === undefined
-              ? []
-              : current.inlineTools.map((tool) => tool.markKey),
-          kinds,
-          composing: this.composing,
-          modified:
-            event.metaKey || event.ctrlKey || event.altKey || event.isComposing,
-        })
-        if (plan !== null) {
-          event.preventDefault()
-          this.keystrokeCaret = null
-          this.apply(plan)
-          return
-        }
-      }
-      // Backspace at the start of a block joins it to the one before it.
-      if (event.key === 'Backspace' && offsets.start === 0) {
-        const parent = session.parentOf(blockId)
-        const siblings = session.childIds(parent)
-        const index = siblings.indexOf(blockId)
-        const previous = index > 0 ? siblings[index - 1] : undefined
-        if (previous === undefined) return
-        event.preventDefault()
-        const at = session.blockText(previous).length
-        session.transact(
-          [{ type: 'block-join', block: blockId, into: previous }],
-          { group: `join:${previous}` },
-        )
-        const element = this.sibling(previous)
-        if (element !== null) {
-          element.focus()
-          setCaretOffset(element, at)
-        }
-      }
-    }
-
-    private sibling(block: BlockId): HTMLElement | null {
-      const root =
-        this.element.closest('.codex-editor') ??
-        this.element.closest('[data-note-engine]') ??
-        this.element.ownerDocument
-      return root.querySelector<HTMLElement>(`[data-block-id="${block}"]`)
-    }
-
-    private afterInput(event: Event): void {
-      const target = this.keystrokeCaret
-      this.keystrokeCaret = null
-      if (target === null || this.composing || !this.isBound) return
-      if (!TEXT_INPUTS.has((event as InputEvent).inputType)) return
-      // The caret a keystroke leaves is stated once this dispatch is done, not
-      // before it: a `beforeinput` the binding consumes (a rule of its own) is
-      // written to the model and rendered as the block again before the
-      // dispatch ends, which would take a caret set here back to the start of
-      // what was written. One microtask later the write and the render are
-      // both done, and the caret is the person's own again -- which is also
-      // where the composer's `/` and `@` menus are placed from.
-      queueMicrotask(() => {
-        if (!this.isBound || this.code !== null || this.composing) return
-        setCaretOffset(
-          this.element,
-          Math.min(target, this.element.textContent.length),
-        )
-      })
-    }
-
-    /** One transaction for the whole transform: one undo step. */
-    private apply(plan: GrammarPlan): void {
-      if (!this.isBound) return
-      const { bridge, blockId } = this.bound()
-      const session = bridge.session
-      const ops = operationsFor(blockId, plan)
-      if (plan.after !== undefined) {
-        const parent = session.parentOf(blockId)
-        const index = session.childIds(parent).indexOf(blockId)
-        this.sessionAddAfter(index, plan)
-      }
-      // A fence makes the block code, and the surface it makes reads the word
-      // typed next as the fence's own (see `fence` above).
-      this.fence = plan.kind === 'code'
-      try {
-        session.transact(ops, { group: `grammar:${blockId}` })
-      } catch {
-        this.fence = false
-        return
-      }
-      // A code block's text is its own view, not the block's contenteditable:
-      // the caret the fence was typed with goes into that view.
-      if (this.code !== null) {
-        this.code.focus('start')
-        return
-      }
-      this.element.focus()
-      setCaretOffset(
-        this.element,
-        Math.min(
-          plan.caret === 'after' ? 0 : plan.caret,
-          session.blockText(blockId).length,
-        ),
-      )
-    }
-
-    /** A rule that opens a following block (a divider). */
-    private sessionAddAfter(index: number, plan: GrammarPlan): void {
-      if (plan.after === undefined) return
-      const { bridge } = this.bound()
-      bridge.session.addBlock({
-        parent: null,
-        index: index + 1,
-        kind: plan.after.kind,
-        text: plan.after.text,
-      })
-    }
-
-    override destroy(): void {
-      this.unsubscribe?.()
-      this.unsubscribe = null
-      this.retireCodeEditor()
-      super.destroy()
-    }
-  }
-}
-
-/** The profile's tools, one class per kind the compact roster offers. */
-function composerTools(
-  registration: BlockRegistration,
-): NativeToolRegistration[] {
-  return profileRegistration(registration).blocks.map((descriptor) => ({
-    kind: descriptor.kind,
-    tool: composerTool(descriptor, registration),
-  }))
-}
 
 /** The draft's registration: the roster as this build captured it. */
 const registration = (): BlockRegistration => capturedRegistration()
@@ -748,7 +123,7 @@ export function ComposerEngine({
   const wrapperRef = useRef<HTMLDivElement>(null)
   const holder = useRef<HTMLDivElement>(null)
   const draftRef = useRef<ComposerDraft | null>(null)
-  const bridgeRef = useRef<EditorBridge | null>(null)
+  const bridgeRef = useRef<PageBinding | null>(null)
   const sentFromHere = useRef(false)
   const [failure, setFailure] = useState<string>()
   const live = useRef({ setText, isDisabled, value, placeholder, autoFocus })
@@ -826,7 +201,7 @@ export function ComposerEngine({
     // so a narrowed local would not describe it.
     const abandoned = () => state.cancelled
     let draft: ComposerDraft | null = null
-    let bridge: EditorBridge | null = null
+    let binding: PageBinding | null = null
     /** The element this mount puts its editor in; the mount's own to remove. */
     let lease: HTMLElement | null = null
     let stopDraft: (() => void) | null = null
@@ -838,10 +213,9 @@ export function ComposerEngine({
     // Remove this mount's private child, never the next mount's editor.
     function retire(): void {
       lease?.remove()
-      if (bridge !== null) {
-        bridge.dispose()
-        ;(bridge.editor as unknown as { destroy?: () => void }).destroy?.()
-        bridge = null
+      if (binding !== null) {
+        binding.destroy()
+        binding = null
       }
     }
 
@@ -876,12 +250,24 @@ export function ComposerEngine({
       lease = mount
       where.append(mount)
       draftRef.current = draft
-      bridge = await mountEditorJs({
+      const history = (direction: 'undo' | 'redo'): boolean => {
+        binding?.flush()
+        return direction === 'undo'
+          ? draft!.session.undo()
+          : draft!.session.redo()
+      }
+      binding = await mountPage({
         session: draft.session,
         holder: mount,
-        hydrate: false,
-        EditorJS: EditorJS as never,
-        nativeTools: composerTools(roster),
+        EditorJS,
+        readOnly: live.current.isDisabled,
+        tools: composerPageTools({
+          session: draft.session,
+          capabilities: draft.capabilities,
+          registration: roster,
+          flush: () => binding?.flush(),
+          history,
+        }),
         editorConfig: {
           placeholder: live.current.placeholder ?? '',
           minHeight: 0,
@@ -889,14 +275,21 @@ export function ComposerEngine({
           inlineToolbar: false,
         },
       })
+      // The disabled-state effect cannot reach a bridge still mounting.
+      // Reconcile changes during startup before the holder becomes interactive.
+      while (!abandoned() && binding.isReadOnly() !== live.current.isDisabled) {
+        await binding.setReadOnly(live.current.isDisabled)
+      }
       // Cleanup may already have detached the mount and disposed its draft.
-      // Retire the late editor without hydrating against that disposed draft.
       if (abandoned()) {
         retire()
         return
       }
-      bridge.hydrate()
-      bridgeRef.current = bridge
+      // A restored draft can land while Editor.js is opening: the binding read
+      // its initial blocks before that replacement. Draw the page as it stands
+      // now, through the same reset path a thread switch uses.
+      draft.session.replaceDocument(draft.session.doc)
+      bridgeRef.current = binding
       // Every authored transaction reaches the composer as its projection. The
       // projection is the draft's own, block by block: an edit renders the
       // block it touched.
@@ -904,7 +297,7 @@ export function ComposerEngine({
         const text = draft!.text
         live.current.setText(text)
       })
-      stopSession = draft.session.subscribe(() => callbacks.current.place())
+      stopSession = draft.session.onChange(() => callbacks.current.place())
       // The marks over a selection and the address a link is given are the
       // draft's own operations (./composer-selection). The tools offered are the
       // roster's inline tools narrowed to the ones the composer already had over
@@ -916,6 +309,7 @@ export function ComposerEngine({
         open: () => !live.current.isDisabled,
       })
       mount.inert = false
+      mount.dataset.composerReady = 'true'
       callbacks.current.focusEnd()
       callbacks.current.place()
     }
@@ -936,11 +330,8 @@ export function ComposerEngine({
   useEffect(() => {
     const mounted = bridgeRef.current
     if (mounted !== null) {
-      // Editor.js owns the readonly state of what it mounts.
-      const editor = mounted.editor as unknown as {
-        readOnly?: { toggle?: (readOnly: boolean) => void }
-      }
-      editor.readOnly?.toggle?.(isDisabled)
+      // The binding owns Editor.js's read-only state.
+      void mounted.setReadOnly(isDisabled)
     }
     if (!isDisabled) return
     holder.current?.blur()
@@ -1039,10 +430,12 @@ export function ComposerEngine({
       return element
     }
     const offsets = caretOffsets(element)
-    const at = offsets?.start ?? draft.session.blockText(block).length
-    draft.session.transact(
-      [{ type: 'text-insert', block, at: { index: at, space: 'utf16' }, text }],
-      { group: `composer:write:${block}` },
+    const at = offsets?.start ?? blockText(draft.session, block).length
+    applyDraftOperations(
+      draft.session,
+      draft.capabilities,
+      [{ type: 'text', block, index: at, remove: 0, insert: text }],
+      `composer:write:${block}`,
     )
     setCaretOffset(element, at + text.length)
     return element
@@ -1098,28 +491,32 @@ export function ComposerEngine({
       // the model text it stands for is read from the projection's map.
       const found = draft.positionOf(match.offset)
       if (found === null || found.block !== block) return false
-      const model = draft.session.blockText(block)
+      const model = blockText(draft.session, block)
       const from = found.at
       const to = from + typed.length
       if (model.slice(from, to) !== typed) return false
       const written = trigger.behavior.formatter.serialize(item)
       const spaced = model.length > to && model[to] === ' '
-      draft.session.transact(
+      applyDraftOperations(
+        draft.session,
+        draft.capabilities,
         [
           {
-            type: 'text-delete',
+            type: 'text',
             block,
-            at: { index: from, space: 'utf16' },
-            length: { index: typed.length, space: 'utf16' },
+            index: from,
+            remove: typed.length,
+            insert: '',
           },
           {
-            type: 'text-insert',
+            type: 'text',
             block,
-            at: { index: from, space: 'utf16' },
-            text: spaced ? written : `${written} `,
+            index: from,
+            remove: 0,
+            insert: spaced ? written : `${written} `,
           },
         ],
-        { group: `composer:pick:${block}` },
+        `composer:pick:${block}`,
       )
       element.focus()
       setCaretOffset(element, from + written.length + 1)
@@ -1236,7 +633,7 @@ export function ComposerEngine({
     if (element === null || element === undefined) return null
     return {
       block: last.id,
-      at: draft.session.blockText(last.id).length,
+      at: blockText(draft.session, last.id).length,
       element,
     }
   }
@@ -1253,20 +650,24 @@ export function ComposerEngine({
     const draft = draftRef.current
     if (draft === null) return
     const session = draft.session
-    const text = session.blockText(block)
-    const ops: Operation[] = [
+    const text = blockText(session, block)
+    const ops: DraftOperation[] = [
       {
-        type: 'text-delete',
+        type: 'text',
         block,
-        at: { index: 0, space: 'utf16' },
-        length: { index: text.length, space: 'utf16' },
+        index: 0,
+        remove: text.length,
+        insert: '',
       },
-      { type: 'block-kind', block, kind: 'code' },
+      {
+        type: 'kind',
+        block,
+        kind: 'code',
+        ...(language === '' ? {} : { attrs: { language } }),
+      },
     ]
-    if (language !== '')
-      ops.push({ type: 'block-attrs', block, attrs: { language } })
     try {
-      session.transact(ops, { group: `fence:${block}` })
+      applyDraftOperations(session, draft.capabilities, ops, `fence:${block}`)
     } catch {
       return
     }
@@ -1285,17 +686,19 @@ export function ComposerEngine({
     const caret = here(draft)
     if (caret === null) return
     const block = caret.block
-    const parent = draft.session.parentOf(block)
-    const index = draft.session.childIds(parent).indexOf(block)
+    const parent = parentOf(draft.session, block)
+    const index = childIds(draft.session, parent).indexOf(block)
     try {
-      draft.session.splitBlock({
+      draft.session.splitBlock(
         block,
-        at: { index: caret.at, space: 'utf16' },
-      })
+        caret.at,
+        newBlockId(),
+        draft.capabilities,
+      )
     } catch {
       return
     }
-    const next = draft.session.childIds(parent)[index + 1]
+    const next = childIds(draft.session, parent)[index + 1]
     if (next === undefined) return
     focusBlock(
       holder.current?.querySelector<HTMLElement>(`[data-block-id="${next}"]`) ??
@@ -1333,9 +736,9 @@ export function ComposerEngine({
       if (event.altKey && event.key === 'ArrowDown') {
         const block = element.dataset.blockId
         if (block !== undefined) {
-          const parent = draft.session.parentOf(block)
-          const index = draft.session.childIds(parent).indexOf(block)
-          const next = draft.session.childIds(parent)[index + 1]
+          const parent = parentOf(draft.session, block)
+          const index = childIds(draft.session, parent).indexOf(block)
+          const next = childIds(draft.session, parent)[index + 1]
           const after =
             next === undefined
               ? null
@@ -1360,7 +763,7 @@ export function ComposerEngine({
     ) {
       const block = element?.dataset.blockId
       const fence =
-        block === undefined ? null : fenceLine(draft.session.blockText(block))
+        block === undefined ? null : fenceLine(blockText(draft.session, block))
       if (block !== undefined && fence !== null) {
         event.preventDefault()
         event.stopPropagation()

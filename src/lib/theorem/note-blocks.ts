@@ -1,8 +1,8 @@
 // SOURCING: lib/blocks/format's parseMarkdown (mdast offsets for each top-level block, the parse the workspace index and splice-markdown use). Hand-rolled: nothing upstream splits a Markdown string into its top-level blocks with the Obsidian `^id` each was written with.
 //
 // A note's top-level blocks as Markdown (NP-MODEL-01, contract "Block
-// identity in the Loro document"). Theorem owns the canonical block tree and
-// its node ids; the UI reads and writes Markdown. A block that is linked to
+// identity in the page"). Theorem owns the canonical page and its block ids;
+// the UI reads and writes Markdown. A block that is linked to
 // carries Obsidian's ` ^id` at the end of its last line, which Theorem keeps
 // as the block's text, or, for a structured block (a list, quote, callout,
 // table, code fence or embed), on its own line after it, as Obsidian writes.

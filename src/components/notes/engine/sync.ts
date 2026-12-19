@@ -1,5 +1,5 @@
-// SOURCING: the sync core's host seam (`src/lib/sync`: `SyncScope`, `SyncState`, the SDK transport in
-// `src/lib/sync/loro`), the account-scoped local store the workbench already opens
+// SOURCING: the sync core's host seam (`src/lib/sync`: `SyncScope`, `SyncState`), the shared Documents v2
+// transport (`src/lib/sync/document-transport`), the account-scoped local store the workbench already opens
 // (`../workbench/layout/checkpoint`'s `createLocalStore`, whose records carry and check the account), the
 // signed-in account (`../workbench/account`'s `accountKey` over `session.bootstrap`) and the Documents v2
 // routes the app's own client serves (`../theorem/client`'s `theorem().documents`).
@@ -12,7 +12,7 @@
 import { bootstrap, theorem } from '@/lib/theorem/client'
 import type { SaveStatus } from '@/lib/theorem/notes'
 import type { SyncScope, SyncState } from '@/lib/sync'
-import type { DocumentRoutes } from '@/lib/sync/loro'
+import type { DocumentRoutes } from '@/lib/sync/document-transport'
 import { accountKey } from '@/lib/workbench/account'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import type { LocalStore } from '@/lib/workbench/layout/checkpoint'
@@ -24,7 +24,10 @@ import type { LocalStore } from '@/lib/workbench/layout/checkpoint'
  * and a sign-out leaves this device's copy under the account it belongs to.
  */
 export function syncDirectory(account: string): string {
-  return `theorem-sync.${account.replace(/[^A-Za-z0-9_-]/g, '_')}`
+  // Automerge page records are scoped apart from the retired Loro records:
+  // the same account and document id must never read or overwrite a Loro
+  // head/segment left on this device.
+  return `theorem-sync-automerge.${account.replace(/[^A-Za-z0-9_-]/g, '_')}`
 }
 
 /**

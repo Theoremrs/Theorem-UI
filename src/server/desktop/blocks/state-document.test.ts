@@ -1,10 +1,11 @@
-// SOURCING: bun:test over the Loro state document (state-document.ts),
+// SOURCING: bun:test over the Automerge state document (state-document.ts),
 // saved to a temporary folder.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { LoroDoc } from 'loro-crdt/base64'
+import * as A from '@automerge/automerge'
+import { workspaceStateCodec } from '#/lib/blocks/state-codec'
 import { closeStateDocument, stateDocument } from './state-document'
 
 const dirs: Array<string> = []
@@ -19,6 +20,13 @@ async function dataDir() {
   return dir
 }
 
+/** The change a view's last edit made, as a replica would push it. */
+function change(doc: A.Doc<Record<string, unknown>>): Uint8Array {
+  const update = A.getLastLocalChange(doc)
+  if (!update) throw new Error('the edit made no change')
+  return update
+}
+
 describe('the workspace state document', () => {
   test('merges updates from two views and passes each on', async () => {
     const dir = await dataDir()
@@ -26,16 +34,20 @@ describe('the workspace state document', () => {
     const heard: Array<Uint8Array> = []
     document.subscribe((update) => heard.push(update))
 
-    const first = new LoroDoc()
-    first.import(document.snapshot())
-    const second = new LoroDoc()
-    second.import(document.snapshot())
-    first.getMap('habits').set('2026-10-21', { read: true })
-    first.commit()
-    second.getMap('habits').set('2026-10-22', { read: false })
-    second.commit()
-    document.apply(first.export({ mode: 'update' }))
-    document.apply(second.export({ mode: 'update' }))
+    const first = workspaceStateCodec.set(
+      A.load(document.snapshot()),
+      'habits',
+      '2026-10-21',
+      { read: true },
+    )
+    const second = workspaceStateCodec.set(
+      A.load(document.snapshot()),
+      'habits',
+      '2026-10-22',
+      { read: false },
+    )
+    document.apply(change(first))
+    document.apply(change(second))
 
     expect(heard).toHaveLength(2)
     expect(document.toJSON()).toEqual({
@@ -47,13 +59,18 @@ describe('the workspace state document', () => {
   test('is saved in the data folder and read back when it opens again', async () => {
     const dir = await dataDir()
     const document = await stateDocument('ws_saved', dir)
-    const view = new LoroDoc()
-    view.getMap('counter').set('n', 3)
-    view.commit()
-    document.apply(view.export({ mode: 'update' }))
+    const view = workspaceStateCodec.set(
+      A.load(document.snapshot()),
+      'counter',
+      'n',
+      3,
+    )
+    document.apply(change(view))
     await closeStateDocument('ws_saved')
 
-    expect(await Bun.file(path.join(dir, 'state.loro')).exists()).toBe(true)
+    expect(await Bun.file(path.join(dir, 'state.automerge')).exists()).toBe(
+      true,
+    )
     const reopened = await stateDocument('ws_saved', dir)
     expect(reopened).not.toBe(document)
     expect(reopened.toJSON()).toEqual({ counter: { n: 3 } })

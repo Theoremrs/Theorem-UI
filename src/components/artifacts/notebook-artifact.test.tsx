@@ -9,7 +9,8 @@ import {
 } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import * as esbuild from 'esbuild-wasm'
-import { LoroDoc } from 'loro-crdt/base64'
+import * as A from '@automerge/automerge'
+import { loadPage, setAttr, setKind } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import * as bundles from '@/lib/blocks/export'
@@ -17,6 +18,7 @@ import { BLOCK_SANDBOX } from '@/lib/blocks/executor'
 import * as hosted from '@/lib/blocks/hosted-app'
 import { inlineFillHeight } from '@/lib/blocks/presentation'
 import { fromBase64 } from '@/lib/blocks/state'
+import { appStateCodec } from '@/lib/blocks/state-codec'
 import { call, serve as serveCall } from '@/lib/blocks/sandbox/protocol'
 import type {
   PageMethods,
@@ -340,15 +342,14 @@ async function savedHead(
     state?: Record<string, Record<string, unknown>>
   } = {},
 ) {
-  const doc = LoroDoc.fromSnapshot(savedArtifactBody(publication))
+  let doc = A.load<Record<string, unknown>>(savedArtifactBody(publication))
   for (const [name, records] of Object.entries(state))
     for (const [id, value] of Object.entries(records))
-      doc.getMap(`app-state:${name}`).set(id, value as never)
-  doc.commit()
+      doc = appStateCodec.set(doc, name, id, value)
   return appDocumentFixture({
     documentId,
     position,
-    canonical: doc.export({ mode: 'snapshot' }),
+    canonical: A.save(doc),
     markdownProjection: `# ${publication.title}`,
   })
 }
@@ -358,9 +359,7 @@ function savedState(head: Awaited<ReturnType<typeof savedHead>>, name: string) {
   const { canonical } = head.saved()
   if (canonical.placement !== 'inline')
     throw new Error('fixture must be inline')
-  return LoroDoc.fromSnapshot(fromBase64(canonical.bytesBase64))
-    .getMap(`app-state:${name}`)
-    .toJSON() as Record<string, unknown>
+  return appStateCodec.read(A.load(fromBase64(canonical.bytesBase64)), name)
 }
 
 test('Copy and Download read the newest revision from its document, and an older one from its message', async () => {
@@ -1122,22 +1121,18 @@ test("a notebook opened from Notes runs as its form from its document's head, ne
 
 test('a note save that meets a revision saved as an App stops instead of filing it as a note', async () => {
   // The note as it was cached, and the same document since saved as a
-  // notebook: one history, so Loro would merge the two.
+  // notebook: one history, so Automerge would merge the two.
   const typed = encodeNote('Rents')
-  const doc = LoroDoc.fromSnapshot(typed)
-  const [block] = doc
-    .getTree('blocks')
-    .getNodes()
-    .filter(
-      (node) => doc.getMap(`attrs:${node.id}`).get('kind') === 'paragraph',
-    )
-  doc.getMap(`attrs:${block!.id}`).set('artifactForm', 'observable')
-  doc.getText(`text:${block!.id}`).update(JSON.stringify(RENTS_HEAD))
-  doc.commit()
+  const doc = A.change(loadPage(typed, 'notebook'), (page) => {
+    const id = Object.keys(page.blocks)[0]!
+    setKind(page, id, 'code')
+    setAttr(page, id, 'language', 'observable')
+    A.updateText(page, ['blocks', id, 'richText'], JSON.stringify(RENTS_HEAD))
+  })
   const head = await appDocumentFixture({
     documentId: 'rents-retagged',
     position: 2,
-    canonical: doc.export({ mode: 'snapshot' }),
+    canonical: A.save(doc),
   })
   // A note body saves through Files, and Theorem's Files write refuses an
   // App: the document is listed, but a write to it is a 409.

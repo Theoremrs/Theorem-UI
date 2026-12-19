@@ -1,17 +1,19 @@
-// SOURCING: loro-crdt (one LoroDoc per workspace; each `state("name")`
-// collection is a LoroMap in it, so edits from several views, and later
-// several devices, merge), the platform fetch and EventSource for the routes
-// in docs/desktop/workspace-routes.md. Base64 for the event stream is
-// btoa/atob over the bytes.
-import { LoroDoc } from 'loro-crdt/base64'
+// SOURCING: @automerge/automerge (one Automerge document per workspace; each
+// `state("name")` collection is a set of entries in it, so edits from several
+// views, and later several devices, merge), the platform fetch and EventSource
+// for the routes in docs/desktop/workspace-routes.md. Base64 for the event
+// stream is btoa/atob over the bytes.
+import * as A from '@automerge/automerge'
 import type { WorkspaceId } from '@/lib/workspace/types'
 import type { StateCollections } from './bridge'
+import type { StateCodec, StateDoc } from './state-codec'
+import { workspaceStateCodec } from './state-codec'
 
 /** How a replica reaches the workspace's copy of the state document. */
 export interface StateTransport {
-  /** The whole document, or null when there is none yet. */
+  /** The whole Automerge document, or null when there is none yet. */
   load: () => Promise<Uint8Array | null>
-  /** Sends a local change. */
+  /** Sends one local Automerge change. */
   push: (update: Uint8Array) => Promise<void>
   /**
    * Calls `onUpdate` with every change made elsewhere, and `onResync` when
@@ -30,7 +32,7 @@ type Listener = (value: Record<string, unknown>) => void
  * changes go to the workspace's document, and its changes come back.
  */
 export class StateReplica implements StateCollections {
-  readonly doc = new LoroDoc()
+  doc: StateDoc = A.init()
   /**
    * Resolves once the workspace's document has been loaded, and rejects if it
    * could not be read or opened (the failure is logged either way).
@@ -40,15 +42,10 @@ export class StateReplica implements StateCollections {
   private readonly seen = new Map<string, string>()
   private readonly stop: Array<() => void> = []
 
-  constructor(private readonly transport: StateTransport) {
-    this.stop.push(this.doc.subscribe(() => this.notify()))
-    this.stop.push(
-      this.doc.subscribeLocalUpdates((update) => {
-        transport.push(update).catch((error: unknown) => {
-          console.error('[blocks] saving block state failed', error)
-        })
-      }),
-    )
+  constructor(
+    private readonly transport: StateTransport,
+    private readonly codec: StateCodec = workspaceStateCodec,
+  ) {
     this.stop.push(
       transport.subscribe(
         (update) => this.applyRemote(update),
@@ -69,7 +66,8 @@ export class StateReplica implements StateCollections {
    */
   private applyRemote(update: Uint8Array): void {
     try {
-      this.doc.import(update)
+      this.doc = A.loadIncremental(this.doc, update)
+      this.notify()
     } catch (error) {
       console.error('[blocks] merging a remote change failed', error)
       this.resync()
@@ -86,7 +84,9 @@ export class StateReplica implements StateCollections {
   private async load(): Promise<void> {
     try {
       const snapshot = await this.transport.load()
-      if (snapshot) this.doc.import(snapshot)
+      if (snapshot && snapshot.length > 0)
+        this.doc = A.loadIncremental(this.doc, snapshot)
+      this.notify()
     } catch (error) {
       console.error('[blocks] loading block state failed', error)
       throw error
@@ -103,17 +103,28 @@ export class StateReplica implements StateCollections {
     }
   }
 
+  /** Sends the change the last local edit made, if it made one. */
+  private pushLocal(): void {
+    const change = A.getLastLocalChange(this.doc)
+    if (!change) return
+    this.transport.push(change).catch((error: unknown) => {
+      console.error('[blocks] saving block state failed', error)
+    })
+  }
+
   snapshot = (name: string): Record<string, unknown> =>
-    this.doc.getMap(name).toJSON() as Record<string, unknown>
+    this.codec.read(this.doc, name)
 
   set = (name: string, key: string, value: unknown): void => {
-    this.doc.getMap(name).set(key, value as never)
-    this.doc.commit()
+    this.doc = this.codec.set(this.doc, name, key, value)
+    this.pushLocal()
+    this.notify()
   }
 
   delete = (name: string, key: string): void => {
-    this.doc.getMap(name).delete(key)
-    this.doc.commit()
+    this.doc = this.codec.delete(this.doc, name, key)
+    this.pushLocal()
+    this.notify()
   }
 
   subscribe = (name: string, listener: Listener): (() => void) => {
