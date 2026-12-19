@@ -529,6 +529,14 @@ pub fn registry() -> Registry {
                 Focus,
             )
             .key("Mod+Alt+F8", KeyScope::Global),
+            // Around a pane's tabs without a pointer, and closing the one in
+            // front. Closing ends the view, never what it shows: a draft stays
+            // with its document and a session goes on.
+            ActionDescriptor::new("panel.next", "Show the next tab of this pane", Focus)
+                .key("Mod+Alt+O", KeyScope::Global),
+            ActionDescriptor::new("panel.previous", "Show the previous tab of this pane", Focus),
+            ActionDescriptor::new("panel.close", "Close this view", Focus)
+                .key("Mod+Alt+X", KeyScope::Global),
             // The person's own name for a tab, kept with the layout.
             // No chord: every free one is a key some terminal program wants.
             ActionDescriptor::new("panel.rename", "Rename this tab", Focus),

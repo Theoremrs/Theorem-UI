@@ -211,6 +211,15 @@ impl Dock {
     /// whether strips carry pane controls. The arrangement is untouched, so
     /// the next solve lays the same tree out with the new seams.
     pub fn set_chrome(&mut self, gutter_cols: u16, gutter_rows: u16, pane_controls: bool) {
+        let before = (
+            self.cfg.gutter_cols,
+            self.cfg.gutter_rows,
+            self.cfg.pane_controls,
+        );
+        // A host sets this on every frame; only a change moves the strips.
+        if before != (gutter_cols, gutter_rows, pane_controls) {
+            self.close_latch = None;
+        }
         self.cfg.gutter_cols = gutter_cols;
         self.cfg.gutter_rows = gutter_rows;
         self.cfg.pane_controls = pane_controls;
@@ -411,6 +420,7 @@ impl Dock {
         role: Option<Role>,
     ) -> Result<GroupId, DockError> {
         let id = self.split_group(group, side, role)?;
+        self.close_latch = None;
         if let Some(g) = self.groups.get_mut(&id) {
             g.keep_empty = true;
         }
@@ -727,13 +737,18 @@ impl Dock {
         if self.groups.values().filter(|g| !g.hidden).count() == 1 {
             return Err(DockError::LastVisibleGroup);
         }
+        self.close_latch = None;
         self.groups.get_mut(&group).expect("checked").hidden = true;
         self.prune();
         Ok(())
     }
 
     pub fn show_group(&mut self, group: GroupId) -> Result<(), DockError> {
-        self.group_mut(group)?.hidden = false;
+        let group = self.group_mut(group)?;
+        if group.hidden {
+            group.hidden = false;
+            self.close_latch = None;
+        }
         Ok(())
     }
 
@@ -743,13 +758,16 @@ impl Dock {
         if self.group_ref(group)?.hidden {
             return Err(DockError::GroupHidden(group));
         }
+        self.close_latch = None;
         self.drawer = Some(group);
         self.layout.focus_pane(group);
         Ok(())
     }
 
     pub fn close_drawer(&mut self) {
-        self.drawer = None;
+        if self.drawer.take().is_some() {
+            self.close_latch = None;
+        }
     }
 
     // --- focus and resize, which need geometry ---

@@ -8,7 +8,8 @@ use theorem_workbench_core::ids::{ActionId, Actor, PanelInstanceId};
 use theorem_workbench_core::keys::{KeyTable, Overrides, Platform};
 use theorem_workbench_core::registry::Capabilities;
 use theorem_workbench_core::{
-    Button, Model, Msg, PanelFactories, Pointer, PointerKind, TabDrop, builtin, update,
+    Button, DockMsg, Model, Msg, Notice, PanelFactories, Pointer, PointerKind, TabDrop, builtin,
+    update,
 };
 use theorem_workbench_dock::{
     CellMetrics, Dock, DockConfig, GroupId, NavDirection, OpenAt, PanelId, PanelKind, Preset, Tab,
@@ -221,6 +222,55 @@ fn naming_a_tab_by_its_action_and_an_empty_name_gives_its_own_title_back() {
     assert_eq!(label(&m, focused.as_str()), own);
     let doc = m.document().to_string();
     assert!(!doc.contains("\"name\":\"mine\""), "{doc}");
+}
+
+// ---- T05a, A35: a pane's tabs without a pointer ---------------------------
+
+fn act(m: &mut Model, id: &str) {
+    update(
+        m,
+        Msg::Action {
+            id: ActionId::new(id),
+            actor: Actor::Human,
+        },
+    );
+}
+
+fn focused(m: &Model) -> String {
+    m.focus().panel.expect("a focused tab").as_str().to_owned()
+}
+
+fn chord(m: &mut Model, c: char) {
+    update(m, Msg::Key(KeyInput::new(c, Mods::CTRL | Mods::ALT)));
+}
+
+#[test]
+fn the_tabs_of_a_pane_are_reached_and_closed_without_a_pointer() {
+    let (mut m, main, _) = composed();
+    update(
+        &mut m,
+        Msg::Dock(DockMsg::FocusPanel(PanelInstanceId::new("a"))),
+    );
+    chord(&mut m, 'o');
+    assert_eq!(focused(&m), "b");
+    chord(&mut m, 'o');
+    assert_eq!(focused(&m), "a", "around the end");
+    act(&mut m, "panel.previous");
+    assert_eq!(focused(&m), "b", "and back around it");
+
+    chord(&mut m, 'x');
+    let left: Vec<_> = m.dock().group(main).unwrap().tabs().to_vec();
+    assert_eq!(left.len(), 1, "only the view in front closed");
+    assert_eq!(left[0].panel.0, "a");
+    assert_eq!(focused(&m), "a");
+
+    while m.take_notice().is_some() {}
+    chord(&mut m, 'o');
+    assert_eq!(focused(&m), "a");
+    assert!(
+        matches!(m.take_notice(), Some(Notice::Refused(_))),
+        "it says there is no other tab"
+    );
 }
 
 // ---- §5.4, §8: a pane's and the workspace's terminal appearance ----------

@@ -180,6 +180,9 @@ impl Model {
             "panel.rename" => target
                 .is_none()
                 .then(|| "Focus a tab to name it first.".to_owned()),
+            "panel.close" => self.view_to_close(target).err(),
+            "panel.next" => self.tab_beside(target, 1).err(),
+            "panel.previous" => self.tab_beside(target, -1).err(),
             _ => self
                 .external(ExternalProgram::from_action(id)?, target)
                 .err(),

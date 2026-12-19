@@ -75,6 +75,10 @@ pub enum Notice {
     Overflow {
         dropped: u32,
     },
+    /// A view with unsaved edits was closed. Its document keeps them.
+    ClosedUnsaved {
+        title: String,
+    },
     /// What a saved arrangement did or could not do.
     Arrangement(crate::arrangement::ArrangementNotice),
 }

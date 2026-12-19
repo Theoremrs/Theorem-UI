@@ -373,4 +373,29 @@ fn layout_and_tab_mutations_clear_active_close_latch() {
     arm(&mut d);
     d.move_tab(&pid("m2"), r.tools, None).unwrap();
     assert!(d.close_latch().is_none(), "move_tab clears close_latch");
+
+    // What moves the strips without touching a tab.
+    arm(&mut d);
+    d.hide_group(r.tools).unwrap();
+    assert!(d.close_latch().is_none(), "hide_group clears close_latch");
+    arm(&mut d);
+    d.hide_group(r.tools).unwrap();
+    assert!(d.close_latch().is_some(), "it is hidden already");
+    d.show_group(r.tools).unwrap();
+    assert!(d.close_latch().is_none(), "show_group clears close_latch");
+    arm(&mut d);
+    d.open_drawer(r.tools).unwrap();
+    assert!(d.close_latch().is_none(), "open_drawer clears close_latch");
+    arm(&mut d);
+    d.close_drawer();
+    assert!(d.close_latch().is_none(), "close_drawer clears close_latch");
+    arm(&mut d);
+    let cfg = DockConfig::default();
+    d.set_chrome(cfg.gutter_cols, cfg.gutter_rows, cfg.pane_controls);
+    assert!(d.close_latch().is_some(), "the same chrome moves nothing");
+    d.set_chrome(cfg.gutter_cols + 1, cfg.gutter_rows, cfg.pane_controls);
+    assert!(d.close_latch().is_none(), "set_chrome clears close_latch");
+    arm(&mut d);
+    d.split_empty(r.main, NavDirection::Down, None).unwrap();
+    assert!(d.close_latch().is_none(), "split_empty clears close_latch");
 }

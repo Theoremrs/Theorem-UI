@@ -122,6 +122,10 @@ pub(crate) fn describe(notice: &Notice) -> Option<(String, NoticeSeverity)> {
             Warning,
         ),
         Notice::Overflow { dropped } => (format!("{dropped} notices were missed."), Info),
+        Notice::ClosedUnsaved { title } => (
+            format!("Closed {title}. Its unsaved edits are kept."),
+            Info,
+        ),
         Notice::Arrangement(told) => return describe_arrangement(told),
     })
 }

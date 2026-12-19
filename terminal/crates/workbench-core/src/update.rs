@@ -2067,20 +2067,57 @@ impl Model {
         }
     }
 
+    /// The tab a command about "this" tab means: `on`, else the focused one,
+    /// and while the picker has the keyboard the one focused before it.
+    fn tab_meant(&self, on: Option<PanelInstanceId>) -> Option<PanelInstanceId> {
+        on.or_else(|| {
+            self.focus_owner()
+                .filter(|id| !self.is_picker_panel(id))
+                .or_else(|| self.before_picker.clone())
+        })
+        .filter(|id| self.dock.tab_title(&Self::dock_id(id)).is_some())
+    }
+
+    /// What "Close this view" closes, or why there is nothing to close.
+    pub(crate) fn view_to_close(
+        &self,
+        meant: Option<&PanelInstanceId>,
+    ) -> Result<PanelInstanceId, String> {
+        meant
+            .filter(|id| !self.is_picker_panel(id))
+            .cloned()
+            .ok_or_else(|| "Focus a view to close it first.".to_owned())
+    }
+
+    /// The tab `step` places after `meant` in its pane, around the end, or why
+    /// there is none.
+    pub(crate) fn tab_beside(
+        &self,
+        meant: Option<&PanelInstanceId>,
+        step: isize,
+    ) -> Result<PanelInstanceId, String> {
+        let only = || "This pane has no other tab.".to_owned();
+        let meant = Self::dock_id(meant.ok_or_else(only)?);
+        let tabs = self
+            .dock
+            .find_panel(&meant)
+            .and_then(|group| self.dock.group(group))
+            .map(dock::Group::tabs)
+            .unwrap_or_default();
+        let at = tabs.iter().position(|tab| tab.panel == meant).ok_or_else(only)?;
+        let to = (at as isize + step).rem_euclid(tabs.len() as isize) as usize;
+        if to == at {
+            return Err(only());
+        }
+        Ok(PanelInstanceId::new(tabs[to].panel.0.clone()))
+    }
+
     /// `panel.rename`: the name entry for the focused panel's tab (or `on`'s),
     /// starting from what the tab shows.
     fn name_tab(&mut self, on: Option<PanelInstanceId>) -> Vec<Effect> {
         // Any tab the dock holds may be named, a placeholder's too; the
         // picker's own tab is not one a person keeps.
-        let target = on
-            .or_else(|| {
-                self.focus_owner()
-                    .filter(|id| !self.is_picker_panel(id))
-                    .or_else(|| self.before_picker.clone())
-            })
-            .filter(|id| !self.is_picker_panel(id))
-            .filter(|id| self.dock.tab_title(&Self::dock_id(id)).is_some());
-        let Some(id) = target else {
+        let Some(id) = self.tab_meant(on).filter(|id| !self.is_picker_panel(id)) else {
             return self.refuse("Focus a tab to name it first.");
         };
         let registered = self
@@ -2252,6 +2289,7 @@ impl Model {
             return vec![];
         };
         let was_picker = entry.kind.as_str() == PICKER_KIND;
+        let unsaved = entry.panel.tab_label().filter(|label| label.modified);
         if self.capture.as_ref() == Some(id) {
             self.capture = None;
         }
@@ -2282,6 +2320,9 @@ impl Model {
         // A document nobody has open any more keeps no local state.
         if last_view {
             self.retained.forget_local(&resource);
+            if let Some(label) = unsaved.filter(|_| !destroy) {
+                self.notify(Notice::ClosedUnsaved { title: label.title });
+            }
         }
         self.dirty = true;
         let effects = out.effects;
@@ -2444,6 +2485,22 @@ impl Model {
                 return self.presentation_action(id, on);
             }
             ("panel", "rename") => return self.name_tab(on),
+            ("panel", "close") => {
+                return match self.view_to_close(self.tab_meant(on).as_ref()) {
+                    Ok(id) => self.on_dock(DockMsg::ClosePanel(id)),
+                    Err(reason) => self.refuse(reason),
+                };
+            }
+            ("panel", to @ ("next" | "previous")) => {
+                let step = if to == "next" { 1 } else { -1 };
+                match self.tab_beside(self.tab_meant(on).as_ref(), step) {
+                    Ok(id) => {
+                        self.rest_picker_for_focus(&id);
+                        return self.on_dock(DockMsg::FocusPanel(id));
+                    }
+                    Err(reason) => return self.refuse(reason),
+                }
+            }
             ("panel", "appearance") => {
                 let panel =
                     on.or_else(|| self.focus_owner().filter(|id| !self.is_picker_panel(id)));
