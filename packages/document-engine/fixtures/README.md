@@ -5,7 +5,11 @@ hand-written roster. It is `theorem-block-registry`'s `BlockRegistry::registrati
 inside the envelope the native route serves it in (`schema`, `origin`), taken from
 **Theorem @ `f2fc6e5c7c`** (X2b, the commit that added the route) and refreshed
 for the reference-mark declaration (decision D, `STAGE-4-GRAPH.md`): every prose
-kind now declares `reference` as a valued mark with `expand: none`.
+kind now declares `reference` as a valued mark with `expand: none`. Refreshed
+again (2026-12-16) from **Theorem @ `fde54db68`** (the nteract consolidation
+branch) for the three projection kinds the route now serves, `transclusion`,
+`collection_view` and `artifact`: 17 kinds, 10 toolbox rows. The 14 earlier
+kinds are byte-unchanged.
 
 Regenerate it after the roster changes:
 

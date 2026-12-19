@@ -21,6 +21,10 @@
     "packages/automerge-editorjs",
     // Editorcn's Editor.js controls: MIT, Theorem-independent, `tsc --noEmit` in packages/editorjs-cn.
     "packages/editorjs-cn",
+    // Pinned BSD-3-Clause upstream extraction (nteract/nteract
+    // 29fbe1dd35157de90f42d44e840a5c17353dc021); checked verbatim via
+    // `tsc -p packages/output-frame/tsconfig.json --noEmit`.
+    "packages/output-frame",
     // Isolated luma.gl 10.0.0 closure builder with its own package.json/bun.lock;
     // the app consumes its prebuilt closure at packages/luma-v10/dist/.
     "packages/luma-v10"
@@ -44,6 +48,8 @@
       "editorjs-cn": ["./packages/editorjs-cn/src/index.ts"],
       "editorjs-cn/controller": ["./packages/editorjs-cn/src/controller/index.ts"],
       "editorjs-cn/react": ["./packages/editorjs-cn/src/react/index.ts"],
+      "@nteract/output-frame": ["./packages/output-frame/dist/host"],
+      "@nteract/output-frame/*": ["./packages/output-frame/dist/*"],
       "@theorem/annotate": ["./src/lib/blocks/annotate/index.ts"],
       "@theorem/ascii": ["./src/lib/blocks/ascii/index.ts"],
       "@theorem/cables": ["./src/lib/blocks/cables/index.ts"],

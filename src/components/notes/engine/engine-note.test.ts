@@ -1,11 +1,20 @@
-// SOURCING: `isEditableNote` (lib/theorem/note-canonical: the one-paragraph
-// layout a note's Markdown is written into) over the note the document read
-// returned, and a canonical block tree (engine-note.ts: the rule).
+// SOURCING: the note the document read returned (`Note.canonical`: the
+// `automerge/1` page bytes) and the one rule for which editor opens it
+// (engine-note.ts). An ordinary note is a page and always opens in the block
+// editor; a saved artifact, a legacy read-only document and an agent-encoded
+// note keep their own paths.
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt/base64'
-import { encodeNote } from '@/lib/theorem/note-canonical'
+import { createPage, PageSession } from '@theorem/automerge-editorjs'
 import type { Note } from '@/lib/theorem/notes'
 import { isEngineNote } from './engine-note'
+
+function page(): Uint8Array {
+  const session = new PageSession(createPage('note'))
+  session.createBlock('body', { kind: 'paragraph', text: 'Body' }, null, {
+    at: 'last',
+  })
+  return session.save()
+}
 
 function note(overrides: Partial<Note> = {}): Note {
   return {
@@ -14,7 +23,7 @@ function note(overrides: Partial<Note> = {}): Note {
     markdown: 'Body',
     savedMarkdown: 'Body',
     revision: { position: 1, contentDigest: 'digest' },
-    canonical: encodeNote('Body'),
+    canonical: page(),
     documentKind: 'authored',
     editable: true,
     origin: {
@@ -27,36 +36,16 @@ function note(overrides: Partial<Note> = {}): Note {
   }
 }
 
-/** A block tree: two blocks, which no one-paragraph note is. */
-function blockTree(): Uint8Array {
-  const doc = new LoroDoc()
-  const tree = doc.getTree('blocks')
-  const heading = tree.createNode()
-  doc.getMap(`attrs:${heading.id}`).set('kind', 'heading')
-  doc.getText(`text:${heading.id}`).insert(0, 'Title')
-  const body = tree.createNode()
-  doc.getMap(`attrs:${body.id}`).set('kind', 'paragraph')
-  doc.getText(`text:${body.id}`).insert(0, 'Body')
-  doc.commit()
-  return doc.export({ mode: 'snapshot' })
-}
-
 describe('which editor a note opens in', () => {
-  test('a one-paragraph note stays with the Markdown editor', () => {
-    expect(isEngineNote(note())).toBe(false)
+  test('an ordinary note always opens in the block editor', () => {
+    expect(isEngineNote(note())).toBe(true)
   })
 
-  test('a block tree opens in the block engine', () => {
-    expect(isEngineNote(note({ canonical: blockTree() }))).toBe(true)
+  test('a note Theorem would refuse a write to keeps no block editor', () => {
+    expect(isEngineNote(note({ editable: false }))).toBe(false)
   })
 
-  test('a note Theorem would refuse a write to keeps no editor', () => {
-    expect(
-      isEngineNote(note({ canonical: blockTree(), editable: false })),
-    ).toBe(false)
-  })
-
-  test('a document held as an artifact keeps the Markdown editor', () => {
+  test('a document held as an artifact keeps its own path', () => {
     expect(isEngineNote(note({ canonical: undefined }))).toBe(false)
   })
 })

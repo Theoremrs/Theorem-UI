@@ -161,6 +161,51 @@ if (bin === undefined) {
     { rust: converted, js: summary(conv.doc) },
   )
 
+  // 3c. A composer's operations: a Markdown shortcut as one batch, split and join (a heading's level, a
+  // checklist's ticks, marks, children moved up), a refused batch rolled back, and undo and redo through text
+  // an undo put back.
+  {
+    const comp = new PageSession(loadPage(rustBytes, 'js-composer'))
+    const compStart = comp.heads()
+    comp.insertText('a', 0, '# ')
+    comp.closeGroup()
+    comp.batch('markdown heading', (tx) => {
+      tx.deleteText('a', 0, 2)
+      tx.changeKind('a', 'heading', caps, { level: 1 })
+    })
+    comp.undo() // the shortcut
+    comp.undo() // the typing, through the characters the first undo put back
+    comp.redo()
+    comp.redo()
+    comp.splitBlock('b', blockView(comp.doc, 'b').text.indexOf('world'), 's1', caps, {
+      kind: 'heading',
+      attrs: { level: 2 },
+    })
+    comp.createBlock('todo', { kind: 'checklist', text: 'one\ntwo\nthree' }, null, { at: 'last' })
+    comp.setChecked('todo', [true, false, true])
+    comp.splitBlock('todo', 'one\n'.length, 'todo2', caps, { kind: 'checklist' })
+    comp.joinBlocks('todo2', 'todo', caps)
+    comp.joinBlocks('b', 'h', caps) // b's child c moves to b's place
+    comp.undo()
+    comp.redo()
+    let refused = false
+    try {
+      comp.batch('refused', (tx) => {
+        tx.insertText('h', 0, 'x ')
+        tx.changeKind('h', 'paragraph', caps, { level: 'not a level' })
+      })
+    } catch {
+      refused = true
+    }
+    const composed = admit(rustBytes, [comp.exportSince(compStart)])
+    check(
+      'js-to-rust.composer',
+      'JS composer operations (a batched Markdown shortcut undone and redone through restored text, split to a heading with an Int level, checklist split and join keeping ticks, a join moving children up, a refused batch rolled back) are admitted by PageDoc::admit to the state JS holds',
+      refused && composed.ok && same(composed.summary, summary(comp.doc)),
+      { refused, rust: composed, js: summary(comp.doc) },
+    )
+  }
+
   // 4. Concurrent moves from two JS peers, merged in JS, admitted in Rust.
   const p1 = new PageSession(loadPage(rustBytes, 'js-one'))
   const p2 = new PageSession(loadPage(rustBytes, 'js-two'))

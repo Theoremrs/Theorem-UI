@@ -81,6 +81,9 @@ export function toHtml(text: string, marks: readonly MarkSpan[]): string {
       escapeText(text.slice(start, end)) +
       [...active].reverse().map((mark) => close(mark.name)).join('')
   }
+  // A last line break needs one more <br> to show, and `fromElement` reads a trailing unmarked <br> as
+  // Editor.js's placeholder, not a line: without this, text ending in a newline would lose it when read back.
+  if (text.endsWith('\n')) html += '<br>'
   return html
 }
 
@@ -220,3 +223,95 @@ export function textEdit(from: string, to: string): { index: number; remove: num
 }
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff
+
+/*
+ * Lists and checklists. The page keeps a list's items as the lines of the block's text (the Loro
+ * session's storage, `theorem-doc-session` `blocks.rs`), so a mark sits on the line it was made on, and a
+ * checklist's per-line flags in its `checked` attribute. In the editor each line is one `<li>`.
+ */
+
+/** The `<li>` markup for a list's text. `flags` (a checklist's) adds each line's check box. */
+export function itemsHtml(text: string, marks: readonly MarkSpan[], flags: readonly boolean[] | null): string {
+  const lines = text.length === 0 ? [''] : text.split('\n')
+  let start = 0
+  let html = ''
+  lines.forEach((line, index) => {
+    const end = start + line.length
+    const inLine = marks
+      .filter((mark) => mark.start < end && mark.end > start)
+      .map((mark) => ({ ...mark, start: Math.max(mark.start, start) - start, end: Math.min(mark.end, end) - start }))
+    const body = line.length === 0 ? '<br>' : toHtml(line, inLine)
+    if (flags === null) html += `<li>${body}</li>`
+    else {
+      const checked = flags[index] === true
+      html +=
+        `<li data-checked="${checked}"><span class="page-check" contenteditable="false" role="checkbox" ` +
+        `aria-checked="${checked}"></span>${body}</li>`
+    }
+    start = end + 1
+  })
+  return html
+}
+
+export interface ParsedItems extends ParsedText {
+  /** Each line's flag, read from `data-checked` (false when absent). */
+  flags: boolean[]
+  /** Whether the markup is what `itemsHtml` would draw: one `<li>` per line, each with its check box. */
+  canonical: boolean
+}
+
+/**
+ * Read a list's `<li>`s back to the page's lines, marks and flags. Content outside any `<li>` (a browser
+ * can leave some there) is a line of its own. A mark that runs to a line's end and on from the next
+ * line's start covers the line break between them, so a mark drawn across lines reads back as one.
+ */
+export function fromItems(root: Node, checklist: boolean): ParsedItems {
+  const lines: ParsedText[] = []
+  const flags: boolean[] = []
+  let canonical = true
+  let loose: Node[] = []
+  const takeLoose = () => {
+    if (loose.length === 0) return
+    const holder = (root.ownerDocument ?? document).createElement('div')
+    for (const node of loose) holder.append(node.cloneNode(true))
+    const parsed = fromElement(holder)
+    if (parsed.text.length > 0 || loose.some((node) => node.nodeType === 1)) {
+      lines.push(parsed)
+      flags.push(false)
+      canonical = false
+    }
+    loose = []
+  }
+  root.childNodes.forEach((node) => {
+    if (node.nodeType === 1 && (node as Element).tagName === 'LI') {
+      takeLoose()
+      const item = node as HTMLElement
+      lines.push(fromElement(item))
+      // A checklist item's flag is its box's; an item without one (a browser split it off) is unchecked.
+      const box = checklist ? item.querySelector<HTMLElement>(':scope > .page-check') : null
+      flags.push(box?.getAttribute('aria-checked') === 'true')
+      if (checklist && box === null) canonical = false
+    } else if (node.nodeType === 3 && (node.nodeValue ?? '').trim() === '') {
+      // Whitespace between items is markup, not text.
+    } else {
+      loose.push(node)
+    }
+  })
+  takeLoose()
+  let text = ''
+  const runs: MarkSpan[] = []
+  lines.forEach((line, index) => {
+    if (index > 0) text += '\n'
+    const offset = text.length
+    for (const mark of line.marks) {
+      const shifted = { ...mark, start: mark.start + offset, end: mark.end + offset }
+      const previous = runs.find(
+        (run) => run.name === mark.name && run.value === mark.value && run.end === offset - 1 && mark.start === 0,
+      )
+      if (previous !== undefined) previous.end = shifted.end
+      else runs.push(shifted)
+    }
+    text += line.text
+  })
+  return { text, marks: normalize(runs), flags, canonical }
+}

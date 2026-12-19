@@ -1,14 +1,49 @@
-// SOURCING: bun:test over loro-crdt, checking the note layout Theorem Documents v2 stores
+// SOURCING: bun:test over @automerge/automerge, checking the page layouts
+// Theorem Documents v2 stores: an ordinary note's paragraph and an App's code
+// block plus appState.
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt/base64'
+import * as A from '@automerge/automerge'
+import { createBlock, createPage } from '@theorem/automerge-editorjs'
+import type { PageRoot } from '@theorem/automerge-editorjs'
 import {
   contentDigest,
+  encodeAppPage,
   encodeNote,
   isEditableNote,
   mergeText,
+  noteAttribute,
   noteMarkdown,
+  readAppPage,
+  reviseAppSource,
   reviseNote,
 } from './note-canonical'
+
+type AppDoc = PageRoot & {
+  appState?: Record<string, Record<string, unknown>>
+}
+
+function pageWith(
+  blocks: Array<{
+    kind: string
+    text: string
+    attrs?: Record<string, unknown>
+  }>,
+) {
+  const page = createPage('test')
+  return A.save(
+    A.change(page, (draft) => {
+      for (const [index, block] of blocks.entries()) {
+        createBlock(
+          draft,
+          `b${index}`,
+          { kind: block.kind, text: block.text, attrs: block.attrs ?? {} },
+          null,
+          { at: 'last' },
+        )
+      }
+    }),
+  )
+}
 
 describe('note canonical snapshots', () => {
   test('encode and read back', () => {
@@ -21,10 +56,10 @@ describe('note canonical snapshots', () => {
     const first = encodeNote('one')
     const second = reviseNote(first, 'one two')
     expect(noteMarkdown(second)).toBe('one two')
-    const before = LoroDoc.fromSnapshot(first).oplogVersion()
-    const after = LoroDoc.fromSnapshot(second)
-    // The new snapshot contains every operation of the old one.
-    expect(after.oplogVersion().compare(before)).toBe(1)
+    const before = A.getHeads(A.load(first))
+    const after = A.load(second)
+    // The new snapshot contains every change of the old one.
+    expect(A.hasHeads(after, before)).toBe(true)
   })
 
   test('concurrent edits on one base merge instead of overwriting', () => {
@@ -46,27 +81,47 @@ describe('note canonical snapshots', () => {
   })
 
   test('layouts with more than one block are not editable notes', () => {
-    const doc = new LoroDoc()
-    const root = doc.getTree('blocks').createNode()
-    for (const text of ['first', 'second']) {
-      const block = root.createNode()
-      doc.getMap(`attrs:${block.id}`).set('kind', 'paragraph')
-      doc.getText(`text:${block.id}`).insert(0, text)
-    }
-    doc.commit()
-    const canonical = doc.export({ mode: 'snapshot' })
+    const canonical = pageWith([
+      { kind: 'paragraph', text: 'first' },
+      { kind: 'paragraph', text: 'second' },
+    ])
     expect(isEditableNote(canonical)).toBe(false)
     expect(noteMarkdown(canonical)).toBeUndefined()
     expect(() => reviseNote(canonical, 'flattened')).toThrow()
   })
 
   test('a single block of another kind is not an editable note', () => {
-    const doc = new LoroDoc()
-    const block = doc.getTree('blocks').createNode().createNode()
-    doc.getMap(`attrs:${block.id}`).set('kind', 'heading')
-    doc.getText(`text:${block.id}`).insert(0, 'Title')
-    doc.commit()
-    expect(isEditableNote(doc.export({ mode: 'snapshot' }))).toBe(false)
+    const canonical = pageWith([{ kind: 'heading', text: 'Title' }])
+    expect(isEditableNote(canonical)).toBe(false)
+    expect(noteMarkdown(canonical)).toBeUndefined()
+  })
+
+  test('an App page is a code block with its form and state', () => {
+    const canonical = encodeAppPage('{"form":"openui"}', 'openui')
+    expect(readAppPage(canonical)).toMatchObject({
+      source: '{"form":"openui"}',
+      form: 'openui',
+    })
+    expect(noteAttribute(canonical, 'artifactForm')).toBe('openui')
+    expect(noteMarkdown(canonical)).toBe('{"form":"openui"}')
+    expect(isEditableNote(canonical)).toBe(false)
+    const doc = A.load<AppDoc>(canonical)
+    expect(doc.appState).toEqual({})
+  })
+
+  test('revising an App source keeps its state and history', () => {
+    const first = encodeAppPage('<p>one</p>', 'html-app')
+    const withState = A.save(
+      A.change(A.load<AppDoc>(first), (draft) => {
+        draft.appState = { board: { cell: 1 } }
+      }),
+    )
+    const second = reviseAppSource(withState, '<p>two</p>')
+    expect(readAppPage(second)?.source).toBe('<p>two</p>')
+    expect(A.load<AppDoc>(second).appState).toEqual({
+      board: { cell: 1 },
+    })
+    expect(A.hasHeads(A.load(second), A.getHeads(A.load(first)))).toBe(true)
   })
 
   test('digest is sha256 over the exact bytes', async () => {

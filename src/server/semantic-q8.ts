@@ -1,5 +1,5 @@
 // SOURCING: the pinned file table in vendor/semantic-q8/lock.json; Nitro's
-// lazy server routes as in files-proxy.ts.
+// lazy server routes as in api-proxy.ts.
 //
 // Serves the browser Q8 producer's model files at
 // /semantic/q8/v1/models/<repository>/<file>, same-origin, and nothing else.

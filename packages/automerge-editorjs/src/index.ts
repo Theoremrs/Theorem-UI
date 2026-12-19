@@ -5,6 +5,8 @@ export {
   PAGE_SCHEMA_VERSION,
   actorFor,
   blockView,
+  CHECKED_ATTR,
+  checkedFlags,
   createBlock,
   createPage,
   editText,
@@ -34,13 +36,49 @@ export {
   PageSession,
   decodeHeads,
   encodeHeads,
+  type CursorAnchor,
   type Origin,
   type PageChange,
 } from './session.ts'
-export { fromElement, markEdits, normalize, textEdit, toHtml, type MarkEdit, type ParsedText } from './html.ts'
-export { HeadingTool, UnknownBlockTool, toolFor } from './tools.ts'
 export {
+  SURFACE_ATTRIBUTE,
+  attachPageSurface,
+  textOfData,
+  type PageTextSurface,
+  type SurfaceText,
+} from './surface.ts'
+export {
+  fromElement,
+  fromItems,
+  itemsHtml,
+  markEdits,
+  normalize,
+  textEdit,
+  toHtml,
+  type MarkEdit,
+  type ParsedItems,
+  type ParsedText,
+} from './html.ts'
+export {
+  ChecklistTool,
+  CHECKLIST_STYLE_ID,
+  ensureChecklistStyle,
+  CodeTool,
+  DividerTool,
+  HeadingTool,
+  ListTool,
+  QuoteTool,
+  UnknownBlockTool,
+  itemsTool,
+  kindForTool,
+  literalTool,
+  toolFor,
+} from './tools.ts'
+export type { EditorTool } from './tools.ts'
+export {
+  PAGE_KIND_TOOLS,
   mountPage,
+  type ToolSettings,
   type EditorFactory,
   type EditorLike,
   type MountPageOptions,
@@ -53,6 +91,7 @@ export {
   cursorOf,
   editorBlock,
   editorBlocks,
+  toolOf,
   projectPage,
   type EditorBlock,
   type Hydration,
@@ -70,6 +109,7 @@ export {
   type KindConversion,
   type KindField,
   type PageCapabilities,
+  type FieldValue,
   type RegistrationLike,
 } from './capabilities.ts'
 export { MARK_KEYS } from './html.ts'

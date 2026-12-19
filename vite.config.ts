@@ -25,19 +25,65 @@ const workerRouteTree = fileURLToPath(
   new URL('./.tanstack/routeTree.worker.gen.ts', import.meta.url),
 )
 
-// loro's base64 build compiles its wasm from bytes when it loads, which a
-// Worker refuses. Its bundler build imports the .wasm instead, and nitro hands
-// that to the Worker as a module (loro-dev/loro#440). The browser keeps base64.
-const loroForWorkers: Plugin = {
-  name: 'theorem:loro-for-workers',
+// Browser pages load the WASM asset by URL. The Bun desktop state owner
+// needs WASM too, but Nitro relocates the Node entry without its sibling
+// binary. Workers only render the shell and must not compile WASM bytes.
+const automerge: Plugin = {
+  name: 'theorem:automerge',
   enforce: 'pre',
-  applyToEnvironment: (environment) => environment.name !== 'client',
   resolveId(id, importer) {
-    if (id === 'loro-crdt/base64')
-      return this.resolve('loro-crdt/bundler', importer, { skipSelf: true })
+    if (id === 'loro-crdt' || id.startsWith('loro-crdt/'))
+      this.error(`Loro is only for legacy fixtures, imported by ${importer}`)
+    if (id !== '@automerge/automerge') return
+    if (this.environment.name === 'client')
+      return fileURLToPath(
+        new URL('./src/lib/sync/automerge/browser.ts', import.meta.url),
+      )
+    if (!cloudflare)
+      return fileURLToPath(
+        new URL('./src/lib/sync/automerge/bun.ts', import.meta.url),
+      )
+    return this.resolve('@automerge/automerge/slim', importer, {
+      skipSelf: true,
+    })
   },
 }
 const serverOnlyPackages = ['trash', '@rustyreddb/node']
+
+// The Worker serves the shell, not the App compiler or code editors. Lazy
+// imports still count toward the isolate's module memory, and Nitro can
+// include the raw App libraries in both the SSR and server chunks.
+const workerEditorBoundary: Plugin = {
+  name: 'theorem:worker-editor-boundary',
+  enforce: 'pre',
+  applyToEnvironment: (environment) =>
+    cloudflare && environment.name !== 'client',
+  resolveId(id) {
+    if (id === 'shiki/langs' || id === 'shiki/themes') return `\0theorem:${id}`
+  },
+  load(id) {
+    // The chat highlighter loads themes and grammars in browser effects.
+    if (id === '\0theorem:shiki/langs')
+      return 'export const bundledLanguages = {}'
+    if (id === '\0theorem:shiki/themes')
+      return 'export const bundledThemes = {}'
+    if (id.endsWith('/src/lib/code-classes.ts'))
+      return `
+        export const languageOf = () => undefined
+        export const classedLines = () => { throw new Error('Tokenization requires the browser') }
+      `
+    if (id.endsWith('/src/lib/blocks/app-library-sources.ts'))
+      return `
+        export const librarySources = {}
+        export const libraryModule = () => { throw new Error('App bundling requires the browser') }
+        export const libraryModuleAt = libraryModule
+      `
+    if (id.endsWith('/src/lib/blocks/vendor/modules.ts'))
+      return 'export const vendorModules = {}'
+    if (id.endsWith('/src/lib/blocks/runtime-sources.ts'))
+      return 'export const runtimeSources = {}'
+  },
+}
 
 // Pierre's diffs build their wasm highlighter at import time, which no server
 // bundle here survives: the import throws before a request is answered. A
@@ -172,6 +218,110 @@ export default {};
   },
 }
 
+// @nteract/sift and @nteract/sift-csv carry ~12.5 MiB of Rust/Arrow WASM used
+// only in interactive browser exploration. Stubbing them out of non-client SSR
+// keeps the Cloudflare Worker well under its 63.9 MiB uncompressed limit while
+// the browser lazy-loads the real packages and WASM assets.
+const siftServerStub: Plugin = {
+  name: 'theorem:sift-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (id === '@nteract/sift') return '\0theorem:sift'
+    if (id === '@nteract/sift-csv') return '\0theorem:sift-csv'
+    if (id.startsWith('@nteract/sift/') || id.startsWith('@nteract/sift-csv/'))
+      // This module exports a URL string. Retaining the original .css
+      // suffix makes Vite send the JS stub through the CSS minifier.
+      return '\0theorem:sift-asset'
+  },
+  load(id) {
+    if (id === '\0theorem:sift') {
+      return `const unavailable = () =>
+  Promise.reject(new Error('@nteract/sift runs in the browser, not on the server.'))
+export const SiftTable = () => null
+export const loadTableFile = unavailable
+export const setWasmUrl = () => {}
+export const engineStateToExplorerState = (state) => ({
+  filters: [],
+  sort: [],
+  resultCount: state?.filteredCount ?? 0,
+  totalCount: state?.totalCount ?? 0,
+})
+export const predicateToEnglish = () => ''
+`
+    }
+    if (id === '\0theorem:sift-csv') {
+      return `export const csvToArrowIpc = () =>
+  Promise.reject(new Error('@nteract/sift-csv runs in the browser, not on the server.'))
+export const setWasmUrl = () => {}
+`
+    }
+    if (id === '\0theorem:sift-asset') return `export default ''\n`
+  },
+}
+
+// @nteract/output-frame's browser runtime IIFE (frame-runtime.gen.ts) and
+// iframe host mounter only run in the browser. Stubbing the generated runtime
+// and host mount entry on non-client SSR/Worker builds keeps the Cloudflare
+// Worker bundle small and SSR-safe while leaving @nteract/output-frame/bootstrap
+// available to the local desktop block server.
+const outputFrameServerStub: Plugin = {
+  name: 'theorem:output-frame-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (
+      id === '@/lib/output-frame/frame-runtime.gen' ||
+      id === '#/lib/output-frame/frame-runtime.gen' ||
+      id.endsWith('/lib/output-frame/frame-runtime.gen') ||
+      id.endsWith('/lib/output-frame/frame-runtime.gen.ts')
+    )
+      return '\0theorem:output-frame-runtime'
+    if (
+      id === '@/lib/output-frame/live-comm-runtime.gen' ||
+      id === '#/lib/output-frame/live-comm-runtime.gen' ||
+      id.endsWith('/lib/output-frame/live-comm-runtime.gen') ||
+      id.endsWith('/lib/output-frame/live-comm-runtime.gen.ts')
+    )
+      return '\0theorem:output-frame-live-runtime'
+    if (
+      id === '@/lib/output-frame/live-comm-host' ||
+      id === '#/lib/output-frame/live-comm-host' ||
+      id.endsWith('/lib/output-frame/live-comm-host') ||
+      id.endsWith('/lib/output-frame/live-comm-host.ts')
+    )
+      return '\0theorem:output-frame-live-host'
+    if (id === '@nteract/output-frame') return '\0theorem:output-frame-host'
+  },
+  load(id) {
+    if (id === '\0theorem:output-frame-runtime')
+      return `export const UPSTREAM_COMMIT = ''
+export const FRAME_BOOTSTRAP_SHA256 = ''
+export const FRAME_RUNTIME_SHA256 = ''
+export const FRAME_RUNTIME = ''
+`
+    if (id === '\0theorem:output-frame-live-runtime')
+      return `export const LIVE_COMM_RUNTIME_SHA256 = ''
+export const LIVE_COMM_FRAME_RUNTIME = ''
+`
+    if (id === '\0theorem:output-frame-live-host')
+      return `export const mountLiveCommOutput = () => {
+  throw new Error('Live comm output frame mounts in the browser, not on the server.')
+}
+`
+    if (id === '\0theorem:output-frame-host')
+      return `const unavailable = () => {
+  throw new Error('@nteract/output-frame mounts in the browser, not on the server.')
+}
+export const mountModuleOutput = unavailable
+export const mountAnywidgetOutput = unavailable
+export const readHostContext = unavailable
+export const OUTPUT_STYLE_VARIABLES = Object.freeze([])
+export const MAX_WHOLE_FILE_TOTAL = 32 * 1024 * 1024
+`
+  },
+}
+
 // PlayCanvas (2.9 MiB) and textmode.js (190 KiB) are browser-only GPU
 // rendering libraries; stubbing them out of non-client SSR keeps the Worker
 // lean while the browser and authored Apps keep the exact pinned closures.
@@ -262,7 +412,12 @@ const config = defineConfig({
   // desktop routes, and cannot pre-bundle these for the browser: rolldown
   // cannot load a .node file, and trash's globby needs unicorn-magic's Node
   // build. The client never imports them, so they are left out.
-  optimizeDeps: { exclude: serverOnlyPackages },
+  optimizeDeps: {
+    exclude: [...serverOnlyPackages, '@automerge/automerge'],
+    // The initial route scan misses the dedicated database worker. Discovering
+    // its entry on the first Notes open otherwise reloads the active page.
+    include: ['@rustyreddb/browser/worker'],
+  },
   // The composer's language detector imports its model weights (a .bin) as
   // an inlined asset in the chunk it loads on first use (chat/code-language).
   assetsInclude: ['**/*.bin'],
@@ -319,18 +474,39 @@ const config = defineConfig({
           new URL('./packages/editorjs-cn/src/index.ts', import.meta.url),
         ),
       },
+      {
+        find: /^@nteract\/output-frame$/,
+        replacement: fileURLToPath(
+          new URL('./packages/output-frame/dist/host.js', import.meta.url),
+        ),
+      },
+      {
+        find: /^@nteract\/output-frame\/styles\.css$/,
+        replacement: fileURLToPath(
+          new URL('./packages/output-frame/src/styles.css', import.meta.url),
+        ),
+      },
+      {
+        find: /^@nteract\/output-frame\/(.+)$/,
+        replacement: `${fileURLToPath(
+          new URL('./packages/output-frame/dist/', import.meta.url),
+        )}$1.js`,
+      },
       ...(cloudflare
         ? [{ find: /^\.\/routeTree\.gen$/, replacement: workerRouteTree }]
         : []),
     ],
   },
   plugins: [
-    cloudflare && loroForWorkers,
+    automerge,
+    workerEditorBoundary,
     diffsServerStub,
     rustyredServerStub,
     esbuildServerStub,
     rapierServerStub,
     sceneryServerStub,
+    siftServerStub,
+    outputFrameServerStub,
     playcanvasServerStub,
     tailwindcss(),
     // Noun icons are filled contours on a 100 viewBox with no declared fill.
@@ -412,10 +588,13 @@ const config = defineConfig({
           handler: './src/server/semantic-q8.ts',
         },
         ...(cloudflare && {
-          '/api/files/v1/**': { handler: './src/server/files-proxy.ts' },
-          '/api/project-files/v1/**': {
-            handler: './src/server/files-proxy.ts',
-          },
+          // Native requests must not boot the SSR router. The exact
+          // dictation and terminal upgrade handlers below take precedence.
+          '/api/documents/v2/**': { handler: './src/server/api-proxy.ts' },
+          '/api/chat/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/environment/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/files/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/project-files/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/publish/v1/**': { handler: './src/server/publish-nitro.ts' },
         }),
         // Dictation upgrades to a WebSocket on both hosts: the fetch proxy

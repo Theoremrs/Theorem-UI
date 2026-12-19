@@ -1,16 +1,15 @@
-// SOURCING: the draft's own session (`@theorem/loro-editorjs`
-// `LoroEditorSession`): one mark operation (`{ type: 'mark' }`, the operation
-// the grammar applies a typed mark pair with), and the stable caret anchors it
-// keeps (`captureCursor`/`resolveCursor`), so the range a control acts on is
-// held in the document rather than in a DOM selection that a re-render takes
-// away. The selection helpers are the binding's own (`caretOffsets`, the same
-// read the composer's grammar and menus use). What the toolbar offers is the
-// roster's declared inline tools (`@theorem/document-engine` `markDefinitions`)
-// filtered to the marks the composer offers over a selection, because a mark
-// the message cannot state is a mark that would be lost on the way out
-// (./composer-projection writes every one of them, and `linkHref` is the one
-// reader of a link's address). A typed address is held to the app's Markdown
-// address policy (`@/components/assistant-ui/utils/href` `safeHref`).
+// SOURCING: the draft's own `PageSession` (`@theorem/automerge-editorjs`):
+// `setMark` writes a mark over a range, and `captureCursor`/`resolveCursor`
+// keep the range a control acts on in the page rather than in a DOM selection
+// that a re-render takes away. The selection helpers are the composer's own
+// (`./composer-dom`, the same read the grammar and menus use). What the toolbar
+// offers is the roster's declared inline tools (`./composer-registration`
+// `markDefinitions`) filtered to the marks the composer offers over a
+// selection, because a mark the message cannot state is a mark that would be
+// lost on the way out (./composer-projection writes every one of them, and
+// `linkHref` is the one reader of a link's address). A typed address is held to
+// the app's Markdown address policy
+// (`@/components/assistant-ui/utils/href` `safeHref`).
 //
 // The composer's selection controls: the toolbar a selected range raises, and
 // the address a link is given. They are a floating layer of their own rather
@@ -21,14 +20,11 @@
 // The layer lives in the document body, position: fixed, because the composer's
 // shell clips (rounded, translucent, scrollable) and a control that acts on what
 // is selected must sit outside the box it is selecting in.
-import { caretOffsets } from '@theorem/loro-editorjs'
-import type {
-  BlockId,
-  CursorAnchor,
-  LoroEditorSession,
-  Operation,
-} from '@theorem/loro-editorjs'
+import { marksOf } from '@theorem/automerge-editorjs'
+import type { CursorAnchor, PageSession } from '@theorem/automerge-editorjs'
 import { safeHref } from '@/components/assistant-ui/utils/href'
+import { caretOffsets } from './composer-dom'
+import type { BlockId } from './composer-draft'
 import { linkHref } from './composer-projection'
 
 /** One mark the toolbar offers: the roster's tool, named as it is declared. */
@@ -40,7 +36,7 @@ export interface SelectionMark {
 /** What the selection controls need from the composer around them. */
 export interface ComposerSelectionOptions {
   /** The draft's session: it owns the anchors and writes the mark. */
-  readonly session: LoroEditorSession
+  readonly session: PageSession
   /** The inline tools the roster declares, in its order. */
   readonly marks: readonly SelectionMark[]
   /** Whether the composer takes input at all (a disabled one takes none). */
@@ -184,8 +180,8 @@ export function installComposerSelection(
     return {
       block: start.block,
       element: elementOf(start.block) ?? held.element,
-      start: Math.min(start.offset, end.offset),
-      end: Math.max(start.offset, end.offset),
+      start: Math.min(start.index, end.index),
+      end: Math.max(start.index, end.index),
     }
   }
 
@@ -197,22 +193,19 @@ export function installComposerSelection(
    * collapsed caret where the mark began; what was selected is put back, so the
    * next control acts on the same words.
    */
-  const apply = (held: Reach, mark: string, value: unknown) => {
+  const apply = (held: Reach, mark: string, value: string | true) => {
     const range = resolve(held)
     if (range === null || range.end <= range.start) return false
-    const operation: Operation = {
-      type: 'mark',
-      block: range.block,
-      range: {
-        start: { index: range.start, space: 'utf16' },
-        end: { index: range.end, space: 'utf16' },
-      },
-      mark,
-      value,
-    }
     try {
-      options.session.transact([operation], {
-        group: `composer:mark:${range.block}`,
+      options.session.batch(`composer:mark:${range.block}`, (tx) => {
+        tx.setMark(
+          range.block,
+          range.start,
+          range.end,
+          mark,
+          value,
+          mark === 'link' ? 'none' : 'after',
+        )
       })
     } catch {
       return false
@@ -243,10 +236,6 @@ export function installComposerSelection(
     }
     const start = options.session.captureCursor(block, offsets.start)
     const end = options.session.captureCursor(block, offsets.end)
-    if (start === null || end === null) {
-      hide()
-      return
-    }
     const held: Reach = { block, element, start, end }
     reach = held
     toolbar.root.hidden = false
@@ -255,8 +244,8 @@ export function installComposerSelection(
 
   /** The address a link already over the range states, as the field starts. */
   const addressOf = (range: Offsets): string => {
-    for (const mark of options.session.blockMarks(range.block)) {
-      if (mark.mark !== 'link') continue
+    for (const mark of marksOf(options.session.doc, range.block)) {
+      if (mark.name !== 'link') continue
       if (mark.start >= range.end || mark.end <= range.start) continue
       const href = linkHref(mark.value)
       if (href !== undefined) return href
@@ -343,7 +332,7 @@ export function installComposerSelection(
     address.root.hidden = true
     address.error.hidden = true
     delete address.root.dataset.invalid
-    if (held !== null) apply(held, 'link', { href })
+    if (held !== null) apply(held, 'link', href)
     refresh()
   }
 
@@ -479,9 +468,9 @@ function blockOf(holder: HTMLElement, node: Node): HTMLElement | null {
 /**
  * Select `start`..`end` of an element's text.
  *
- * The binding places a caret (`setCaretOffset`); a range that is being acted on
- * by a second control has to stay a range, so that the words the next press
- * belongs to are still the selected ones.
+ * `setCaretOffset` places a caret; a range that is being acted on by a second
+ * control has to stay a range, so that the words the next press belongs to are
+ * still the selected ones.
  */
 function selectText(element: HTMLElement, start: number, end: number): void {
   const owner = element.ownerDocument

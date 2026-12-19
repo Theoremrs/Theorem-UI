@@ -110,6 +110,13 @@ if (!server || !existsSync(server)) {
 // `--built` and E2E_UI_BUILT=1 both serve the built UI; see the ui start below.
 const built =
   process.argv.includes('--built') || Boolean(process.env.E2E_UI_BUILT)
+const worker = process.argv.includes('--worker')
+if (worker && (built || IDENTITY_MODE !== 'oidc')) {
+  throw new Error('--worker uses local OIDC and replaces --built')
+}
+if (worker && !existsSync(join(root, '.output/server/wrangler.json'))) {
+  throw new Error('Run bun run build:cloudflare before --worker')
+}
 const builtEntry = '.output/server/index.mjs'
 if (built && !existsSync(join(root, builtEntry))) {
   console.error('Run `bun run build` before starting the stack with --built.')
@@ -442,15 +449,17 @@ const { THEOREM_API_TOKEN: _deploymentToken, ...uiEnv } = process.env
 start(
   'ui',
   built ? (process.env.E2E_BUN ?? 'bun') : process.execPath,
-  built
-    ? ['run', builtEntry]
-    : [
-        'node_modules/.bin/vite',
-        'dev',
-        '--port',
-        String(UI_PORT),
-        '--strictPort',
-      ],
+  worker
+    ? ['scripts/e2e/worker.mjs']
+    : built
+      ? ['run', builtEntry]
+      : [
+          'node_modules/.bin/vite',
+          'dev',
+          '--port',
+          String(UI_PORT),
+          '--strictPort',
+        ],
   {
     ...uiEnv,
     ...signIn.ui,

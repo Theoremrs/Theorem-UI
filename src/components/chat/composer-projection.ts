@@ -1,7 +1,7 @@
 // SOURCING: the canonical block kinds `theorem-block-registry` declares
 // (`paragraph`, `heading` + `level`, `list` + `style`, `checklist` + `checked`,
 // `quote`, `code` + `language`, `divider`), the stored attribute encodings
-// `@theorem/document-engine` reads (`checkedFlags`, `textLines`), and the
+// ./composer-registration reads (`checkedFlags`, `textLines`), and the
 // directive syntax the composer itself writes (`./composer-directive-text`).
 //
 // This is the composer's PROVIDER projection: the Markdown a completed draft is
@@ -11,10 +11,10 @@
 // composer's own text and the caret's place in it.
 //
 // Every block rendering carries the map between the block's model offsets
-// (UTF-16 in the Loro text) and its offsets in the projection. That map is what
-// replaces serializing the draft with a caret stand-in: a caret is a typed
+// (UTF-16 in the page's text) and its offsets in the projection. That map is
+// what replaces serializing the draft with a caret stand-in: a caret is a typed
 // position, and its offset in the composer's text is read from here.
-import { CHECKED_ATTR, checkedFlags, textLines } from '@theorem/document-engine'
+import { CHECKED_ATTR, checkedFlags, textLines } from './composer-registration'
 import { findDirectives } from './composer-directive-text'
 
 /** A mark over a block's text, as the binding reports it. */
@@ -287,7 +287,12 @@ function itemPrefixes(
   block: ProjectionBlock,
 ): Array<(index: number, text: string) => string> {
   const ordered = block.attrs.style === 'ordered'
-  const checked = checkedFlags(block.attrs[CHECKED_ATTR])
+  const raw = block.attrs[CHECKED_ATTR]
+  // The page stores the flags as an array; a draft imported before the page
+  // migration may still carry the old JSON text.
+  const checked = Array.isArray(raw)
+    ? raw.map((flag) => flag === true)
+    : checkedFlags(raw)
   return [
     (index: number) => {
       if (block.kind === 'checklist')

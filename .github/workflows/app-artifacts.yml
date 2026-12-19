@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/app-artifacts.yml'
       - 'package.json'
+      - 'packages/output-frame/**'
+      - 'scripts/build-output-frame-runtime.mjs'
       - 'bun.lock'
       - 'bunfig.toml'
       - 'src/lib/blocks/**'
@@ -41,6 +43,8 @@ jobs:
       - name: Install locked dependencies
         id: install
         run: bun install --frozen-lockfile
+      - name: Build pinned output frame imports and declarations
+        run: bun run build:output-frame
       - name: Check dependency resolution, compiler diagnostics, and live presentation
         run: >-
           bun test

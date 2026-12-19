@@ -34,7 +34,7 @@ describe('capabilities from the registration', () => {
   test('editable kinds, conversions, marks and fields come from the registration and this binding', () => {
     const paragraph = caps.kinds.get('paragraph')!
     expect(paragraph.editable).toBe(true)
-    expect(caps.kinds.get('list')?.editable).toBe(false)
+    expect(caps.kinds.get('embed')?.editable).toBe(false)
     expect(paragraph.conversions.find((c) => c.to === 'heading')).toEqual({
       to: 'heading',
       keepsMarks: true,

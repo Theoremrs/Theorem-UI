@@ -10,6 +10,7 @@ import {
 } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
+import { settleClosedEngineNote } from '@/components/notes/engine/document'
 import { mutate, theorem } from './client'
 import type { MutationHeaders, Theorem } from './client'
 import {
@@ -203,8 +204,16 @@ export function useNewNote() {
   })
 }
 
-/** Move a note to the Trash, or bring it back, at its current revision. */
-export function useNoteLifecycle() {
+/**
+ * Move a note to the Trash, or bring it back, at its current revision.
+ *
+ * `settle` is a test's engine settlement bound to its own dependencies: a
+ * sidebar can Trash a note that was never opened after a relaunch, so the
+ * default checks the app's durable outbox even when the note is not cached.
+ */
+export function useNoteLifecycle(
+  settle: (documentId: string) => Promise<void> = settleClosedEngineNote,
+) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async ({
@@ -215,7 +224,10 @@ export function useNoteLifecycle() {
       documentId: string
     }) => {
       // The Trash keeps the revision it retires, so it is the latest text.
-      if (action === 'retire') await settleNote(queryClient, documentId)
+      if (action === 'retire') {
+        await settleNote(queryClient, documentId)
+        await settle(documentId)
+      }
       const { summary } = await theorem().documents.get({
         documentId,
         schema: SCHEMA,

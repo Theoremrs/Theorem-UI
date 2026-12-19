@@ -152,6 +152,32 @@ describe('CsvPanel', () => {
     )
     await waitFor(() => container.textContent.includes('no rows'))
   })
+
+  test('toggles into Explore mode lazily and returns to the original table', async () => {
+    const { container } = await openPanel('data/runs.csv', RUNS)
+    const mode = container.querySelector('[data-slot="csv-panel-mode"]')
+    expect(mode).toBeTruthy()
+    const exploreBtn = [...(mode?.querySelectorAll('button') ?? [])].find(
+      (b) => b.textContent.trim() === 'Explore',
+    )
+    expect(exploreBtn).toBeTruthy()
+    act(() => exploreBtn?.click())
+    await waitFor(() =>
+      container.querySelector(
+        '[data-slot="sift-explorer"], [data-slot="sift-explorer-error"]',
+      ),
+    )
+    const tableBtn = [...(mode?.querySelectorAll('button') ?? [])].find(
+      (b) => b.textContent.trim() === 'Table',
+    )
+    act(() => tableBtn?.click())
+    await waitFor(() => container.querySelector('tbody tr'))
+    expect(bodyRows(container)).toEqual([
+      ['1', 'beta', '0.31', '10'],
+      ['2', 'alpha', '0.12', '2'],
+      ['3', 'gamma', '0.5', '33'],
+    ])
+  })
 })
 
 describe('CsvCard', () => {

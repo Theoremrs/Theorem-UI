@@ -31,13 +31,7 @@ function Draft({ text }: { text: string }) {
   return null
 }
 
-function Harness({
-  text,
-  sent,
-}: {
-  text: string
-  sent: AppendMessage[]
-}) {
+function Harness({ text, sent }: { text: string; sent: AppendMessage[] }) {
   // The form is the composer's: a submit is the message being sent, and it is
   // this paragraph that says whether one happened without a message.
   const [submits, setSubmits] = useState(0)
@@ -76,11 +70,13 @@ function DraftText() {
 async function mounted(text = '') {
   const sent: AppendMessage[] = []
   const { container } = await render(<Harness text={text} sent={sent} />)
-  const block = await waitFor(() =>
-    container.querySelector<HTMLElement>(
+  const block = await waitFor(() => {
+    if (container.querySelector('[data-composer-ready="true"]') === null)
+      return null
+    return container.querySelector<HTMLElement>(
       '[data-block-id][contenteditable="true"]',
-    ),
-  )
+    )
+  })
   const holder = container.querySelector<HTMLElement>('[data-note-engine]')!
   return { container, sent, block, holder }
 }

@@ -1,28 +1,19 @@
-// SOURCING: @theoremharness/sdk documents (Theorem Documents v2), loro-crdt (the canonical body), async-mutex (one save queue per App), zod through notebooks/forms (a saved notebook's form)
-// Revision coordination over the existing Documents SDK and canonical Loro body.
-import { checkedPosition } from '@theorem/document-engine'
+// SOURCING: @theoremharness/sdk documents (Theorem Documents v2), @automerge/automerge (the canonical page body), async-mutex (one save queue per App), zod through notebooks/forms (a saved notebook's form)
+// Revision coordination over the existing Documents SDK and canonical Automerge page.
+import * as A from '@automerge/automerge'
 import { Mutex } from 'async-mutex'
-import { LoroDoc } from 'loro-crdt/base64'
 import type { Theorem } from './client'
 import { describeError, hasStatus, mutate, theorem } from './client'
-import { fromBase64, toBase64 } from '../blocks/state'
+import { fromBase64, toBase64 } from '../sync/base64'
 import { parseNotebookForm } from '../notebooks/forms'
 import type { MarimoNotebook, ObservableNotebook } from '../notebooks/forms'
 import {
+  appMarkdown,
   contentDigest,
-  encodeNote,
-  isEditableNote,
-  noteAttribute,
-  noteMarkdown,
-  reviseNote,
+  encodeAppPage,
+  readAppPage,
+  reviseAppSource,
 } from './note-canonical'
-
-/**
- * The source block's attribute naming a saved artifact's form, as the server
- * writes it (conversation_apps.rs FORM_ATTR). A block without it is an HTML
- * App, so every App saved before other forms reads as it did.
- */
-const FORM_ATTR = 'artifactForm'
 
 /** An OpenUI program as it is saved: the program and the library it was written against. */
 export type OpenUIPublication = {
@@ -30,6 +21,45 @@ export type OpenUIPublication = {
   title: string
   library: { id: string; version: string }
   program: string
+}
+
+/** A portable AFM or Pages source-bound anywidget publication. */
+export type AnywidgetPublication = {
+  form: 'anywidget'
+  title: string
+  mediaType:
+    | 'application/vnd.anywidget.afm+json'
+    | 'application/vnd.nteract.anywidget.v2+json'
+  spec: Record<string, unknown>
+}
+
+/** A Pages source-bound ES module view publication. */
+export type ModuleViewPublication = {
+  form: 'module-view'
+  title: string
+  mediaType: 'application/vnd.nteract.module-view.v1+json'
+  spec: Record<string, unknown>
+}
+
+export interface DocumentHeadEvent {
+  schema: string
+  documentId: string
+  revision: { position: number; contentDigest: string }
+  retired: boolean
+  operation: string
+}
+
+export interface DocumentEventSourceLike {
+  readyState?: number
+  addEventListener: (
+    type: string,
+    listener: (event: MessageEvent) => void,
+  ) => void
+  removeEventListener: (
+    type: string,
+    listener: (event: MessageEvent) => void,
+  ) => void
+  close: () => void
 }
 
 /**
@@ -41,6 +71,11 @@ export type SavedPublication =
   | ObservableNotebook
   | MarimoNotebook
   | OpenUIPublication
+  | AnywidgetPublication
+  | ModuleViewPublication
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
 
 const isOpenUI = (value: unknown): value is OpenUIPublication => {
   const v = value as Partial<OpenUIPublication> | null
@@ -50,6 +85,27 @@ const isOpenUI = (value: unknown): value is OpenUIPublication => {
     typeof v.program === 'string' &&
     typeof v.library?.id === 'string' &&
     typeof v.library.version === 'string'
+  )
+}
+
+const isAnywidget = (value: unknown): value is AnywidgetPublication => {
+  const v = value as Partial<AnywidgetPublication> | null
+  return (
+    v?.form === 'anywidget' &&
+    typeof v.title === 'string' &&
+    (v.mediaType === 'application/vnd.anywidget.afm+json' ||
+      v.mediaType === 'application/vnd.nteract.anywidget.v2+json') &&
+    isPlainObject(v.spec)
+  )
+}
+
+const isModuleView = (value: unknown): value is ModuleViewPublication => {
+  const v = value as Partial<ModuleViewPublication> | null
+  return (
+    v?.form === 'module-view' &&
+    typeof v.title === 'string' &&
+    v.mediaType === 'application/vnd.nteract.module-view.v1+json' &&
+    isPlainObject(v.spec)
   )
 }
 
@@ -85,6 +141,14 @@ export function readPublication(
     return isOpenUI(value)
       ? { publication: value }
       : { unreadable: 'The saved source is not an OpenUI program.' }
+  if (form === 'anywidget')
+    return isAnywidget(value)
+      ? { publication: value }
+      : { unreadable: 'The saved source is not an anywidget publication.' }
+  if (form === 'module-view')
+    return isModuleView(value)
+      ? { publication: value }
+      : { unreadable: 'The saved source is not a module-view publication.' }
   return { unreadable: `This version of Theorem does not read form ${form}.` }
 }
 
@@ -119,7 +183,7 @@ export type AppSnapshot = {
   publication?: SavedPublication
   /** Why `publication` is undefined. */
   unreadable?: string
-  /** The projection search and text readers see, kept as the writer of the source set it. */
+  /** The page's Markdown projection, as the server last wrote it. */
   markdownProjection: string
   canonical: Uint8Array
   revision: Theorem.DocumentRevision
@@ -132,6 +196,9 @@ export class AppDocument {
     readonly documentId: string,
     private readonly suppliedApi?: AppDocuments,
     private readonly change: typeof mutate = mutate,
+    private readonly suppliedEventSource?: (
+      url: string,
+    ) => DocumentEventSourceLike | null,
   ) {}
 
   private get api(): AppDocuments {
@@ -142,6 +209,9 @@ export class AppDocument {
   private readonly listeners = new Set<() => void>()
   private readonly lock = new Mutex()
   private readonly pending: Uint8Array[] = []
+  private headWatchers = 0
+  private readonly headErrorListeners = new Set<(error: unknown) => void>()
+  private headStreamCleanup: (() => void) | null = null
 
   hasPendingState = (): boolean => this.pending.length > 0
 
@@ -150,6 +220,77 @@ export class AppDocument {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+    }
+  }
+
+  /**
+   * Opens a reference-counted authenticated SSE stream on
+   * `/api/documents/v2/documents/:id/events?schema=theorem-document/2` so remote
+   * revisions and retirements push invalidations directly without blind polling.
+   */
+  watchHead = (onError?: (error: unknown) => void): (() => void) => {
+    if (onError) this.headErrorListeners.add(onError)
+    this.headWatchers += 1
+    if (this.headWatchers === 1) {
+      const url = `/api/documents/v2/documents/${encodeURIComponent(this.documentId)}/events?schema=theorem-document/2`
+      const open =
+        this.suppliedEventSource ??
+        ((target: string): DocumentEventSourceLike | null =>
+          typeof EventSource !== 'undefined' ? new EventSource(target) : null)
+      const stream = open(url)
+      if (stream) {
+        const reload = () => {
+          void this.load().catch((failure: unknown) => {
+            for (const notify of this.headErrorListeners) notify(failure)
+          })
+        }
+        const onHead = (event: MessageEvent) => {
+          try {
+            const payload = JSON.parse(String(event.data)) as DocumentHeadEvent
+            const rev = this.current?.revision
+            if (
+              !rev ||
+              payload.retired ||
+              String(payload.revision.position) !== String(rev.position) ||
+              payload.revision.contentDigest !== rev.contentDigest
+            ) {
+              reload()
+            }
+          } catch {
+            reload()
+          }
+        }
+        const onResync = () => {
+          reload()
+        }
+        const onStreamError = () => {
+          // readyState 2 === EventSource.CLOSED (e.g. HTTP 401/403/404 revocation/deletion).
+          // Transient reconnects (readyState 0 === CONNECTING) recover via the server's initial snapshot frame.
+          if (stream.readyState === 2) {
+            reload()
+          }
+        }
+        stream.addEventListener('document.head', onHead)
+        stream.addEventListener('document.resync', onResync)
+        stream.addEventListener('error', onStreamError)
+        this.headStreamCleanup = () => {
+          stream.removeEventListener('document.head', onHead)
+          stream.removeEventListener('document.resync', onResync)
+          stream.removeEventListener('error', onStreamError)
+          stream.close()
+        }
+      }
+    }
+    let active = true
+    return () => {
+      if (!active) return
+      active = false
+      if (onError) this.headErrorListeners.delete(onError)
+      this.headWatchers = Math.max(0, this.headWatchers - 1)
+      if (this.headWatchers === 0) {
+        this.headStreamCleanup?.()
+        this.headStreamCleanup = null
+      }
     }
   }
 
@@ -168,7 +309,7 @@ export class AppDocument {
       snapshot = await this.api.snapshot({
         documentId: this.documentId,
         schema: 'theorem-document/2',
-        expectedPosition: checkedPosition(snapshot.summary.revision.position),
+        expectedPosition: snapshot.summary.revision.position,
         expectedDigest: snapshot.summary.revision.contentDigest,
       })
     }
@@ -185,10 +326,9 @@ export class AppDocument {
       snapshot.summary.revision.contentDigest
     )
       throw new Error('The App source does not match its saved revision')
-    if (!isEditableNote(canonical))
-      throw new Error('This App uses an unsupported document layout')
-    const source = noteMarkdown(canonical)!
-    const form = noteAttribute(canonical, FORM_ATTR) ?? 'html-app'
+    const app = readAppPage(canonical)
+    if (!app) throw new Error('This App uses an unsupported document layout')
+    const { source, form } = app
     return {
       documentId: this.documentId,
       title: snapshot.summary.title,
@@ -211,15 +351,15 @@ export class AppDocument {
   }
 
   private async write(base: AppSnapshot, canonical: Uint8Array): Promise<void> {
-    const html = noteMarkdown(canonical)
-    if (html === undefined) throw new Error('The App source layout changed')
+    const app = readAppPage(canonical)
+    if (!app) throw new Error('The App source layout changed')
+    const source = app.source
     const body = {
       title: base.title,
       documentKind: 'theorem.app',
-      // An HTML App's page is its projection. Another form's projection is
-      // the one its writer made of the publication, and saving state keeps it.
-      markdownProjection:
-        base.form === 'html-app' ? html : base.markdownProjection,
+      // Empty asks Theorem to project the page itself: a source edit changes
+      // the code block, so the projection the writer last saw is stale.
+      markdownProjection: '',
       canonical: {
         placement: 'inline' as const,
         bytesBase64: toBase64(canonical),
@@ -241,9 +381,10 @@ export class AppDocument {
     )
     this.publish({
       ...base,
-      html,
-      ...sourceAs(base.form, html, base.title),
-      markdownProjection: body.markdownProjection,
+      html: source,
+      form: app.form,
+      ...sourceAs(app.form, source, base.title),
+      markdownProjection: appMarkdown(app.form, source),
       canonical,
       revision: receipt.document.revision,
       saveError: undefined,
@@ -277,7 +418,7 @@ export class AppDocument {
           throw new Error(
             'This App changed since you started editing. Reload its current source before saving.',
           )
-        await this.write(base, reviseNote(base.canonical, html))
+        await this.write(base, reviseAppSource(base.canonical, html))
       } catch (error) {
         this.failed(error)
       }
@@ -297,9 +438,9 @@ export class AppDocument {
       for (let attempt = 0; ; attempt++) {
         try {
           const base = await this.read()
-          const doc = LoroDoc.fromSnapshot(base.canonical)
-          for (const update of batch) doc.import(update)
-          await this.write(base, doc.export({ mode: 'snapshot' }))
+          let doc = A.load(base.canonical)
+          for (const update of batch) doc = A.loadIncremental(doc, update)
+          await this.write(base, A.save(doc))
           this.pending.splice(0, batch.length)
           this.publish(this.current!)
           return
@@ -321,7 +462,10 @@ let owner: { api?: AppDocuments; change?: typeof mutate } = {}
  * session: the App host a native app embeds (routes/app-host.tsx) reaches
  * Theorem through that app's sign-in. Set once, before any App is opened.
  */
-export function ownAppDocumentsThrough(api: AppDocuments, change: typeof mutate) {
+export function ownAppDocumentsThrough(
+  api: AppDocuments,
+  change: typeof mutate,
+) {
   owner = { api, change }
 }
 
@@ -336,14 +480,17 @@ export function appDocumentFor(id: string): AppDocument {
 
 /**
  * Writes a new App document holding `html`, laid out as every App is: one
- * Markdown paragraph of source in the canonical body. It opens wherever an
- * App opens, and the agent reads and revises it like any other.
+ * code block of source whose `language` is `html-app`, with its appState map
+ * founded. It opens wherever an App opens, and the agent reads and revises it
+ * like any other.
  */
 export async function createAppDocument(
   title: string,
   html: string,
 ): Promise<{ documentId: string; revision: Theorem.DocumentRevision }> {
-  const canonical = encodeNote(html)
+  // A page with one code block (the source) and its appState map founded, as
+  // the server's own App writer lays one out.
+  const canonical = encodeAppPage(html, 'html-app')
   const digest = await contentDigest(canonical)
   const { document } = await mutate((headers) =>
     theorem().documents.create({
@@ -353,7 +500,8 @@ export async function createAppDocument(
       body: {
         title,
         documentKind: 'theorem.app',
-        markdownProjection: html,
+        // The server projects the code block; an empty projection asks it to.
+        markdownProjection: '',
         canonical: {
           placement: 'inline',
           bytesBase64: toBase64(canonical),
