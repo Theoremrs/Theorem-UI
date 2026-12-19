@@ -439,7 +439,7 @@ export function WorkbenchDock({
   children: (view: {
     shown: boolean
     companion: boolean
-    /** Full screen: the panes tile edge to edge, the page draws their seams (workbench-seams.tsx). */
+    /** Full screen: the panes tile edge to edge, split by the rules the core draws in the grid. */
     immersive: boolean
   }) => ReactNode
 }) {
@@ -461,7 +461,6 @@ export function WorkbenchDock({
   const share = useShell((s) => s.terminalHeight)
   const attachment = useShell((s) => s.workbenchAttachment)
   const ground = useTerminalTheme((s) => s.roles.chrome.bg)
-  const seam = useTerminalTheme((s) => s.roles.chrome.deep)
   const viewport = useViewportWidth()
   const dockPlacement = activityHost ? undefined : placement
   const drawn = dockPresentation(dockPlacement, viewport)
@@ -469,8 +468,8 @@ export function WorkbenchDock({
   const sideDrawer = drawn === 'side' && attachment === 'drawer'
   const drawer = bottom || sideDrawer
   const dockedSide = drawn === 'side' && !sideDrawer
-  // The immersive workspace has no sheet of its own: its panes meet the rail and the window's
-  // edges across the same seam they meet each other across.
+  // The immersive workspace has no sheet of its own: the terminal runs to the rail and the window's
+  // edges on its own ground, with no frame round it.
   const immersive = drawn === 'full'
   const { ref: clippedSurface, clipPath: drawerClipPath } =
     useTruncatedCircleClip(sideDrawer, DRAWER_TRUNCATED_CIRCLE_CUT_PX)
@@ -523,7 +522,7 @@ export function WorkbenchDock({
           bottom
             ? { background: ground }
             : immersive
-              ? { background: seam }
+              ? { background: ground }
               : undefined
         }
         className={cn(

@@ -55,8 +55,8 @@ import { WorkbenchAppearance } from './workbench-appearance'
 import { WorkbenchLauncher } from './workbench-launcher'
 import type { TerminalPalette } from '@/lib/workbench/terminal-appearance'
 import { IconLayer } from './icon-layer'
+import { cn } from '@/lib/utils'
 import { WorkspacePresence } from './workbench-presence'
-import { WorkbenchSeams } from './workbench-seams'
 import { createIconStore } from './icon-layer/store'
 import { SemanticOverlay } from './semantic-overlay'
 import { settle, typedSince } from './semantic-overlay/mirror'
@@ -202,7 +202,7 @@ export function WorkbenchSurface({
   companion?: boolean
   /**
    * The immersive workspace (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §M1): panes tiled edge to
-   * edge with their controls in each strip, the seams drawn by the page (workbench-seams.tsx).
+   * edge with their controls in each strip, split by one cell of rule the core draws.
    */
   immersive?: boolean
   focusOnMount?: boolean
@@ -373,7 +373,15 @@ export function WorkbenchSurface({
       <div
         ref={setRoot}
         data-terminal-type=""
-        className="relative flex h-full min-h-0 w-full flex-1 flex-col focus-within:ring-1 focus-within:ring-inset focus-within:ring-term-sage/60"
+        // The workspace's own ground under the grid, so the part of a cell past the last whole one
+        // is the terminal's too. Full screen it has no ring round it: the panes and their rules
+        // are all the chrome it has, drawn in the grid.
+        style={{ background: workspacePalette?.bg }}
+        className={cn(
+          'relative flex h-full min-h-0 w-full flex-1 flex-col bg-term',
+          !immersive &&
+            'focus-within:ring-1 focus-within:ring-inset focus-within:ring-term-sage/60',
+        )}
         onKeyDown={(event) => {
           // Keys pressed during an IME composition belong to the composition, never to the
           // workbench; some browsers report them only as keyCode 229.
@@ -498,14 +506,6 @@ export function WorkbenchSurface({
         />
         {/* Over the grid, under whatever the page draws over it (the cabinet, the face). */}
         <IconLayer store={icons} handle={mountedHandle} />
-        {/* The seams, under the icons' layer in order but never over a cell the core drew. */}
-        {mountedHandle ? (
-          <WorkbenchSeams
-            host={mountedHandle}
-            palette={workspacePalette}
-            active={shown}
-          />
-        ) : null}
         {mountedHandle && shown ? (
           <WorkbenchLauncher
             host={mountedHandle}

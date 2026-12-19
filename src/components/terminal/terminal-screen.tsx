@@ -591,6 +591,7 @@ export function TerminalScreen({
   onAction,
   closable = true,
   observedSnapshot,
+  bare = false,
 }: {
   hostId: string
   tabbed: boolean
@@ -601,6 +602,8 @@ export function TerminalScreen({
   closable?: boolean
   /** An owner-supplied transcript with no local runtime or prompt. */
   observedSnapshot?: string
+  /** No header bar: the host's own header names the work. */
+  bare?: boolean
 }) {
   const readOnly = observedSnapshot !== undefined
   const host = useRef<HTMLDivElement>(null)
@@ -668,6 +671,7 @@ export function TerminalScreen({
     ).then((terminal) => {
       if (disposed) return
       terminal.set_read_only(readOnly)
+      terminal.set_bare(bare)
       terminal.set_tabs(list)
       if (observedSnapshot === undefined) pushSnapshots(terminal, ids)
       else terminal.set_state(active, observedSnapshot)
@@ -675,7 +679,7 @@ export function TerminalScreen({
     return () => {
       disposed = true
     }
-  }, [active, ids, list, observedSnapshot, readOnly, tabbed, icons])
+  }, [active, bare, ids, list, observedSnapshot, readOnly, tabbed, icons])
 
   return (
     <div
@@ -774,6 +778,7 @@ export function ObservedTerminal({
       closable={false}
       onAction={() => {}}
       observedSnapshot={snapshot}
+      bare
     />
   )
 }
