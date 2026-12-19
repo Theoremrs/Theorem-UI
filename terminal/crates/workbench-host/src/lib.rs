@@ -23,6 +23,5 @@ pub use palette::{
     ColorMode, ContrastPair, Palette, SLATE, SOLARIZED_DARK_ROLES, SolarizedDarkRoles,
     StatusIndicator, THEOREM_SOLARIZED_DARK, THEOREM_SOLARIZED_LIGHT, ansi_of, contrast_ratio, mix,
     monochrome_theme, process_palette, process_styles, project_color, project_color_on_bg,
-    rgb_to_ansi256_contrast, solarized_dark_contrast_pairs, status_marker, theme_for_mode,
-    theme_of,
+    project_pair, solarized_dark_contrast_pairs, status_marker, theme_for_mode, theme_of,
 };

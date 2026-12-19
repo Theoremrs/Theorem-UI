@@ -607,10 +607,7 @@ pub fn theme_for_mode(p: &Palette, mode: ColorMode) -> Theme {
     match mode {
         ColorMode::TrueColor => theme_of(p),
         ColorMode::Ansi256 => {
-            let mapped_bg = project_color(p.bg, ColorMode::Ansi256);
-            let mapped_raised = project_color(p.raised, ColorMode::Ansi256);
-            let surfaces = [(p.bg, mapped_bg), (p.raised, mapped_raised)];
-            let mut theme = map_theme_styles_ansi256(theme_of(p), &surfaces);
+            let mut theme = map_theme_styles(theme_of(p), p, mode);
             // Keep non-color cues on essential indicators even when quantized.
             theme.focus = theme.focus.add_modifier(Modifier::BOLD);
             theme.selected = theme.selected.add_modifier(Modifier::UNDERLINED);
@@ -618,7 +615,7 @@ pub fn theme_for_mode(p: &Palette, mode: ColorMode) -> Theme {
             theme
         }
         ColorMode::Ansi16 => {
-            let mut theme = map_theme_colors(theme_of(p), |c| project_color(c, ColorMode::Ansi16));
+            let mut theme = map_theme_styles(theme_of(p), p, mode);
             // Guarantee non-color distinction for focus, selection, states, diffs, and disabled controls.
             theme.focus = theme.focus.add_modifier(Modifier::REVERSED | Modifier::BOLD);
             theme.selected = theme.selected.add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
@@ -668,12 +665,7 @@ pub fn monochrome_theme() -> Theme {
     }
 }
 
-fn map_style(mut s: Style, f: impl Fn(Color) -> Color) -> Style {
-    s.fg = s.fg.map(&f);
-    s.bg = s.bg.map(&f);
-    s
-}
-
+/// The WCAG target a pair meets: text, an indicator, or neither.
 fn contrast_tier(ratio: f64) -> f64 {
     if ratio >= 4.5 {
         4.5
@@ -684,207 +676,61 @@ fn contrast_tier(ratio: f64) -> f64 {
     }
 }
 
-fn map_style_ansi256(mut s: Style, surfaces: &[(Color, Color)]) -> Style {
-    if let Some(orig_bg) = s.bg {
-        let mapped_bg = project_color(orig_bg, ColorMode::Ansi256);
-        s.bg = Some(mapped_bg);
-        if let Some(Color::Rgb(r, g, b)) = s.fg {
-            let min_ratio = contrast_tier(contrast_ratio(Color::Rgb(r, g, b), orig_bg));
-            let idx = if min_ratio > 0.0 {
-                rgb_to_ansi256_for_surfaces(r, g, b, &[(mapped_bg, min_ratio)])
-            } else {
-                rgb_to_ansi256(r, g, b)
-            };
-            s.fg = Some(Color::Indexed(idx));
-        } else {
-            s.fg = s.fg.map(|c| project_color(c, ColorMode::Ansi256));
-        }
-        return s;
+/// Bring a style within `mode`. Its text meets the target it met before, on its
+/// own background or, where it has none, on every one of `surfaces` it did.
+fn map_style(mut s: Style, surfaces: &[Color], mode: ColorMode) -> Style {
+    let own = s.bg.map(|bg| [bg]);
+    let under = own.as_ref().map_or(surfaces, |bg| bg);
+    if let Some(fg) = s.fg {
+        let constraints: Vec<(Color, f64)> = under
+            .iter()
+            .map(|&bg| {
+                (
+                    project_color(bg, mode),
+                    contrast_tier(contrast_ratio(fg, bg)),
+                )
+            })
+            .collect();
+        s.fg = Some(project_ink(fg, &constraints, mode));
     }
-    if let Some(Color::Rgb(r, g, b)) = s.fg {
-        let fg = Color::Rgb(r, g, b);
-        let mut constraints = Vec::with_capacity(surfaces.len());
-        for &(orig_bg, mapped_bg) in surfaces {
-            let tier = contrast_tier(contrast_ratio(fg, orig_bg));
-            if tier > 0.0 {
-                constraints.push((mapped_bg, tier));
-            }
-        }
-        let idx = if constraints.is_empty() {
-            rgb_to_ansi256(r, g, b)
-        } else {
-            rgb_to_ansi256_for_surfaces(r, g, b, &constraints)
-        };
-        s.fg = Some(Color::Indexed(idx));
-    } else {
-        s.fg = s.fg.map(|c| project_color(c, ColorMode::Ansi256));
-    }
+    s.bg = s.bg.map(|bg| project_color(bg, mode));
     s
 }
 
-fn map_theme_styles_ansi256(mut t: Theme, surfaces: &[(Color, Color)]) -> Theme {
-    let map = |s: Style| map_style_ansi256(s, surfaces);
-    t.bg = map(t.bg);
-    t.text = map(t.text);
-    t.muted = map(t.muted);
-    t.line = map(t.line);
-    t.focus = map(t.focus);
-    t.selected = map(t.selected);
-    t.error = map(t.error);
-    t.warning = map(t.warning);
-    t.success = map(t.success);
-    t.added_line = map(t.added_line);
-    t.removed_line = map(t.removed_line);
-    t.added_words = map(t.added_words);
-    t.removed_words = map(t.removed_words);
-    t.gutter = map(t.gutter);
-    t.gutter_current = map(t.gutter_current);
-    t.current_line = map(t.current_line);
-    t.selection = map(t.selection);
-    t.preedit = map(t.preedit);
-    t.search_match = map(t.search_match);
-    t.current_match = map(t.current_match);
-    t.caret = map(t.caret);
-    t.conflict = map(t.conflict);
-    t.atomic = map(t.atomic);
-    t.popup = map(t.popup);
-    t.popup_selected = map(t.popup_selected);
-    t.editing_bar = map(t.editing_bar);
-    t.held_bar = map(t.held_bar);
-    t.divider = map(t.divider);
-    t.diagnostic_error = map(t.diagnostic_error);
-    t.diagnostic_warning = map(t.diagnostic_warning);
-    t.diagnostic_info = map(t.diagnostic_info);
-    t.diagnostic_hint = map(t.diagnostic_hint);
-    t.syntax_keyword = map(t.syntax_keyword);
-    t.syntax_string = map(t.syntax_string);
-    t.syntax_number = map(t.syntax_number);
-    t.syntax_comment = map(t.syntax_comment);
-    t.syntax_function = map(t.syntax_function);
-    t.syntax_name = map(t.syntax_name);
-    for h in &mut t.heading {
-        *h = map(*h);
+fn map_theme_styles(mut t: Theme, p: &Palette, mode: ColorMode) -> Theme {
+    let surfaces = [p.bg, p.raised];
+    for (_, style) in styles_mut(&mut t) {
+        *style = map_style(*style, &surfaces, mode);
     }
-    t.code = map(t.code);
-    t.link = map(t.link);
-    t.quote = map(t.quote);
-    t.heading_meta = map(t.heading_meta);
-    t.front_matter = map(t.front_matter);
-    t.html = map(t.html);
-    t.math = map(t.math);
-    t.footnote_ref = map(t.footnote_ref);
-    t.footnote_def = map(t.footnote_def);
-    for a in &mut t.alert {
-        *a = map(*a);
-    }
-    t.table_header = map(t.table_header);
-    t.table_cell = map(t.table_cell);
-    t.table_border = map(t.table_border);
-    t.list_marker = map(t.list_marker);
-    t.image_alt = map(t.image_alt);
-    t.change_added = map(t.change_added);
-    t.change_changed = map(t.change_changed);
-    t.change_deleted = map(t.change_deleted);
-    t.change_conflict = map(t.change_conflict);
-    t.change_untracked = map(t.change_untracked);
-    t.section_heading = map(t.section_heading);
-    t.hunk_header = map(t.hunk_header);
-    t.hunk_current = map(t.hunk_current);
-    t.control = map(t.control);
-    t.control_disabled = map(t.control_disabled);
-    t.field_focus = map(t.field_focus);
-    t.canvas = map(t.canvas);
-    t.selected_region = map(t.selected_region);
-    t.text_disabled = map(t.text_disabled);
-    t.info = map(t.info);
-    t.diff_added_mark = map(t.diff_added_mark);
-    t.diff_removed_mark = map(t.diff_removed_mark);
-    for c in &mut t.ansi {
-        *c = project_color(*c, ColorMode::Ansi256);
-    }
+    t.ansi = t.ansi.map(|colour| project_color(colour, mode));
     t
 }
 
-fn map_theme_colors(mut t: Theme, f: impl Fn(Color) -> Color + Copy) -> Theme {
-    t.bg = map_style(t.bg, f);
-    t.text = map_style(t.text, f);
-    t.muted = map_style(t.muted, f);
-    t.line = map_style(t.line, f);
-    t.focus = map_style(t.focus, f);
-    t.selected = map_style(t.selected, f);
-    t.error = map_style(t.error, f);
-    t.warning = map_style(t.warning, f);
-    t.success = map_style(t.success, f);
-    t.added_line = map_style(t.added_line, f);
-    t.removed_line = map_style(t.removed_line, f);
-    t.added_words = map_style(t.added_words, f);
-    t.removed_words = map_style(t.removed_words, f);
-    t.gutter = map_style(t.gutter, f);
-    t.gutter_current = map_style(t.gutter_current, f);
-    t.current_line = map_style(t.current_line, f);
-    t.selection = map_style(t.selection, f);
-    t.preedit = map_style(t.preedit, f);
-    t.search_match = map_style(t.search_match, f);
-    t.current_match = map_style(t.current_match, f);
-    t.caret = map_style(t.caret, f);
-    t.conflict = map_style(t.conflict, f);
-    t.atomic = map_style(t.atomic, f);
-    t.popup = map_style(t.popup, f);
-    t.popup_selected = map_style(t.popup_selected, f);
-    t.editing_bar = map_style(t.editing_bar, f);
-    t.held_bar = map_style(t.held_bar, f);
-    t.divider = map_style(t.divider, f);
-    t.diagnostic_error = map_style(t.diagnostic_error, f);
-    t.diagnostic_warning = map_style(t.diagnostic_warning, f);
-    t.diagnostic_info = map_style(t.diagnostic_info, f);
-    t.diagnostic_hint = map_style(t.diagnostic_hint, f);
-    t.syntax_keyword = map_style(t.syntax_keyword, f);
-    t.syntax_string = map_style(t.syntax_string, f);
-    t.syntax_number = map_style(t.syntax_number, f);
-    t.syntax_comment = map_style(t.syntax_comment, f);
-    t.syntax_function = map_style(t.syntax_function, f);
-    t.syntax_name = map_style(t.syntax_name, f);
-    for h in &mut t.heading {
-        *h = map_style(*h, f);
+/// Every style of a theme, by name. One that is added has to be named here to
+/// compile, so none is left behind in colours the terminal does not have.
+fn styles_mut(theme: &mut Theme) -> Vec<(&'static str, &mut Style)> {
+    macro_rules! every {
+        ($($one:ident)* ; $($some:ident)*) => {{
+            let Theme { $($one,)* $($some,)* ansi: _ } = theme;
+            let mut all = vec![$((stringify!($one), $one)),*];
+            $(all.extend($some.iter_mut().map(|style| (stringify!($some), style)));)*
+            all
+        }};
     }
-    t.code = map_style(t.code, f);
-    t.link = map_style(t.link, f);
-    t.quote = map_style(t.quote, f);
-    t.heading_meta = map_style(t.heading_meta, f);
-    t.front_matter = map_style(t.front_matter, f);
-    t.html = map_style(t.html, f);
-    t.math = map_style(t.math, f);
-    t.footnote_ref = map_style(t.footnote_ref, f);
-    t.footnote_def = map_style(t.footnote_def, f);
-    for a in &mut t.alert {
-        *a = map_style(*a, f);
+    every! {
+        bg text muted line focus selected error warning success added_line removed_line
+        added_words removed_words gutter gutter_current current_line selection preedit
+        search_match current_match caret conflict atomic popup popup_selected
+        editing_bar held_bar divider diagnostic_error diagnostic_warning diagnostic_info
+        diagnostic_hint syntax_keyword syntax_string syntax_number syntax_comment
+        syntax_function syntax_name code link quote heading_meta front_matter html math
+        footnote_ref footnote_def table_header table_cell table_border list_marker
+        image_alt change_added change_changed change_deleted change_conflict
+        change_untracked section_heading hunk_header hunk_current control
+        control_disabled field_focus canvas selected_region text_disabled info
+        diff_added_mark diff_removed_mark ;
+        heading alert
     }
-    t.table_header = map_style(t.table_header, f);
-    t.table_cell = map_style(t.table_cell, f);
-    t.table_border = map_style(t.table_border, f);
-    t.list_marker = map_style(t.list_marker, f);
-    t.image_alt = map_style(t.image_alt, f);
-    t.change_added = map_style(t.change_added, f);
-    t.change_changed = map_style(t.change_changed, f);
-    t.change_deleted = map_style(t.change_deleted, f);
-    t.change_conflict = map_style(t.change_conflict, f);
-    t.change_untracked = map_style(t.change_untracked, f);
-    t.section_heading = map_style(t.section_heading, f);
-    t.hunk_header = map_style(t.hunk_header, f);
-    t.hunk_current = map_style(t.hunk_current, f);
-    t.control = map_style(t.control, f);
-    t.control_disabled = map_style(t.control_disabled, f);
-    t.field_focus = map_style(t.field_focus, f);
-    t.canvas = map_style(t.canvas, f);
-    t.selected_region = map_style(t.selected_region, f);
-    t.text_disabled = map_style(t.text_disabled, f);
-    t.info = map_style(t.info, f);
-    t.diff_added_mark = map_style(t.diff_added_mark, f);
-    t.diff_removed_mark = map_style(t.diff_removed_mark, f);
-    for c in &mut t.ansi {
-        *c = f(*c);
-    }
-    t
 }
 
 /// Project a single colour to the requested [`ColorMode`].
@@ -911,22 +757,92 @@ pub fn project_color(color: Color, mode: ColorMode) -> Color {
 /// Project a foreground colour to `mode` while preserving at least `min_ratio`
 /// WCAG 2.1 contrast against the projected `bg` (`SPEC §5`, `A27`).
 ///
-/// In [`ColorMode::Ansi256`], picks the nearest xterm-256 index (`16..=255`)
-/// whose contrast against `project_color(bg, ColorMode::Ansi256)` meets
-/// `min_ratio`.
+/// In [`ColorMode::Ansi256`] and [`ColorMode::Ansi16`], picks the nearest
+/// colour the mode has whose contrast against `project_color(bg, mode)` meets
+/// `min_ratio`, or the one that comes closest to it.
 #[must_use]
 pub fn project_color_on_bg(fg: Color, bg: Color, mode: ColorMode, min_ratio: f64) -> Color {
-    match mode {
-        ColorMode::TrueColor => fg,
-        ColorMode::Ansi256 => match fg {
-            Color::Rgb(r, g, b) => {
-                Color::Indexed(rgb_to_ansi256_contrast(r, g, b, bg, min_ratio))
-            }
-            other => other,
-        },
-        ColorMode::Ansi16 | ColorMode::Monochrome => project_color(fg, mode),
-    }
+    project_ink(fg, &[(project_color(bg, mode), min_ratio)], mode)
 }
+
+/// Bring a drawn pair within `mode`, keeping the contrast target it met. What a
+/// program drew faint on purpose stays faint.
+#[must_use]
+pub fn project_pair(fg: Color, bg: Color, mode: ColorMode) -> (Color, Color) {
+    let target = contrast_tier(contrast_ratio(fg, bg));
+    (
+        project_color_on_bg(fg, bg, mode, target),
+        project_color(bg, mode),
+    )
+}
+
+/// The nearest colour `mode` can write `fg` in that meets every constraint: a
+/// background already within `mode`, and the contrast needed on it.
+fn project_ink(fg: Color, constraints: &[(Color, f64)], mode: ColorMode) -> Color {
+    let (within, inks): (bool, &[(Color, Rgb)]) = match mode {
+        ColorMode::TrueColor => return fg,
+        ColorMode::Monochrome => return Color::Reset,
+        ColorMode::Ansi256 => (!matches!(fg, Color::Rgb(..)), &ANSI256_INKS),
+        ColorMode::Ansi16 => (
+            !matches!(fg, Color::Rgb(..) | Color::Indexed(_)),
+            &ANSI16_INKS,
+        ),
+    };
+    let Some(wanted) = color_to_rgb(fg).filter(|_| !within) else {
+        return fg;
+    };
+    let mut nearest: Option<(u32, Color)> = None;
+    let mut closest = (f64::NEG_INFINITY, fg);
+    for &(ink, rgb) in inks {
+        let margin = constraints
+            .iter()
+            .map(|&(bg, needed)| contrast_ratio(ink, bg) - needed)
+            .fold(f64::INFINITY, f64::min);
+        let away = distance(wanted, rgb);
+        if margin >= 0.0 && nearest.is_none_or(|(least, _)| away < least) {
+            nearest = Some((away, ink));
+        }
+        if margin > closest.0 {
+            closest = (margin, ink);
+        }
+    }
+    nearest.map_or(closest.1, |(_, ink)| ink)
+}
+
+type Rgb = (u8, u8, u8);
+
+fn distance(a: Rgb, b: Rgb) -> u32 {
+    let square = |a: u8, b: u8| u32::from(a.abs_diff(b)).pow(2);
+    square(a.0, b.0) + square(a.1, b.1) + square(a.2, b.2)
+}
+
+/// The fixed part of the xterm palette. The first sixteen differ from terminal
+/// to terminal.
+const ANSI256_INKS: [(Color, Rgb); 240] = {
+    let mut inks = [(Color::Indexed(16), (0, 0, 0)); 240];
+    let mut at = 0;
+    while at < inks.len() {
+        let index = 16 + at as u8;
+        inks[at] = (Color::Indexed(index), ansi256_to_rgb(index));
+        at += 1;
+    }
+    inks
+};
+
+/// The sixteen, but for bright black: several common terminal schemes, the
+/// Solarized ones among them, show it as their background.
+const ANSI16_INKS: [(Color, Rgb); 15] = {
+    let mut inks = [ANSI16_TABLE[0]; 15];
+    let (mut at, mut from) = (0, 0);
+    while from < ANSI16_TABLE.len() {
+        if !matches!(ANSI16_TABLE[from].0, Color::DarkGray) {
+            inks[at] = ANSI16_TABLE[from];
+            at += 1;
+        }
+        from += 1;
+    }
+    inks
+};
 
 const CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
@@ -967,60 +883,9 @@ pub const fn ansi256_to_rgb(idx: u8) -> (u8, u8, u8) {
 /// Map an sRGB triplet to the closest xterm-256 index (`16..=255`).
 #[must_use]
 pub fn rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
-    let mut best_idx = 16u8;
-    let mut best_dist = u32::MAX;
-    for idx in 16..=255u8 {
-        let (cr, cg, cb) = ansi256_to_rgb(idx);
-        let dr = i32::from(r) - i32::from(cr);
-        let dg = i32::from(g) - i32::from(cg);
-        let db = i32::from(b) - i32::from(cb);
-        let dist = (dr * dr + dg * dg + db * db) as u32;
-        if dist < best_dist {
-            best_dist = dist;
-            best_idx = idx;
-        }
-    }
-    best_idx
-}
-
-/// Map an sRGB triplet to the closest xterm-256 index (`16..=255`) that meets
-/// `min_ratio` WCAG contrast against `project_color(bg, ColorMode::Ansi256)`.
-#[must_use]
-pub fn rgb_to_ansi256_contrast(r: u8, g: u8, b: u8, bg: Color, min_ratio: f64) -> u8 {
-    let mapped_bg = project_color(bg, ColorMode::Ansi256);
-    rgb_to_ansi256_for_surfaces(r, g, b, &[(mapped_bg, min_ratio)])
-}
-
-fn rgb_to_ansi256_for_surfaces(r: u8, g: u8, b: u8, constraints: &[(Color, f64)]) -> u8 {
-    let mut best_passing: Option<(u8, u32)> = None;
-    let mut best_fallback: (u8, f64) = (16, f64::NEG_INFINITY);
-    for idx in 16..=255u8 {
-        let candidate = Color::Indexed(idx);
-        let mut min_margin = f64::INFINITY;
-        let mut passes = true;
-        for &(bg, required) in constraints {
-            let margin = contrast_ratio(candidate, bg) - required;
-            if margin < 0.0 {
-                passes = false;
-            }
-            if margin < min_margin {
-                min_margin = margin;
-            }
-        }
-        if passes {
-            let (cr, cg, cb) = ansi256_to_rgb(idx);
-            let dr = i32::from(r) - i32::from(cr);
-            let dg = i32::from(g) - i32::from(cg);
-            let db = i32::from(b) - i32::from(cb);
-            let dist = (dr * dr + dg * dg + db * db) as u32;
-            if best_passing.is_none_or(|(_, d)| dist < d) {
-                best_passing = Some((idx, dist));
-            }
-        } else if min_margin > best_fallback.1 {
-            best_fallback = (idx, min_margin);
-        }
-    }
-    best_passing.map_or(best_fallback.0, |(idx, _)| idx)
+    (16..=255)
+        .min_by_key(|&index| distance((r, g, b), ansi256_to_rgb(index)))
+        .unwrap_or(16)
 }
 
 const ANSI16_TABLE: [(Color, (u8, u8, u8)); 16] = [
@@ -1045,19 +910,10 @@ const ANSI16_TABLE: [(Color, (u8, u8, u8)); 16] = [
 /// Map an sRGB triplet to the nearest standard 16-color ANSI constant.
 #[must_use]
 pub fn rgb_to_ansi16(r: u8, g: u8, b: u8) -> Color {
-    let mut best = Color::White;
-    let mut best_dist = u32::MAX;
-    for (color, (cr, cg, cb)) in ANSI16_TABLE {
-        let dr = i32::from(r) - i32::from(cr);
-        let dg = i32::from(g) - i32::from(cg);
-        let db = i32::from(b) - i32::from(cb);
-        let dist = (dr * dr + dg * dg + db * db) as u32;
-        if dist < best_dist {
-            best_dist = dist;
-            best = color;
-        }
-    }
-    best
+    ANSI16_TABLE
+        .into_iter()
+        .min_by_key(|&(_, rgb)| distance((r, g, b), rgb))
+        .map_or(Color::White, |(color, _)| color)
 }
 
 /// Extract sRGB channels from `Color::Rgb`, `Color::Indexed`, or standard ANSI16 constants.
@@ -1243,6 +1099,62 @@ mod tests {
         assert_ne!(
             status_marker(StatusIndicator::DiffAdded),
             status_marker(StatusIndicator::DiffRemoved)
+        );
+    }
+
+    /// Whatever reads on a surface in every colour reads on it in few.
+    #[test]
+    fn fewer_colours_leave_every_style_as_readable() {
+        for (name, p) in [
+            ("slate", SLATE),
+            ("dark", THEOREM_SOLARIZED_DARK),
+            ("light", THEOREM_SOLARIZED_LIGHT),
+        ] {
+            let mut full = theme_for_mode(&p, ColorMode::TrueColor);
+            for mode in [ColorMode::Ansi256, ColorMode::Ansi16] {
+                let mut few = theme_for_mode(&p, mode);
+                let styles = styles_mut(&mut full).into_iter().zip(styles_mut(&mut few));
+                for ((role, before), (_, after)) in styles {
+                    let (Some(fg), Some(drawn)) = (before.fg, after.fg) else {
+                        continue;
+                    };
+                    let surfaces = before.bg.map_or(vec![p.bg, p.raised], |bg| vec![bg]);
+                    for bg in surfaces {
+                        let target = contrast_tier(contrast_ratio(fg, bg));
+                        let on = project_color(bg, mode);
+                        let ratio = contrast_ratio(drawn, on);
+                        assert!(
+                            ratio >= target,
+                            "{name} {mode:?} {role}: {drawn:?} on {on:?} is {ratio:.2}, not {target}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_program_drew_faint_stays_faint() {
+        let faint = (Color::Rgb(40, 40, 40), Color::Rgb(0, 0, 0));
+        let hidden = (Color::Rgb(90, 20, 20), Color::Rgb(90, 20, 20));
+        for mode in [ColorMode::Ansi256, ColorMode::Ansi16] {
+            let (fg, bg) = project_pair(faint.0, faint.1, mode);
+            assert!(contrast_ratio(fg, bg) < 3.0, "{mode:?}: {fg:?} on {bg:?}");
+            let (fg, bg) = project_pair(hidden.0, hidden.1, mode);
+            assert_eq!(fg, bg, "{mode:?}");
+            // Text that reads goes on reading.
+            let (fg, bg) = project_pair(
+                Color::Rgb(0x82, 0x56, 0),
+                Color::Rgb(0xfd, 0xf6, 0xe3),
+                mode,
+            );
+            assert!(contrast_ratio(fg, bg) >= 4.5, "{mode:?}: {fg:?} on {bg:?}");
+        }
+        let own = (Color::Rgb(1, 2, 3), Color::Reset);
+        assert_eq!(project_pair(own.0, own.1, ColorMode::TrueColor), own);
+        assert_eq!(
+            project_pair(own.0, own.1, ColorMode::Monochrome),
+            (Color::Reset, Color::Reset)
         );
     }
 
