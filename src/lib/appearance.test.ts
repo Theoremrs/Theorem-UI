@@ -72,6 +72,23 @@ describe('appearance selection', () => {
     expect(overridden.materials.artifact).toBe('flat')
   })
 
+  test('the preset canvas and composer are inherited, an override is a choice', () => {
+    // The dark sheet keeps its field under an inherited flat canvas and only a
+    // chosen one is painted flat (appearance.css, recovery 2026-12-16).
+    for (const preset of ['calm', 'expressive'] as const) {
+      const inherited = resolveAppearance({ preset, overrides: {} })
+      expect(inherited.canvasMaterialChosen).toBe(false)
+      expect(inherited.composerMaterialChosen).toBe(false)
+    }
+    const chosen = resolveAppearance({
+      preset: 'calm',
+      overrides: { materials: { canvas: 'flat', composer: 'flat' } },
+    })
+    expect(chosen.materials.canvas).toBe('flat')
+    expect(chosen.canvasMaterialChosen).toBe(true)
+    expect(chosen.composerMaterialChosen).toBe(true)
+  })
+
   test('overrides survive preset changes and do not couple materials', () => {
     const overrides = appearanceOverridesSchema.parse({
       materials: { composer: 'liquid' },

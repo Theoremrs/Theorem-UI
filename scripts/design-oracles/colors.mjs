@@ -110,7 +110,9 @@ function cssBlocks(css) {
   root.walkRules((rule) => {
     const tokens = {}
     rule.walkDecls(/^--/, (declaration) => { tokens[declaration.prop.slice(2)] = declaration.value.trim() })
-    if (Object.keys(tokens).length) blocks.push({ selector: rule.selector, tokens })
+    // A dark palette block also names its descendant form (scripts/palettes.ts
+    // scopedSelector); the mode is its own selector, the first of the list.
+    if (Object.keys(tokens).length) blocks.push({ selector: rule.selectors[0], tokens })
   })
   return blocks
 }

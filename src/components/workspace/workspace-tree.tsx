@@ -9,6 +9,7 @@
 // named, and what last failed, so the folder's own menu can ask too). In the
 // Theorem vault, entries Theorem holds as documents or plans take their own
 // marks (entry-mark.tsx) and the menu adds what only Theorem can do.
+import { useCdfPortalAttributes } from '@/components/ui/cdf-profile-scope'
 import { ContextMenu } from '@base-ui/react/context-menu'
 import {
   dragAndDropFeature,
@@ -184,6 +185,7 @@ export const makeEntry = (
 
 /** One workspace's files, kept current as they change on disk. */
 export function WorkspaceTree({ client }: { client: WorkspaceClient }) {
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   const { attach: attachGlass, className: glassClass } = useChromeMenuGlass()
   const { data: entries, isPending, isError } = useWorkspaceTree(client)
   const { nodes, ids } = useMemo(() => buildNodes(entries ?? []), [entries])
@@ -477,6 +479,9 @@ export function WorkspaceTree({ client }: { client: WorkspaceClient }) {
           <ContextMenu.Positioner className="z-50">
             {/* Focus stays put on close, so a rename's field keeps it. */}
             <ContextMenu.Popup
+              {...dataAttributes}
+              style={scopeStyle}
+              data-surface-role="popover"
               finalFocus={false}
               ref={attachGlass}
               className={cn('min-w-44', glassClass)}

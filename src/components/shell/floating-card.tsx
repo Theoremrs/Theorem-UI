@@ -4,7 +4,8 @@ import type { ReactNode } from 'react'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { MenuGlass } from '@/components/glass/menu-glass'
 import type { LiquidEdges } from '@/components/glass/liquid-glass/use-liquid-glass'
-import { useSurfaceMaterial } from '@/lib/appearance'
+import { SurfaceOpticalLayer } from '@/components/appearance/surface-optical-veil'
+import { useScopedAppearance, useSurfaceMaterial } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
 import { cn } from '@/lib/utils'
 
@@ -35,6 +36,8 @@ export function FloatingCard({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const chosen = useSurfaceMaterial('navigation')
+  const appearance = useScopedAppearance()
+  const navCorner = appearance.corners.resolvedRoles.navigation
   const material = grounded ? 'flat' : chosen
   // Both glass choices run the liquid renderer, as the composer's do.
   const liquid = material === 'liquid' || material === 'glass'
@@ -56,14 +59,27 @@ export function FloatingCard({
           data-material={material}
           {...appearancePair('primary', 'navigation')}
           className={cn(
-            'appearance-surface h-full overflow-hidden rounded-e-(--panel-radius)',
-            // The composer's glass (styles.css), so the two read as one material.
+            'appearance-surface relative h-full overflow-hidden rounded-e-(--panel-radius)',
             liquid && 'surface-liquid',
+            material === 'paper' && 'surface-paper',
           )}
         >
+          <SurfaceOpticalLayer
+            hostRef={ref}
+            material={liquid ? 'liquid' : material}
+            cornerRecipe={{
+              shape: navCorner.shape,
+              perCorner: navCorner.perCorner,
+              radiusPx: navCorner.radiusPx,
+              exponent: navCorner.exponent,
+            }}
+            borderPx={navCorner.borderPx}
+          />
           {/* Its menus are panes of its glass (glass/menu-glass). */}
           <MenuGlass surface="navigation">
-            <div className="appearance-reading-plane h-full">{children}</div>
+            <div className="appearance-reading-plane relative z-10 h-full">
+              {children}
+            </div>
           </MenuGlass>
         </div>
       </div>

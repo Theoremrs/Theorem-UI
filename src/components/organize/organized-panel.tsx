@@ -812,7 +812,7 @@ function SidebarSearch({
         'max-w-none gap-1 rounded-none border-0 bg-transparent p-0 dark:bg-transparent',
         query && 'min-h-0 flex-1',
       )}
-      fieldClassName="h-8 rounded-md bg-raised/55 px-2 py-0 ring-1 ring-separator ring-inset has-focus-visible:outline-2 has-focus-visible:outline-focus dark:bg-raised/55 [&_input]:outline-none! [&_input]:text-sm [&_input]:text-ink [&_input]:placeholder:text-ink-muted [&_svg]:text-ink-muted"
+      fieldClassName="h-8 rounded-md bg-raised/55 px-2 py-0 ring-1 ring-separator ring-inset has-focus-visible:outline-2 has-focus-visible:outline-focus dark:bg-raised/55 [&_input]:min-h-6 [&_input]:outline-none! [&_input]:text-sm [&_input]:text-ink [&_input]:placeholder:text-ink-muted [&_svg]:text-ink-muted"
       listClassName="min-h-0 flex-1 overflow-y-auto pt-1"
     />
   )

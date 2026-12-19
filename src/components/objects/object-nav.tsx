@@ -56,7 +56,7 @@ import { openPane, useNewObject } from './object-actions'
  * The notes list below wears the same.
  */
 export const navRow =
-  'group relative flex h-7 w-full items-center gap-[9px] rounded-[5px] px-2 text-start font-(family-name:--font-notes-display) text-[13px] leading-4 font-medium text-(--notes-body) transition-colors duration-100 outline-hidden hover:bg-(--notes-nav-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-active:bg-(--notes-nav-active) data-active:font-semibold'
+  'notes-nav-row group relative flex min-h-(--appearance-navigation-min) w-full items-center gap-2 rounded-(--appearance-radius-control) px-2 text-start font-(family-name:--font-notes-display) text-[13px] leading-4 font-medium text-(--notes-body) transition-colors duration-100 outline-hidden hover:bg-(--notes-nav-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-active:bg-(--notes-nav-active) data-active:font-semibold'
 /** A section's label: Manrope 12 at 650, quiet. */
 export const navHeading =
   'font-(family-name:--font-notes-display) text-xs leading-4 font-[650] text-(--notes-muted)'
@@ -99,7 +99,7 @@ function Section({
       ref={sectionRef}
       aria-label={name}
       data-over={over || undefined}
-      className="rounded-md pt-3.5 transition-colors duration-100 first:pt-0 data-over:bg-(--notes-nav-hover)"
+      className="rounded-md pt-4 transition-colors duration-100 first:pt-0 data-over:bg-(--notes-nav-hover)"
     >
       <h3 className="group/heading flex h-6 items-center px-2">
         <button

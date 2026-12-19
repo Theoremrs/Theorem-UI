@@ -250,7 +250,16 @@ export function NativeActivityDrawer(p: Props) {
       aria-pressed={part.pressed ?? undefined}
       aria-expanded={part.expanded ?? undefined}
       disabled={part.disabled}
-      style={positions(part.bounds)}
+      style={
+        // The collapsed grid has an empty terminal line above and below
+        // its header. Use that space without displacing the native cells.
+        p.compactSummary &&
+        layout?.compactHeight === 3 &&
+        part.bounds &&
+        part.group === 'header'
+          ? { ...positions(part.bounds), top: 0, height: '100%' }
+          : positions(part.bounds)
+      }
       className={
         part.bounds
           ? 'pointer-events-auto absolute z-10 overflow-hidden outline-none focus-visible:outline-1 focus-visible:outline-offset-[-1px] focus-visible:outline-term-sage disabled:cursor-default'

@@ -461,13 +461,16 @@ function ActivityCompact({
         if (!event.currentTarget.contains(event.relatedTarget))
           setFocus({ within: false })
       }}
-      className="absolute end-(--sheet-inset) z-30 w-72 max-w-[calc(100%-2*var(--sheet-inset))] text-term-ink [filter:var(--filter-terminal-lift)]"
+      className="absolute end-(--sheet-inset) z-30 w-auto min-w-52 max-w-64 text-term-ink/90 opacity-90 shadow-sm transition-opacity hover:opacity-100 focus-within:opacity-100"
     >
       <div
         ref={surfaceRef}
         data-truncated-circle=""
         style={clipPath ? { clipPath } : undefined}
-        className={cn('overflow-hidden bg-term', !clipPath && 'rounded-[10px]')}
+        className={cn(
+          'overflow-hidden border border-separator/45 bg-term/88 backdrop-blur-md',
+          !clipPath && 'rounded-[10px]',
+        )}
       >
       <NativeActivityDrawer
         items={shown}

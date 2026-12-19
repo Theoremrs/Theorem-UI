@@ -41,10 +41,17 @@ import { FaceSlot } from '@/components/face/face-mark'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { computeCalibratedMeasureCssPx } from '@/lib/cdf/typography'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
+import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { useComposerSurface } from '@/lib/surfaces'
-import { useSurfaceMaterial } from '@/lib/appearance'
+import { useScopedAppearance, useSurfaceMaterial } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
+import { SurfaceOpticalLayer } from '@/components/appearance/surface-optical-veil'
+import {
+  SpeechBackToCurrentBar,
+  useSpeechAutoFollow,
+} from '@/lib/speech/highlight-store'
 import { ConversationMapAui } from './conversation-map.aui'
 import { useMessageView } from './view-actions'
 import { cn } from '@/lib/utils'
@@ -81,7 +88,11 @@ import type { ComponentType, FC, PropsWithChildren, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 import { useArrivedLive } from '@/components/motion'
-import { flyFrom, takeLaunch } from '@/lib/motion'
+import {
+  dockComposerMonotone,
+  fadeInSentMessage,
+  takeLaunch,
+} from '@/lib/motion'
 
 import { answerBody } from '@/lib/theorem/reviews'
 import { useStartThreadFrom } from '@/lib/theorem/thread-tree'
@@ -351,15 +362,91 @@ const ThreadRoot: FC<{
   const unseen = useUnseenFrom(covered)
   const viewportRef = useRef<HTMLDivElement>(null)
   const viewport = useComposedRefs(viewportRef, unseen.ref)
+  const reading = useScopedAppearance()
+  useLayoutEffect(() => {
+    const track = viewportRef.current?.querySelector<HTMLElement>(
+      '[data-appearance-part="conversation-track"]',
+    )
+    if (!track || !window.CanvasRenderingContext2D) return
+    const ctx = document.createElement('canvas').getContext('2d')
+    if (!ctx) return
+    const measure = () => {
+      const style = getComputedStyle(track)
+      ctx.font = [
+        style.fontStyle,
+        style.fontWeight,
+        style.fontSize,
+        style.fontFamily,
+      ].join(' ')
+      const sample =
+        'The quick brown fox jumps over the lazy dog. A reading column adapts to the selected typeface.'
+      const advance =
+        ctx.measureText(sample).width / sample.length +
+        (parseFloat(style.letterSpacing) || 0)
+      if (!advance) return
+      const target =
+        reading.reading === 'custom'
+          ? reading.readingMeasure.customChars
+          : reading.reading === 'wide'
+            ? 100
+            : 80
+      // The track's CSS min() applies the available-width limit, including its gutters.
+      const width = computeCalibratedMeasureCssPx({
+        availableWidthCssPx: Infinity,
+        targetCharacters: target,
+        advancePerGraphemeCssPx: advance,
+      })
+      track.style.setProperty('--appearance-prose-measure', width + 'px')
+    }
+    measure()
+    document.fonts?.addEventListener('loadingdone', measure)
+    window.addEventListener('resize', measure)
+    return () => {
+      document.fonts?.removeEventListener('loadingdone', measure)
+      window.removeEventListener('resize', measure)
+      track.style.removeProperty('--appearance-prose-measure')
+    }
+  }, [reading])
   useAppearanceScrollAnchor(viewportRef)
+  useSpeechAutoFollow(viewportRef)
   const surface = useComposerSurface()
-  // The first send hands the composer from the middle of the page down to
-  // the bottom, on a spring rather than a jump. It lands against the bottom
-  // edge, so it glides rather than overshooting past it.
+  const [tallDraft, setTallDraft] = useState(false)
+
+  // When a long draft grows past half the viewport height, release outer sticky pinning
+  // so the single enclosing workspace scroller can traverse the entire draft naturally
+  // while keeping the composer toolbar sticky at the foot, and follow growth when typing near the bottom.
+  useLayoutEffect(() => {
+    const footer = footerRef.current
+    const vp = viewportRef.current
+    if (!footer || !vp || typeof ResizeObserver === 'undefined') return
+    let prevFooterHeight = footer.offsetHeight
+    const check = () => {
+      const vpHeight = Math.max(320, vp.clientHeight)
+      const nextFooterHeight = footer.offsetHeight
+      const delta = nextFooterHeight - prevFooterHeight
+      const wasNearBottom =
+        vp.scrollHeight - vp.scrollTop - vpHeight < Math.max(96, delta + 48)
+      prevFooterHeight = nextFooterHeight
+      setTallDraft((cur) => {
+        const threshold = cur ? vpHeight * 0.44 : vpHeight * 0.52
+        return nextFooterHeight > threshold
+      })
+      if (delta > 2 && wasNearBottom && footer.contains(document.activeElement)) {
+        vp.scrollTop += delta
+      }
+    }
+    check()
+    const ro = new ResizeObserver(check)
+    ro.observe(footer)
+    ro.observe(vp)
+    return () => ro.disconnect()
+  }, [isEmpty])
+
+  // C13-10: Monotone initial empty-chat -> bottom footer docking (<= 220 ms, zero overshoot).
   useLayoutEffect(() => {
     const origin = takeLaunch('composer-dock')
     if (!isEmpty && origin && footerRef.current)
-      flyFrom(footerRef.current, origin, { fade: false, ease: 'glide' })
+      dockComposerMonotone(footerRef.current, origin)
   }, [isEmpty])
 
   return (
@@ -416,21 +503,26 @@ const ThreadRoot: FC<{
             ref={footerRef}
             // Covers the messages scrolling under it, a hosted App's included.
             data-runtime-occluder=""
+            data-tall-draft={tallDraft ? 'true' : undefined}
             className={cn(
               'appearance-composer-track aui-thread-viewport-footer flex flex-col overflow-visible pb-4 md:pb-6',
-              !isEmpty && 'sticky bottom-0 mt-auto',
+              !isEmpty && 'mt-auto',
+              !isEmpty && !tallDraft && 'sticky bottom-0',
               // Pinned to the sheet's bottom edge, it covers the messages
               // scrolling under it with the stretch of gradient it sits on;
               // under a glass composer it is clear, so the glass frosts them.
               !isEmpty &&
                 {
-                  flat: 'appearance-flat-footer',
+                  // The sheet itself, aligned at its foot: flat where the
+                  // canvas is flat, the field where it shows (appearance.css).
+                  flat: 'appearance-flat-footer bg-sheet bg-bottom',
                   paper: 'bg-sheet rounded-t-(--composer-radius) bg-bottom',
                   glass: 'liquid-footer',
                   liquid: 'liquid-footer',
                 }[surface],
             )}
           >
+            <SpeechBackToCurrentBar scrollContainerRef={viewportRef} />
             <ThreadScrollToBottom />
             <ComposerSlot
               autoFocus={autoFocus}
@@ -898,6 +990,7 @@ function useKitSurface() {
 }
 
 const AssistantMessage: FC = () => {
+  const messageId = useAuiState((s) => s.message.id)
   const live = useArrivedLive()
   const { MessageActions = AssistantActionBar } = useContext(
     ThreadComponentsContext,
@@ -908,38 +1001,46 @@ const AssistantMessage: FC = () => {
   const ACTION_BAR_HEIGHT = `min-h-7.5 ${ACTION_BAR_PT}`
 
   return (
-    <MessagePrimitive.Root
-      data-slot="aui_assistant-message-root"
-      {...surface}
-      data-role="assistant"
-      data-live={live || undefined}
-      className={cn(
-        MESSAGE_GRID,
-        'data-live:animate-in data-live:fade-in data-live:slide-in-from-bottom-3 data-live:ease-settle data-live:duration-(--duration-settle) relative -mb-7.5 pb-7.5',
-      )}
+    <CdfProfileScope
+      asContents
+      surfaceFamily="assistant-reading"
+      surfaceFamilyLabel="All reading views"
+      instanceId={`assistant-message:${messageId}`}
     >
-      <div
-        data-appearance-part="avatar-gutter"
-        className="appearance-avatar-gutter"
+      <MessagePrimitive.Root
+        data-slot="aui_assistant-message-root"
+        data-appearance-part="assistant-message"
+        {...surface}
+        data-role="assistant"
+        data-live={live || undefined}
+        className={cn(
+          MESSAGE_GRID,
+          'data-live:animate-in data-live:fade-in data-live:[animation-duration:130ms] data-live:ease-out relative -mb-7.5 pb-7.5',
+        )}
       >
-        <FaceSlot />
-      </div>
-      <div className="appearance-message-prose min-w-0">
-        <AssistantMessageContent speaker="Theorem" />
-
         <div
-          data-slot="aui_assistant-message-footer"
-          className={cn(
-            'appearance-reading-plane flex items-center',
-            ACTION_BAR_HEIGHT,
-          )}
+          data-appearance-part="avatar-gutter"
+          className="appearance-avatar-gutter"
         >
-          <BranchPicker />
-          <MessageActions />
+          <FaceSlot />
         </div>
-        <ResponseDetailsDialog />
-      </div>
-    </MessagePrimitive.Root>
+        <div className="appearance-message-prose min-w-0">
+          <AssistantMessageContent speaker="Theorem" />
+
+          <div
+            data-slot="aui_assistant-message-footer"
+            className={cn(
+              'appearance-reading-plane flex items-center',
+              ACTION_BAR_HEIGHT,
+            )}
+          >
+            <BranchPicker />
+            <MessageActions />
+          </div>
+          <ResponseDetailsDialog />
+        </div>
+      </MessagePrimitive.Root>
+    </CdfProfileScope>
   )
 }
 
@@ -1001,8 +1102,8 @@ const AssistantActionBar: FC = () => {
       autohide="not-last"
       className={cn(
         'aui-assistant-action-bar-root text-muted-foreground col-start-3 row-start-2 -ms-1 flex gap-1',
-        // When a live reply finishes, its actions pop in one after another.
-        'in-data-live:[&>*]:animate-in in-data-live:[&>*]:fade-in in-data-live:[&>*]:zoom-in-50 in-data-live:[&>*]:fill-mode-both in-data-live:[&>*]:ease-snap in-data-live:[&>*]:duration-(--duration-snap)',
+        // C13-10: Quiet opacity entry when a live reply finishes — no scale bounce or overshoot.
+        'in-data-live:[&>*]:animate-in in-data-live:[&>*]:fade-in in-data-live:[&>*]:fill-mode-both in-data-live:[&>*]:ease-out in-data-live:[&>*]:duration-150',
         'in-data-live:[&>*:nth-child(2)]:[animation-delay:50ms] in-data-live:[&>*:nth-child(3)]:[animation-delay:100ms] in-data-live:[&>*:nth-child(4)]:[animation-delay:150ms]',
       )}
     >
@@ -1082,20 +1183,34 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
 )
 
 const UserMessage: FC = () => {
+  const messageId = useAuiState((s) => s.message.id)
+  return (
+    <CdfProfileScope
+      asContents
+      surfaceFamily="user-message"
+      surfaceFamilyLabel="All human messages"
+      instanceId={`user-message:${messageId}`}
+    >
+      <UserMessageBody />
+    </CdfProfileScope>
+  )
+}
+
+const UserMessageBody: FC = () => {
+  const appearance = useScopedAppearance()
   const material = useSurfaceMaterial('user-message')
+  const sendMotion = appearance.motionPolicy.sendMotion
+  const userCorner = appearance.corners.resolvedRoles['user-message']
+  const live = useArrivedLive()
   const contentRef = useRef<HTMLDivElement>(null)
   const surface = useKitSurface()
-  // A message just sent from the composer flies up from where it was typed.
+  useLiquidGlass(contentRef, material === 'liquid' || material === 'glass')
+  // C13-10: Send at final geometry with 130 ms opacity entry (no cross-column flight or spring overshoot).
   useLayoutEffect(() => {
-    const origin = takeLaunch()
-    const content = contentRef.current
-    if (!origin || !content) return
-    // The message starts where the composer's text does, so it rises straight
-    // up rather than swinging across.
-    const { width } = content.getBoundingClientRect()
-    const start = new DOMRect(origin.left, origin.top, width, origin.height)
-    void flyFrom(content, start)
-  }, [])
+    takeLaunch()
+    if (!live || !contentRef.current) return
+    void fadeInSentMessage(contentRef.current, { sendMotion })
+  }, [live, sendMotion])
 
   return (
     // The person speaks from the right of the column, across from the agent,
@@ -1123,19 +1238,34 @@ const UserMessage: FC = () => {
           data-material={material}
           {...appearancePair('primary', 'user-message')}
           className={cn(
-            'appearance-surface aui-user-message-content text-ink min-w-0 border px-3.5 py-2 whitespace-pre-wrap wrap-break-word empty:hidden',
-            composerSurface(material),
-            'border-transparent',
+            'appearance-surface aui-user-message-content relative text-ink min-w-0 border px-3.5 py-2 whitespace-pre-wrap wrap-break-word empty:hidden',
+            composerSurface(material === 'glass' ? 'liquid' : material),
+            material !== 'glass' &&
+              material !== 'liquid' &&
+              'border-transparent',
           )}
         >
-          <MessagePrimitive.Parts
-            components={{
-              File: UserFilePart,
-              Image: UserImagePart,
-              Text: UserTextPart,
-              Quote: QuoteBlock,
+          <SurfaceOpticalLayer
+            hostRef={contentRef}
+            material={material}
+            cornerRecipe={{
+              shape: userCorner.shape,
+              radiusPx: userCorner.radiusPx,
+              perCorner: userCorner.perCorner,
+              exponent: userCorner.exponent,
             }}
+            borderPx={userCorner.borderPx}
           />
+          <div className="relative z-10">
+            <MessagePrimitive.Parts
+              components={{
+                File: UserFilePart,
+                Image: UserImagePart,
+                Text: UserTextPart,
+                Quote: QuoteBlock,
+              }}
+            />
+          </div>
         </div>
       </div>
       <BranchPicker data-slot="aui_user-branch-picker" className="px-1" />
@@ -1186,7 +1316,24 @@ const UserActionBar: FC = () => {
 }
 
 const EditComposer: FC = () => {
+  const messageId = useAuiState((s) => s.message.id)
+  return (
+    <CdfProfileScope
+      asContents
+      surfaceFamily="composer"
+      surfaceFamilyLabel="All composers"
+      instanceId={`edit-composer:${messageId}`}
+    >
+      <EditComposerBody />
+    </CdfProfileScope>
+  )
+}
+
+const EditComposerBody: FC = () => {
   const surface = useComposerSurface()
+  const appearance = useScopedAppearance()
+  const composerCornerRecipe = appearance.corners.composerCornerRecipe
+  const borderPx = appearance.corners.resolvedRoles.composer.borderPx
   const rootRef = useRef<HTMLFormElement>(null)
   useLiquidGlass(rootRef, surface === 'liquid' || surface === 'glass')
   return (
@@ -1207,13 +1354,20 @@ const EditComposer: FC = () => {
         <ComposerPrimitive.TriggerPopoverRoot>
           <ComposerPrimitive.Root
             ref={rootRef}
+            data-appearance-part="composer"
             data-surface-role="composer"
             data-material={surface}
             className={cn(
-              'appearance-surface aui-edit-composer-root flex w-full cursor-text flex-col rounded-(--composer-radius) border transition-[border-color] duration-100',
+              'appearance-surface aui-edit-composer-root relative flex w-full cursor-text flex-col rounded-(--composer-radius) border transition-[border-color] duration-100',
               composerSurface(surface === 'glass' ? 'liquid' : surface),
             )}
           >
+            <SurfaceOpticalLayer
+              hostRef={rootRef}
+              material={surface === 'glass' ? 'liquid' : surface}
+              cornerRecipe={composerCornerRecipe}
+              borderPx={borderPx}
+            />
             <ComposerToolTrigger />
             <ComposerEditor
               label="Edit message"

@@ -3,7 +3,13 @@ import { appearancePair } from '@/lib/appearance-policy'
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { ChevronsUpDownIcon, XIcon } from "lucide-react";
 import * as React from "react";
+import { useMenuGlass } from "@/components/glass/menu-glass";
+import { useComposedRefs } from "@/lib/composition";
 import { Icon } from "@/components/icons";
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+} from "@/components/ui/cdf-profile-scope";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/coss/input";
 import { ScrollArea } from "@/components/coss/scroll-area";
@@ -166,6 +172,7 @@ export function ComboboxPopup({
   anchor: anchorProp,
   portalProps,
   surfaceRef,
+  style,
   ...props
 }: ComboboxPrimitive.Popup.Props & {
   align?: ComboboxPrimitive.Positioner.Props["align"];
@@ -179,6 +186,9 @@ export function ComboboxPopup({
 }): React.ReactElement {
   const { chipsRef } = React.useContext(ComboboxContext);
   const anchor = anchorProp ?? chipsRef;
+  const { attach: glassRef, className: glassClass } = useMenuGlass();
+  const mergedSurfaceRef = useComposedRefs(surfaceRef, glassRef);
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes();
 
   return (
     <ComboboxPrimitive.Portal {...portalProps}>
@@ -192,9 +202,12 @@ export function ComboboxPopup({
         sideOffset={sideOffset}
       >
         <span
-          ref={surfaceRef}
+          ref={mergedSurfaceRef}
+          {...dataAttributes}
+          style={scopeStyle}
           className={cn(
             "relative flex max-h-full min-w-(--anchor-width) max-w-(--available-width) origin-(--transform-origin) rounded-lg border bg-popover not-dark:bg-clip-padding shadow-lg/5 transition-[scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)]",
+            glassClass,
             className,
           )}
         >
@@ -205,7 +218,9 @@ export function ComboboxPopup({
             data-appearance-radius-role="field"
             data-appearance-recipe="ui.label"
             data-surface-role="popover"
+            {...dataAttributes}
             {...appearancePair('primary', 'popover')}
+            style={mergeCdfPortalStyle(scopeStyle, style)}
             {...props}
           >
             {children}

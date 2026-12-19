@@ -184,7 +184,7 @@ export function TabClose({
         event.stopPropagation()
         onClose()
       }}
-      className="flex size-4 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus"
+      className="flex size-6 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus"
     >
       <Icon.Close className="size-3" />
     </button>

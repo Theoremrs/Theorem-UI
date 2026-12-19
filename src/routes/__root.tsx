@@ -7,11 +7,16 @@ import {
   createRootRouteWithContext,
 } from '@tanstack/react-router'
 import { ThemeProvider } from 'next-themes'
+import {
+  PreviewThemeBridge,
+  THEME_STORAGE_KEY,
+} from '@/components/appearance/preview-theme-bridge'
 import type { QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 
 import { SignInReturn } from '@/components/connections/sign-in-return'
+import { SafeAppearanceBanner } from '@/components/appearance/safe-appearance-banner'
 import { MotionRoot } from '@/components/motion'
 import { getDesktopHost, isDesktopDocument } from '@/lib/desktop/host'
 import { reportUnsaved } from '@/lib/desktop/unsaved'
@@ -88,13 +93,15 @@ function RootDocument({ children }: { children: ReactNode }) {
       <body>
         {/* The app's theme is stored under its own key, apart from any other app on this origin. */}
         <ThemeProvider
-          storageKey="theorem-ui-theme"
+          storageKey={THEME_STORAGE_KEY}
           attribute="class"
           defaultTheme="system"
           enableSystem
           disableTransitionOnChange
         >
           <MotionRoot />
+          <PreviewThemeBridge />
+          <SafeAppearanceBanner />
           {/* A sign-in the person was sent back from is finished on whatever page they return to. */}
           <SignInReturn />
           {children}

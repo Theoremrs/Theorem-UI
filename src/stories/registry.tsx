@@ -4,7 +4,7 @@ import { TERMINAL_READABILITY_CONVERSATION } from './fixtures/terminal-readabili
 import { AppearanceControls } from './appearance-controls'
 import { ReactFlow, ReactFlowProvider, applyNodeChanges } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { lazy, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -20,6 +20,7 @@ import {
   MessagePrimitive,
   ThreadPrimitive,
   useAui,
+  useAuiState,
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
@@ -49,7 +50,9 @@ import { FaceStage } from '@/components/face/face-stage'
 import { TheoFaceInverse } from '@/components/face/terminal-face-story'
 import { CommandTerminalLiveStory } from '@/components/terminal/command-terminal-story'
 import { CellsTerminalStory } from '@/components/terminal/cells-terminal-story'
-import { speechAdapter } from '@/lib/speech/adapter'
+import { speechAdapter, useVoice } from '@/lib/speech/adapter'
+import type { WordAlignmentMark } from '@/lib/speech/highlight-store'
+import type { SpeechProvider } from '@/lib/speech/provider'
 import { theFace } from '@/lib/face/store'
 import { useMicLevel } from '@/lib/speech/dictation'
 import { NoteNodeView } from '@/components/program/program-annotations'
@@ -210,6 +213,10 @@ import {
   ZigzagNotebookStory,
 } from './fixtures/presentation-notebook'
 import { ComposerGlassStory } from './composer-glass'
+import {
+  LONG_FORMATTED_COMPOSER_DRAFT,
+  REPO_INTEGRATION_FOLLOWUP_DRAFT,
+} from './fixtures/reading-reference'
 
 // These workbenches load the App sandbox's luma.gl 10 directly. Eagerly
 // registering it on globalThis prevents the shell's luma.gl 9 from starting.
@@ -318,6 +325,118 @@ function PopulatedShellStory() {
   return (
     <WithRuntime>
       <ChatShell projectId="project-theorem" threadId="thread-app-gallery" />
+    </WithRuntime>
+  )
+}
+
+function ReadingDraftSeed({ text }: { text?: string }) {
+  const aui = useAui()
+  const messageCount = useAuiState((s) => s.thread.messages.length)
+  const seeded = useRef(false)
+  useEffect(() => {
+    if (!text || seeded.current || messageCount === 0) return
+    seeded.current = true
+    aui.composer.setText(text)
+  }, [aui, messageCount, text])
+  useEffect(() => {
+    const onSetDraft = (event: Event) => {
+      const next = (event as CustomEvent<string>).detail
+      if (typeof next === 'string') {
+        aui.composer.setText(next)
+      }
+    }
+    window.addEventListener('theorem:story-set-draft', onSetDraft)
+    return () => {
+      window.removeEventListener('theorem:story-set-draft', onSetDraft)
+    }
+  }, [aui])
+  return null
+}
+
+const READING_FIXTURE_VOICE: SpeechProvider = {
+  id: 'story-cadence-voice',
+  name: 'Story cadence voice',
+  keyed: false,
+  supportsWordMarks: true,
+  async speak(text, options) {
+    const sampleRate = 24_000
+    const marks: WordAlignmentMark[] = []
+    let cursorSec = 0
+    const tokenRe = /\S+/g
+    for (let m = tokenRe.exec(text); m !== null; m = tokenRe.exec(text)) {
+      const token = m[0]
+      const spokenStart = m.index
+      const spokenEnd = spokenStart + token.length
+      const pauseSec = /[.!?:;]$/.test(token) ? 0.14 : /[,]$/.test(token) ? 0.07 : 0.03
+      const wordDur = Math.max(0.11, Math.min(0.42, token.length * 0.034))
+      const startSec = cursorSec
+      const endSec = startSec + wordDur
+      marks.push({ spokenStart, spokenEnd, startSec, endSec })
+      cursorSec = endSec + pauseSec
+    }
+    const totalSec = Math.max(0.25, cursorSec)
+    const totalSamples = Math.max(1024, Math.round(totalSec * sampleRate))
+    options.onWordMarks?.(marks)
+
+    return {
+      sampleRate,
+      wordMarks: marks,
+      blocks: (async function* () {
+        const chunkSize = 2048
+        let offset = 0
+        let markIdx = 0
+        while (offset < totalSamples) {
+          if (options.signal.aborted) return
+          const len = Math.min(chunkSize, totalSamples - offset)
+          const buf = new Float32Array(len)
+          for (let i = 0; i < len; i++) {
+            const t = (offset + i) / sampleRate
+            while (markIdx + 1 < marks.length && t > (marks[markIdx]?.endSec ?? 0) + 0.03) {
+              markIdx++
+            }
+            const mk = marks[markIdx]
+            if (mk && t >= mk.startSec && t <= mk.endSec) {
+              const u = (t - mk.startSec) / Math.max(0.02, mk.endSec - mk.startSec)
+              const env = Math.sin(Math.PI * u)
+              const f0 = 168 + ((markIdx * 19) % 28)
+              buf[i] =
+                0.045 *
+                env *
+                (0.7 * Math.sin(2 * Math.PI * f0 * t) +
+                  0.3 * Math.sin(2 * Math.PI * f0 * 2 * t))
+            }
+          }
+          offset += len
+          yield buf
+          await new Promise((r) => setTimeout(r, 8))
+        }
+      })(),
+    }
+  },
+}
+
+function ReadingShellStory({
+  initialThreadId,
+  draft,
+}: {
+  initialThreadId: string
+  draft?: string
+}) {
+  useLayoutEffect(() => {
+    const prevProvider = useVoice.getState().provider
+    useVoice.setState({ provider: READING_FIXTURE_VOICE })
+    return () => {
+      useVoice.setState({ provider: prevProvider })
+    }
+  }, [])
+  return (
+    <WithRuntime initialThreadId={initialThreadId}>
+      {(threadId) => (
+        <>
+          <ReadingDraftSeed text={draft} />
+          <ChatShell projectId="project-theorem" threadId={threadId} />
+        </>
+      )}
     </WithRuntime>
   )
 }
@@ -1965,6 +2084,45 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'review-card': ReviewCardStory,
   'shell-compare': ShellCompareStory,
   'populated-shell': PopulatedShellStory,
+  'reading-strategy': () => (
+    <ReadingShellStory
+      initialThreadId="thread-repo-integration"
+      draft={REPO_INTEGRATION_FOLLOWUP_DRAFT}
+    />
+  ),
+  'reading-strategy-narrow': () => (
+    <ReadingShellStory
+      initialThreadId="thread-repo-integration"
+      draft={REPO_INTEGRATION_FOLLOWUP_DRAFT}
+    />
+  ),
+  'reading-strategy-placeholder': () => (
+    <ReadingShellStory initialThreadId="thread-repo-integration" />
+  ),
+  'reading-explanatory-ui': () => (
+    <ReadingShellStory initialThreadId="thread-explanatory-ui" />
+  ),
+  'reading-citations': () => (
+    <ReadingShellStory initialThreadId="thread-citations" />
+  ),
+  'reading-code-math': () => (
+    <ReadingShellStory initialThreadId="thread-code-math" />
+  ),
+  'reading-long-draft': () => (
+    <ReadingShellStory
+      initialThreadId="thread-repo-integration"
+      draft={LONG_FORMATTED_COMPOSER_DRAFT}
+    />
+  ),
+  'reading-narrated-long': () => (
+    <ReadingShellStory initialThreadId="thread-narrated-long" />
+  ),
+  'reading-busy-agents': () => (
+    <ReadingShellStory initialThreadId="thread-python-sdk" />
+  ),
+  'reading-casual': () => (
+    <ReadingShellStory initialThreadId="thread-casual" />
+  ),
   'new-chat': NewChatStory,
   'command-live': CommandTerminalLiveStory,
   'view-cells': CellsTerminalStory,

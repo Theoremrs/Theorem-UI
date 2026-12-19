@@ -11,6 +11,8 @@ export interface Playback {
   readonly done: Promise<PlaybackEnding>
   /** Whether any of it has reached the loudspeaker yet. */
   readonly started: () => boolean
+  /** Seconds actually played, excluding initial lead and network gaps. */
+  readonly elapsedSec?: () => number
   /** Stops it now, the part already scheduled included. */
   readonly cancel: () => void
 }
@@ -115,6 +117,19 @@ export class SoundGraph {
     if (options.signal?.aborted) cancel()
     else options.signal?.addEventListener('abort', cancel, { once: true })
 
+    const intervals: { start: number; end: number }[] = []
+    let completedSec = 0
+    const elapsedSec = () => {
+      const now = context.currentTime
+      while (intervals.length && intervals[0]!.end <= now) {
+        const interval = intervals.shift()!
+        completedSec += interval.end - interval.start
+      }
+      return (
+        completedSec +
+        (intervals.length ? Math.max(0, now - intervals[0]!.start) : 0)
+      )
+    }
     const schedule = (samples: Float32Array) => {
       if (samples.length === 0) return
       const buffer = context.createBuffer(1, samples.length, stream.sampleRate)
@@ -125,6 +140,9 @@ export class SoundGraph {
       const at = Math.max(voice.until, context.currentTime + LEAD)
       source.start(at)
       voice.until = at + buffer.duration
+      const last = intervals.at(-1)
+      if (last && last.end === at) last.end = voice.until
+      else intervals.push({ start: at, end: voice.until })
       voice.began = true
       voice.sources.add(source)
       source.onended = () => {
@@ -147,7 +165,7 @@ export class SoundGraph {
         finish('error')
       }
     })()
-    return { done, started: () => voice.began, cancel }
+    return { done, started: () => voice.began, cancel, elapsedSec }
   }
 
   /** Plays an audio file: a recording, a fixture. */
