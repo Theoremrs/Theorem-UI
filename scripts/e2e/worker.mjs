@@ -1,5 +1,6 @@
 // Run the actual Nitro Worker and its static assets with the stack's local
 // identity and Documents v2 server. Never load production bindings or tokens.
+import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -11,6 +12,9 @@ const { Miniflare, convertV4MiniflareOptions, fetch } = createRequire(
 )('miniflare')
 const root = resolve('.output/server')
 const config = JSON.parse(readFileSync(resolve(root, 'wrangler.json'), 'utf8'))
+const entryDigest = createHash('sha256')
+  .update(readFileSync(resolve(root, config.main)))
+  .digest('hex')
 const files = readdirSync(root, { recursive: true })
 const modules = [config.main, ...files.filter((f) => f !== config.main)]
   .filter((file) => /\.(m?js|wasm)$/.test(file))
@@ -49,5 +53,8 @@ const runtime = new Miniflare(
   }),
 )
 await runtime.ready
+// Only this process can attest Worker mode. The shared stack also starts
+// successfully with Vite or the Bun server, neither of which qualifies it.
+console.log(`workerd ready: ${config.name} sha256:${entryDigest}`)
 process.once('SIGTERM', () => runtime.dispose())
 process.once('SIGINT', () => runtime.dispose())
