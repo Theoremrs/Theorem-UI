@@ -1173,7 +1173,17 @@ impl Rig {
 #[test]
 fn unsaved_edits_are_discarded_only_after_the_person_confirms() {
     let question = "Discard your unsaved edits";
+    // It has no chord, so the text has to name it for a command list.
+    let offered = |rig: &Rig| {
+        let text = rig.node("text");
+        let revert = text
+            .actions
+            .iter()
+            .find(|a| a.id.as_str() == "document.revert");
+        revert.expect("discarding is offered").enabled
+    };
     let mut rig = Rig::opened("hello\n");
+    assert!(!offered(&rig), "nothing is unsaved yet");
     none_of(
         &rig.action("document.revert", Actor::Human),
         EffectKind::DocumentRevert,
@@ -1187,6 +1197,7 @@ fn unsaved_edits_are_discarded_only_after_the_person_confirms() {
     );
     assert!(!rig.screen().contains(question), "the edit is not answered");
     rig.accept(&e, 2);
+    assert!(offered(&rig));
 
     // The confirming key says nothing before the question is asked.
     none_of(

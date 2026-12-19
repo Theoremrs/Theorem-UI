@@ -1604,6 +1604,8 @@ impl EditorPanel {
             Choice::FindReplace,
             Choice::KeepRecovered,
             Choice::DiscardRecovered,
+            // It has no chord and no button: it is found by its name.
+            Choice::Revert,
             Choice::Rename,
             Choice::Format,
             Choice::ApplyPlan,
