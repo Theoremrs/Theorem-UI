@@ -75,6 +75,13 @@ under the accepted revision, and the `versionVectorBase64` wire field
 carries encoded Automerge heads. A Markdown projection is not a backup
 of block identities or concurrent edits.
 
+The browser loads the Automerge WASM asset by URL. Bun uses the package's
+inline WASM with the slim entry, so a bundled server does not look for a
+Node-only binary beside a relocated chunk. The Worker renders the shell
+with the slim entry and never compiles WASM from bytes. Use `bun run build`
+then `bun run e2e:stack --built` to check the packaged Bun server: `/login`
+must render, not just start listening.
+
 After `bun install --frozen-lockfile`, run `bun run build:output-frame`
 and `sh terminal/build.sh` before `bun run typecheck`. Use
 `bun run verify:output-frame` to check the generated runtime. The

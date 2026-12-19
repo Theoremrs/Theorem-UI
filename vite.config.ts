@@ -25,9 +25,9 @@ const workerRouteTree = fileURLToPath(
   new URL('./.tanstack/routeTree.worker.gen.ts', import.meta.url),
 )
 
-// Only the browser edits documents. Use a single initialized instance for
-// both the app and the Editor.js binding. The SSR bundle must not compile
-// WebAssembly from bytes in the Worker.
+// Browser pages load the WASM asset by URL. The Bun desktop state owner
+// needs WASM too, but Nitro relocates the Node entry without its sibling
+// binary. Workers only render the shell and must not compile WASM bytes.
 const automerge: Plugin = {
   name: 'theorem:automerge',
   enforce: 'pre',
@@ -39,10 +39,13 @@ const automerge: Plugin = {
       return fileURLToPath(
         new URL('./src/lib/sync/automerge/browser.ts', import.meta.url),
       )
-    if (cloudflare)
-      return this.resolve('@automerge/automerge/slim', importer, {
-        skipSelf: true,
-      })
+    if (!cloudflare)
+      return fileURLToPath(
+        new URL('./src/lib/sync/automerge/bun.ts', import.meta.url),
+      )
+    return this.resolve('@automerge/automerge/slim', importer, {
+      skipSelf: true,
+    })
   },
 }
 const serverOnlyPackages = ['trash', '@rustyreddb/node']
