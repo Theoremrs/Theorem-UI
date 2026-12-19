@@ -360,6 +360,12 @@ export function createCodeSurface(
   }
 
   host.addEventListener('keydown', onCodeKey, true)
+  // A slash in code belongs to CodeMirror. Let it handle the key first,
+  // then stop Editor.js from treating it as a toolbox shortcut.
+  const keepCodeSlash = (event: KeyboardEvent) => {
+    if (event.key === '/' || event.code === 'Slash') event.stopPropagation()
+  }
+  host.addEventListener('keydown', keepCodeSlash)
   // A paste is code, so the word is done before it arrives; leaving the block
   // (a click elsewhere, the composer's leave gesture, a send) writes it too.
   host.addEventListener('paste', endFence, true)
@@ -549,6 +555,7 @@ export function createCodeSurface(
       clearTimeout(timer)
       document.removeEventListener('mousedown', dismiss)
       host.removeEventListener('keydown', onCodeKey, true)
+      host.removeEventListener('keydown', keepCodeSlash)
       host.removeEventListener('paste', endFence, true)
       view.contentDOM.removeEventListener('blur', onLeave)
       surfaces.delete(element)

@@ -64,7 +64,7 @@ test('renderer without explicit owners re-reads a pinned protected blob after re
 
   let authorized = true
   let blobReads = 0
-  const fetchSpy = spyOn(window, 'fetch').mockImplementation(async (input) => {
+  const readBlob = async (input: RequestInfo | URL) => {
     const url = new URL(
       input instanceof Request ? input.url : String(input),
       'http://localhost:3000',
@@ -86,7 +86,10 @@ test('renderer without explicit owners re-reads a pinned protected blob after re
       status: 200,
       headers: { 'X-Theorem-Blob-Sha256': digest },
     })
-  })
+  }
+  const fetchSpy = spyOn(window, 'fetch').mockImplementation(
+    Object.assign(readBlob, { preconnect: window.fetch.preconnect }),
+  )
 
   try {
     const first = await render(
