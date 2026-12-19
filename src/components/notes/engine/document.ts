@@ -868,12 +868,12 @@ export async function settleClosedEngineNote(
   const scope = await deps.sync.scope()
   await claim(scope.account)
   await whenClosed(documentId)
-  if (openAccount !== scope.account)
-    throw new Error('The account changed while settling this note.')
+  requireAccount(scope.account)
   const open = openDocuments.get(documentId)
   if (open !== undefined) {
     const document =
       open.document ?? (await open.promise.catch(() => undefined))
+    requireAccount(scope.account)
     if (document !== undefined) {
       // Hold a reference while settling so a clean document cannot be disposed
       // between the check and the use; the release is the last word.
@@ -883,6 +883,7 @@ export async function settleClosedEngineNote(
       } finally {
         await release()
       }
+      requireAccount(scope.account)
       return
     }
   }
@@ -890,6 +891,7 @@ export async function settleClosedEngineNote(
   const held = await store.read(
     headId({ tenant: scope.tenant, kind: 'crdt', recordId: documentId }),
   )
+  requireAccount(scope.account)
   // A caller about to retire the server's revision must not pass work the
   // device cannot account for.
   if (held.outcome !== 'accepted')
@@ -902,22 +904,24 @@ export async function settleClosedEngineNote(
     throw new Error('The latest text is not saved yet, so the note stays.')
   }
   if (!holdsUnaccepted(head)) return
-  if (openAccount !== scope.account)
-    throw new Error('The account changed while settling this note.')
-  const document = await openEngineDocument(documentId, {
-    ...deps,
-    sync: { ...deps.sync, scope: async () => scope },
-  })
+  const document = await openClaimedDocument(documentId, deps, scope)
+  requireAccount(scope.account)
   const release = document.retain()
   try {
     await document.settle()
   } finally {
     await release()
   }
+  requireAccount(scope.account)
 }
 
 /** The account those documents belong to: one account at a time, by scope. */
 let openAccount: string | undefined
+
+function requireAccount(account: string) {
+  if (openAccount !== account)
+    throw new Error('The account changed while opening this note.')
+}
 
 /** The app's own dependencies: the SDK's document routes and CSRF bootstrap. */
 function appDeps(): EngineDocumentDeps {
@@ -955,6 +959,16 @@ export async function openEngineDocument(
   // inside the scope it was keyed by.
   const scope = await deps.sync.scope()
   await claim(scope.account)
+  return openClaimedDocument(documentId, deps, scope)
+}
+
+/** Never reclaim an account on behalf of an operation that had to wait. */
+async function openClaimedDocument(
+  documentId: string,
+  deps: EngineDocumentDeps,
+  scope: SyncScope,
+): Promise<NoteEngineDocument> {
+  requireAccount(scope.account)
   // A close leaves its entry until its final flush has decided, so a pane that
   // opens during it reuses the same session. Only when no entry is left can a
   // close still be finishing (an account switch cleared the map): wait for it
@@ -962,6 +976,7 @@ export async function openEngineDocument(
   const held = openDocuments.get(documentId)
   if (held !== undefined) return held.promise
   await whenClosed(documentId)
+  requireAccount(scope.account)
   const again = openDocuments.get(documentId)
   if (again !== undefined) return again.promise
   const entry: OpenNote = {
@@ -970,6 +985,10 @@ export async function openEngineDocument(
       sync: { ...deps.sync, scope: async () => scope },
     })
       .then((document) => {
+        if (openDocuments.get(documentId) !== entry) {
+          document.dispose()
+          throw new Error('The account changed while opening this note.')
+        }
         entry.document = document
         return document
       })

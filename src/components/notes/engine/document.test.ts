@@ -740,6 +740,51 @@ describe('a note this device already has', () => {
 })
 
 describe('a pane of an account that was left behind', () => {
+  test('a pending close cannot hand a stale opener the next account’s note', async () => {
+    const here = authority()
+    const first = await openEngineDocument(
+      DOCUMENT,
+      mounted(here, device()).deps,
+    )
+    const release = first.retain()
+    const transact = here.server.transact.bind(here.server)
+    let resume!: () => void
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    here.server.transact = async (request) => {
+      entered()
+      await gate
+      return transact(request)
+    }
+    type(first, ' pending')
+    const closing = release()
+    await started
+
+    const stale = mounted(authority('stale'), device(), {
+      tenant: 't2',
+      account: 't2:p2',
+    })
+    const current = mounted(authority('current'), device(), {
+      tenant: 't3',
+      account: 't3:p3',
+    })
+    const oldOpen = openEngineDocument(DOCUMENT, stale.deps)
+    // Let the second account claim the cache and wait for the first close.
+    await Bun.sleep(0)
+    const newOpen = openEngineDocument(DOCUMENT, current.deps)
+    resume()
+    await closing
+    await expect(oldOpen).rejects.toThrow('account changed')
+    const opened = await newOpen
+    expect(documentText(opened)).toBe('current')
+    expect(await openEngineDocument(DOCUMENT, current.deps)).toBe(opened)
+  })
+
   test('letting go later does not forget the account now signed in', async () => {
     const here = authority()
     const first = await openEngineDocument(
