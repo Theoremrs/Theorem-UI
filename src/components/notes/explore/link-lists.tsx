@@ -26,7 +26,6 @@ import {
   useNotePaths,
   useNotesVault,
 } from '@/lib/theorem/notes-index/paths'
-import type { PathIndex } from '@/lib/theorem/notes-index/paths'
 import { cn } from '@/lib/utils'
 import type { ToolSubject } from '../notes-tools'
 import { connectedEntries, useLocalGraph } from './local-graph'
@@ -51,9 +50,12 @@ export function useSubjectPath(subject: ToolSubject) {
   return { vault, paths, path }
 }
 
-const documentOf = (paths: PathIndex, path: string | null, entryId?: string) =>
-  (path ? paths.byPath.get(path)?.documentId : undefined) ??
-  (entryId ? documentIdOfEntryId(entryId) : undefined)
+const documentOf = (entryId: string | undefined) =>
+  entryId ? documentIdOfEntryId(entryId) : undefined
+
+/** The note a subject is; a record is asked about through the graph alone. */
+const noteOf = (subject: ToolSubject) =>
+  subject.kind === 'note' ? subject.key : undefined
 
 /** A list's heading, as Explore draws one, with an action beside it. */
 export function ListSection({
@@ -162,23 +164,18 @@ function ConversationRow({
  */
 export function BacklinksList({ subject }: { subject: ToolSubject }) {
   const open = useOpenObject()
-  const { paths, path } = useSubjectPath(subject)
-  const backlinks = useBacklinkSources(path)
+  const note = noteOf(subject)
+  const backlinks = useBacklinkSources(note)
   const { graph } = useLocalGraph(subject.key)
   const rows = backlinks.data ?? []
   const documents = new Set(
-    rows.flatMap(
-      (link) =>
-        (!link.conversation &&
-          documentOf(paths, link.from, link.fromEntryId)) ||
-        [],
-    ),
+    rows.flatMap((link) => documentOf(link.fromEntryId) ?? []),
   )
   const others = connectedEntries(graph, subject.key, 'backlinks').filter(
     (entry) => !documents.has(entry.ref),
   )
   if (backlinks.error != null) return <Problem error={backlinks.error} />
-  if (backlinks.isPending && path)
+  if (backlinks.isPending && note)
     return (
       <p role="status" className={STATUS}>
         Loading…
@@ -200,7 +197,7 @@ export function BacklinksList({ subject }: { subject: ToolSubject }) {
               conversation={link.conversation}
             />
           )
-        const id = documentOf(paths, link.from, link.fromEntryId)
+        const id = documentOf(link.fromEntryId)
         return (
           <li key={`${link.from}:${link.line}:${i}`}>
             <button
@@ -234,11 +231,11 @@ export function BacklinksList({ subject }: { subject: ToolSubject }) {
 /** What this note links to, a link to nothing dimmed and a missing heading or block marked. */
 export function OutgoingList({ subject }: { subject: ToolSubject }) {
   const open = useOpenObject()
-  const { paths, path } = useSubjectPath(subject)
-  const links = useLinks(path)
+  const note = noteOf(subject)
+  const links = useLinks(note)
   const rows = [...(links.data ?? [])].sort((a, b) => a.line - b.line)
   if (links.error != null) return <Problem error={links.error} />
-  if (links.isPending && path)
+  if (links.isPending && note)
     return (
       <p role="status" className={STATUS}>
         Loading…
@@ -253,7 +250,7 @@ export function OutgoingList({ subject }: { subject: ToolSubject }) {
   return (
     <ul className="flex flex-col" data-list="outgoing">
       {rows.map((link, i) => {
-        const id = documentOf(paths, link.resolved, link.resolvedEntryId)
+        const id = documentOf(link.resolvedEntryId)
         const unresolved = link.resolved === null && !link.resolvedEntryId
         const fragment = link.heading ?? (link.block ? `^${link.block}` : '')
         const broken = !unresolved && link.fragmentExists === false

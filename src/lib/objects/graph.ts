@@ -10,7 +10,11 @@ import { decodeRecord, readRecord } from '@/components/records/api'
 import { parseRecordItemId } from '@/components/records/model'
 import { recordKeys } from '@/components/records/queries'
 import { graphql } from '@/lib/theorem/graphql'
-import { useFilesGraph } from '@/lib/theorem/notes-index/links'
+import {
+  useBacklinkSources,
+  useFilesGraph,
+  useLinks,
+} from '@/lib/theorem/notes-index/links'
 import { useNotePaths, useNotesVault } from '@/lib/theorem/notes-index/paths'
 import { fetchNote, noteKey } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
@@ -20,6 +24,7 @@ import {
   connectionsOf,
   filesConnections,
   graphConnections,
+  noteEdges,
   noteLinks,
 } from './connections'
 import type { Connection, GraphLink } from './connections'
@@ -164,16 +169,54 @@ const settledNotes = (
 })
 
 /**
+ * The links the Files index holds between every note. Reads the whole vault's
+ * listing and link graph, so it is for a graph that draws links among an
+ * object's neighbours too; one note's own are `useNoteConnections`.
+ */
+export function useVaultConnections(): Connection[] {
+  const vault = useNotesVault()
+  const paths = useNotePaths(vault)
+  const files = useFilesGraph(!!vault)
+  return useMemo(
+    () =>
+      filesConnections(
+        files.data?.links ?? [],
+        (path) => paths.byPath.get(path)?.documentId,
+      ),
+    [files.data, paths],
+  )
+}
+
+/**
+ * The links the Files index holds at one note, whichever end it is. Asked for
+ * by its document id, so neither the vault's listing nor its link graph is
+ * read; undefined (a record, or nothing yet) has none.
+ */
+export function useNoteConnections(
+  documentId: string | undefined,
+): Connection[] {
+  const asked = useNotesVault() ? documentId : undefined
+  const links = useLinks(asked).data
+  const backlinks = useBacklinkSources(asked).data
+  return useMemo(
+    () => filesConnections(noteEdges(links ?? [], backlinks ?? []), (id) => id),
+    [links, backlinks],
+  )
+}
+
+/**
  * The objects and connections of one scope. `seeds` are the objects the
  * scope starts from; `depth` hops are walked from the records among them
  * (and one hop of links written in the pages among them, for a local
- * graph). `markdown` is page text already read.
+ * graph). `files` are the links between notes the scope needs, and `markdown`
+ * is page text already read.
  */
 export function useObjectGraph({
   registry,
   seeds,
   depth,
   collections,
+  files,
   markdown,
   local,
 }: {
@@ -181,6 +224,8 @@ export function useObjectGraph({
   seeds: ObjectEntry[]
   depth: number
   collections: CollectionEntry[]
+  /** From `useVaultConnections` or `useNoteConnections`. */
+  files: Connection[]
   markdown: ReadonlyMap<string, string>
   /** Walk out from the seeds' pages too, as a local graph does. */
   local?: boolean
@@ -200,19 +245,6 @@ export function useObjectGraph({
   )
   const hood = useNeighborhood(recordIds, depth)
 
-  // The links Theorem's Files index holds between notes.
-  const vault = useNotesVault()
-  const paths = useNotePaths(vault)
-  const files = useFilesGraph(!!vault)
-  const fileEdges = useMemo(
-    () =>
-      filesConnections(
-        files.data?.links ?? [],
-        (path) => paths.byPath.get(path)?.documentId,
-      ),
-    [files.data, paths],
-  )
-
   // The pages a local graph's pages link to, read so they can be drawn.
   const linked = useMemo(() => {
     const known = new Set(seeds.map((e) => e.ref))
@@ -223,7 +255,7 @@ export function useObjectGraph({
       if (id && !known.has(id)) out.add(id)
     }
     // The notes the seeds link to, and the ones that link to them.
-    for (const edge of fileEdges) {
+    for (const edge of files) {
       if (known.has(edge.from) && !known.has(edge.to)) out.add(edge.to)
       if (known.has(edge.to) && !known.has(edge.from)) out.add(edge.from)
     }
@@ -234,7 +266,7 @@ export function useObjectGraph({
         if (!known.has(id)) out.add(id)
     }
     return [...out].slice(0, 100)
-  }, [local, seeds, markdown, hood.data, tenant, fileEdges])
+  }, [local, seeds, markdown, hood.data, tenant, files])
   const pages = useQueries({
     queries: linked.map((id) => ({
       queryKey: noteKey(id),
@@ -287,7 +319,7 @@ export function useObjectGraph({
     }))
       out.set(c.id, c)
     // What the Files index resolved between the notes drawn.
-    for (const c of fileEdges)
+    for (const c of files)
       if (byRef.has(c.from) && byRef.has(c.to)) out.set(c.id, c)
     return {
       entries,
@@ -308,7 +340,7 @@ export function useObjectGraph({
     markdown,
     recordIds.length,
     tenant,
-    fileEdges,
+    files,
   ])
 }
 

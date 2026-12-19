@@ -1,5 +1,7 @@
 // SOURCING: none — pure derivations over what the register, Documents and collections already hold (relation fields, membership, links written in pages, shared runs), and the reading of a graph link's confidence and provenance as a connection kind; the graph's own links are read by graph.ts, so nothing here stores or fetches a relationship
 import { recordItemId } from '@/components/records/model'
+import type { NoteLink } from '@/lib/theorem/notes-index/links'
+import { documentIdOfEntryId } from '@/lib/theorem/notes-index/paths'
 import { classOfRef } from './classes'
 import type { ClassRegistry } from './classes'
 import type { CollectionEntry } from './collections'
@@ -234,6 +236,9 @@ export type FileLinkEdge = {
   property?: string
 }
 
+/** A link between two documents, by their ids. */
+type NoteEdge = FileLinkEdge & { to: string }
+
 const FILE_LINK_LABEL: Record<FileLinkEdge['kind'], string> = {
   wikilink: 'Links to',
   markdown: 'Links to',
@@ -273,6 +278,39 @@ export function filesConnections(
         kind: 'explicit',
         ...(link.kind === 'property' && link.property && { property: label }),
       })
+  }
+  return [...out.values()]
+}
+
+/**
+ * One note's links as edges between document ids, from the two reads that
+ * hold them: what it links to, and what links to it. As the whole graph draws
+ * them: each neighbour once each way, by the first link written, and an
+ * accepted suggestion, which both reads report, once and only where no written
+ * link joins the two. An end that is no document, and a conversation, has no
+ * edge.
+ */
+export function noteEdges(
+  links: ReadonlyArray<NoteLink>,
+  backlinks: ReadonlyArray<NoteLink>,
+): NoteEdge[] {
+  const ends = [...links, ...backlinks].flatMap((link): NoteEdge[] => {
+    const from = documentIdOfEntryId(link.fromEntryId ?? '')
+    const to = documentIdOfEntryId(link.resolvedEntryId ?? '')
+    return from && to
+      ? [{ from, to, kind: link.kind, property: link.property }]
+      : []
+  })
+  const out = new Map<string, NoteEdge>()
+  const key = (from: string, to: string) => `${from}\u0000${to}`
+  for (const edge of [
+    ...ends.filter((end) => end.kind !== 'related'),
+    ...ends.filter((end) => end.kind === 'related'),
+  ]) {
+    const drawn =
+      out.has(key(edge.from, edge.to)) ||
+      (edge.kind === 'related' && out.has(key(edge.to, edge.from)))
+    if (!drawn) out.set(key(edge.from, edge.to), edge)
   }
   return [...out.values()]
 }

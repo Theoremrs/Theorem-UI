@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { refreshOpenNote } from '@/lib/theorem/notes-events'
-import { theorem } from '@/lib/theorem/client'
+import { hasStatus, theorem } from '@/lib/theorem/client'
 import { documentIdOfEntryId } from './paths'
 import { WorkspaceConflictError } from '@/lib/workspace/types'
 import type { LinkSuggestions, WorkspaceClient } from '@/lib/workspace/types'
@@ -135,12 +135,38 @@ const decodeLinks = (body: { links?: unknown[] }) => {
   })
 }
 
-/** What the note at `path` links to, each with how it resolved. */
-export async function fetchLinks(path: string) {
-  return decodeLinks(await theorem().files.links({ schema: SCHEMA, path }))
+type LinksBody = { links?: unknown[] }
+/** The SDK's files client's reads of one note's links. */
+type ReadLinks = (
+  request: { schema: string; path: string },
+  options?: { queryParams: Record<string, string> },
+) => PromiseLike<LinksBody>
+
+/**
+ * One note's links, asked for by its document id: learning its path would mean
+ * listing the vault. The SDK's request still requires `path`; until its next
+ * cut the id rides as an additional query parameter. A note Files does not
+ * hold (in the trash, or made a moment ago) has no links yet.
+ */
+async function linksOfDocument(read: ReadLinks, documentId: string) {
+  try {
+    const request = { schema: SCHEMA } as { schema: string; path: string }
+    return decodeLinks(await read(request, { queryParams: { documentId } }))
+  } catch (error) {
+    if (hasStatus(error, 404)) return []
+    throw error
+  }
 }
 
-/** The notes that link to the note at `path`, each with the line around the link. */
+/** What a note links to, each with how it resolved. */
+export const fetchLinks = (documentId: string) =>
+  linksOfDocument((...args) => theorem().files.links(...args), documentId)
+
+/** The notes that link to a note, each with the line around the link. */
+export const fetchDocumentBacklinks = (documentId: string) =>
+  linksOfDocument((...args) => theorem().files.backlinks(...args), documentId)
+
+/** The notes that link to the file at `path`: a media object, or a day's note the calendar has listed. */
 export async function fetchBacklinks(path: string) {
   return decodeLinks(await theorem().files.backlinks({ schema: SCHEMA, path }))
 }
@@ -223,8 +249,9 @@ export async function fetchFilesGraph(): Promise<FilesGraph> {
 export const NOTES_INDEX_KEY = ['theorem', 'notes-index'] as const
 export const notesIndexKey = (
   kind: 'links' | 'backlinks' | 'mentions' | 'suggestions' | 'graph',
-  path: string | undefined,
-) => [...NOTES_INDEX_KEY, kind, path] as const
+  /** A vault path, or the document asked about. */
+  of: string | { documentId: string | undefined } | undefined,
+) => [...NOTES_INDEX_KEY, kind, of] as const
 
 /** The part of the note's index that answers once Theorem has indexed a change. */
 export const invalidateNotesIndex = (client: QueryClient) =>
@@ -234,12 +261,13 @@ export const invalidateNotesIndex = (client: QueryClient) =>
 
 const READ = { staleTime: 30_000, retry: false } as const
 
-export const useLinks = (path: string | undefined) =>
+/** What a note links to. */
+export const useLinks = (documentId: string | undefined) =>
   useQuery({
     ...READ,
-    queryKey: notesIndexKey('links', path),
-    enabled: !!path,
-    queryFn: () => fetchLinks(path!),
+    queryKey: notesIndexKey('links', { documentId }),
+    enabled: !!documentId,
+    queryFn: () => fetchLinks(documentId!),
   })
 
 /** The whole vault's links, for the graph. */
@@ -251,23 +279,24 @@ export const useFilesGraph = (enabled = true) =>
     queryFn: fetchFilesGraph,
   })
 
-const backlinksQuery = (path: string | undefined) => ({
-  ...READ,
-  queryKey: notesIndexKey('backlinks', path),
-  enabled: !!path,
-  queryFn: () => fetchBacklinks(path!),
-})
-
-/** The notes that link to the note at `path`. */
+/** The notes that link to the file at `path`. */
 export const useBacklinks = (path: string | undefined) =>
   useQuery({
-    ...backlinksQuery(path),
+    ...READ,
+    queryKey: notesIndexKey('backlinks', path),
+    enabled: !!path,
+    queryFn: () => fetchBacklinks(path!),
     select: (links) => links.filter((link) => !link.conversation),
   })
 
-/** Everything that refers to the note: the notes that link to it, and the conversations that used it. */
-export const useBacklinkSources = (path: string | undefined) =>
-  useQuery(backlinksQuery(path))
+/** Everything that refers to a note: the notes that link to it, and the conversations that used it. */
+export const useBacklinkSources = (documentId: string | undefined) =>
+  useQuery({
+    ...READ,
+    queryKey: notesIndexKey('backlinks', { documentId }),
+    enabled: !!documentId,
+    queryFn: () => fetchDocumentBacklinks(documentId!),
+  })
 
 export const useMentions = (path: string | undefined) =>
   useQuery({

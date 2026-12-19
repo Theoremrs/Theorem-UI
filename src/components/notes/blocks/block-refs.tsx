@@ -12,6 +12,7 @@ import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { createStore, useStore } from 'zustand'
 import { menuItem, useChromeMenuGlass } from '@/components/shell/chrome-menu'
+import { notesIndexKey } from '@/lib/theorem/notes-index/links'
 import type { NoteLink } from '@/lib/theorem/notes-index/links'
 import { useNoteLinks } from '../editor/link-api'
 import type { LinkApi } from '../editor/link-api'
@@ -121,7 +122,8 @@ export function useBlockRefs(
   api: Pick<LinkApi, 'backlinks'>,
 ) {
   const links = useQuery({
-    queryKey: ['theorem', 'block-refs', documentId],
+    // The note's backlinks, as the lists and the graph beside it read them.
+    queryKey: notesIndexKey('backlinks', { documentId }),
     queryFn: () => api.backlinks(documentId!),
     enabled: !!documentId,
     staleTime: 15_000,

@@ -5,7 +5,11 @@ import {
 } from '@/components/objects/object-inspector'
 import { useCollections } from '@/lib/objects/collections'
 import { connectionsAt } from '@/lib/objects/connections'
-import { useObjectEntry, useObjectGraph } from '@/lib/objects/graph'
+import {
+  useNoteConnections,
+  useObjectEntry,
+  useObjectGraph,
+} from '@/lib/objects/graph'
 import type { ObjectEntry } from '@/lib/objects/library'
 import { useClassRegistry } from '@/lib/objects/register'
 
@@ -18,11 +22,13 @@ export function useLocalGraph(key: string) {
   const markdown = useLoadedMarkdown()
   const one = useObjectEntry(registry, key)
   const seeds = useLocalSeeds(one.entry, collections, registry)
+  const files = useNoteConnections(one.entry?.documentId)
   const graph = useObjectGraph({
     registry,
     seeds,
     depth: 1,
     collections: collections.collections,
+    files,
     markdown,
     local: true,
   })

@@ -15,9 +15,13 @@ import {
   click,
   waitFor,
 } from '../../../test/blocks/render'
+import { fakeWorkspace } from '../../../test/workspace'
 import { createFixtureServer, fixtureFetch } from '@/components/crm/fixture'
 import { mountAt } from '@/components/crm/test-harness'
 import { useContextMenu } from '@/components/context-actions/context-actions'
+import { withNotesExtension } from '@/lib/objects/classes'
+import { NotesVaultContext } from '@/lib/theorem/notes-index/paths'
+import { installFakeTheorem } from '@/stories/fake-theorem'
 import { ObjectGraph } from './object-graph'
 
 const page = (
@@ -178,5 +182,84 @@ test('PNG saves graph.png with every object drawn and named, and its links', asy
     expect(drawn.filter((d) => d === 'lineTo').length).toBeGreaterThan(0)
   } finally {
     for (const spy of [...spies, anchor]) spy.mockRestore()
+  }
+})
+
+test('a graph around a note draws the links among its neighbours too', async () => {
+  const person = server.state.types.find((t) => t.name_singular === 'Person')!
+  server.state.types.push({
+    ...person,
+    object_type_id: 'schema:object-type:demo:page',
+    name_singular: 'Page',
+    name_plural: 'Pages',
+    label_singular: 'Page',
+    label_plural: 'Pages',
+    node_label: 'Page',
+    extensions: withNotesExtension(person, { native: 'page', standard: true }),
+  })
+  const restore = installFakeTheorem({
+    'GET /api/documents/v2/documents/:id': ({ id }) => {
+      const documentId = decodeURIComponent(id!)
+      return {
+        schema: 'theorem-document/2',
+        summary: {
+          actors: [],
+          collectionIds: [],
+          createdPosition: 1,
+          documentId,
+          documentKind: 'authored',
+          origin: { kind: 'user_authored' },
+          projectionDigest: 'sha256:p',
+          readOnly: false,
+          revision: { position: 1, contentDigest: 'sha256:c' },
+          schema: 'theorem-document/2',
+          title: `Note ${documentId.slice(-1)}`,
+          updatedPosition: 1,
+        },
+        canonical: { placement: 'inline', bytesBase64: '' },
+        markdownProjection: '',
+      }
+    },
+    'GET /api/files/v1/graph': () => ({
+      notes: [],
+      links: [
+        { from: 'A.md', to: 'B.md', target: 'B', kind: 'wikilink' },
+        { from: 'A.md', to: 'C.md', target: 'C', kind: 'wikilink' },
+        { from: 'B.md', to: 'C.md', target: 'C', kind: 'embed' },
+      ],
+    }),
+  })
+  // The vault names each note by its document id, as Theorem's entries do.
+  const { client } = fakeWorkspace({ 'A.md': '', 'B.md': '', 'C.md': '' })
+  const tree = client.tree
+  client.tree = async () =>
+    (await tree()).map((entry) => ({
+      ...entry,
+      id: `doc:note:${entry.path[0]!.toLowerCase()}`,
+    }))
+  try {
+    const view = await mountAt('/', () => (
+      <NotesVaultContext.Provider value={client}>
+        <ObjectGraph scope="local:note:a" />
+      </NotesVaultContext.Provider>
+    ))
+    await waitFor(
+      () => view.container.querySelectorAll('.react-flow__node').length === 3,
+    )
+    // React Flow draws no lines in happy-dom; the list is the same graph as rows.
+    await click(buttonNamed(view.container, 'List')!)
+    const rows = [...view.container.querySelectorAll('tbody tr')].map((row) =>
+      [...row.querySelectorAll('td')]
+        .slice(0, 3)
+        .map((cell) => cell.textContent)
+        .join(' | '),
+    )
+    expect(rows.toSorted()).toEqual([
+      'Note a | Links to | Note b',
+      'Note a | Links to | Note c',
+      'Note b | Embeds | Note c',
+    ])
+  } finally {
+    restore()
   }
 })

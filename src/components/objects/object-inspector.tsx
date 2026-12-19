@@ -33,7 +33,11 @@ import { useCollections } from '@/lib/objects/collections'
 import type { Collections } from '@/lib/objects/collections'
 import { connectionsAt } from '@/lib/objects/connections'
 import type { Connection } from '@/lib/objects/connections'
-import { useObjectEntry, useObjectGraph } from '@/lib/objects/graph'
+import {
+  useNoteConnections,
+  useObjectEntry,
+  useObjectGraph,
+} from '@/lib/objects/graph'
 import { recordEntry } from '@/lib/objects/scoped'
 import type { ObjectEntry } from '@/lib/objects/library'
 import { ORIGIN_LONG } from '@/lib/objects/library'
@@ -99,11 +103,13 @@ export function ObjectInspector({
   const one = useObjectEntry(registry, objectRef)
   const entry = one.entry
   const seeds = useLocalSeeds(entry, collections, registry)
+  const files = useNoteConnections(entry?.documentId)
   const graph = useObjectGraph({
     registry,
     seeds,
     depth: 1,
     collections: collections.collections,
+    files,
     markdown,
     local: true,
   })

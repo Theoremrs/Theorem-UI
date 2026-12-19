@@ -10,7 +10,7 @@ import { useNoteView } from '../note-view'
 import { isTheoremWorkspace } from '@/lib/workspace/theorem-client'
 import { useWorkspaces, workspaceClient } from '@/lib/workspace/workspaces'
 import type { WorkspaceClient } from '@/lib/workspace/types'
-import { fetchBacklinks } from '@/lib/theorem/notes-index/links'
+import { fetchDocumentBacklinks } from '@/lib/theorem/notes-index/links'
 import type { NoteLink } from '@/lib/theorem/notes-index/links'
 import {
   fetchOutline,
@@ -57,7 +57,7 @@ export type LinkApi = {
     documentId: string,
     match: BlockMatch,
   ) => Promise<string>
-  /** The links to a note, by the vault path it has. */
+  /** The links to a note. */
   backlinks: (documentId: string) => Promise<NoteLink[]>
   /** Makes a record of `type` titled `title`, through the record create verb. */
   createObject: (type: ObjectType, title: string) => Promise<void>
@@ -76,10 +76,7 @@ export const theoremLinkApi: LinkApi = {
   outline: fetchOutline,
   searchBlocks,
   referenceBlock,
-  backlinks: async (documentId) => {
-    const path = await vaultPathOf(documentId)
-    return path ? fetchBacklinks(path) : []
-  },
+  backlinks: fetchDocumentBacklinks,
   createObject: async (type, title) => {
     await createRecord(type.object_type_id, { [titleField(type)]: title })
   },

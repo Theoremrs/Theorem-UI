@@ -104,23 +104,32 @@ async function mount(ui: ReactNode, client: WorkspaceClient) {
   return { ...view, router }
 }
 
-const link = (over: Record<string, unknown>) => ({
-  from: 'People/Ada.md',
-  target: 'Engine',
-  resolved: 'Notes/Engine.md',
-  kind: 'wikilink',
-  line: 1,
-  ...over,
-})
+/** A link row as Theorem reports one: each end by its path and its entry id. */
+const link = (over: {
+  from?: string
+  resolved?: string | null
+  [key: string]: unknown
+}) => {
+  const { from = 'People/Ada.md', resolved = 'Notes/Engine.md' } = over
+  return {
+    target: 'Engine',
+    kind: 'wikilink',
+    line: 1,
+    ...over,
+    from,
+    from_entry_id: `doc:${ids[from]}`,
+    resolved,
+    ...(resolved && { resolved_entry_id: `doc:${ids[resolved]}` }),
+  }
+}
 
 test('backlinks list each linking note with the line around the link, and open it', async () => {
   const ws = vault()
-  serve({
+  const calls = serve({
     backlinks: {
       links: [
         link({
           context: { text: 'Ada writes about [[Engine]]', start: 17, end: 27 },
-          from_entry_id: 'doc:ada',
         }),
         link({
           from: 'Notes/Plan.md',
@@ -139,6 +148,11 @@ test('backlinks list each linking note with the line around the link, and open i
   expect(row.textContent).toContain('Ada')
   expect(row.querySelector('mark')?.textContent).toBe('[[Engine]]')
   expect(container.querySelectorAll('[data-link-from]').length).toBe(2)
+  // The list and the graph beside it share one read, and neither lists the vault.
+  expect(calls.filter((c) => c.includes('/backlinks'))).toEqual([
+    '/api/files/v1/backlinks?schema=theorem-files%2F1&documentId=engine',
+  ])
+  expect(ws.treeReads()).toBe(0)
   await act(async () => (row as HTMLButtonElement).click())
   await settle()
   expect(router.state.location.pathname).toBe('/notes/ada')
@@ -146,7 +160,7 @@ test('backlinks list each linking note with the line around the link, and open i
 
 test('outgoing links mark one that resolves to nothing and a heading the target lacks', async () => {
   const ws = vault()
-  serve({
+  const calls = serve({
     links: {
       links: [
         link({
@@ -188,6 +202,35 @@ test('outgoing links mark one that resolves to nothing and a heading the target 
   expect(broken.getAttribute('data-unresolved')).toBeNull()
   const fine = container.querySelector('[data-link-target="Plan"]')!
   expect(fine.getAttribute('data-fragment-missing')).toBeNull()
+  expect((fine as HTMLButtonElement).disabled).toBe(false)
+  expect(calls.filter((c) => c.includes('/links'))).toEqual([
+    '/api/files/v1/links?schema=theorem-files%2F1&documentId=engine',
+  ])
+  expect(ws.treeReads()).toBe(0)
+})
+
+test('a note Files does not hold yet has no links, rather than an error', async () => {
+  const ws = vault()
+  serve({})
+  const back = await mount(<BacklinksList subject={ENGINE} />, ws.client)
+  await waitFor(() => back.container.querySelector('[role="status"]'))
+  await waitFor(() =>
+    back.container.textContent.includes('Nothing links here yet.'),
+  )
+  const out = await mount(<OutgoingList subject={ENGINE} />, ws.client)
+  await waitFor(() =>
+    out.container.textContent.includes('Nothing linked from here yet.'),
+  )
+})
+
+test('a links read that fails says so', async () => {
+  const ws = vault()
+  fetched.mockImplementation(
+    (async () =>
+      new Response('{}', { status: 400 })) as unknown as typeof fetch,
+  )
+  const view = await mount(<BacklinksList subject={ENGINE} />, ws.client)
+  await waitFor(() => view.container.querySelector('[role="alert"]'))
 })
 
 test('Link rewrites the mention through a write with If-Match, and the list asks again', async () => {
@@ -299,9 +342,7 @@ test('a pane follows the note in focus', async () => {
   const ws = vault()
   const calls = serve({ backlinks: { links: [] } })
   const view = await mount(<BacklinksPane subject={ENGINE} />, ws.client)
-  await waitFor(() =>
-    calls.some((c) => c.includes(encodeURIComponent('Notes/Engine.md'))),
-  )
+  await waitFor(() => calls.some((c) => c.endsWith('documentId=engine')))
   expect(
     view.container.querySelector('section[aria-label="Backlinks"] h2'),
   ).toBeNull()
@@ -310,9 +351,7 @@ test('a pane follows the note in focus', async () => {
     <BacklinksPane subject={{ ...ENGINE, key: 'plan', paneId: 'note:plan' }} />,
     ws.client,
   )
-  await waitFor(() =>
-    calls.some((c) => c.includes(encodeURIComponent('Notes/Plan.md'))),
-  )
+  await waitFor(() => calls.some((c) => c.endsWith('documentId=plan')))
   expect(next.container.textContent).toContain('Nothing links here yet.')
 })
 

@@ -7,10 +7,12 @@ import {
   graphConnections,
   linkKind,
   linkLabel,
+  noteEdges,
   noteLinks,
 } from './connections'
 import type { GraphLink } from './connections'
 import type { ObjectEntry } from './library'
+import type { NoteLink } from '@/lib/theorem/notes-index/links'
 
 const link = (over: Partial<GraphLink>): GraphLink => ({
   id: 'l',
@@ -144,4 +146,65 @@ test('Files links are connections, a property link labelled by its property', ()
     ['note:a', 'note:c', 'project', 'explicit'],
     ['note:b', 'note:c', 'Embeds', 'explicit'],
   ])
+})
+
+/** A row as /links and /backlinks report one, between two documents. */
+const row = (from: string, to: string | null, over = {}): NoteLink => ({
+  from: `${from}.md`,
+  fromEntryId: `doc:${from}`,
+  target: 'x',
+  resolved: to && `${to}.md`,
+  resolvedEntryId: to ? `doc:${to}` : undefined,
+  kind: 'wikilink',
+  line: 1,
+  ...over,
+})
+const edges = (links: NoteLink[], backlinks: NoteLink[]) =>
+  noteEdges(links, backlinks).map((e) => [e.from, e.to, e.kind])
+
+test('one note is drawn with each neighbour once, by the first link written', () => {
+  expect(
+    edges(
+      [
+        row('a', 'b', { kind: 'embed' }),
+        row('a', 'b'),
+        row('a', 'c', { kind: 'property', property: 'project' }),
+        row('a', null),
+      ],
+      [row('b', 'a'), row('d', 'a'), row('d', 'a', { kind: 'embed' })],
+    ),
+  ).toEqual([
+    ['a', 'b', 'embed'],
+    ['a', 'c', 'property'],
+    ['b', 'a', 'wikilink'],
+    ['d', 'a', 'wikilink'],
+  ])
+})
+
+test('an accepted suggestion is drawn once, and not beside a written link', () => {
+  // Theorem reports an accepted suggestion from both ends.
+  const related = (from: string, to: string) =>
+    row(from, to, { kind: 'related' })
+  expect(edges([related('a', 'b')], [related('b', 'a')])).toEqual([
+    ['a', 'b', 'related'],
+  ])
+  expect(
+    edges([related('a', 'b')], [row('b', 'a'), related('b', 'a')]),
+  ).toEqual([['b', 'a', 'wikilink']])
+})
+
+test('a conversation, and a file that is no document, draw nothing', () => {
+  const conversation = { threadId: 't1', title: 'Plan', at: undefined }
+  expect(
+    edges(
+      [row('a', 'img', { resolvedEntryId: 'fs:12' })],
+      [
+        row('', null, {
+          fromEntryId: undefined,
+          kind: 'related',
+          conversation,
+        }),
+      ],
+    ),
+  ).toEqual([])
 })

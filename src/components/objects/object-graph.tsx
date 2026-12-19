@@ -54,7 +54,11 @@ import { Button } from '@/components/ui/button'
 import type { ObjectClass } from '@/lib/objects/classes'
 import { useCollections } from '@/lib/objects/collections'
 import type { Connection } from '@/lib/objects/connections'
-import { useObjectEntry, useObjectGraph } from '@/lib/objects/graph'
+import {
+  useObjectEntry,
+  useObjectGraph,
+  useVaultConnections,
+} from '@/lib/objects/graph'
 import type { ObjectEntry, ObjectRef } from '@/lib/objects/library'
 import { useClassRegistry } from '@/lib/objects/register'
 import { useCollectionObjects, useEveryObject } from '@/lib/objects/scoped'
@@ -412,11 +416,13 @@ export function ObjectGraph({
       : scope.kind === 'collection'
         ? members
         : every
+  const files = useVaultConnections()
   const graph = useObjectGraph({
     registry,
     seeds,
     depth: scope.kind === 'local' ? Number(depth) : 0,
     collections: collections.collections,
+    files,
     markdown,
     local: scope.kind === 'local',
   })
