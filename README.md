@@ -75,6 +75,13 @@ under the accepted revision, and the `versionVectorBase64` wire field
 carries encoded Automerge heads. A Markdown projection is not a backup
 of block identities or concurrent edits.
 
+Closing a page starts delivery of pending edits without waiting for the
+network. A revision-dependent command such as Move to Trash instead waits
+for the mounted editors of that note to flush and for the server to accept
+their changes. If delivery is still pending or refused, the note stays put.
+Deleting a folder can relocate filing receipts as well as memberships;
+the new primary folder changes through Move to, not In folders.
+
 The browser loads the Automerge WASM asset by URL. Bun uses the package's
 inline WASM with the slim entry, so a bundled server does not look for a
 Node-only binary beside a relocated chunk. The Worker renders the shell

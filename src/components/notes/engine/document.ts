@@ -333,6 +333,20 @@ export class NoteEngineDocument {
     })
   }
 
+  /** A completed sync cycle can still leave work on the device. A caller
+   * about to retire this revision needs acceptance, not just an attempt. */
+  async settle(): Promise<void> {
+    await this.flush()
+    if (
+      this.disposed ||
+      this.unretained > 0 ||
+      this.unacknowledged > 0 ||
+      this.dirty ||
+      saveStatusOf(this.sync.state()) !== 'saved'
+    )
+      throw new Error('The latest text is not saved yet, so the note stays.')
+  }
+
   /**
    * Read the authority's head without sending anything: how an open note that
    * has nothing to push sees another client's work.

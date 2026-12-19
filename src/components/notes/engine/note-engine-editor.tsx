@@ -162,10 +162,10 @@ export function NoteEngineEditor({
         // reports typing late), then the document's flush carries those
         // authored changes; a page that goes away loses nothing by not waiting
         // for the authority here.
-        stopLeave = onLeavePage(() => {
+        stopLeave = onLeavePage((reason) => {
           binding?.flush()
-          void document.flush()
-        })
+          return reason === 'settle' ? document.settle() : document.flush()
+        }, note.documentId)
         const place = places.get(key)
         if (place !== undefined && onScreen(element))
           restore(binding, element, place)

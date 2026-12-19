@@ -383,15 +383,17 @@ export async function saveNote(
     throw new Error('The text could not be saved.')
 }
 
-/** Open editors' text not yet reported through editNote. */
-const handovers = new Set<() => void>()
+type Handover = (reason: 'leave' | 'settle') => void | Promise<void>
+const handovers = new Set<{ run: Handover; documentId?: string }>()
 
 /**
- * Registers an open editor's handover: when the page goes away, it reports
- * the text it holds through editNote. Returns the function that removes it.
+ * A page leaving can only start delivery. An operation on a saved revision
+ * must await the editor's delivery, or stop if it cannot be confirmed.
+ * Unscoped Markdown editors hand their text to the save queues synchronously.
  */
-export function onLeavePage(handover: () => void): () => void {
+export function onLeavePage(run: Handover, documentId?: string): () => void {
   watchLeaving()
+  const handover = { run, documentId }
   handovers.add(handover)
   return () => void handovers.delete(handover)
 }
@@ -402,7 +404,7 @@ export function onLeavePage(handover: () => void): () => void {
  * while a save is unfinished asks first, as browsers do for edited forms.
  */
 export function leavePage(event?: Event) {
-  for (const handover of handovers) handover()
+  for (const handover of handovers) void handover.run('leave')
   for (const queue of queues.values())
     if (queue.timer !== undefined) queue.start()
   const unsaved = Object.values(useNoteStatus.getState().status).some(
@@ -417,7 +419,11 @@ export function leavePage(event?: Event) {
  * latest text. Throws when the text could not be saved.
  */
 export async function settleNote(queryClient: QueryClient, documentId: string) {
-  for (const handover of handovers) handover()
+  await Promise.all(
+    [...handovers]
+      .filter((h) => h.documentId === undefined || h.documentId === documentId)
+      .map((h) => h.run('settle')),
+  )
   const unsaved = () => {
     const note = queryClient.getQueryData<Note>(noteKey(documentId))
     return Boolean(note && note.markdown !== note.savedMarkdown)

@@ -17,7 +17,12 @@ import type { PageRoot } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { encodeNote } from '@/lib/theorem/note-canonical'
-import { leavePage, noteKey, noteLibraryKey } from '@/lib/theorem/notes'
+import {
+  leavePage,
+  noteKey,
+  noteLibraryKey,
+  settleNote,
+} from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { fromBase64 } from '@/lib/sync/base64'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
@@ -265,6 +270,44 @@ describe('the Notes editor on the Automerge page', () => {
       leavePage()
     })
     await waitFor(() => authority.server.applied.length === 1)
+    expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
+  })
+
+  test('settling before Trash waits for the last DOM edit at the authority', async () => {
+    const source = await seed()
+    const authority = authorityFor(source)
+    const { container, queryClient } = await render(
+      <NoteEngineEditor note={noteFor(source)} deps={authority.deps} />,
+    )
+    await waitFor(
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    type(blockElement(container, BODY), '!')
+    await settleNote(queryClient, DOCUMENT)
+    expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
+  })
+
+  test('a held edit blocks Trash only for its own note until delivery', async () => {
+    const source = await seed()
+    const authority = authorityFor(source)
+    const { container, queryClient } = await render(
+      <NoteEngineEditor note={noteFor(source)} deps={authority.deps} />,
+    )
+    await waitFor(
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    authority.server.down = true
+    type(blockElement(container, BODY), '!')
+    await settleNote(queryClient, 'another-note')
+    expect(transacts(authority)).toHaveLength(0)
+    await expect(settleNote(queryClient, DOCUMENT)).rejects.toThrow()
+    expect(blockView(authority.server.doc, BODY).text).toBe('Body')
+    authority.server.down = false
+    // The retry keeps its normal backoff. Settlement must not bypass it.
+    await waitFor(() => authority.server.applied.length === 1, {
+      timeout: 4000,
+    })
+    await settleNote(queryClient, DOCUMENT)
     expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
   })
 
