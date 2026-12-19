@@ -22,10 +22,11 @@ use theorem_workbench_core::{Ctx, Icon, PanelPointer, PointerKind, ViewCtx, put_
 use theorem_workbench_text::visible::visible;
 use unicode_width::UnicodeWidthStr;
 
-use super::chrome::{shorten_path, take_cells, wrap};
+use super::chrome::shorten_path;
 use super::flow::emit_notice;
 use super::{Doc, EditorPanel, Task, Tone};
 use crate::actions::Choice;
+use crate::rows::{take_cells, wrap};
 
 /// The most points listed rows show at once.
 const LIST_MAX: usize = 8;

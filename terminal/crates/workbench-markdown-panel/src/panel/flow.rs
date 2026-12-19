@@ -9,7 +9,7 @@
 
 use theorem_workbench_core::completion::{Completion, CompletionPayload, Outcome};
 use theorem_workbench_core::effect::{
-    ClipboardWrite, DocumentReconcile, DocumentSettle, EffectBody, ReconcileKeep,
+    ClipboardWrite, DocumentReconcile, DocumentSettle, EffectBody,
 };
 use theorem_workbench_core::host::HostMessage;
 use theorem_workbench_core::ids::{Capability, ResourceRef};
@@ -21,6 +21,7 @@ use theorem_workbench_markdown::{BlockResolution, MarkdownDoc, MarkdownMode};
 use theorem_workbench_text::{PendingState, Resolution, Snap, Unit};
 
 use super::{Clip, Doc, MarkdownPanel, Notice, Phase, Problem, Task, Tone};
+use crate::actions::Choice;
 
 pub(super) fn emit_notice(error: EmitError) -> String {
     match error {
@@ -40,7 +41,12 @@ impl MarkdownPanel {
     pub(super) fn after(&mut self, cx: &mut Ctx) {
         self.relayout();
         self.pump(cx);
+        // With the file settled there is nothing left to compare.
+        let compares = self.unavailable(Choice::Compare).is_none();
         if let Some(d) = self.doc_mut() {
+            if !compares {
+                d.compare = None;
+            }
             d.tokens.refresh(d.md.get_mut().session(), d.version);
             d.sync.settle_stale_save(d.md.get_mut().session());
         }
@@ -57,10 +63,10 @@ impl MarkdownPanel {
                 return;
             };
             let md = d.md.get_mut();
-            // Nothing is owed without a pending edit or a wanted save, and
-            // asking through the model costs a read of the text while a block
-            // is open.
-            if md.session().has_pending() || d.sync.save.wanted {
+            // Nothing is owed without a pending edit, a wanted save or a
+            // choice about the file on disk, and asking through the model
+            // costs a read of the text while a block is open.
+            if md.session().has_pending() || d.sync.save.wanted || d.sync.reconcile.is_some() {
                 md.apply_local(|s| d.sync.owed(s))
             } else {
                 None
@@ -95,6 +101,18 @@ impl MarkdownPanel {
                     self.need_pump = true;
                     if let Some(d) = self.doc_mut() {
                         d.sync.save_not_sent();
+                        if !matches!(error, EmitError::Silent) {
+                            d.notice(emit_notice(error), Tone::Warn);
+                        }
+                    }
+                }
+            }
+            Some(Owed::Reconcile { keep }) => {
+                let body = EffectBody::DocumentReconcile(DocumentReconcile { keep });
+                if let Err(error) = self.start(cx, Task::Reconcile(keep), body, None) {
+                    self.need_pump = true;
+                    if let Some(d) = self.doc_mut() {
+                        d.sync.want_reconcile(keep);
                         if !matches!(error, EmitError::Silent) {
                             d.notice(emit_notice(error), Tone::Warn);
                         }
@@ -341,6 +359,7 @@ impl MarkdownPanel {
             tokens: TokenState::new(),
             version: 0,
             followed: None,
+            compare: None,
         };
         d.sync_read_only();
         self.phase = Phase::Ready(Box::new(d));
@@ -555,13 +574,6 @@ impl MarkdownPanel {
             last.text.push_str(" Alt+Y copies it.");
         }
         self.show(step, cx);
-    }
-
-    pub(super) fn reconcile(&mut self, keep: ReconcileKeep, cx: &mut Ctx) {
-        let body = EffectBody::DocumentReconcile(DocumentReconcile { keep });
-        if let Err(e) = self.start(cx, Task::Reconcile(keep), body, None) {
-            self.say(emit_notice(e), Tone::Warn);
-        }
     }
 
     pub(super) fn write_clipboard(&mut self, text: String, task: Clip, cx: &mut Ctx) {

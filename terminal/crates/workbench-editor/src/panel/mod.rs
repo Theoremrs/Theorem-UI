@@ -45,6 +45,7 @@ use theorem_workbench_text::visible::visible;
 use theorem_workbench_text::{EditSession, OpId, Scroll, ViewSnapshot};
 
 use crate::actions::Choice;
+use crate::compare::Compare;
 use crate::field::Field;
 use crate::find::Find;
 use crate::owner::OwnerSync;
@@ -250,6 +251,9 @@ pub(crate) struct Doc {
     pub followed: Option<usize>,
     /// The history drawer, when open: it takes the text's place.
     pub history: Option<history::History>,
+    /// The file on disk beside the text, when it is shown: it takes the
+    /// text's place.
+    pub compare: Option<Compare>,
     /// Whether to discard the unsaved edits is being asked.
     pub discarding: bool,
 }
@@ -257,6 +261,11 @@ pub(crate) struct Doc {
 impl Doc {
     pub fn dirty(&self) -> bool {
         self.sync.dirty(&self.session)
+    }
+
+    /// Something is in the place of the text, so nothing typed goes to it.
+    pub fn covered(&self) -> bool {
+        self.history.is_some() || self.compare.is_some()
     }
 
     /// The text changed: a search is found again, and what was said about the
@@ -707,8 +716,9 @@ impl EditorPanel {
     /// it is never sent, undone or found by a search while it is only a guess.
     pub fn compose(&mut self, preedit: Option<&str>) {
         let Some(d) = self.doc_mut() else { return };
+        let takes_text = !d.covered() && !d.session.config().read_only;
         d.preedit = preedit
-            .filter(|p| !p.is_empty() && !d.session.config().read_only)
+            .filter(|p| !p.is_empty() && takes_text)
             .map(str::to_owned);
     }
 
@@ -717,7 +727,7 @@ impl EditorPanel {
     pub fn commit_composition(&mut self, text: &str) {
         let Some(d) = self.doc_mut() else { return };
         d.preedit = None;
-        if text.is_empty() {
+        if text.is_empty() || d.covered() {
             return;
         }
         match d.session.insert_text(text) {

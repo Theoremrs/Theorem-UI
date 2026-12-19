@@ -32,6 +32,7 @@ use theorem_workbench_core::ids::{
 use theorem_workbench_core::semantics::Node;
 use theorem_workbench_core::stale::Binding;
 use theorem_workbench_core::{Composition, Ctx, EmitError, Panel, PanelMsg, TabLabel, ViewCtx};
+use theorem_workbench_editor::compare::Compare;
 use theorem_workbench_editor::{
     EditorStyles, Mark, OwnerSync, SourceView, TokenState, follow_offset, reference, reference_of,
 };
@@ -165,9 +166,18 @@ pub(crate) struct Doc {
     /// Where the agent last edited (`PanelMsg::RevealOffset`), a scalar
     /// offset: marked in the source until the person types or clicks.
     pub followed: Option<usize>,
+    /// The file on disk beside the text, when it is shown: it takes the
+    /// text's place.
+    pub compare: Option<Compare>,
 }
 
 impl Doc {
+    /// The comparison that is shown, with the file on disk and the text here.
+    pub fn compared(&self) -> Option<(&Compare, &str, String)> {
+        let disk = self.sync.disk.as_ref()?.text.as_deref()?;
+        Some((self.compare.as_ref()?, disk, self.md.borrow().text()))
+    }
+
     /// The colour to draw in Source and on the source side of Split.
     pub fn token_marks(&self, styles: &EditorStyles) -> Vec<Mark> {
         self.tokens
@@ -654,6 +664,10 @@ impl Panel for MarkdownPanel {
 
     fn text_entry(&self) -> bool {
         self.doc().is_some_and(|d| self.typing(d))
+    }
+
+    fn holds_escape(&self) -> bool {
+        self.comparing() || self.text_entry()
     }
 
     fn takes_chord(&self, key: &keybinds::KeyInput) -> bool {

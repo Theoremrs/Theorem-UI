@@ -221,6 +221,12 @@ fn it_lists_what_the_focused_panel_offers_then_the_tools_and_the_workbench() {
         .filter(|r| r.action.as_str() == "workbench.layouts")
         .count();
     assert_eq!(twice, 1, "a tool row and a workbench action, listed once");
+    // Tools a host opens at the start, which the picker has no row for. This
+    // desk has no terminal, so that one is last, with what cannot be done now.
+    assert!(at("files.focus") < at("theo.focus"));
+    assert!(at("theo.focus") < at("workbench.split.right"));
+    assert!(at("workbench.split.right") < at("shell.open"));
+    assert!(!row(&m, "shell.open").availability.is_available());
     for left_out in ["page.row:3", "picker.commands", "picker.more"] {
         assert!(
             listed.iter().all(|r| r.action.as_str() != left_out),

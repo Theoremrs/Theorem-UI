@@ -2077,6 +2077,7 @@ dependencies = [
  "ratatui",
  "ropey",
  "serde_json",
+ "similar",
  "textwrap",
  "theorem-workbench-core",
  "theorem-workbench-dock",

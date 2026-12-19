@@ -145,6 +145,7 @@ fn host_cases() -> Vec<Value> {
     let res = json!({"type": "terminal", "workspace": "w", "session": "s1"});
     vec![
         json!({"type": "documentResync", "resource": {"type": "document", "workspace": "w", "resourceId": "a.md"}, "revision": revision(5), "text": "@SENTENCE@"}),
+        json!({"type": "documentConflict", "resource": {"type": "document", "workspace": "w", "resourceId": "a.md"}, "revision": revision(5), "diskDeleted": false, "diskText": "@SENTENCE@"}),
         json!({"type": "terminalOutput", "resource": res, "epoch": 2, "offset": 10, "data": "@KEY@"}),
         json!({"type": "terminalReset", "resource": res, "epoch": 2, "offset": 10, "data": "@SENTENCE@"}),
     ]

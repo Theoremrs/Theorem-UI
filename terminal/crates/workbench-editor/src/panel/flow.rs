@@ -12,6 +12,7 @@ use theorem_workbench_core::{Ctx, EmitError};
 use theorem_workbench_text::{EditSession, OpId, PendingState, Resolution, SessionConfig};
 
 use super::{Clip, Doc, EditorPanel, Notice, Phase, Plan, Problem, Task, Tone, language, seq};
+use crate::actions::Choice;
 use crate::find::Find;
 use crate::owner::{Level, Owed, OwnerSync, Step};
 use crate::sync::resync;
@@ -37,7 +38,12 @@ impl EditorPanel {
         self.relayout();
         self.pump(cx);
         self.history_pump(cx);
+        // With the file settled there is nothing left to compare.
+        let compares = self.unavailable(Choice::Compare).is_none();
         if let Some(d) = self.doc_mut() {
+            if !compares {
+                d.compare = None;
+            }
             let version = d.version;
             d.find.refresh(&d.session, version);
             d.tokens.refresh(&d.session, version);
@@ -108,6 +114,18 @@ impl EditorPanel {
                     self.need_pump = true;
                     if let Some(d) = self.doc_mut() {
                         d.sync.save_not_sent();
+                        if !matches!(error, EmitError::Silent) {
+                            d.notice(emit_notice(error), Tone::Warn);
+                        }
+                    }
+                }
+            }
+            Some(Owed::Reconcile { keep }) => {
+                let body = EffectBody::DocumentReconcile(DocumentReconcile { keep });
+                if let Err(error) = self.start(cx, Task::Reconcile(keep), body, None) {
+                    self.need_pump = true;
+                    if let Some(d) = self.doc_mut() {
+                        d.sync.want_reconcile(keep);
                         if !matches!(error, EmitError::Silent) {
                             d.notice(emit_notice(error), Tone::Warn);
                         }
@@ -341,6 +359,7 @@ impl EditorPanel {
             busy: None,
             followed: None,
             history: None,
+            compare: None,
             discarding: false,
         };
         if let Some(n) = d
@@ -389,9 +408,12 @@ impl EditorPanel {
     fn on_revert(&mut self, c: Completion, cx: &mut Ctx) {
         let Some(d) = self.doc_mut() else { return };
         let done = c.outcome == Outcome::Accepted;
+        // The person said to let this text go: it is not kept to copy.
+        let kept = d.sync.recoverable.take();
         let mut step = d
             .sync
             .reconcile_answered(&mut d.session, ReconcileKeep::Disk, c);
+        d.sync.recoverable = kept;
         if done && d.sync.desync.is_none() {
             step.notes.clear();
             step.say(Level::Info, "Your unsaved edits were discarded.");
@@ -608,13 +630,6 @@ impl EditorPanel {
             d.sync.discard_restored(&mut d.session)
         };
         self.apply_step(step, cx);
-    }
-
-    pub(super) fn reconcile(&mut self, keep: ReconcileKeep, cx: &mut Ctx) {
-        let body = EffectBody::DocumentReconcile(DocumentReconcile { keep });
-        if let Err(e) = self.start(cx, Task::Reconcile(keep), body, None) {
-            self.say(emit_notice(e), Tone::Warn);
-        }
     }
 
     /// Go back to the file as it is saved. The person has confirmed it.

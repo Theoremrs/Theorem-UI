@@ -11,7 +11,8 @@ use theorem_workbench_core::ViewCtx;
 use theorem_workbench_core::host::{ConnectionState, LocalStatus};
 use theorem_workbench_core::ids::Revision as CoreRevision;
 use theorem_workbench_core::semantics::{Node, NodeAction, NodeId, Role};
-use theorem_workbench_editor::{Paint, Position, Restored, text_window};
+use theorem_workbench_editor::compare::{self, Sides};
+use theorem_workbench_editor::{Paint, Position, Restored, rows, text_window};
 use theorem_workbench_markdown::{MarkdownDoc, MarkdownMode, TargetBlock};
 use theorem_workbench_text::coords::with_stand_ins;
 use theorem_workbench_text::recovery::{self, snip};
@@ -38,23 +39,56 @@ struct Strip {
     conflict: bool,
 }
 
+/// The most rows the words of the strip take.
+const STRIP_WORDS: usize = 4;
+
 impl Strip {
-    /// Rows wanted: the text, wrapped with a row of slack, and the buttons.
+    /// Rows wanted: the words, wrapped, and the buttons, wrapped.
     fn rows(&self, width: u16) -> u16 {
-        let cells = self.text.width();
-        let w = usize::from(width.max(1));
-        let text = (cells.div_ceil(w) + usize::from(cells > w)).clamp(1, 3) as u16;
-        text + u16::from(!self.buttons.is_empty())
+        let words = rows::wrap(&self.text, width).len().clamp(1, STRIP_WORDS);
+        (words + button_rows(&self.buttons, width).len()) as u16
     }
+}
+
+/// The buttons laid out in rows of `width` cells, each with the label to draw.
+fn button_rows(buttons: &[Choice], width: u16) -> Vec<Vec<(Choice, String)>> {
+    let named = buttons.iter().map(|b| {
+        let d = b.descriptor();
+        (*b, d.title, d.chord)
+    });
+    rows::buttons(named, width)
+}
+
+/// A button where it is drawn.
+struct Placed {
+    choice: Choice,
+    at: Rect,
+    label: String,
+}
+
+/// The buttons laid out from the top of `area`. A row that does not fit is
+/// left out (its chords still work).
+fn placed(buttons: &[Choice], area: Rect) -> Vec<Placed> {
+    let mut out = vec![];
+    for (y, row) in (area.y..area.y + area.height).zip(button_rows(buttons, area.width)) {
+        let mut x = area.x;
+        for (choice, label) in row {
+            let at = Rect::new(x, y, label.width() as u16, 1);
+            x += at.width + 1;
+            out.push(Placed { choice, at, label });
+        }
+    }
+    out
+}
+
+fn button_at(buttons: &[Placed], x: i32, y: i32) -> Option<Choice> {
+    let hit = buttons.iter().find(|b| inside(b.at, x, y));
+    hit.map(|b| b.choice)
 }
 
 fn label(choice: Choice) -> String {
     let d = choice.descriptor();
-    if d.chord.is_empty() {
-        format!("[{}]", d.title)
-    } else {
-        format!("[{} {}]", d.title, d.chord)
-    }
+    rows::label(d.title, d.chord)
 }
 
 fn mode_title(mode: MarkdownMode) -> &'static str {
@@ -167,7 +201,8 @@ impl MarkdownPanel {
         let conflict = || (!has_conflict && !unplaced).then(|| "There is nothing held.".to_owned());
         match choice {
             Choice::Visual | Choice::Source | Choice::Split | Choice::Preview => {
-                (choice.mode() == Some(mode)).then(|| "Already in this mode.".to_owned())
+                (choice.mode() == Some(mode) && d.compare.is_none())
+                    .then(|| "Already in this mode.".to_owned())
             }
             Choice::Save => {
                 let dirty = d.dirty();
@@ -223,15 +258,27 @@ impl MarkdownPanel {
                 .then(|| "No edit is waiting on an unknown answer.".to_owned()),
             Choice::KeepRecovered => offer(recovery::Offer::Keep),
             Choice::DiscardRecovered => offer(recovery::Offer::Discard),
+            Choice::Compare => {
+                if d.sync.restored.is_some() {
+                    Some("Settle the recovered edits first.".to_owned())
+                } else if has_conflict || d.sync.held.is_some() {
+                    Some("Settle the held text first.".to_owned())
+                } else {
+                    let md = d.md.borrow();
+                    let rope = md.session().rope();
+                    compare::refusal(d.sync.disk.as_ref(), (rope.len_bytes(), rope.len_lines()))
+                }
+            }
             Choice::KeepDisk | Choice::KeepAuthority => d
                 .sync
                 .disk
                 .is_none()
                 .then(|| "The file on disk has not changed under the panel.".to_owned()),
-            Choice::Dismiss => {
-                (!(d.notice.is_some() || d.sync.recoverable.is_some() || d.link.is_some()))
-                    .then(|| "There is nothing to dismiss.".to_owned())
-            }
+            Choice::Dismiss => (!(d.compare.is_some()
+                || d.notice.is_some()
+                || d.sync.recoverable.is_some()
+                || d.link.is_some()))
+            .then(|| "There is nothing to dismiss.".to_owned()),
             Choice::AddSelection => None,
             Choice::Retry => Some("Nothing failed.".to_owned()),
             Choice::Close => None,
@@ -341,6 +388,14 @@ impl MarkdownPanel {
             return make(body, Tone::Error, buttons_for_conflict, true);
         }
         if let Some(disk) = &d.sync.disk {
+            if d.compare.is_some() {
+                return make(
+                    compare::ASKS.to_owned(),
+                    Tone::Warn,
+                    vec![Choice::KeepDisk, Choice::KeepAuthority, Choice::Dismiss],
+                    false,
+                );
+            }
             let what = if disk.deleted {
                 "The file was deleted on disk."
             } else {
@@ -352,7 +407,11 @@ impl MarkdownPanel {
                     disk.revision
                 ),
                 Tone::Warn,
-                vec![Choice::KeepDisk, Choice::KeepAuthority],
+                // A comparison that cannot be shown is not offered.
+                [Choice::Compare, Choice::KeepDisk, Choice::KeepAuthority]
+                    .into_iter()
+                    .filter(|c| *c != Choice::Compare || self.unavailable(*c).is_none())
+                    .collect(),
                 false,
             );
         }
@@ -455,21 +514,14 @@ impl MarkdownPanel {
         }
     }
 
-    /// The buttons laid out left to right on `row`. A button that does not
-    /// fit is left out (its chord still works).
-    fn buttons_on(&self, row: Rect, buttons: &[Choice]) -> Vec<(Choice, Rect, Option<String>)> {
-        let mut x = row.x;
-        let mut out = Vec::new();
-        for &b in buttons {
-            let text = label(b);
-            let w = text.width() as u16;
-            if x + w > row.x + row.width {
-                break;
-            }
-            out.push((b, Rect::new(x, row.y, w, 1), self.unavailable(b)));
-            x += w + 1;
+    fn draw_buttons(&self, buttons: Vec<Placed>, buf: &mut Buffer, cx: &ViewCtx) {
+        for b in buttons {
+            let style = match self.unavailable(b.choice) {
+                None => cx.theme.selection,
+                Some(_) => cx.theme.muted,
+            };
+            buf.set_stringn(b.at.x, b.at.y, b.label, usize::from(b.at.width), style);
         }
-        out
     }
 
     /// The four mode buttons: with their chords when they fit, else by name.
@@ -511,23 +563,19 @@ impl MarkdownPanel {
             .map(|(c, _, _)| c)
     }
 
-    fn strip_buttons(&self, rect: Rect) -> Vec<(Choice, Rect, Option<String>)> {
+    /// The strip's buttons, on the last rows of `rect`.
+    fn strip_buttons(&self, rect: Rect) -> Vec<Placed> {
         let Some(strip) = self.strip(rect.width) else {
             return vec![];
         };
-        if strip.buttons.is_empty() {
-            return vec![];
-        }
-        let row = Rect::new(rect.x, rect.y + rect.height - 1, rect.width, 1);
-        self.buttons_on(row, &strip.buttons)
+        let wanted = button_rows(&strip.buttons, rect.width).len() as u16;
+        let height = wanted.min(rect.height);
+        let y = rect.y + rect.height - height;
+        placed(&strip.buttons, Rect { y, height, ..rect })
     }
 
     pub(super) fn strip_button_at(&self, frame: &Frame, x: i32, y: i32) -> Option<Choice> {
-        let strip = frame.strip?;
-        self.strip_buttons(strip)
-            .into_iter()
-            .find(|(_, r, _)| inside(*r, x, y))
-            .map(|(c, _, _)| c)
+        button_at(&self.strip_buttons(frame.strip?), x, y)
     }
 
     fn message_buttons(&self) -> Vec<Choice> {
@@ -537,20 +585,19 @@ impl MarkdownPanel {
         }
     }
 
-    fn message_row(&self, area: Rect) -> Rect {
-        Rect::new(
-            area.x,
-            area.y + 5.min(area.height.saturating_sub(1)),
-            area.width,
-            1,
-        )
+    /// The message's buttons, under its words.
+    fn message_placed(&self, area: Rect) -> Vec<Placed> {
+        let above = 5.min(area.height.saturating_sub(1));
+        let rows = Rect {
+            y: area.y + above,
+            height: area.height - above,
+            ..area
+        };
+        placed(&self.message_buttons(), rows)
     }
 
     pub(super) fn message_button_at(&self, area: Rect, x: i32, y: i32) -> Option<Choice> {
-        self.buttons_on(self.message_row(area), &self.message_buttons())
-            .into_iter()
-            .find(|(_, r, _)| inside(*r, x, y))
-            .map(|(c, _, _)| c)
+        button_at(&self.message_placed(area), x, y)
     }
 
     // ---- the status line --------------------------------------------------
@@ -737,7 +784,10 @@ impl MarkdownPanel {
 
         // The text.
         let text = frame.text;
-        if text.width > 0 && text.height > 0 {
+        if let Some((view, disk, mine)) = d.compared() {
+            let sides = Sides { disk, mine: &mine };
+            view.draw(&self.path, sides, text, buf, cx.theme);
+        } else if text.width > 0 && text.height > 0 {
             match shown.mode {
                 MarkdownMode::Source => self.draw_source(d, text, buf, cx, &styles),
                 MarkdownMode::Split => {
@@ -774,22 +824,13 @@ impl MarkdownPanel {
 
         // The strip.
         if let (Some(rect), Some(strip)) = (frame.strip, self.strip(frame.text.width)) {
-            let has_buttons = !strip.buttons.is_empty();
-            let text_rows = rect.height - u16::from(has_buttons);
-            if text_rows > 0 {
-                Paragraph::new(Line::from(strip.text.as_str()))
-                    .wrap(Wrap { trim: true })
-                    .style(tone(strip.tone))
-                    .render(Rect::new(rect.x, rect.y, rect.width, text_rows), buf);
+            let buttons = button_rows(&strip.buttons, rect.width).len() as u16;
+            let words = rect.y..rect.y + rect.height.saturating_sub(buttons);
+            for (y, line) in words.zip(rows::wrap(&strip.text, rect.width)) {
+                let width = usize::from(rect.width);
+                buf.set_stringn(rect.x, y, line, width, tone(strip.tone));
             }
-            for (choice, r, why) in self.strip_buttons(rect) {
-                let style = if why.is_none() {
-                    cx.theme.selection
-                } else {
-                    cx.theme.muted
-                };
-                buf.set_stringn(r.x, r.y, label(choice), usize::from(r.width), style);
-            }
+            self.draw_buttons(self.strip_buttons(rect), buf, cx);
         }
 
         // The status line.
@@ -938,14 +979,7 @@ impl MarkdownPanel {
                 }
             }
         }
-        for (choice, r, why) in self.buttons_on(self.message_row(area), &self.message_buttons()) {
-            let style = if why.is_none() {
-                cx.theme.selection
-            } else {
-                cx.theme.muted
-            };
-            buf.set_stringn(r.x, r.y, label(choice), usize::from(r.width), style);
-        }
+        self.draw_buttons(self.message_placed(area), buf, cx);
     }
 
     // ---- semantics --------------------------------------------------------
@@ -979,7 +1013,7 @@ impl MarkdownPanel {
         );
         root.binding = self.resource();
         root.revision = Some(CoreRevision::Seq(revision));
-        root.state.focused = cx.focused;
+        root.state.focused = cx.focused && d.compare.is_none();
         root.state.modified = d.dirty();
         root.state.busy = d.sync.inflight.is_some() || d.sync.save.inflight.is_some();
         let mut words = vec![
@@ -1026,6 +1060,7 @@ impl MarkdownPanel {
             Choice::CopyMine,
             Choice::KeepRecovered,
             Choice::DiscardRecovered,
+            Choice::Compare,
             Choice::AddSelection,
         ]
         .into_iter()
@@ -1118,12 +1153,20 @@ impl MarkdownPanel {
             );
             n.binding = self.resource();
             n.revision = Some(CoreRevision::Seq(revision));
-            n.state.focused = cx.focused;
+            n.state.focused = cx.focused && d.compare.is_none();
             root.state.focused = false;
             n.state.disabled = d.sync.read_only.is_some();
             let window = text_window(d.md.borrow().session());
             window.caret.put(&mut n);
             n.state.description = window.note;
+            children.push(n.id.clone());
+            out.push(n);
+        }
+
+        if let Some((view, disk, mine)) = d.compared() {
+            let sides = Sides { disk, mine: &mine };
+            let mut n = view.node(&self.path, sides, frame.text, cx.focused);
+            n.binding = self.resource();
             children.push(n.id.clone());
             out.push(n);
         }
@@ -1174,8 +1217,8 @@ impl MarkdownPanel {
                 let shown_at = self
                     .strip_buttons(rect)
                     .into_iter()
-                    .find(|(c, _, _)| c == choice)
-                    .map(|(_, r, _)| r)
+                    .find(|b| b.choice == *choice)
+                    .map(|b| b.at)
                     .unwrap_or_else(|| Rect::new(rect.x, rect.y, 0, 0));
                 let mut b = Node::new(
                     &format!("{id}:{}", choice.id()),
@@ -1222,10 +1265,10 @@ impl MarkdownPanel {
         for choice in self.message_buttons() {
             let a = self.action(choice);
             let shown = self
-                .buttons_on(self.message_row(area), &[choice])
+                .message_placed(area)
                 .into_iter()
-                .next()
-                .map(|(_, r, _)| r)
+                .find(|b| b.choice == choice)
+                .map(|b| b.at)
                 .unwrap_or_else(|| Rect::new(area.x, area.y, 0, 0));
             let mut b = Node::new(
                 &format!("state:{}", choice.id()),

@@ -1014,6 +1014,7 @@ fn a12_a34_reopen_preserves_caret_external_conflict_preserves_draft_and_discard_
         resource: resource.clone(),
         revision: Revision::Seq(2),
         disk_deleted: false,
+        disk_text: None,
     }));
     let _ = host.step(area, cell);
     let mut buf = ratatui::buffer::Buffer::empty(area);

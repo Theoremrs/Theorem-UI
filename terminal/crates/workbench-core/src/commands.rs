@@ -17,7 +17,7 @@ use crate::model::Model;
 use crate::panel::ViewCtx;
 use crate::panels::WORKBENCH_KIND;
 use crate::picker::{COMMANDS, MORE_TOOLS, Page, PickerMsg};
-use crate::registry::{Availability, Chooses, PickerRow};
+use crate::registry::{ActionIntent, Availability, Chooses, PickerRow};
 use crate::theme::Theme;
 
 /// The body a panel is asked for its actions in. A narrow pane leaves buttons
@@ -69,6 +69,18 @@ impl Model {
                 .into_iter()
                 .chain(self.registry.more_tools(&self.caps, &self.pinned))
                 .filter(|r| r.action.as_str() != MORE_TOOLS),
+        );
+        // A tool the picker has no row for, as one a host opens at the start:
+        // its tab can be closed, and this is the way back to it.
+        rows.extend(
+            self.registry
+                .actions()
+                .filter(|(p, a)| {
+                    p.kind.as_str() != WORKBENCH_KIND
+                        && a.intent == ActionIntent::Focus
+                        && a.picker.is_none()
+                })
+                .filter_map(|(_, a)| self.registry.row_of(&a.id, &self.caps)),
         );
         rows.extend(
             self.registry

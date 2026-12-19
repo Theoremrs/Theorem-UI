@@ -6,6 +6,7 @@ use theorem_workbench_core::effect::{EffectBody, ReconcileKeep};
 use theorem_workbench_core::{Button, Ctx, OpenTarget, PanelPointer, PointerKind};
 use theorem_workbench_editor::Clipboard;
 use theorem_workbench_editor::Reaction;
+use theorem_workbench_editor::compare::{Compare, Sides};
 use theorem_workbench_markdown::{Anchor, BlockInfo, CommitOutcome, MarkdownDoc, MarkdownMode};
 use theorem_workbench_text::{EditError, Resolution, Snap, Unit};
 
@@ -58,6 +59,7 @@ fn chord(key: &KeyInput, editing: bool, block_open: bool) -> Option<Choice> {
             'b' => Some(Choice::KeepBoth),
             'y' => Some(Choice::CopyMine),
             'r' => Some(Choice::Resend),
+            'c' => Some(Choice::Compare),
             'd' => Some(Choice::KeepDisk),
             'k' => Some(Choice::KeepAuthority),
             'j' => Some(Choice::KeepRecovered),
@@ -81,6 +83,9 @@ fn chord(key: &KeyInput, editing: bool, block_open: bool) -> Option<Choice> {
 impl MarkdownPanel {
     /// Whether keys type into a text surface now.
     pub(super) fn typing(&self, d: &Doc) -> bool {
+        if d.compare.is_some() {
+            return false;
+        }
         match self.shown(d).mode {
             MarkdownMode::Source | MarkdownMode::Split => true,
             // A block held open on a read-only document takes no text.
@@ -98,7 +103,39 @@ impl MarkdownPanel {
         let d = self.doc()?;
         let editing = self.typing(d);
         let block_open = self.shown(d).mode == MarkdownMode::Visual && editing;
-        chord(key, editing, block_open)
+        let choice = chord(key, editing, block_open)?;
+        // Over the comparison a key settles the file, saves (which says why it
+        // cannot) or goes back to the text. The rest move through it.
+        let here = d.compare.is_none()
+            || choice.mode().is_some()
+            || matches!(
+                choice,
+                Choice::Compare
+                    | Choice::KeepDisk
+                    | Choice::KeepAuthority
+                    | Choice::Save
+                    | Choice::Dismiss
+            );
+        here.then_some(choice)
+    }
+
+    /// Whether the file on disk is shown in the place of the text.
+    pub(super) fn comparing(&self) -> bool {
+        self.doc().is_some_and(|d| d.compare.is_some())
+    }
+
+    /// Move the comparison, over the cells and the two texts it shows.
+    fn in_compare(&mut self, go: impl FnOnce(&mut Compare, Sides, Rect)) {
+        let area = Rect::new(0, 0, self.body.0, self.body.1);
+        let Some(shown) = self.frame(area).map(|f| f.text) else {
+            return;
+        };
+        let Some(d) = self.doc_mut() else { return };
+        let mine = d.md.get_mut().text();
+        let disk = d.sync.disk.as_ref().and_then(|k| k.text.as_deref());
+        if let (Some(view), Some(disk)) = (d.compare.as_mut(), disk) {
+            go(view, Sides { disk, mine: &mine }, shown);
+        }
     }
 
     /// Whether this chord is a command here and now. One the panel would only
@@ -121,6 +158,10 @@ impl MarkdownPanel {
         let editing = self.typing(d);
         if let Some(choice) = self.chord_choice(&key) {
             self.choose(choice, cx);
+            return;
+        }
+        if d.compare.is_some() {
+            self.in_compare(|view, sides, area| view.key(&key, sides, area));
             return;
         }
         let mode = self.shown(d).mode;
@@ -180,7 +221,9 @@ impl MarkdownPanel {
     }
 
     pub(super) fn on_text(&mut self, text: &str) {
-        let Some(d) = self.doc() else { return };
+        let Some(d) = self.doc().filter(|d| d.compare.is_none()) else {
+            return;
+        };
         let mode = self.shown(d).mode;
         let Some(d) = self.doc_mut() else { return };
         d.followed = None;
@@ -198,7 +241,9 @@ impl MarkdownPanel {
     }
 
     pub(super) fn on_paste(&mut self, text: &str) {
-        let Some(d) = self.doc() else { return };
+        let Some(d) = self.doc().filter(|d| d.compare.is_none()) else {
+            return;
+        };
         let mode = self.shown(d).mode;
         let Some(d) = self.doc_mut() else { return };
         d.followed = None;
@@ -285,6 +330,15 @@ impl MarkdownPanel {
                 && p.y >= i32::from(r.y)
                 && p.y < i32::from(r.y + r.height)
         };
+        if self.comparing()
+            && let PointerKind::Wheel { dy, .. } = p.kind
+        {
+            if inside(frame.text) {
+                let by = isize::from(dy);
+                self.in_compare(|view, sides, area| view.scroll_by(by, sides, area));
+            }
+            return;
+        }
         let mode = match self.doc() {
             Some(d) => self.shown(d).mode,
             None => return,
@@ -307,6 +361,7 @@ impl MarkdownPanel {
                         self.choose(choice, cx);
                     }
                 } else if matches!(mode, MarkdownMode::Source | MarkdownMode::Split)
+                    && d.compare.is_none()
                     && inside(source)
                 {
                     d.followed = None;
@@ -452,6 +507,20 @@ impl MarkdownPanel {
             self.switch(mode);
             return;
         }
+        // What acts on the text brings the text back.
+        if matches!(
+            choice,
+            Choice::ToggleCheckbox
+                | Choice::OpenBlock
+                | Choice::NextBlock
+                | Choice::PreviousBlock
+                | Choice::OpenLink
+                | Choice::NextLink
+                | Choice::PreviousLink
+        ) && let Some(d) = self.doc_mut()
+        {
+            d.compare = None;
+        }
         match choice {
             Choice::Save => self.save(),
             Choice::ToggleCheckbox => self.toggle_checkbox(),
@@ -500,15 +569,18 @@ impl MarkdownPanel {
             }
             Choice::KeepRecovered => self.settle_recovered(true, cx),
             Choice::DiscardRecovered => self.settle_recovered(false, cx),
-            Choice::KeepDisk => self.reconcile(ReconcileKeep::Disk, cx),
-            Choice::KeepAuthority => self.reconcile(ReconcileKeep::Authority, cx),
+            Choice::Compare => self.compare(),
+            Choice::KeepDisk => self.reconcile(ReconcileKeep::Disk),
+            Choice::KeepAuthority => self.reconcile(ReconcileKeep::Authority),
             Choice::AddSelection => {
                 if let Some(reference) = self.selection_reference() {
                     cx.refer(reference);
                 }
             }
             Choice::Dismiss => {
-                if let Some(d) = self.doc_mut() {
+                if let Some(d) = self.doc_mut()
+                    && d.compare.take().is_none()
+                {
                     d.notice = None;
                     d.sync.recoverable = None;
                     d.link = None;
@@ -543,6 +615,7 @@ impl MarkdownPanel {
         }
         if let Some(d) = self.doc_mut() {
             d.notice = None;
+            d.compare = None;
         }
     }
 
@@ -557,17 +630,50 @@ impl MarkdownPanel {
         self.committed(outcome);
     }
 
-    fn save(&mut self) {
+    /// Write what is typed in an open block back into the document, for what
+    /// takes the document whole. `false`, and said, when it could not be: the
+    /// text stays in the block.
+    fn write_back(&mut self) -> bool {
+        let Some(d) = self.doc_mut() else {
+            return false;
+        };
+        if !d.block_dirty() {
+            return true;
+        }
+        let outcome = d.md.get_mut().commit_block();
+        let stays = matches!(outcome, CommitOutcome::Held | CommitOutcome::Failed(_));
+        self.committed(outcome);
+        !stays
+    }
+
+    /// Show the file on disk beside the text, or go back to the text.
+    fn compare(&mut self) {
         let Some(d) = self.doc_mut() else { return };
+        if d.compare.take().is_none()
+            && self.write_back()
+            && let Some(d) = self.doc_mut()
+        {
+            d.compare = Some(Compare::default());
+        }
+    }
+
+    /// Settle the file on disk against the text here.
+    fn reconcile(&mut self, keep: ReconcileKeep) {
+        // Text that stays in its block is not lost when the file is taken, and
+        // would be missing from the file when the text is kept.
+        if !self.write_back() && keep == ReconcileKeep::Authority {
+            return;
+        }
+        if let Some(d) = self.doc_mut() {
+            d.sync.want_reconcile(keep);
+        }
+    }
+
+    fn save(&mut self) {
         // What is typed in an open block is part of the document the person
-        // is saving: write it back, then save once the owner has it.
-        if d.block_dirty() {
-            let outcome = d.md.get_mut().commit_block();
-            let stop = matches!(outcome, CommitOutcome::Held | CommitOutcome::Failed(_));
-            self.committed(outcome);
-            if stop {
-                return;
-            }
+        // is saving. The save goes once the owner has it.
+        if !self.write_back() {
+            return;
         }
         let Some(d) = self.doc_mut() else { return };
         // The save is of the revision the owner has accepted; it goes now, or
@@ -584,14 +690,8 @@ impl MarkdownPanel {
     /// Flip the box on the caret's line, or else the first one of the block
     /// the caret is in, as one ordinary edit that goes to the owner.
     fn toggle_checkbox(&mut self) {
-        let Some(d) = self.doc_mut() else { return };
-        if d.block_dirty() {
-            let outcome = d.md.get_mut().commit_block();
-            let stop = matches!(outcome, CommitOutcome::Held | CommitOutcome::Failed(_));
-            self.committed(outcome);
-            if stop {
-                return;
-            }
+        if !self.write_back() {
+            return;
         }
         let Some(d) = self.doc_mut() else { return };
         let md = d.md.get_mut();

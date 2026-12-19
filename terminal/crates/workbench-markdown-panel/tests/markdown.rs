@@ -1055,6 +1055,7 @@ fn a_file_changed_on_disk_offers_both_ways_and_reconciles_through_the_owner() {
         resource: doc(),
         revision: seq(2),
         disk_deleted: false,
+        disk_text: None,
     });
     assert!(
         rig.screen().contains("The file changed on disk"),
@@ -1074,6 +1075,146 @@ fn a_file_changed_on_disk_offers_both_ways_and_reconciles_through_the_owner() {
     );
     assert_eq!(rig.text(), "from disk");
     assert!(!rig.screen().contains("changed on disk"));
+}
+
+/// The file changed on disk to `text`.
+fn disk_is(rig: &mut Rig, text: &str) {
+    rig.host(HostMessage::DocumentConflict {
+        resource: doc(),
+        revision: seq(2),
+        disk_deleted: false,
+        disk_text: Some(text.into()),
+    });
+}
+
+fn reconciled(rig: &mut Rig, asked: &Effect, revision: u64, text: &str) {
+    rig.answer(
+        asked,
+        Outcome::Accepted,
+        Some(CompletionPayload::DocumentReconciled(
+            theorem_workbench_core::completion::DocumentReconciled {
+                revision: seq(revision),
+                text: text.into(),
+            },
+        )),
+    );
+}
+
+#[test]
+fn the_file_on_disk_is_shown_beside_the_page_with_what_is_typed_in_an_open_block() {
+    let mut rig = Rig::opened("# Orbit\n\nAt 3 PM.\n");
+    rig.act("markdown.block.open");
+    rig.typed("!");
+    disk_is(&mut rig, "# Theirs\n\nAt 3 PM.\n");
+    assert!(
+        rig.screen().contains("[Compare with the file Alt+C]"),
+        "{}",
+        rig.screen()
+    );
+    // The block is written back, so the page is compared whole.
+    let edit = the_edit(&rig.alt('c'));
+    let beside = |rig: &Rig| {
+        let screen = rig.screen();
+        screen.contains("- # Theirs") && screen.contains("+ # Orbit!")
+    };
+    assert!(beside(&rig), "{}", rig.screen());
+    let node = rig.node("compare");
+    assert!(node.state.focused);
+    rig.tree_ok();
+
+    // Nothing typed there reaches the page, and it closes back onto it.
+    for fx in [
+        rig.typed("abc\n"),
+        rig.send(Msg::Text("more".into())),
+        rig.send(Msg::Paste("pasted".into())),
+    ] {
+        none_of(&fx, EffectKind::DocumentEdit);
+    }
+    assert!(beside(&rig), "{}", rig.screen());
+    rig.key(Key::Esc);
+    assert!(!rig.has_node("compare"));
+    assert!(rig.screen().contains("Orbit!"), "{}", rig.screen());
+
+    // Keeping the page waits for the block that was just written back.
+    none_of(&rig.alt('k'), EffectKind::DocumentReconcile);
+    let fx = rig.accept(&edit, 2);
+    let asked = one(&fx, EffectKind::DocumentReconcile);
+    reconciled(&mut rig, &asked, 3, "# Orbit!\n\nAt 3 PM.\n");
+    assert!(!rig.screen().contains("changed on disk"));
+    assert!(rig.screen().contains("Orbit!"), "{}", rig.screen());
+}
+
+#[test]
+fn taking_the_file_from_the_comparison_keeps_my_page_to_copy() {
+    let mut rig = Rig::source("hello\n");
+    let edit = the_edit(&rig.key(Key::Char('X')));
+    rig.accept(&edit, 2);
+    disk_is(&mut rig, "theirs\n");
+    rig.alt('c');
+    let asked = one(&rig.alt('d'), EffectKind::DocumentReconcile);
+    reconciled(&mut rig, &asked, 3, "theirs\n");
+    assert!(!rig.has_node("compare"));
+    assert!(rig.screen().contains("theirs"), "{}", rig.screen());
+    let clip = one(
+        &rig.act("markdown.resolve.copyMine"),
+        EffectKind::ClipboardWrite,
+    );
+    let EffectBody::ClipboardWrite(w) = &clip.body else {
+        unreachable!()
+    };
+    assert_eq!(w.text, "Xhello\n");
+}
+
+#[test]
+fn an_agent_cannot_choose_between_the_file_and_the_persons_page() {
+    let mut rig = Rig::source("hello\n");
+    disk_is(&mut rig, "theirs\n");
+    for id in [
+        "markdown.disk.compare",
+        "markdown.disk.keepDisk",
+        "markdown.disk.keepAuthority",
+    ] {
+        let fx = rig.send(Msg::Action {
+            id: ActionId::new(id),
+            actor: Actor::Agent {
+                run_id: "run".into(),
+            },
+        });
+        none_of(&fx, EffectKind::DocumentReconcile);
+        assert!(!rig.has_node("compare"), "{id}");
+    }
+    rig.act("markdown.disk.compare");
+    assert!(rig.has_node("compare"));
+}
+
+#[test]
+fn every_button_of_the_strip_is_drawn_whole_at_any_width() {
+    for width in [80, 43, 24] {
+        let mut rig = Rig::source("hello\n");
+        disk_is(&mut rig, "theirs\n");
+        rig.send(Msg::Resize {
+            area: Rect::new(0, 0, width, 50),
+            metrics: CellMetrics::new(8.0, 16.0),
+        });
+        let b = rig.body();
+        let drawn = |rig: &Rig, wanted: &[&str]| {
+            let rows = rig.rows(b.width, b.height);
+            for title in wanted {
+                let named = |r: &&String| r.contains(&format!("[{title}"));
+                let row = rows.iter().find(named);
+                let row = row.unwrap_or_else(|| panic!("{title} at {width}: {rows:#?}"));
+                let after = row.split(&format!("[{title}")).nth(1).unwrap();
+                assert!(after.contains(']'), "{title} is cut at {width}: {row}");
+            }
+        };
+        let both = ["Take the file on disk", "Keep the editor's text"];
+        drawn(&rig, &["Compare with the file"]);
+        drawn(&rig, &both);
+        rig.alt('c');
+        drawn(&rig, &both);
+        assert!(rig.screen().contains("- theirs"), "{}", rig.screen());
+        rig.tree_ok();
+    }
 }
 
 #[test]

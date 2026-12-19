@@ -19,6 +19,7 @@ const CONTENT_KEYS: &[&str] = &[
     "seedText",
     "message",
     "text",
+    "diskText",
     "query",
     "bytes",
     "controlId",

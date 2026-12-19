@@ -1133,6 +1133,7 @@ fn a_file_changed_on_disk_offers_both_ways_and_reconciles_through_the_owner() {
         resource: doc(),
         revision: seq(2),
         disk_deleted: false,
+        disk_text: None,
     });
     assert!(
         rig.screen().contains("The file changed on disk"),
@@ -1157,6 +1158,256 @@ fn a_file_changed_on_disk_offers_both_ways_and_reconciles_through_the_owner() {
         "the disk is what is saved"
     );
     assert!(!rig.screen().contains("changed on disk"));
+}
+
+// ---- the file on disk beside the text --------------------------------------
+
+/// The file changed on disk to `text` (`None`: nobody could read it).
+fn disk_is(rig: &mut Rig, text: Option<&str>) -> Vec<Effect> {
+    rig.host(HostMessage::DocumentConflict {
+        resource: doc(),
+        revision: seq(2),
+        disk_deleted: false,
+        disk_text: text.map(Into::into),
+    })
+}
+
+/// `Xhello` typed over `hello`, accepted by the owner, and `theirs` on disk.
+fn apart(width: u16) -> Rig {
+    let mut rig = dirty_at(width);
+    disk_is(&mut rig, Some("theirs\n"));
+    rig
+}
+
+fn shown_beside(rig: &Rig) -> bool {
+    let screen = rig.screen();
+    screen.contains("- theirs") && screen.contains("+ Xhello")
+}
+
+fn reconciled(rig: &mut Rig, asked: &Effect, revision: u64, text: &str) {
+    rig.answer(
+        asked,
+        Outcome::Accepted,
+        Some(CompletionPayload::DocumentReconciled(
+            theorem_workbench_core::completion::DocumentReconciled {
+                revision: seq(revision),
+                text: text.into(),
+            },
+        )),
+    );
+}
+
+#[test]
+fn the_file_on_disk_is_shown_beside_the_text_and_nothing_typed_there_reaches_the_text() {
+    let mut rig = apart(80);
+    assert!(
+        rig.screen().contains("[Compare with the file Alt+C]"),
+        "{}",
+        rig.screen()
+    );
+    none_of(
+        &rig.mods(Key::Char('c'), Mods::ALT),
+        EffectKind::DocumentReconcile,
+    );
+    assert!(shown_beside(&rig), "{}", rig.screen());
+    // Colour is not what tells the sides apart, and a reader hears the same.
+    let beside = rig.node("compare");
+    assert!(beside.state.focused);
+    assert_eq!(
+        beside.state.description.as_deref(),
+        Some("- only in the file: 1 line   + only in your text: 1 line")
+    );
+    assert!(!rig.node("text").state.focused);
+    rig.tree_ok();
+
+    for fx in [
+        rig.typed("abc\n"),
+        rig.send(Msg::Text("more".into())),
+        rig.send(Msg::Paste("pasted".into())),
+        rig.send(Msg::Composition(Composition::Start)),
+        rig.send(Msg::Composition(Composition::Update { text: "ni".into() })),
+        rig.send(Msg::Composition(Composition::End {
+            text: "\u{4f60}".into(),
+        })),
+        rig.key(Key::Backspace),
+        rig.chord('z'),
+        rig.click(6, 4, 1),
+    ] {
+        none_of(&fx, EffectKind::DocumentEdit);
+    }
+    assert!(shown_beside(&rig), "{}", rig.screen());
+
+    // It closes back onto the text as it was, with the choice still open.
+    rig.key(Key::Esc);
+    assert_eq!(rig.text(), "Xhello");
+    assert!(
+        rig.screen().contains("The file changed on disk"),
+        "{}",
+        rig.screen()
+    );
+    rig.mods(Key::Char('c'), Mods::ALT);
+    rig.mods(Key::Char('c'), Mods::ALT);
+    assert_eq!(rig.text(), "Xhello", "the same key closes it");
+}
+
+#[test]
+fn a_comparison_that_cannot_be_shown_is_not_offered_and_says_why_when_asked() {
+    let mut rig = dirty_at(80);
+    act(&mut rig, "document.compare");
+    assert!(
+        rig.status().contains("has not changed under the editor"),
+        "{}",
+        rig.status()
+    );
+    disk_is(&mut rig, None);
+    assert!(!rig.screen().contains("[Compare"), "{}", rig.screen());
+    assert!(
+        rig.screen().contains("[Take the file on disk"),
+        "{}",
+        rig.screen()
+    );
+    rig.mods(Key::Char('c'), Mods::ALT);
+    assert!(
+        rig.status().contains("could not be read here"),
+        "{}",
+        rig.status()
+    );
+    assert_eq!(rig.text(), "Xhello");
+}
+
+#[test]
+fn a_long_comparison_is_moved_through_by_key_and_wheel() {
+    let mut rig = dirty_at(43);
+    let theirs: String = (0..200).map(|n| format!("theirs {n}\n")).collect();
+    disk_is(&mut rig, Some(&theirs));
+    rig.mods(Key::Char('c'), Mods::ALT);
+    assert!(rig.screen().contains("- theirs 0"), "{}", rig.screen());
+    rig.key(Key::End);
+    assert!(rig.screen().contains("+ Xhello"), "{}", rig.screen());
+    assert!(!rig.screen().contains("- theirs 0\n"), "{}", rig.screen());
+    rig.key(Key::Home);
+    rig.key(Key::Down);
+    let screen = rig.screen();
+    assert!(!screen.contains("- theirs 0\n"), "{screen}");
+    assert!(screen.contains("- theirs 1\n"), "{screen}");
+    let b = rig.body();
+    rig.send(Msg::Pointer(Pointer {
+        kind: PointerKind::Wheel { dx: 0, dy: 1 },
+        x: b.x + 4,
+        y: b.y + 6,
+        mods: Mods::NONE,
+        clicks: 0,
+    }));
+    assert!(!rig.screen().contains("- theirs 1\n"), "{}", rig.screen());
+}
+
+#[test]
+fn taking_the_file_from_the_comparison_keeps_my_text_to_copy() {
+    let mut rig = apart(80);
+    rig.mods(Key::Char('c'), Mods::ALT);
+    let asked = one(
+        &rig.mods(Key::Char('d'), Mods::ALT),
+        EffectKind::DocumentReconcile,
+    );
+    reconciled(&mut rig, &asked, 3, "theirs\n");
+    assert_eq!(rig.text(), "theirs", "the comparison is over");
+    let screen = rig.screen();
+    assert!(screen.contains("[Copy"), "{screen}");
+    let clip = one(
+        &act(&mut rig, "document.copyMine"),
+        EffectKind::ClipboardWrite,
+    );
+    let EffectBody::ClipboardWrite(w) = &clip.body else {
+        unreachable!()
+    };
+    assert_eq!(w.text, "Xhello\n");
+
+    // With nothing unsaved there is nothing to keep.
+    let mut clean = Rig::opened("hello\n");
+    disk_is(&mut clean, Some("theirs\n"));
+    let asked = one(
+        &clean.mods(Key::Char('d'), Mods::ALT),
+        EffectKind::DocumentReconcile,
+    );
+    reconciled(&mut clean, &asked, 3, "theirs\n");
+    assert!(!clean.screen().contains("[Copy"), "{}", clean.screen());
+}
+
+#[test]
+fn my_text_is_written_over_the_file_only_with_every_key_typed_before_the_choice() {
+    let mut rig = apart(80);
+    let first = the_edit(&rig.key(Key::Char('Y')));
+    let fx = rig.mods(Key::Char('k'), Mods::ALT);
+    none_of(&fx, EffectKind::DocumentReconcile);
+    let fx = rig.accept(&first, 3);
+    let asked = one(&fx, EffectKind::DocumentReconcile);
+    let EffectBody::DocumentReconcile(body) = &asked.body else {
+        unreachable!()
+    };
+    assert_eq!(
+        body.keep,
+        theorem_workbench_core::effect::ReconcileKeep::Authority
+    );
+    reconciled(&mut rig, &asked, 4, "XYhello\n");
+    assert_eq!(rig.text(), "XYhello");
+    assert!(
+        rig.status().contains("written over the file"),
+        "{}",
+        rig.status()
+    );
+    assert!(!rig.screen().contains("[Copy"), "{}", rig.screen());
+}
+
+#[test]
+fn an_agent_cannot_choose_between_the_file_and_the_persons_text() {
+    let mut rig = apart(80);
+    for id in [
+        "document.compare",
+        "document.keepDisk",
+        "document.keepAuthority",
+    ] {
+        let fx = rig.action(
+            id,
+            Actor::Agent {
+                run_id: "run".into(),
+            },
+        );
+        none_of(&fx, EffectKind::DocumentReconcile);
+        assert!(!shown_beside(&rig), "{id}: {}", rig.screen());
+    }
+    // The same actions are the person's.
+    rig.action("document.compare", Actor::Human);
+    assert!(shown_beside(&rig), "{}", rig.screen());
+    one(
+        &rig.action("document.keepDisk", Actor::Human),
+        EffectKind::DocumentReconcile,
+    );
+}
+
+#[test]
+fn the_find_bar_keeps_its_own_use_of_the_compare_chord() {
+    let mut rig = apart(80);
+    rig.chord('f');
+    rig.typed("XHELLO");
+    let before = rig.screen();
+    rig.mods(Key::Char('c'), Mods::ALT);
+    assert!(!shown_beside(&rig), "{}", rig.screen());
+    assert_ne!(rig.screen(), before, "letter case now counts");
+}
+
+#[test]
+fn every_choice_about_the_file_is_whole_and_works_at_any_width() {
+    let beside = |w| {
+        let mut rig = apart(w);
+        rig.mods(Key::Char('c'), Mods::ALT);
+        rig
+    };
+    for w in WIDTHS {
+        check_buttons(&apart, "strip:", w);
+        assert_eq!(apart(w).buttons("strip:").len(), 3, "{w}");
+        check_buttons(&beside, "strip:", w);
+        assert_eq!(beside(w).buttons("strip:").len(), 3, "{w}");
+    }
 }
 
 // ---- discarding ------------------------------------------------------------
@@ -2919,6 +3170,7 @@ fn the_held_bar_keeps_the_key_hint_while_the_label_fits_with_it() {
             resource: doc(),
             revision: seq(2),
             disk_deleted: false,
+            disk_text: None,
         });
         rig
     };
@@ -4036,6 +4288,7 @@ fn a_file_changed_on_disk_and_a_refused_edit_wrap_whole_at_every_width() {
             resource: doc(),
             revision: seq(2),
             disk_deleted: false,
+            disk_text: None,
         });
         assert_all_words_shown(
             &rig,

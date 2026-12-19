@@ -14,6 +14,7 @@ use theorem_workbench_core::registry::{
     RegistryError,
 };
 use theorem_workbench_core::semantics::Role;
+use theorem_workbench_editor::compare;
 use theorem_workbench_markdown::MarkdownMode;
 
 use theorem_workbench_text::recovery;
@@ -42,6 +43,8 @@ pub enum Choice {
     CopyMine,
     CopyRecovered,
     Resend,
+    /// Show the file on disk beside the text in the panel.
+    Compare,
     KeepDisk,
     KeepAuthority,
     KeepRecovered,
@@ -89,6 +92,8 @@ pub struct Descriptor {
     /// The effect the action sends, when choosing it sends one. Such an action
     /// is the one [`extend_registry`] adds.
     pub emits: Option<EffectKind>,
+    /// Only a person may choose it.
+    pub human_only: bool,
 }
 
 const fn d(
@@ -105,6 +110,7 @@ const fn d(
         chord,
         requires,
         emits: None,
+        human_only: false,
     }
 }
 
@@ -122,7 +128,7 @@ const fn sends(
     }
 }
 
-const TABLE: [Descriptor; 27] = [
+const TABLE: [Descriptor; 28] = [
     d(
         Choice::Visual,
         "markdown.mode.visual",
@@ -262,22 +268,40 @@ const TABLE: [Descriptor; 27] = [
         Some("documents"),
         EffectKind::DocumentEdit,
     ),
-    sends(
-        Choice::KeepDisk,
-        "markdown.disk.keepDisk",
-        "Take the file on disk",
-        "Alt+D",
-        Some("documents"),
-        EffectKind::DocumentReconcile,
-    ),
-    sends(
-        Choice::KeepAuthority,
-        "markdown.disk.keepAuthority",
-        "Keep the editor's text",
-        "Alt+K",
-        Some("documents"),
-        EffectKind::DocumentReconcile,
-    ),
+    // The person's text against the file's: what is shown over the text, and
+    // which of the two stays, is the person's to choose.
+    Descriptor {
+        human_only: true,
+        ..d(
+            Choice::Compare,
+            "markdown.disk.compare",
+            compare::TITLE,
+            compare::CHORD,
+            None,
+        )
+    },
+    Descriptor {
+        human_only: true,
+        ..sends(
+            Choice::KeepDisk,
+            "markdown.disk.keepDisk",
+            "Take the file on disk",
+            "Alt+D",
+            Some("documents"),
+            EffectKind::DocumentReconcile,
+        )
+    },
+    Descriptor {
+        human_only: true,
+        ..sends(
+            Choice::KeepAuthority,
+            "markdown.disk.keepAuthority",
+            "Keep the editor's text",
+            "Alt+K",
+            Some("documents"),
+            EffectKind::DocumentReconcile,
+        )
+    },
     sends(
         Choice::KeepRecovered,
         "markdown.recovered.keep",
@@ -370,6 +394,9 @@ pub fn actions() -> Vec<ActionDescriptor> {
             };
             if let Some(capability) = d.requires {
                 action = action.requires(capability);
+            }
+            if d.human_only {
+                action = action.human_only();
             }
             action
         })

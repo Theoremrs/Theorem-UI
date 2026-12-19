@@ -9,6 +9,7 @@ use theorem_workbench_text::{EditError, EditSession, LocalEdit, Resolution};
 use super::language::LIST_ROWS;
 use super::{Clip, EditorPanel, Phase, Tone};
 use crate::actions::Choice;
+use crate::compare::{Compare, Sides};
 use crate::field::{self, Event, Field};
 use crate::widget::{Clipboard, Reaction};
 
@@ -48,6 +49,7 @@ fn chord(key: &KeyInput) -> Option<Choice> {
             'j' => Some(Choice::KeepRecovered),
             'g' => Some(Choice::DiscardRecovered),
             'r' => Some(Choice::Resend),
+            'c' => Some(Choice::Compare),
             'd' => Some(Choice::KeepDisk),
             'k' => Some(Choice::KeepAuthority),
             'q' => Some(Choice::AddSelection),
@@ -81,6 +83,22 @@ impl EditorPanel {
             return (chord(key) == Some(Choice::History))
                 .then_some(Command::Choose(Choice::History));
         }
+        if d.compare.is_some() {
+            // What settles the file, and the save, which says why it cannot.
+            let settles = |c: &Choice| {
+                matches!(
+                    c,
+                    Choice::Compare | Choice::KeepDisk | Choice::KeepAuthority | Choice::Save
+                )
+            };
+            return chord(key).filter(settles).map(Command::Choose);
+        }
+        if d.find.is_open()
+            && key.mods().contains(Mods::ALT)
+            && matches!(key.key(), Key::Char('c' | 'C'))
+        {
+            return Some(Command::ToggleCase);
+        }
         if let Some(choice) = chord(key) {
             // The same key answers the question that is asked.
             let discards = d.discarding && choice == Choice::DiscardRecovered;
@@ -90,10 +108,7 @@ impl EditorPanel {
                 choice
             }));
         }
-        (d.find.is_open()
-            && key.mods().contains(Mods::ALT)
-            && matches!(key.key(), Key::Char('c' | 'C')))
-        .then_some(Command::ToggleCase)
+        None
     }
 
     /// Whether Option and this key is a command here and now. A chord the
@@ -144,6 +159,16 @@ impl EditorPanel {
         // The history drawer takes every key: nothing typed reaches the text.
         if self.history_open() {
             self.history_key(&key, cx);
+            return;
+        }
+
+        // So does the file beside the text.
+        if self.comparing() {
+            match self.command(&key) {
+                Some(Command::Choose(choice)) => self.choose(choice, cx),
+                _ if key.key() == Key::Esc => self.choose(Choice::Dismiss, cx),
+                _ => self.in_compare(|view, sides, area| view.key(&key, sides, area)),
+            }
             return;
         }
 
@@ -255,8 +280,38 @@ impl EditorPanel {
         }
     }
 
+    fn reconcile(&mut self, keep: ReconcileKeep) {
+        if let Some(d) = self.doc_mut() {
+            d.sync.want_reconcile(keep);
+        }
+    }
+
+    /// Whether the file on disk is shown in the place of the text.
+    fn comparing(&self) -> bool {
+        self.doc().is_some_and(|d| d.compare.is_some())
+    }
+
+    /// Whether something is shown in the place of the text.
+    fn covered(&self) -> bool {
+        self.doc().is_some_and(super::Doc::covered)
+    }
+
+    /// Move the comparison, over the cells and the two texts it shows.
+    fn in_compare(&mut self, go: impl FnOnce(&mut Compare, Sides, Rect)) {
+        let area = Rect::new(0, 0, self.body.0, self.body.1);
+        let Some(shown) = self.frame(area).map(|f| f.text) else {
+            return;
+        };
+        let Some(d) = self.doc_mut() else { return };
+        let mine = d.session.text();
+        let disk = d.sync.disk.as_ref().and_then(|k| k.text.as_deref());
+        if let (Some(view), Some(disk)) = (d.compare.as_mut(), disk) {
+            go(view, Sides { disk, mine: &mine }, shown);
+        }
+    }
+
     pub(super) fn on_text(&mut self, text: &str) {
-        if self.naming_text(text) || self.history_open() {
+        if self.naming_text(text) || self.covered() {
             return;
         }
         if self.holds_typing() {
@@ -284,7 +339,7 @@ impl EditorPanel {
     }
 
     pub(super) fn on_paste(&mut self, text: &str) {
-        if self.naming_text(text) || self.history_open() {
+        if self.naming_text(text) || self.covered() {
             return;
         }
         let Some(d) = self.doc_mut() else { return };
@@ -389,6 +444,21 @@ impl EditorPanel {
             }
             return;
         }
+        if self.comparing() {
+            match p.kind {
+                PointerKind::Down(Button::Left) if frame.strip.is_some_and(inside) => {
+                    if let Some(choice) = self.strip_button_at(&frame, p.x, p.y) {
+                        self.choose(choice, cx);
+                    }
+                }
+                PointerKind::Wheel { dy, .. } if inside(frame.text) => {
+                    let by = isize::from(dy.signum()) * 3;
+                    self.in_compare(|view, sides, area| view.scroll_by(by, sides, area));
+                }
+                _ => {}
+            }
+            return;
+        }
         let find_button = self.find_button_at(&frame, p.x, p.y);
         let Some(d) = self.doc_mut() else { return };
         // A popup is over the text: its rows take the pointer first.
@@ -490,6 +560,23 @@ impl EditorPanel {
             }
             return;
         }
+        // What acts on the text brings the text back.
+        if matches!(
+            choice,
+            Choice::Undo
+                | Choice::Redo
+                | Choice::Find
+                | Choice::FindNext
+                | Choice::FindPrevious
+                | Choice::FindReplace
+                | Choice::Replace
+                | Choice::ReplaceAll
+                | Choice::Rename
+                | Choice::History
+        ) && let Some(d) = self.doc_mut()
+        {
+            d.compare = None;
+        }
         match choice {
             Choice::Save => self.save(),
             Choice::Undo => self.local(|s| s.undo()),
@@ -559,8 +646,20 @@ impl EditorPanel {
                     d.notice("Sending the edit again under its own id.", Tone::Info);
                 }
             }
-            Choice::KeepDisk => self.reconcile(ReconcileKeep::Disk, cx),
-            Choice::KeepAuthority => self.reconcile(ReconcileKeep::Authority, cx),
+            Choice::Compare => {
+                if let Some(d) = self.doc_mut() {
+                    d.history = None;
+                    d.popup = None;
+                    d.in_find = false;
+                    d.in_replace = false;
+                    d.compare = match d.compare {
+                        Some(_) => None,
+                        None => Some(Compare::default()),
+                    };
+                }
+            }
+            Choice::KeepDisk => self.reconcile(ReconcileKeep::Disk),
+            Choice::KeepAuthority => self.reconcile(ReconcileKeep::Authority),
             Choice::Revert => {
                 if let Some(d) = self.doc_mut() {
                     d.discarding = true;
@@ -581,7 +680,9 @@ impl EditorPanel {
             Choice::Dismiss if self.history_open() => self.dismiss_history(),
             Choice::Dismiss => {
                 if let Some(d) = self.doc_mut() {
-                    if d.popup.is_some() {
+                    if d.compare.is_some() {
+                        d.compare = None;
+                    } else if d.popup.is_some() {
                         d.popup = None;
                     } else if d.find.is_open() {
                         d.find.close();

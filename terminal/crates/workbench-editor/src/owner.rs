@@ -105,10 +105,22 @@ impl std::fmt::Debug for Restored {
 }
 
 /// The file on disk changed under the document.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Disk {
     pub revision: u64,
     pub deleted: bool,
+    /// What the file holds now, when the owner sent it.
+    pub text: Option<String>,
+}
+
+impl std::fmt::Debug for Disk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Disk")
+            .field("revision", &self.revision)
+            .field("deleted", &self.deleted)
+            .field("text", &self.text.as_ref().map(|t| Withheld(t.len())))
+            .finish()
+    }
 }
 
 /// An edit the owner was asked to take and has not said it did: it may have.
@@ -178,6 +190,8 @@ pub enum Owed {
     },
     /// Send a save of `revision`. It is marked in flight.
     Save { revision: u64 },
+    /// Settle the file on disk against the document.
+    Reconcile { keep: ReconcileKeep },
 }
 
 impl std::fmt::Debug for Owed {
@@ -190,6 +204,7 @@ impl std::fmt::Debug for Owed {
                 .field("changes", &body.edits.len())
                 .finish(),
             Self::Save { revision } => f.debug_struct("Save").field("revision", revision).finish(),
+            Self::Reconcile { keep } => f.debug_struct("Reconcile").field("keep", keep).finish(),
         }
     }
 }
@@ -208,8 +223,11 @@ pub struct OwnerSync {
     pub desync: Option<String>,
     pub held: Option<Held>,
     pub disk: Option<Disk>,
+    /// Which side of `disk` the person chose, until the owner is asked.
+    pub reconcile: Option<ReconcileKeep>,
     pub save: Saving,
-    /// The whole text from before "take theirs", kept so it can be copied.
+    /// The whole text from before "take theirs" or "take the file on disk",
+    /// kept so it can be copied.
     pub recoverable: Option<String>,
     /// Edits recovered from this device, waiting for the person's choice.
     pub restored: Option<Restored>,
@@ -274,6 +292,7 @@ impl std::fmt::Debug for OwnerSync {
             .field("desync", &self.desync)
             .field("held", &self.held)
             .field("disk", &self.disk)
+            .field("reconcile", &self.reconcile)
             .field("save", &self.save)
             .field(
                 "recoverable",
@@ -322,10 +341,21 @@ impl OwnerSync {
     // ---- sending ----------------------------------------------------------
 
     /// What to send now: the next edit when none is in flight and nothing is
-    /// unknown, then a wanted save once every edit is accepted. Nothing while
-    /// the text is behind the owner's.
+    /// unknown, then the choice about the file on disk and a wanted save once
+    /// every edit is accepted. Nothing but that choice while the text is
+    /// behind the owner's.
     pub fn owed(&mut self, session: &mut EditSession) -> Option<Owed> {
-        if self.desync.is_some() || self.restored.is_some() || self.settling > 0 {
+        let behind = self.desync.is_some() || self.restored.is_some() || self.settling > 0;
+        // Edits on their way are part of the text the person chose to keep or
+        // to set aside. Ones that cannot go hold nothing up.
+        let stuck = behind || self.unknown.is_some() || session.has_conflict();
+        if (stuck || !session.has_pending())
+            && let Some(keep) = self.reconcile.take()
+            && self.disk.is_some()
+        {
+            return Some(Owed::Reconcile { keep });
+        }
+        if behind {
             return None;
         }
         if self.inflight.is_none()
@@ -376,6 +406,12 @@ impl OwnerSync {
     /// Ask for a save: it goes once the owner has accepted every edit.
     pub fn want_save(&mut self) {
         self.save.wanted = true;
+    }
+
+    /// Settle the file on disk against the document: it goes once the owner
+    /// has answered every edit made before it.
+    pub fn want_reconcile(&mut self, keep: ReconcileKeep) {
+        self.reconcile = Some(keep);
     }
 
     /// Call after every message: a save of an older revision is judged stale
@@ -795,14 +831,25 @@ impl OwnerSync {
                 let Some(revision) = revision_number(&r.revision) else {
                     return step;
                 };
+                let unsaved = self.dirty(session).then(|| session.text());
                 match resync(session, &r.text, revision) {
                     Ok(_) => {
                         step.text_changed = true;
                         self.disk = None;
-                        if keep == ReconcileKeep::Disk {
+                        let said = if keep == ReconcileKeep::Authority {
+                            "The editor's text was written over the file on disk."
+                        } else {
                             self.saved = Some(revision);
-                        }
-                        step.say(Level::Info, "Settled with the file on disk.");
+                            // What was typed never goes without a word.
+                            match unsaved.filter(|mine| *mine != session.text()) {
+                                Some(mine) => {
+                                    self.recoverable = Some(mine);
+                                    "Took the file on disk. Yours is kept so it can be copied."
+                                }
+                                None => "Took the file on disk.",
+                            }
+                        };
+                        step.say(Level::Info, said);
                     }
                     Err(e) => self.desync = Some(format!("{e}; {BEHIND}")),
                 }
@@ -885,12 +932,14 @@ impl OwnerSync {
             HostMessage::DocumentConflict {
                 revision,
                 disk_deleted,
+                disk_text,
                 ..
             } => {
                 if let Some(revision) = revision_number(revision) {
                     self.disk = Some(Disk {
                         revision,
                         deleted: *disk_deleted,
+                        text: disk_text.clone(),
                     });
                 }
             }

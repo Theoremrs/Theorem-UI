@@ -16,6 +16,7 @@ use theorem_workbench_core::registry::{
 
 use theorem_workbench_text::recovery;
 
+use crate::compare;
 use crate::panel::KIND;
 
 /// Everything a person can choose in the editor.
@@ -46,6 +47,8 @@ pub enum Choice {
     KeepRecovered,
     DiscardRecovered,
     Resend,
+    /// Show the file on disk beside the text in the editor.
+    Compare,
     KeepDisk,
     KeepAuthority,
     /// Ask whether to discard the unsaved edits.
@@ -146,7 +149,7 @@ const fn sends(
     }
 }
 
-const TABLE: [Descriptor; 38] = [
+const TABLE: [Descriptor; 39] = [
     sends(
         Choice::Save,
         "document.save",
@@ -347,22 +350,41 @@ const TABLE: [Descriptor; 38] = [
         Some("documents"),
         EffectKind::DocumentEdit,
     ),
-    sends(
-        Choice::KeepDisk,
-        "document.keepDisk",
-        "Take the file on disk",
-        "Alt+D",
-        Some("documents"),
-        EffectKind::DocumentReconcile,
-    ),
-    sends(
-        Choice::KeepAuthority,
-        "document.keepAuthority",
-        "Keep the editor's text",
-        "Alt+K",
-        Some("documents"),
-        EffectKind::DocumentReconcile,
-    ),
+    // The person's text against the file's: what is shown over the text, and
+    // which of the two stays, is the person's to choose.
+    Descriptor {
+        human_only: true,
+        ..local(
+            Choice::Compare,
+            "document.compare",
+            compare::TITLE,
+            compare::CHORD,
+            None,
+            Listed::Local,
+        )
+    },
+    Descriptor {
+        human_only: true,
+        ..sends(
+            Choice::KeepDisk,
+            "document.keepDisk",
+            "Take the file on disk",
+            "Alt+D",
+            Some("documents"),
+            EffectKind::DocumentReconcile,
+        )
+    },
+    Descriptor {
+        human_only: true,
+        ..sends(
+            Choice::KeepAuthority,
+            "document.keepAuthority",
+            "Keep the editor's text",
+            "Alt+K",
+            Some("documents"),
+            EffectKind::DocumentReconcile,
+        )
+    },
     // Asks first; only `document.revertConfirm` sends the effect.
     Descriptor {
         human_only: true,

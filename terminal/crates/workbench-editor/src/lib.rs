@@ -8,11 +8,13 @@
 //! and shows what the owner answers.
 
 mod actions;
+pub mod compare;
 mod field;
 mod find;
 mod owner;
 mod panel;
 mod place;
+pub mod rows;
 mod styles;
 mod sync;
 mod tokens;

@@ -21,10 +21,36 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use super::language::{Popup, word};
 use super::{Doc, EditorPanel, Phase, Tone};
 use crate::actions::Choice;
+use crate::compare::{self, Compare, Sides};
 use crate::field::Field;
+use crate::rows::{self, take_cells, wrap};
 use crate::styles::EditorStyles;
 use crate::widget::Paint;
 use crate::window::text_window;
+
+/// The comparison as it is shown now, with the text in the editor at hand.
+struct Comparison<'a> {
+    view: &'a Compare,
+    disk: &'a str,
+    mine: String,
+}
+
+impl Comparison<'_> {
+    fn parts(&self) -> (&Compare, Sides<'_>) {
+        let (disk, mine) = (self.disk, self.mine.as_str());
+        (self.view, Sides { disk, mine })
+    }
+}
+
+impl Doc {
+    fn comparison(&self) -> Option<Comparison<'_>> {
+        Some(Comparison {
+            view: self.compare.as_ref()?,
+            disk: self.sync.disk.as_ref()?.text.as_deref()?,
+            mine: self.session.text(),
+        })
+    }
+}
 
 /// Where each part of a ready editor is.
 pub(super) struct Frame {
@@ -156,58 +182,13 @@ impl Strip {
     }
 }
 
-/// `text` broken into rows of at most `width` cells, at spaces where it can.
-pub(super) fn wrap(text: &str, width: u16) -> Vec<String> {
-    textwrap::wrap(text, usize::from(width.max(1)))
-        .into_iter()
-        .map(std::borrow::Cow::into_owned)
-        .collect()
-}
-
-/// The buttons laid out left to right and wrapped onto as many rows as they
-/// need, each with the label to draw. A label is `[Title Chord]`; when that
-/// is wider than the row the chord goes first, and only then is the title cut.
+/// The buttons laid out in rows of `width` cells, each with the label to draw.
 fn layout_buttons(buttons: &[Choice], width: u16) -> Vec<Vec<(Choice, String)>> {
-    let width = usize::from(width.max(1));
-    let mut rows: Vec<Vec<(Choice, String)>> = vec![];
-    let mut used = 0;
-    for &b in buttons {
+    let named = buttons.iter().map(|b| {
         let d = b.descriptor();
-        let mut text = label(b);
-        if text.width() > width {
-            text = format!("[{}]", d.title);
-        }
-        if text.width() > width {
-            text = format!("[{}\u{2026}]", take_cells(d.title, width.saturating_sub(3)));
-        }
-        let w = text.width();
-        match rows.last_mut() {
-            Some(row) if used + 1 + w <= width => {
-                row.push((b, text));
-                used += 1 + w;
-            }
-            _ => {
-                rows.push(vec![(b, text)]);
-                used = w;
-            }
-        }
-    }
-    rows
-}
-
-/// The first `cells` display cells of `text`.
-pub(super) fn take_cells(text: &str, cells: usize) -> String {
-    let mut out = String::new();
-    let mut n = 0;
-    for c in text.chars() {
-        let w = c.width().unwrap_or(0);
-        if n + w > cells {
-            break;
-        }
-        out.push(c);
-        n += w;
-    }
-    out
+        (*b, d.title, d.chord)
+    });
+    rows::buttons(named, width)
 }
 
 /// The last `cells` display cells of `text`.
@@ -261,11 +242,7 @@ pub(super) fn shorten_path(path: &str, room: usize) -> String {
 
 fn label(choice: Choice) -> String {
     let d = choice.descriptor();
-    if d.chord.is_empty() {
-        format!("[{}]", d.title)
-    } else {
-        format!("[{} {}]", d.title, d.chord)
-    }
+    rows::label(d.title, d.chord)
 }
 
 impl EditorPanel {
@@ -435,6 +412,18 @@ impl EditorPanel {
                 .unknown
                 .is_none()
                 .then(|| "No edit is waiting on an unknown answer.".to_owned()),
+            Choice::Compare => {
+                if d.rename.is_some() || self.naming.is_some() {
+                    Some("Finish the name being typed first.".to_owned())
+                } else if d.sync.restored.is_some() {
+                    Some("Keep or discard the recovered edits first.".to_owned())
+                } else if d.session.has_conflict() || d.sync.held.is_some() {
+                    Some("Settle the held text first.".to_owned())
+                } else {
+                    let rope = d.session.rope();
+                    compare::refusal(d.sync.disk.as_ref(), (rope.len_bytes(), rope.len_lines()))
+                }
+            }
             Choice::KeepDisk | Choice::KeepAuthority => d
                 .sync
                 .disk
@@ -448,7 +437,7 @@ impl EditorPanel {
                 self.history_unavailable(choice, d)
             }
             Choice::Dismiss => (!(d.find.is_open()
-                || d.history.is_some()
+                || d.covered()
                 || d.popup.is_some()
                 || d.discarding
                 || d.notice.is_some()
@@ -603,6 +592,13 @@ impl EditorPanel {
             return text(body, Tone::Error, buttons);
         }
         if let Some(disk) = &d.sync.disk {
+            if d.compare.is_some() {
+                return text(
+                    compare::ASKS.to_owned(),
+                    Tone::Warn,
+                    vec![Choice::KeepDisk, Choice::KeepAuthority, Choice::Dismiss],
+                );
+            }
             let what = if disk.deleted {
                 "The file was deleted on disk."
             } else {
@@ -614,7 +610,11 @@ impl EditorPanel {
                     disk.revision
                 ),
                 Tone::Warn,
-                vec![Choice::KeepDisk, Choice::KeepAuthority],
+                // A comparison that cannot be shown is not offered.
+                [Choice::Compare, Choice::KeepDisk, Choice::KeepAuthority]
+                    .into_iter()
+                    .filter(|c| *c != Choice::Compare || self.unavailable(*c).is_none())
+                    .collect(),
             );
         }
         if let Some(u) = &d.sync.unknown {
@@ -1133,7 +1133,7 @@ impl EditorPanel {
             return in_field(&naming.field, after(NAME_PREFIX, frame.strip?, 0))
                 .filter(|_| !naming.busy);
         }
-        if d.history.is_some() {
+        if d.covered() {
             return None;
         }
         if d.in_find {
@@ -1172,7 +1172,7 @@ impl EditorPanel {
                 && !d.in_find
                 && d.rename.is_none()
                 && self.naming.is_none()
-                && d.history.is_none(),
+                && !d.covered(),
             matches: if d.find.is_open() {
                 d.find.ranges()
             } else {
@@ -1187,6 +1187,8 @@ impl EditorPanel {
         };
         if d.history.is_some() {
             self.draw_history(d, frame.text, buf, cx);
+        } else if let Some((view, sides)) = d.comparison().as_ref().map(Comparison::parts) {
+            view.draw(&self.path, sides, frame.text, buf, cx.theme);
         } else {
             let caret = d.view.draw(&d.session, frame.text, buf, &paint);
             if let Some(popup) = &d.popup {
@@ -1548,7 +1550,7 @@ impl EditorPanel {
         let mut root = Node::new("text", Role::TextBox, &self.shown_path(), frame.text);
         root.binding = self.resource();
         root.revision = Some(CoreRevision::Seq(d.session.accepted_revision()));
-        root.state.focused = cx.focused && !d.in_find && d.rename.is_none() && d.history.is_none();
+        root.state.focused = cx.focused && !d.in_find && d.rename.is_none() && !d.covered();
         root.state.busy =
             d.sync.inflight.is_some() || d.sync.save.inflight.is_some() || d.busy.is_some();
         let shown = text_window(&d.session);
@@ -1604,6 +1606,7 @@ impl EditorPanel {
             Choice::FindReplace,
             Choice::KeepRecovered,
             Choice::DiscardRecovered,
+            Choice::Compare,
             // It has no chord and no button: it is found by its name.
             Choice::Revert,
             Choice::Rename,
@@ -1791,6 +1794,12 @@ impl EditorPanel {
                     out.extend(kids);
                 }
             }
+        }
+        if let Some((view, sides)) = d.comparison().as_ref().map(Comparison::parts) {
+            let mut n = view.node(&self.path, sides, frame.text, cx.focused);
+            n.binding = self.resource();
+            children.push(n.id.clone());
+            out.push(n);
         }
         if d.history.is_some() {
             let drawer = self.history_nodes(d, frame.text, cx.focused);

@@ -403,6 +403,10 @@ pub enum HostMessage {
         resource: ResourceRef,
         revision: Revision,
         disk_deleted: bool,
+        /// What the file on disk holds, when the owner could read it as text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        disk_text: Option<String>,
     },
     DocumentSaved {
         resource: ResourceRef,
