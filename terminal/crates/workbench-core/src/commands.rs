@@ -16,7 +16,7 @@ use crate::model::Model;
 use crate::panel::ViewCtx;
 use crate::panels::WORKBENCH_KIND;
 use crate::picker::{COMMANDS, MORE_TOOLS, Page, PickerMsg};
-use crate::registry::{Availability, PickerRow};
+use crate::registry::{Availability, Chooses, PickerRow};
 use crate::theme::Theme;
 
 /// The body a panel is asked for its actions in. A narrow pane leaves buttons
@@ -100,6 +100,13 @@ impl Model {
         for row in &mut rows {
             row.pinned = false;
             row.pinnable = false;
+            // Only what the registration itself says. An intent stands for any
+            // effect, so "Save" would read "starts a process".
+            row.chooses = self
+                .registry
+                .action(&row.action)
+                .and_then(|(_, a)| a.choosing.clone())
+                .unwrap_or(Chooses::Opens);
         }
         // What cannot be done now is still listed, with why, after what can.
         rows.sort_by_key(|r| !r.availability.is_available());

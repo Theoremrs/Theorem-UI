@@ -10,7 +10,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use serde_json::{Value, json};
 use theorem_workbench_core::builtin;
-use theorem_workbench_core::effect::Effect;
+use theorem_workbench_core::effect::{Effect, EffectKind};
 use theorem_workbench_core::ids::{ActionId, Actor, PanelInstanceId, PanelKind, ResourceKind};
 use theorem_workbench_core::keys::{KeyTable, Overrides, Platform};
 use theorem_workbench_core::picker::{Page, PickerMsg};
@@ -71,6 +71,8 @@ impl Panel for PagePanel {
                 (!self.drafts.borrow().contains(self.name)).then_some("Nothing here is unsaved."),
             ),
             offer("page.save", None),
+            offer("page.publish", None),
+            offer("page.run", None),
             // Not registered: it needs the row it names.
             offer("page.row:3", None),
         ];
@@ -103,6 +105,12 @@ fn registry() -> Registry {
                 ActionDescriptor::local("page.discard", "Discard the draft"),
                 ActionDescriptor::local("page.save", "Save the page").key("Mod+S", KeyScope::Panel),
                 ActionDescriptor::local("page.find", "Find in the page"),
+                // Two that reach an owner; only the second starts anything.
+                ActionDescriptor::new("page.publish", "Publish the page", ActionIntent::Start)
+                    .emits(EffectKind::DocumentSave),
+                ActionDescriptor::new("page.run", "Run the page", ActionIntent::Start)
+                    .starts("process")
+                    .emits(EffectKind::RunStart),
             ],
             requires: vec![],
             min_size: CellSize { cols: 10, rows: 4 },
@@ -221,6 +229,15 @@ fn it_lists_what_the_focused_panel_offers_then_the_tools_and_the_workbench() {
     }
     // The chord each has now, panel chords too.
     assert_eq!(row(&m, "page.save").shortcut.as_deref(), Some("Ctrl+S"));
+}
+
+#[test]
+fn a_command_says_it_starts_a_process_only_when_its_registration_does() {
+    let Desk { mut m, .. } = desk(200);
+    act(&mut m, "picker.commands", Actor::Human);
+    let said = |id: &str| row(&m, id).chooses.qualifier();
+    assert_eq!(said("page.publish"), None);
+    assert_eq!(said("page.run").as_deref(), Some("starts a process"));
 }
 
 #[test]
