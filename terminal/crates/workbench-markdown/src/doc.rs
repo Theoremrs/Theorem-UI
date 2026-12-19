@@ -458,6 +458,14 @@ impl MarkdownDoc {
         start + open.session.cursor()
     }
 
+    /// The text typed in the open block, and the scalar offset in the
+    /// document's text where it starts. What is typed there is not in the
+    /// document until it is written back.
+    pub fn open_text(&self) -> Option<(usize, &EditSession)> {
+        let open = self.open.as_ref()?;
+        Some((self.caret_offset() - open.session.cursor(), &open.session))
+    }
+
     /// The open block's bytes in the document, if one is open.
     pub fn open_range(&self) -> Option<Range<usize>> {
         self.open.as_ref().map(|open| match open.append {

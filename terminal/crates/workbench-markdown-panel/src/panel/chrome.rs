@@ -11,8 +11,8 @@ use theorem_workbench_core::ViewCtx;
 use theorem_workbench_core::host::{ConnectionState, LocalStatus};
 use theorem_workbench_core::ids::Revision as CoreRevision;
 use theorem_workbench_core::semantics::{Node, NodeAction, NodeId, Role};
-use theorem_workbench_editor::{Paint, Restored, text_window};
-use theorem_workbench_markdown::{MarkdownMode, TargetBlock};
+use theorem_workbench_editor::{Paint, Position, Restored, text_window};
+use theorem_workbench_markdown::{MarkdownDoc, MarkdownMode, TargetBlock};
 use theorem_workbench_text::coords::with_stand_ins;
 use theorem_workbench_text::recovery::{self, snip};
 use unicode_width::UnicodeWidthStr;
@@ -85,6 +85,24 @@ pub(super) fn kind_name(kind: TargetBlock) -> String {
         TargetBlock::Definition => "link definition (source fallback)".to_owned(),
         TargetBlock::FrontMatter => "front matter (source fallback)".to_owned(),
     }
+}
+
+/// Where the caret stands in the document, counting what is typed in the open
+/// block and was not written back yet.
+fn caret_position(d: &Doc, md: &MarkdownDoc) -> Position {
+    let Some((start, block)) = md.open_text() else {
+        return d.source.position_at(md.session(), md.session().cursor());
+    };
+    let first = d.source.position_at(md.session(), start);
+    let mut at = d.source.position_at(block, block.cursor());
+    if at.line == 1 {
+        at.column += first.column - 1;
+        at.cell += first.cell - 1;
+        at.utf16 += first.utf16;
+    }
+    at.line += first.line - 1;
+    at.offset += start;
+    at
 }
 
 fn inside(r: Rect, x: i32, y: i32) -> bool {
@@ -662,7 +680,7 @@ impl MarkdownPanel {
     fn status_right(&self, d: &Doc) -> Vec<String> {
         let md = d.md.borrow();
         let session = md.session();
-        let at = d.source.position_at(session, md.caret_offset());
+        let at = caret_position(d, &md);
         let place = format!("Ln {}, Col {} (graphemes)", at.line, at.column);
         let selected = session.selection().map_or(0, |(a, b)| {
             let c = session.coords();
@@ -951,10 +969,7 @@ impl MarkdownPanel {
         };
         let shown = self.shown(d);
         let revision = d.md.borrow().revision();
-        let at = {
-            let md = d.md.borrow();
-            d.source.position_at(md.session(), md.caret_offset())
-        };
+        let at = caret_position(d, &d.md.borrow());
 
         let mut root = Node::new(
             "markdown",

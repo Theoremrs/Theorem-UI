@@ -1602,6 +1602,23 @@ fn edits_after_tabs_cjk_combining_marks_zwj_emoji_and_crlf_leave_in_utf16() {
     assert!(rig.status().contains("Ln 3"), "{}", rig.status());
 }
 
+#[test]
+fn the_caret_is_told_where_it_stands_in_what_is_typed_in_the_open_block() {
+    let mut rig = Rig::opened("one\n\ntwo\n\nthree\n");
+    rig.key(Key::Home);
+    rig.typed("\u{65e5}ab ");
+    assert!(rig.status().contains("Ln 1, Col 5"), "{}", rig.status());
+    rig.key(Key::End);
+    rig.typed("cd");
+    assert!(rig.status().contains("Ln 1, Col 10"), "{}", rig.status());
+    // Into the next block, which starts two lines further down.
+    rig.key(Key::Down);
+    rig.key(Key::End);
+    assert!(rig.status().contains("Ln 3, Col 4"), "{}", rig.status());
+    rig.typed("!\nx");
+    assert!(rig.status().contains("Ln 4, Col 2"), "{}", rig.status());
+}
+
 // ---- the four modes at 80 by 24 ---------------------------------------------------
 
 const SHOWCASE: &str = "# Notes\n\nA paragraph with a [link](notes/b.md) and `code`.\n\n- [ ] write\n- [x] test\n\n> quoted\n\n```rust\nfn main() {}\n```\n";
