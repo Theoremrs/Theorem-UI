@@ -140,7 +140,7 @@ export async function startSession() {
       api('GET', '/api/files/v1/resolve', { query: { schema: FILES, target, from } }),
     entries: () => api('GET', '/api/files/v1/entries', { query: { schema: FILES } }),
     remove: (path) =>
-      api('DELETE', '/api/files/v1/content', { query: { schema: FILES, path } }),
+      api('DELETE', '/api/files/v1/entries', { query: { schema: FILES, path } }),
   }
 
   const docs = {
