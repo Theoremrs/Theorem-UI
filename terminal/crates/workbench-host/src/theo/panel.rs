@@ -663,8 +663,31 @@ fn part_of(part: &OwnerPart) -> Part {
 /// snapshot of each conversation and replays it to a panel when it binds, but
 /// a panel with no conversation yet has no resource to be replayed against:
 /// this tells it which one the owner opened, and the core does the rest.
+///
+/// It also keeps the messages not sent yet of conversations no panel shows: a
+/// message belongs to its recipient and not to the tab it was typed in.
 #[derive(Clone, Default)]
-pub struct Directory(Rc<RefCell<Option<Latest>>>, FaceLink);
+pub struct Directory(Rc<RefCell<Option<Latest>>>, FaceLink, Rc<RefCell<Unsent>>);
+
+/// By the recipient's draft key.
+type Unsent = BTreeMap<String, Kept>;
+
+enum Kept {
+    /// Put away in this run, with all it had, and the id of the sent message
+    /// it edits.
+    Whole(Draft, Option<String>),
+    /// Out of a saved layout.
+    Saved(Value),
+}
+
+impl Kept {
+    fn serialize(&self) -> Value {
+        match self {
+            Self::Whole(draft, _) => draft.serialize(),
+            Self::Saved(value) => value.clone(),
+        }
+    }
+}
 
 #[derive(Clone)]
 struct Latest {
@@ -706,6 +729,46 @@ impl Directory {
 
     pub fn project(&self) -> Option<String> {
         self.0.borrow().as_ref().map(|l| l.project.clone())
+    }
+
+    /// The messages not sent yet that no panel shows, by draft key, for a host
+    /// that keeps them between runs. Those a panel shows are in its own state.
+    #[must_use]
+    pub fn unsent(&self) -> BTreeMap<String, Value> {
+        let kept = self.2.borrow();
+        kept.iter()
+            .map(|(key, kept)| (key.clone(), kept.serialize()))
+            .collect()
+    }
+
+    /// Hold messages kept from an earlier run until their conversations are
+    /// shown. One put away in this run is newer and stays.
+    pub fn keep_unsent(&self, unsent: impl IntoIterator<Item = (String, Value)>) {
+        let mut kept = self.2.borrow_mut();
+        for (key, draft) in unsent {
+            kept.entry(key).or_insert(Kept::Saved(draft));
+        }
+    }
+
+    fn put_away(&self, key: String, draft: Draft, edits: Option<String>) {
+        if !draft.is_empty() {
+            self.2.borrow_mut().insert(key, Kept::Whole(draft, edits));
+        }
+    }
+
+    /// The same, unless another message is kept there already.
+    fn put_away_first(&self, key: String, draft: Draft, edits: Option<String>) {
+        if !self.keeps(&key) {
+            self.put_away(key, draft, edits);
+        }
+    }
+
+    fn keeps(&self, key: &str) -> bool {
+        self.2.borrow().contains_key(key)
+    }
+
+    fn take_unsent(&self, key: &str) -> Option<Kept> {
+        self.2.borrow_mut().remove(key)
     }
 }
 
@@ -1013,7 +1076,6 @@ pub(crate) struct TheoPanel {
     focused: Cell<bool>,
     composer: RefCell<Composer>,
     draft_key: Option<String>,
-    drafts: BTreeMap<String, Draft>,
     /// Where the composer was last drawn, in frame cells.
     composer_area: Cell<Rect>,
     /// Whether the delegation list has the keys (Up and Down choose, Enter
@@ -1087,6 +1149,13 @@ impl TheoPanel {
             }
         }
         let text = |key: &str| state[key].as_str().unwrap_or_default().to_owned();
+        let draft_key = state["draftKey"].as_str().map(str::to_owned);
+        // The state has the message itself: it is not put away any more.
+        if let Some(key) = &draft_key
+            && !composer.draft().is_empty()
+        {
+            directory.take_unsent(key);
+        }
         Self {
             choice: 0,
             existing: Vec::new(),
@@ -1114,8 +1183,7 @@ impl TheoPanel {
             area: Cell::new(Rect::default()),
             focused: Cell::new(false),
             composer: RefCell::new(composer),
-            draft_key: state["draftKey"].as_str().map(str::to_owned),
-            drafts: BTreeMap::new(),
+            draft_key,
             composer_area: Cell::new(Rect::default()),
             in_list: false,
             picked: 0,
@@ -1180,6 +1248,11 @@ impl TheoPanel {
             return;
         };
         self.unreadable = false;
+        // Typed before the conversation said whom it is with: it was meant for
+        // the one the panel was opening.
+        if self.draft_key.is_none() && (self.thread.is_empty() || self.thread == thread) {
+            self.draft_key = owner.recipient.as_ref().map(|r| r.draft_key.clone());
+        }
         self.project = project.to_owned();
         self.thread = thread.to_owned();
         self.revision = Some(revision);
@@ -1216,6 +1289,7 @@ impl TheoPanel {
         let next = recipient.map(|recipient| recipient.draft_key.clone());
         let previous = recipient.and_then(|recipient| recipient.previous_draft_key.as_deref());
         if self.draft_key == next {
+            self.take_up_draft(None);
             return;
         }
         if previous.is_some() && self.draft_key.as_deref() == previous {
@@ -1227,19 +1301,41 @@ impl TheoPanel {
             self.draft_key = next;
             return;
         }
-        let draft = self.composer.borrow_mut().take();
-        if let Some(previous) = self.draft_key.take()
-            && (!draft.text.is_empty() || !draft.references.is_empty() || !draft.attachments.is_empty())
-        {
-            self.drafts.insert(previous, draft);
-        }
-        self.editing = None;
-        if let Some(saved) = next.as_ref().and_then(|key| self.drafts.remove(key))
-            .or_else(|| previous.and_then(|key| self.drafts.remove(key))) {
-            self.editing = saved.editing.clone();
-            self.composer.borrow_mut().put_back(saved);
-        }
+        self.put_draft_away();
         self.draft_key = next;
+        self.take_up_draft(previous);
+    }
+
+    /// The message in the box goes to the directory, to be there when its
+    /// conversation is shown again.
+    fn put_draft_away(&mut self) {
+        let draft = self.composer.borrow_mut().take();
+        let edits = self.editing.take();
+        if let Some(key) = self.draft_key.take() {
+            self.directory.put_away(key, draft, edits);
+        }
+    }
+
+    /// Put back the message kept for the conversation shown, if the box is
+    /// empty. `previous` is the key it may have been kept under.
+    fn take_up_draft(&mut self, previous: Option<&str>) {
+        let mut keys = [self.draft_key.as_deref(), previous].into_iter().flatten();
+        let Some(key) = keys.find(|key| self.directory.keeps(key)) else {
+            return;
+        };
+        if !self.composer.borrow().draft().is_empty() {
+            return;
+        }
+        match self.directory.take_unsent(key) {
+            Some(Kept::Whole(draft, edits)) => {
+                self.composer.borrow_mut().put_back(draft);
+                self.editing = edits;
+            }
+            Some(Kept::Saved(draft)) => {
+                self.composer.borrow_mut().restore(&draft);
+            }
+            None => {}
+        }
     }
 
     fn refresh(&self) {
@@ -2891,7 +2987,7 @@ impl TheoPanel {
                                     self.editing = editing;
                                 }
                             } else if let Some(key) = key {
-                                self.drafts.entry(key).or_insert(draft);
+                                self.directory.put_away_first(key, draft, editing);
                             }
                         }
                     }
@@ -4684,6 +4780,11 @@ impl Panel for TheoPanel {
 
     fn text_entry(&self) -> bool {
         self.kind == Kind::Main || self.bound()
+    }
+
+    /// The message stays, for the next time its conversation is shown.
+    fn teardown(&mut self, _cx: &mut Ctx, _destroy: bool) {
+        self.put_draft_away();
     }
 
     fn takes_chord(&self, key: &KeyInput) -> bool {
@@ -6486,6 +6587,104 @@ mod tests {
         assert_eq!(send.draft_key.as_deref(), Some("t1-ada-durable"));
         r.show(5, "t1", recipient("Bo", "t1-bo"));
         assert_eq!(draft_json(&r)["text"], "Only for Bo");
+    }
+
+    fn to_theo(key: &str) -> Value {
+        json!({"recipient": {"name": "Theo", "draftKey": key, "available": true}})
+    }
+
+    #[test]
+    fn a_message_typed_before_the_conversation_is_known_is_kept_for_it() {
+        let mut r = rig();
+        r.typed("early words");
+        r.show(1, "t1", to_theo("t1-theo"));
+        assert_eq!(draft_json(&r)["text"], "early words");
+        // It is that conversation's from then on, and no other's.
+        r.show(2, "t1", to_theo("t1-other"));
+        assert_eq!(draft_json(&r)["text"], "");
+        r.show(3, "t1", to_theo("t1-theo"));
+        assert_eq!(draft_json(&r)["text"], "early words");
+    }
+
+    #[test]
+    fn a_closed_tab_leaves_its_message_for_the_next_one() {
+        let mut r = rig();
+        r.show(1, "t1", to_theo("t1-theo"));
+        r.typed("not yet");
+        assert!(r.directory.unsent().is_empty(), "the tab has it");
+        let id = r.id();
+        r.send(Msg::Action {
+            id: ActionId::new("panel.close"),
+            actor: Actor::Human,
+        });
+        assert!(r.m.panel(&id).is_none(), "the tab is closed");
+        assert_eq!(r.directory.unsent()["t1-theo"]["text"], "not yet");
+        // What is offered in place of the last tab.
+        r.key(Key::Esc, Mods::NONE);
+        r.send(Msg::Action {
+            id: ActionId::new("theo.focus"),
+            actor: Actor::Human,
+        });
+        r.show(2, "t1", to_theo("t1-theo"));
+        assert_eq!(draft_json(&r)["text"], "not yet");
+        // Sent, it is gone: the next tab does not bring it back.
+        assert_eq!(send_effect(&r.enter()).text, "not yet");
+        assert!(r.directory.unsent().is_empty());
+        r.show(3, "t1", to_theo("t1-theo"));
+        assert_eq!(draft_json(&r)["text"], "");
+    }
+
+    #[test]
+    fn a_message_kept_by_the_host_is_put_back_where_it_belongs() {
+        let mut r = rig();
+        let kept = |text: &str| json!({"text": text, "anchor": 2, "caret": 2, "references": []});
+        r.directory.keep_unsent([
+            ("t1-theo".to_owned(), kept("from before")),
+            ("t1-other".to_owned(), kept("for another")),
+        ]);
+        r.show(1, "t1", to_theo("t1-theo"));
+        assert_eq!(draft_json(&r), kept("from before"));
+        assert_eq!(
+            r.directory.unsent().into_keys().collect::<Vec<_>>(),
+            ["t1-other"]
+        );
+        // Words typed first are not replaced by the ones kept.
+        r.show(2, "t1", to_theo("t1-third"));
+        r.typed("new words");
+        r.directory
+            .keep_unsent([("t1-third".to_owned(), kept("old words"))]);
+        r.show(3, "t1", to_theo("t1-third"));
+        assert_eq!(draft_json(&r)["text"], "new words");
+        assert_eq!(r.directory.unsent()["t1-third"]["text"], "old words");
+    }
+
+    #[test]
+    fn an_edit_put_away_still_edits_the_message_it_was_of() {
+        let mut r = rig();
+        let body = |key: &str| {
+            let mut body = to_theo(key);
+            body["messages"] = json!([
+                user("u1", "what is it"),
+                assistant("a1", json!([{"type": "text", "text": "it"}]), "complete"),
+            ]);
+            body
+        };
+        r.show(1, "t1", body("t1-theo"));
+        r.act("theo.edit");
+        assert_eq!(draft_json(&r)["text"], "what is it");
+        r.typed(" now");
+        r.show(2, "t1", to_theo("t1-other"));
+        assert_eq!(draft_json(&r)["text"], "");
+        r.show(3, "t1", body("t1-theo"));
+        let effects = r.enter();
+        let edit = effects
+            .iter()
+            .find_map(|effect| match &effect.body {
+                EffectBody::ConversationEdit(edit) => Some(edit),
+                _ => None,
+            })
+            .expect("an edit");
+        assert_eq!(edit.message_id, "u1");
     }
 
     fn shift_enter(r: &mut Rig) -> Vec<Effect> {

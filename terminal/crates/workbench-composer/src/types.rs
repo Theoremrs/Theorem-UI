@@ -156,5 +156,25 @@ pub struct Draft {
     pub editing: Option<String>,
 }
 
+impl Draft {
+    /// Whether it holds nothing the person would miss.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.references.is_empty() && self.attachments.is_empty()
+    }
+
+    /// What is kept of it between runs, as
+    /// [`Composer::restore`](crate::Composer::restore) reads it.
+    #[must_use]
+    pub fn serialize(&self) -> serde_json::Value {
+        serde_json::json!({
+            "text": self.text,
+            "anchor": self.anchor,
+            "caret": self.caret,
+            "references": self.references,
+        })
+    }
+}
+
 /// The models a popup offers.
 pub type Models = Vec<ModelChoice>;

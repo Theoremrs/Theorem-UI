@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use keybinds::{Key, KeyInput, Mods};
 use ratatui::layout::Rect;
-use serde_json::{Value, json};
+use serde_json::Value;
 use theorem_workbench_core::{
     Composition, DraftAttachment, DraftAttachmentState, ModelChoice, PanelPointer, PointerKind,
     SourceReference,
@@ -1274,13 +1274,7 @@ impl Composer {
 
     /// Text, caret, selection and references, for a saved layout.
     pub fn serialize(&self) -> Value {
-        let d = self.draft();
-        json!({
-            "text": d.text,
-            "anchor": d.anchor,
-            "caret": d.caret,
-            "references": d.references,
-        })
+        self.draft().serialize()
     }
 
     /// The inverse of [`serialize`](Self::serialize). A plain string is a draft
