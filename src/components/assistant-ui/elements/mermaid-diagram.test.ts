@@ -15,6 +15,15 @@ import {
 import type { MermaidDiagramProps } from './mermaid-diagram.aui'
 
 describe('Mermaid early closed-fence settling', () => {
+  test('recognizes unfinished Mermaid transitions in source text', () => {
+    for (const arrow of ['->', '-->', '->>', '-->>']) {
+      expect(isIncompleteDiagramCode(`sequenceDiagram\nA${arrow}B`)).toBe(true)
+      expect(isIncompleteDiagramCode(`sequenceDiagram\nA${arrow}B: Ready`)).toBe(false)
+    }
+    expect(isIncompleteDiagramCode('stateDiagram-v2\nReady -->   ')).toBe(true)
+    expect(isIncompleteDiagramCode('stateDiagram-v2\nReady --> Done')).toBe(false)
+  })
+
   test('defers rendering while the mermaid fence is still open mid-stream', () => {
     const code = 'flowchart LR\n  Request --> Validate'
     const streamingText = `Here is the flow:\n\n\`\`\`mermaid\n${code}`

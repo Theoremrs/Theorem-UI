@@ -37,3 +37,6 @@ nushell/target
 !packages/cables-runtime/dist/**
 !packages/luma-v10/dist/
 !packages/luma-v10/dist/**
+
+# Local editor worktrees
+/.claude/worktrees/

@@ -96,7 +96,7 @@ const MAX_SCALE = 4;
 const DANGLING_LINK = /(?:--|==|-\.|~~)[-.=~]*[>ox]?\s*(?:\|[^|]*\|)?$/;
 const DANGLING_LABELED_LINK = /(?:--|==|-\.)\s+[^-\n=>]+$/;
 const DANGLING_SEQUENCE_ARROW =
-  /^[A-Za-z0-9_.\s-]+?\s*(?:<<?-?-?>>?|-?-?>>?|-?-?x|-?-?\)|--?>|->)\s*[+-]?\s*[A-Za-z0-9_.\s-]*$/;
+  /^[A-Za-z0-9_.\s-]+?\s*(?:<<?-?-?>>?|-?-?>>?|-?-?x|-?-?\))\s*[+-]?\s*[A-Za-z0-9_.\s-]*$/;
 
 /**
  * Checks whether Mermaid source code appears structurally incomplete (e.g.
@@ -140,7 +140,7 @@ export const isIncompleteDiagramCode = (code: string): boolean => {
     }
   }
   if (/^stateDiagram(?:-v2)?\b/i.test(header)) {
-    if (/-->\s*$/.test(lastLine)) return true;
+    if (lastLine.trimEnd().endsWith("-->")) return true;
   }
   return false;
 };
