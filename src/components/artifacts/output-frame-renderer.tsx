@@ -25,10 +25,7 @@ import { createLiveKernelCommClient } from '@/lib/output-frame/live-comm-client'
 import type { LiveKernelCommClient } from '@/lib/output-frame/live-comm-client'
 import type { mountLiveCommOutput as MountLiveCommOutputFn } from '@/lib/output-frame/live-comm-host'
 import type { LiveCommStatus } from '@/lib/output-frame/live-comm-protocol'
-import {
-  createOutputSourceCache,
-  createOutputViewController,
-} from '@/lib/output-frame/source-resolver'
+import { createOutputViewController } from '@/lib/output-frame/source-resolver'
 import type {
   OutputSourceErrorCode,
   OutputViewController,
@@ -108,8 +105,6 @@ function loadOutputFrameRuntime(
     ...live,
   }))
 }
-
-const defaultCache = createOutputSourceCache()
 
 function currentThemeMode(doc: Document): 'light' | 'dark' {
   return doc.documentElement.classList.contains('dark') ? 'dark' : 'light'
@@ -259,12 +254,15 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
   onAsk: onAskProp,
 }) => {
   const hostEnv = useOutputFrameHostEnvironment()
+  // The owner-less fallback deliberately has no cache. Artifact/document owners
+  // may enforce authorization only when read, so a cache hit here would bypass
+  // that check after a grant is revoked. Hosts that reauthorize every read can
+  // provide owners.authorize together with a scoped owners.cache.
   const owners = useMemo<TheoremSourceOwners>(
     () =>
       ownersProp ??
       hostEnv.owners ?? {
         scopeKey: 'default',
-        cache: defaultCache,
       },
     [ownersProp, hostEnv.owners],
   )
