@@ -33,7 +33,7 @@ use theorem_workbench_core::effect::{
 };
 use theorem_workbench_core::host::{ConnectionState, LocalState};
 use theorem_workbench_core::ids::{
-    EffectId, Generation, ResourceRef, Revision as CoreRevision, WorkspaceIdentity,
+    Capability, EffectId, Generation, ResourceRef, Revision as CoreRevision, WorkspaceIdentity,
 };
 use theorem_workbench_core::semantics::Node;
 use theorem_workbench_core::stale::Binding;
@@ -736,6 +736,9 @@ impl EditorPanel {
 
 impl Panel for EditorPanel {
     fn update(&mut self, msg: PanelMsg, cx: &mut Ctx) {
+        let offers = |name| cx.capabilities().has(&Capability::new(name));
+        self.documents = offers("documents");
+        self.language = self.pinned.is_none() && offers("language");
         match msg {
             PanelMsg::Resize { area, .. } => self.body = (area.width, area.height),
             PanelMsg::Workspace(identity) => self.adopt(identity),

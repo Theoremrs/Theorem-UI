@@ -2166,6 +2166,18 @@ fn diagnostics(rig: &mut Rig, revision: u64, findings: Vec<Finding>) {
 }
 
 #[test]
+fn a_host_without_a_language_service_is_not_asked_for_findings() {
+    for (caps, asked) in [(&CAPS[..], true), (&["files", "documents"][..], false)] {
+        let mut rig = Rig::start_with(caps, &Drafts::new());
+        let mut effects = rig.answer_open("a\n", 1, true);
+        effects.extend((0..5).flat_map(|_| rig.tick()));
+        let found = of_kind(&effects, EffectKind::LanguageDiagnostics).len();
+        assert_eq!(found, usize::from(asked), "{caps:?}");
+        assert!(!rig.status().contains("no findings"), "{}", rig.status());
+    }
+}
+
+#[test]
 fn diagnostics_mark_the_gutter_and_the_caret_lines_message_is_in_the_status() {
     let mut rig = Rig::opened("ok\nbad \u{1F600}x\n");
     // The second line starts at byte 3; the finding covers "x" after the emoji.

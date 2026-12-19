@@ -7,7 +7,7 @@ use theorem_workbench_core::effect::{
     LanguagePosition, LanguageRename, ReconcileKeep,
 };
 use theorem_workbench_core::host::HostMessage;
-use theorem_workbench_core::ids::{Capability, ResourceRef};
+use theorem_workbench_core::ids::ResourceRef;
 use theorem_workbench_core::{Ctx, EmitError};
 use theorem_workbench_text::{EditSession, OpId, PendingState, Resolution, SessionConfig};
 
@@ -582,11 +582,6 @@ impl EditorPanel {
                     self.workspace = workspace;
                     self.path = resource_id;
                 }
-            }
-            HostMessage::CapabilitiesChanged { capabilities } => {
-                self.documents = capabilities.has(&Capability::new("documents"));
-                self.language =
-                    self.pinned.is_none() && capabilities.has(&Capability::new("language"));
             }
             HostMessage::ConnectionChanged { state, .. } => self.connection = Some(state),
             _ => {}
