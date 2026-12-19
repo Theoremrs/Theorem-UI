@@ -25,8 +25,20 @@
 // cannot be undone as if it were typed here, and is never pushed back.
 import * as A from '@automerge/automerge'
 import { decodeHeads, loadPage, PageSession } from '@theorem/automerge-editorjs'
-import { createSync, decodeHead, headId, readRecord } from '@/lib/sync'
-import type { Sync, SyncRevision, SyncScope, SyncState } from '@/lib/sync'
+import {
+  createSync,
+  decodeHead,
+  headId,
+  newSegmentId,
+  readRecord,
+} from '@/lib/sync'
+import type {
+  Sync,
+  SyncHead,
+  SyncRevision,
+  SyncScope,
+  SyncState,
+} from '@/lib/sync'
 import { createPageAdapter, pageCursor } from '@/lib/sync/automerge'
 import { fromBase64, toBase64 } from '@/lib/sync/base64'
 import { createDocumentTransport } from '@/lib/sync/document-transport'
@@ -126,7 +138,9 @@ export interface EngineDocumentDeps {
  * A note's page, open over Documents v2 and edited through the binding.
  *
  * `retain()` returns the release: while any pane holds the document it stays
- * open, and the last release disposes it.
+ * open, and the last release disposes it once its work is durable. Edits the
+ * device could not keep stay in this session until a later save or account
+ * disposal.
  */
 export class NoteEngineDocument {
   readonly documentId: string
@@ -146,10 +160,11 @@ export class NoteEngineDocument {
   /** The wait before the next retry, doubling from the floor to the ceiling. */
   private waitMs = 0
   /**
-   * Batches the device would not keep: work that exists in this tab's memory and
-   * nowhere else. It is never counted as saved while it is above zero, and a push
-   * that carries it to the authority is what settles it -- that is the only other
-   * durable place the bytes can go.
+   * Batches the device would not keep (and, for a replaced page, work whose
+   * bytes cannot be exported): work that exists in this tab's memory and
+   * nowhere else. It is never counted as saved while it is above zero. A batch
+   * leaves this count when the store accepts it; a replaced page's bytes never
+   * can, so they stay until the account is disposed.
    */
   private unretained = 0
   /** Authored batches the device has not answered for yet. */
@@ -157,6 +172,19 @@ export class NoteEngineDocument {
   private chain: Promise<void> = Promise.resolve()
   /** The batches authored so far, in the order they were committed. */
   private appends: Promise<void> = Promise.resolve()
+  /**
+   * Authored batches the device has not accepted, in order. They stay here
+   * until the store takes them, so a quota failure does not lose the edits and
+   * later batches cannot pass an earlier one into the outbox.
+   */
+  private pending: Array<{
+    id: string
+    bytes: Uint8Array
+    /** This batch has failed to reach the store; it counts as unretained. */
+    failed?: boolean
+  }> = []
+  /** One drain of `pending` at a time. */
+  private draining: Promise<void> = Promise.resolve()
   private stopUpdates: (() => void) | undefined
   private stopReachable: (() => void) | undefined
   private disposed = false
@@ -251,11 +279,7 @@ export class NoteEngineDocument {
     this.stopReachable = whenReachable(() => {
       void this.flush().then(() => this.refresh())
     })
-    this.poll = setInterval(() => {
-      // A hidden tab does not read: it is refreshed when it is shown again.
-      if (document.visibilityState === 'hidden') return
-      void this.refresh()
-    }, POLL_INTERVAL_MS)
+    this.startPolling()
     // Whatever a previous session left is asked about now rather than on the
     // first edit; a device with nothing held sends nothing.
     void this.flush()
@@ -275,26 +299,59 @@ export class NoteEngineDocument {
     }
   }
 
-  /** Keep the document open; the return lets go of it. */
-  retain(): () => void {
+  /**
+   * Keep the document open; the return lets go of it and resolves once the
+   * last pane's final flush has been attempted.
+   */
+  retain(): () => Promise<void> {
+    if (this.disposed)
+      throw new Error('The note closed before it could be shown.')
     this.holders += 1
+    this.startPolling()
+    // A document kept for unretained edits gets another chance when a pane
+    // comes back to it.
+    if (this.unretained > 0) this.schedule()
     let released = false
     return () => {
-      if (released) return
+      if (released) return Promise.resolve()
       released = true
       this.holders -= 1
-      if (this.holders > 0) return
-      // Only this document's own entry: an account switch may already have put a
-      // document of the same id down here, and this pane letting go later must
-      // not forget the one in use now.
-      const entry = openDocuments.get(this.documentId)
-      if (entry?.document === this) openDocuments.delete(this.documentId)
-      // The work is already on the device: closing a pane does not have to wait
-      // for the authority. One attempt is made, and a note whose attempt fails
-      // stays durable and goes out the next time it is opened, so nothing here
-      // depends on this round trip finishing.
-      void this.flush().finally(() => this.dispose())
+      if (this.holders > 0) return Promise.resolve()
+      // The entry stays until the close's flush has decided: a pane that opens
+      // during this close reuses the same session (and cancels the release by
+      // holding it) rather than starting a second one over the same outbox.
+      // The work is already on the device, or the document is kept for this
+      // session because it is not.
+      const done = this.flush().then(() => this.releaseIfIdle())
+      trackClosing(this.documentId, done)
+      return done
     }
+  }
+
+  /**
+   * Let a closed document go once its work is durable. A document whose edits
+   * the device refused to keep stays in `openDocuments`, session and all, so a
+   * later pane or settlement still has the only copy of them. Account disposal
+   * (`releaseAll`) is the only other way it goes.
+   */
+  private releaseIfIdle(): void {
+    if (this.disposed || this.holders > 0) return
+    if (this.unretained > 0 || this.pending.length > 0) {
+      // Kept for the session, but not worth a polling timer while no pane is
+      // showing it. The reachability listeners stay: coming back online is a
+      // retry, and reopening restarts the poll.
+      clearInterval(this.poll)
+      this.poll = undefined
+      return
+    }
+    if (this.unacknowledged > 0) return
+    // Only this document's own entry: an account switch may already have put a
+    // document of the same id down here, and this pane letting go later must
+    // not forget the one in use now.
+    const entry = openDocuments.get(this.documentId)
+    if (entry?.document !== this) return
+    openDocuments.delete(this.documentId)
+    this.dispose()
   }
 
   /** The document holds work the authority has not accepted. */
@@ -329,6 +386,12 @@ export class NoteEngineDocument {
     const authored = this.appends
     return this.enqueue(async () => {
       await authored
+      // A previous attempt may have left the store refusing the edit. This is
+      // the retry that a reopened pane or a Trash settlement asks for. Skip
+      // the await when there is nothing to write, so an ordinary cycle keeps
+      // the timing it had before the retry queue.
+      if (this.pending.length > 0) await this.drainPending()
+      if (this.disposed) return
       await this.cycle()
     })
   }
@@ -341,6 +404,7 @@ export class NoteEngineDocument {
       this.disposed ||
       this.unretained > 0 ||
       this.unacknowledged > 0 ||
+      this.pending.length > 0 ||
       this.dirty ||
       saveStatusOf(this.sync.state()) !== 'saved'
     )
@@ -433,9 +497,34 @@ export class NoteEngineDocument {
 
   private async append(bytes: Uint8Array): Promise<void> {
     try {
+      // Kept in memory in authored order until the store takes it, so a later
+      // batch cannot pass an earlier one into the outbox.
+      this.pending.push({ id: newSegmentId(), bytes })
+      await this.drainPending()
+    } finally {
+      this.unacknowledged -= 1
+      if (this.unretained > 0) this.report('error')
+    }
+  }
+
+  /** One drain at a time, so the outbox sees the batches in authored order. */
+  private drainPending(): Promise<void> {
+    const run = () => this.drain().catch(() => undefined)
+    this.draining = this.draining.then(run, run)
+    return this.draining
+  }
+
+  private async drain(): Promise<void> {
+    while (!this.disposed && this.pending.length > 0) {
+      const batch = this.pending[0]!
       let done: Outcome<SyncState>
       try {
-        done = await this.sync.append({ payload: toBase64(bytes) })
+        // A stable id makes a retry idempotent: the core sees the batch if an
+        // earlier answer was lost, rather than appending it twice.
+        done = await this.sync.append({
+          id: batch.id,
+          payload: toBase64(batch.bytes),
+        })
       } catch {
         // A failure before the store could form an outcome is still not a
         // durability acknowledgement.
@@ -444,16 +533,26 @@ export class NoteEngineDocument {
           reason: 'The device could not keep the edit',
         }
       }
-      if (this.disposed) return
+      if (this.isDisposed()) return
       if (!this.record(done)) {
-        // The bytes are in the live document and nowhere durable: the note is
-        // not saved until they are, whatever the record says next.
-        this.unretained += 1
+        if (batch.failed !== true) {
+          batch.failed = true
+          this.unretained += 1
+        }
+        // The bytes are in this session and nowhere durable. Stop here: later
+        // batches are kept behind this one, not written past it.
         return
       }
+      this.pending.shift()
+      if (batch.failed === true) {
+        this.unretained -= 1
+        if (this.unretained === 0) {
+          const status = saveStatusOf(this.sync.state())
+          if (status !== undefined) this.report(status)
+        }
+      }
+      // The batch is on the device; the push follows the typing debounce.
       this.schedule()
-    } finally {
-      this.unacknowledged -= 1
     }
   }
 
@@ -522,6 +621,21 @@ export class NoteEngineDocument {
     this.retry = undefined
   }
 
+  /** Whether this document has been let go; read through a call so a loop cannot narrow it. */
+  private isDisposed(): boolean {
+    return this.disposed
+  }
+
+  /** Start the idle head read, once; a retained document restarts it on reopen. */
+  private startPolling(): void {
+    if (this.poll !== undefined || this.disposed) return
+    this.poll = setInterval(() => {
+      // A hidden tab does not read: it is refreshed when it is shown again.
+      if (document.visibilityState === 'hidden') return
+      void this.refresh()
+    }, POLL_INTERVAL_MS)
+  }
+
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
@@ -531,6 +645,9 @@ export class NoteEngineDocument {
     this.clearRetry()
     this.stopUpdates?.()
     this.stopReachable?.()
+    // In-memory-only edits go with an explicit account disposal (sign-out or an
+    // account switch). A pane close keeps them; this is not one.
+    this.pending = []
     // The core is let go rather than disposed: it was given a borrowed view of
     // the account's store, and closing that would take the records of every
     // other note open in this app with it. A PageSession owns no resource of
@@ -695,6 +812,110 @@ interface OpenNote {
 
 const openDocuments = new Map<string, OpenNote>()
 
+/**
+ * The last pane's final flush, while it is still running. A settlement that
+ * opens the note again must not race the close it is settling.
+ */
+const closing = new Map<string, Set<Promise<unknown>>>()
+
+function trackClosing(documentId: string, done: Promise<unknown>): void {
+  let pending = closing.get(documentId)
+  if (pending === undefined) {
+    pending = new Set()
+    closing.set(documentId, pending)
+  }
+  pending.add(done)
+  const forget = () => {
+    pending.delete(done)
+    if (pending.size === 0) closing.delete(documentId)
+  }
+  // The flush is written to resolve, but a rejected close must not surface as
+  // an unhandled rejection either.
+  void done.then(forget, forget)
+}
+
+/** Wait for every close already underway for this note. */
+async function whenClosed(documentId: string): Promise<void> {
+  for (;;) {
+    const pending = closing.get(documentId)
+    if (pending === undefined || pending.size === 0) return
+    await Promise.allSettled([...pending])
+  }
+}
+
+/** Whether the device's head for a note names work the authority has not accepted. */
+function holdsUnaccepted(head: SyncHead): boolean {
+  return (
+    head.segmentCount > 0 ||
+    head.inflight !== undefined ||
+    head.status !== 'idle'
+  )
+}
+
+/**
+ * Deliver a note's held work before an operation acts on the server's revision.
+ *
+ * A mounted editor's handover flushes its DOM first (`settleNote`). This covers
+ * what a handover cannot: the last pane already closed, the editor failed to
+ * open, or the app relaunched. It waits for a close in progress, settles an open
+ * document, and otherwise reads the durable head; a note with nothing held is
+ * not opened. Throws when the held work cannot be confirmed at the authority.
+ */
+export async function settleClosedEngineNote(
+  documentId: string,
+  deps: EngineDocumentDeps = appDeps(),
+): Promise<void> {
+  const scope = await deps.sync.scope()
+  await claim(scope.account)
+  await whenClosed(documentId)
+  if (openAccount !== scope.account)
+    throw new Error('The account changed while settling this note.')
+  const open = openDocuments.get(documentId)
+  if (open !== undefined) {
+    const document =
+      open.document ?? (await open.promise.catch(() => undefined))
+    if (document !== undefined) {
+      // Hold a reference while settling so a clean document cannot be disposed
+      // between the check and the use; the release is the last word.
+      const release = document.retain()
+      try {
+        await document.settle()
+      } finally {
+        await release()
+      }
+      return
+    }
+  }
+  const store = borrowed(deps.sync.store(scope.account))
+  const held = await store.read(
+    headId({ tenant: scope.tenant, kind: 'crdt', recordId: documentId }),
+  )
+  // A caller about to retire the server's revision must not pass work the
+  // device cannot account for.
+  if (held.outcome !== 'accepted')
+    throw new Error('The latest text is not saved yet, so the note stays.')
+  if (held.value === undefined) return
+  let head: SyncHead
+  try {
+    head = decodeHead(held.value)
+  } catch {
+    throw new Error('The latest text is not saved yet, so the note stays.')
+  }
+  if (!holdsUnaccepted(head)) return
+  if (openAccount !== scope.account)
+    throw new Error('The account changed while settling this note.')
+  const document = await openEngineDocument(documentId, {
+    ...deps,
+    sync: { ...deps.sync, scope: async () => scope },
+  })
+  const release = document.retain()
+  try {
+    await document.settle()
+  } finally {
+    await release()
+  }
+}
+
 /** The account those documents belong to: one account at a time, by scope. */
 let openAccount: string | undefined
 
@@ -734,8 +955,15 @@ export async function openEngineDocument(
   // inside the scope it was keyed by.
   const scope = await deps.sync.scope()
   await claim(scope.account)
+  // A close leaves its entry until its final flush has decided, so a pane that
+  // opens during it reuses the same session. Only when no entry is left can a
+  // close still be finishing (an account switch cleared the map): wait for it
+  // before opening a second session over the same outbox.
   const held = openDocuments.get(documentId)
   if (held !== undefined) return held.promise
+  await whenClosed(documentId)
+  const again = openDocuments.get(documentId)
+  if (again !== undefined) return again.promise
   const entry: OpenNote = {
     promise: NoteEngineDocument.open(documentId, {
       ...deps,

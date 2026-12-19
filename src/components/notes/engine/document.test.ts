@@ -28,6 +28,7 @@ import {
   NoteEngineDocument,
   closeEngineDocuments,
   openEngineDocument,
+  settleClosedEngineNote,
 } from './document'
 import type { EngineDocumentDeps } from './document'
 import { SCHEMA, blockText, pagesServer, pageWithParagraph } from './test-pages'
@@ -176,7 +177,7 @@ describe('a note opened over Documents v2', () => {
     expect(calls(here, 'snapshot')).toBe(1)
 
     // The last pane to let go closes it; the next ask opens again.
-    first.retain()()
+    await first.retain()()
     const third = await openEngineDocument(DOCUMENT, note.deps)
     expect(third).not.toBe(first)
     expect(calls(here, 'snapshot')).toBe(2)
@@ -404,7 +405,7 @@ describe('work taken while the authority was unreachable', () => {
     expect(second.state().status).toBe('idle')
   })
 
-  test('is never delivered as the dependency of later work, and is never said to be saved', async () => {
+  test('is retried before the later work that depends on it, and only then said to be saved', async () => {
     const here = authority()
     const where = device()
     const note = mounted(here, where)
@@ -421,18 +422,49 @@ describe('work taken while the authority was unreachable', () => {
     expect(note.statuses.at(-1)).toBe('error')
 
     // The device is well again and the note is typed in. The later batch depends
-    // on the bytes the device could not keep, so the stored copy cannot place it:
-    // nothing is sent at all -- not a partial delivery that would then retire it
-    // -- and the note keeps saying it is not saved.
+    // on the bytes the device could not keep, so it is written only after the
+    // earlier batch is retried: the authority never sees the later work without
+    // the earlier, and the note is saved only once both are there.
     where.database.failWrite = undefined
     type(document, ' Y')
     await document.flush()
-    expect(here.server.applied).toHaveLength(0)
-    expect(serverText(here)).toBe('Body')
+    expect(serverText(here)).toBe('Body X Y')
+    expect(note.statuses.at(-1)).toBe('saved')
+    expect(document.state().status).toBe('idle')
+    expect(document.state().segments.count).toBe(0)
+  })
+})
+
+describe('work the device could not keep', () => {
+  test('stays in the session after the last pane closes, blocks Trash, and is retried on reopen', async () => {
+    const here = authority()
+    const where = device()
+    const note = mounted(here, where)
+    const first = await openEngineDocument(DOCUMENT, note.deps)
+    const release = first.retain()
+
+    // The store refuses the edit: it exists only in this session now.
+    where.database.failWrite = domError('QuotaExceededError', 'quota')
+    type(first, ' X')
+    await first.flush()
     expect(note.statuses.at(-1)).toBe('error')
-    expect(document.state().status).toBe('pending')
-    // The batch that was stored is still there, for a recovery to carry.
-    expect(document.state().segments.count).toBeGreaterThan(0)
+
+    // The last pane goes away. The edit is not on the device, so the document
+    // must not be disposed with it.
+    await release()
+    await expect(settleClosedEngineNote(DOCUMENT, note.deps)).rejects.toThrow()
+    expect(serverText(here)).toBe('Body')
+
+    // Reopening finds the same session and its unsaved edit.
+    const reopened = await openEngineDocument(DOCUMENT, note.deps)
+    expect(reopened).toBe(first)
+    expect(documentText(reopened)).toBe('Body X')
+
+    // The store takes the edit now; settlement delivers it and Trash may go on.
+    where.database.failWrite = undefined
+    await settleClosedEngineNote(DOCUMENT, note.deps)
+    expect(serverText(here)).toBe('Body X')
+    expect(note.statuses.at(-1)).toBe('saved')
   })
 })
 
@@ -721,7 +753,7 @@ describe('a pane of an account that was left behind', () => {
     expect(second).not.toBe(first)
 
     // The old pane finally unmounts: its release must forget only its own entry.
-    release()
+    await release()
     expect(await openEngineDocument(DOCUMENT, other.deps)).toBe(second)
   })
 })

@@ -17,7 +17,9 @@ import {
 import type { PageRoot } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
+import { installFakeTheorem } from '@/stories/fake-theorem'
 import { encodeNote } from '@/lib/theorem/note-canonical'
+import { useNoteLifecycle } from '@/lib/theorem/note-library'
 import {
   leavePage,
   noteKey,
@@ -29,10 +31,14 @@ import type { Note } from '@/lib/theorem/notes'
 import { fromBase64 } from '@/lib/sync/base64'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
-import { closeEngineDocuments, openEngineDocument } from './document'
+import {
+  closeEngineDocuments,
+  openEngineDocument,
+  settleClosedEngineNote,
+} from './document'
 import type { EngineDocumentDeps } from './document'
 import { NoteEngineEditor, paneOnScreen } from './note-engine-editor'
-import { pagesServer } from './test-pages'
+import { pagesServer, SCHEMA } from './test-pages'
 
 const DOCUMENT = 'note-engine-1'
 const HEADING = 'heading'
@@ -117,6 +123,51 @@ const transacts = (authority: Authority) =>
   authority.server.calls.flatMap((call) =>
     call.method === 'transact' ? [call.request] : [],
   )
+
+/** The native document routes `useNoteLifecycle` calls, over the authority. */
+function lifecycleRoutes(
+  authority: Authority,
+  retires: Array<{ id: string; ifMatch: string | null }>,
+) {
+  // The wire carries a position as a decimal string; the SDK reads either.
+  const wire = (value: unknown) =>
+    new Response(
+      JSON.stringify(value, (_key, held) =>
+        typeof held === 'bigint' ? held.toString() : held,
+      ),
+      { headers: { 'content-type': 'application/json' } },
+    )
+  return installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({
+      csrfToken: 'csrf',
+      tenantId: 't1',
+    }),
+    'GET /api/documents/v2/documents/:id': async ({ id }) =>
+      wire(await authority.server.get({ documentId: id!, schema: SCHEMA })),
+    'POST /api/documents/v2/documents/:id/retirements': async (
+      { id },
+      request,
+    ) => {
+      retires.push({ id: id!, ifMatch: request.headers.get('If-Match') })
+      const snapshot = await authority.server.get({
+        documentId: id!,
+        schema: SCHEMA,
+      })
+      return wire({
+        schema: SCHEMA,
+        idempotencyKey: 'retire-1',
+        document: { ...snapshot.summary, retired: true },
+        memoryProjection: {
+          memoryDocId: 'memory-1',
+          derivationRef: 'derivation-1',
+          contentAddress: 'content-1',
+          projectionDigest: snapshot.summary.projectionDigest,
+        },
+        previousRevision: snapshot.summary.revision,
+      })
+    },
+  })
+}
 
 function noteFor(source: Seed): Note {
   return {
@@ -286,6 +337,249 @@ describe('the Notes editor on the Automerge page', () => {
     )
     type(blockElement(container, BODY), '!')
     await settleNote(queryClient, DOCUMENT)
+    expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
+  })
+
+  test('a closed pane’s held edit is settled from the durable outbox before Trash', async () => {
+    const source = await seed()
+    const authority = authorityFor(source)
+    const { container, root } = await render(
+      <NoteEngineEditor
+        note={noteFor(source)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
+    )
+    await waitFor(
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    authority.server.down = true
+    type(blockElement(container, BODY), '!')
+    // The last pane goes away: its handover is unregistered, its final flush is
+    // attempted, and the edit stays in the account's durable outbox.
+    await act(async () => {
+      root.unmount()
+    })
+
+    // Trash acts on the server's revision. A closed note must not pass settlement
+    // while the authority has never seen the held edit.
+    await expect(
+      settleClosedEngineNote(DOCUMENT, authority.deps),
+    ).rejects.toThrow()
+    expect(blockView(authority.server.doc, BODY).text).toBe('Body')
+
+    // Retry once the authority answers: the closed note is opened without a pane,
+    // its outbox is delivered, and the revision Trash would retire has the edit.
+    authority.server.down = false
+    await settleClosedEngineNote(DOCUMENT, authority.deps)
+    expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
+  })
+
+  test('Move to Trash does not retire a closed note until its held edit lands', async () => {
+    ;(
+      window as unknown as { happyDOM: { setURL: (url: string) => void } }
+    ).happyDOM.setURL('http://localhost:3000/')
+    const source = await seed()
+    const authority = authorityFor(source)
+    const editor = await render(
+      <NoteEngineEditor
+        note={noteFor(source)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
+    )
+    await waitFor(
+      () =>
+        editor.container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    authority.server.down = true
+    type(blockElement(editor.container, BODY), '!')
+    await act(async () => {
+      editor.root.unmount()
+    })
+
+    const retires: Array<{ id: string; ifMatch: string | null }> = []
+    const restoreFetch = lifecycleRoutes(authority, retires)
+    try {
+      const outcomes: unknown[] = []
+      function Trash() {
+        const lifecycle = useNoteLifecycle((id) =>
+          settleClosedEngineNote(id, authority.deps),
+        )
+        return (
+          <button
+            type="button"
+            onClick={() =>
+              lifecycle.mutate(
+                { action: 'retire', documentId: DOCUMENT },
+                {
+                  onSuccess: () => outcomes.push(undefined),
+                  onError: (error) => outcomes.push(error),
+                },
+              )
+            }
+          >
+            Move to Trash
+          </button>
+        )
+      }
+      const trash = await render(<Trash />)
+      const click = async () => {
+        await act(async () => {
+          trash.container.querySelector('button')!.click()
+        })
+      }
+
+      // The authority is unreachable: the mutation stops at settlement, and no
+      // retire request is made for the revision that lacks the held edit.
+      await click()
+      await waitFor(() => outcomes.length === 1)
+      expect(outcomes[0]).toBeInstanceOf(Error)
+      expect(retires).toHaveLength(0)
+
+      // Retry: the closed note's outbox is delivered first, and the retire names
+      // the revision that now includes the edit.
+      authority.server.down = false
+      await click()
+      await waitFor(() => outcomes.length === 2)
+      expect(outcomes[1]).toBeUndefined()
+      expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
+      expect(retires).toEqual([{ id: DOCUMENT, ifMatch: '4' }])
+    } finally {
+      restoreFetch()
+    }
+  })
+
+  test('Trash after a relaunch checks the outbox with no editor and no cached note', async () => {
+    ;(
+      window as unknown as { happyDOM: { setURL: (url: string) => void } }
+    ).happyDOM.setURL('http://localhost:3000/')
+    const source = await seed()
+    const authority = authorityFor(source)
+    const first = await openEngineDocument(DOCUMENT, authority.deps)
+    const release = first.retain()
+    authority.server.down = true
+    first.session.insertText(BODY, 4, '!')
+    await first.flush()
+    await release()
+    // A reload: the open document, its deps and any cached note are gone. The
+    // account's durable outbox is all that is left of the edit.
+    await closeEngineDocuments()
+
+    const retires: Array<{ id: string; ifMatch: string | null }> = []
+    const restoreFetch = lifecycleRoutes(authority, retires)
+    try {
+      const outcomes: unknown[] = []
+      function Trash() {
+        const lifecycle = useNoteLifecycle((id) =>
+          settleClosedEngineNote(id, authority.deps),
+        )
+        return (
+          <button
+            type="button"
+            onClick={() =>
+              lifecycle.mutate(
+                { action: 'retire', documentId: DOCUMENT },
+                {
+                  onSuccess: () => outcomes.push(undefined),
+                  onError: (error) => outcomes.push(error),
+                },
+              )
+            }
+          >
+            Move to Trash
+          </button>
+        )
+      }
+      const trash = await render(<Trash />)
+      const click = async () => {
+        await act(async () => {
+          trash.container.querySelector('button')!.click()
+        })
+      }
+
+      await click()
+      await waitFor(() => outcomes.length === 1)
+      expect(outcomes[0]).toBeInstanceOf(Error)
+      expect(retires).toHaveLength(0)
+
+      authority.server.down = false
+      await click()
+      await waitFor(() => outcomes.length === 2)
+      expect(outcomes[1]).toBeUndefined()
+      expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
+      expect(retires).toEqual([{ id: DOCUMENT, ifMatch: '4' }])
+    } finally {
+      restoreFetch()
+    }
+  })
+
+  test('a pending outbox is settled when the editor is still opening', async () => {
+    const source = await seed()
+    const authority = authorityFor(source)
+    const first = await openEngineDocument(DOCUMENT, authority.deps)
+    const release = first.retain()
+    authority.server.down = true
+    first.session.insertText(BODY, 4, '!')
+    await first.flush()
+    await release()
+    authority.server.down = false
+
+    // Hold the reopen at its first read: the editor is not mounted and has no
+    // handover yet, but its document is already the one settlement must wait for.
+    const snapshot = authority.server.snapshot.bind(authority.server)
+    let snapshotStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      snapshotStarted = resolve
+    })
+    let releaseSnapshot!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseSnapshot = resolve
+    })
+    authority.server.snapshot = async (request) => {
+      snapshotStarted()
+      await gate
+      return snapshot(request)
+    }
+    const opening = openEngineDocument(DOCUMENT, authority.deps)
+    await started
+    const settling = settleClosedEngineNote(DOCUMENT, authority.deps)
+    releaseSnapshot()
+    await Promise.all([opening, settling])
+    expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
+  })
+
+  test('a failed editor open still leaves a pending outbox that blocks Trash', async () => {
+    const source = await seed()
+    const authority = authorityFor(source)
+    const first = await openEngineDocument(DOCUMENT, authority.deps)
+    const release = first.retain()
+    authority.server.down = true
+    first.session.insertText(BODY, 4, '!')
+    await first.flush()
+    await release()
+    await waitFor(() => first.state().status !== 'idle')
+
+    // The note cannot be opened at all now, so there is no handover. The edit is
+    // only in the durable outbox, and settlement must not pretend otherwise.
+    authority.server.down = false
+    authority.server.refuseRead = {
+      code: 'not_found',
+      status: 404,
+      title: 'gone',
+    }
+    const { container } = await render(
+      <NoteEngineEditor note={noteFor(source)} deps={authority.deps} />,
+    )
+    await waitFor(() => container.querySelector('[role=alert]') !== null)
+    await expect(
+      settleClosedEngineNote(DOCUMENT, authority.deps),
+    ).rejects.toThrow()
+    expect(blockView(authority.server.doc, BODY).text).toBe('Body')
+
+    // Once the read is possible again the same settlement delivers the outbox.
+    authority.server.refuseRead = undefined
+    await settleClosedEngineNote(DOCUMENT, authority.deps)
     expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
   })
 

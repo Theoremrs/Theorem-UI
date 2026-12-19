@@ -163,7 +163,7 @@ export function NoteEngineEditor({
           // nobody's, so it must not stay on screen or keep the page open.
           binding.destroy()
           binding = null
-          release()
+          await release()
           release = null
           return
         }
@@ -210,7 +210,7 @@ export function NoteEngineEditor({
         binding.flush()
         binding.destroy()
       }
-      release?.()
+      void release?.()
     }
     // One editor per note per pane; a new note or pane mounts a new one.
   }, [key, note.documentId, deps, queryClient, attempt])
