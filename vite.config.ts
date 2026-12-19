@@ -412,7 +412,12 @@ const config = defineConfig({
   // desktop routes, and cannot pre-bundle these for the browser: rolldown
   // cannot load a .node file, and trash's globby needs unicorn-magic's Node
   // build. The client never imports them, so they are left out.
-  optimizeDeps: { exclude: [...serverOnlyPackages, '@automerge/automerge'] },
+  optimizeDeps: {
+    exclude: [...serverOnlyPackages, '@automerge/automerge'],
+    // The initial route scan misses the dedicated database worker. Discovering
+    // its entry on the first Notes open otherwise reloads the active page.
+    include: ['@rustyreddb/browser/worker'],
+  },
   // The composer's language detector imports its model weights (a .bin) as
   // an inlined asset in the chunk it loads on first use (chat/code-language).
   assetsInclude: ['**/*.bin'],

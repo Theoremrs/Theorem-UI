@@ -28,7 +28,8 @@ const newPage = async (width) => {
   })
   page.setDefaultTimeout(15_000)
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.goto(`${base}/story/shell-navigation`)
+  // Allow a cold Vite graph to load without extending interaction deadlines.
+  await page.goto(`${base}/story/shell-navigation`, { timeout: 60_000 })
   await page.locator('[data-shell-route="/vault"]').waitFor()
   return page
 }
