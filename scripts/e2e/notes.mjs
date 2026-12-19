@@ -164,7 +164,8 @@ const createBlankNote = async ({ failSnapshot = false } = {}) => {
       message,
     )
     await page.unroute(snapshot)
-    await failure.getByRole('button', { name: 'Try again' }).click()
+    await failure.getByRole('button', { name: 'Try again' }).focus()
+    await page.keyboard.press('Enter')
   }
   await editable.first().waitFor(READ)
   if (failSnapshot)
@@ -239,14 +240,14 @@ check(
   'the editor sent a page delta, not a Files rewrite',
   sawDelta && !wroteFile,
 )
-const pageBlocks = (snapshot) => {
+const canonicalPage = (snapshot) => {
   const bytes = Buffer.from(snapshot.canonical.bytesBase64, 'base64')
   const doc = A.load(new Uint8Array(bytes))
   if (String(doc.format) !== 'theorem.page')
     throw new Error('Notes did not save an Automerge page')
-  return Object.entries(doc.blocks)
+  return doc
 }
-const bodyId = pageBlocks(saved.body).find(
+const bodyId = Object.entries(canonicalPage(saved.body).blocks).find(
   ([, block]) => block.richText === BODY,
 )?.[0]
 check('the text is its own canonical block', Boolean(bodyId))
@@ -335,7 +336,7 @@ await notesNav.evaluate((nav) => {
 })
 await editable.last().click()
 await page.keyboard.press('End')
-await page.keyboard.type(' It stayed.')
+await page.keyboard.type(' It stayed. **Still**')
 // The editor reports its text a moment after the keys.
 await page
   .waitForFunction(() => window.__noteMarks.has('editing'), null, {
@@ -433,12 +434,26 @@ await agentFolder.click()
 await page.reload({ waitUntil: 'domcontentloaded', timeout: 120_000 })
 await editor.getByText(BODY).waitFor(READ)
 const reopened = await readDocument(documentId)
+const reopenedPage = canonicalPage(reopened.body)
+const editedText = `${BODY} It stayed. Still`
 check(
   'the edited body kept its block identity across reload',
-  pageBlocks(reopened.body).some(
-    ([id, block]) => id === bodyId && block.richText.includes(' It stayed.'),
+  reopenedPage.blocks[bodyId]?.richText === editedText,
+)
+check(
+  'the accepted revision kept the bold mark on exactly the typed run',
+  A.marks(reopenedPage, ['blocks', bodyId, 'richText']).some(
+    (mark) =>
+      mark.name === 'bold' &&
+      mark.value === true &&
+      mark.start === editedText.indexOf('Still') &&
+      mark.end === editedText.length,
   ),
 )
+await editor
+  .locator('b, strong')
+  .filter({ hasText: /^Still$/ })
+  .waitFor(READ)
 check('a reload shows the saved text', true)
 
 // Note and Folder share the New menu. Search sits between New and Sort.
@@ -1080,6 +1095,10 @@ await page.getByRole('menuitem', { name: 'Move to Trash' }).waitFor(READ)
 await page.keyboard.press('Escape')
 const restored = await readDocument(documentId)
 check('Theorem reports it restored', restored.body?.summary?.retired === false)
+check(
+  'the restored note retains the final edit',
+  Boolean(restored.body?.markdownProjection?.includes(LAST.trim())),
+)
 await page.getByRole('button', { name: 'Back to notes' }).click()
 await notesNav.getByRole('button', { name: TITLE }).waitFor(READ)
 check('a restored note is back in the list', true)
