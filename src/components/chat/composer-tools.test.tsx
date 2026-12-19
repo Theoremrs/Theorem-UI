@@ -106,7 +106,7 @@ afterEach(async () => {
   usePlanning.setState({ byThread: {} })
   useCodeMode.setState({ byThread: {} })
   useShell.setState({ sideDrawer: undefined, workbench: undefined, lastCompanion: 'side' })
-  useGenerationOverrides.setState({ byThread: {} })
+  useGenerationOverrides.setState({ byThread: {}, unsaved: {} })
   useGenerationDefaults.setState({ defaults: {} })
   usePickedModels.setState({ selected: undefined, starred: [] })
 })
@@ -635,7 +635,7 @@ test("the effort menu offers the default model's levels, and a pick goes out wit
 
 test('a model whose route sends no effort has no effort menu, and a level already chosen still goes out', async () => {
   modelsBody = { defaultRef: OPUS.ref, models: [FLASH, OPUS], openrouter: { status: 'live' } }
-  useGenerationOverrides.setState({ byThread: { [DRAFT]: { effort: 'high' } } })
+  useGenerationOverrides.getState().change(DRAFT, { effort: 'high' })
   const { container } = await mount(<Harness text="Hello" sent={[]} />)
   await openPicker(container)
   expect(effortNow()).toBeNull()
@@ -651,7 +651,7 @@ const mapped = (requested: string, effective: string): ThreadMessageLike[] => [{
 
 test('a level the model does not list is kept and sent, and the menu names the level the last reply ran at', async () => {
   modelsBody = { defaultRef: NARROW.ref, models: [NARROW], openrouter: { status: 'live' } }
-  useGenerationOverrides.setState({ byThread: { [DRAFT]: { effort: 'max' } } })
+  useGenerationOverrides.getState().change(DRAFT, { effort: 'max' })
   const { container } = await mount(<Harness text="Hello" sent={[]} messages={mapped('max', 'high')} />)
   const trigger = await effortTrigger(container)
   expect(trigger.textContent).toBe('High')
