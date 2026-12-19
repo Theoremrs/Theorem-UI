@@ -123,11 +123,7 @@ export function EmbedBody({
   const client = api.useVault()
   const file = useQuery({
     queryKey: ['theorem', 'note-embed', source ?? '', settings.target],
-    queryFn: async () =>
-      api.resolve(
-        settings.target,
-        source ? await api.vaultPathOf(source) : undefined,
-      ),
+    queryFn: () => api.resolve(settings.target, source),
     enabled: !!settings.target && settings.kind !== 'note',
     staleTime: 30_000,
   })

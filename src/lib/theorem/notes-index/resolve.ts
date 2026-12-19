@@ -3,7 +3,7 @@
 // What the editor asks the Files index: where a link leads, which notes and
 // tags match what was typed, and where a new note for an unresolved link goes.
 import { basename, dirname } from 'pathe'
-import { theorem } from '../client'
+import { hasStatus, theorem } from '../client'
 import {
   listCollections,
   moveNote,
@@ -11,6 +11,7 @@ import {
   subfolders,
 } from '../note-folders'
 import { createNote } from '../notes'
+import { documentIdOfEntryId } from './paths'
 
 const SCHEMA = 'theorem-files/1'
 
@@ -27,17 +28,34 @@ export type LinkResolution = {
   candidates: LinkCandidate[]
 }
 
-/** Where `target`, written in the note at vault path `from`, leads. */
+/**
+ * `GET /resolve` from the note `source`, named by its document id: learning
+ * its path would mean listing the vault. The SDK's request still requires
+ * `from`; until its next cut the id rides as an additional query parameter.
+ * A note Files does not hold (in the trash, or made a moment ago) has no
+ * folder yet, so its links resolve from the vault's top folder.
+ */
+async function readResolution(target: string, source: string | undefined) {
+  const request = { schema: SCHEMA, target }
+  if (source) {
+    try {
+      return await theorem().files.resolve(
+        request as typeof request & { from: string },
+        { queryParams: { fromDocumentId: source } },
+      )
+    } catch (error) {
+      if (!hasStatus(error, 404)) throw error
+    }
+  }
+  return theorem().files.resolve({ ...request, from: '' })
+}
+
+/** Where `target`, written in the note `source` (its document id), leads. */
 export async function resolveLink(
   target: string,
-  from: string | undefined,
+  source: string | undefined,
 ): Promise<LinkResolution> {
-  // An empty `from` resolves from the vault's top folder.
-  const found = await theorem().files.resolve({
-    schema: SCHEMA,
-    target,
-    from: from ?? '',
-  })
+  const found = await readResolution(target, source)
   return {
     path: found.path,
     entryId: found.entryId,
@@ -126,7 +144,6 @@ export async function noteSettings(): Promise<NoteSettings> {
 type EntryIndex = {
   byDocument: Map<string, string>
   byPath: Map<string, string>
-  byEntry: Map<string, string>
 }
 
 const ENTRIES_TTL_MS = 15_000
@@ -147,14 +164,12 @@ function entryIndex(): Promise<EntryIndex> {
         const index: EntryIndex = {
           byDocument: new Map(),
           byPath: new Map(),
-          byEntry: new Map(),
         }
         for (const entry of list) {
           const id = entry.document?.documentId
           if (!id) continue
           index.byDocument.set(id, entry.path)
           index.byPath.set(entry.path, id)
-          index.byEntry.set(entry.entryId, id)
         }
         return index
       })
@@ -166,22 +181,18 @@ function entryIndex(): Promise<EntryIndex> {
   return entries
 }
 
-/** The vault path of a Documents v2 note, the `from` of its links. */
+/** The vault path of a Documents v2 note. */
 export async function vaultPathOf(documentId: string) {
   return (await entryIndex()).byDocument.get(documentId)
 }
 
-/** The document a resolved link or candidate opens. */
+/** The document a resolved link or candidate opens: its entry id names it, and only a path alone has to be looked up. */
 export async function documentIdOf(target: {
   path?: string
   entryId?: string
 }) {
-  const index = await entryIndex()
-  return (
-    (target.entryId && index.byEntry.get(target.entryId)) ||
-    (target.path && index.byPath.get(target.path)) ||
-    (target.entryId?.startsWith('doc:') ? target.entryId.slice(4) : undefined)
-  )
+  if (target.entryId) return documentIdOfEntryId(target.entryId)
+  return target.path && (await entryIndex()).byPath.get(target.path)
 }
 
 // ---- Creating the note an unresolved link names ----------------------------------

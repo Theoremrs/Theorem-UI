@@ -24,9 +24,9 @@ const client = {
 
 const api = {
   useVault: () => client,
-  vaultPathOf: async () => 'Notes/Source.md',
-  resolve: async (target: string) => ({
-    path: `Files/${target}`,
+  // Only a link asked from the note it is in leads anywhere.
+  resolve: async (target: string, source?: string) => ({
+    path: source === 'doc-source' ? `Files/${target}` : undefined,
     entryId: `file:${target}`,
     candidates: [],
   }),

@@ -23,7 +23,7 @@ export type ResolvedLink = {
   documentId?: string
 }
 
-/** Where `value` (a link's target as written, with any `#heading`) leads from `source`. */
+/** Where `value` (a link's target as written, with any `#heading`) leads from the note `source`. */
 export async function lookUp(
   api: LinkApi,
   source: string | undefined,
@@ -31,8 +31,7 @@ export async function lookUp(
 ): Promise<ResolvedLink | undefined> {
   const { target } = parseWikiTarget(value)
   if (!target) return undefined
-  const from = source ? await api.vaultPathOf(source) : undefined
-  const resolution = await api.resolve(target, from)
+  const resolution = await api.resolve(target, source)
   return {
     resolution,
     documentId: resolution.path

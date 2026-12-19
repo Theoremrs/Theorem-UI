@@ -26,7 +26,6 @@ afterEach(async () => {
 const vault = fakeWorkspace({}).client
 const api = {
   useVault: () => vault,
-  vaultPathOf: async () => 'Notes/Source.md',
   resolve: async (target: string) => ({
     path: target,
     entryId: `file:${target}`,
