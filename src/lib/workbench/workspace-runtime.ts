@@ -28,9 +28,10 @@ import {
   resetSharedEnvironmentPools,
   retireForeignEnvironmentScopes,
 } from './environment/connect'
+import type { Environment } from './environment/environment'
 import { resolveAuthorityEpoch } from './environment/readiness'
-import type { SessionBootstrapLike } from './environment/readiness'
 import { statusOf } from './environment/result'
+import { reason } from './environment/workspace-recovery'
 import { createFiles } from './files/files'
 import type { Files } from './files/files'
 import { createLanguage } from './language/language'
@@ -58,12 +59,11 @@ const DISPOSE_GRACE_MS = 5_000
 
 /**
  * One account's changing epoch may reopen a workspace by itself this many times. The allowance comes
- * back once the workspace has stayed open for `REKEY_STEADY_MS`, or when a person asks again. Each
- * reopening is a new owner with its own open budget, so a server whose epoch never settles costs a
- * fixed number of opens and then waits for a person.
+ * back once its host counts as recovered, or when a person asks again, and an owner that never asked
+ * its host costs nothing. Each reopening is a new owner with its own allowance of tries, so a server
+ * whose epoch never settles costs a fixed number of opens and then waits for a person.
  */
 export const MAX_AUTOMATIC_REKEYS = 3
-export const REKEY_STEADY_MS = 30_000
 
 /** Why a runtime ended while something still held it. */
 export interface RuntimeRetirement {
@@ -82,9 +82,52 @@ const RETIRED_BECAUSE: Record<RuntimeRetirement['code'], string> = {
   signed_out: 'You are signed out.',
 }
 
+/** Why a person has no working workspace, and nothing asks for it again until they do. */
 export interface WorkspaceAccessError {
-  readonly code: RuntimeRetirement['code'] | 'forbidden' | 'unreachable'
+  readonly code:
+    | RuntimeRetirement['code']
+    | 'forbidden'
+    /** This Theorem has no workspace host, or none this page can use. */
+    | 'absent'
+    | 'starting'
+    | 'unreachable'
+    /** It was open here and its connection did not come back. */
+    | 'disconnected'
   readonly reason: string
+}
+
+/** What a person is told once the automatic attempts at a workspace have ended; nothing while they go on. */
+export function accessTo({
+  stopped,
+}: Pick<Environment, 'stopped'>): WorkspaceAccessError | undefined {
+  if (!stopped) return undefined
+  const { cause, opened } = stopped
+  const told = (code: WorkspaceAccessError['code']) => ({
+    code,
+    reason: stopped.reason,
+  })
+  switch (cause) {
+    case 'signed_out':
+    case 'forbidden':
+    case 'starting':
+    case 'authority_changed':
+    case 'account_changed':
+      return told(cause)
+    case 'unconfigured':
+    case 'unsupported':
+    case 'not_found':
+      return told('absent')
+    default:
+      return told(opened ? 'disconnected' : 'unreachable')
+  }
+}
+
+/** What a person is told when the session itself could not be read. */
+export function accessAfter(error: unknown): WorkspaceAccessError {
+  const status = statusOf(error)
+  if (status === 401) return { code: 'signed_out', reason: reason(error) }
+  if (status === 403) return { code: 'forbidden', reason: reason(error) }
+  return { code: 'unreachable', reason: reason(error) }
 }
 
 /**
@@ -97,6 +140,9 @@ export interface ReviewContinuity {
   runTarget?: { runId: string; delegationId?: string; label?: string }
   /** The conversation run that started while this Review was mounted for this runtime. */
   implicitRunId?: string
+  /** The branch compared against, once chosen, and a commit message not yet used. */
+  baseBranch?: string
+  commitMessage?: string
 }
 
 export interface PanelContinuityRecord {
@@ -169,10 +215,12 @@ interface RuntimeEntry {
   disposeNow: () => void
 }
 
+const workKey = (account: string, projectId: string) =>
+  `${account}\0${projectId}`
 /** Automatic reopenings spent, by account and project. */
 const rekeysSpent = new Map<string, number>()
-const rekeyBudgetKey = (account: string, projectId: string) =>
-  `${account}\0${projectId}`
+/** What each panel keeps, by account and project: a new authority epoch finds it again, another account never does. */
+const panelWork = new Map<string, Map<string, PanelContinuityRecord>>()
 
 const activeEntries = new Map<string, RuntimeEntry>()
 
@@ -202,6 +250,7 @@ export function setWorkspaceRuntimeFactory(
 /** Disposes and clears every cached workspace runtime (used between test runs). */
 export function resetWorkspaceRuntimes(): void {
   rekeysSpent.clear()
+  panelWork.clear()
   for (const entry of [...activeEntries.values()]) {
     if (entry.disposeTimer !== undefined) clearTimeout(entry.disposeTimer)
     entry.disposeNow()
@@ -247,6 +296,7 @@ function leaseOf(entry: RuntimeEntry): WorkspaceRuntime {
         if (entry.refCount === 0 && activeEntries.get(entry.key) === entry) {
           activeEntries.delete(entry.key)
           entry.disposeNow()
+          panelWork.delete(workKey(entry.account, entry.runtime.projectId))
         }
       }, DISPOSE_GRACE_MS)
     },
@@ -261,18 +311,16 @@ function createRuntimeEntry(
   identity: Theorem.Bootstrap,
 ): RuntimeEntry {
   const directory = checkpointDirectory(account)
-  const environment = connectEnvironment(projectId, {
-    identity: identity as unknown as SessionBootstrapLike,
-  })
+  const environment = connectEnvironment(projectId, { identity })
   const workspaceId = environment.workspaceId
   const store = createLocalStore({ directory, account })
   const checkpoints = createCheckpoints({ directory, account, store })
   const layoutStatusListeners = new Set<(status: LayoutStatus) => void>()
   const retiredListeners = new Set<(retirement: RuntimeRetirement) => void>()
-  const budgetKey = rekeyBudgetKey(account, projectId)
-  let openSince =
-    environment.availability.status === 'available' ? Date.now() : undefined
-  const continuity = new Map<string, PanelContinuityRecord>()
+  const ownWork = workKey(account, projectId)
+  const continuity =
+    panelWork.get(ownWork) ?? new Map<string, PanelContinuityRecord>()
+  panelWork.set(ownWork, continuity)
   let lastLayoutStatus: LayoutStatus = { kind: 'pending', operation: 'restore' }
   let disposed = false
 
@@ -388,12 +436,14 @@ function createRuntimeEntry(
       if (code !== 'authority_changed') {
         // What this device keeps for the account is shut with it; the same account goes on using its own.
         void store.retire('account_changed')
+        panelWork.delete(ownWork)
       } else if (entry.refCount > 0) {
-        const steady =
-          openSince !== undefined && Date.now() - openSince >= REKEY_STEADY_MS
-        const spent = steady ? 0 : (rekeysSpent.get(budgetKey) ?? 0)
+        const spent = environment.recovered ? 0 : (rekeysSpent.get(ownWork) ?? 0)
         reopen = spent < MAX_AUTOMATIC_REKEYS
-        if (reopen) rekeysSpent.set(budgetKey, spent + 1)
+        if (reopen)
+          rekeysSpent.set(ownWork, spent + (environment.asked ? 1 : 0))
+      } else {
+        panelWork.delete(ownWork)
       }
       const retirement: RuntimeRetirement = {
         code,
@@ -428,7 +478,6 @@ function createRuntimeEntry(
       stopTerminal()
       void checkpoints.dispose()
       environment.dispose()
-      continuity.clear()
       layoutStatusListeners.clear()
       retiredListeners.clear()
     },
@@ -448,11 +497,7 @@ function createRuntimeEntry(
   environment.subscribe((event) => {
     if (event.type !== 'availability') return
     const { availability } = event
-    if (availability.status === 'available') {
-      openSince ??= Date.now()
-      return
-    }
-    openSince = undefined
+    if (availability.status === 'available') return
     if (availability.cause === 'authority_changed') {
       entry.retire({ code: 'authority_changed', account })
     } else if (availability.cause === 'account_changed') {
@@ -484,8 +529,6 @@ export async function acquireWorkspaceRuntime(
     ? `${account}\0${projectId}\0${authorityEpoch}`
     : `${account}\0${projectId}`
 
-  if (options?.asked) rekeysSpent.delete(rekeyBudgetKey(account, projectId))
-
   // Immediately retire any active or grace-period entries belonging to a previous principal or epoch (`B04`).
   retireEntriesNotMatching(account, authorityEpoch)
 
@@ -494,7 +537,19 @@ export async function acquireWorkspaceRuntime(
     entry = createRuntimeEntry(key, account, authorityEpoch, projectId, identity)
     activeEntries.set(key, entry)
   }
-  return leaseOf(entry)
+  const lease = leaseOf(entry)
+  if (options?.asked) retryWorkspace(lease)
+  return lease
+}
+
+/** A person asked for the workspace again: whatever was counted against asking by itself is forgiven. */
+export function retryWorkspace({
+  account,
+  projectId,
+  environment,
+}: Pick<WorkspaceRuntime, 'account' | 'projectId' | 'environment'>): void {
+  rekeysSpent.delete(workKey(account, projectId))
+  environment.retry()
 }
 
 /** Optional React context allowing stories or tests to supply a pre-built runtime directly. */
@@ -503,6 +558,10 @@ export const WorkspaceRuntimeContext = createContext<
 >(undefined)
 
 export interface UseWorkspaceRuntimeResult {
+  /**
+   * The workspace to show. With `access` as well, it was open and its host is gone: what the panel
+   * holds stays, under the message.
+   */
   readonly runtime: WorkspaceRuntime | undefined
   readonly access: WorkspaceAccessError | undefined
   readonly loading: boolean
@@ -538,7 +597,7 @@ export function useWorkspaceRuntime(
     if (provided || !projectId) return
     let active = true
     let lease: WorkspaceRuntime | undefined
-    let stopRetired: (() => void) | undefined
+    let stops: (() => void)[] = []
     queueMicrotask(() => {
       if (active) {
         setState({
@@ -565,41 +624,48 @@ export function useWorkspaceRuntime(
           return
         }
         lease = acquired
-        stopRetired = acquired.onAccountRetired((retirement) => {
-          if (!active) return
-          if (retirement.reopen) setTurn({ asked: false })
-          else stop(retirement)
-        })
-        setState({
-          projectId,
-          runtime: acquired,
-          access: undefined,
-          loading: false,
-        })
+        const show = () => {
+          if (!active || acquired.retired) return
+          setState({
+            projectId,
+            runtime: acquired,
+            access: accessTo(acquired.environment),
+            loading: false,
+          })
+        }
+        stops = [
+          acquired.onAccountRetired((retirement) => {
+            if (!active) return
+            if (retirement.reopen) setTurn({ asked: false })
+            else stop(retirement)
+          }),
+          acquired.environment.subscribe((event) => {
+            if (event.type === 'host') show()
+          }),
+        ]
+        show()
       },
       (error: unknown) => {
         if (!active) return
-        const status = statusOf(error)
-        if (status === 401 || status === 403) {
-          stop({
-            code: status === 401 ? 'signed_out' : 'forbidden',
-            reason: error instanceof Error ? error.message : String(error),
-          })
-          return
-        }
-        console.warn('Workspace runtime failed to open:', error)
-        stop({ code: 'unreachable', reason: 'The workspace did not answer.' })
+        const access = accessAfter(error)
+        if (access.code === 'unreachable')
+          console.warn('Workspace runtime failed to open:', access.reason)
+        stop(access)
       },
     )
 
     return () => {
       active = false
-      stopRetired?.()
+      stops.forEach((off) => off())
       lease?.release()
     }
   }, [projectId, provided, turn])
 
-  const retry = useCallback(() => setTurn({ asked: true }), [])
+  const { runtime: held } = state
+  const retry = useCallback(() => {
+    if (held && !held.retired) retryWorkspace(held)
+    else setTurn({ asked: true })
+  }, [held])
 
   if (provided && (!projectId || provided.projectId === projectId)) {
     return { runtime: provided, access: undefined, loading: false, retry }
@@ -612,10 +678,23 @@ export function useWorkspaceRuntime(
       retry,
     }
   }
+  const { access, loading } = state
   return {
-    runtime: state.runtime,
-    access: state.access,
-    loading: state.loading,
+    runtime: access && !keepsWork(access, held) ? undefined : held,
+    access,
+    loading,
     retry,
   }
+}
+
+/** Whether a panel goes on showing what it holds of a workspace it has lost. Never once it was refused. */
+function keepsWork(
+  { code }: WorkspaceAccessError,
+  held: WorkspaceRuntime | undefined,
+): boolean {
+  return (
+    held?.environment.stopped?.opened === true &&
+    code !== 'signed_out' &&
+    code !== 'forbidden'
+  )
 }

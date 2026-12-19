@@ -1,9 +1,10 @@
 // SOURCING: @theoremharness/sdk — TheoremClient carries every request (remoteWorkspaces.open and
-// .capabilities, documentSessions.open) and WorkspaceLive is the live stream; recovery,
-// open-until-ready and error wording come from ./workspace-recovery, copied verbatim from the Theia
-// extension's TheoremConnection helpers. This file is the plain-TypeScript counterpart of
-// TheoremConnection (no Theia, no React): it holds one open workspace, its advertised operations
-// and one shared live stream, and never talks to an endpoint by hand.
+// .capabilities and .live, documentSessions.open) and WorkspaceLive reads the live stream; recovery
+// and error wording come from ./workspace-recovery, copied verbatim from the Theia extension's
+// TheoremConnection helpers. This file is the plain-TypeScript counterpart of TheoremConnection (no
+// Theia, no React): it holds one open workspace, its advertised operations and one shared live
+// stream, and never talks to an endpoint by hand. ./host-owner decides every time the host is asked
+// without a person asking: the first open, each retry, each reopening and each live connection.
 
 import type {
   Theorem,
@@ -32,15 +33,24 @@ import type {
   WorkspaceAuthorityScope,
 } from './readiness'
 import { herdrIdentity } from '../terminal/protocol'
-import { openUntilReady, reason, recoveringSend } from './workspace-recovery'
-import type { OpenUntilReadyOptions, Send } from './workspace-recovery'
+import { createHostOwner } from './host-owner'
+import type { HostOwnerOptions, HostState } from './host-owner'
+import {
+  codeOf,
+  NOT_OPEN,
+  reason,
+  recoveringSend,
+  statusOf,
+} from './workspace-recovery'
+import type { Send } from './workspace-recovery'
 
 /** The calls the workbench makes of a Theorem client; `TheoremClient` satisfies it, and a test stub can. */
 export interface HostClient {
   remoteWorkspaces: Pick<
     TheoremClient['remoteWorkspaces'],
     'open' | 'capabilities'
-  >
+  > &
+    Partial<Pick<TheoremClient['remoteWorkspaces'], 'live'>>
   documentSessions: Pick<
     TheoremClient['documentSessions'],
     'open' | 'edit' | 'save' | 'close' | 'head' | 'reconcile'
@@ -117,13 +127,21 @@ export type EnvironmentEvent =
   | { type: 'capabilities' }
   /** The host had lost the workspace and it was opened again; documents re-seat from here. */
   | { type: 'reopened' }
-  /** A shared lease now speaks for a new owner under another authority epoch: take again whatever was bound to the old one. */
-  | { type: 'moved' }
   | { type: 'live'; state: WorkspaceLiveState }
+  /** Where the host stands with the one owner of automatic requests to it. */
+  | { type: 'host'; state: HostState['state'] }
 
 /** The live stream came back after a gap: re-read whatever the listener shows. */
 export interface Reconnected {
   reason: 'reconnected' | WorkspaceResync['reason']
+}
+
+/** Why the host is left alone until a person asks again. */
+export interface Stopped {
+  cause: UnavailableCause | 'disconnected'
+  reason: string
+  /** Whether the workspace had been open here, so there may be work to keep. */
+  opened: boolean
 }
 
 /** One holder's share of the workspace's live stream. */
@@ -153,11 +171,23 @@ export interface Environment<TClient extends HostClient = HostClient> {
   }
   readonly availability: Availability
   readonly liveState: WorkspaceLiveState
-  /** True when the environment has been disposed or retired after an owner change. */
+  /** Where the host stands with the owner of automatic requests to it. */
+  readonly host: HostState['state']
+  /**
+   * Set while automatic attempts have ended, so a person has to ask (`retry`). `disconnected` means
+   * the workspace still opens but its live connection does not stay up.
+   */
+  readonly stopped: Stopped | undefined
+  /** Whether the host was ever asked for anything here. */
+  readonly asked: boolean
+  /** Whether the host stayed up long enough to count as recovered (`RECOVERED_AFTER_MS`). */
+  readonly recovered: boolean
+  /** True once the environment was let go, or the session no longer names its account and epoch. */
   readonly disposed: boolean
   /**
-   * Resolves once the first attempt to open the workspace has either worked or failed, or with cause
-   * `closed` when the environment is disposed before that: nobody is left waiting on a dead owner.
+   * Resolves once the workspace has opened, or its owner has stopped asking for it, or with cause
+   * `closed` when the environment is disposed before that. What is asked of a workspace while it is
+   * still being tried waits here, so it is answered by the workspace and not by a try that failed.
    */
   settled: () => Promise<Availability>
   operation: (name: string) => OperationState
@@ -175,23 +205,18 @@ export interface Environment<TClient extends HostClient = HostClient> {
   /** One live stream per workspace, shared and reference-counted. */
   acquireLive: () => LiveLease
   /**
-   * A person asked to try again: the open attempt that is waiting, or a fresh open, with the session
-   * read anew. Does nothing while the workspace is open.
+   * A person asked to try again: a fresh allowance, starting now, with the session read anew. Does
+   * nothing while the host is up.
    */
   retry: () => void
+  /**
+   * Another connection to the host ended, such as the terminal's socket. It must not open itself
+   * again: it does so on the next `host` event that says `up`.
+   */
+  connectionLost: () => void
   reopen: () => Promise<void>
   seat: (resourceId: string) => Promise<unknown>
   dispose: () => void
-}
-
-/** The session no longer names the account and authority epoch this owner was made for. */
-export interface Superseded {
-  /** The same account's session under its new epoch; absent when another account is signed in. */
-  successor?: SessionBootstrapLike
-  /** Whether a person asked for the attempt that found it (`retry`). */
-  asked: boolean
-  /** Whether this owner had ever opened the workspace. */
-  opened: boolean
 }
 
 export interface EnvironmentOptions<TClient extends HostClient> {
@@ -206,14 +231,11 @@ export interface EnvironmentOptions<TClient extends HostClient> {
   createClient: (fetch: typeof globalThis.fetch) => TClient
   createLive: (client: TClient, scope: WorkspaceAuthorityScope) => LiveLike
   fetch?: Send
-  retryDelays?: number[]
-  retryOptions?: OpenUntilReadyOptions
-  /**
-   * Called each time this owner finds it has been superseded. It has stopped for good by then: its
-   * credential and streams are gone and it sends nothing. Opening again takes a new owner.
-   */
-  onSuperseded?: (change: Superseded) => void
+  retryOptions?: HostOwnerOptions
 }
+
+type LiveRoute = NonNullable<HostClient['remoteWorkspaces']['live']>
+type LiveStream = Awaited<ReturnType<LiveRoute>>
 
 export function createEnvironment<TClient extends HostClient>(
   options: EnvironmentOptions<TClient>,
@@ -238,25 +260,28 @@ export function createEnvironment<TClient extends HostClient>(
         })
   let scopeLocked = Boolean(options.scope || options.initialBootstrap)
   /** A person's retry reads the session again: what stopped the last attempt may be in the cached one. */
-  let asked = false
-  let opened = false
+  let personAsked = false
+  let everOpened = false
+  /** The next try opens the workspace; otherwise it only connects what dropped. */
+  let mustOpen = true
   let superseded = false
-  let successor: SessionBootstrapLike | undefined
+  let hostStarting = false
+  let stopped: Stopped | undefined
   let capabilities: Theorem.WorkspaceCapabilities | undefined
   let availability: Availability = {
     status: 'unavailable',
     cause: 'opening',
     reason: 'Opening the workspace',
   }
-  let lastError: unknown
-  let reopening: Promise<void> | undefined
   let disposed = false
-  let firstSettled = false
   let liveState: WorkspaceLiveState = 'closed'
-  let live: { channel: LiveLike; refs: number; stop: () => void } | undefined
+  let live:
+    | { channel: LiveLike; refs: number; started: boolean; stop: () => void }
+    | undefined
   const reconnected = new Set<(event: Reconnected) => void>()
 
-  const ended = (signal?: AbortSignal) => disposed || signal?.aborted === true
+  const over = (signal?: AbortSignal) =>
+    disposed || superseded || signal?.aborted === true
 
   function emit(event: EnvironmentEvent) {
     if (disposed) return
@@ -302,15 +327,13 @@ export function createEnvironment<TClient extends HostClient>(
    * The session names another account or epoch than this owner's. It drops its credential and stream
    * and stops for good, so it can never send, or silently widen to, the new one (`B03`, `B04`).
    */
-  function supersede(code: string, detail: string, next?: SessionBootstrapLike) {
+  function supersede(code: string, detail: string) {
     superseded = true
-    successor = next
     csrf = ''
     live?.stop()
     return Object.assign(new Error(detail), {
       statusCode: 409,
       body: { code, detail },
-      permanent: true,
     })
   }
 
@@ -334,12 +357,13 @@ export function createEnvironment<TClient extends HostClient>(
         throw supersede(
           AUTHORITY_CHANGED,
           'Your workspace access was updated while this was open.',
-          boot,
         )
       }
     }
 
-    const blocked = availabilityFromReadiness(readEnvironmentReadiness(boot))
+    const readiness = readEnvironmentReadiness(boot)
+    hostStarting = readiness?.status === 'starting'
+    const blocked = availabilityFromReadiness(readiness)
     if (blocked && blocked.status === 'unavailable') {
       csrf = boot.csrfToken
       const isUnconfigured = blocked.cause === 'unconfigured'
@@ -365,16 +389,16 @@ export function createEnvironment<TClient extends HostClient>(
         ? cachedBootstrap
         : await options.bootstrap(fresh)
     cachedBootstrap = undefined
-    if (ended(signal)) return
+    if (over(signal)) return
     verifyAndApplyBootstrap(boot)
     try {
       await openOnHost(signal)
     } catch (error) {
       // Refusing the token refuses no one: the server has restarted or the token ran out. The session
       // is read anew, once, and names the authority that holds now.
-      if (fresh || !refusesToken(error) || ended(signal)) throw error
+      if (fresh || !refusesToken(error) || over(signal)) throw error
       const renewed = await options.bootstrap(true)
-      if (ended(signal)) return
+      if (over(signal)) return
       verifyAndApplyBootstrap(renewed)
       await openOnHost(signal)
     }
@@ -402,8 +426,7 @@ export function createEnvironment<TClient extends HostClient>(
 
   /** Not fatal: an older host may not answer, and then no operation is listed. */
   async function readCapabilities(signal?: AbortSignal) {
-    const over = () => superseded || ended(signal)
-    if (over()) return
+    if (over(signal)) return
     let read: Theorem.WorkspaceCapabilities | undefined
     try {
       read = await (
@@ -415,90 +438,193 @@ export function createEnvironment<TClient extends HostClient>(
     } catch {
       read = undefined
     }
-    if (over()) return
+    if (over(signal)) return
     capabilities = read
     emit({ type: 'capabilities' })
   }
 
-  let settleFirst: (value: Availability) => void
-  const firstAttempt = new Promise<Availability>(
-    (resolve) => (settleFirst = resolve),
-  )
-  const settleOnce = (value: Availability) => {
-    if (firstSettled) return
-    firstSettled = true
-    settleFirst(value)
+  const newOpening = () => {
+    let resolve!: (value: Availability) => void
+    const outcome = new Promise<Availability>((told) => (resolve = told))
+    return { outcome, resolve }
+  }
+  /** One allowance's outcome: the workspace opened, or its owner stopped asking. */
+  let opening = newOpening()
+
+  /** Opens the workspace on its host and reads what the host offers. */
+  async function openWorkspace(fresh: boolean, signal?: AbortSignal) {
+    await attach(fresh, signal)
+    if (over(signal)) return
+    await readCapabilities(signal)
+    if (over(signal)) return
+    const again = everOpened
+    everOpened = true
+    mustOpen = false
+    personAsked = false
+    setAvailability({ status: 'available' })
+    opening.resolve(availability)
+    if (again) emit({ type: 'reopened' })
   }
 
-  const retryConfig: readonly number[] | OpenUntilReadyOptions | undefined =
-    options.retryOptions
-      ? {
-          ...options.retryOptions,
-          ...(options.retryDelays && !options.retryOptions.delays
-            ? { delays: options.retryDelays }
-            : {}),
-        }
-      : options.retryDelays
+  /** The live stream's reader asking for a connection. It waits here until the owner lets it through. */
+  let wantedStream:
+    | {
+        request: Parameters<LiveRoute>[0]
+        signal: AbortSignal | undefined
+        resolve: (stream: LiveStream) => void
+        reject: (error: unknown) => void
+      }
+    | undefined
+  /** Whether the reader was given a stream it has not closed: asking again means that one ended. */
+  let streaming = false
+  let everStreamed = false
+  const openStream = direct.remoteWorkspaces.live?.bind(direct.remoteWorkspaces)
 
-  const opening = openUntilReady(
-    async (signal) => {
-      if (ended(signal)) return
-      try {
-        await attach(asked, signal)
-        if (ended(signal)) return
-        await readCapabilities(signal)
-      } catch (error) {
-        lastError = error
+  /** Connects the live stream if its reader waits for one. */
+  async function connectStream() {
+    const wanted = wantedStream
+    if (!wanted || !openStream) return
+    try {
+      const stream = await openStream(wanted.request, {
+        abortSignal: wanted.signal,
+        maxRetries: 0,
+      })
+      if (wantedStream !== wanted) return
+      streaming = true
+      everStreamed = true
+      wanted.resolve(stream)
+    } catch (error) {
+      if (wantedStream !== wanted) return
+      const status = statusOf(error) ?? 0
+      if (
+        everStreamed ||
+        codeOf(error) === NOT_OPEN ||
+        ![403, 404, 501].includes(status)
+      ) {
         throw error
       }
-    },
-    (state) => {
-      if (disposed) return
-      if (state.state === 'open') {
-        setAvailability({ status: 'available' })
-        settleOnce(availability)
-        asked = false
-        opened = true
-      } else if (state.state === 'failed') {
-        setAvailability(availabilityOf(lastError))
-        settleOnce(availability)
-        attemptFailed()
-      }
-    },
-    retryConfig,
-  )
+      // This host offers no live stream. The workspace works without one, so the reader is told to
+      // close, which it does on a 404.
+      wanted.reject(Object.assign(new Error(reason(error)), { statusCode: 404 }))
+    }
+    wantedStream = undefined
+  }
 
-  /** Holders hear the new availability first, so one that rebuilds itself has already let go by now. */
-  function attemptFailed() {
-    const change: Superseded = { successor, asked, opened }
-    asked = false
-    successor = undefined
-    if (superseded && !disposed) options.onSuperseded?.(change)
+  /**
+   * Stands in for the SDK's own `live` call. Its reader (`WorkspaceLive`) connects again for ever by
+   * a rule of its own, so each call is held here and made only when the owner allows one.
+   */
+  function heldLive(
+    request: Parameters<LiveRoute>[0],
+    { abortSignal: signal }: Parameters<LiveRoute>[1] = {},
+  ): Promise<LiveStream> {
+    return new Promise((resolve, reject) => {
+      const wanted = { request, signal, resolve, reject }
+      const dropped = streaming
+      streaming = false
+      wantedStream = wanted
+      signal?.addEventListener(
+        'abort',
+        () => {
+          streaming = false
+          if (wantedStream === wanted) wantedStream = undefined
+          reject(signal.reason)
+        },
+        { once: true },
+      )
+      if (dropped) connectionLost()
+      else if (owner.state === 'up') void connectNow()
+    })
+  }
+  if (openStream) client.remoteWorkspaces.live = heldLive as unknown as LiveRoute
+
+  async function connectNow() {
+    try {
+      await connectStream()
+    } catch (error) {
+      if (codeOf(error) === NOT_OPEN) reopen().catch(() => undefined)
+      else owner.lost(error)
+    }
+  }
+
+  function connectionLost() {
+    owner.lost(new Error('The connection to the workspace ended.'))
+  }
+
+  /** One try: open the workspace if it is not open, then connect what waits for a stream. */
+  async function tryHost(signal: AbortSignal) {
+    const tried = { opened: false }
+    const open = async (fresh: boolean) => {
+      await openWorkspace(fresh, signal)
+      tried.opened = true
+    }
+    try {
+      if (mustOpen) await open(personAsked || everOpened)
+      try {
+        await connectStream()
+      } catch (error) {
+        if (tried.opened || codeOf(error) !== NOT_OPEN) throw error
+        await open(true)
+        await connectStream()
+      }
+    } catch (error) {
+      if (over(signal) && !superseded) throw error
+      mustOpen = true
+      personAsked = false
+      if (!tried.opened) setAvailability(failedAvailability(error))
+      throw error
+    }
+  }
+
+  function failedAvailability(error: unknown): Availability {
+    const failed = availabilityOf(error)
+    return hostStarting &&
+      failed.status === 'unavailable' &&
+      (failed.cause === 'host_unreachable' || failed.cause === 'host_error')
+      ? { ...failed, cause: 'starting' }
+      : failed
+  }
+
+  function hostChanged(next: HostState) {
+    if (disposed) return
+    const wasStopped = stopped !== undefined
+    stopped =
+      next.state !== 'stopped'
+        ? undefined
+        : availability.status === 'unavailable'
+          ? {
+              cause: availability.cause,
+              reason: availability.reason,
+              opened: everOpened,
+            }
+          : {
+              cause: 'disconnected',
+              reason: reason(next.error),
+              opened: everOpened,
+            }
+    if (live?.started && wasStopped !== (stopped !== undefined)) {
+      liveState = stopped ? 'closed' : 'reconnecting'
+      emit({ type: 'live', state: liveState })
+    }
+    emit({ type: 'host', state: next.state })
+    if (stopped) opening.resolve(availability)
+    if (next.state === 'up' && wantedStream) void connectNow()
   }
 
   /** One reopening for every request that found the workspace closed. */
-  function reopen(): Promise<void> {
-    if (disposed) {
-      return Promise.reject(new Error('The workspace environment was disposed'))
+  async function reopen(): Promise<void> {
+    if (disposed || superseded) {
+      throw new Error('The workspace environment was disposed')
     }
-    return (reopening ??= attach(true)
-      .then(() => readCapabilities())
-      .then(() => {
-        if (disposed) return
-        asked = false
-        setAvailability({ status: 'available' })
-        emit({ type: 'reopened' })
-      })
-      .catch((error: unknown) => {
-        if (!disposed) {
-          setAvailability(availabilityOf(error))
-          attemptFailed()
-        }
-        throw error
-      })
-      .finally(() => {
-        reopening = undefined
-      }))
+    const notOpen = Object.assign(new Error('The workspace is not open.'), {
+      statusCode: 404,
+      body: { code: NOT_OPEN },
+    })
+    const stillClosed = () => mustOpen
+    mustOpen = true
+    await owner.askAgain(notOpen)
+    // A try that was already past opening when this arrived has not opened it again.
+    if (stillClosed()) await owner.askAgain(notOpen)
   }
 
   function seat(resourceId: string) {
@@ -529,20 +655,19 @@ export function createEnvironment<TClient extends HostClient>(
     const channel = options.createLive(client, boundScope)
     let everOpen = false
     let gap: Reconnected['reason'] | undefined
-    let stopped = false
-    let channelStarted = false
-    liveState = availability.status === 'available' ? 'connecting' : 'closed'
+    let closed = false
+    liveState = 'closed'
 
     const maybeStart = () => {
       if (
-        stopped ||
+        closed ||
         disposed ||
-        channelStarted ||
+        held.started ||
         availability.status !== 'available'
       ) {
         return
       }
-      channelStarted = true
+      held.started = true
       liveState = 'connecting'
       void channel
         .start()
@@ -564,7 +689,7 @@ export function createEnvironment<TClient extends HostClient>(
     const undo = [
       () => void listeners.delete(onAvailability),
       channel.onState((state) => {
-        if (stopped || disposed) return
+        if (closed || disposed) return
         liveState = state
         if (state === 'open') {
           if (everOpen && gap) {
@@ -590,31 +715,29 @@ export function createEnvironment<TClient extends HostClient>(
       }),
       // The reason is kept for the next time the stream is open again.
       channel.onResync((resync) => {
-        if (stopped || disposed) return
+        if (closed || disposed) return
         gap = resync.reason
       }),
       channel.on('workspace.capabilities', () => {
-        if (stopped || disposed) return
+        if (closed || disposed) return
         void readCapabilities()
       }),
     ]
-    maybeStart()
-    live = {
+    const held: NonNullable<typeof live> = {
       channel,
       refs: 0,
+      started: false,
       stop() {
-        if (stopped) return
-        stopped = true
+        if (closed) return
+        closed = true
         undo.forEach((off) => off())
-        if (channelStarted) {
-          channel.close()
-        } else {
-          // Release any pool lease even if `start()` was never triggered.
-          channel.close()
-        }
+        // Releases the pool's lease even when `start()` was never called.
+        channel.close()
         liveState = 'closed'
       },
     }
+    live = held
+    maybeStart()
   }
 
   function acquireLive(): LiveLease {
@@ -647,6 +770,8 @@ export function createEnvironment<TClient extends HostClient>(
     }
   }
 
+  const owner = createHostOwner(tryHost, hostChanged, options.retryOptions)
+
   return {
     workspaceId,
     get scope() {
@@ -672,10 +797,22 @@ export function createEnvironment<TClient extends HostClient>(
     get liveState() {
       return liveState
     },
-    get disposed() {
-      return disposed
+    get host() {
+      return owner.state
     },
-    settled: () => firstAttempt,
+    get stopped() {
+      return stopped
+    },
+    get asked() {
+      return owner.asked
+    },
+    get recovered() {
+      return owner.recovered
+    },
+    get disposed() {
+      return disposed || superseded
+    },
+    settled: () => opening.outcome,
     operation,
     operations: () =>
       (capabilities?.operations ?? []).map(({ operation: name }) => ({
@@ -729,24 +866,22 @@ export function createEnvironment<TClient extends HostClient>(
     },
     acquireLive,
     retry() {
-      if (disposed || availability.status === 'available') return
-      asked = true
-      if (opened) {
-        void reopen().catch(() => undefined)
-      } else {
-        opening.retryNow()
-      }
+      if (disposed || superseded || owner.state === 'up') return
+      personAsked = true
+      mustOpen = true
+      if (!everOpened && stopped) opening = newOpening()
+      owner.retryNow()
     },
     reopen,
+    connectionLost,
     seat,
     dispose() {
       if (disposed) return
       disposed = true
       csrf = ''
       cachedBootstrap = undefined
-      successor = undefined
-      opening.dispose()
-      settleOnce({
+      owner.dispose()
+      opening.resolve({
         status: 'unavailable',
         cause: 'closed',
         reason: 'The workspace was closed before it opened.',

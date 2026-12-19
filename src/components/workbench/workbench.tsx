@@ -21,7 +21,6 @@ import {
 } from '@/lib/workbench/appearance/appearance'
 import type { AccountAdapter, Adapter } from '@/lib/workbench/adapter'
 import { SignIn } from '@/components/auth/sign-in'
-import { statusOf } from '@/lib/workbench/environment/result'
 import { createConversation } from '@/lib/workbench/conversation/conversation'
 import { createConversationPort } from '@/lib/workbench/conversation/port'
 import { createThreadsPort } from '@/lib/workbench/threads/port'
@@ -38,7 +37,12 @@ import { createDocumentsPort } from '@/lib/workbench/documents/port'
 import { createHistory } from '@/lib/workbench/documents/history'
 import { createDelegationsPort } from '@/lib/workbench/delegations/port'
 import { createScmPort } from '@/lib/workbench/scm/port'
-import { acquireWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
+import {
+  accessAfter,
+  accessTo,
+  acquireWorkspaceRuntime,
+  retryWorkspace,
+} from '@/lib/workbench/workspace-runtime'
 import type {
   RuntimeRetirement,
   WorkspaceAccessError,
@@ -67,7 +71,7 @@ import { settle, typedSince } from './semantic-overlay/mirror'
 import type { InputMirror } from './semantic-overlay/mirror'
 import { WORKBENCH_LABEL } from './label'
 import { WorkspaceLayoutStatus } from './layout-status'
-import { WorkspaceUnavailable } from './workspace-unavailable'
+import { WorkspaceNotice, WorkspaceUnavailable } from './workspace-unavailable'
 import type { LayoutStatus } from '@/lib/workbench/layout/status'
 
 /** What the surface lets an adapter's builder do to the mounted core besides answering effects. */
@@ -621,6 +625,11 @@ export function Workbench({
     operation: 'restore',
   })
   const [access, setAccess] = useState<WorkspaceAccessError>()
+  /** The host is not answering. The conversation and the rest of the workbench go on under the notice. */
+  const [lost, setLost] = useState<{
+    access: WorkspaceAccessError
+    retry: () => void
+  }>()
   /** Set when a person asked to try again, for the next start. */
   const asked = useRef(false)
   const connect = useCallback(
@@ -643,6 +652,7 @@ export function Workbench({
         // Environment, Documents, Files, SCM, Delegations, and TerminalHost.
         const again = asked.current
         asked.current = false
+        setLost(undefined)
         const shared = await acquireWorkspaceRuntime(projectId, {
           forceBootstrap: again,
           asked: again,
@@ -680,8 +690,22 @@ export function Workbench({
           })
         }
         announce()
-        const unsubscribe = environment.subscribe(announce)
         let stopped = false
+        const tell = () => {
+          if (disposed || stopped) return
+          const stoppedBy = accessTo(environment)
+          setLost(
+            stoppedBy && {
+              access: stoppedBy,
+              retry: () => retryWorkspace(shared),
+            },
+          )
+        }
+        tell()
+        const unsubscribe = environment.subscribe((event) => {
+          announce()
+          if (event.type === 'host') tell()
+        })
         const stopLayoutStatus = shared.onLayoutStatus((status) => {
           if (!disposed && !stopped) setLayoutStatus(status)
         })
@@ -863,19 +887,10 @@ export function Workbench({
           owners = await build()
         } catch (error) {
           if (disposed) return
-          const status = statusOf(error)
-          if (status === 401 || status === 403)
-            setAccess({
-              code: status === 401 ? 'signed_out' : 'forbidden',
-              reason: error instanceof Error ? error.message : String(error),
-            })
-          else {
+          const refused = accessAfter(error)
+          if (refused.code === 'unreachable')
             console.warn('The workbench could not start', error)
-            setAccess({
-              code: 'unreachable',
-              reason: 'The workspace did not answer.',
-            })
-          }
+          setAccess(refused)
           return
         }
         if (disposed) {
@@ -920,7 +935,8 @@ export function Workbench({
     },
     [projectId, runtime, sideChats],
   )
-  if (access && access.code !== 'signed_out' && access.code !== 'forbidden')
+  if (access?.code === 'signed_out') return <SignIn returnTo="/" />
+  if (access)
     return (
       <WorkspaceUnavailable
         access={access}
@@ -931,15 +947,9 @@ export function Workbench({
         }}
       />
     )
-  if (access)
-    return (
-      <SignIn
-        failure={access.code === 'forbidden' ? 'access_denied' : undefined}
-        returnTo="/"
-      />
-    )
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {lost && <WorkspaceNotice {...lost} />}
       <WorkspaceLayoutStatus
         status={layoutStatus}
         recover={(type) => surfaceHost.current?.arrangement({ type })}

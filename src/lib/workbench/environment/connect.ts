@@ -20,12 +20,11 @@ import type {
   Environment,
   EnvironmentEvent,
   HostClient,
-  LiveLease,
   LiveLike,
-  Superseded,
 } from './environment'
+import { workspaceHosts } from './host-owner'
+import type { HostOwnerOptions } from './host-owner'
 import {
-  readEnvironmentReadiness,
   resolveAccountScope,
   resolveAuthorityEpoch,
   workspaceScopeKey,
@@ -35,8 +34,8 @@ import type {
   WorkspaceAuthorityScope,
 } from './readiness'
 import type { Availability } from './result'
-import { isolateResyncListeners } from './workspace-recovery'
-import type { OpenUntilReadyOptions, Send } from './workspace-recovery'
+import { isolateResyncListeners, reason } from './workspace-recovery'
+import type { Send } from './workspace-recovery'
 
 export interface SharedLiveStream
   extends LiveLike,
@@ -266,8 +265,14 @@ export function createSharedLivePool<TClient = TheoremClient>(
   })
 }
 
+/** The reader asks again at once after a stream ends: the environment holds that call until its owner allows it. */
 export const acquireSharedLive = createSharedLivePool(
-  (workspaceId, client) => new WorkspaceLive({ client, workspaceId }),
+  (workspaceId, client) =>
+    new WorkspaceLive({
+      client,
+      workspaceId,
+      backoff: { initialMs: 0, maxMs: 0 },
+    }),
 )
 
 export interface SharedEnvironmentAcquireOptions<
@@ -280,19 +285,15 @@ export interface SharedEnvironmentAcquireOptions<
   createClient: (fetch: typeof globalThis.fetch) => TClient
   createLive?: (client: TClient, scope: WorkspaceAuthorityScope) => LiveLike
   fetch?: Send
-  retryOptions?: OpenUntilReadyOptions
+  retryOptions?: HostOwnerOptions
 }
 
 interface SharedEnvironmentEntry<TClient extends HostClient> {
   key: string
-  options: SharedEnvironmentAcquireOptions<TClient>
+  scope: WorkspaceAuthorityScope
   environment: Environment<TClient>
-  leases: Set<MovableLease<TClient>>
+  leases: number
   retired: boolean
-}
-
-interface MovableLease<TClient extends HostClient> {
-  moveTo: (next: SharedEnvironmentEntry<TClient>) => void
 }
 
 export interface SharedEnvironmentPool<
@@ -306,12 +307,6 @@ export interface SharedEnvironmentPool<
   size: () => number
 }
 
-/** The readiness that says a host is on its way, before anything has been opened on it. */
-const WAITING_FOR_HOST: ReadonlySet<string | undefined> = new Set([
-  'starting',
-  'temporarily_unavailable',
-])
-
 const CLOSED: Availability = {
   status: 'unavailable',
   cause: 'closed',
@@ -319,62 +314,27 @@ const CLOSED: Availability = {
 }
 
 /**
- * Reference-counted shared workspace-open & bounded-retry pool keyed strictly by
- * `(account, workspaceId, authorityEpoch)` (`RW02` `B03`, `B04`).
+ * Reference-counted pool of workspace owners keyed strictly by `(account, workspaceId, authorityEpoch)`
+ * (`RW02` `B03`, `B04`).
  *
- * Multiple concurrent mounts under the same `(account, workspaceId, authorityEpoch)` share
- * the single in-flight open, bounded retry budget (1 open + <= 3 retries in 30s), and single
- * `/live` stream, while disposing immediately when all holders release or when the principal changes.
- *
- * An owner whose account moved to another epoch is finished. Its leases are handed to a new owner,
- * under the new epoch and with its own budget, in exactly two cases: a person asked again (`retry`),
- * or the owner was still waiting for its host to start and the session now says the host is ready.
- * The second can happen once per lease, because the new owner starts out on a ready host. In every
- * other case the leases stay where they are, stopped, for their holder to take again: the workspace
- * runtime does, within a budget of its own. Another account's session never moves a lease.
+ * Everyone who shows one workspace under one scope shares one owner: one open, one allowance of
+ * automatic retries and one `/live` stream. The owner is disposed as soon as its last holder lets go
+ * or the principal changes. An owner whose account moved to another epoch is finished: it sends
+ * nothing more, and its holders take the workspace again (the workspace runtime does).
  */
 export function createSharedEnvironmentPool<
   TClient extends HostClient = TheoremClient,
 >(defaultLivePool?: SharedLivePool<TClient>): SharedEnvironmentPool<TClient> {
-  /** Owners that can still be shared, by scope. A superseded owner leaves at once and keeps only its leases. */
   const entries = new Map<string, SharedEnvironmentEntry<TClient>>()
-  const owners = new Set<SharedEnvironmentEntry<TClient>>()
-
-  function unlist(entry: SharedEnvironmentEntry<TClient>) {
-    if (entries.get(entry.key) === entry) entries.delete(entry.key)
-  }
 
   function retireEntry(entry: SharedEnvironmentEntry<TClient>) {
     if (entry.retired) return
     entry.retired = true
-    unlist(entry)
-    owners.delete(entry)
+    if (entries.get(entry.key) === entry) {
+      entries.delete(entry.key)
+      workspaceHosts.set(entry.scope.workspaceId, undefined)
+    }
     entry.environment.dispose()
-  }
-
-  function superseded(
-    entry: SharedEnvironmentEntry<TClient>,
-    { successor, asked, opened }: Superseded,
-  ) {
-    unlist(entry)
-    if (!successor || entry.leases.size === 0) return
-    const hostCameUp =
-      !opened &&
-      WAITING_FOR_HOST.has(
-        readEnvironmentReadiness(entry.options.initialBootstrap)?.status,
-      ) &&
-      readEnvironmentReadiness(successor)?.status === 'ready'
-    if (!asked && !hostCameUp) return
-    const next = ownerFor({
-      ...entry.options,
-      scope: {
-        ...entry.options.scope,
-        authorityEpoch: resolveAuthorityEpoch(successor),
-      },
-      initialBootstrap: successor,
-    })
-    for (const lease of [...entry.leases]) lease.moveTo(next)
-    retireEntry(entry)
   }
 
   function ownerFor(
@@ -399,187 +359,126 @@ export function createSharedEnvironmentPool<
         }),
       fetch: options.fetch,
       retryOptions: options.retryOptions,
-      onSuperseded: (change) => superseded(entry, change),
     })
     const entry: SharedEnvironmentEntry<TClient> = {
       key,
-      options,
+      scope: options.scope,
       environment,
-      leases: new Set(),
+      leases: 0,
       retired: false,
     }
     entries.set(key, entry)
-    owners.add(entry)
+    workspaceHosts.set(options.workspaceId, environment.host)
+    environment.subscribe((event) => {
+      if (event.type === 'host')
+        workspaceHosts.set(options.workspaceId, event.state)
+    })
     return entry
   }
 
   function leaseOf(
-    first: SharedEnvironmentEntry<TClient>,
+    entry: SharedEnvironmentEntry<TClient>,
   ): Environment<TClient> {
-    let entry = first
+    const { environment } = entry
     let leaseDisposed = false
+    entry.leases += 1
     const over = () => leaseDisposed || entry.retired
-    const leaseListeners = new Set<(event: EnvironmentEvent) => void>()
-    const leaseLives = new Set<{ take: () => void; release: () => void }>()
+    const held = new Set<() => void>()
     let letGo: (value: Availability) => void
     const gone = new Promise<Availability>((resolve) => (letGo = resolve))
-
-    const tell = (event: EnvironmentEvent) => {
-      for (const listener of [...leaseListeners]) {
-        if (over()) return
-        try {
-          listener(event)
-        } catch (error) {
-          console.warn('An environment listener failed', error)
-        }
-      }
-    }
-    let stopHearing = entry.environment.subscribe(tell)
-
-    const lease: MovableLease<TClient> = {
-      moveTo(next) {
-        stopHearing()
-        entry.leases.delete(lease)
-        entry = next
-        entry.leases.add(lease)
-        stopHearing = entry.environment.subscribe(tell)
-        for (const live of leaseLives) live.take()
-        tell({ type: 'moved' })
-        tell({
-          type: 'availability',
-          availability: entry.environment.availability,
-        })
-      },
-    }
-    entry.leases.add(lease)
-
-    /** The first answer of the owner this lease ends up with, not of one it has been moved away from. */
-    const settle = async (): Promise<Availability> => {
-      const awaited = entry
-      const value = await awaited.environment.settled()
-      return entry === awaited ? value : settle()
-    }
+    const refuse = () =>
+      Promise.reject(
+        new Error('The workspace environment lease was disposed'),
+      )
 
     return {
-      get workspaceId() {
-        return entry.environment.workspaceId
-      },
+      workspaceId: environment.workspaceId,
       get scope() {
-        return entry.environment.scope
+        return environment.scope
       },
       get scopeKey() {
-        return entry.environment.scopeKey
+        return environment.scopeKey
       },
-      get client() {
-        return entry.environment.client
-      },
+      client: environment.client,
       get identity() {
-        return entry.environment.identity
+        return environment.identity
       },
       get availability() {
-        return entry.environment.availability
+        return environment.availability
       },
       get liveState() {
-        return over() ? 'closed' : entry.environment.liveState
+        return over() ? 'closed' : environment.liveState
+      },
+      get host() {
+        return environment.host
+      },
+      get stopped() {
+        return environment.stopped
+      },
+      get asked() {
+        return environment.asked
+      },
+      get recovered() {
+        return environment.recovered
       },
       get disposed() {
-        return over() || entry.environment.disposed
+        return over() || environment.disposed
       },
-      settled: () => Promise.race([settle(), gone]),
-      operation: (name) => entry.environment.operation(name),
-      operations: () => entry.environment.operations(),
-      backends: () => entry.environment.backends(),
-      backend: (name) => entry.environment.backend(name),
-      has: (name) => entry.environment.has(name),
-      availabilityFor: (name, advertised) =>
-        entry.environment.availabilityFor(name, advertised),
-      headers: (requestId) =>
-        over()
-          ? {
-              workspaceId: entry.environment.workspaceId,
-              'X-CSRF-Token': '',
-              'Idempotency-Key': requestId,
-            }
-          : entry.environment.headers(requestId),
+      settled: () => Promise.race([environment.settled(), gone]),
+      operation: environment.operation,
+      operations: environment.operations,
+      backends: environment.backends,
+      backend: environment.backend,
+      has: environment.has,
+      availabilityFor: environment.availabilityFor,
+      headers: (requestId) => ({
+        ...environment.headers(requestId),
+        ...(over() ? { 'X-CSRF-Token': '' } : {}),
+      }),
       subscribe(listener: (event: EnvironmentEvent) => void) {
         if (over()) return () => {}
-        leaseListeners.add(listener)
-        return () => void leaseListeners.delete(listener)
+        const off = environment.subscribe((event) => {
+          if (!over()) listener(event)
+        })
+        held.add(off)
+        return () => {
+          held.delete(off)
+          off()
+        }
       },
       acquireLive() {
-        let raw = entry.environment.acquireLive()
-        if (over()) {
-          raw.release()
-          return raw
+        const live = environment.acquireLive()
+        const release = () => {
+          held.delete(release)
+          live.release()
         }
-        let released = false
-        const ended = () => released || over()
-        /** What this holder listens for, put on each stream the lease comes to have. */
-        const wanted: ((live: LiveLease) => void)[] = []
-        const want = (listen: (live: LiveLease) => void) => {
-          if (ended()) return
-          wanted.push(listen)
-          listen(raw)
-        }
-        const held = {
-          take() {
-            raw.release()
-            raw = entry.environment.acquireLive()
-            for (const listen of wanted) listen(raw)
-          },
-          release() {
-            if (released) return
-            released = true
-            leaseLives.delete(held)
-            raw.release()
-          },
-        }
-        leaseLives.add(held)
+        if (over()) release()
+        else held.add(release)
         return {
           get state() {
-            return ended() ? 'closed' : raw.state
+            return over() ? 'closed' : live.state
           },
-          on: (kind, listener) =>
-            want((live) =>
-              live.on(kind, (event) => {
-                if (live === raw && !ended()) listener(event)
-              }),
-            ),
-          onReconnected: (listener) =>
-            want((live) =>
-              live.onReconnected((event) => {
-                if (live === raw && !ended()) listener(event)
-              }),
-            ),
-          release: held.release,
+          on: live.on,
+          onReconnected: live.onReconnected,
+          release,
         }
       },
       retry() {
-        if (!over()) entry.environment.retry()
+        if (!over()) environment.retry()
       },
-      reopen() {
-        return over()
-          ? Promise.reject(
-              new Error('The workspace environment lease was disposed'),
-            )
-          : entry.environment.reopen()
+      connectionLost() {
+        if (!over()) environment.connectionLost()
       },
-      seat(resourceId) {
-        return over()
-          ? Promise.reject(
-              new Error('The workspace environment lease was disposed'),
-            )
-          : entry.environment.seat(resourceId)
-      },
+      reopen: () => (over() ? refuse() : environment.reopen()),
+      seat: (resourceId) => (over() ? refuse() : environment.seat(resourceId)),
       dispose() {
         if (leaseDisposed) return
         leaseDisposed = true
-        stopHearing()
-        leaseListeners.clear()
-        for (const live of [...leaseLives]) live.release()
+        for (const release of [...held]) release()
+        held.clear()
         letGo(CLOSED)
-        entry.leases.delete(lease)
-        if (entry.leases.size === 0) retireEntry(entry)
+        entry.leases -= 1
+        if (entry.leases === 0) retireEntry(entry)
       },
     }
   }
@@ -587,13 +486,13 @@ export function createSharedEnvironmentPool<
   return {
     acquire: (options) => leaseOf(ownerFor(options)),
     retireWhere(predicate) {
-      for (const entry of [...owners]) {
-        if (predicate(entry.options.scope)) retireEntry(entry)
+      for (const entry of [...entries.values()]) {
+        if (predicate(entry.scope)) retireEntry(entry)
       }
       defaultLivePool?.retireWhere(predicate)
     },
     clear() {
-      for (const entry of [...owners]) retireEntry(entry)
+      for (const entry of [...entries.values()]) retireEntry(entry)
       defaultLivePool?.clear()
     },
     size: () => entries.size,
@@ -619,11 +518,6 @@ export function resetSharedEnvironmentPools(): void {
   sharedEnvironmentPool.clear()
 }
 
-export interface ConnectEnvironmentOptions {
-  identity?: SessionBootstrapLike
-  retryOptions?: OpenUntilReadyOptions
-}
-
 /**
  * The environment for a project, over the signed-in session. Requests go to this
  * origin and the server route adds the bearer, as for every other Theorem call;
@@ -631,43 +525,27 @@ export interface ConnectEnvironmentOptions {
  */
 export function connectEnvironment(
   projectId: string,
-  options?: ConnectEnvironmentOptions,
+  { identity }: { identity: SessionBootstrapLike },
 ): Environment<TheoremClient> {
   const workspaceId = workspaceIdOf(projectId)
-  const identity = options?.identity
-  if (identity) {
-    const scope: WorkspaceAuthorityScope = {
+  return sharedEnvironmentPool.acquire({
+    workspaceId,
+    scope: {
       account: resolveAccountScope(identity),
       workspaceId,
       authorityEpoch: resolveAuthorityEpoch(identity),
-    }
-    return sharedEnvironmentPool.acquire({
-      workspaceId,
-      scope,
-      initialBootstrap: identity,
-      bootstrap,
-      createClient: (fetch) =>
-        new TheoremClient({
-          baseUrl: () => window.location.origin,
-          auth: false,
-          fetch,
-        }),
-      fetch: (input, init) => window.fetch(input, init),
-      retryOptions: options.retryOptions,
-    })
-  }
-  return createEnvironment({
-    workspaceId,
+    },
+    initialBootstrap: identity,
     bootstrap,
     createClient: (fetch) =>
       new TheoremClient({
         baseUrl: () => window.location.origin,
         auth: false,
         fetch,
+        // The SDK would repeat a failed request twice by itself, whatever the host's owner decided.
+        maxRetries: 0,
       }),
-    createLive: (client, scope) => acquireSharedLive(scope, client),
     fetch: (input, init) => window.fetch(input, init),
-    retryOptions: options?.retryOptions,
   })
 }
 
@@ -716,90 +594,59 @@ export function connectTerminalHost(
   const canCreateSocket =
     Boolean(options?.socketFactory) || typeof WebSocket === 'function'
 
-  /** The live stream and socket of one owner. Neither outlives it. */
-  const openSeat = () => ({
-    live: pool(environment.scope, environment.client),
-    stream: canCreateSocket
-      ? createTerminalStream({
-          workspaceId,
-          autoConnect: false,
-          ...(options?.socketFactory
-            ? { socketFactory: options.socketFactory }
-            : {}),
-        })
-      : undefined,
-    connected: false,
-  })
-  let seat = openSeat()
-  const closeSeat = () => {
-    seat.stream?.close()
-    seat.live.close()
-  }
-
-  /** What the terminal listens for, put on each owner's stream in turn. */
-  const wanted = new Set<{
-    listen: (live: SharedLiveStream) => () => void
-    off: () => void
-  }>()
-  const want = (listen: (live: SharedLiveStream) => () => void) => {
-    const held = { listen, off: listen(seat.live) }
-    wanted.add(held)
-    return () => {
-      if (wanted.delete(held)) held.off()
-    }
-  }
-
+  const live = pool(environment.scope, environment.client)
+  const stream = canCreateSocket
+    ? createTerminalStream({
+        workspaceId,
+        autoConnect: false,
+        onDropped: () => environment.connectionLost(),
+        ...(options?.socketFactory
+          ? { socketFactory: options.socketFactory }
+          : {}),
+      })
+    : undefined
   let stopped = false
+  let started = false
+
+  const close = () => {
+    stream?.close()
+    live.close()
+  }
 
   const startOnceReady = () => {
     if (
       stopped ||
-      seat.connected ||
+      started ||
       environment.disposed ||
       environment.availability.status !== 'available'
     ) {
       return
     }
-    seat.connected = true
-    seat.stream?.enable?.()
-    void seat.live.start().catch((error) => {
-      console.warn('The terminal live stream ended:', error)
+    started = true
+    stream?.enable()
+    void live.start().catch((error) => {
+      console.warn('The terminal live stream ended:', reason(error))
     })
   }
 
   const unsubscribe = environment.subscribe((event) => {
-    if (event.type === 'moved') {
-      closeSeat()
-      seat = openSeat()
-      for (const held of wanted) held.off = held.listen(seat.live)
-    } else if (event.type === 'availability') {
-      const { availability } = event
-      if (availability.status === 'available') startOnceReady()
-      // The owner is finished, so its terminal is too, even if its holder has not let go yet.
-      else if (
-        availability.cause === 'authority_changed' ||
-        availability.cause === 'account_changed'
-      ) {
-        closeSeat()
-      }
+    if (event.type === 'availability') {
+      // A finished owner's terminal is finished too, even if its holder has not let go yet.
+      if (environment.disposed) close()
+      else startOnceReady()
+    } else if (event.type === 'host' && event.state === 'up' && started) {
+      // The host is back: a socket that dropped meanwhile opens again with it.
+      stream?.enable()
     }
   })
   startOnceReady()
 
   return {
     host: terminalHost({
-      get client() {
-        return environment.client
-      },
-      live: {
-        onAny: (listener) => want((live) => live.onAny(listener)),
-        onResync: (listener) => want((live) => live.onResync(listener)),
-        onState: (listener) => want((live) => live.onState(listener)),
-      },
+      client: environment.client,
+      live,
       workspaceId,
-      get stream() {
-        return seat.stream
-      },
+      stream,
       csrfToken: async () => {
         if (stopped) throw new Error('Terminal host has been stopped')
         return ownerToken(environment)
@@ -831,7 +678,7 @@ export function connectTerminalHost(
       if (stopped) return
       stopped = true
       unsubscribe()
-      closeSeat()
+      close()
     },
   }
 }

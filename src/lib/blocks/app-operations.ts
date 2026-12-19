@@ -14,7 +14,11 @@ import { ObservableForm } from '@/lib/notebooks/forms'
 import type { ObservableNotebook } from '@/lib/notebooks/forms'
 import type { AppSnapshot } from '@/lib/theorem/apps'
 import { hasStatus, mutate, theorem } from '@/lib/theorem/client'
-import type { AppInspection, inspectApp } from './app-inspect'
+import type {
+  AppInspection,
+  MAX_RUN_MS as INSPECT_RUN_MS,
+  inspectApp,
+} from './app-inspect'
 import { canonicalJson, digestBytes } from './artifact-runtime'
 import { runningApp, runningApps } from './running-apps'
 import { call } from './sandbox/protocol'
@@ -35,8 +39,8 @@ export const BRIDGE_LIBRARY = 'window.theorem'
 
 /** The largest App a check is given, as the server allows one to be. */
 const MAX_HTML = 1024 * 1024
-/** Matches MAX_RUN_MS in ./app-inspect without eagerly pulling in the App compiler closure on chat startup. */
-const MAX_RUN_MS = 5000
+/** Its type is the value in ./app-inspect, so a change there fails the typecheck here. Importing it would load the App compiler with the chat page. */
+const MAX_RUN_MS: typeof INSPECT_RUN_MS = 5000
 
 /**
  * The operations every turn declares so the agent can reach the page's

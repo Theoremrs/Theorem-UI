@@ -27,7 +27,7 @@ import type {
   WorkspaceAuthorityScope,
 } from '../src/lib/workbench/environment/readiness'
 import { HttpError, op, stubHost } from '../src/lib/workbench/environment/test-host'
-import type { RetryClock } from '../src/lib/workbench/environment/workspace-recovery'
+import type { RetryClock } from '../src/lib/workbench/environment/host-owner'
 
 interface EnvironmentStimulus {
   intent: boolean
@@ -76,7 +76,7 @@ function createDriverClock() {
   async function advanceWindow(windowMs: number) {
     const end = nowMs + windowMs
     await flushMicrotasks()
-    while (true) {
+    for (;;) {
       let earliest: ScheduledTimer | undefined
       for (const t of timers.values()) {
         if (t.dueAt <= end && (!earliest || t.dueAt < earliest.dueAt)) {

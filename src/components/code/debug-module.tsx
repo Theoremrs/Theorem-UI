@@ -19,7 +19,10 @@ import { useReportPanelTab } from '@/components/pages/panel-chrome'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { WorkspaceUnavailable } from '@/components/workbench/workspace-unavailable'
+import {
+  WorkspaceNotice,
+  WorkspaceUnavailable,
+} from '@/components/workbench/workspace-unavailable'
 import type { ModuleViewProps } from '@/lib/modules/registry'
 import { createDebugController } from '@/lib/workbench/debug/debug'
 import type {
@@ -1011,6 +1014,7 @@ function DebugModuleView({
       data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
+      <WorkspaceNotice access={access} retry={retry} />
       <DebugPanel
         controller={controller}
         workspaceRoot={workspaceRoot}

@@ -12,8 +12,9 @@ import {
 } from '../../../../test/theorem-server'
 import type { FakeSession } from '../../../../test/theorem-server'
 import { bootstrap } from '@/lib/theorem/client'
-import { MAX_AUTOMATIC_REKEYS, REKEY_STEADY_MS } from '../workspace-runtime'
+import { MAX_AUTOMATIC_REKEYS } from '../workspace-runtime'
 import { connectEnvironment, connectTerminalHost } from './connect'
+import { RECOVERED_AFTER_MS } from './host-owner'
 import { op } from './test-host'
 
 const BOOTSTRAP = '/api/chat/v1/bootstrap'
@@ -150,7 +151,7 @@ describe('RW02 · the same person under a new authority epoch', () => {
       )
       const { clock, server } = here
       await clock.until(
-        () => server.opens().length === refusing.opens && here.runtimeOf(),
+        () => server.opens().length === refusing.opens && here.messageIn(),
         'the denial',
       )
       await clock.pass(5 * MINUTES, 5_000)
@@ -334,7 +335,7 @@ describe('RW02 · an authority epoch that does not settle', () => {
     )
   })
 
-  test('a workspace that stayed open in between may reopen by itself again', async () => {
+  test('a workspace whose host counts as recovered in between may reopen by itself again', async () => {
     const here = await open(readySession('alice', 'epoch:0'), { prepare: flap })
     const { clock } = here
     await opened(here, 1)
@@ -342,7 +343,7 @@ describe('RW02 · an authority epoch that does not settle', () => {
       await here.focus()
       await opened(here, read + 2)
     }
-    await clock.pass(REKEY_STEADY_MS + 1_000, 1_000)
+    await clock.pass(RECOVERED_AFTER_MS, 5_000)
     await here.focus()
     await opened(here, 2 + MAX_AUTOMATIC_REKEYS)
     expect(here.messageIn()).toBeUndefined()
@@ -554,34 +555,24 @@ describe('RW02 · a shared environment whose holder does not let go', () => {
     }
   }
 
-  test('a retry that finds a new epoch stops; asked by a person, it opens under the new one and its streams move with it', async () => {
+  test('a retry that finds a new epoch stops, and asking this owner again does not open it under that one', async () => {
     const { here, environment, heard, moveTo, done } = await hold(
       readySession('alice', 'epoch:1'),
     )
     const { clock, server } = here
     await moveTo(readySession('alice', 'epoch:2'))
     await clock.pass(5 * MINUTES, 1_000)
+    environment.retry()
+    await clock.pass(5 * MINUTES, 1_000)
     expect(opensOf(here)).toEqual(['csrf:alice:epoch:1'])
     expect(environment.availability).toMatchObject({
       cause: 'authority_changed',
     })
+    expect(environment.disposed).toBe(true)
     expect(server.lives).toEqual([])
-
-    environment.retry()
-    await opened(here, 2)
-    expect(opensOf(here)).toEqual(['csrf:alice:epoch:1', 'csrf:alice:epoch:2'])
-    expect(environment.availability).toEqual({ status: 'available' })
-    expect(environment.scope.authorityEpoch).toBe('epoch:2')
-    expect(await environment.settled()).toEqual({ status: 'available' })
-    await clock.until(() => environment.liveState === 'open', 'the stream')
-    expect(server.lives).toHaveLength(1)
-    expect(server.sockets.filter(({ closed }) => !closed)).toHaveLength(1)
-    server.lives[0]!.send('file.changed', { path: 'now.rs' })
-    await clock.until(() => heard.length === 1, 'the event')
+    expect(server.sockets).toEqual([])
+    expect(heard).toEqual([])
     done()
-    await clock.breathe()
-    expect(server.lives[0]!.aborted).toBe(true)
-    expect(server.sockets.every(({ closed }) => closed)).toBe(true)
   })
 
   test('a retry that finds another account stops, and asking again does not open it either', async () => {

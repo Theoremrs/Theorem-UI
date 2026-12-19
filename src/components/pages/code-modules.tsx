@@ -45,7 +45,10 @@ import type {
   PanelHostHandle,
 } from '@/components/workbench/panel-surface'
 import { Workbench } from '@/components/workbench/workbench'
-import { WorkspaceUnavailable } from '@/components/workbench/workspace-unavailable'
+import {
+  WorkspaceNotice,
+  WorkspaceUnavailable,
+} from '@/components/workbench/workspace-unavailable'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import type { ReviewContinuity } from '@/lib/workbench/workspace-runtime'
 import type { Item } from '@/lib/modules/contract'
@@ -518,6 +521,7 @@ function EditorView({
       data-editor-historical={historicalTarget ? 'true' : 'false'}
       className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
+      <WorkspaceNotice access={access} retry={retry} />
       <div
         hidden={Boolean(historicalTarget)}
         className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden"
@@ -858,6 +862,7 @@ function ReviewModule({
       data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
+      <WorkspaceNotice access={access} retry={retry} />
       <CodeReviewPanel
         key={runtime.key}
         workspaceId={workspaceId}
@@ -868,6 +873,8 @@ function ReviewModule({
         source={reviewSource}
         onSourceChange={setReviewSource}
         refreshSignal={refreshSignal}
+        work={kept}
+        onWorkChange={keepReview}
         onEditFile={handleEditFile}
         onInspectHistorical={handleInspectHistorical}
         onAttachToDraft={handleAttachToDraft}
@@ -948,6 +955,7 @@ function FilesModule({
       data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
+      <WorkspaceNotice access={access} retry={retry} />
       <PanelSurface
         kind="files"
         runtime={runtime}
@@ -1035,6 +1043,7 @@ function TerminalPanelModule({
       data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-term"
     >
+      <WorkspaceNotice access={access} retry={retry} />
       <PanelSurface
         kind="shell"
         runtime={runtime}
@@ -1106,6 +1115,7 @@ function DiagnosticsModule({
       data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
+      <WorkspaceNotice access={access} retry={retry} />
       <PanelSurface
         kind="diagnostics"
         runtime={runtime}

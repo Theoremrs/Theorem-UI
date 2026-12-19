@@ -1,0 +1,718 @@
+// RustyWeb 3.0 RW02, gates B02 and B03: what the page does, and says, when a workspace host goes away.
+// The app's own panels run over a fake Theorem on a clock the product reads, so a day here is a day to
+// it. Every count is of a request that left the page.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { act } from 'react'
+import { useFollow } from '@/components/ide/follow'
+import { TerminalIdeSurface } from '@/components/ide/terminal-ide-surface'
+import { CodeSearchEverywhere } from '@/components/code/search-everywhere'
+import { useSearchEverywhere } from '@/components/code/search-everywhere-store'
+import { resetSessionBootstrap } from '@/lib/theorem/client'
+import { useActivityView } from '@/lib/workbench/activity/arrangement'
+import {
+  acquireWorkspaceRuntime,
+  resetWorkspaceRuntimes,
+} from '@/lib/workbench/workspace-runtime'
+import { openChatPage } from '../../../../test/chat-page'
+import { openCodePage } from '../../../../test/code-panels'
+import type { CodePage } from '../../../../test/code-panels'
+import { pageClock } from '../../../../test/page-clock'
+import {
+  chatOnlySession,
+  hostUnavailable,
+  notGranted,
+  readySession,
+  theoremServer,
+} from '../../../../test/theorem-server'
+import type {
+  FakeSession,
+  TheoremServer,
+} from '../../../../test/theorem-server'
+import { MAX_AUTOMATIC_RETRIES, RECOVERED_AFTER_MS } from './host-owner'
+import { op } from './test-host'
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+/** What one allowance may cost: a request, and its automatic retries. */
+const ALLOWANCE = 1 + MAX_AUTOMATIC_RETRIES
+
+const LOST =
+  'The connection to the workspace was lost, so this may be out of date. Try again to reconnect.'
+const AWAY = 'The workspace is not available right now. Try again in a moment.'
+
+let page: CodePage | undefined
+afterEach(async () => {
+  await page?.leave()
+  page = undefined
+})
+async function open(...args: Parameters<typeof openCodePage>) {
+  page = await openCodePage(...args)
+  return page
+}
+
+const opens = (workspace: string) =>
+  Response.json({ workspace_id: workspace, active: true, durable: true })
+
+/** A page whose workspace is open and streaming, over a host the test can take away and bring back. */
+async function streaming(options: Parameters<typeof openCodePage>[1] = {}) {
+  let refusal: (() => Response) | undefined
+  const here = await open(readySession('alice', 'epoch:1'), {
+    ...options,
+    prepare(server) {
+      options.prepare?.(server)
+      const other = server.intercept
+      server.intercept = (request, signal) =>
+        refusal && request.path.startsWith('/api/environment/')
+          ? refusal()
+          : other?.(request, signal)
+    },
+  })
+  const { clock, server } = here
+  await clock.until(() => server.lives.length === 1, 'the live stream')
+  await clock.breathe()
+  return {
+    here,
+    clock,
+    server,
+    /** Every stream and socket ends, and everything asked of the host is answered with `answer`. */
+    goAway(answer: () => Response = hostUnavailable) {
+      refusal = answer
+      const from = server.workspaceCalls().length
+      for (const live of server.lives) if (!live.aborted) tryEnd(live.end)
+      for (const socket of server.sockets) if (!socket.closed) socket.drop()
+      return () => server.workspaceCalls().slice(from)
+    },
+    comeBack() {
+      refusal = undefined
+    },
+  }
+}
+/** Ending a stream that has ended already is not the test's business. */
+const tryEnd = (end: () => void) => {
+  try {
+    end()
+  } catch {
+    // It had ended.
+  }
+}
+
+const countsOf = (calls: { method: string; path: string }[]) => ({
+  opens: calls.filter(
+    ({ method, path }) => method === 'POST' && path.endsWith('/workspaces'),
+  ).length,
+  lives: calls.filter(({ path }) => path.endsWith('/live')).length,
+  all: calls.length,
+})
+
+describe('RW02 · Gate B03: a host that was up and goes away', () => {
+  for (const [what, answer] of [
+    ['answers 503', () => hostUnavailable()],
+    [
+      'answers 503 and asks for an hour',
+      () => hostUnavailable({ 'retry-after': '3600' }),
+    ],
+    ['is gone from its server', () => notFound()],
+  ] as const) {
+    test(`after a healthy hour, ten minutes in which it ${what} cost one allowance, and what was typed stays`, async () => {
+      const { here, clock, goAway, comeBack, server } = await streaming()
+      await here.fill('Program', 'target/debug/tool')
+      await clock.pass(HOUR, 5_000)
+      const asked = goAway(answer)
+      await clock.pass(30_000)
+      const soon = asked().length
+      for (let minute = 0; minute < 10; minute += 1) {
+        await here.focus()
+        await clock.pass(MINUTE, 5_000)
+        await here.setHidden(minute % 2 === 0)
+      }
+      await here.setHidden(false)
+      expect(soon).toBeGreaterThan(0)
+      expect(asked().length).toBe(soon)
+      expect(soon).toBeLessThanOrEqual(ALLOWANCE)
+      if (what !== 'answers 503') expect(soon).toBe(1)
+      expect(here.messageIn()).toBeDefined()
+      expect(here.field('Program')!.value).toBe('target/debug/tool')
+
+      // Its return is not noticed by asking: a person asks, and the same panel carries on.
+      comeBack()
+      await clock.pass(10 * MINUTE, 5_000)
+      expect(asked().length).toBe(soon)
+      await here.press('Try again')
+      await clock.until(() => !here.messageIn(), 'the message gone')
+      await clock.until(
+        () => server.lives.filter(({ aborted }) => !aborted).length,
+        'a stream',
+      )
+      expect(here.field('Program')!.value).toBe('target/debug/tool')
+      expect(countsOf(asked().slice(soon))).toMatchObject({
+        opens: 1,
+        lives: 1,
+      })
+    }, 20_000)
+  }
+
+  test('a short restart after a healthy hour mends itself, each time, and nobody is told', async () => {
+    const { here, clock, goAway, comeBack, server } = await streaming()
+    for (let restart = 0; restart < 3; restart += 1) {
+      await clock.pass(HOUR, 5_000)
+      const asked = goAway()
+      await clock.pass(3_000)
+      expect(here.messageIn()).toBeUndefined()
+      comeBack()
+      await clock.pass(MINUTE, 1_000)
+      const shared = await here.share()
+      expect(shared.environment.host).toBe('up')
+      shared.release()
+      expect(server.lives).toHaveLength(restart + 2)
+      expect(countsOf(asked()).opens).toBeLessThanOrEqual(MAX_AUTOMATIC_RETRIES)
+    }
+    expect(here.messageIn()).toBeUndefined()
+  }, 20_000)
+
+  test('a stream that drops every two minutes all day is connected again three times, and then left alone', async () => {
+    const { here, clock, server } = await streaming()
+    const from = server.workspaceCalls().length
+    for (let spent = 0; spent < 24 * HOUR; spent += 2 * MINUTE) {
+      for (const live of server.lives) tryEnd(live.end)
+      await clock.pass(2 * MINUTE, 30_000)
+    }
+    const { opens: opened, lives } = countsOf(
+      server.workspaceCalls().slice(from),
+    )
+    expect(lives).toBe(MAX_AUTOMATIC_RETRIES)
+    expect(opened).toBe(0)
+    expect(here.messageIn()).toBe(LOST)
+  }, 30_000)
+
+  test('a host that is up eleven minutes at a time all day is asked at most one allowance each time', async () => {
+    const { clock, server, goAway, comeBack, here } = await streaming()
+    const up = RECOVERED_AFTER_MS + MINUTE
+    const losses = Math.floor((24 * HOUR) / (up + MINUTE))
+    const from = server.workspaceCalls().length
+    for (let loss = 0; loss < losses; loss += 1) {
+      await clock.pass(up, 30_000)
+      goAway()
+      await clock.pass(2_000)
+      comeBack()
+      await clock.pass(MINUTE, 5_000)
+    }
+    const asked = countsOf(server.workspaceCalls().slice(from))
+    expect(asked.lives).toBeGreaterThan(losses - 1)
+    expect(asked.opens + asked.lives).toBeLessThanOrEqual(
+      losses * 2 * ALLOWANCE,
+    )
+    expect(here.messageIn()).toBeUndefined()
+  }, 60_000)
+
+  test('two panels share the one allowance, the message and the way back', async () => {
+    const { here, clock, goAway, comeBack } = await streaming({
+      panels: ['left', 'right'],
+    })
+    await clock.pass(HOUR, 5_000)
+    const asked = goAway()
+    await clock.pass(5 * MINUTE, 1_000)
+    expect(asked().length).toBeLessThanOrEqual(ALLOWANCE)
+    for (const panel of ['left', 'right'])
+      expect(here.messageIn(panel)).toBeDefined()
+    // Pressed in one, with the host still away, it costs one allowance and both go on saying so.
+    const before = asked().length
+    await here.press('Try again', 'left')
+    await clock.pass(5 * MINUTE, 1_000)
+    expect(asked().length - before).toBe(ALLOWANCE)
+    for (const panel of ['left', 'right'])
+      expect(here.messageIn(panel)).toBeDefined()
+    comeBack()
+    await here.press('Try again', 'right')
+    await clock.until(
+      () => !here.messageIn('left') && !here.messageIn('right'),
+      'both panels back',
+    )
+  }, 20_000)
+
+  test('lost while the tab is hidden, it is asked nothing until the tab is shown, and then once', async () => {
+    const { here, clock, goAway, comeBack, server } = await streaming()
+    await clock.pass(HOUR, 5_000)
+    await here.setHidden(true)
+    const asked = goAway()
+    await clock.pass(HOUR, 5_000)
+    expect(asked()).toEqual([])
+    comeBack()
+    await here.setHidden(false)
+    await clock.pass(5_000)
+    expect(countsOf(asked())).toMatchObject({ lives: 1, opens: 0 })
+    expect(server.lives).toHaveLength(2)
+    expect(here.messageIn()).toBeUndefined()
+  })
+
+  test('the terminal’s socket waits for the same owner: dropped alone it is opened once more, and not while the host is away', async () => {
+    const { clock, server, goAway, comeBack, here } = await streaming()
+    expect(server.sockets).toHaveLength(1)
+    await clock.pass(MINUTE, 5_000)
+    server.sockets[0]!.drop()
+    await clock.pass(MINUTE)
+    expect(server.sockets).toHaveLength(2)
+
+    goAway()
+    await clock.pass(5 * MINUTE, 1_000)
+    expect(server.sockets).toHaveLength(2)
+    comeBack()
+    await here.press('Try again')
+    await clock.until(() => server.sockets.length === 3, 'the socket')
+    await clock.pass(5 * MINUTE, 5_000)
+    expect(server.sockets).toHaveLength(3)
+  })
+})
+
+describe('RW02 · Gate B03: the epoch moves while the workspace is wanted', () => {
+  test('a hidden tab reopens nothing when its epoch changes, and reopens once when it is shown', async () => {
+    const { here, clock, server } = await streaming()
+    await here.setHidden(true)
+    server.session = readySession('alice', 'epoch:2')
+    await here.focus()
+    await clock.pass(HOUR, 5_000)
+    expect(server.opens()).toHaveLength(1)
+    await here.setHidden(false)
+    await clock.until(() => server.lives.length === 2, 'the stream')
+    await clock.pass(5 * MINUTE, 5_000)
+    expect(server.opens().map(({ csrf }) => csrf)).toEqual([
+      'csrf:alice:epoch:1',
+      'csrf:alice:epoch:2',
+    ])
+  })
+
+  test('a hidden tab whose panel is closed before it is shown reopens nothing', async () => {
+    const { here, clock, server } = await streaming()
+    await here.setHidden(true)
+    server.session = readySession('alice', 'epoch:2')
+    await here.focus()
+    await here.show()
+    await clock.pass(MINUTE, 5_000)
+    await here.setHidden(false)
+    await clock.pass(MINUTE, 5_000)
+    expect(server.opens()).toHaveLength(1)
+  })
+
+  test('a host that was starting is opened when the session, read again, says it is ready', async () => {
+    let ready = false
+    const here = await open(
+      readySession('alice', 'epoch:1', { status: 'starting' }),
+      {
+        prepare: (server) => {
+          server.open = (workspace) =>
+            ready ? opens(workspace) : hostUnavailable()
+        },
+      },
+    )
+    const { clock, server } = here
+    await clock.until(() => server.opens().length === 1, 'the first open')
+    const from = server.opens()[0]!.at
+    await clock.pass(500)
+    ready = true
+    server.session = readySession('alice', 'epoch:2')
+    await here.focus()
+    await clock.pass(MINUTE, 1_000)
+    expect(server.opens()).toHaveLength(2)
+    expect(server.opens()[1]!.at - from).toBeLessThanOrEqual(1_250)
+    expect(server.lives).toHaveLength(1)
+    expect(server.sockets).toHaveLength(1)
+    expect(here.messageIn()).toBeUndefined()
+  })
+
+  test('a host still starting when the tries end says so, and a person’s retry finds it ready under another epoch', async () => {
+    let ready = false
+    const here = await open(
+      readySession('alice', 'epoch:1', { status: 'starting' }),
+      {
+        prepare: (server) => {
+          server.open = (workspace) =>
+            ready ? opens(workspace) : hostUnavailable()
+        },
+      },
+    )
+    const { clock, server } = here
+    await clock.pass(MINUTE)
+    expect(server.opens()).toHaveLength(ALLOWANCE)
+    expect(here.messageIn()).toBe(
+      'The workspace is still starting. Try again in a moment.',
+    )
+    ready = true
+    server.session = readySession('alice', 'epoch:2')
+    await here.press('Try again')
+    await clock.until(() => server.lives.length, 'the stream')
+    expect(server.opens()).toHaveLength(ALLOWANCE + 1)
+    expect(server.opens().at(-1)!.csrf).toBe('csrf:alice:epoch:2')
+    expect(here.messageIn()).toBeUndefined()
+  })
+})
+
+const notFound = () =>
+  Response.json(
+    { code: 'not_found', detail: 'This server has no workspace host' },
+    { status: 404 },
+  )
+
+describe('RW02 · Gate B02: when the tries end, the panel says why and offers the way back', () => {
+  const ABSENT =
+    'No workspace is set up here. Chat works without one. Trying again only helps if one was added since.'
+  for (const [what, session, answer, says] of [
+    ['no host is configured', chatOnlySession('alice'), opens, ABSENT],
+    [
+      'the server has no workspaces',
+      readySession('alice', undefined),
+      notFound,
+      ABSENT,
+    ],
+    [
+      'the account has no grant',
+      readySession('alice', 'epoch:1', {
+        status: 'denied',
+        canOpenWorkspace: false,
+      }),
+      opens,
+      'Workspace execution is not granted to this account.',
+    ],
+    [
+      'the host refuses the open',
+      readySession('alice', 'epoch:1'),
+      notGranted,
+      'This account has no workspace grant.',
+    ],
+    [
+      'the host does not answer',
+      readySession('alice', 'epoch:1'),
+      () => hostUnavailable(),
+      AWAY,
+    ],
+  ] as [string, FakeSession, TheoremServer['open'], string][]) {
+    test(`${what}`, async () => {
+      const here = await open(session, {
+        prepare: (server) => {
+          server.open = answer
+        },
+      })
+      const { clock, server } = here
+      await clock.pass(MINUTE)
+      expect(here.messageIn()).toBe(says)
+      const before = server.opens().length
+
+      server.open = opens
+      server.session = readySession('alice', session.authorityEpoch)
+      await here.press('Try again')
+      await clock.until(() => server.lives.length, 'the live stream')
+      expect(server.opens()).toHaveLength(before + 1)
+      expect(here.messageIn()).toBeUndefined()
+      expect(here.field('Program')).toBeDefined()
+    })
+  }
+
+  test('a session that cannot be read is put in the server’s words, never the client’s', async () => {
+    for (const [status, body, says] of [
+      [
+        403,
+        { title: 'Refused', detail: 'This account may not open workspaces.' },
+        'This account may not open workspaces.',
+      ],
+      [503, { title: 'Down' }, AWAY],
+    ] as const) {
+      const here = await open(readySession('alice', 'epoch:1'), {
+        prepare: (server) => {
+          server.intercept = ({ path }) =>
+            path === '/api/chat/v1/bootstrap'
+              ? Response.json(body, { status })
+              : undefined
+        },
+      })
+      await here.clock.until(() => here.messageIn(), 'why it stopped')
+      expect(here.messageIn()).toBe(says)
+      expect(here.text()).not.toMatch(/status code|body:|[{}]/i)
+      await here.leave()
+      page = undefined
+    }
+  })
+})
+
+describe('RW02 · Gate B04: what a person had open, when the session moves on', () => {
+  test('the same person under a new epoch finds what they typed and had open; the next account finds none of it', async () => {
+    const { here, clock, server } = await streaming()
+    await here.fill('Program', 'alice/tool')
+    const mine = await here.share()
+    mine.setPanelContinuity('files', { filePath: 'src/kept.rs' })
+    mine.setPanelContinuity('review', {
+      review: { source: 'staged', commitMessage: 'Half a thought' },
+    })
+    mine.release()
+
+    server.session = readySession('alice', 'epoch:2')
+    await here.focus()
+    await clock.until(() => server.lives.length === 2, 'the new stream')
+    expect(here.field('Program')!.value).toBe('alice/tool')
+    const next = await here.share()
+    expect(next.authorityEpoch).toBe('epoch:2')
+    expect(next.getPanelContinuity('files')?.filePath).toBe('src/kept.rs')
+    expect(next.getPanelContinuity('review')?.review).toEqual({
+      source: 'staged',
+      commitMessage: 'Half a thought',
+    })
+    next.release()
+
+    server.session = readySession('bob', 'epoch:b')
+    await here.focus()
+    await clock.until(() => here.messageIn(), 'why it stopped')
+    await here.press('Try again')
+    await clock.until(() => server.lives.length === 3, 'Bob’s stream')
+    expect(here.field('Program')!.value).toBe('')
+    const bobs = await here.share()
+    expect(bobs.getPanelContinuity('files')).toBeUndefined()
+    expect(bobs.getPanelContinuity('review')).toBeUndefined()
+    bobs.release()
+
+    // Nor does Alice's come back with her: it went when the account did.
+    server.session = readySession('alice', 'epoch:3')
+    await here.focus()
+    await clock.until(() => here.messageIn(), 'why it stopped')
+    await here.press('Try again')
+    await clock.until(() => server.lives.length === 4, 'her stream')
+    expect(here.field('Program')!.value).toBe('')
+  })
+})
+
+describe('RW02 · the Code page’s own surface', () => {
+  const ide = () => <TerminalIdeSurface />
+  /** One staged file, so Review shows the box a commit message is typed in. */
+  const staged = (server: TheoremServer) => {
+    server.operations = ['scm.status', 'scm.diff', 'scm.commit'].map((name) =>
+      op(name),
+    )
+    server.intercept = ({ path }) => {
+      if (path.endsWith('/scm.status'))
+        return Response.json({
+          branch: 'main',
+          head: 'abc1234',
+          index_tree: 'tree-a',
+          changes: [{ path: 'a.rs', status: 'M ', conflict: false }],
+        })
+      if (path.endsWith('/scm.diff'))
+        return Response.json({
+          diff: 'diff --git a/a.rs b/a.rs\nindex 1111111..2222222 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,2 @@\n keep\n+new line\n',
+        })
+      return undefined
+    }
+  }
+  const message = () =>
+    document.querySelector<HTMLInputElement>('#code-commit-msg')
+  const reviewStaged = () =>
+    act(async () => {
+      await useFollow.getState().requestReveal({
+        kind: 'diff',
+        workspaceId: 'project-chat',
+        projectId: 'project-chat',
+        source: 'staged',
+      })
+    })
+
+  test('says why its workspace stopped, in place of "Opening workspace…", and opens when asked', async () => {
+    const here = await open(readySession('alice', 'epoch:1'), {
+      panel: ide,
+      prepare: (server) => {
+        staged(server)
+        server.open = () => hostUnavailable()
+      },
+    })
+    const { clock, server } = here
+    await clock.until(() => server.opens().length === 1, 'the first open')
+    expect(here.text()).not.toContain('Try again')
+    await clock.pass(MINUTE)
+    expect(here.messageIn()).toBe(AWAY)
+    expect(here.text()).not.toContain('Opening workspace')
+    server.open = opens
+    await here.press('Try again')
+    await clock.until(() => server.lives.length, 'the stream')
+    // Review was drawn before the host answered this time. It waits for it, and shows its answer.
+    await clock.until(() => here.text().includes('a.rs'), 'the changed file')
+    expect(here.messageIn()).toBeUndefined()
+  })
+
+  test('keeps Review’s choice and a half-written commit message through a lost host and a new epoch, and drops them for another account', async () => {
+    const { here, clock, server, goAway, comeBack } = await streaming({
+      panel: ide,
+      prepare: staged,
+    })
+    await reviewStaged()
+    await clock.until(message, 'the commit message box')
+    await here.type(message()!, 'Half a thought')
+
+    goAway()
+    await clock.pass(MINUTE)
+    expect(here.messageIn()).toBe(LOST)
+    expect(message()?.value).toBe('Half a thought')
+    comeBack()
+    await here.press('Try again')
+    await clock.until(() => !here.messageIn(), 'the message gone')
+    expect(message()?.value).toBe('Half a thought')
+
+    const streams = server.lives.length
+    server.session = readySession('alice', 'epoch:2')
+    await here.focus()
+    await clock.until(() => server.lives.length > streams, 'the new stream')
+    await clock.until(message, 'the commit message box again')
+    expect(message()!.value).toBe('Half a thought')
+
+    server.session = readySession('bob', 'epoch:b')
+    await here.focus()
+    await clock.until(() => here.messageIn(), 'why it stopped')
+    expect(message()).toBeNull()
+    await here.press('Try again')
+    await clock.until(
+      () => document.querySelector('[data-review-source]'),
+      'Bob’s Review',
+    )
+    expect(
+      document
+        .querySelector('[data-review-source]')!
+        .getAttribute('data-review-source'),
+    ).toBe('working')
+    await reviewStaged()
+    await clock.until(message, 'Bob’s commit message box')
+    expect(message()!.value).toBe('')
+  })
+
+  test('its search says so too, over whatever it can still search', async () => {
+    const here = await open(readySession('alice', 'epoch:1'), {
+      panel: () => <CodeSearchEverywhere />,
+      prepare: (server) => {
+        server.open = () => hostUnavailable()
+      },
+    })
+    const { clock, server } = here
+    act(() => useSearchEverywhere.getState().setOpen(true))
+    try {
+      await clock.pass(MINUTE)
+      const dialog = document.querySelector('[data-search-everywhere]')!
+      expect(
+        dialog.querySelector('[role="alert"]')?.firstChild?.textContent,
+      ).toBe(AWAY)
+      server.open = opens
+      const again = [...dialog.querySelectorAll('button')].find(
+        ({ textContent }) => textContent.trim() === 'Try again',
+      )!
+      await act(async () => again.click())
+      await clock.until(
+        () => server.lives.length || server.opens().length === ALLOWANCE + 1,
+        'the open',
+      )
+      await clock.until(
+        () => !dialog.textContent.includes(AWAY),
+        'the message gone',
+      )
+    } finally {
+      act(() => useSearchEverywhere.getState().setOpen(false))
+    }
+  })
+})
+
+describe('RW02 · the activity view’s terminal listing', () => {
+  const LISTING = '/api/environment/v1/workspaces/project-chat/terminals'
+
+  async function chat(prepare: (server: TheoremServer) => void) {
+    await import('@/components/shell/signed-in-chat')
+    const cameFrom = window.location.href
+    window.location.href = 'http://localhost:3000/'
+    resetSessionBootstrap()
+    resetWorkspaceRuntimes()
+    const clock = pageClock()
+    const server = theoremServer(readySession('alice', 'epoch:1'))
+    prepare(server)
+    const restore = server.install()
+    const chatPage = await openChatPage(clock)
+    await chatPage.composer()
+    return {
+      clock,
+      server,
+      listings: () => server.sent(LISTING).length,
+      /** The person leaves the tab and the network comes and goes, and they return. */
+      async returnToTab() {
+        for (const state of ['hidden', 'visible'] as const) {
+          Object.defineProperty(document, 'visibilityState', {
+            configurable: true,
+            get: () => state,
+          })
+          await act(async () => {
+            document.dispatchEvent(new Event('visibilitychange'))
+            window.dispatchEvent(new Event('visibilitychange'))
+            if (state === 'visible') {
+              window.dispatchEvent(new Event('focus'))
+              window.dispatchEvent(new Event('offline'))
+              window.dispatchEvent(new Event('online'))
+            }
+          })
+          await clock.pass(15_000, 1_000)
+        }
+      },
+      async leave() {
+        act(() => useActivityView.getState().close())
+        chatPage.leave()
+        Reflect.deleteProperty(document, 'visibilityState')
+        resetWorkspaceRuntimes()
+        await clock.stop()
+        restore()
+        resetSessionBootstrap()
+        window.location.href = cameFrom
+      },
+    }
+  }
+
+  test('one that fails is not asked for again by coming back to the tab; opening the view asks once', async () => {
+    let failing = true
+    const here = await chat((server) => {
+      server.intercept = ({ path }) =>
+        path === LISTING && failing ? hostUnavailable() : undefined
+    })
+    try {
+      const { clock, listings, returnToTab } = here
+      await clock.until(listings, 'the listing')
+      for (let back = 0; back < 5; back += 1) await returnToTab()
+      expect(listings()).toBe(1)
+
+      act(() => useActivityView.getState().openView({ origin: null }))
+      await clock.pass(MINUTE, 1_000)
+      expect(listings()).toBe(2)
+      await returnToTab()
+      expect(listings()).toBe(2)
+
+      // Answered, it goes on being read while it is shown: the rule above is what had stopped it.
+      failing = false
+      act(() => useActivityView.getState().close())
+      act(() => useActivityView.getState().openView({ origin: null }))
+      await clock.pass(MINUTE, 1_000)
+      expect(listings()).toBeGreaterThan(5)
+    } finally {
+      await here.leave()
+    }
+  }, 30_000)
+
+  test('follows the owner of a workspace held on the page: nothing while its host is tried or away, once it is up', async () => {
+    let down = true
+    const here = await chat((server) => {
+      server.open = (workspace) => (down ? hostUnavailable() : opens(workspace))
+    })
+    try {
+      const { clock, listings, returnToTab, server } = here
+      await clock.until(listings, 'the listing')
+      const workspace = await acquireWorkspaceRuntime('project-chat')
+      await clock.until(() => server.opens().length === 1, 'the open')
+      const before = listings()
+      await clock.pass(MINUTE, 1_000)
+      expect(workspace.environment.host).toBe('stopped')
+      for (let back = 0; back < 3; back += 1) await returnToTab()
+      expect(listings()).toBe(before)
+      expect(server.opens()).toHaveLength(ALLOWANCE)
+
+      down = false
+      workspace.environment.retry()
+      await clock.until(() => listings() > before, 'the listing again')
+      workspace.release()
+    } finally {
+      await here.leave()
+    }
+  }, 30_000)
+})

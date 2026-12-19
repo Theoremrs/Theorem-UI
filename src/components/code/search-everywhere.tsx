@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-hotkeys'
 import type { RegisterableHotkey } from '@tanstack/react-hotkeys'
 import { useEffect, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import { usePreparedIntelligence } from '@/components/code/prepared-evidence'
 import {
   Command,
@@ -21,9 +22,10 @@ import {
   CommandList,
   CommandPanel,
 } from '@/components/coss/command'
-import { useFollow } from '@/components/ide/follow'
+import { useFollow, workspaceIdOf } from '@/components/ide/follow'
 import { useActiveProject } from '@/components/shell/projects'
 import { Button } from '@/components/ui/button'
+import { WorkspaceNotice } from '@/components/workbench/workspace-unavailable'
 import { createEverywhere } from '@/lib/workbench/search/everywhere'
 import type {
   Everywhere,
@@ -132,11 +134,14 @@ export function SearchEverywhere({
   projectId,
   providers,
   initialQuery = '',
+  children,
 }: {
   workspaceId: string
   projectId?: string
   providers: EverywhereProvider[]
   initialQuery?: string
+  /** Above the query: what the person should know before they search. */
+  children?: ReactNode
 }) {
   const open = useSearchEverywhere((s) => s.open)
   const setOpen = useSearchEverywhere((s) => s.setOpen)
@@ -215,6 +220,7 @@ export function SearchEverywhere({
         aria-label="Search Everywhere"
         data-search-everywhere=""
       >
+        {children}
         <Command
           mode="none"
           items={groupsOf(items)}
@@ -344,17 +350,20 @@ function ChordControl() {
  */
 export function CodeSearchEverywhere() {
   const { project } = useActiveProject()
-  const { runtime } = useWorkspaceRuntime(project?.projectId)
+  const { runtime, access, retry } = useWorkspaceRuntime(project?.projectId)
   const providers = useEverywhereProviders(runtime?.search)
+  const projectId = runtime?.projectId ?? project?.projectId
   return (
     <>
       <SearchEverywhereChord />
-      {runtime ? (
+      {projectId && (runtime || access) ? (
         <SearchEverywhere
-          workspaceId={runtime.workspaceId}
-          projectId={runtime.projectId}
+          workspaceId={runtime?.workspaceId ?? workspaceIdOf(projectId)}
+          projectId={projectId}
           providers={providers}
-        />
+        >
+          <WorkspaceNotice access={access} retry={retry} />
+        </SearchEverywhere>
       ) : null}
     </>
   )

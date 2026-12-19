@@ -28,6 +28,8 @@ export type Completion<T> = Answers & Outcome<T>
 /** Why the environment cannot serve requests right now. */
 export type UnavailableCause =
   | 'opening'
+  /** The host did not answer, and the session says it is still starting. */
+  | 'starting'
   | 'signed_out'
   | 'forbidden'
   /** The same account holds new workspace authority: this owner stopped, and a new one may open. Nothing was refused. */

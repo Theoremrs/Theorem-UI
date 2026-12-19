@@ -29,6 +29,15 @@ export interface LiveStream {
   readonly aborted: boolean
   /** Sends one event, whether or not the page still listens: a real host does not know. */
   readonly send: (kind: string, data: unknown) => void
+  /** The host goes away with the stream open. */
+  readonly end: () => void
+}
+
+export interface TerminalSocket {
+  readonly url: string
+  closed: boolean
+  /** The host goes away with the socket open. */
+  readonly drop: () => void
 }
 
 type Answer = Response | Promise<Response>
@@ -93,7 +102,7 @@ export const chatOnlySession = (principal: string): FakeSession =>
 export function theoremServer(first: FakeSession | 'signed_out') {
   const tenantId = 'acme'
   const requests: SentRequest[] = []
-  const sockets: { url: string; closed: boolean }[] = []
+  const sockets: TerminalSocket[] = []
   const eventSources: string[] = []
   const lives: LiveStream[] = []
   const threads = new Map<string, unknown[]>()
@@ -474,6 +483,7 @@ export function theoremServer(first: FakeSession | 'signed_out') {
         return signal?.aborted ?? false
       },
       send: (kind, data) => controller.enqueue(frame(kind, data)),
+      end: () => controller.close(),
     })
     return new Response(body, {
       headers: { 'content-type': 'text/event-stream' },
@@ -517,8 +527,24 @@ export function theoremServer(first: FakeSession | 'signed_out') {
       readyState = 0
       constructor(url: string | URL) {
         super()
-        const record = { url: String(url), closed: false }
+        const record: TerminalSocket = {
+          url: String(url),
+          closed: false,
+          drop: () => {
+            record.closed = true
+            this.readyState = 3
+            this.dispatchEvent(new Event('close'))
+          },
+        }
         sockets.push(record)
+        // A host that serves the channel says so once it is connected.
+        queueMicrotask(() => {
+          if (record.closed) return
+          this.readyState = 1
+          this.dispatchEvent(
+            new MessageEvent('message', { data: '{"type":"ready"}' }),
+          )
+        })
         this.close = () => {
           record.closed = true
           this.readyState = 3

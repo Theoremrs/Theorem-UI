@@ -1,8 +1,10 @@
 // SOURCING: none — the app's own Debug panel (components/code/debug-module.tsx), the one Code panel
 // drawn without the compiled workbench surface, mounted as a page mounts a module. It takes the shared
 // workspace runtime, shows its availability messages and keeps its form exactly as it does in the app.
+// A test may mount another surface in its place.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
+import type { ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 // Loaded first, as the app loads it: builtins and the code modules import each other.
 import '@/components/pages/builtins'
@@ -24,8 +26,22 @@ export async function openCodePage(
   {
     panels: first = ['panel'],
     prepare,
+    panel: draw = () => (
+      <DebugModule
+        // Where a panel sits changes when it is moved; which panel it is does not.
+        instanceId="debug"
+        path="debug"
+        settings={{}}
+        inputs={{}}
+        output={() => {}}
+        emit={() => {}}
+        arranging={false}
+      />
+    ),
   }: {
     panels?: string[]
+    /** What each panel is; the Debug panel unless given. */
+    panel?: () => ReactNode
     /** Sets the server up before the page sends anything. */
     prepare?: (server: TheoremServer) => void
   } = {},
@@ -53,16 +69,7 @@ export async function openCodePage(
           <PageRuntimeProvider>
             {names.map((name) => (
               <section key={name} aria-label={name}>
-                <DebugModule
-                  // Where a panel sits changes when it is moved; which panel it is does not.
-                  instanceId="debug"
-                  path="debug"
-                  settings={{}}
-                  inputs={{}}
-                  output={() => {}}
-                  emit={() => {}}
-                  arranging={false}
-                />
+                {draw()}
               </section>
             ))}
           </PageRuntimeProvider>
@@ -75,6 +82,15 @@ export async function openCodePage(
     [...(panel(name)?.querySelectorAll('label') ?? [])]
       .find((candidate) => candidate.textContent.trim() === label)
       ?.querySelector('input')
+
+  const type = (input: HTMLInputElement, value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
 
   await show(...first)
 
@@ -107,16 +123,9 @@ export async function openCodePage(
         button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       })
     },
-    async fill(label: string, value: string, name = first[0]!) {
-      const input = field(label, name)!
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(
-          HTMLInputElement.prototype,
-          'value',
-        )!.set!.call(input, value)
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-      })
-    },
+    type,
+    fill: (label: string, value: string, name = first[0]!) =>
+      type(field(label, name)!, value),
     /** The runtime the panels are on now, held as one more panel would hold it. */
     share: () => acquireWorkspaceRuntime(server.project.projectId),
     /** The page comes to the front, which is when it reads its session again. */

@@ -159,21 +159,26 @@ function mountRatzillaPanel(
       icons: () => {},
       hostEvent: () => {},
     }
-    const handle = loadWasm().then((wasm) => {
-      if (!host.isConnected || !document.getElementById(host.id)) {
-        panelMounts.delete(host)
+    const handle = loadWasm()
+      .then((wasm) => {
+        if (!host.isConnected || !document.getElementById(host.id)) {
+          panelMounts.delete(host)
+          return undefined
+        }
+        return wasm.mount_panel(
+          host.id,
+          kind,
+          initialStateJson,
+          (json: string) => sink.effect(json),
+          (json: string) => sink.semantics(json),
+          (json: string) => sink.icons(json),
+          (json: string) => sink.hostEvent(json),
+        )
+      })
+      .catch((error: unknown) => {
+        console.error(`Could not mount the ${kind} panel`, error)
         return undefined
-      }
-      return wasm.mount_panel(
-        host.id,
-        kind,
-        initialStateJson,
-        (json: string) => sink.effect(json),
-        (json: string) => sink.semantics(json),
-        (json: string) => sink.icons(json),
-        (json: string) => sink.hostEvent(json),
-      )
-    })
+      })
     mounted = { handle, sink }
     panelMounts.set(host, mounted)
   }

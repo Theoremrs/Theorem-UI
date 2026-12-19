@@ -10,12 +10,6 @@ import type {
   RefObject,
 } from 'react'
 import { useActiveProject } from '@/components/shell/projects'
-
-const CabinetView = lazy(() =>
-  import('@/components/cabinet/cabinet-view').then((module) => ({
-    default: module.CabinetView,
-  })),
-)
 import { useShell } from '@/components/shell/shell-state'
 import {
   TerminalAgent,
@@ -27,6 +21,12 @@ import {
 import type { TerminalAction } from './terminal-screen'
 import { useCloseOnOutsideDoubleClick } from './close-on-outside-double-click'
 import { useCabinetExpanded } from './use-cabinet-expanded'
+
+const CabinetView = lazy(() =>
+  import('@/components/cabinet/cabinet-view').then((module) => ({
+    default: module.CabinetView,
+  })),
+)
 
 export { useCabinetExpanded }
 
@@ -248,11 +248,6 @@ export function attachToSideTerminal(
   shell.setSideDrawer('terminal')
 }
 
-/**
- * Whether the cabinet is expanded as drawn: asked for, showing, and on a
- * desktop width. The workspace it covers reads the same answer, so a window
- * narrowed under an expanded cabinet is never left dimmed and inert.
- */
 const HOST_VIEWS = [
   { id: 'outputs', label: 'Gallery' },
   { id: 'terminal', label: 'Terminal' },

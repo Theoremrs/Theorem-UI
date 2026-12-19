@@ -125,7 +125,7 @@ function forgetSessionOnLeave() {
   })
 }
 
-/** Clears cached session bootstrap state (used on sign-out and between isolated unit tests). */
+/** For tests: forgets the session this module read. The product reads it anew with `bootstrap(true)`. */
 export function resetSessionBootstrap(): void {
   bootstrapPromise = undefined
 }

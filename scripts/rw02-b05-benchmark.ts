@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 // RustyWeb 3.0 · RW02 Gate B05 Local Browser Load & Measurement Protocol
 //
-// Executes >= 30 paired headless Playwright Firefox (`firefox-1555` via `playwright-core`)
-// cold and warm loads against a real built Theorem-UI Nitro production server
+// Executes >= 30 paired headless Firefox cold and warm loads (Playwright's own build where it starts,
+// the installed Firefox otherwise; the report names the one that ran) against a real built Theorem-UI Nitro production server
 // (`.output/server/index.mjs`) behind a controlled local reference-broadband edge proxy
 // (`40 ms` RTT = 20 ms upstream + 20 ms downstream propagation, `20 Mbps` shared
 // downstream bandwidth, `5 Mbps` shared upstream bandwidth, standard `gzip` edge
@@ -14,7 +14,10 @@
 //   3. `workspace_requested_unavailable_env`: `/` with docked IDE workbench explicitly requested (`workbench: "side"`)
 //      while optional workspace host returns HTTP 503, plus a full 35-second retry-window verification proving
 //      bounded retries (`1` initial open + `3` shared automatic retries = `4` opens max, `0` `/live` SSE streams,
-//      `0` terminal WebSockets).
+//      `0` terminal WebSockets), after which returning to the tab asks for nothing more. Returning to a
+//      chat-only tab is checked the same way, and one load runs against a host that never answers.
+//
+// Any missed limit, the minimum of 30 pairs included, is named and makes the script exit with 1.
 //
 // Records earliest usable composer (`p50`, `p95`, worst case), first successful message send
 // separately from first model token, HTTP status counts by route, wire & decoded asset bytes,
@@ -27,10 +30,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import * as http2 from 'node:http2'
 import type { AddressInfo } from 'node:net'
-import { arch, cpus, hostname, platform, release, tmpdir, totalmem } from 'node:os'
+import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { firefox } from 'playwright-core'
-import type { Browser, BrowserContext } from 'playwright-core'
+import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { libraryRecord } from '../src/components/artifacts/openui/library'
 import { INTERFACE_RECORDS } from '../src/lib/artifacts/capabilities/records'
 import { sha256Hex } from '../src/lib/blocks/last-run'
@@ -287,8 +290,17 @@ interface AuthorityState {
   terminalInventoryRequests: number
   otherWorkspaceRequests: number
   lastMessageAcceptedAtPerfMs: number | undefined
+  /** The workspace host takes requests and never answers them. */
+  hostHangs?: boolean
   resetCorpus?: () => void
 }
+
+/** Every request a page made of the optional workspace host. */
+const hostRequestsIn = (state: AuthorityState) =>
+  state.workspaceOpens +
+  state.liveStreamRequests +
+  state.terminalInventoryRequests +
+  state.otherWorkspaceRequests
 
 async function startLocalAuthorityServer(state: AuthorityState) {
   const openUiLibrary = await libraryRecord()
@@ -414,6 +426,13 @@ async function startLocalAuthorityServer(state: AuthorityState) {
           state.terminalInventoryRequests += 1
         } else {
           state.otherWorkspaceRequests += 1
+        }
+        if (state.hostHangs) {
+          await new Promise<void>((resolvePromise) =>
+            request.signal.addEventListener('abort', () => resolvePromise(), {
+              once: true,
+            }),
+          )
         }
         return Response.json(
           {
@@ -823,7 +842,7 @@ async function startBuiltTheoremUiServer(apiOrigin: string): Promise<{
   })
 
   let stderrTail = ''
-  child.stderr?.on('data', (chunk: Buffer) => {
+  child.stderr.on('data', (chunk: Buffer) => {
     stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4000)
   })
 
@@ -850,13 +869,14 @@ async function startBuiltTheoremUiServer(apiOrigin: string): Promise<{
     child,
     origin,
     stop: async () => {
-      if (child.exitCode !== null) return
+      const exited = () => child.exitCode !== null
+      if (exited()) return
       child.kill('SIGTERM')
       await Promise.race([
         new Promise<void>((res) => child.once('exit', () => res())),
         sleep(2_000),
       ])
-      if (child.exitCode === null) {
+      if (!exited()) {
         child.kill('SIGKILL')
       }
     },
@@ -944,10 +964,10 @@ async function startBroadbandEdgeProxy(
       void (async () => {
         try {
           const startedAt = performance.now()
-          const rawUrl = req.url ?? '/'
+          const rawUrl = req.url
           const incomingUrl = new URL(rawUrl, 'https://127.0.0.1')
           const { pathname, search } = incomingUrl
-          const method = req.method ?? 'GET'
+          const { method } = req
           const hasBody = method !== 'GET' && method !== 'HEAD'
           const chunks: Buffer[] = []
           if (hasBody) {
@@ -1017,7 +1037,7 @@ async function startBroadbandEdgeProxy(
             let totalSseBytes = 0
             const reader = upstream.body.getReader()
             try {
-              while (true) {
+              for (;;) {
                 const { done, value } = await reader.read()
                 if (done) break
                 totalSseBytes += value.byteLength
@@ -1482,6 +1502,67 @@ async function runColdWarmPair(params: {
   }
 }
 
+const TAB_RETURNS = 5
+
+/** Hides and shows the tab, as a person who leaves it and comes back does. */
+async function returnToTab(page: Page) {
+  for (let back = 0; back < TAB_RETURNS; back += 1) {
+    await page.evaluate(() => {
+      const become = (state: 'hidden' | 'visible') => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          get: () => state,
+        })
+        document.dispatchEvent(
+          new Event('visibilitychange', { bubbles: true }),
+        )
+      }
+      become('hidden')
+      window.dispatchEvent(new Event('blur'))
+      become('visible')
+      window.dispatchEvent(new Event('focus'))
+    })
+    await sleep(500)
+  }
+}
+
+/** A chat-only page whose workspace host is down is left and returned to: it asks the host for nothing. */
+async function runChatOnlyTabReturnCheck(params: {
+  browser: Browser
+  edgeOrigin: string
+  authorityState: AuthorityState
+  resetLinkClocks: () => void
+}) {
+  const { authorityState: state } = params
+  const context = await params.browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    ignoreHTTPSErrors: true,
+  })
+  try {
+    state.resetCorpus?.()
+    state.condition = 'chat_only_unavailable_env'
+    params.resetLinkClocks()
+    const before = hostRequestsIn(state)
+    const page = await context.newPage()
+    await page.goto(`${params.edgeOrigin}/`, {
+      waitUntil: 'commit',
+      timeout: 30_000,
+    })
+    await page
+      .getByRole('textbox', { name: 'Message input' })
+      .first()
+      .waitFor({ state: 'visible', timeout: 30_000 })
+    await returnToTab(page)
+    await page.close()
+    return {
+      tabReturns: TAB_RETURNS,
+      optionalHostRequests: hostRequestsIn(state) - before,
+    }
+  } finally {
+    await context.close().catch(() => undefined)
+  }
+}
+
 async function runFullRetryWindowVerification(params: {
   browser: Browser
   edgeOrigin: string
@@ -1537,16 +1618,23 @@ async function runFullRetryWindowVerification(params: {
     // Dwell 32 seconds in the foreground to verify 1 initial open + <= 3 shared automatic retries, then full stop.
     await sleep(32_000)
     const elapsedMs = round2(performance.now() - startedAt)
+    const workspaceOpensObserved = params.authorityState.workspaceOpens
+    // The tries have ended. Coming back to the tab is not a reason to start again.
+    const beforeReturns = hostRequestsIn(params.authorityState)
+    await returnToTab(page)
+    const requestsAfterTabReturns =
+      hostRequestsIn(params.authorityState) - beforeReturns
     await page.close()
 
     return {
       dwellMs: elapsedMs,
-      workspaceOpensObserved: params.authorityState.workspaceOpens,
+      workspaceOpensObserved,
+      tabReturns: TAB_RETURNS,
+      requestsAfterTabReturns,
       liveStreamRequestsObserved: params.authorityState.liveStreamRequests,
       terminalWebSocketAttemptsObserved: wsUpgradeAttempts,
       boundedWithinFourTotalAttempts:
-        params.authorityState.workspaceOpens >= 1 &&
-        params.authorityState.workspaceOpens <= 4,
+        workspaceOpensObserved >= 1 && workspaceOpensObserved <= 4,
       zeroStreamsOnFailedOpens:
         params.authorityState.liveStreamRequests === 0 &&
         wsUpgradeAttempts === 0,
@@ -1826,6 +1914,24 @@ async function main() {
       activeTraces,
       resetLinkClocks: edgeProxy.resetLinkClocks,
     })
+    const chatOnlyTabReturnCheck = await runChatOnlyTabReturnCheck({
+      browser,
+      edgeOrigin: edgeProxy.origin,
+      authorityState,
+      resetLinkClocks: edgeProxy.resetLinkClocks,
+    })
+    authorityState.hostHangs = true
+    const hangingHost = await runColdWarmPair({
+      browser,
+      edgeOrigin: edgeProxy.origin,
+      pairIndex: pairs + 1,
+      condition: 'workspace_requested_unavailable_env',
+      authorityState,
+      activeTraces,
+      resetLinkClocks: edgeProxy.resetLinkClocks,
+      uiPid: uiServer.child.pid,
+    })
+    authorityState.hostHangs = false
 
     const disabledCold = summarizeConditionGroup(
       samples,
@@ -1896,14 +2002,23 @@ async function main() {
       boundedRetriesWhenWorkspaceRequested:
         boundedRetryWindowCheck.boundedWithinFourTotalAttempts &&
         boundedRetryWindowCheck.zeroStreamsOnFailedOpens,
+      nothingMoreAskedOnTabReturn:
+        boundedRetryWindowCheck.requestsAfterTabReturns === 0 &&
+        chatOnlyTabReturnCheck.optionalHostRequests === 0,
+      chatUsableWhileWorkspaceHostHangs:
+        hangingHost.cold.usableComposerMs <= 2_500 &&
+        hangingHost.warm.usableComposerMs <= 1_500,
       firstSendSeparatedFromFirstModelToken:
         chatUnavailableCold.firstModelTokenFromSendMs.p50 >=
         chatUnavailableCold.firstSuccessfulSendMs.p50 + 80,
       zeroMemoryLimitFailuresInLocalSuite:
         memoryLimitFailures.pageErrors === 0 &&
         memoryLimitFailures.serverErrorResponses === 0,
-      liveCloudflareWorkerEdgeMemoryTelemetryCaptured: false,
     }
+    const missed = Object.entries(localBroadbandGates)
+      .filter(([, met]) => !met)
+      .map(([name]) => name)
+    const browserName = `Firefox ${browserVersion}`
 
     const report = {
       format: 'rustyweb.rw02-b05-measurements/1',
@@ -1913,11 +2028,10 @@ async function main() {
       recordedAt: new Date().toISOString(),
       frozenEnvironment: {
         browserEngine: 'firefox',
-        browserBuild: `Firefox ${browserVersion} (${browserChannel})`,
+        browserBuild: `${browserName} (${browserChannel})`,
         browserExecutablePath: executablePath,
         viewport: { width: 1440, height: 900 },
         hostPlatform: `${platform()} ${release()} (${arch()})`,
-        hostIdentifier: hostname(),
         cpuModel: cpus()[0]?.model ?? 'unknown',
         cpuLogicalCores: cpus().length,
         hostTotalMemoryBytes: totalmem(),
@@ -1937,6 +2051,11 @@ async function main() {
           warm: addedWarmP95Ms,
         },
         chatOnlyOptionalHostRequestCount: chatOnlyOptionalHostRequests,
+        chatOnlyTabReturnCheck,
+        hangingHostUsableComposerMs: {
+          cold: hangingHost.cold.usableComposerMs,
+          warm: hangingHost.warm.usableComposerMs,
+        },
         conditions: {
           workspace_disabled: {
             cold: disabledCold,
@@ -1954,19 +2073,14 @@ async function main() {
         },
       },
       gateEvaluation: {
-        localClientAndDirectRouteGatesPass:
-          localBroadbandGates.coldP95Within2500Ms &&
-          localBroadbandGates.warmP95Within1500Ms &&
-          localBroadbandGates.addedColdP95FromUnavailableEnvWithin150Ms &&
-          localBroadbandGates.addedWarmP95FromUnavailableEnvWithin150Ms &&
-          localBroadbandGates.zeroOptionalHostTrafficOnChatOnlyLoads &&
-          localBroadbandGates.boundedRetriesWhenWorkspaceRequested &&
-          localBroadbandGates.firstSendSeparatedFromFirstModelToken &&
-          localBroadbandGates.zeroMemoryLimitFailuresInLocalSuite,
-        checks: localBroadbandGates,
+        localClientAndDirectRouteGatesPass: missed.length === 0,
+        missed,
+        checks: {
+          ...localBroadbandGates,
+          liveCloudflareWorkerEdgeMemoryTelemetryCaptured: false,
+        },
         edgeMemoryGateStatus: 'open_missing_live_cloudflare_worker_telemetry',
-        edgeMemoryGateNote:
-          'Local Theorem-UI Nitro production build, local controlled 40 ms RTT / 20 Mbps down / 5 Mbps up broadband proxy, and Firefox 1555 client traces completed with zero memory-limit failures and zero chat-only optional-host retry traffic. Per ACCEPTANCE.md ("Missing edge telemetry leaves the memory gate open."), live deployed Cloudflare Worker peak edge memory telemetry on theorem.rs / api.theorem.rs requires staging/production Cloudflare Workers analytics/tail instrumentation and was not fabricated locally.',
+        edgeMemoryGateNote: `${samples.length} loads of the local production build in ${browserName}: ${memoryLimitFailures.pageErrors} page errors naming memory, ${memoryLimitFailures.serverErrorResponses} 5xx answers from the UI server, and ${chatOnlyOptionalHostRequests} requests to the optional host on chat-only loads. Peak memory at the deployed Cloudflare Worker was not measured, and per ACCEPTANCE.md ("Missing edge telemetry leaves the memory gate open.") that gate stays open.`,
       },
       samples,
     }
@@ -2009,12 +2123,17 @@ async function main() {
           addedWarmP95Ms,
           chatOnlyOptionalHostRequests,
           boundedRetryWindowCheck,
+          chatOnlyTabReturnCheck,
           checks: localBroadbandGates,
         },
         null,
         2,
       ),
     )
+    if (missed.length > 0) {
+      console.error(`[rw02-b05] missed: ${missed.join(', ')}`)
+      process.exitCode = 1
+    }
   } finally {
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, test } from 'bun:test'
 import { terminalHost } from './host'
 import { TerminalSession } from './session'
 import { createTerminalStream } from './stream'
@@ -248,6 +248,45 @@ describe('persistent pipelined WebSocket terminal stream', () => {
     expect(r.httpInputs).toHaveLength(1)
     expect(r.httpInputs[0]).toMatchObject({ bytes: 'y', input_id: 'k2' })
     r.stream.close()
+  })
+
+  test('a dropped channel tells its owner once and stays down until it is enabled again', () => {
+    jest.useFakeTimers()
+    try {
+      const sockets: MockSocket[] = []
+      let drops = 0
+      const stream = createTerminalStream({
+        workspaceId: 'ws-1',
+        autoConnect: false,
+        onDropped: () => (drops += 1),
+        socketFactory: () => {
+          const socket = new MockSocket()
+          sockets.push(socket)
+          return socket as unknown as WebSocket
+        },
+      })
+      expect(sockets).toHaveLength(0)
+      stream.enable()
+      sockets[0]!.open()
+      expect(stream.isOpen()).toBe(true)
+
+      sockets[0]!.drop()
+      jest.advanceTimersByTime(60 * 60_000)
+      expect(drops).toBe(1)
+      expect(sockets).toHaveLength(1)
+
+      stream.enable()
+      sockets[1]!.open()
+      expect(stream.isOpen()).toBe(true)
+
+      // Closing it is not losing it.
+      stream.close()
+      stream.enable()
+      expect(drops).toBe(1)
+      expect(sockets).toHaveLength(2)
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   test('preserves typed host refusals such as stale_epoch over WebSocket', async () => {

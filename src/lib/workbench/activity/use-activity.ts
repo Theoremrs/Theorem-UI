@@ -1,12 +1,12 @@
 // SOURCING: @tanstack/react-query through lib/theorem/organization (useOrganization: every thread's running state) and React's useSyncExternalStore over the workspace's lent owners (./sources). The inventory and arrangement rules are ./inventory and ./arrangement.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { workspaceIdOf } from '@/components/ide/follow'
 import { bootstrap } from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 import { useOrganization } from '@/lib/theorem/organization'
+import { workspaceHosts } from '../environment/host-owner'
 import { readEnvironmentReadiness } from '../environment/readiness'
-import { statusOf } from '../environment/result'
 import { useActivityView } from './arrangement'
 import { buildInventory } from './inventory'
 import type {
@@ -77,30 +77,35 @@ export function useActivity(projectId: string) {
     retry: false,
     enabled: !source && Boolean(projectId),
   })
+  const workspaceId = workspaceIdOf(projectId)
+  const host = useSyncExternalStore(
+    workspaceHosts.subscribe,
+    () => workspaceHosts.stateOf(workspaceId),
+    () => undefined,
+  )
+  // While something on this page holds the workspace, its owner says when its host may be asked.
+  const hostMayBeAsked = host === undefined || host === 'up'
   const canProbeOwnerTerminals = useMemo(() => {
-    if (source || !projectId) return false
-    if (sessionBootstrap.isPending) return false
-    if (sessionBootstrap.isError) {
-      // Standalone unit-test fixtures that do not stub `/api/chat/v1/bootstrap` return 404;
-      // allow at most 1 bounded terminal probe, while signed-out (401/403) or down (5xx) suppresses it.
-      return statusOf(sessionBootstrap.error) === 404
-    }
+    if (source || !projectId || !hostMayBeAsked) return false
+    if (!sessionBootstrap.isSuccess) return false
     const readiness = readEnvironmentReadiness(sessionBootstrap.data)
-    // On RW02 servers, probe owner terminals only when an optional workspace host is configured & ready.
-    // On legacy servers without `environment` readiness metadata, allow one bounded probe.
+    // A server that reports readiness is asked only once its workspace host is ready. One from before
+    // that report is asked, and a failure ends it.
     return readiness === undefined || readiness.status === 'ready'
   }, [
+    hostMayBeAsked,
     projectId,
     sessionBootstrap.data,
-    sessionBootstrap.error,
-    sessionBootstrap.isError,
-    sessionBootstrap.isPending,
+    sessionBootstrap.isSuccess,
     source,
   ])
+  const terminalsKey = useMemo(
+    () => ['workbench', 'terminal-inventory', projectId],
+    [projectId],
+  )
   const ownerTerminals = useQuery({
-    queryKey: ['workbench', 'terminal-inventory', projectId],
+    queryKey: terminalsKey,
     queryFn: async ({ signal }) => {
-      const workspace = workspaceIdOf(projectId)
       const timeoutSignal =
         typeof AbortSignal.timeout === 'function'
           ? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
@@ -115,12 +120,12 @@ export function useActivity(projectId: string) {
         }[]
         adoption: { state: string }
       }>(
-        `/api/environment/v1/workspaces/${encodeURIComponent(workspace)}/terminals`,
+        `/api/environment/v1/workspaces/${encodeURIComponent(workspaceId)}/terminals`,
         { signal: timeoutSignal },
       )
       return {
         rows: listed.sessions.map((row) => ({
-          workspace,
+          workspace: workspaceId,
           session: row.session,
           label:
             row.name ?? (row.backend === 'herdr' ? 'Herdr terminal' : 'Shell'),
@@ -131,13 +136,25 @@ export function useActivity(projectId: string) {
       }
     },
     enabled: canProbeOwnerTerminals,
+    // One failed listing ends them (`B01`, `B03`, `B05`): coming back to the tab or the network, or a
+    // panel mounting, does not ask again. The host coming up does, and so does opening the view.
     retry: false,
-    // Stop polling immediately if the optional host is absent/unreachable so chat-only sessions never emit 503 loops (`B01`, `B05`).
+    retryOnMount: false,
+    refetchOnMount: (query) => query.state.status !== 'error',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     refetchInterval: (query) =>
       canProbeOwnerTerminals && query.state.status !== 'error'
         ? listInterval
         : false,
   })
+  const client = useQueryClient()
+  const { refetch: listAgain } = ownerTerminals
+  useEffect(() => {
+    if (!open || !canProbeOwnerTerminals) return
+    if (client.getQueryState(terminalsKey)?.status !== 'error') return
+    void listAgain({ cancelRefetch: false })
+  }, [canProbeOwnerTerminals, client, listAgain, open, terminalsKey])
   // The listing belongs to the source that produced it. A different project's source
   // reads as unlisted until it replies.
   const [listing, setListing] = useState<{
@@ -154,15 +171,19 @@ export function useActivity(projectId: string) {
     // reply never rolls the listing back.
     let started = 0
     let landed = 0
+    let failed = false
     const read = async () => {
       const mine = ++started
       const sideChats = source.sideChats?.()
       let terminals: TerminalRow[] | undefined
-      try {
-        terminals = await source.terminals?.()
-      } catch {
-        // A failed listing leaves terminals unlisted, which the inventory names as a gap.
-        terminals = undefined
+      if (hostMayBeAsked && !failed) {
+        try {
+          terminals = await source.terminals?.()
+        } catch {
+          // A failed listing leaves terminals unlisted, which the inventory names as a gap. They are
+          // asked for again once the host comes back up, or the view is opened or closed.
+          failed = true
+        }
       }
       if (!live || mine < landed) return
       landed = mine
@@ -174,7 +195,7 @@ export function useActivity(projectId: string) {
       live = false
       clearInterval(timer)
     }
-  }, [listInterval, source])
+  }, [hostMayBeAsked, listInterval, source])
 
   const current = listing?.source === source ? listing : undefined
   const terminals =

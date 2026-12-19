@@ -22,8 +22,8 @@ export interface TerminalStreamTransport {
   canPipeline: () => boolean
   /** True when the persistent channel is open (even if momentarily at window capacity). */
   isOpen: () => boolean
-  /** Enable and connect the persistent channel once workspace open has succeeded (`RW02` `B02`). */
-  enable?: () => void
+  /** Connect the persistent channel, once the workspace is open and whenever its host is back (`RW02`). */
+  enable: () => void
   input: (
     request: StreamInputRequest & InputBody & WriteClaim,
   ) => Promise<InputReply>
@@ -85,6 +85,11 @@ export interface TerminalStreamOptions {
    * successful workspace open (`RW02` `B02`). Defaults to `true` for direct transport tests.
    */
   autoConnect?: boolean
+  /**
+   * The channel ended unplanned. It stays down until `enable()` is called: whoever owns the host
+   * decides when that is.
+   */
+  onDropped?: () => void
 }
 
 const DEFAULT_MAX_IN_FLIGHT = 16
@@ -112,8 +117,6 @@ export function createTerminalStream(
   let inFlightBytes = 0
   let closed = false
   let enabled = options.autoConnect ?? true
-  let reconnectTimer: ReturnType<typeof setTimeout> | undefined
-  let backoffMs = 500
   const pending = new Map<number, PendingEntry>()
 
   const failPending = (reason: string) => {
@@ -125,16 +128,6 @@ export function createTerminalStream(
       // failure, so the session never blindly replays input that may have landed.
       entry.reject(new Error(reason))
     }
-  }
-
-  const scheduleReconnect = () => {
-    if (closed || !enabled || reconnectTimer !== undefined) return
-    const delay = backoffMs
-    backoffMs = Math.min(backoffMs * 2, 10_000)
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = undefined
-      connect()
-    }, delay)
   }
 
   const connect = () => {
@@ -178,7 +171,6 @@ export function createTerminalStream(
         if (kind === 'ready') {
           ready = true
           unreadyCloses = 0
-          backoffMs = 500
           return
         }
         if (
@@ -219,14 +211,14 @@ export function createTerminalStream(
             return
           }
         }
-        scheduleReconnect()
+        options.onDropped?.()
       }
       ws.addEventListener('close', onDrop)
       ws.addEventListener('error', onDrop)
     } catch {
       socket = undefined
       ready = false
-      scheduleReconnect()
+      options.onDropped?.()
     }
   }
 
@@ -249,7 +241,6 @@ export function createTerminalStream(
     byteCost: number,
   ): Promise<T> => {
     if (!isOpen() || !socket) {
-      connect()
       return Promise.reject(new Error('Terminal stream is not open'))
     }
     const id = ++seq
@@ -300,10 +291,6 @@ export function createTerminalStream(
     },
     close() {
       closed = true
-      if (reconnectTimer !== undefined) {
-        clearTimeout(reconnectTimer)
-        reconnectTimer = undefined
-      }
       const ws = socket
       socket = undefined
       failPending('The terminal stream was closed')

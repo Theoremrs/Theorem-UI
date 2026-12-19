@@ -15,14 +15,15 @@ export type Send = (
 ) => Promise<Response>
 
 /** The host's refusal of a request for a workspace it has not opened since it started. */
+export const NOT_OPEN = 'workspace_not_open'
+
 async function isNotOpen(response: Response): Promise<boolean> {
   if (response.status !== 404) {
     return false
   }
   try {
     return (
-      ((await response.clone().json()) as { code?: unknown }).code ===
-      'workspace_not_open'
+      ((await response.clone().json()) as { code?: unknown }).code === NOT_OPEN
     )
   } catch {
     return false
@@ -131,80 +132,6 @@ export function isolateResyncListeners<TResync>(
     })
 }
 
-/** How opening the workspace stands: trying, open, or failed and waiting `retryInMs` to try again. */
-export type OpeningState =
-  | { state: 'opening' }
-  | { state: 'open' }
-  | {
-      state: 'failed'
-      error: string
-      retryInMs: number
-      permanent?: boolean
-      manualRetryRequired?: boolean
-    }
-
-export interface Opening {
-  /** Resolves once an attempt succeeds; never resolves on failure or disposal. */
-  readonly ready: Promise<void>
-  /** True when no automatic retry timer is pending or paused in the background. */
-  readonly idle: boolean
-  /** Try again now instead of waiting out a delay, or start a fresh manual retry cycle. */
-  retryNow: () => void
-  /** Cancel pending timers, background listeners, in-flight attempt signals, and retained callbacks. */
-  dispose: () => void
-}
-
-/** RW02 B03: 1 initial open + at most 3 shared automatic retries within 30 seconds in the foreground. */
-export const MAX_AUTOMATIC_RETRIES = 3
-export const AUTOMATIC_RETRY_WINDOW_MS = 30_000
-export const DEFAULT_BOUNDED_RETRY_DELAYS = [1000, 2500, 6000]
-export const RETRY_DELAYS = DEFAULT_BOUNDED_RETRY_DELAYS
-
-export interface RetryClock {
-  now: () => number
-  setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
-  clearTimeout: (id: ReturnType<typeof setTimeout>) => void
-  random?: () => number
-}
-
-export interface VisibilityMonitor {
-  isHidden: () => boolean
-  subscribe: (onChange: (hidden: boolean) => void) => () => void
-}
-
-export interface OpenUntilReadyOptions {
-  delays?: readonly number[]
-  maxRetries?: number
-  retryWindowMs?: number
-  jitterRatio?: number
-  isPermanent?: (error: unknown) => boolean
-  clock?: RetryClock
-  visibility?: VisibilityMonitor
-}
-
-const DEFAULT_CLOCK: RetryClock = {
-  now: () => Date.now(),
-  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
-  clearTimeout: (id) => globalThis.clearTimeout(id),
-  random: () => Math.random(),
-}
-
-const DEFAULT_VISIBILITY: VisibilityMonitor = {
-  isHidden: () =>
-    typeof document !== 'undefined' && document.visibilityState === 'hidden',
-  subscribe: (onChange) => {
-    if (
-      typeof document === 'undefined' ||
-      typeof document.addEventListener !== 'function'
-    ) {
-      return () => {}
-    }
-    const handler = () => onChange(document.visibilityState === 'hidden')
-    document.addEventListener('visibilitychange', handler)
-    return () => document.removeEventListener('visibilitychange', handler)
-  },
-}
-
 export function statusOf(error: unknown): number | undefined {
   if (!error || typeof error !== 'object') return undefined
   const record = error as { statusCode?: unknown; status?: unknown }
@@ -249,6 +176,8 @@ export function isPermanentOpenFailure(error: unknown): boolean {
     return true
   }
   const code = codeOf(error)
+  // The host is there and only lost the workspace, so opening it again is the answer.
+  if (code === NOT_OPEN) return false
   if (code && PERMANENT_FAILURE_CODES.has(code)) return true
   const status = statusOf(error)
   if (status === 401 || status === 403 || status === 404 || status === 501) {
@@ -387,11 +316,15 @@ function wordsIn(value: unknown, depth = 0): string | undefined {
   return wordsIn(record.body, depth + 1)
 }
 
-/** An SDK error's message is its own words, then `Status code:` and `Body:` lines that dump the raw response. Only the words stay. */
+/**
+ * An SDK error's message is its own words, then `Status code:` and `Body:` lines that dump the raw
+ * response. Only the words stay, and the error's class name (`NotFoundError`) is not one of them.
+ */
 function ownWords(message: string): string {
   const lines = message.split('\n')
   const dump = lines.findIndex((line) => /^(Status code|Body):/.test(line))
-  return (dump === -1 ? lines : lines.slice(0, dump)).join(' ').trim()
+  const words = (dump === -1 ? lines : lines.slice(0, dump)).join(' ').trim()
+  return /^\w*Error$/.test(words) ? '' : words
 }
 
 /**
@@ -426,292 +359,4 @@ export function reason(error: unknown): string {
       .join(' ')
       .trim()
   return readable(text)
-}
-
-/**
- * Opens the workspace with bounded foreground retries (`RW02` `B02`/`B03`):
- * - 1 initial open + at most 3 automatic retries within 30 seconds of foreground time.
- * - Permanent failures (`401`, `403`, `404`, `501`, `unconfigured`) stop after 1 attempt with 0 timers.
- * - Respects `Retry-After`; if `Retry-After` exceeds the remaining 30-second foreground window, stops automatic retries.
- * - Pauses retry timers while hidden (`visibilitychange`) and resumes cleanly within budget when foregrounded.
- * - Supports explicit manual `retryNow()` and cancels timers, listeners, and in-flight requests on `dispose()`.
- */
-export function openUntilReady(
-  attempt: (signal?: AbortSignal) => Promise<void>,
-  report: (state: OpeningState) => void,
-  optionsOrDelays?: readonly number[] | OpenUntilReadyOptions,
-): Opening {
-  const explicitArray = Array.isArray(optionsOrDelays)
-  const opts: OpenUntilReadyOptions = explicitArray
-    ? { delays: optionsOrDelays }
-    : ((optionsOrDelays as OpenUntilReadyOptions | undefined) ?? {})
-  const delays =
-    opts.delays && opts.delays.length > 0
-      ? opts.delays
-      : DEFAULT_BOUNDED_RETRY_DELAYS
-  const maxRetries = opts.maxRetries ?? MAX_AUTOMATIC_RETRIES
-  const jitterRatio = opts.jitterRatio ?? (opts.delays ? 0 : 0.2)
-  const explicitDelaySum = explicitArray
-    ? delays
-        .slice(0, maxRetries)
-        .reduce((sum, value) => sum + Math.max(0, value), 0)
-    : 0
-  const retryWindowMs =
-    opts.retryWindowMs ??
-    (explicitArray
-      ? Math.max(AUTOMATIC_RETRY_WINDOW_MS, explicitDelaySum + 5_000)
-      : AUTOMATIC_RETRY_WINDOW_MS)
-  const isPermanent = opts.isPermanent ?? isPermanentOpenFailure
-  const clock = opts.clock ?? DEFAULT_CLOCK
-  const visibility = opts.visibility ?? DEFAULT_VISIBILITY
-
-  let disposed = false
-  let opened = false
-  let idle = false
-  let runGeneration = 0
-  let inFlightController: AbortController | undefined
-  let activeTimer: ReturnType<typeof setTimeout> | undefined
-  let unsubscribeVisibility: (() => void) | undefined
-  let cancelBackoff: (() => void) | undefined
-
-  let readyResolvers: Array<() => void> = []
-  const ready = new Promise<void>((resolve) => {
-    readyResolvers.push(resolve)
-  })
-
-  function waitForegroundBackoff(
-    initialWaitMs: number,
-    generation: number,
-    recordSpentAndRemainingWindow: (spentMs: number) => number,
-  ): Promise<boolean> {
-    return new Promise<boolean>((resolve) => {
-      let remainingWaitMs = initialWaitMs
-      let timerStartedAt: number | undefined
-      let settled = false
-
-      const cleanup = () => {
-        if (activeTimer !== undefined) {
-          clock.clearTimeout(activeTimer)
-          activeTimer = undefined
-        }
-        if (unsubscribeVisibility) {
-          unsubscribeVisibility()
-          unsubscribeVisibility = undefined
-        }
-        cancelBackoff = undefined
-      }
-
-      const finish = (proceed: boolean) => {
-        if (settled) return
-        settled = true
-        cleanup()
-        resolve(proceed)
-      }
-
-      cancelBackoff = () => finish(false)
-
-      const armTimer = () => {
-        if (settled || disposed || generation !== runGeneration) {
-          finish(false)
-          return
-        }
-        const remWindow = recordSpentAndRemainingWindow(0)
-        if (remWindow <= 0 || remainingWaitMs > remWindow) {
-          finish(false)
-          return
-        }
-        timerStartedAt = clock.now()
-        activeTimer = clock.setTimeout(() => {
-          activeTimer = undefined
-          const spent =
-            timerStartedAt !== undefined
-              ? Math.max(0, clock.now() - timerStartedAt)
-              : remainingWaitMs
-          timerStartedAt = undefined
-          recordSpentAndRemainingWindow(spent)
-          finish(true)
-        }, remainingWaitMs)
-      }
-
-      const pauseTimer = () => {
-        if (activeTimer !== undefined) {
-          clock.clearTimeout(activeTimer)
-          activeTimer = undefined
-        }
-        if (timerStartedAt !== undefined) {
-          const spent = Math.max(0, clock.now() - timerStartedAt)
-          timerStartedAt = undefined
-          remainingWaitMs = Math.max(0, remainingWaitMs - spent)
-          recordSpentAndRemainingWindow(spent)
-        }
-      }
-
-      unsubscribeVisibility = visibility.subscribe((hidden) => {
-        if (settled || disposed || generation !== runGeneration) return
-        if (hidden) {
-          pauseTimer()
-        } else if (activeTimer === undefined) {
-          armTimer()
-        }
-      })
-
-      if (!visibility.isHidden()) {
-        armTimer()
-      }
-    })
-  }
-
-  function startCycle() {
-    if (disposed || opened) return
-    const generation = ++runGeneration
-    idle = false
-    let autoRetriesUsed = 0
-    let foregroundElapsedMs = 0
-
-    void (async () => {
-      while (!disposed && !opened && generation === runGeneration) {
-        const controller = new AbortController()
-        inFlightController = controller
-        const attemptStartedAt = clock.now()
-        const startedHidden = visibility.isHidden()
-        report({ state: 'opening' })
-        try {
-          await attempt(controller.signal)
-          if (
-            disposed ||
-            generation !== runGeneration ||
-            controller.signal.aborted
-          ) {
-            return
-          }
-          inFlightController = undefined
-          opened = true
-          idle = true
-          report({ state: 'open' })
-          const resolvers = readyResolvers
-          readyResolvers = []
-          for (const resolve of resolvers) resolve()
-          return
-        } catch (error) {
-          if (inFlightController === controller) {
-            inFlightController = undefined
-          }
-          if (
-            disposed ||
-            generation !== runGeneration ||
-            controller.signal.aborted
-          ) {
-            return
-          }
-          if (!startedHidden && !visibility.isHidden()) {
-            foregroundElapsedMs += Math.max(0, clock.now() - attemptStartedAt)
-          }
-          const errText = reason(error)
-          if (isPermanent(error)) {
-            idle = true
-            report({
-              state: 'failed',
-              error: errText,
-              retryInMs: 0,
-              permanent: true,
-              manualRetryRequired: true,
-            })
-            return
-          }
-          if (autoRetriesUsed >= maxRetries) {
-            idle = true
-            report({
-              state: 'failed',
-              error: errText,
-              retryInMs: 0,
-              manualRetryRequired: true,
-            })
-            return
-          }
-
-          const remainingWindowMs = retryWindowMs - foregroundElapsedMs
-          const hintedMs = parseRetryAfterMs(error, clock.now())
-          let waitMs: number
-          if (hintedMs !== undefined) {
-            if (remainingWindowMs <= 0 || hintedMs > remainingWindowMs) {
-              idle = true
-              report({
-                state: 'failed',
-                error: errText,
-                retryInMs: 0,
-                manualRetryRequired: true,
-              })
-              return
-            }
-            waitMs = hintedMs
-          } else {
-            const base =
-              delays[Math.min(autoRetriesUsed, delays.length - 1)] ?? 1_000
-            const rand = clock.random ? clock.random() : Math.random()
-            const factor =
-              jitterRatio > 0 ? 1 + (rand * 2 - 1) * jitterRatio : 1
-            waitMs = Math.max(0, Math.round(base * factor))
-            if (remainingWindowMs <= 0 || waitMs > remainingWindowMs) {
-              idle = true
-              report({
-                state: 'failed',
-                error: errText,
-                retryInMs: 0,
-                manualRetryRequired: true,
-              })
-              return
-            }
-          }
-
-          autoRetriesUsed += 1
-          report({ state: 'failed', error: errText, retryInMs: waitMs })
-
-          const proceed = await waitForegroundBackoff(
-            waitMs,
-            generation,
-            (spentMs) => {
-              foregroundElapsedMs += spentMs
-              return retryWindowMs - foregroundElapsedMs
-            },
-          )
-          if (!proceed || disposed || generation !== runGeneration) {
-            if (!disposed && generation === runGeneration && !proceed) {
-              idle = true
-              report({
-                state: 'failed',
-                error: errText,
-                retryInMs: 0,
-                manualRetryRequired: true,
-              })
-            }
-            return
-          }
-        }
-      }
-    })()
-  }
-
-  startCycle()
-
-  return {
-    ready,
-    get idle() {
-      return idle
-    },
-    retryNow() {
-      if (disposed || opened || inFlightController !== undefined) return
-      cancelBackoff?.()
-      startCycle()
-    },
-    dispose() {
-      if (disposed) return
-      disposed = true
-      runGeneration += 1
-      idle = true
-      cancelBackoff?.()
-      inFlightController?.abort()
-      inFlightController = undefined
-      readyResolvers = []
-    },
-  }
 }
