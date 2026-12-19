@@ -125,6 +125,7 @@ import { EmptyTrashButton } from './history/confirm-removal'
 import { ExportMarkdownButton, notePath } from './io/export-actions'
 import { useMarkdownExport } from '@/lib/theorem/notes-index/io'
 import { useNotePaths, useNotesVault } from '@/lib/theorem/notes-index/paths'
+import { useWorkspaces } from '@/lib/workspace/workspaces'
 import { ImportDialog } from './io/import-dialog'
 import { useNotesWorkspace } from './notes-workspace-state'
 import { useRecordAudio } from './media/record-audio'
@@ -393,7 +394,9 @@ function MarkedNotes({ order }: { order: NoteOrder }) {
   const library = useNoteLibrary('', 'notes', order)
   const collections = useCollections(registry)
   const refs = useSelection((s) => s.refs)
-  const paths = useNotePaths(useNotesVault())
+  const vault = useNotesVault()
+  const { vaultAbsence, vaultError } = useWorkspaces()
+  const paths = useNotePaths(vault)
   const entries = useMemo(
     () =>
       registry.native.page
@@ -407,7 +410,12 @@ function MarkedNotes({ order }: { order: NoteOrder }) {
         : [],
     [library.data, registry],
   )
-  // The marked notes, each under its Files path so the export keeps its folders.
+  // The marked notes, each under its Files path so the export keeps its
+  // folders. A note is taken to be at the top only once the listing has come
+  // without it, or the account has no vault to list.
+  const filed = vault
+    ? paths.current
+    : vaultAbsence !== undefined && vaultAbsence !== 'failed'
   const exported = (library.data ?? [])
     .filter((note) => refs.has(note.opens))
     .map(
@@ -425,7 +433,8 @@ function MarkedNotes({ order }: { order: NoteOrder }) {
           <ExportMarkdownButton
             label="Export"
             filename="notes.zip"
-            scope={{ paths: exported }}
+            scope={filed ? { paths: exported } : undefined}
+            scopeError={vault ? paths.error : vaultError}
           />
         )}
       </SelectionBar>

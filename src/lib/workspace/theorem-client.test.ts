@@ -1,7 +1,12 @@
 // SOURCING: bun:test over getTheoremVault with window.fetch stubbed, so the
 // SDK's Files API call meets each refusal the backend can give.
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
-import { THEOREM_WORKSPACE_PREFIX, getTheoremVault } from './theorem-client'
+import {
+  THEOREM_WORKSPACE_PREFIX,
+  createTheoremWorkspaceClient,
+  getTheoremVault,
+} from './theorem-client'
+import type { WorkspaceEvent } from './types'
 
 const { happyDOM } = window as unknown as {
   happyDOM: { setURL: (url: string) => void }
@@ -62,4 +67,38 @@ test('a vault is a workspace', async () => {
     name: 'Theorem',
     trusted: true,
   })
+})
+
+test('a passive listener hears the loop without starting it', async () => {
+  answer = () =>
+    new Response(
+      JSON.stringify({
+        schema: 'theorem-files/1',
+        vaultId: 'v1',
+        name: 'Theorem',
+        trusted: true,
+        position: 3,
+      }),
+      { headers: { 'content-type': 'application/json' } },
+    )
+  const client = createTheoremWorkspaceClient({
+    id: `${THEOREM_WORKSPACE_PREFIX}v1`,
+    name: 'Theorem',
+    path: '',
+    trusted: true,
+    policy: 'ConnectedLive',
+  })
+  const heard: WorkspaceEvent[] = []
+  client.subscribe((event) => heard.push(event), { passive: true })
+  await Bun.sleep(10)
+  expect(fetched).not.toHaveBeenCalled()
+
+  const started = new Promise<void>((resolve) => {
+    const stop = client.subscribe(() => {
+      stop()
+      resolve()
+    })
+  })
+  await started
+  expect(heard).toEqual([{ type: 'resync' }])
 })
