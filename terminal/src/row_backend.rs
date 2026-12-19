@@ -398,9 +398,7 @@ impl Backend for RowDomBackend {
         for cell in &mut self.cells {
             *cell = StoredCell::default();
         }
-        for dirty in &mut self.dirty_rows {
-            *dirty = true;
-        }
+        self.dirty_rows.fill(true);
         Ok(())
     }
 

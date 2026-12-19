@@ -161,12 +161,20 @@ impl Dock {
                 }
                 other => other,
             };
+            let mut mru: Vec<PanelId> = tabs.iter().map(|t| t.panel.clone()).collect();
+            if let Some(active_idx) = active
+                && let Some(active_panel) = tabs.get(active_idx).map(|t| t.panel.clone())
+            {
+                mru.retain(|p| p != &active_panel);
+                mru.push(active_panel);
+            }
             groups.insert(
                 id,
                 Group {
                     role: g.role,
                     tabs,
                     active,
+                    mru,
                     hidden: g.hidden,
                     keep_empty: g.keep_empty,
                     pinned_px,
@@ -203,6 +211,7 @@ impl Dock {
             groups,
             maximized,
             drawer: None,
+            close_latch: None,
         };
         Ok((dock, report))
     }

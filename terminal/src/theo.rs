@@ -6216,7 +6216,7 @@ mod tests {
         ));
         // The person has begun a draft in the side chat.
         r.send(Msg::Action {
-            id: ActionId::new(&format!("tab.focus.{side}")),
+            id: ActionId::new(format!("tab.focus.{side}")),
             actor: Actor::Human,
         });
         r.typed("half a thought");

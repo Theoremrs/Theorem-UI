@@ -104,7 +104,9 @@ impl EditorPanel {
     /// Whether typing is held for the document being asked for: a file is named and its text has
     /// not arrived yet (not yet asked, or asked and unanswered). A failed open holds nothing.
     fn holds_typing(&self) -> bool {
-        matches!(self.phase, Phase::Waiting | Phase::Opening) && !self.path.is_empty()
+        matches!(self.phase, Phase::Waiting | Phase::Opening)
+            && !self.path.is_empty()
+            && self.initial_read_only.is_none()
     }
 
     pub(super) fn on_key(&mut self, key: KeyInput, cx: &mut Ctx) {

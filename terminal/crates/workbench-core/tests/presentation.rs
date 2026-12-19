@@ -1031,7 +1031,7 @@ fn a_single_hosted_panel_swaps_its_presentation_by_chord_only_when_another_way_e
     let next = chord(NEXT);
     assert!(m.takes_chord(&next), "the chord is the workbench's here");
     m.capture_notices();
-    send(&mut m, Msg::Key(next.clone()));
+    send(&mut m, Msg::Key(next));
     assert!(refusal(&mut m).is_none());
     assert_eq!(kind_of(&m, &id), "preview", "shown the next way, in place");
     assert_eq!(m.single_panel_id(), Some(&id), "the same hosted panel");

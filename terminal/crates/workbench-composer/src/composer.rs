@@ -38,6 +38,9 @@ const MENTION_SCAN: usize = 256;
 const POOL_LIMIT: usize = 64;
 /// The most sent prompts the history keeps.
 pub const HISTORY_LIMIT: usize = 200;
+/// Discoverable alternate newline gestures for terminals that cannot
+/// distinguish `Shift+Enter` from `Enter` (`SPEC-THEOREM-TUI-1.1` T04).
+pub const ALT_NEWLINE_HINT: &str = "Shift+Enter, Alt+Enter, or Ctrl+J for new line";
 
 /// A reference whose text is an atomic range of the draft.
 #[derive(Clone, Debug)]
@@ -695,6 +698,10 @@ impl Composer {
     // ---- submit ----
 
     fn submit(&mut self, out: &mut Response) {
+        if !self.focused {
+            out.handled = false;
+            return;
+        }
         let ready: Vec<String> = self
             .attachments
             .iter()

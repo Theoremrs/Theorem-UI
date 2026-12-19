@@ -349,6 +349,8 @@ impl EditorPanel {
         }
         if let Some(r) = &opened.read_only {
             d.sync.make_read_only(&mut d.session, r.reason.clone());
+        } else if let Some(reason) = &self.initial_read_only {
+            d.sync.make_read_only(&mut d.session, reason.clone());
         }
         let (w, h) = self.body;
         d.view.resize(&mut d.session, w, h);

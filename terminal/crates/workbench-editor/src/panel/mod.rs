@@ -384,6 +384,9 @@ pub struct EditorPanel {
     /// Text typed while the named document is still being asked for: the keyboard is the editor's
     /// from the open on (SPEC 15.8, IDE-028), so it goes into the text once, when the text arrives.
     typed_ahead: String,
+    /// When opened explicitly read-only or as a historical revision, keep the
+    /// session read-only even if the owner reports a writable live file.
+    initial_read_only: Option<String>,
 }
 
 /// The scalar offset of `line` (from 1) and `column` (UTF-16 units, from 1),
@@ -426,6 +429,25 @@ impl EditorPanel {
                 left_cell: n(&state["scroll"]["left_cell"]),
             },
         });
+        let historical = state.get("commit").is_some()
+            || state.get("revision").is_some_and(|r| r.as_u64().is_none());
+        let initial_read_only = if state.get("readOnly").and_then(Value::as_bool) == Some(true)
+            || historical
+        {
+            Some(
+                state
+                    .get("readOnlyReason")
+                    .and_then(Value::as_str)
+                    .unwrap_or(if historical {
+                        "Historical revision is read-only."
+                    } else {
+                        "Opened read-only."
+                    })
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
         Self {
             drafts,
             styles: None,
@@ -445,6 +467,7 @@ impl EditorPanel {
             follow: None,
             drawers: 0,
             typed_ahead: String::new(),
+            initial_read_only,
             local: None,
             need_pump: false,
             naming: state["path"]
@@ -722,6 +745,14 @@ impl Panel for EditorPanel {
             });
             out["unit"] = json!("scalar");
             out["revision"] = json!(revision);
+        }
+        if let Some(reason) = self
+            .doc()
+            .and_then(|d| d.sync.read_only.as_deref())
+            .or(self.initial_read_only.as_deref())
+        {
+            out["readOnly"] = json!(true);
+            out["readOnlyReason"] = json!(reason);
         }
         out
     }

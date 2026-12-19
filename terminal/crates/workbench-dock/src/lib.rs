@@ -21,9 +21,9 @@ mod solve;
 mod types;
 
 pub use doc::{DockDocument, GroupDoc, Repair, RestoreReport, SCHEMA, VERSION};
-pub use dock::{Dock, Group, Preset, Regions};
+pub use dock::{CloseLatch, CloseTabOutcome, Dock, Group, Preset, Regions};
 pub use solve::{
     ControlFrame, DrawerFrame, GUTTER, GroupFrame, Hit, PaneControl, Presentation, SolvedFrame,
-    SplitterFrame, Suppressed, TabFrame,
+    SplitterFrame, Suppressed, TabFrame, VerticalRailFrame,
 };
 pub use types::*;

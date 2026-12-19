@@ -12,14 +12,16 @@
 //! core has ended, because the adapter may answer an effect by calling
 //! `dispatch` in the same tick.
 
-use std::{cell::RefCell, rc::Rc, str::FromStr};
+use std::{cell::RefCell, rc::Rc};
 
-use keybinds::{Key, KeyInput, Mods};
-use ratatui::{
-    Frame,
-    layout::Rect,
-    style::{Color, Modifier, Style},
-};
+use keybinds::{KeyInput, Mods};
+#[cfg(test)]
+use keybinds::Key;
+#[cfg(test)]
+use ratatui::style::{Color, Modifier, Style};
+#[cfg(test)]
+use theorem_workbench_host::keys::{chord as key_input, positional_key};
+use ratatui::{Frame, layout::Rect};
 use ratzilla::web_sys::{self, KeyboardEvent};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,15 +30,18 @@ use theorem_workbench_core::{
     Composition, DockMsg, Effect, HostEvent, Inbound, Model, Msg, OpenTarget, PanelFactories,
     PanelKind, PlacedIcon, Pointer, PointerKind, RestoreError, SurfaceMode, Theme,
     agent::{AgentOutcome, action_msg, agent_outcome, agent_request},
-    builtin,
-    ids::ResourceKind,
     keys::{KeyIssue, KeyTable, Overrides, Platform},
-    registry::{Capabilities, Presentation},
+    registry::Capabilities,
     semantics,
     semantics::{Publish, SemanticPublisher},
     update, view,
 };
 use theorem_workbench_dock::{CellMetrics, Dock, DockConfig, Preset};
+use theorem_workbench_host::{
+    host as shared_host,
+    keys::{self as shared_keys, ActivationFence, FocusTarget, KeyModifiers, KeyRoute},
+    palette as shared_palette,
+};
 use wasm_bindgen::prelude::*;
 
 use crate::{
@@ -60,148 +65,35 @@ pub(crate) fn pane_palette(panel: &str) -> Option<Palette> {
     FRAME_PANES.with(|panes| panes.borrow().get(panel).copied())
 }
 
-/// Where other crates' panels are registered as they land. The picker's panel
-/// and the placeholder for a kind this build cannot serve belong to the core
-/// itself; the panels crate adds Files, whose opening and workspace identity go
-/// through the core.
-///
-/// The editor is registered ahead of the Markdown panel when `editor_first`: the openers are
-/// ranked, so which file opens where does not depend on the order.
+/// Where other crates' panels are registered as they land, delegating all
+/// portable panels to `theorem_workbench_host::host::factories_with` and adding
+/// the browser-specific `theo` and `cabinet` panels.
 fn factories_with(
     conversations: &Directory,
     cabinet: &CabinetLink,
     editor_first: bool,
 ) -> PanelFactories {
-    let mut factories = PanelFactories::new();
-    theorem_workbench_panels::register(&mut factories);
-    theo::register(&mut factories, conversations);
-    crate::cabinet_panel::register(&mut factories, cabinet);
-    theorem_workbench_process::register(&mut factories, process_styles(), load_nonce());
-    theorem_workbench_changes::register(&mut factories);
-    theorem_workbench_ide::register(&mut factories);
-    theorem_workbench_studio::register(&mut factories);
-    if editor_first {
-        theorem_workbench_editor::register(&mut factories);
-        theorem_workbench_markdown_panel::register(&mut factories);
-    } else {
-        theorem_workbench_markdown_panel::register(&mut factories);
-        theorem_workbench_editor::register(&mut factories);
-    }
-    factories
-}
-
-/// The registry the model starts from: the core's own, with the workflow
-/// actions the process pane, Changes and the editor add to their kinds.
-fn registry() -> theorem_workbench_core::registry::Registry {
-    let mut registry = builtin::registry();
-    theorem_workbench_process::extend_registry(&mut registry)
-        .expect("the process actions extend the shell kind once");
-    theorem_workbench_changes::extend_registry(&mut registry)
-        .expect("the Changes actions extend the changes kind once");
-    theorem_workbench_ide::extend_registry(&mut registry)
-        .expect("the IDE actions extend the search, diagnostics and run-output kinds once");
-    theorem_workbench_markdown_panel::extend_registry(&mut registry)
-        .expect("the Markdown actions extend the markdown kind once");
-    theorem_workbench_studio::extend_registry(&mut registry)
-        .expect("the Studio kind registers once");
-    theorem_workbench_editor::extend_registry(&mut registry)
-        .expect("the editor actions extend the document kind once");
-    // Two presentations of a document (R48, AC-59): the editor shows every
-    // text document, the Markdown panel is the alternate for Markdown files.
-    registry
-        .declare_presentation(
-            Presentation::new(theorem_workbench_editor::KIND, ResourceKind::Document)
-                .default_presentation(),
-        )
-        .expect("the editor is declared a presentation of documents once");
-    registry
-        .declare_presentation(
-            Presentation::new(
-                theorem_workbench_markdown_panel::KIND,
-                ResourceKind::Document,
-            )
-            .extensions(["md", "markdown"]),
-        )
-        .expect("the Markdown panel is declared a presentation of Markdown documents once");
-    registry
-}
-
-/// The process pane's colours from the page's palette: the sixteen ANSI colours
-/// take the palette's roles (black the deep surface, red the error colour, and
-/// so on), the default pair is ink on the surface, and the overlays are the
-/// selection and a search tint.
-fn process_styles() -> theorem_workbench_process::ProcessStyles {
-    use theorem_workbench_vt::Palette as Vt;
-    let p = palette();
-    let ansi = ansi_of(&p);
-    theorem_workbench_process::ProcessStyles::new(Vt {
-        fg: p.ink,
-        bg: p.bg,
-        ansi,
-        selection: Style::new().bg(p.selection),
-        search_match: Style::new().fg(p.mark).add_modifier(Modifier::UNDERLINED),
-        search_current: Style::new()
-            .fg(p.mark)
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+    shared_host::factories_with(process_styles(), load_nonce(), editor_first, |factories| {
+        theo::register(factories, conversations);
+        crate::cabinet_panel::register(factories, cabinet);
     })
 }
 
-/// The sixteen ANSI colours: each one the person set (the page sends them), the rest from the
-/// palette's roles: black the
-/// deep surface, red the error colour and so on, white the text. The bright eight are distinct
-/// colours of the same hues, each carried a third of the way toward the bright text, with muted
-/// for bright black and the bright text for bright white, so a program that tells a bright colour
-/// from its normal one keeps the difference (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §5.2).
-pub(crate) fn ansi_of(p: &Palette) -> [Color; 16] {
-    let derived = derived_ansi(p);
-    std::array::from_fn(|i| p.ansi[i].unwrap_or(derived[i]))
+/// The registry the model starts from, shared with native hosts via
+/// `theorem_workbench_host::host::registry`.
+fn registry() -> theorem_workbench_core::registry::Registry {
+    shared_host::registry()
 }
 
-fn derived_ansi(p: &Palette) -> [Color; 16] {
-    let normal = [
-        p.deep,
-        p.error,
-        p.success,
-        p.warning,
-        p.link,
-        p.syntax_keyword,
-        p.accent,
-        p.ink,
-    ];
-    let lift = |c: Color| mix(c, p.bright, BRIGHT_LIFT);
-    [
-        normal[0],
-        normal[1],
-        normal[2],
-        normal[3],
-        normal[4],
-        normal[5],
-        normal[6],
-        normal[7],
-        p.muted,
-        lift(normal[1]),
-        lift(normal[2]),
-        lift(normal[3]),
-        lift(normal[4]),
-        lift(normal[5]),
-        lift(normal[6]),
-        p.bright,
-    ]
+/// The process pane's colours from the page's palette.
+fn process_styles() -> theorem_workbench_process::ProcessStyles {
+    let p = palette();
+    shared_palette::process_styles(&p)
 }
 
-/// How far a bright ANSI colour is carried from its normal one toward the bright text.
-const BRIGHT_LIFT: f32 = 1.0 / 3.0;
-
-/// `from` carried `t` of the way to `to`, channel by channel; a colour that is not RGB stays.
-fn mix(from: Color, to: Color, t: f32) -> Color {
-    match (from, to) {
-        (Color::Rgb(r, g, b), Color::Rgb(r2, g2, b2)) => {
-            let at =
-                |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
-            Color::Rgb(at(r, r2), at(g, g2), at(b, b2))
-        }
-        _ => from,
-    }
+/// The sixteen ANSI colours, shared via `theorem_workbench_host::palette::ansi_of`.
+pub(crate) fn ansi_of(p: &Palette) -> [ratatui::style::Color; 16] {
+    shared_palette::ansi_of(p)
 }
 
 /// Different on every page load, so input ids and attachment names never repeat
@@ -210,81 +102,10 @@ fn load_nonce() -> String {
     format!("{:x}", crate::now() as u64)
 }
 
-/// The core's style roles from the terminal's palette roles, so the workbench
-/// changes with the workspace's theme exactly as the agent terminal does. The
-/// state and diff roles take the palette field of the same name: a diff line is
-/// text on the line's tint, changed words on the stronger one.
+/// The core's style roles from the terminal's palette roles, shared via
+/// `theorem_workbench_host::palette::theme_of`.
 pub(crate) fn theme_of(p: &Palette) -> Theme {
-    let on = |bg| Style::new().fg(p.ink).bg(bg);
-    let fg = |color| Style::new().fg(color);
-    // The chosen thing is told by its letters, never by a band behind them: the mark colour,
-    // bold, where the panel holds the keyboard; bright ink, bold, where it does not.
-    let mark = fg(p.mark).add_modifier(Modifier::BOLD);
-    let chosen = fg(p.bright).add_modifier(Modifier::BOLD);
-    // What still needs a fill to have an extent: the caret, a form field that holds focus and
-    // a button.
-    let filled = Style::new()
-        .fg(p.bg)
-        .bg(p.focus)
-        .add_modifier(Modifier::BOLD);
-    let theme = Theme::chrome(
-        Style::new().fg(p.ink).bg(p.bg),
-        Style::new().fg(p.ink),
-        Style::new().fg(p.muted),
-        Style::new().fg(p.line),
-        mark,
-        chosen,
-    )
-    .with_state(
-        Style::new().fg(p.error),
-        Style::new().fg(p.warning),
-        Style::new().fg(p.success),
-    )
-    .with_diff(
-        on(p.added_line),
-        on(p.removed_line),
-        on(p.added_words),
-        on(p.removed_words),
-    )
-    // The syntax roles are the page's own token colours, as the transcript's code is drawn.
-    .with_syntax(
-        fg(p.syntax_keyword).add_modifier(Modifier::BOLD),
-        fg(p.syntax_string),
-        fg(p.syntax_number),
-        fg(p.syntax_comment).add_modifier(Modifier::ITALIC),
-        fg(p.syntax_function).add_modifier(Modifier::BOLD),
-        fg(p.syntax_variable),
-    )
-    .with_ansi(ansi_of(p))
-    // A popup is ink on the raised surface; its chosen row is the mark colour on that same
-    // surface, so nothing is drawn behind the letters but the popup itself.
-    .with_popup(Style::new().fg(p.ink).bg(p.raised), mark.bg(p.raised))
-    // Every match is underlined in the mark colour; the current one is bold as well.
-    .with_search(
-        fg(p.mark).add_modifier(Modifier::UNDERLINED),
-        mark.add_modifier(Modifier::UNDERLINED),
-    );
-    Theme {
-        // Text a person selected stays a band: selected spaces would not show as letters.
-        selection: Style::new().fg(p.bright).bg(p.selection),
-        caret: filled,
-        field_focus: filled,
-        control: filled,
-        hunk_current: mark,
-        // The surface ladder's roles: each is what the panels drew before the ladder
-        // until the page sends a value for it (the `Palette` accessors).
-        canvas: Style::new().fg(p.ink).bg(p.canvas()),
-        selected_region: p
-            .selected_row
-            .map_or_else(Style::new, |bg| Style::new().bg(bg)),
-        text_disabled: fg(p.text_disabled()),
-        info: p.info.map_or_else(Style::new, fg),
-        diff_added_mark: fg(p.diff_added_mark()),
-        diff_removed_mark: fg(p.diff_removed_mark()),
-        // Where the gutter and a time are low-value metadata, not secondary text.
-        gutter: fg(p.text_disabled()),
-        ..theme
-    }
+    shared_palette::theme_of(p)
 }
 
 // --- key conversion -----------------------------------------------------------------------
@@ -311,116 +132,33 @@ impl Modifiers {
 
     /// `keybinds` tells Cmd from Win; the DOM only says Meta.
     pub(crate) fn mods(self, platform: Platform) -> Mods {
-        let mut mods = Mods::NONE;
-        mods.set(Mods::CTRL, self.ctrl_key);
-        mods.set(Mods::ALT, self.alt_key);
-        mods.set(Mods::SHIFT, self.shift_key);
-        let meta = if platform == Platform::Mac {
-            Mods::CMD
-        } else {
-            Mods::WIN
-        };
-        mods.set(meta, self.meta_key);
-        mods
+        shared_keys::mods(
+            KeyModifiers {
+                ctrl_key: self.ctrl_key,
+                alt_key: self.alt_key,
+                shift_key: self.shift_key,
+                meta_key: self.meta_key,
+            },
+            platform,
+        )
     }
-}
-
-/// A DOM `KeyboardEvent.key` as a `keybinds` input, or `None` for a key that is
-/// no input of its own: a lone modifier, a dead key, an IME's.
-///
-/// `keybinds` has converters for crossterm, termwiz, winit and iced and none
-/// for the web, and Ratzilla's `KeyEvent` drops Meta, so the names go through
-/// `keybinds`' own parser. The DOM spells arrows `ArrowUp` and the context menu
-/// `ContextMenu`; every other name it sends the parser already knows.
-fn key_input(key: &str, mods: Mods) -> Option<KeyInput> {
-    let named = match key {
-        "Shift" | "Control" | "Alt" | "AltGraph" | "Meta" | "OS" | "Super" | "Hyper" | "Fn"
-        | "CapsLock" | "Dead" | "Process" | "Compose" | "Unidentified" | "" => return None,
-        " " => Key::Char(' '),
-        "ContextMenu" => Key::Menu,
-        other => Key::from_str(other.strip_prefix("Arrow").unwrap_or(other)).ok()?,
-    };
-    match named {
-        Key::Ignored | Key::Unidentified => None,
-        // Shift is dropped from a character key, so a browser's lowercase `z` with Shift and a
-        // command key would reach a panel as plain undo: the upper-case letter says redo.
-        Key::Char(c)
-            if c.is_ascii_lowercase()
-                && mods.contains(Mods::SHIFT)
-                && mods.intersects(Mods::CTRL | Mods::CMD) =>
-        {
-            Some(KeyInput::new(Key::Char(c.to_ascii_uppercase()), mods))
-        }
-        key => Some(KeyInput::new(key, mods)),
-    }
-}
-
-/// The character printed on a key, from its position (`KeyboardEvent.code`, the US layout the
-/// chords are written in), or `None` for a key that is not a letter, digit or punctuation key.
-///
-/// On a Mac, Option changes what a key reports: `event.key` is "†" for Option+T and a dead key
-/// for Option+E, so a chord with Option in it is looked up by where the key is.
-// SOURCING: `keybinds` has no DOM converter and `keyboard-types` models `Code` without a table
-// from a code to its character, so the forty-seven keys are spelled here.
-fn positional_key(code: &str) -> Option<String> {
-    let one = |rest: &str, ok: fn(&char) -> bool| {
-        let mut chars = rest.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) if ok(&c) => Some(c.to_ascii_lowercase().to_string()),
-            _ => None,
-        }
-    };
-    if let Some(letter) = code.strip_prefix("Key") {
-        return one(letter, char::is_ascii_uppercase);
-    }
-    if let Some(digit) = code.strip_prefix("Digit") {
-        return one(digit, char::is_ascii_digit);
-    }
-    let c = match code {
-        "Minus" => '-',
-        "Equal" => '=',
-        "BracketLeft" => '[',
-        "BracketRight" => ']',
-        "Backslash" => '\\',
-        "Semicolon" => ';',
-        "Quote" => '\'',
-        "Comma" => ',',
-        "Period" => '.',
-        "Slash" => '/',
-        "Backquote" => '`',
-        _ => return None,
-    };
-    Some(c.to_string())
 }
 
 /// A keydown as two inputs: the key the browser reports, and, on a Mac with Option held, the
-/// key by its position. The second is the chord a person meant when Option turned the first
-/// into another character.
+/// key by its position. Delegates to `theorem_workbench_host::keys`.
 pub(crate) fn key_inputs(
     key: &str,
     code: &str,
     mods: Mods,
     platform: Platform,
 ) -> (Option<KeyInput>, Option<KeyInput>) {
-    let reported = key_input(key, mods);
-    let positional = (platform == Platform::Mac && mods.contains(Mods::ALT))
-        .then(|| positional_key(code))
-        .flatten()
-        // A shifted letter is its capital everywhere else (the browser reports `F` for
-        // Shift+F), and the panels bind the capital.
-        .map(|k| match mods.contains(Mods::SHIFT) {
-            true => k.to_ascii_uppercase(),
-            false => k,
-        })
-        .and_then(|k| key_input(&k, mods));
+    let reported = shared_keys::chord(key, mods);
+    let positional = shared_keys::positional(code, mods, platform);
     (reported, positional)
 }
 
 pub(crate) fn is_bare_printable(input: &KeyInput) -> bool {
-    matches!(input.key(), Key::Char(_))
-        && !input
-            .mods()
-            .intersects(Mods::CTRL | Mods::ALT | Mods::CMD | Mods::WIN)
+    shared_keys::is_bare_printable(input)
 }
 
 // --- pointer ------------------------------------------------------------------------------
@@ -672,6 +410,9 @@ struct Core {
     pane_palettes: std::collections::HashMap<String, Palette>,
     /// How the person wants the caret drawn.
     cursor: CursorLook,
+    /// Fences the activation key across surface transitions so repeats and
+    /// stray text never leak into a newly opened terminal or panel.
+    activation_fence: ActivationFence,
 }
 
 /// The non-blank cells of one drawn frame, row by row.
@@ -782,6 +523,7 @@ impl Core {
             workspace_palette: None,
             pane_palettes: Default::default(),
             cursor: CursorLook::default(),
+            activation_fence: ActivationFence::new(),
         }
     }
 
@@ -797,6 +539,9 @@ impl Core {
     }
 
     fn update(&mut self, msg: Msg) -> Vec<Effect> {
+        if matches!(&msg, Msg::Pointer(p) if matches!(p.kind, PointerKind::Down(_))) {
+            self.activation_fence.clear();
+        }
         let is_tick = matches!(msg, Msg::Tick);
         let is_pointer_move = matches!(
             &msg,
@@ -832,7 +577,8 @@ impl Core {
     }
 
     /// A saved layout replaces the default arrangement, which is then never opened.
-    fn restore(&mut self, value: Value) -> Result<(), RestoreError> {
+    fn restore(&mut self, mut value: Value) -> Result<(), RestoreError> {
+        shared_host::strip_saved_shell_autostart(&mut value);
         self.touched = true;
         self.geometry_dirty = true;
         self.files_opened = true;
@@ -915,39 +661,58 @@ impl Core {
     /// A keydown as `key_inputs` reads it. The positional chord wins only when the workbench
     /// would act on it, and is then consumed; otherwise the reported key goes its usual way, so
     /// Option still types its characters (é, ß) into a panel that binds nothing to them.
+    #[cfg(test)]
     fn press(
         &mut self,
         reported: Option<KeyInput>,
         positional: Option<KeyInput>,
     ) -> (bool, Vec<Effect>) {
-        if let Some(chord) = positional
-            && self.model.takes_chord(&chord)
-        {
-            return (true, self.update(Msg::Key(chord)));
+        self.press_with_repeat(reported, positional, false)
+    }
+
+    fn press_with_repeat(
+        &mut self,
+        reported: Option<KeyInput>,
+        positional: Option<KeyInput>,
+        is_repeat: bool,
+    ) -> (bool, Vec<Effect>) {
+        if self.activation_fence.check_pair_with_repeat(
+            reported.as_ref(),
+            positional.as_ref(),
+            is_repeat,
+        ) {
+            return (true, vec![]);
         }
-        match reported {
-            Some(input) => self.reported_key(input),
-            None => (false, vec![]),
+        match shared_keys::route_key(&self.model, reported, positional) {
+            KeyRoute::Consumed(input) => {
+                let before = FocusTarget::capture(&self.model);
+                let effects = self.update(Msg::Key(input));
+                let after = FocusTarget::capture(&self.model);
+                self.activation_fence
+                    .observe_transition(input, &before, &after);
+                (true, effects)
+            }
+            KeyRoute::Passed(input) => {
+                let before = FocusTarget::capture(&self.model);
+                let effects = self.update(Msg::Key(input));
+                let after = FocusTarget::capture(&self.model);
+                self.activation_fence
+                    .observe_transition(input, &before, &after);
+                (false, effects)
+            }
+            KeyRoute::Text | KeyRoute::Ignored => (false, vec![]),
         }
     }
 
-    fn reported_key(&mut self, input: KeyInput) -> (bool, Vec<Effect>) {
-        let focus = self.model.focus();
-        let owner = focus.panel.as_ref();
-        let text_entry = owner
-            .and_then(|id| self.model.panel(id))
-            .is_some_and(|panel| panel.text_entry());
-        let resolved = self.model.resolve_key_action(&input, owner).is_some();
-        if focus.modal || resolved {
-            return (true, self.update(Msg::Key(input)));
+    fn key_up(&mut self, reported: Option<&KeyInput>, positional: Option<&KeyInput>) {
+        self.activation_fence.check_pair_up(reported, positional);
+    }
+
+    fn text_input_msg(&mut self, text: String) -> Vec<Effect> {
+        if self.activation_fence.check_text(&text) {
+            return vec![];
         }
-        if is_bare_printable(&input) && text_entry {
-            return (false, vec![]);
-        }
-        let chord = input
-            .mods()
-            .intersects(Mods::CTRL | Mods::ALT | Mods::CMD | Mods::WIN);
-        (!chord, self.update(Msg::Key(input)))
+        self.update(Msg::Text(text))
     }
 
     /// The grid was rebuilt blank: the next frame draws everything.
@@ -1417,13 +1182,23 @@ impl WorkbenchHandle {
         let (reported, positional) = key_inputs(&event.key(), &event.code(), mods, platform);
         let (consumed, effects, host_events) = {
             let mut core = self.core.borrow_mut();
-            let (consumed, effects) = core.press(reported, positional);
+            let (consumed, effects) = core.press_with_repeat(reported, positional, event.repeat());
             let host_events = core.model.take_host_events();
             (consumed, effects, host_events)
         };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
         deliver_host_events(self.on_host_event.as_ref(), &host_events);
         consumed
+    }
+
+    /// A keyup; releases the activation fence when it matches the latched key.
+    pub fn key_up(&self, event: KeyboardEvent) {
+        let platform = self.core.borrow().platform;
+        let mods = Modifiers::of(&event).mods(platform);
+        let (reported, positional) = key_inputs(&event.key(), &event.code(), mods, platform);
+        self.core
+            .borrow_mut()
+            .key_up(reported.as_ref(), positional.as_ref());
     }
 
     /// A pointer event (JSON `{type, button?, clientX, clientY, deltaX?,
@@ -1463,7 +1238,14 @@ impl WorkbenchHandle {
     /// IME composition (JSON `{text}`).
     pub fn text_input(&self, json: &str) -> Result<(), JsValue> {
         let input: TextInput = serde_json::from_str(json).map_err(js_error)?;
-        self.send(Msg::Text(input.text));
+        let (effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let effects = core.text_input_msg(input.text);
+            let host_events = core.model.take_host_events();
+            (effects, host_events)
+        };
+        deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
         Ok(())
     }
 
@@ -5269,5 +5051,94 @@ mod tests {
                 .any(|e| e.kind() == EffectKind::TerminalEnd),
             "teardown must detach, never kill the PTY"
         );
+    }
+
+    #[test]
+    fn browser_restore_strips_saved_shell_autostart() {
+        use theorem_workbench_core::EffectKind;
+
+        let mut source = Core::new(Platform::Mac);
+        source.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-restore".into(),
+            environment: Some("local".into()),
+        }));
+        granted(&mut source, &["environment"]);
+        let _ = source.focus("shell.open");
+        let _ = source.step(AREA, CELL, Theme::plain());
+        let mut saved = source.model.document();
+        if let Some(groups) = saved
+            .get_mut("dock")
+            .and_then(|d| d.get_mut("groups"))
+            .and_then(Value::as_object_mut)
+        {
+            for group in groups.values_mut() {
+                if let Some(tabs) = group.get_mut("tabs").and_then(Value::as_array_mut) {
+                    for tab in tabs {
+                        if tab
+                            .get("kind")
+                            .and_then(|k| k.get("name"))
+                            .and_then(Value::as_str)
+                            == Some("shell")
+                        {
+                            tab["view_state"] = json!({ "v": 1, "autoStart": true });
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut restored = Core::new(Platform::Mac);
+        restored.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-restore".into(),
+            environment: Some("local".into()),
+        }));
+        granted(&mut restored, &["environment"]);
+        restored.restore(saved).expect("restore succeeds");
+        let step = restored.step(AREA, CELL, Theme::plain());
+        assert!(
+            !step
+                .effects
+                .iter()
+                .any(|e| e.kind() == EffectKind::TerminalOpen),
+            "browser Core::restore must strip autoStart and emit zero TerminalOpen effects"
+        );
+    }
+
+    #[test]
+    fn browser_activation_fence_handles_macos_positional_repeats_and_ignores_pointer_move() {
+        let mut core = Core::new(Platform::Mac);
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-fence".into(),
+            environment: Some("local".into()),
+        }));
+        granted(&mut core, &["environment"]);
+        let _ = core.step(AREA, CELL, Theme::plain());
+
+        let reported_s = KeyInput::new(Key::Char('ß'), Mods::CMD | Mods::ALT);
+        let positional_s = KeyInput::new(Key::Char('s'), Mods::CMD | Mods::ALT);
+        let (consumed, _) = core.press_with_repeat(Some(reported_s), Some(positional_s), false);
+        assert!(consumed);
+        assert_eq!(core.activation_fence.latched_key(), Some(&positional_s));
+
+        // Incidental PointerKind::Move must not clear the fence.
+        let _ = core.update(Msg::Pointer(Pointer {
+            kind: PointerKind::Move,
+            x: 10,
+            y: 5,
+            mods: Mods::NONE,
+            clicks: 1,
+        }));
+        assert!(core.activation_fence.is_latched());
+
+        // Held macOS repeat stays fenced.
+        let (rep_consumed, rep_fx) =
+            core.press_with_repeat(Some(reported_s), Some(positional_s), true);
+        assert!(rep_consumed);
+        assert!(rep_fx.is_empty());
+        assert!(core.activation_fence.is_latched());
+
+        // Pair key-up releases the fence via positional match.
+        core.key_up(Some(&reported_s), Some(&positional_s));
+        assert!(!core.activation_fence.is_latched());
     }
 }

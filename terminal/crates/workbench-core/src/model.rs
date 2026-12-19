@@ -963,6 +963,11 @@ impl Model {
         self.panels.get(id).map(|e| e.panel.as_ref())
     }
 
+    /// The registered kind of panel `id`, if open.
+    pub fn panel_kind(&self, id: &PanelInstanceId) -> Option<&PanelKind> {
+        self.panels.get(id).map(|e| &e.kind)
+    }
+
     /// Open panels in id order, with their kind.
     pub fn panel_ids(&self) -> impl Iterator<Item = (&PanelInstanceId, &PanelKind)> {
         self.panels.iter().map(|(id, e)| (id, &e.kind))

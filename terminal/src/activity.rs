@@ -563,7 +563,6 @@ impl Drawn for Activity {
             draw_work(&mut paint, work, drawer.selected.as_ref());
             draw_footer(&mut paint, footer, drawer, self.visibility);
             self.layout = paint.layout;
-            return;
         }
     }
 
@@ -571,11 +570,11 @@ impl Drawn for Activity {
         let Some(callback) = &self.layout_callback else {
             return;
         };
-        if let Ok(json) = serde_json::to_string(&self.layout) {
-            if json != self.published {
-                self.published = json;
-                let _ = callback.call1(&JsValue::NULL, &JsValue::from_str(&self.published));
-            }
+        if let Ok(json) = serde_json::to_string(&self.layout)
+            && json != self.published
+        {
+            self.published = json;
+            let _ = callback.call1(&JsValue::NULL, &JsValue::from_str(&self.published));
         }
     }
 }

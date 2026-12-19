@@ -18,6 +18,8 @@ pub struct Group {
     pub(crate) role: Role,
     pub(crate) tabs: Vec<Tab>,
     pub(crate) active: Option<usize>,
+    /// Tab activation order for MRU fallback on close (oldest first, most recent last).
+    pub(crate) mru: Vec<PanelId>,
     pub(crate) hidden: bool,
     /// Made empty on purpose (`split_empty`): it is shown with no tabs. Any
     /// other empty tool group is not shown at all.
@@ -33,10 +35,20 @@ impl Group {
             role,
             tabs: Vec::new(),
             active: None,
+            mru: Vec::new(),
             hidden: false,
             keep_empty: false,
             pinned_px,
         }
+    }
+
+    pub(crate) fn touch_mru(&mut self, panel: &PanelId) {
+        self.mru.retain(|p| p != panel);
+        self.mru.push(panel.clone());
+    }
+
+    pub(crate) fn remove_mru(&mut self, panel: &PanelId) {
+        self.mru.retain(|p| p != panel);
     }
 
     pub fn role(&self) -> Role {
@@ -87,6 +99,37 @@ pub struct Regions {
     pub tools: GroupId,
 }
 
+/// Stationary-pointer close latch for repeated tab dismissal (T05a, A35).
+///
+/// While the pointer remains inside the tab strip and no deliberate viewport
+/// resize occurs, the next surviving tab keeps its close affordance at the
+/// pointer cell; closing the last tab at the end leaves that cell inert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloseLatch {
+    pub group: GroupId,
+    pub pointer_x: u16,
+    pub pointer_y: u16,
+    pub strip: Rect,
+    pub closed_index: usize,
+    pub pinned_next: Option<PanelId>,
+    pub inert_from_x: Option<u16>,
+    pub inert_from_y: Option<u16>,
+    pub scroll_start: usize,
+    pub vertical: bool,
+}
+
+/// Outcome of [`Dock::close_tab_or_park`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseTabOutcome {
+    /// Another tab remained in the same group.
+    TabClosed,
+    /// The last tab of a group was closed and its group was removed.
+    GroupRemoved,
+    /// The last tab of the only visible group was closed; the group stays
+    /// empty so the host can park focus on a named safe surface.
+    ParkedEmpty(GroupId),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dock {
     pub(crate) cfg: DockConfig,
@@ -94,6 +137,7 @@ pub struct Dock {
     pub(crate) groups: BTreeMap<GroupId, Group>,
     pub(crate) maximized: Option<GroupId>,
     pub(crate) drawer: Option<GroupId>,
+    pub(crate) close_latch: Option<CloseLatch>,
 }
 
 impl Dock {
@@ -108,6 +152,7 @@ impl Dock {
             groups,
             maximized: None,
             drawer: None,
+            close_latch: None,
         };
         (dock, id)
     }
@@ -153,6 +198,7 @@ impl Dock {
             groups,
             maximized: None,
             drawer: None,
+            close_latch: None,
         };
         (dock, Regions { files, main, tools })
     }
@@ -204,6 +250,129 @@ impl Dock {
         self.drawer
     }
 
+    /// Active stationary-pointer close latch, if any.
+    pub fn close_latch(&self) -> Option<&CloseLatch> {
+        self.close_latch.as_ref()
+    }
+
+    /// Clear any active stationary-pointer close latch so the tab strip reflows
+    /// normally on the next solve. Returns whether a latch was active.
+    pub fn clear_close_latch(&mut self) -> bool {
+        self.close_latch.take().is_some()
+    }
+
+    /// Notify the dock of a pointer move in terminal cells. Clears the active
+    /// close latch as soon as the pointer leaves that group's tab strip.
+    pub fn on_pointer_move(&mut self, x: u16, y: u16) -> bool {
+        let outside = self.close_latch.as_ref().is_some_and(|latch| {
+            let r = latch.strip;
+            x < r.x || y < r.y || x >= r.right() || y >= r.bottom()
+        });
+        if outside {
+            self.close_latch = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Record a stationary-pointer close latch for closing `panel` in `group`
+    /// at cell `(pointer_x, pointer_y)` using the solved frame before removal.
+    pub fn latch_close_for_pointer(
+        &mut self,
+        group: GroupId,
+        panel: &PanelId,
+        frame: &crate::solve::SolvedFrame,
+        pointer_x: u16,
+        pointer_y: u16,
+    ) {
+        let Some(gf) = frame.group(group) else {
+            self.close_latch = None;
+            return;
+        };
+        let Some(grp) = self.groups.get(&group) else {
+            self.close_latch = None;
+            return;
+        };
+        let Some(closed_index) = grp.tabs.iter().position(|t| &t.panel == panel) else {
+            self.close_latch = None;
+            return;
+        };
+        if grp.tabs.len() <= 1 {
+            self.close_latch = None;
+            return;
+        }
+        let pinned_next = grp.tabs.get(closed_index + 1).map(|t| t.panel.clone());
+        let inert_from_x = pinned_next.is_none().then_some(pointer_x);
+        self.close_latch = Some(CloseLatch {
+            group,
+            pointer_x,
+            pointer_y,
+            strip: gf.tab_strip,
+            closed_index,
+            pinned_next,
+            inert_from_x,
+            inert_from_y: None,
+            scroll_start: gf.tabs_before,
+            vertical: false,
+        });
+    }
+
+    /// Close `panel` via a stationary pointer click at `(pointer_x, pointer_y)`
+    /// on `frame`, latching the strip geometry for repeated dismissal.
+    pub fn close_tab_at_pointer(
+        &mut self,
+        panel: &PanelId,
+        frame: &crate::solve::SolvedFrame,
+        pointer_x: u16,
+        pointer_y: u16,
+    ) -> Result<CloseTabOutcome, DockError> {
+        let g = self
+            .find_panel(panel)
+            .ok_or_else(|| DockError::UnknownPanel(panel.clone()))?;
+        self.latch_close_for_pointer(g, panel, frame, pointer_x, pointer_y);
+        self.close_tab_or_park_inner(panel, true)
+    }
+
+    /// Close a tab via a stationary pointer click inside a vertical tab rail,
+    /// latching the rail's scroll and inert-end geometry until pointer exit or
+    /// resize. Returns `None` if `(pointer_x, pointer_y)` does not hit a close cell.
+    pub fn close_tab_at_vertical_pointer(
+        &mut self,
+        group: GroupId,
+        rail: Rect,
+        pointer_x: u16,
+        pointer_y: u16,
+    ) -> Option<Result<CloseTabOutcome, DockError>> {
+        let solved = self.solve_vertical_rail(group, rail)?;
+        let crate::solve::Hit::TabClose { group: g, panel } =
+            solved.hit_test(pointer_x, pointer_y)
+        else {
+            return None;
+        };
+        let grp = self.groups.get(&g)?;
+        let closed_index = grp.tabs.iter().position(|t| t.panel == panel)?;
+        if grp.tabs.len() > 1 {
+            let pinned_next = grp.tabs.get(closed_index + 1).map(|t| t.panel.clone());
+            let inert_from_y = pinned_next.is_none().then_some(pointer_y);
+            self.close_latch = Some(CloseLatch {
+                group: g,
+                pointer_x,
+                pointer_y,
+                strip: rail,
+                closed_index,
+                pinned_next,
+                inert_from_x: None,
+                inert_from_y,
+                scroll_start: solved.tabs_before,
+                vertical: true,
+            });
+        } else {
+            self.close_latch = None;
+        }
+        Some(self.close_tab_or_park_inner(&panel, true))
+    }
+
     pub fn find_panel(&self, panel: &PanelId) -> Option<GroupId> {
         self.groups
             .iter()
@@ -220,6 +389,7 @@ impl Dock {
         if self.find_panel(&tab.panel).is_some() {
             return Err(DockError::DuplicatePanel(tab.panel));
         }
+        self.close_latch = None;
         let group = match at {
             OpenAt::Group(g) => {
                 self.group_ref(g)?;
@@ -371,8 +541,10 @@ impl Dock {
         let g = self
             .find_panel(panel)
             .ok_or_else(|| DockError::UnknownPanel(panel.clone()))?;
+        self.close_latch = None;
         let grp = self.groups.get_mut(&g).expect("found");
         grp.active = grp.tabs.iter().position(|t| &t.panel == panel);
+        grp.touch_mru(panel);
         self.reveal(g);
         Ok(g)
     }
@@ -382,6 +554,7 @@ impl Dock {
         if self.group_ref(group)?.hidden {
             return Err(DockError::GroupHidden(group));
         }
+        self.close_latch = None;
         self.layout.focus_pane(group);
         if self.maximized.is_some_and(|m| m != group) {
             self.maximized = None;
@@ -404,11 +577,49 @@ impl Dock {
         if only_tab && !others_visible {
             return Err(DockError::LastVisibleGroup);
         }
+        self.close_latch = None;
         self.take_tab(panel);
         if only_tab {
             self.remove_group(g);
         }
         Ok(only_tab)
+    }
+
+    /// Close a tab via keyboard or programmatic completion, clearing any
+    /// stationary-pointer close latch and parking the group empty when closing
+    /// the last tab of the only visible group so the host can focus a named
+    /// safe surface instead of failing with `LastPanel` / `LastVisibleGroup`
+    /// (T05a, A35).
+    pub fn close_tab_or_park(&mut self, panel: &PanelId) -> Result<CloseTabOutcome, DockError> {
+        self.close_tab_or_park_inner(panel, false)
+    }
+
+    fn close_tab_or_park_inner(
+        &mut self,
+        panel: &PanelId,
+        preserve_latch: bool,
+    ) -> Result<CloseTabOutcome, DockError> {
+        let g = self
+            .find_panel(panel)
+            .ok_or_else(|| DockError::UnknownPanel(panel.clone()))?;
+        let only_tab = self.groups[&g].tabs.len() == 1;
+        let others_visible = self.groups.iter().any(|(id, grp)| *id != g && !grp.hidden);
+        if !preserve_latch || only_tab {
+            self.close_latch = None;
+        }
+        self.take_tab(panel);
+        if !only_tab {
+            return Ok(CloseTabOutcome::TabClosed);
+        }
+        if self.groups.len() > 1 && others_visible {
+            self.remove_group(g);
+            return Ok(CloseTabOutcome::GroupRemoved);
+        }
+        if let Some(grp) = self.groups.get_mut(&g) {
+            grp.keep_empty = true;
+            grp.active = None;
+        }
+        Ok(CloseTabOutcome::ParkedEmpty(g))
     }
 
     /// Move a tab to `to`, at `index` (or the end). Moving within a group
@@ -433,6 +644,7 @@ impl Dock {
                 return Err(DockError::IndexOutOfRange { index: i, len });
             }
         }
+        self.close_latch = None;
         let tab = self.take_tab(panel);
         self.insert_tab(to, tab, index);
         if self.groups[&from].tabs.is_empty() {
@@ -456,6 +668,7 @@ impl Dock {
         if from == target && self.groups[&from].tabs.len() == 1 {
             return Err(DockError::InvalidMove);
         }
+        self.close_latch = None;
         let new = self.split_group(target, side, None)?;
         let tab = self.take_tab(panel);
         self.insert_tab(new, tab, None);
@@ -471,11 +684,12 @@ impl Dock {
         let g = self
             .find_panel(panel)
             .ok_or_else(|| DockError::UnknownPanel(panel.clone()))?;
-        let grp = self.groups.get_mut(&g).expect("found");
-        let len = grp.tabs.len();
+        let len = self.groups[&g].tabs.len();
         if index >= len {
             return Err(DockError::IndexOutOfRange { index, len });
         }
+        self.close_latch = None;
+        let grp = self.groups.get_mut(&g).expect("found");
         let active = grp.active.map(|i| grp.tabs[i].panel.clone());
         let from = grp
             .tabs
@@ -494,6 +708,7 @@ impl Dock {
         if self.group_ref(group)?.hidden {
             return Err(DockError::GroupHidden(group));
         }
+        self.close_latch = None;
         self.maximized = Some(group);
         self.layout.focus_pane(group);
         Ok(())
@@ -501,6 +716,7 @@ impl Dock {
 
     /// Leave maximize. Returns whether a group was maximized.
     pub fn unmaximize(&mut self) -> bool {
+        self.close_latch = None;
         self.maximized.take().is_some()
     }
 
@@ -572,6 +788,7 @@ impl Dock {
             let to = to
                 .and_then(|i| order.get(i).copied())
                 .ok_or(DockError::NoNeighbour(dir))?;
+            self.close_latch = None;
             self.layout.focus_pane(to);
             return Ok(to);
         }
@@ -592,6 +809,7 @@ impl Dock {
             .find(|p| p.is_focused)
             .ok_or(DockError::NoNeighbour(dir))?;
         let to = find_in_direction(from, dir, &panes).ok_or(DockError::NoNeighbour(dir))?;
+        self.close_latch = None;
         self.layout.focus_pane(to);
         Ok(to)
     }
@@ -624,6 +842,7 @@ impl Dock {
             let allowed = if delta > 0 { hi - cur } else { lo - cur };
             return Err(DockError::BelowMinimum { allowed });
         }
+        self.close_latch = None;
         let ratio = target as f32 / avail as f32;
         self.layout.set_ratio_at(path, ratio);
         // The user has chosen a size: drop the pixel targets on this split.
@@ -710,12 +929,17 @@ impl Dock {
 
     fn insert_tab(&mut self, group: GroupId, tab: Tab, index: Option<usize>) {
         let grp = self.groups.get_mut(&group).expect("group exists");
+        let panel = tab.panel.clone();
         let at = index.unwrap_or(grp.tabs.len()).min(grp.tabs.len());
         grp.tabs.insert(at, tab);
         grp.active = Some(at);
+        grp.touch_mru(&panel);
     }
 
     /// Remove a tab from its group (which may be left empty) and fix `active`.
+    /// Closing an inactive tab keeps the active tab unchanged; closing the
+    /// active tab activates the most recently used surviving peer, falling back
+    /// to the nearest neighbor.
     fn take_tab(&mut self, panel: &PanelId) -> Tab {
         let g = self.find_panel(panel).expect("panel exists");
         let grp = self.groups.get_mut(&g).expect("found");
@@ -725,12 +949,22 @@ impl Dock {
             .position(|t| &t.panel == panel)
             .expect("found");
         let tab = grp.tabs.remove(i);
+        grp.remove_mru(panel);
         grp.active = match grp.active {
             _ if grp.tabs.is_empty() => None,
-            Some(a) if a == i => Some(i.min(grp.tabs.len() - 1)),
+            Some(a) if a == i => grp
+                .mru
+                .iter()
+                .rev()
+                .find_map(|p| grp.tabs.iter().position(|t| &t.panel == p))
+                .or_else(|| Some(i.min(grp.tabs.len() - 1))),
             Some(a) if a > i => Some(a - 1),
             other => other,
         };
+        if let Some(a) = grp.active {
+            let next_active = grp.tabs[a].panel.clone();
+            grp.touch_mru(&next_active);
+        }
         tab
     }
 

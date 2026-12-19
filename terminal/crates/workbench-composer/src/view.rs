@@ -11,7 +11,7 @@ use theorem_workbench_text::visible::visible;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use crate::composer::{Composer, PROMPT_WIDTH, Popup};
+use crate::composer::{ALT_NEWLINE_HINT, Composer, PROMPT_WIDTH, Popup};
 use crate::types::Policy;
 
 /// A chip's name is cut to this many cells.
@@ -236,11 +236,12 @@ impl Composer {
             return v(&["Enter sends the edit, Esc cancels", "Enter sends the edit"]);
         }
         match &self.status.policy {
-            Policy::Idle => v(&[
-                "Enter sends, Shift+Enter new line",
-                "Enter sends, Shift+Enter: line",
-                "Enter sends",
-            ]),
+            Policy::Idle => vec![
+                format!("Enter sends, {ALT_NEWLINE_HINT}"),
+                "Enter sends, Shift+Enter new line".to_owned(),
+                "Enter sends, Shift+Enter: line".to_owned(),
+                "Enter sends".to_owned(),
+            ],
             Policy::Running { can_steer: true } => v(&[
                 "Enter steers the run, Esc stops",
                 "Enter steers, Esc stops",
@@ -405,17 +406,42 @@ impl Composer {
         let w = usize::from(r.width);
         let options = self.footer_left_options();
         let right = self.footer_right();
-        // The policy is what the footer is for: the right side goes first,
-        // then the left side is worded shorter, and only then cut.
-        let both = !right.is_empty() && width(&options[0]) + 2 + width(&right) <= w;
-        let left = if both {
-            options[0].clone()
+        // The policy is what the footer is for: prefer the fullest wording that
+        // fits alongside the right-hand status (allowing the extended idle
+        // alternate-newline hint to step down to the standard idle wording
+        // before dropping the right side), then drop the right side first, then
+        // shorten the left side, and only then cut.
+        let pair_limit = if matches!(self.status.policy, Policy::Idle)
+            && self.notice.is_none()
+            && self.preedit.is_none()
+            && self.chip.is_none()
+            && self.editing.is_none()
+            && !matches!(&self.popup, Some(Popup::Models { .. }))
+            && !matches!(&self.popup, Some(p @ Popup::Files { .. }) if p.len() > 0)
+        {
+            2
         } else {
-            options
-                .iter()
-                .find(|o| width(o) <= w)
-                .cloned()
-                .unwrap_or_else(|| clip(&options[options.len() - 1], w))
+            1
+        };
+        let paired = (!right.is_empty())
+            .then(|| {
+                options
+                    .iter()
+                    .take(pair_limit)
+                    .find(|o| width(o) + 2 + width(&right) <= w)
+                    .cloned()
+            })
+            .flatten();
+        let (left, both) = match paired {
+            Some(l) => (l, true),
+            None => (
+                options
+                    .iter()
+                    .find(|o| width(o) <= w)
+                    .cloned()
+                    .unwrap_or_else(|| clip(&options[options.len() - 1], w)),
+                false,
+            ),
         };
         buf.set_stringn(r.x, r.y, &left, w, left_style);
         if both {

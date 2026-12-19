@@ -117,8 +117,16 @@ impl SavedDocument {
     }
 }
 
-/// The live document a saved panel state names (see [`SavedDocument`]).
+/// Whether `state` explicitly marks the document read-only.
+fn is_read_only_state(state: &Value) -> bool {
+    state.get("readOnly").and_then(Value::as_bool) == Some(true)
+}
+
+/// The live writable document a saved panel state names (see [`SavedDocument`]).
 pub(crate) fn document_of_state(state: &Value) -> Option<ResourceRef> {
+    if is_read_only_state(state) {
+        return None;
+    }
     SavedDocument::of(state)?.live()
 }
 
@@ -126,8 +134,12 @@ impl Model {
     /// The kind to mount for a single hosted panel asked for as `kind` from
     /// `state`: the presentation the state was saved from when it and `kind`
     /// are both declared ways to show the state's live document, else `kind`.
-    /// History is mounted as the kind asked for, never another presentation.
+    /// History and read-only documents are mounted as the kind asked for,
+    /// never swapped to another presentation.
     pub(crate) fn presentation_saved_in(&self, kind: &PanelKind, state: &Value) -> PanelKind {
+        if is_read_only_state(state) {
+            return kind.clone();
+        }
         let saved = state
             .get(PRESENTATION_KEY)
             .and_then(Value::as_str)
@@ -188,13 +200,20 @@ impl Model {
     }
 
     /// The document panel `id` shows, or (for a placeholder that kept a
-    /// document's state) the one it keeps.
+    /// document's state) the one it keeps. Read-only and historical targets
+    /// return `None` so presentation swaps can never grant live write access.
     fn presented_resource(&self, id: &PanelInstanceId) -> Option<ResourceRef> {
         let entry = self.panels.get(id)?;
+        let state = entry.panel.serialize();
+        if is_read_only_state(&state)
+            || matches!(SavedDocument::of(&state), Some(SavedDocument::Snapshot { .. }))
+        {
+            return None;
+        }
         let resource = if entry.available {
             entry.binding().resource
         } else {
-            document_of_state(&entry.panel.serialize())?
+            document_of_state(&state)?
         };
         (resource != ResourceRef::None).then_some(resource)
     }

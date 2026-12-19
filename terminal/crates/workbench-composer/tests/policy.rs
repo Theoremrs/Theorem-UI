@@ -129,6 +129,92 @@ fn blocked_returns_nothing_and_keeps_the_draft() {
 }
 
 #[test]
+fn unfocused_composer_refuses_enter_while_alt_newlines_paste_and_ime_never_submit() {
+    use theorem_workbench_composer::{ALT_NEWLINE_HINT, Input};
+    use theorem_workbench_core::Composition;
+
+    assert!(ALT_NEWLINE_HINT.contains("Ctrl+J"));
+    assert!(ALT_NEWLINE_HINT.contains("Alt+Enter"));
+
+    // Wide idle composer chrome visibly surfaces the discoverable Alt+Enter / Ctrl+J hint
+    // both in the rendered footer row and in its semantic status node.
+    let mut wide = rig(110, 3);
+    wide.c.set_status(status(Policy::Idle));
+    let wide_row = last_row(&wide);
+    assert!(
+        wide_row.contains("Alt+Enter") && wide_row.contains("Ctrl+J"),
+        "wide composer footer must render ALT_NEWLINE_HINT: {wide_row}"
+    );
+    assert!(
+        wide_row.ends_with("DeepSeek V4.1 Flash \u{00B7} high \u{00B7} 42% context"),
+        "wide composer footer keeps model status on the right: {wide_row}"
+    );
+    let footer_node = wide
+        .c
+        .semantics(wide.area)
+        .into_iter()
+        .find(|n| n.id.as_str().ends_with(":footer"))
+        .expect("composer footer node");
+    assert!(
+        footer_node.name.contains("Alt+Enter") && footer_node.name.contains("Ctrl+J"),
+        "semantic footer node must expose ALT_NEWLINE_HINT: {}",
+        footer_node.name
+    );
+
+    let mut r = rig(80, 5);
+    r.c.set_status(status(Policy::Idle));
+    r.type_str("draft line");
+
+    // Unfocused composer MUST NOT submit on Enter (T04).
+    r.c.set_focused(false);
+    let unfocused = r.enter();
+    assert!(!unfocused.handled);
+    assert!(
+        submitted(&unfocused).is_none(),
+        "unfocused composer must never submit on Enter"
+    );
+    assert_eq!(r.c.text(), "draft line");
+
+    // Focused composer inserts newlines on Shift+Enter, Alt+Enter, and Ctrl+J.
+    r.c.set_focused(true);
+    assert!(submitted(&r.key(Key::Enter, Mods::SHIFT)).is_none());
+    r.type_str("second");
+    assert!(submitted(&r.key(Key::Enter, Mods::ALT)).is_none());
+    r.type_str("third");
+    assert!(submitted(&r.key(Key::Char('j'), Mods::CTRL)).is_none());
+    r.type_str("fourth");
+
+    // Multiline paste containing shortcut characters never submits.
+    let pasted = r.c.handle(Input::Paste("\nCtrl+S\n:q!".into()), 200.0);
+    assert!(submitted(&pasted).is_none());
+
+    // IME composition never auto-submits even if Enter arrives mid-composition.
+    let _ = r.c.handle(Input::Composition(Composition::Start), 210.0);
+    let _ = r.c.handle(
+        Input::Composition(Composition::Update { text: "か".into() }),
+        220.0,
+    );
+    assert!(submitted(&r.enter()).is_none());
+    let end = r.c.handle(
+        Input::Composition(Composition::End {
+            text: "漢字".into(),
+        }),
+        230.0,
+    );
+    assert!(submitted(&end).is_none());
+    assert!(r.c.text().contains("draft line\nsecond\nthird\nfourth\nCtrl+S\n:q!漢字"));
+
+    // Focused plain Enter finally submits once.
+    match submitted(&r.enter()) {
+        Some(Event::Submit { mode, text, .. }) => {
+            assert_eq!(*mode, SubmitMode::Send);
+            assert!(text.contains("漢字"));
+        }
+        other => panic!("expected Submit, got {other:?}"),
+    }
+}
+
+#[test]
 fn take_returns_the_draft_and_empties_the_composer_and_its_undo_history() {
     let mut r = rig(60, 6);
     r.c.set_attachments(vec![attachment("a", "n.md", Ready)]);

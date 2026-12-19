@@ -84,6 +84,9 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
         Msg::Paste(text) => model.on_text(text, true),
         Msg::Composition(event) => model.on_composition(event),
         Msg::Resize { area, metrics } => {
+            if model.viewport.is_some_and(|v| v.area != area) {
+                model.dock.clear_close_latch();
+            }
             model.viewport = Some(Viewport { area, metrics });
             vec![]
         }
@@ -1643,6 +1646,32 @@ impl Model {
         self.place_panel(kind, version, &title, panel, available, role)
     }
 
+    /// Directly open a panel of `kind` initialized from `state` (bypassing
+    /// default opener ranking, e.g., opening a direct editable `.md` target in
+    /// `EditorPanel` while keeping Files activation on `MarkdownPanel`).
+    pub fn open_direct_panel(
+        &mut self,
+        kind: &PanelKind,
+        state: &Value,
+        role: Option<dock::Role>,
+    ) -> Option<PanelInstanceId> {
+        let opened = self.open_panel_with(kind, state, role)?;
+        self.dirty = true;
+        self.settle();
+        Some(opened)
+    }
+
+    /// Open a typed [`OpenTarget`] directly through the registered openers
+    /// (focusing an existing bound panel when applicable).
+    pub fn open_target_direct(&mut self, target: OpenTarget) -> bool {
+        let opened = self.open_target(target);
+        if opened {
+            self.dirty = true;
+            self.settle();
+        }
+        opened
+    }
+
     fn place_panel(
         &mut self,
         kind: &PanelKind,
@@ -2159,7 +2188,21 @@ impl Model {
     /// needs; `destroy` is true only while a `Destroy` action runs, and without
     /// it a destroying effect is refused (R36).
     pub(crate) fn close_panel(&mut self, id: &PanelInstanceId, destroy: bool) -> Vec<Effect> {
-        if let Err(e) = self.dock.close_tab(&Self::dock_id(id)) {
+        self.close_panel_inner(id, destroy, None)
+    }
+
+    fn close_panel_inner(
+        &mut self,
+        id: &PanelInstanceId,
+        destroy: bool,
+        pointer: Option<(dock::SolvedFrame, u16, u16)>,
+    ) -> Vec<Effect> {
+        let dock_id = Self::dock_id(id);
+        let res = match pointer {
+            Some((frame, x, y)) => self.dock.close_tab_at_pointer(&dock_id, &frame, x, y),
+            None => self.dock.close_tab_or_park(&dock_id),
+        };
+        if let Err(e) = res {
             self.notify(Notice::Dock(e));
             return vec![];
         }
@@ -2664,7 +2707,10 @@ impl Model {
     pub(crate) fn on_dock(&mut self, msg: DockMsg) -> Vec<Effect> {
         let vp = self.viewport;
         match msg {
-            DockMsg::ClosePanel(id) => return self.close_panel(&id, false),
+            DockMsg::ClosePanel(id) => {
+                self.dock.clear_close_latch();
+                return self.close_panel(&id, false);
+            }
             DockMsg::FocusGroup(g) => {
                 let r = self.dock.focus_group(g);
                 self.dock_result(r);
@@ -2781,6 +2827,9 @@ impl Model {
             }
             PointerKind::Down(_) => self.pointer_body(p, &hit, true),
             PointerKind::Move => {
+                if self.dock.on_pointer_move(p.x, p.y) {
+                    self.dirty = true;
+                }
                 if let Some(drag) = self.drag.clone() {
                     self.drag_to(&drag, p);
                     vec![]
@@ -2810,8 +2859,12 @@ impl Model {
 
     fn pointer_down(&mut self, p: Pointer, hit: Hit) -> Vec<Effect> {
         match hit {
-            Hit::TabClose { panel, .. } => self.close_panel(&PanelInstanceId::new(panel.0), false),
+            Hit::TabClose { panel, .. } => {
+                let pointer = self.frame.clone().map(|f| (f, p.x, p.y));
+                self.close_panel_inner(&PanelInstanceId::new(panel.0), false, pointer)
+            }
             Hit::Tab { panel, .. } => {
+                self.dock.clear_close_latch();
                 let id = PanelInstanceId::new(panel.0.clone());
                 self.rest_picker_for_focus(&id);
                 let r = self.dock.focus_panel(&panel);
@@ -2831,11 +2884,13 @@ impl Model {
                 vec![]
             }
             Hit::TabStrip { group } => {
+                self.dock.clear_close_latch();
                 let r = self.dock.focus_group(group);
                 self.dock_result(r);
                 vec![]
             }
             Hit::Body { group } => {
+                self.dock.clear_close_latch();
                 let r = self.dock.focus_group(group);
                 self.dock_result(r);
                 self.capture = self.active_of(group);
@@ -2848,11 +2903,18 @@ impl Model {
                 }
             }
             Hit::Splitter { path } => {
+                self.dock.clear_close_latch();
                 self.grab_splitter(path, Some(p));
                 vec![]
             }
-            Hit::Control { group, control } => self.pane_control(group, control),
-            Hit::Outside => vec![],
+            Hit::Control { group, control } => {
+                self.dock.clear_close_latch();
+                self.pane_control(group, control)
+            }
+            Hit::Outside => {
+                self.dock.clear_close_latch();
+                vec![]
+            }
         }
     }
 

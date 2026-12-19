@@ -83,7 +83,9 @@ fn weights(src: u32, dst: u32) -> Vec<(usize, Vec<f32>)> {
 fn reduce(rgba: &[u8], w: u32, h: u32, rw: u32, rh: u32) -> Vec<[f32; 4]> {
     let lut = palette::linear_lut();
     let src: Vec<[f32; 4]> = rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             let a = f32::from(p[3]) / 255.0;
             [

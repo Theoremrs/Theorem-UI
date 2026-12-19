@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use ratatui::layout::{Direction, Rect};
 use unicode_width::UnicodeWidthStr;
 
-use crate::dock::Dock;
+use crate::dock::{CloseLatch, Dock};
 use crate::types::{CellMetrics, GroupId, PanelId, Role};
 use theorem_workbench_layout::Node;
 
@@ -162,6 +162,41 @@ pub enum Hit {
         path: Vec<bool>,
     },
     Outside,
+}
+
+/// A vertical tab rail solved in terminal cells (T05a, A35).
+#[derive(Debug, Clone, PartialEq)]
+pub struct VerticalRailFrame {
+    pub group: GroupId,
+    pub rail: Rect,
+    pub tabs: Vec<TabFrame>,
+    pub tabs_before: usize,
+    pub tabs_after: usize,
+    pub active: Option<PanelId>,
+}
+
+impl VerticalRailFrame {
+    /// What lies under cell `(x, y)` in this vertical rail.
+    pub fn hit_test(&self, x: u16, y: u16) -> Hit {
+        if !has(self.rail, x, y) {
+            return Hit::Outside;
+        }
+        for t in &self.tabs {
+            if has(t.close, x, y) {
+                return Hit::TabClose {
+                    group: self.group,
+                    panel: t.panel.clone(),
+                };
+            }
+            if has(t.rect, x, y) {
+                return Hit::Tab {
+                    group: self.group,
+                    panel: t.panel.clone(),
+                };
+            }
+        }
+        Hit::TabStrip { group: self.group }
+    }
 }
 
 impl SolvedFrame {
@@ -412,7 +447,11 @@ impl Dock {
         } else {
             tab_strip
         };
-        let (tabs, before, after) = layout_tabs(group, tabs_area, self.cfg.max_tab_cells);
+        let latch = self
+            .close_latch
+            .as_ref()
+            .filter(|l| l.group == id && !l.vertical && l.strip == tab_strip);
+        let (tabs, before, after) = layout_tabs(group, tabs_area, self.cfg.max_tab_cells, latch);
         GroupFrame {
             id,
             role: group.role,
@@ -428,45 +467,97 @@ impl Dock {
             controls,
         }
     }
+
+    /// Solve a vertical tab rail for `group_id` inside `rail`, bounding each tab
+    /// width by `DockConfig::max_tab_cells` and honoring any active vertical
+    /// stationary-pointer close latch (T05a, A35).
+    pub fn solve_vertical_rail(
+        &self,
+        group_id: GroupId,
+        rail: Rect,
+    ) -> Option<VerticalRailFrame> {
+        let group = self.groups.get(&group_id)?;
+        let latch = self
+            .close_latch
+            .as_ref()
+            .filter(|l| l.group == group_id && l.vertical && l.strip == rail);
+        let (tabs, before, after) =
+            layout_vertical_tabs(group, rail, self.cfg.max_tab_cells, latch);
+        Some(VerticalRailFrame {
+            group: group_id,
+            rail,
+            tabs,
+            tabs_before: before,
+            tabs_after: after,
+            active: group.active.map(|i| group.tabs[i].panel.clone()),
+        })
+    }
 }
 
 /// Lay tabs left to right in the strip. Each tab is a space, the title, a
 /// space, a close cell and a space. When they do not all fit, the window slides
-/// so the active tab is shown.
+/// so the active tab is shown. When a stationary-pointer [`CloseLatch`] is
+/// active for this strip, the surviving next tab keeps its close cell under the
+/// pointer, and an end-of-strip close leaves that cell inert.
 fn layout_tabs(
     group: &crate::dock::Group,
     strip: Rect,
     max_cells: u16,
+    latch: Option<&CloseLatch>,
 ) -> (Vec<TabFrame>, usize, usize) {
     if strip.width == 0 || strip.height == 0 || group.tabs.is_empty() {
         return (Vec::new(), 0, group.tabs.len());
     }
+    let max_tab = max_cells.max(4);
     let widths: Vec<u16> = group
         .tabs
         .iter()
         .map(|t| {
             let w = UnicodeWidthStr::width(t.title.as_str()).saturating_add(4);
-            u16::try_from(w).unwrap_or(u16::MAX).min(max_cells.max(4))
+            u16::try_from(w).unwrap_or(u16::MAX).min(max_tab)
         })
         .collect();
     let active = group.active.unwrap_or(0);
-    let mut start = 0;
-    while start < active
-        && widths[start..=active]
-            .iter()
-            .map(|w| u32::from(*w))
-            .sum::<u32>()
-            > u32::from(strip.width)
-    {
-        start += 1;
-    }
+    let start = if let Some(l) = latch {
+        l.scroll_start.min(group.tabs.len().saturating_sub(1))
+    } else {
+        let mut s = 0;
+        while s < active
+            && widths[s..=active]
+                .iter()
+                .map(|w| u32::from(*w))
+                .sum::<u32>()
+                > u32::from(strip.width)
+        {
+            s += 1;
+        }
+        s
+    };
+    let right_limit = latch
+        .and_then(|l| l.inert_from_x)
+        .map_or(strip.right(), |inert| inert.min(strip.right()));
     let mut tabs = Vec::new();
     let mut x = strip.x;
     let mut end = start;
     for (i, tab) in group.tabs.iter().enumerate().skip(start) {
-        let room = strip.right() - x;
-        let w = widths[i];
-        let w = if i == active && w > room { room } else { w };
+        if x >= right_limit {
+            break;
+        }
+        let room = right_limit - x;
+        let mut w = widths[i];
+        if let Some(l) = latch
+            && l.pinned_next.as_ref() == Some(&tab.panel)
+        {
+            let target_right = l.pointer_x.saturating_add(2);
+            if target_right >= x.saturating_add(3) && target_right <= right_limit {
+                w = (target_right - x).min(max_tab);
+            }
+        }
+        let w = if i == active && w > room && latch.is_none() {
+            room
+        } else {
+            w
+        };
         if w > room || w == 0 {
             break;
         }
@@ -483,6 +574,50 @@ fn layout_tabs(
             unavailable: tab.unavailable,
         });
         x += w;
+        end = i + 1;
+    }
+    (tabs, start, group.tabs.len() - end)
+}
+
+/// Lay tabs top to bottom in a vertical rail, one row per tab, with each tab's
+/// width bounded by `max_cells` and close cell aligned on a stable column.
+fn layout_vertical_tabs(
+    group: &crate::dock::Group,
+    rail: Rect,
+    max_cells: u16,
+    latch: Option<&CloseLatch>,
+) -> (Vec<TabFrame>, usize, usize) {
+    if rail.width == 0 || rail.height == 0 || group.tabs.is_empty() {
+        return (Vec::new(), 0, group.tabs.len());
+    }
+    let tab_w = rail.width.min(max_cells.max(4));
+    let active = group.active.unwrap_or(0);
+    let visible_rows = usize::from(rail.height);
+    let start = if let Some(l) = latch {
+        l.scroll_start.min(group.tabs.len().saturating_sub(1))
+    } else if active >= visible_rows {
+        active + 1 - visible_rows
+    } else {
+        0
+    };
+    let bottom_limit = latch
+        .and_then(|l| l.inert_from_y)
+        .map_or(rail.bottom(), |inert| inert.min(rail.bottom()));
+    let mut tabs = Vec::new();
+    let mut end = start;
+    for (y, (i, tab)) in (rail.y..bottom_limit).zip(group.tabs.iter().enumerate().skip(start)) {
+        let close = if tab_w >= 3 {
+            Rect::new(rail.x + tab_w - 2, y, 1, 1)
+        } else {
+            Rect::ZERO
+        };
+        tabs.push(TabFrame {
+            panel: tab.panel.clone(),
+            rect: Rect::new(rail.x, y, tab_w, 1),
+            close,
+            active: Some(i) == group.active,
+            unavailable: tab.unavailable,
+        });
         end = i + 1;
     }
     (tabs, start, group.tabs.len() - end)
