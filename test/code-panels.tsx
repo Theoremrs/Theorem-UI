@@ -110,6 +110,11 @@ export async function openCodePage(
     /** What a panel says in place of its content. */
     messageIn: (name = first[0]!) =>
       panel(name)?.querySelector('[role="alert"]')?.firstChild?.textContent,
+    /** What a panel says politely, the panel's own words among it. */
+    statusIn: (name = first[0]!) =>
+      [...(panel(name)?.querySelectorAll('[role="status"]') ?? [])].map(
+        ({ firstChild }) => firstChild?.textContent,
+      ),
     async press(label: string, name = first[0]!) {
       const button = await clock.until(
         () =>

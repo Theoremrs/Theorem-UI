@@ -443,6 +443,78 @@ describe('RW02 · another account, or none', () => {
     expect(here.server.lives[0]!.aborted).toBe(true)
   })
 
+  for (const way of ['coming back to the tab', 'another tab'] as const)
+    test(`a person who signs in again is let back in, noticed by ${way}, with nothing carried over the sign-out`, async () => {
+      const here = await open(readySession('alice', 'epoch:a'), {
+        panels: ['left', 'right'],
+      })
+      const { clock, server } = here
+      await opened(here, 1)
+      await here.fill('Program', 'alice/tool', 'left')
+      server.session = 'signed_out'
+      await here.focus()
+      await clock.until(() => here.messageIn('left'), 'why it stopped')
+      const read = server.sent(BOOTSTRAP).length
+      await clock.pass(10 * MINUTES, 5_000)
+      // Nobody signed in: nothing asks whether they have.
+      expect(server.sent(BOOTSTRAP)).toHaveLength(read)
+      await here.focus()
+      expect(here.messageIn('left')).toBe('Sign in to access this workspace.')
+
+      server.session = readySession('alice', 'epoch:a2')
+      if (way === 'another tab') {
+        const otherTab = new BroadcastChannel('theorem-workbench:account')
+        otherTab.postMessage({})
+        await clock.pass(100)
+        otherTab.close()
+      } else await here.focus()
+      await opened(here, 2)
+      await clock.pass(5 * MINUTES, 5_000)
+      expect(opensOf(here)).toEqual([
+        'csrf:alice:epoch:a',
+        'csrf:alice:epoch:a2',
+      ])
+      for (const panel of ['left', 'right']) {
+        expect(here.messageIn(panel)).toBeUndefined()
+        expect(here.field('Program', panel)!.value).toBe('')
+      }
+    })
+
+  test('another account that signs in after a sign-out is asked first, and finds nothing of the last one', async () => {
+    const here = await open(readySession('alice', 'epoch:a'))
+    const { clock, server } = here
+    await opened(here, 1)
+    await here.fill('Program', 'alice/secret-tool')
+    server.session = 'signed_out'
+    await here.focus()
+    await clock.until(() => here.messageIn(), 'why it stopped')
+    server.session = readySession('bob', 'epoch:b')
+    await here.focus()
+    await clock.until(
+      () => here.messageIn()?.startsWith('A different account'),
+      'who is signed in now',
+    )
+    await clock.pass(10 * MINUTES, 5_000)
+    expect(opensOf(here)).toEqual(['csrf:alice:epoch:a'])
+    await here.press('Try again')
+    await opened(here, 2)
+    expect(opensOf(here)).toEqual(['csrf:alice:epoch:a', 'csrf:bob:epoch:b'])
+    expect(here.field('Program')!.value).toBe('')
+  })
+
+  test('a panel opened by someone signed out offers the sign-in, and opens once they are signed in', async () => {
+    const here = await open('signed_out')
+    const { clock, server } = here
+    await clock.until(() => here.messageIn(), 'why there is no workspace')
+    const ways = [...document.querySelectorAll('[role="alert"] :is(a, button)')]
+    expect(ways.map(({ textContent }) => textContent)).toEqual(['Sign in'])
+    expect(ways[0]!.getAttribute('href')).toBe('/login?returnTo=%2F')
+    server.session = readySession('alice', 'epoch:a')
+    await here.focus()
+    await opened(here, 1)
+    expect(here.messageIn()).toBeUndefined()
+  })
+
   for (const [whose, next] of [
     ['another account', readySession('bob', 'epoch:b')],
     ['the same account under a new epoch', readySession('alice', 'epoch:2')],

@@ -225,8 +225,8 @@ function parseRetryAfterValue(
     const trimmed = raw.trim()
     if (!trimmed) return undefined
     const numeric = Number(trimmed)
-    if (Number.isFinite(numeric) && numeric >= 0) {
-      return Math.round(unit === 'ms' ? numeric : numeric * 1000)
+    if (Number.isFinite(numeric)) {
+      return Math.max(0, Math.round(unit === 'ms' ? numeric : numeric * 1000))
     }
     const parsedDate = Date.parse(trimmed)
     if (Number.isFinite(parsedDate)) {

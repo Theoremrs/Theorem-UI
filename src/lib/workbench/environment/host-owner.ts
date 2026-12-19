@@ -3,18 +3,27 @@
 
 import { isPermanentOpenFailure, parseRetryAfterMs } from './workspace-recovery'
 
-/** Automatic retries one allowance holds, beyond the request that failed. */
+/** Automatic retries after one loss, and in any `AUTOMATIC_RETRY_WINDOW_MS`, beyond the request that failed. */
 export const MAX_AUTOMATIC_RETRIES = 3
-/** How long one allowance may be spent trying, counting only time the page is shown. */
+/** How long one loss may be spent trying, counting only time the page is shown. */
 export const AUTOMATIC_RETRY_WINDOW_MS = 30_000
 /**
- * A host that stayed up this long has recovered, and losing it starts a fresh allowance. Anything
- * shorter goes on spending the old one, so a host that keeps going away is asked at most three times
- * in ten minutes and then not until a person asks.
+ * Automatic retries in any hour, however many losses they follow. A host that answers promptly after a
+ * cut is working, so each loss has its own retries: a cut every two minutes for an hour is mended every
+ * time. Past that the connection is not usable, and it waits for a person.
+ */
+export const MAX_AUTOMATIC_RETRIES_PER_HOUR = 30
+/**
+ * A host that stayed up this long has recovered for good: a changing authority epoch may reopen it by
+ * itself again (`MAX_AUTOMATIC_REKEYS`). The retries above do not wait for it.
  */
 export const RECOVERED_AFTER_MS = 10 * 60_000
+/** How long a request that found the workspace closed waits for a try before it is refused. */
+export const ANSWER_WITHIN_MS = AUTOMATIC_RETRY_WINDOW_MS
 
-const RETRY_DELAYS: readonly number[] = [1_000, 2_500, 6_000]
+const HOUR_MS = 60 * 60_000
+/** Tries near 1, 6 and 21 seconds; at most 25.2 with the spread, so the last still falls inside the window. */
+const RETRY_DELAYS: readonly number[] = [1_000, 5_000, 15_000]
 /** Each delay is spread by this share either way, so the pages that lost one host do not return together. */
 const JITTER = 0.2
 
@@ -92,8 +101,11 @@ export interface HostOwner {
   /** A connection to a host that was up has ended: this is the failure the retries follow. */
   lost: (error: unknown) => void
   /**
-   * A request found the workspace closed on a host that does answer. The next try is made at once, as
-   * one of the same retries, and this settles with that try's outcome.
+   * A request found the workspace closed on a host that does answer, and settles with the outcome of
+   * the next try. With the host up that try is made at once, as one of the same retries. One already
+   * under way or waited for is joined as it stands: the wait is the host's own `Retry-After`, or the
+   * spread that keeps pages apart, and no request shortens it. A request still waiting after
+   * `ANSWER_WITHIN_MS` is refused with `error`.
    */
   askAgain: (error: unknown) => Promise<void>
   /** A person asked: a fresh allowance, starting now. */
@@ -109,7 +121,8 @@ export interface HostOwner {
  * - a transient failure is tried again at most `MAX_AUTOMATIC_RETRIES` times, within
  *   `AUTOMATIC_RETRY_WINDOW_MS` of foreground time, and never before a `Retry-After`;
  * - an absent host or a refusal is not tried again;
- * - losing a host that was up spends what is left of the same allowance, unless it had recovered.
+ * - losing a host that was up starts again, but never with more than `MAX_AUTOMATIC_RETRIES` in any
+ *   `AUTOMATIC_RETRY_WINDOW_MS` or `MAX_AUTOMATIC_RETRIES_PER_HOUR` in any hour.
  */
 export function createHostOwner(
   ask: (signal: AbortSignal) => Promise<void>,
@@ -124,8 +137,11 @@ export function createHostOwner(
   let disposed = false
   let asked = false
   let recovered = false
+  /** Since the host was last up, or a person asked. */
   let retries = 0
   let spentMs = 0
+  /** When each automatic retry of the last hour was made. */
+  let retriedAt: number[] = []
   let upSince = 0
   /** Set while the page is shown and the host is being tried or waited for. */
   let shownSince: number | undefined
@@ -187,13 +203,20 @@ export function createHostOwner(
   function resume() {
     if (!wait || wait.timer !== undefined || shownSince === undefined) return
     if (wait.leftMs <= 0) {
-      start()
+      startByItself()
       return
     }
     wait.timer = clock.setTimeout(() => {
       count()
-      start()
+      startByItself()
     }, wait.leftMs)
+  }
+
+  function startByItself() {
+    const now = clock.now()
+    if (asked)
+      retriedAt = [...retriedAt.filter((at) => at > now - HOUR_MS), now]
+    start()
   }
 
   function start() {
@@ -220,16 +243,23 @@ export function createHostOwner(
     )
   }
 
+  const retriedIn = (ms: number) =>
+    retriedAt.filter((at) => at > clock.now() - ms).length
+  /** The retries this loss has used, or the last half minute has when that is more. */
+  const used = () => Math.max(retries, retriedIn(AUTOMATIC_RETRY_WINDOW_MS))
   const spent = () =>
-    retries >= MAX_AUTOMATIC_RETRIES || spentMs >= AUTOMATIC_RETRY_WINDOW_MS
+    used() >= MAX_AUTOMATIC_RETRIES ||
+    spentMs >= AUTOMATIC_RETRY_WINDOW_MS ||
+    retriedIn(HOUR_MS) >= MAX_AUTOMATIC_RETRIES_PER_HOUR
 
   /** How long until the next automatic retry, or undefined when there is none. */
   function retryIn(error: unknown): number | undefined {
     if (isPermanentOpenFailure(error) || spent()) return undefined
-    const base = delays[Math.min(retries, delays.length - 1)]!
+    const base = delays[Math.min(used(), delays.length - 1)]!
     const spread = 1 + ((clock.random ?? Math.random)() * 2 - 1) * JITTER
+    // A `Retry-After` that names no time to come (0, negative, past) asks for no wait: the usual one holds.
     const waitMs =
-      parseRetryAfterMs(error, clock.now()) ?? Math.round(base * spread)
+      parseRetryAfterMs(error, clock.now()) || Math.round(base * spread)
     return waitMs <= AUTOMATIC_RETRY_WINDOW_MS - spentMs ? waitMs : undefined
   }
 
@@ -260,10 +290,8 @@ export function createHostOwner(
 
   /** A host that was up no longer is. */
   function leaveUp() {
-    if (clock.now() - upSince >= RECOVERED_AFTER_MS) {
-      recovered = true
-      renew()
-    }
+    if (clock.now() - upSince >= RECOVERED_AFTER_MS) recovered = true
+    renew()
     watch()
   }
 
@@ -294,9 +322,23 @@ export function createHostOwner(
         return Promise.reject(new DOMException('Disposed', 'AbortError'))
       }
       if (current.state === 'stopped') return Promise.reject(current.error)
-      const outcome = new Promise<void>((resolve, reject) =>
-        answers.push({ resolve, reject }),
-      )
+      const outcome = new Promise<void>((resolve, reject) => {
+        const late = clock.setTimeout(() => {
+          answers = answers.filter((waiting) => waiting !== mine)
+          reject(error)
+        }, ANSWER_WITHIN_MS)
+        const mine: (typeof answers)[number] = {
+          resolve() {
+            clock.clearTimeout(late)
+            resolve()
+          },
+          reject(told) {
+            clock.clearTimeout(late)
+            reject(told)
+          },
+        }
+        answers.push(mine)
+      })
       if (current.state === 'up') {
         leaveUp()
         if (spent()) {
@@ -305,18 +347,16 @@ export function createHostOwner(
           retries += 1
           wait = { leftMs: 0 }
           set({ state: 'waiting', error, retryInMs: 0 })
+          resume()
         }
-      } else if (wait) {
-        pause()
-        wait.leftMs = 0
       }
-      resume()
       return outcome
     },
     retryNow() {
       if (disposed || current.state === 'up') return
       count()
       renew()
+      retriedAt = []
       if (inFlight) return
       watch()
       pause()

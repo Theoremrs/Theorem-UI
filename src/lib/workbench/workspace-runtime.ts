@@ -93,14 +93,29 @@ export interface WorkspaceAccessError {
     | 'unreachable'
     /** It was open here and its connection did not come back. */
     | 'disconnected'
+    /** Only the terminal's own connection did not: everything else still follows the host. */
+    | 'terminal_disconnected'
+    /** A person asked again, and that is under way. */
+    | 'reconnecting'
   readonly reason: string
 }
 
-/** What a person is told once the automatic attempts at a workspace have ended; nothing while they go on. */
+const RECONNECTING: WorkspaceAccessError = {
+  code: 'reconnecting',
+  reason: 'Reconnecting to the workspace',
+}
+
+/**
+ * What a person is told once the automatic attempts at a workspace have ended, and while it is asked
+ * for again because they said so; nothing while the page tries by itself.
+ */
 export function accessTo({
   stopped,
-}: Pick<Environment, 'stopped'>): WorkspaceAccessError | undefined {
-  if (!stopped) return undefined
+  reconnecting,
+}: Pick<Environment, 'stopped' | 'reconnecting'>):
+  | WorkspaceAccessError
+  | undefined {
+  if (!stopped) return reconnecting && RECONNECTING
   const { cause, opened } = stopped
   const told = (code: WorkspaceAccessError['code']) => ({
     code,
@@ -112,6 +127,7 @@ export function accessTo({
     case 'starting':
     case 'authority_changed':
     case 'account_changed':
+    case 'terminal_disconnected':
       return told(cause)
     case 'unconfigured':
     case 'unsupported':
@@ -552,6 +568,36 @@ export function retryWorkspace({
   environment.retry()
 }
 
+const awaitingSignIn = new Set<(account: string) => void>()
+let stopAwaiting: (() => void) | undefined
+
+/**
+ * Calls back when a person has signed in, once a sign-out has ended the runtime whose watch would have
+ * noticed: the session is read when the page gets focus and when another tab says it moved. Every panel
+ * that waits shares one reading of it.
+ */
+function onSignIn(listener: (account: string) => void): () => void {
+  awaitingSignIn.add(listener)
+  if (!stopAwaiting) {
+    const watch = createAccountWatch({ identify: () => bootstrap(true) })
+    const refresh = () => void watch.refresh()
+    window.addEventListener('focus', refresh)
+    watch.onChange(({ account }) => {
+      if (account) for (const told of [...awaitingSignIn]) told(account)
+    })
+    stopAwaiting = () => {
+      window.removeEventListener('focus', refresh)
+      watch.dispose()
+    }
+  }
+  return () => {
+    awaitingSignIn.delete(listener)
+    if (awaitingSignIn.size) return
+    stopAwaiting?.()
+    stopAwaiting = undefined
+  }
+}
+
 /** Optional React context allowing stories or tests to supply a pre-built runtime directly. */
 export const WorkspaceRuntimeContext = createContext<
   WorkspaceRuntime | undefined
@@ -574,7 +620,7 @@ export interface UseWorkspaceRuntimeResult {
  * releasing the caller's lease on unmount (with grace-period retention across moves).
  * When the same account's authority epoch changes, the runtime is taken again under the new one, within
  * `MAX_AUTOMATIC_REKEYS`. When another account signs in it is not: opening the workspace was the old
- * account's intent, so the new one is asked first.
+ * account's intent, so the new one is asked first. After a sign-out the same holds for whoever signs in.
  */
 export function useWorkspaceRuntime(
   projectId: string | undefined,
@@ -597,20 +643,33 @@ export function useWorkspaceRuntime(
     if (provided || !projectId) return
     let active = true
     let lease: WorkspaceRuntime | undefined
-    let stops: (() => void)[] = []
+    const stops: (() => void)[] = []
     queueMicrotask(() => {
       if (active) {
         setState({
           projectId,
           runtime: undefined,
-          access: undefined,
+          access: turn.asked ? RECONNECTING : undefined,
           loading: true,
         })
       }
     })
 
-    const stop = (access: WorkspaceAccessError) =>
+    const stop = (access: WorkspaceAccessError, before?: string) => {
       setState({ projectId, runtime: undefined, access, loading: false })
+      if (access.code !== 'signed_out') return
+      stops.push(
+        onSignIn((account) => {
+          if (before === undefined || account === before)
+            setTurn({ asked: false })
+          else
+            stop({
+              code: 'account_changed',
+              reason: RETIRED_BECAUSE.account_changed,
+            })
+        }),
+      )
+    }
 
     // Taken again by itself, it uses the session that already named the new epoch. Asking the server
     // for another one each time would let a changing epoch feed itself.
@@ -633,16 +692,16 @@ export function useWorkspaceRuntime(
             loading: false,
           })
         }
-        stops = [
+        stops.push(
           acquired.onAccountRetired((retirement) => {
             if (!active) return
             if (retirement.reopen) setTurn({ asked: false })
-            else stop(retirement)
+            else stop(retirement, acquired.account)
           }),
           acquired.environment.subscribe((event) => {
             if (event.type === 'host') show()
           }),
-        ]
+        )
         show()
       },
       (error: unknown) => {
@@ -692,8 +751,9 @@ function keepsWork(
   { code }: WorkspaceAccessError,
   held: WorkspaceRuntime | undefined,
 ): boolean {
+  const { stopped, reconnecting } = held?.environment ?? {}
   return (
-    held?.environment.stopped?.opened === true &&
+    (stopped ?? reconnecting)?.opened === true &&
     code !== 'signed_out' &&
     code !== 'forbidden'
   )

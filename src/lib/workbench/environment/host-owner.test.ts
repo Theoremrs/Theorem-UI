@@ -2,9 +2,11 @@
 // clock, its chance and the tab's visibility in the test's hands.
 import { describe, expect, spyOn, test } from 'bun:test'
 import {
+  ANSWER_WITHIN_MS,
   AUTOMATIC_RETRY_WINDOW_MS,
   createHostOwner,
   MAX_AUTOMATIC_RETRIES,
+  MAX_AUTOMATIC_RETRIES_PER_HOUR,
   RECOVERED_AFTER_MS,
 } from './host-owner'
 import type { HostOwnerOptions, HostState } from './host-owner'
@@ -74,6 +76,10 @@ function owner(
       },
     )
   return {
+    /** The time its clock shows. */
+    get now() {
+      return now
+    },
     asks,
     aborted,
     states,
@@ -109,13 +115,21 @@ function owner(
 }
 
 const HOUR = 60 * 60_000
+const DAY = 24 * HOUR
+/** The most requests that left in any stretch of `ms`. */
+const mostIn = (ms: number, asks: number[]) =>
+  Math.max(
+    ...asks.map(
+      (from) => asks.filter((at) => at >= from && at < from + ms).length,
+    ),
+  )
 
 describe('the first allowance', () => {
   test('asks at once, then three more times, and then leaves the host alone', async () => {
     const here = owner(() => unavailable())
     const host = here.create()
     await here.pass(HOUR)
-    expect(here.asks).toEqual([0, 1_000, 3_500, 9_500])
+    expect(here.asks).toEqual([0, 1_000, 6_000, 21_000])
     expect(here.states.map(({ state }) => state)).toEqual([
       ...Array(MAX_AUTOMATIC_RETRIES).fill(['trying', 'waiting']).flat(),
       'trying',
@@ -130,7 +144,7 @@ describe('the first allowance', () => {
     const here = owner((call) => (call < 2 ? unavailable() : undefined))
     const host = here.create()
     await here.pass(HOUR)
-    expect(here.asks).toEqual([0, 1_000, 3_500])
+    expect(here.asks).toEqual([0, 1_000, 6_000])
     expect(host.state).toBe('up')
   })
 
@@ -157,14 +171,33 @@ describe('the first allowance', () => {
 
 describe('the spread of the delays', () => {
   test.each([
-    [0, [0, 800, 2_800, 7_600]],
-    [1, [0, 1_200, 4_200, 11_400]],
+    [0, [0, 800, 4_800, 16_800]],
+    [1, [0, 1_200, 7_200, 25_200]],
   ])('with chance at %d it asks at %p', async (random, at) => {
     const here = owner(() => unavailable(), { random })
     here.create()
     await here.pass(HOUR)
     expect(here.asks).toEqual(at)
+    expect(here.asks.at(-1)!).toBeLessThan(AUTOMATIC_RETRY_WINDOW_MS)
   })
+
+  test.each([0, 0.5, 1])(
+    'a host that restarts in twelve seconds is found by the retries alone, with chance at %d',
+    async (random) => {
+      let back = 0
+      const here = owner(() => (here.now < back ? unavailable() : undefined), {
+        random,
+      })
+      const host = here.create()
+      await here.pass(HOUR)
+      back = here.now + 12_000
+      const from = here.asks.length
+      host.lost(unavailable())
+      await here.pass(AUTOMATIC_RETRY_WINDOW_MS)
+      expect(host.state).toBe('up')
+      expect(here.asks.length - from).toBe(MAX_AUTOMATIC_RETRIES)
+    },
+  )
 
   test('two pages that lose one host together do not return together', async () => {
     const chance = [0.1, 0.9]
@@ -211,6 +244,21 @@ describe('Retry-After', () => {
     await here.pass(HOUR)
     expect(here.asks).toEqual([0, 20_000])
   })
+
+  test.each([
+    ['no seconds', '0'],
+    ['seconds gone by', '-5'],
+    ['a date gone by', at(-9_000)],
+    ['this very moment', at(0)],
+  ])(
+    'that names %s is no wait to keep: the usual ones hold',
+    async (_, value) => {
+      const here = owner(() => unavailable({ 'retry-after': value }))
+      here.create()
+      await here.pass(HOUR)
+      expect(here.asks).toEqual([0, 1_000, 6_000, 21_000])
+    },
+  )
 })
 
 describe('a hidden tab', () => {
@@ -257,51 +305,76 @@ describe('a hidden tab', () => {
     await here.pass(HOUR)
     await here.setHidden(false)
     await here.pass(HOUR)
-    expect(here.asks).toEqual([0, HOUR + 1_000, HOUR + 3_500, HOUR + 9_500])
+    expect(here.asks).toEqual([0, HOUR + 1_000, HOUR + 6_000, HOUR + 21_000])
   })
 })
 
 describe('a host that goes away again', () => {
-  test('before it has recovered goes on spending the same allowance', async () => {
+  test('and answers at once each time is working: every loss is mended, and it is not left alone', async () => {
     const here = owner(() => undefined)
     const host = here.create()
     await here.settle()
-    for (let loss = 0; loss < 10; loss += 1) {
+    const losses = MAX_AUTOMATIC_RETRIES_PER_HOUR
+    for (let loss = 0; loss < losses; loss += 1) {
       await here.pass(60_000)
       host.lost(unavailable())
+      await here.pass(1_000)
+      expect(host.state).toBe('up')
     }
-    await here.pass(HOUR)
-    expect(here.asks).toHaveLength(1 + MAX_AUTOMATIC_RETRIES)
-    expect(host.state).toBe('stopped')
+    expect(here.asks).toHaveLength(1 + losses)
     expect(host.recovered).toBe(false)
   })
 
-  test('after it has recovered starts a fresh allowance', async () => {
+  test('has its three retries for each loss', async () => {
     const down = { now: false }
     const here = owner(() => (down.now ? unavailable() : undefined))
+    const host = here.create()
+    for (let loss = 1; loss <= 3; loss += 1) {
+      await here.pass(60_000)
+      down.now = true
+      host.lost(unavailable())
+      await here.pass(12_000)
+      down.now = false
+      await here.pass(18_000)
+      expect(host.state).toBe('up')
+      expect(here.asks).toHaveLength(1 + loss * MAX_AUTOMATIC_RETRIES)
+    }
+  })
+
+  test.each([1, 1_000, 10_000, 60_000, 119_000, 5 * 60_000])(
+    'all day, each time it has been up for %d ms, stays within three retries in thirty seconds and thirty in an hour',
+    async (up) => {
+      const here = owner(() => undefined, { random: 0 })
+      const host = here.create()
+      await here.settle()
+      for (let spent = 0; spent < DAY; spent += up + 800) {
+        await here.pass(up)
+        host.lost(unavailable())
+        if (host.state === 'stopped') break
+        await here.pass(800)
+      }
+      await here.pass(HOUR)
+      const retried = here.asks.slice(1)
+      expect(mostIn(AUTOMATIC_RETRY_WINDOW_MS, retried)).toBeLessThanOrEqual(
+        MAX_AUTOMATIC_RETRIES,
+      )
+      expect(mostIn(HOUR, retried)).toBeLessThanOrEqual(
+        MAX_AUTOMATIC_RETRIES_PER_HOUR,
+      )
+      // Only one that is hardly ever up is left to a person.
+      expect(host.state).toBe(up < 2 * 60_000 - 800 ? 'stopped' : 'up')
+    },
+  )
+
+  test('counts as recovered once it has been up for ten minutes', async () => {
+    const here = owner(() => undefined)
     const host = here.create()
     await here.pass(RECOVERED_AFTER_MS - 1)
     expect(host.recovered).toBe(false)
     await here.pass(1)
     expect(host.recovered).toBe(true)
-    down.now = true
     host.lost(unavailable())
-    await here.pass(5_000)
-    down.now = false
-    await here.pass(10_000)
-    expect(here.asks).toHaveLength(1 + MAX_AUTOMATIC_RETRIES)
-    expect(host.state).toBe('up')
-  })
-
-  test('all day, never up long enough to recover, costs the first allowance and no more', async () => {
-    const here = owner(() => undefined)
-    const host = here.create()
-    const day = 24 * HOUR
-    for (let spent = 0; spent < day; spent += 30_000) {
-      await here.pass(30_000)
-      host.lost(unavailable())
-    }
-    expect(here.asks).toHaveLength(1 + MAX_AUTOMATIC_RETRIES)
+    expect(host.recovered).toBe(true)
   })
 })
 
@@ -313,7 +386,7 @@ describe('asked by someone', () => {
     host.retryNow()
     await here.pass(HOUR)
     expect(here.asks).toEqual([
-      0, 1_000, 3_500, 9_500, 60_000, 61_000, 63_500, 69_500,
+      0, 1_000, 6_000, 21_000, 60_000, 61_000, 66_000, 81_000,
     ])
   })
 
@@ -336,6 +409,26 @@ describe('asked by someone', () => {
     host.retryNow()
     await here.pass(HOUR)
     expect(here.asks).toEqual([0, 300])
+  })
+
+  test('a person after an hour’s retries are used up: it goes on mending itself', async () => {
+    const here = owner(() => undefined)
+    const host = here.create()
+    await here.settle()
+    for (
+      let spent = 0;
+      spent < HOUR && host.state !== 'stopped';
+      spent += 30_000
+    ) {
+      await here.pass(30_000)
+      host.lost(unavailable())
+    }
+    expect(here.asks).toHaveLength(1 + MAX_AUTOMATIC_RETRIES_PER_HOUR)
+    host.retryNow()
+    await here.pass(30_000)
+    host.lost(unavailable())
+    await here.pass(1_000)
+    expect(host.state).toBe('up')
   })
 
   test('requests that found the workspace closed share one more try, and hear how it went', async () => {
@@ -367,7 +460,94 @@ describe('asked by someone', () => {
     ])
     expect(here.asks).toHaveLength(1 + MAX_AUTOMATIC_RETRIES)
   })
+
+  test.each([
+    ['the twenty seconds the host named', { 'retry-after': '20' }, 20_000],
+    ['the spread delay', {}, 1_000],
+  ])(
+    'a request that found the workspace closed does not cut short %s, and hears how the try after it went',
+    async (_, headers: Record<string, string>, wait) => {
+      const down = { now: false }
+      const here = owner(() => (down.now ? unavailable(headers) : undefined))
+      const host = here.create()
+      await here.pass(60_000)
+      down.now = true
+      host.lost(unavailable(headers))
+      const heard: string[] = []
+      for (let request = 0; request < 5; request += 1) {
+        await here.pass(wait / 10)
+        host.askAgain(new Error('closed')).then(
+          () => heard.push('open'),
+          () => heard.push('refused'),
+        )
+      }
+      expect(here.states.at(-1)).toMatchObject({ state: 'waiting' })
+      expect(here.asks).toEqual([0])
+      down.now = false
+      await here.pass(wait / 2 - 1)
+      expect(here.asks).toEqual([0])
+      expect(heard).toEqual([])
+      await here.pass(1)
+      expect(here.asks).toEqual([0, 60_000 + wait])
+      expect(heard).toEqual(Array(5).fill('open'))
+      expect(here.timers).toBe(0)
+    },
+  )
+
+  test('a request that waits for a try that fails is refused with that failure', async () => {
+    const here = owner(() => unavailable({ 'retry-after': '20' }))
+    const host = here.create()
+    await here.pass(5_000)
+    const heard = host
+      .askAgain(new Error('closed'))
+      .catch((error: Error) => error.message)
+    await here.pass(15_000)
+    expect(await heard).toBe('down')
+    expect(here.asks).toEqual([0, 20_000])
+    expect(here.timers).toBe(0)
+  })
+
+  test.each([
+    ['a host that takes the request and never answers', false],
+    ['a tab that stays hidden', true],
+  ])('a request does not wait for ever on %s', async (_, hidden) => {
+    const here = owner((call) => (call ? new Promise(() => {}) : undefined))
+    const host = here.create()
+    await here.settle()
+    await here.setHidden(hidden)
+    let heard: string | undefined
+    host.askAgain(new Error('closed')).catch((error: Error) => {
+      heard = error.message
+    })
+    await here.pass(ANSWER_WITHIN_MS - 1)
+    expect(heard).toBeUndefined()
+    await here.pass(1)
+    expect(heard).toBe('closed')
+    expect(here.timers).toBe(0)
+    expect(here.asks).toHaveLength(hidden ? 1 : 2)
+  })
 })
+
+test.each([false, true])(
+  'let go of while it waits, it asks nothing more and refuses who waits, with the tab hidden: %p',
+  async (hidden) => {
+    const here = owner(() => unavailable())
+    const host = here.create()
+    await here.settle()
+    await here.setHidden(hidden)
+    expect(host.state).toBe('waiting')
+    const waiting = host
+      .askAgain(new Error('closed'))
+      .catch((error: Error) => error.name)
+    host.dispose()
+    expect(await waiting).toBe('AbortError')
+    expect(here.timers).toBe(0)
+    expect(here.watching).toBe(false)
+    await here.setHidden(false)
+    await here.pass(HOUR)
+    expect(here.asks).toEqual([0])
+  },
+)
 
 test('let go of, it aborts what it asked, refuses who waits, and leaves nothing running', async () => {
   const here = owner(() => new Promise(() => {}))

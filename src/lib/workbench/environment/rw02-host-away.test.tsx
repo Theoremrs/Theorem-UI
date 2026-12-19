@@ -28,7 +28,11 @@ import type {
   FakeSession,
   TheoremServer,
 } from '../../../../test/theorem-server'
-import { MAX_AUTOMATIC_RETRIES, RECOVERED_AFTER_MS } from './host-owner'
+import {
+  MAX_AUTOMATIC_RETRIES,
+  MAX_AUTOMATIC_RETRIES_PER_HOUR,
+  RECOVERED_AFTER_MS,
+} from './host-owner'
 import { op } from './test-host'
 
 const MINUTE = 60_000
@@ -38,6 +42,9 @@ const ALLOWANCE = 1 + MAX_AUTOMATIC_RETRIES
 
 const LOST =
   'The connection to the workspace was lost, so this may be out of date. Try again to reconnect.'
+const TERMINAL_LOST =
+  'Only the terminal lost its direct connection, so typing there may be slower. Everything else is up to date. Try again to reconnect it.'
+const RECONNECTING = 'Reconnecting to the workspace…'
 const AWAY = 'The workspace is not available right now. Try again in a moment.'
 
 let page: CodePage | undefined
@@ -52,6 +59,11 @@ async function open(...args: Parameters<typeof openCodePage>) {
 
 const opens = (workspace: string) =>
   Response.json({ workspace_id: workspace, active: true, durable: true })
+const notOpen = () =>
+  Response.json(
+    { code: 'workspace_not_open', detail: 'This workspace is not open.' },
+    { status: 404 },
+  )
 
 /** A page whose workspace is open and streaming, over a host the test can take away and bring back. */
 async function streaming(options: Parameters<typeof openCodePage>[1] = {}) {
@@ -156,7 +168,7 @@ describe('RW02 · Gate B03: a host that was up and goes away', () => {
     for (let restart = 0; restart < 3; restart += 1) {
       await clock.pass(HOUR, 5_000)
       const asked = goAway()
-      await clock.pass(3_000)
+      await clock.pass(12_000)
       expect(here.messageIn()).toBeUndefined()
       comeBack()
       await clock.pass(MINUTE, 1_000)
@@ -169,19 +181,61 @@ describe('RW02 · Gate B03: a host that was up and goes away', () => {
     expect(here.messageIn()).toBeUndefined()
   }, 20_000)
 
-  test('a stream that drops every two minutes all day is connected again three times, and then left alone', async () => {
+  test('a stream that drops every three minutes all day is connected again each time, and nobody is told', async () => {
     const { here, clock, server } = await streaming()
     const from = server.workspaceCalls().length
-    for (let spent = 0; spent < 24 * HOUR; spent += 2 * MINUTE) {
+    const drops = (24 * HOUR) / (3 * MINUTE)
+    for (let drop = 0; drop < drops; drop += 1) {
       for (const live of server.lives) tryEnd(live.end)
-      await clock.pass(2 * MINUTE, 30_000)
+      await clock.pass(3 * MINUTE, 30_000)
+      expect(here.messageIn()).toBeUndefined()
     }
-    const { opens: opened, lives } = countsOf(
-      server.workspaceCalls().slice(from),
+    const asked = countsOf(server.workspaceCalls().slice(from))
+    expect(asked).toMatchObject({ lives: drops, opens: 0 })
+  }, 30_000)
+
+  test('a host that loses everything every minute all day is asked a fixed number of times in an hour, then nothing until a person asks', async () => {
+    let held = true
+    const { here, clock, server } = await streaming({
+      prepare: (fake) => {
+        fake.open = (workspace) => {
+          held = true
+          return opens(workspace)
+        }
+        fake.intercept = ({ method, path }) =>
+          !held && method === 'GET' && path.endsWith('/live')
+            ? notOpen()
+            : undefined
+      },
+    })
+    const before = {
+      sent: server.requests.length,
+      sockets: server.sockets.length,
+    }
+    for (let spent = 0; spent < 24 * HOUR; spent += MINUTE) {
+      held = false
+      for (const live of server.lives) tryEnd(live.end)
+      for (const socket of server.sockets) if (!socket.closed) socket.drop()
+      await clock.pass(2_000, 100)
+      await clock.pass(MINUTE - 2_000, 29_000)
+    }
+    const asked = server.requests.slice(before.sent)
+    expect(countsOf(asked).opens).toBe(MAX_AUTOMATIC_RETRIES_PER_HOUR)
+    // Each time: the stream refused, the session, the open, what the host offers, the stream again.
+    expect(asked).toHaveLength(5 * MAX_AUTOMATIC_RETRIES_PER_HOUR)
+    expect(asked.at(-1)!.at - asked[0]!.at).toBeLessThan(HOUR)
+    expect(server.sockets.length - before.sockets).toBe(
+      MAX_AUTOMATIC_RETRIES_PER_HOUR,
     )
-    expect(lives).toBe(MAX_AUTOMATIC_RETRIES)
-    expect(opened).toBe(0)
     expect(here.messageIn()).toBe(LOST)
+
+    await here.press('Try again')
+    await clock.until(() => !here.messageIn(), 'the message gone')
+    const back = server.requests.length
+    for (const live of server.lives) tryEnd(live.end)
+    await clock.pass(MINUTE, 1_000)
+    expect(server.requests.length).toBeGreaterThan(back)
+    expect(here.messageIn()).toBeUndefined()
   }, 30_000)
 
   test('a host that is up eleven minutes at a time all day is asked at most one allowance each time', async () => {
@@ -253,13 +307,169 @@ describe('RW02 · Gate B03: a host that was up and goes away', () => {
     expect(server.sockets).toHaveLength(2)
 
     goAway()
-    await clock.pass(5 * MINUTE, 1_000)
+    // Both connections are seen to end before the first retry.
+    await clock.pass(5 * MINUTE, 100)
     expect(server.sockets).toHaveLength(2)
     comeBack()
     await here.press('Try again')
     await clock.until(() => server.sockets.length === 3, 'the socket')
     await clock.pass(5 * MINUTE, 5_000)
     expect(server.sockets).toHaveLength(3)
+  })
+
+  test('a server without the terminal’s route costs no retry, and its cuts are mended like any other’s', async () => {
+    const { here, clock, server } = await streaming({
+      prepare: (fake) => {
+        fake.terminalRoute = false
+      },
+    })
+    const shared = await here.share()
+    const states: string[] = []
+    shared.environment.subscribe((event) => {
+      if (event.type === 'host') states.push(event.state)
+    })
+    await clock.pass(MINUTE, 1_000)
+    expect(shared.environment.host).toBe('up')
+    expect(states).toEqual([])
+    for (let drop = 1; drop <= 8; drop += 1) {
+      tryEnd(server.lives.at(-1)!.end)
+      await clock.pass(2 * MINUTE, 1_000)
+      expect(server.lives).toHaveLength(1 + drop)
+      expect(here.messageIn()).toBeUndefined()
+    }
+    expect(states).toEqual(Array(8).fill(['waiting', 'trying', 'up']).flat())
+    // Asked for twice, the route is then left alone.
+    expect(server.sockets).toHaveLength(2)
+    shared.release()
+  })
+
+  test('when only the terminal’s connection is lost it says that, and says more once live updates end too', async () => {
+    const { here, clock, server } = await streaming()
+    const shared = await here.share()
+    const heard: unknown[] = []
+    shared.environment
+      .acquireLive()
+      .on('file.changed', ({ data }) => heard.push(data))
+    server.terminalRoute = false
+    server.sockets[0]!.drop()
+    await clock.pass(MINUTE)
+    expect(here.messageIn()).toBe(TERMINAL_LOST)
+    expect(server.sockets).toHaveLength(1 + MAX_AUTOMATIC_RETRIES)
+    expect(server.lives).toHaveLength(1)
+    expect(shared.environment.liveState).toBe('open')
+    server.lives[0]!.send('file.changed', { path: 'still.rs' })
+    await clock.until(() => heard.length, 'an event')
+
+    server.lives[0]!.end()
+    await clock.until(() => here.messageIn() === LOST, 'what else was lost')
+    expect(shared.environment.liveState).toBe('closed')
+
+    server.terminalRoute = true
+    await here.press('Try again')
+    await clock.until(() => !here.messageIn(), 'the message gone')
+    await clock.pass(MINUTE, 1_000)
+    expect(server.lives).toHaveLength(2)
+    expect(server.sockets.at(-1)!.closed).toBe(false)
+    expect(here.messageIn()).toBeUndefined()
+    shared.release()
+  })
+
+  test('a workspace its host closes is opened again, and live updates go on', async () => {
+    const { here, clock, server } = await streaming()
+    const shared = await here.share()
+    const heard: unknown[] = []
+    shared.environment
+      .acquireLive()
+      .on('file.changed', ({ data }) => heard.push(data))
+    server.lives[0]!.send('closed', {})
+    await clock.until(() => server.lives.length === 2, 'the next stream')
+    expect(server.opens()).toHaveLength(2)
+    server.lives[1]!.send('file.changed', { path: 'after.rs' })
+    await clock.until(() => heard.length, 'an event')
+    expect(heard).toEqual([{ path: 'after.rs' }])
+    expect(here.messageIn()).toBeUndefined()
+    shared.release()
+  })
+
+  test('requests that find the workspace closed do not bring forward the time its host asked for', async () => {
+    const { here, clock, server, goAway } = await streaming()
+    const { environment, release } = await here.share()
+    await clock.pass(MINUTE, 5_000)
+    const asked = goAway(() => hostUnavailable({ 'retry-after': '20' }))
+    await clock.until(() => asked().length === 1, 'the first try', 2_000)
+    const from = asked()[0]!.at
+    let refused = 0
+    const away = server.intercept!
+    server.intercept = (request, signal) =>
+      request.path.endsWith('/scm.status') ? notOpen() : away(request, signal)
+    for (let edit = 0; edit < 4; edit += 1) {
+      await clock.pass(1_000)
+      void environment.client.ide.scm
+        .status({ workspaceId: environment.workspaceId } as never)
+        .catch(() => (refused += 1))
+    }
+    await clock.pass(10 * MINUTE, 1_000)
+    const tries = asked().filter(({ path }) => !path.endsWith('/scm.status'))
+    expect(tries).toHaveLength(2)
+    expect(tries[1]!.at - from).toBeWithin(20_000, 20_600)
+    expect(refused).toBe(4)
+    release()
+  })
+})
+
+describe('RW02 · "Try again" by keyboard', () => {
+  test('says it is reconnecting, keeps the focus while it tries, and leaves it in the panel', async () => {
+    const { here, clock, server, goAway, comeBack } = await streaming()
+    goAway()
+    await clock.pass(MINUTE)
+    expect(here.messageIn()).toBe(LOST)
+    comeBack()
+    let answer: (() => void) | undefined
+    server.open = (workspace) =>
+      new Promise((resolve) => (answer = () => resolve(opens(workspace))))
+    const button = [...document.querySelectorAll('button')].find(
+      ({ textContent }) => textContent.trim() === 'Try again',
+    )!
+    button.focus()
+    await here.press('Try again')
+    await clock.until(() => answer, 'the open')
+    expect(here.messageIn()).toBeUndefined()
+    expect(here.statusIn()).toContain(RECONNECTING)
+    expect(document.activeElement).toBe(button)
+    // Typing can go on meanwhile, and pressing again asks for nothing more.
+    expect(here.field('Program')).toBeDefined()
+    await here.press('Try again')
+    await clock.pass(1_000)
+    expect(server.opens()).toHaveLength(
+      server.opens().findIndex(({ at }) => at === server.opens().at(-1)!.at) +
+        1,
+    )
+
+    answer!()
+    await clock.until(
+      () => !here.statusIn().includes(RECONNECTING),
+      'the message gone',
+    )
+    const panel = document.querySelector('section')!
+    expect(document.activeElement).not.toBe(document.body)
+    expect(panel.contains(document.activeElement)).toBe(true)
+  })
+
+  test('a try that fails says so again, with the focus where it was', async () => {
+    const { here, clock, goAway } = await streaming()
+    goAway()
+    await clock.pass(MINUTE)
+    const button = [...document.querySelectorAll('button')].find(
+      ({ textContent }) => textContent.trim() === 'Try again',
+    )!
+    button.focus()
+    await here.press('Try again')
+    await clock.pass(10_000)
+    expect(here.statusIn()).toContain(RECONNECTING)
+    await clock.pass(MINUTE)
+    expect(here.statusIn()).not.toContain(RECONNECTING)
+    expect(here.messageIn()).toBeDefined()
+    expect(document.activeElement).toBe(button)
   })
 })
 
@@ -527,7 +737,6 @@ describe('RW02 · the Code page’s own surface', () => {
     server.open = opens
     await here.press('Try again')
     await clock.until(() => server.lives.length, 'the stream')
-    // Review was drawn before the host answered this time. It waits for it, and shows its answer.
     await clock.until(() => here.text().includes('a.rs'), 'the changed file')
     expect(here.messageIn()).toBeUndefined()
   })
@@ -573,6 +782,71 @@ describe('RW02 · the Code page’s own surface', () => {
     ).toBe('working')
     await reviewStaged()
     await clock.until(message, 'Bob’s commit message box')
+    expect(message()!.value).toBe('')
+  })
+
+  test('keeps a base branch chosen while a commit is still under way', async () => {
+    let committed: (() => void) | undefined
+    const { here, clock, server } = await streaming({
+      panel: ide,
+      prepare: (fake) => {
+        staged(fake)
+        fake.operations.push(op('scm.branches'))
+        const other = fake.intercept!
+        fake.intercept = (request, signal) => {
+          if (request.path.endsWith('/scm.branches'))
+            return Response.json({
+              branches: ['main', 'release'].map((name) => ({ name })),
+            })
+          if (request.path.endsWith('/scm.commit'))
+            return new Promise((resolve) => {
+              committed = () => resolve(Response.json({ head: 'def5678' }))
+            })
+          return other(request, signal)
+        }
+      },
+    })
+    const base = () =>
+      document.querySelector<HTMLElement>(
+        '[aria-label="Compare against branch"]',
+      )
+    const compare = (source: 'branch' | 'staged') =>
+      act(async () => {
+        await useFollow.getState().requestReveal({
+          kind: 'diff',
+          workspaceId: 'project-chat',
+          projectId: 'project-chat',
+          source,
+        })
+      })
+    await compare('staged')
+    await clock.until(message, 'the commit message box')
+    await here.type(message()!, 'Done')
+    await here.press('Commit staged')
+    await clock.until(() => committed, 'the commit')
+    await compare('branch')
+    const choose = await clock.until(base, 'the base branch')
+    await act(async () => choose.click())
+    const release = await clock.until(
+      () =>
+        [
+          ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+        ].find(({ textContent }) => textContent.trim() === 'release'),
+      'the branches',
+    )
+    await act(async () => release.click())
+    expect(base()!.textContent).toContain('release')
+    committed!()
+    await clock.pass(1_000)
+
+    // Review is drawn anew under the next epoch, from what was kept.
+    server.session = readySession('alice', 'epoch:2')
+    await here.focus()
+    await clock.until(() => server.lives.length === 2, 'the new stream')
+    await clock.until(base, 'the base branch again')
+    expect(base()!.textContent).toContain('release')
+    await compare('staged')
+    await clock.until(message, 'the commit message box again')
     expect(message()!.value).toBe('')
   })
 

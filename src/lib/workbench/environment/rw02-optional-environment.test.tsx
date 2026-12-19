@@ -343,12 +343,12 @@ describe('RW02 · Gate B03: one bounded retry owner for everyone who shows the w
     expect(server.opens()).toHaveLength(2)
     nothingStreams(page)
 
-    await clock.until(() => server.lives.length, 'the live stream')
+    await clock.until(() => server.lives.length, 'the live stream', 7_000)
     await clock.pass(MINUTE, 1_000)
     expect(server.opens()).toHaveLength(3)
     const [first, second] = gaps(page)
     expect(first).toBeWithin(800, 1_210)
-    expect(second).toBeWithin(2_000, 3_010)
+    expect(second).toBeWithin(4_000, 6_010)
     expect(server.lives).toHaveLength(1)
     expect(server.sockets).toHaveLength(1)
     expect(page.runtimeOf('left')).toBe(page.runtimeOf('right'))
@@ -464,7 +464,7 @@ describe('RW02 · Gate B03: one bounded retry owner for everyone who shows the w
     await clock.until(
       () => server.opens().length === 3,
       'the second retry',
-      6_000,
+      9_000,
     )
     await page.show()
     // A moved panel comes back within five seconds. This one does not, so the last retry never leaves.

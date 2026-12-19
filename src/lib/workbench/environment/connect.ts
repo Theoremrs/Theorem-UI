@@ -415,6 +415,9 @@ export function createSharedEnvironmentPool<
       get stopped() {
         return environment.stopped
       },
+      get reconnecting() {
+        return environment.reconnecting
+      },
       get asked() {
         return environment.asked
       },

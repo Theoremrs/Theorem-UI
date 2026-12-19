@@ -135,16 +135,15 @@ function IdeSurface({
   const runTarget = own.target
   const implicitRunId = own.implicitRunId
   const keepReview = useCallback(
-    (patch: Omit<HeldReview, 'owner'>) =>
-      setHeld((before) => ({
-        ...(before.owner === owner ? before : {}),
-        ...patch,
-        owner,
-      })),
+    (patch: (before: HeldReview) => Omit<HeldReview, 'owner'>) =>
+      setHeld((latest) => {
+        const before = latest.owner === owner ? latest : {}
+        return { ...before, ...patch(before), owner }
+      }),
     [owner],
   )
   const setRunTarget = useCallback(
-    (target: ActiveRunTarget) => keepReview({ target }),
+    (target: ActiveRunTarget) => keepReview(() => ({ target })),
     [keepReview],
   )
   const [historicalTarget, setHistoricalTarget] = useState<
@@ -175,7 +174,7 @@ function IdeSurface({
     queueMicrotask(() => {
       if (cancelled) return
       if (firstChatRun) {
-        keepReview({ implicitRunId: firstChatRun })
+        keepReview(() => ({ implicitRunId: firstChatRun }))
       } else if (seen.runs) {
         // Agent run just finished: refresh Review diff from the live checkout.
         setRefreshSignal((n) => n + 1)
@@ -550,7 +549,7 @@ function IdeSurface({
             refreshSignal={refreshSignal}
             work={own.work}
             onWorkChange={(patch) =>
-              keepReview({ work: { ...own.work, ...patch } })
+              keepReview(({ work }) => ({ work: { ...work, ...patch } }))
             }
             onEditFile={handleEditFile}
             onInspectHistorical={handleInspectHistorical}

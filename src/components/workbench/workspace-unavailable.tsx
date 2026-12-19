@@ -1,4 +1,5 @@
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { signInHref } from '@/lib/theorem/sign-in'
 import type { WorkspaceAccessError } from '@/lib/workbench/workspace-runtime'
 
 function messageOf({ code, reason }: WorkspaceAccessError): string {
@@ -19,17 +20,56 @@ function messageOf({ code, reason }: WorkspaceAccessError): string {
       return 'The workspace is not available right now. Try again in a moment.'
     case 'disconnected':
       return 'The connection to the workspace was lost, so this may be out of date. Try again to reconnect.'
+    case 'terminal_disconnected':
+      return 'Only the terminal lost its direct connection, so typing there may be slower. Everything else is up to date. Try again to reconnect it.'
+    case 'reconnecting':
+      return 'Reconnecting to the workspace…'
   }
 }
+
+/** A failure is said at once; a try the person asked for is said when nothing else is being read. */
+const roleOf = ({ code }: WorkspaceAccessError) =>
+  code === 'reconnecting' ? 'status' : 'alert'
 
 interface Told {
   access?: WorkspaceAccessError
   retry: () => void
 }
 
-function TryAgain({ retry }: Pick<Told, 'retry'>) {
+/**
+ * The way back is gone once it has worked, with the message it stood in. Whoever was on it by keyboard
+ * carries on in the panel around that message, not at the top of the page.
+ */
+function keepFocusInPanel(way: HTMLElement | null) {
+  const panel = way?.parentElement?.parentElement
+  return () => {
+    if (!panel || document.activeElement !== way) return
+    if (!panel.hasAttribute('tabindex')) panel.tabIndex = -1
+    panel.focus({ preventScroll: true })
+  }
+}
+
+/** What helps: signing in for a signed-out person, and asking again for everyone else. It stays while a try runs. */
+function WayBack({ access: { code }, retry }: Required<Told>) {
+  if (code === 'signed_out') {
+    return (
+      <a
+        ref={keepFocusInPanel}
+        href={signInHref()}
+        className={buttonVariants({ size: 'sm', variant: 'outline' })}
+      >
+        Sign in
+      </a>
+    )
+  }
   return (
-    <Button type="button" size="sm" variant="outline" onClick={retry}>
+    <Button
+      ref={keepFocusInPanel}
+      type="button"
+      size="sm"
+      variant="outline"
+      onClick={retry}
+    >
       Try again
     </Button>
   )
@@ -40,11 +80,11 @@ export function WorkspaceNotice({ access, retry }: Told) {
   if (!access) return null
   return (
     <div
-      role="alert"
+      role={roleOf(access)}
       className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-separator bg-sheet px-3 py-2 text-sm text-ink-muted"
     >
       <span className="min-w-0 flex-1 basis-48">{messageOf(access)}</span>
-      <TryAgain retry={retry} />
+      <WayBack access={access} retry={retry} />
     </div>
   )
 }
@@ -58,11 +98,11 @@ export function WorkspaceUnavailable({
   if (access) {
     return (
       <div
-        role="alert"
+        role={roleOf(access)}
         className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-sm text-ink-muted"
       >
         {messageOf(access)}
-        {access.code !== 'signed_out' && <TryAgain retry={retry} />}
+        <WayBack access={access} retry={retry} />
       </div>
     )
   }

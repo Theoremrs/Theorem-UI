@@ -138,7 +138,11 @@ export interface Reconnected {
 
 /** Why the host is left alone until a person asks again. */
 export interface Stopped {
-  cause: UnavailableCause | 'disconnected'
+  cause:
+    | UnavailableCause
+    | 'disconnected'
+    /** Only the terminal's own connection is lost: live updates still arrive. */
+    | 'terminal_disconnected'
   reason: string
   /** Whether the workspace had been open here, so there may be work to keep. */
   opened: boolean
@@ -178,6 +182,8 @@ export interface Environment<TClient extends HostClient = HostClient> {
    * the workspace still opens but its live connection does not stay up.
    */
   readonly stopped: Stopped | undefined
+  /** Set from a person's `retry` of a stopped workspace until it is up or has stopped again. */
+  readonly reconnecting: Pick<Stopped, 'opened'> | undefined
   /** Whether the host was ever asked for anything here. */
   readonly asked: boolean
   /** Whether the host stayed up long enough to count as recovered (`RECOVERED_AFTER_MS`). */
@@ -267,6 +273,7 @@ export function createEnvironment<TClient extends HostClient>(
   let superseded = false
   let hostStarting = false
   let stopped: Stopped | undefined
+  let reconnecting: Environment['reconnecting']
   let capabilities: Theorem.WorkspaceCapabilities | undefined
   let availability: Availability = {
     status: 'unavailable',
@@ -480,6 +487,21 @@ export function createEnvironment<TClient extends HostClient>(
   let everStreamed = false
   const openStream = direct.remoteWorkspaces.live?.bind(direct.remoteWorkspaces)
 
+  /**
+   * The host says `closed` when the workspace itself was closed there. The SDK's reader would take that
+   * as the end of live updates for good, without a word, so it sees the stream end instead: a loss like
+   * any other, which the owner mends by opening the workspace again.
+   */
+  async function* untilClosed(stream: LiveStream) {
+    for await (const frame of stream) {
+      if (frame.kind === 'closed') {
+        mustOpen = true
+        return
+      }
+      yield frame
+    }
+  }
+
   /** Connects the live stream if its reader waits for one. */
   async function connectStream() {
     const wanted = wantedStream
@@ -492,7 +514,7 @@ export function createEnvironment<TClient extends HostClient>(
       if (wantedStream !== wanted) return
       streaming = true
       everStreamed = true
-      wanted.resolve(stream)
+      wanted.resolve(untilClosed(stream) as unknown as LiveStream)
     } catch (error) {
       if (wantedStream !== wanted) return
       const status = statusOf(error) ?? 0
@@ -532,7 +554,7 @@ export function createEnvironment<TClient extends HostClient>(
         },
         { once: true },
       )
-      if (dropped) connectionLost()
+      if (dropped) streamLost()
       else if (owner.state === 'up') void connectNow()
     })
   }
@@ -547,8 +569,17 @@ export function createEnvironment<TClient extends HostClient>(
     }
   }
 
+  const ended = () => new Error('The connection to the workspace ended.')
+
   function connectionLost() {
-    owner.lost(new Error('The connection to the workspace ended.'))
+    owner.lost(ended())
+  }
+
+  function streamLost() {
+    connectionLost()
+    // Stopped already, for the terminal's sake alone: now live updates have ended as well.
+    if (stopped?.cause === 'terminal_disconnected')
+      hostChanged({ state: 'stopped', error: ended() })
   }
 
   /** One try: open the workspace if it is not open, then connect what waits for a stream. */
@@ -585,9 +616,14 @@ export function createEnvironment<TClient extends HostClient>(
       : failed
   }
 
+  /** Whether live updates have ended until a person asks. */
+  const liveOff = () =>
+    stopped !== undefined && stopped.cause !== 'terminal_disconnected'
+
   function hostChanged(next: HostState) {
     if (disposed) return
-    const wasStopped = stopped !== undefined
+    const liveWasOff = liveOff()
+    if (next.state === 'up' || next.state === 'stopped') reconnecting = undefined
     stopped =
       next.state !== 'stopped'
         ? undefined
@@ -598,12 +634,16 @@ export function createEnvironment<TClient extends HostClient>(
               opened: everOpened,
             }
           : {
-              cause: 'disconnected',
+              // Nobody waits for a stream and the workspace is open: what was lost is the terminal's.
+              cause:
+                mustOpen || wantedStream
+                  ? 'disconnected'
+                  : 'terminal_disconnected',
               reason: reason(next.error),
               opened: everOpened,
             }
-    if (live?.started && wasStopped !== (stopped !== undefined)) {
-      liveState = stopped ? 'closed' : 'reconnecting'
+    if (live?.started && liveWasOff !== liveOff()) {
+      liveState = liveOff() ? 'closed' : 'reconnecting'
       emit({ type: 'live', state: liveState })
     }
     emit({ type: 'host', state: next.state })
@@ -803,6 +843,9 @@ export function createEnvironment<TClient extends HostClient>(
     get stopped() {
       return stopped
     },
+    get reconnecting() {
+      return reconnecting
+    },
     get asked() {
       return owner.asked
     },
@@ -870,6 +913,7 @@ export function createEnvironment<TClient extends HostClient>(
       personAsked = true
       mustOpen = true
       if (!everOpened && stopped) opening = newOpening()
+      if (stopped) reconnecting = { opened: everOpened }
       owner.retryNow()
     },
     reopen,

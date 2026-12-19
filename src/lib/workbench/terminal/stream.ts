@@ -86,8 +86,9 @@ export interface TerminalStreamOptions {
    */
   autoConnect?: boolean
   /**
-   * The channel ended unplanned. It stays down until `enable()` is called: whoever owns the host
-   * decides when that is.
+   * A channel this host has served ended unplanned, or could not be had again. It stays down until
+   * `enable()` is called: whoever owns the host decides when that is. One that was never served is not
+   * reported: the route is optional, so its absence says nothing about the host.
    */
   onDropped?: () => void
 }
@@ -112,7 +113,8 @@ export function createTerminalStream(
 
   let socket: WebSocket | undefined
   let ready = false
-  let unreadyCloses = 0
+  let served = false
+  let refusals = 0
   let seq = 0
   let inFlightBytes = 0
   let closed = false
@@ -128,6 +130,15 @@ export function createTerminalStream(
       // failure, so the session never blindly replays input that may have landed.
       entry.reject(new Error(reason))
     }
+  }
+
+  /**
+   * Never served, the channel is tried once more when the host is next up, and after that the terminal
+   * stays cleanly on its HTTP fallback.
+   */
+  const ended = () => {
+    if (served) options.onDropped?.()
+    else if (++refusals >= 2) closed = true
   }
 
   const connect = () => {
@@ -170,7 +181,7 @@ export function createTerminalStream(
         const kind = (parsed as { type?: unknown }).type
         if (kind === 'ready') {
           ready = true
-          unreadyCloses = 0
+          served = true
           return
         }
         if (
@@ -199,26 +210,17 @@ export function createTerminalStream(
       })
       const onDrop = () => {
         if (socket !== ws) return
-        const wasReady = ready
         socket = undefined
         ready = false
         failPending('The terminal stream disconnected before acknowledging input')
-        if (!wasReady) {
-          unreadyCloses += 1
-          if (unreadyCloses >= 2) {
-            // Upstream does not offer `/terminal/stream`: stay cleanly on HTTP fallback.
-            closed = true
-            return
-          }
-        }
-        options.onDropped?.()
+        ended()
       }
       ws.addEventListener('close', onDrop)
       ws.addEventListener('error', onDrop)
     } catch {
       socket = undefined
       ready = false
-      options.onDropped?.()
+      ended()
     }
   }
 

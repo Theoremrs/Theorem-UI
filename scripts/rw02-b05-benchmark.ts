@@ -15,9 +15,16 @@
 //      while optional workspace host returns HTTP 503, plus a full 35-second retry-window verification proving
 //      bounded retries (`1` initial open + `3` shared automatic retries = `4` opens max, `0` `/live` SSE streams,
 //      `0` terminal WebSockets), after which returning to the tab asks for nothing more. Returning to a
-//      chat-only tab is checked the same way, and one load runs against a host that never answers.
+//      chat-only tab is checked the same way, with the activity view closed and open, and one load runs
+//      against a host that never answers.
 //
-// Any missed limit, the minimum of 30 pairs included, is named and makes the script exit with 1.
+// Everything above goes through the local proxy that stands in for the edge. The direct routes are measured
+// beside it and reported apart (`directRoutes`): condition 2 again from the app's own server, and each API
+// call that chat makes, timed through the proxy, through the app's own server and at the fixture backend.
+// The deployed edge is not measured here.
+//
+// Any missed limit, the minimum of 30 pairs included, is named and makes the script exit with 1. A load that
+// never gets to a chat is one of them, and what was measured by then is saved.
 //
 // Records earliest usable composer (`p50`, `p95`, worst case), first successful message send
 // separately from first model token, HTTP status counts by route, wire & decoded asset bytes,
@@ -30,7 +37,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import * as http2 from 'node:http2'
 import type { AddressInfo } from 'node:net'
-import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
+import { arch, cpus, loadavg, platform, release, tmpdir, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { firefox } from 'playwright-core'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
@@ -60,6 +67,9 @@ interface LoadSample {
   pairIndex: number
   condition: ConditionId
   cacheMode: CacheMode
+  /** When the load began and how busy the computer was, so a slow one can be matched with its cause. */
+  startedAt: string
+  computerLoad1m: number
   usableComposerMs: number
   firstSuccessfulSendMs: number
   firstSuccessfulSendFromNavMs: number
@@ -292,7 +302,18 @@ interface AuthorityState {
   lastMessageAcceptedAtPerfMs: number | undefined
   /** The workspace host takes requests and never answers them. */
   hostHangs?: boolean
+  /** The session calls the host ready, and the host still fails every request. */
+  hostSaysReady?: boolean
+  /** While set, every call that reaches the backend is kept here as it arrived. */
+  calls?: ApiCall[]
   resetCorpus?: () => void
+}
+
+interface ApiCall {
+  method: string
+  path: string
+  headers: [string, string][]
+  body: string | undefined
 }
 
 /** Every request a page made of the optional workspace host. */
@@ -350,13 +371,17 @@ async function startLocalAuthorityServer(state: AuthorityState) {
         authorityEpoch: 'env-epoch:b05-unconfigured',
       }
     }
-    return {
-      status: 'temporarily_unavailable',
+    const host = {
       exempt: false,
       workspaceHostConfigured: true,
       canOpenWorkspace: true,
       sharedCodeModeAvailable: true,
       authorityEpoch: 'env-epoch:b05-unavailable',
+    }
+    if (state.hostSaysReady) return { ...host, status: 'ready' }
+    return {
+      ...host,
+      status: 'temporarily_unavailable',
       reason: 'The workspace host is temporarily unavailable.',
     }
   }
@@ -368,6 +393,14 @@ async function startLocalAuthorityServer(state: AuthorityState) {
       const url = new URL(request.url)
       const { pathname } = url
       const method = request.method
+      if (state.calls && pathname.startsWith('/api/')) {
+        state.calls.push({
+          method,
+          path: `${pathname}${url.search}`,
+          headers: [...request.headers],
+          body: request.body ? await request.clone().text() : undefined,
+        })
+      }
 
       if (pathname === '/health') {
         return Response.json({ ok: true })
@@ -1287,6 +1320,8 @@ async function runSingleNavigationAndSend(params: {
   })
 
   try {
+    const startedAt = new Date().toISOString()
+    const computerLoad1m = round2(loadavg()[0] ?? 0)
     const navStartedAt = performance.now()
     await page.goto(`${edgeOrigin}/`, { waitUntil: 'commit', timeout: 30_000 })
 
@@ -1409,6 +1444,8 @@ async function runSingleNavigationAndSend(params: {
       pairIndex,
       condition,
       cacheMode,
+      startedAt,
+      computerLoad1m,
       usableComposerMs,
       firstSuccessfulSendMs,
       firstSuccessfulSendFromNavMs,
@@ -1526,7 +1563,11 @@ async function returnToTab(page: Page) {
   }
 }
 
-/** A chat-only page whose workspace host is down is left and returned to: it asks the host for nothing. */
+/**
+ * A chat-only page whose workspace host is down is left and returned to: it asks the host for nothing.
+ * The same with its activity view open, which lists the terminals of a host that says it is ready: when
+ * that fails it is not asked again by a return to the tab.
+ */
 async function runChatOnlyTabReturnCheck(params: {
   browser: Browser
   edgeOrigin: string
@@ -1534,32 +1575,196 @@ async function runChatOnlyTabReturnCheck(params: {
   resetLinkClocks: () => void
 }) {
   const { authorityState: state } = params
-  const context = await params.browser.newContext({
-    viewport: { width: 1440, height: 900 },
-    ignoreHTTPSErrors: true,
-  })
-  try {
-    state.resetCorpus?.()
-    state.condition = 'chat_only_unavailable_env'
-    params.resetLinkClocks()
-    const before = hostRequestsIn(state)
-    const page = await context.newPage()
-    await page.goto(`${params.edgeOrigin}/`, {
-      waitUntil: 'commit',
-      timeout: 30_000,
+  const check = async (hostSaysReady: boolean) => {
+    const context = await params.browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      ignoreHTTPSErrors: true,
     })
-    await page
-      .getByRole('textbox', { name: 'Message input' })
-      .first()
-      .waitFor({ state: 'visible', timeout: 30_000 })
-    await returnToTab(page)
-    await page.close()
-    return {
-      tabReturns: TAB_RETURNS,
-      optionalHostRequests: hostRequestsIn(state) - before,
+    try {
+      state.resetCorpus?.()
+      state.condition = 'chat_only_unavailable_env'
+      state.hostSaysReady = hostSaysReady
+      params.resetLinkClocks()
+      let seen = hostRequestsIn(state)
+      const sinceLast = () => {
+        const before = seen
+        seen = hostRequestsIn(state)
+        return seen - before
+      }
+      const page = await context.newPage()
+      await page.goto(`${params.edgeOrigin}/`, {
+        waitUntil: 'commit',
+        timeout: 30_000,
+      })
+      await page
+        .getByRole('textbox', { name: 'Message input' })
+        .first()
+        .waitFor({ state: 'visible', timeout: 30_000 })
+      await sleep(1_000)
+      // The activity preview loads after the chat does, and lists them as well.
+      for (let waited = 0; hostSaysReady && waited < 10_000; waited += 250) {
+        if (hostRequestsIn(state) > seen) break
+        await sleep(250)
+      }
+      const onLoading = sinceLast()
+      await returnToTab(page)
+      const onTabReturns = sinceLast()
+      await page.keyboard.press('ControlOrMeta+k')
+      await page.getByRole('option', { name: 'Agent activity' }).first().click()
+      await page
+        .getByRole('region', { name: 'Agent activity', exact: true })
+        .waitFor({ state: 'visible', timeout: 10_000 })
+      await sleep(1_000)
+      const onOpeningActivity = sinceLast()
+      await returnToTab(page)
+      await page.close()
+      return {
+        onLoading,
+        onTabReturns,
+        onOpeningActivity,
+        onTabReturnsWithActivityOpen: sinceLast(),
+      }
+    } finally {
+      state.hostSaysReady = false
+      await context.close().catch(() => undefined)
     }
-  } finally {
-    await context.close().catch(() => undefined)
+  }
+  return {
+    tabReturns: TAB_RETURNS,
+    hostRequests: {
+      hostSaysUnavailable: await check(false),
+      hostSaysReadyAndFails: await check(true),
+    },
+  }
+}
+
+const CALLS_PER_ROUTE = 10
+
+/** What a call carries that belongs to one connection, or that each route adds for itself. */
+const NOT_REPLAYED = new Set([
+  ...HOP_BY_HOP_HEADERS,
+  'host',
+  'content-length',
+  'accept-encoding',
+  'authorization',
+])
+
+/**
+ * The equivalent direct routes. One chat is loaded, sent and answered from the app's own server, with no
+ * proxy in between, and the backend keeps every API call it makes. Each is then made again, one at a time,
+ * through the stand-in for the edge, through the app's own server, and at the backend.
+ */
+async function profileDirectRoutes(params: {
+  browser: Browser
+  pairs: number
+  routes: { edgeStandIn: string; appServer: string; backend: string }
+  authorityState: AuthorityState
+  activeTraces: RouteRequestTrace[]
+  resetLinkClocks: () => void
+  uiPid: number | undefined
+}) {
+  const { pairs, routes, authorityState: state } = params
+  const loads: LoadSample[] = []
+  let calls: ApiCall[] = []
+  for (let pairIndex = 1; pairIndex <= pairs; pairIndex += 1) {
+    state.calls = calls = []
+    const { cold, warm } = await runColdWarmPair({
+      ...params,
+      edgeOrigin: routes.appServer,
+      pairIndex,
+      condition: 'chat_only_unavailable_env',
+    }).finally(() => (state.calls = undefined))
+    loads.push(cold, warm)
+  }
+
+  const calledOnce = [
+    ...new Map(
+      calls.map((call) => [
+        classifyRouteGroup(call.method, call.path.split('?')[0]!).replace(
+          /\/threads\/thread-b05-\d+/,
+          '/threads/:threadId',
+        ),
+        call,
+      ]),
+    ),
+  ]
+  const timed: {
+    call: string
+    status: number
+    ms: Record<keyof typeof routes, MetricDistribution>
+  }[] = []
+  const notTimed: { call: string; why: string }[] = []
+  for (const [name, call] of calledOnce) {
+    const kept = call.headers.filter(([key]) => !NOT_REPLAYED.has(key))
+    const ask = async (origin: string) => {
+      const from = performance.now()
+      const answer = await fetch(`${origin}${call.path}`, {
+        method: call.method,
+        headers: kept,
+        body: call.body,
+        tls: { rejectUnauthorized: false },
+      })
+      const streamed = answer.headers
+        .get('content-type')
+        ?.startsWith('text/event-stream')
+      if (streamed) await answer.body?.cancel()
+      else await answer.arrayBuffer()
+      return { ms: performance.now() - from, status: answer.status, streamed }
+    }
+    const ways = Object.entries(routes) as [keyof typeof routes, string][]
+    // The first of each is not counted: it opens the connection.
+    const first = []
+    for (const [, origin] of ways) first.push(await ask(origin))
+    const statuses = new Set(first.map(({ status }) => status))
+    if (statuses.size > 1 || first.some(({ streamed }) => streamed)) {
+      notTimed.push({
+        call: name,
+        why:
+          statuses.size > 1
+            ? `the routes answered ${first.map(({ status }) => status).join(', ')}`
+            : 'a stream, whose length is the scripted model delay',
+      })
+      continue
+    }
+    const took = { edgeStandIn: [], appServer: [], backend: [] } as Record<
+      keyof typeof routes,
+      number[]
+    >
+    for (let turn = 0; turn < CALLS_PER_ROUTE; turn += 1) {
+      for (const [way, origin] of turn % 2 ? [...ways].reverse() : ways)
+        took[way].push((await ask(origin)).ms)
+    }
+    timed.push({
+      call: name,
+      status: first[0]!.status,
+      ms: {
+        edgeStandIn: summarize(took.edgeStandIn),
+        appServer: summarize(took.appServer),
+        backend: summarize(took.backend),
+      },
+    })
+  }
+  params.activeTraces.length = 0
+  state.resetCorpus?.()
+  // Only what the page itself times: bytes and memory of a load are counted in the proxy.
+  const pages = (cacheMode: CacheMode) => {
+    const { sampleCount, usableComposerMs, firstSuccessfulSendMs, firstModelTokenFromSendMs } =
+      summarizeConditionGroup(loads, 'chat_only_unavailable_env', cacheMode)
+    return { sampleCount, usableComposerMs, firstSuccessfulSendMs, firstModelTokenFromSendMs }
+  }
+  return {
+    note: 'Local only. The app server and the backend are reached over loopback with no added delay; edgeStandIn is the local proxy with the throttling profile above, not the deployed edge. The backend is a fixture and serves no pages.',
+    pagesFromAppServer: { cold: pages('cold'), warm: pages('warm') },
+    callsPerRoute: CALLS_PER_ROUTE,
+    apiCalls: timed,
+    notTimed,
+    loads: loads.map(({ cacheMode, startedAt, computerLoad1m, usableComposerMs, firstSuccessfulSendMs }) => ({
+      cacheMode,
+      startedAt,
+      computerLoad1m,
+      usableComposerMs,
+      firstSuccessfulSendMs,
+    })),
   }
 }
 
@@ -1869,12 +2074,33 @@ async function main() {
     // Uncounted JIT/server warmup pass so pair #1 reflects steady server & browser process initialization.
     await warmupFirefoxInstance(browser)
 
+    /** What never got as far as it should, with why. It misses a limit, and the rest is still reported. */
+    const unfinished: { what: string; at: string; error: string }[] = []
+    const attempt = async <T>(what: string, run: () => Promise<T>) => {
+      const at = new Date().toISOString()
+      try {
+        return await run()
+      } catch (error) {
+        unfinished.push({ what, at, error: String(error).split('\n')[0]! })
+        console.error(`[rw02-b05] unfinished: ${what}: ${String(error)}`)
+        return undefined
+      }
+    }
+
+    const measured = {
+      browser,
+      edgeOrigin: edgeProxy.origin,
+      authorityState,
+      activeTraces,
+      resetLinkClocks: edgeProxy.resetLinkClocks,
+      uiPid: uiServer.child.pid,
+    }
     const samples: LoadSample[] = []
     const conditionOrders: Array<{
       pairIndex: number
       order: readonly ConditionId[]
     }> = []
-    for (let i = 1; i <= pairs; i += 1) {
+    for (let i = 1; i <= pairs && !unfinished.length; i += 1) {
       // Cycle headless Firefox every 5 pairs (with an uncounted warmup pass) so WebDriver BiDi userContext containers
       // never accumulate across 90 trials and fresh browser launches never pollute measured odd pairs.
       if (i > 1 && (i - 1) % 5 === 0) {
@@ -1886,17 +2112,15 @@ async function main() {
       conditionOrders.push({ pairIndex: i, order })
 
       for (const condition of order) {
-        const { cold, warm } = await runColdWarmPair({
-          browser,
-          edgeOrigin: edgeProxy.origin,
-          pairIndex: i,
-          condition,
-          authorityState,
-          activeTraces,
-          resetLinkClocks: edgeProxy.resetLinkClocks,
-          uiPid: uiServer.child.pid,
-        })
-        samples.push(cold, warm)
+        const pair = await attempt(`pair ${i}, ${condition}`, () =>
+          runColdWarmPair({
+            ...measured,
+            pairIndex: i,
+            condition,
+          }),
+        )
+        if (!pair) break
+        samples.push(pair.cold, pair.warm)
       }
 
       if (i === 1 || i % 5 === 0 || i === pairs) {
@@ -1907,31 +2131,33 @@ async function main() {
     console.log(
       '[rw02-b05] running 32s foreground bounded-retry window verification for workspace_requested_unavailable_env...',
     )
-    const boundedRetryWindowCheck = await runFullRetryWindowVerification({
-      browser,
-      edgeOrigin: edgeProxy.origin,
-      authorityState,
-      activeTraces,
-      resetLinkClocks: edgeProxy.resetLinkClocks,
-    })
-    const chatOnlyTabReturnCheck = await runChatOnlyTabReturnCheck({
-      browser,
-      edgeOrigin: edgeProxy.origin,
-      authorityState,
-      resetLinkClocks: edgeProxy.resetLinkClocks,
-    })
+    const boundedRetryWindowCheck = await attempt('the retry window', () =>
+      runFullRetryWindowVerification(measured),
+    )
+    const chatOnlyTabReturnCheck = await attempt('returning to the tab', () =>
+      runChatOnlyTabReturnCheck(measured),
+    )
     authorityState.hostHangs = true
-    const hangingHost = await runColdWarmPair({
-      browser,
-      edgeOrigin: edgeProxy.origin,
-      pairIndex: pairs + 1,
-      condition: 'workspace_requested_unavailable_env',
-      authorityState,
-      activeTraces,
-      resetLinkClocks: edgeProxy.resetLinkClocks,
-      uiPid: uiServer.child.pid,
-    })
+    const hangingHost = await attempt('a host that never answers', () =>
+      runColdWarmPair({
+        ...measured,
+        pairIndex: pairs + 1,
+        condition: 'workspace_requested_unavailable_env',
+      }),
+    )
     authorityState.hostHangs = false
+    console.log('[rw02-b05] measuring the direct routes...')
+    const directRoutes = await attempt('the direct routes', () =>
+      profileDirectRoutes({
+        ...measured,
+        pairs,
+        routes: {
+          edgeStandIn: measured.edgeOrigin,
+          appServer: uiServer!.origin,
+          backend: apiOrigin,
+        },
+      }),
+    )
 
     const disabledCold = summarizeConditionGroup(
       samples,
@@ -1981,6 +2207,8 @@ async function main() {
 
     const memoryLimitFailures = countMemoryLimitFailures(samples)
 
+    const { hostSaysUnavailable: whenDown, hostSaysReadyAndFails: whenItFails } =
+      chatOnlyTabReturnCheck?.hostRequests ?? {}
     const localBroadbandGates = {
       minPairedSamplesPerConditionMet:
         disabledCold.sampleCount >= 30 &&
@@ -2000,12 +2228,19 @@ async function main() {
       zeroOptionalHostTrafficOnChatOnlyLoads:
         chatOnlyOptionalHostRequests === 0,
       boundedRetriesWhenWorkspaceRequested:
-        boundedRetryWindowCheck.boundedWithinFourTotalAttempts &&
+        boundedRetryWindowCheck?.boundedWithinFourTotalAttempts === true &&
         boundedRetryWindowCheck.zeroStreamsOnFailedOpens,
       nothingMoreAskedOnTabReturn:
-        boundedRetryWindowCheck.requestsAfterTabReturns === 0 &&
-        chatOnlyTabReturnCheck.optionalHostRequests === 0,
+        boundedRetryWindowCheck?.requestsAfterTabReturns === 0 &&
+        whenDown !== undefined &&
+        Object.values(whenDown).every((requests) => requests === 0) &&
+        whenItFails?.onTabReturns === 0 &&
+        whenItFails.onTabReturnsWithActivityOpen === 0,
+      // Once each, so the zeros above are about a page that does ask.
+      failedTerminalListAskedOnLoadingAndOpeningOnly:
+        whenItFails?.onLoading === 1 && whenItFails.onOpeningActivity === 1,
       chatUsableWhileWorkspaceHostHangs:
+        hangingHost !== undefined &&
         hangingHost.cold.usableComposerMs <= 2_500 &&
         hangingHost.warm.usableComposerMs <= 1_500,
       firstSendSeparatedFromFirstModelToken:
@@ -2014,6 +2249,8 @@ async function main() {
       zeroMemoryLimitFailuresInLocalSuite:
         memoryLimitFailures.pageErrors === 0 &&
         memoryLimitFailures.serverErrorResponses === 0,
+      directRoutesMeasured: Boolean(directRoutes?.apiCalls.length),
+      everythingFinished: unfinished.length === 0,
     }
     const missed = Object.entries(localBroadbandGates)
       .filter(([, met]) => !met)
@@ -2052,10 +2289,11 @@ async function main() {
         },
         chatOnlyOptionalHostRequestCount: chatOnlyOptionalHostRequests,
         chatOnlyTabReturnCheck,
-        hangingHostUsableComposerMs: {
+        hangingHostUsableComposerMs: hangingHost && {
           cold: hangingHost.cold.usableComposerMs,
           warm: hangingHost.warm.usableComposerMs,
         },
+        unfinished,
         conditions: {
           workspace_disabled: {
             cold: disabledCold,
@@ -2072,11 +2310,14 @@ async function main() {
           },
         },
       },
+      directRoutes,
       gateEvaluation: {
-        localClientAndDirectRouteGatesPass: missed.length === 0,
+        // Everything here ran on this computer. What B05 asks of the deployed edge is below, and open.
+        localGatesPass: missed.length === 0,
         missed,
         checks: {
           ...localBroadbandGates,
+          deployedEdgeProfiled: false,
           liveCloudflareWorkerEdgeMemoryTelemetryCaptured: false,
         },
         edgeMemoryGateStatus: 'open_missing_live_cloudflare_worker_telemetry',
@@ -2124,6 +2365,13 @@ async function main() {
           chatOnlyOptionalHostRequests,
           boundedRetryWindowCheck,
           chatOnlyTabReturnCheck,
+          directApiCallsP50Ms: directRoutes?.apiCalls.map(({ call, ms }) => [
+            call,
+            ms.edgeStandIn.p50,
+            ms.appServer.p50,
+            ms.backend.p50,
+          ]),
+          unfinished,
           checks: localBroadbandGates,
         },
         null,

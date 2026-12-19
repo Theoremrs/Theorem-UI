@@ -168,6 +168,8 @@ export function theoremServer(first: FakeSession | 'signed_out') {
         active: true,
         durable: true,
       })) as (workspace: string) => Answer,
+    /** Whether the server has the terminal's socket route. One without it refuses the connection. */
+    terminalRoute: true,
     /** The operations the open workspace offers. */
     operations: [] as Record<string, unknown>[],
     /** Answers before anything else does; undefined leaves the request to the server. */
@@ -540,6 +542,10 @@ export function theoremServer(first: FakeSession | 'signed_out') {
         // A host that serves the channel says so once it is connected.
         queueMicrotask(() => {
           if (record.closed) return
+          if (!server.terminalRoute) {
+            record.drop()
+            return
+          }
           this.readyState = 1
           this.dispatchEvent(
             new MessageEvent('message', { data: '{"type":"ready"}' }),
