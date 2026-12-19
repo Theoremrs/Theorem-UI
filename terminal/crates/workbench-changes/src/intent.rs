@@ -341,6 +341,8 @@ pub enum Refusal {
     Nothing(&'static str),
     EmptyMessage,
     NothingStaged,
+    /// A commit waited for the list to show what is staged, and that read did not succeed.
+    NotRead,
     /// The host does not offer `scm.commit.amend`.
     AmendUnavailable,
     EmptyBranchName,
@@ -365,6 +367,7 @@ impl Refusal {
             Self::Nothing(_) => "no_paths",
             Self::EmptyMessage => "empty_message",
             Self::NothingStaged => "nothing_staged",
+            Self::NotRead => "not_read",
             Self::AmendUnavailable => "missing_capability",
             Self::EmptyBranchName => "empty_branch",
             Self::NoCommits => "no_commits",
@@ -386,6 +389,10 @@ impl Refusal {
             Self::Nothing(what) => format!("Nothing selected can be {what}"),
             Self::EmptyMessage => "Write a commit message first".into(),
             Self::NothingStaged => "There are no changes to commit".into(),
+            Self::NotRead => {
+                "What is staged could not be read. Nothing was committed: refresh, then commit again"
+                    .into()
+            }
             Self::AmendUnavailable => "This host does not offer amend".into(),
             Self::EmptyBranchName => "A branch needs a name".into(),
             Self::NoCommits => "There is no commit to use yet".into(),

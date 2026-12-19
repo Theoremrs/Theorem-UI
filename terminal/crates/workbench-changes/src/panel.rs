@@ -461,7 +461,23 @@ impl ChangesPanel {
         }
     }
 
+    /// Whether the commit asked for is settled before the list says anything: refused, or
+    /// kept until the list shows the last stage or unstage.
+    fn commit_kept(&mut self, cx: &mut Ctx) -> bool {
+        match self.model.hold_commit() {
+            Ok(None) => false,
+            Ok(Some(read)) => {
+                self.send_all(cx, read);
+                true
+            }
+            Err(_) => true,
+        }
+    }
+
     fn commit(&mut self, cx: &mut Ctx) {
+        if self.commit_kept(cx) {
+            return;
+        }
         let nothing_staged = self
             .model
             .groups()
@@ -666,8 +682,10 @@ impl ChangesPanel {
             actions::CONFIRM => self.confirm(cx),
             actions::RESTORE => self.restore_last(cx),
             actions::COMMIT => {
-                let d = self.model.commit();
-                self.go(cx, d)
+                if !self.commit_kept(cx) {
+                    let d = self.model.commit();
+                    self.go(cx, d)
+                }
             }
             actions::COMMIT_ALL => {
                 let d = self.model.commit_staging_all();
@@ -1386,13 +1404,16 @@ impl Panel for ChangesPanel {
         serde_json::to_value(self.model.view_state()).unwrap_or(Value::Null)
     }
 
-    /// Bound to the workspace's repository at the model's generation: the generation an
-    /// effect carries is the one its request was decided against.
+    /// Bound to the workspace's repository, at no generation. The model's goes up with every
+    /// status that shows something new, so most answers are to a request made before it. The
+    /// model judges them itself: it marks an old diff, log or list as out of date, and a stage
+    /// or commit that succeeded did so whatever was read meanwhile. One dropped on its way here
+    /// would leave its request running for good, with every later change refused as busy.
     fn binding(&self) -> Option<Binding> {
         Some(Binding {
             resource: self.resource(),
             revision: None,
-            generation: Some(Generation(self.model.generation())),
+            generation: None,
         })
     }
 

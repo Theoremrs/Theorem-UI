@@ -208,7 +208,6 @@ pub enum LogState {
     NoCommits,
     Ready(Vec<LogEntry>),
     Problem(Problem),
-    Outdated,
 }
 
 // A commit's subject and author are the person's words: `Debug` counts the entries.
@@ -220,7 +219,6 @@ impl std::fmt::Debug for LogState {
             Self::NoCommits => f.write_str("NoCommits"),
             Self::Ready(entries) => write!(f, "Ready({} commits withheld)", entries.len()),
             Self::Problem(problem) => f.debug_tuple("Problem").field(problem).finish(),
-            Self::Outdated => f.write_str("Outdated"),
         }
     }
 }
@@ -348,6 +346,13 @@ struct Sent {
     amend: bool,
 }
 
+fn message_of(subject: &str, body: &str) -> String {
+    match body.trim() {
+        "" => subject.trim().to_owned(),
+        body => format!("{}\n\n{body}", subject.trim()),
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Pending {
     action: ActionKind,
@@ -381,6 +386,12 @@ pub struct Changes {
     pub(crate) snapshot: Option<Snapshot>,
     pub(crate) status_problem: Option<Problem>,
     last_status: u64,
+    /// The status read the list shows, and the first one that can show the last accepted
+    /// change: an earlier read may have been made before it.
+    read_at: u64,
+    changed_at: u64,
+    /// A commit asked for while the list did not show the last accepted change yet.
+    held: Option<Sent>,
     pending: BTreeMap<IntentId, Pending>,
     /// Mutations waiting for the one before them (donor `acting`).
     queue: VecDeque<(IntentKind, Pending)>,
@@ -472,6 +483,9 @@ impl Changes {
             snapshot: None,
             status_problem: None,
             last_status: 0,
+            read_at: 0,
+            changed_at: 0,
+            held: None,
             pending: BTreeMap::new(),
             queue: VecDeque::new(),
             notices: Vec::new(),
@@ -651,6 +665,7 @@ impl Changes {
             .values()
             .map(|p| p.action)
             .chain(self.queue.iter().map(|(_, p)| p.action))
+            .chain(self.held.iter().map(|_| ActionKind::Commit))
             .collect()
     }
 
@@ -722,10 +737,7 @@ impl Changes {
     /// The message a commit sends: the subject, and the body after a blank line when
     /// there is one (donor `commit`).
     pub fn message(&self) -> String {
-        match self.body.trim() {
-            "" => self.subject.trim().to_owned(),
-            body => format!("{}\n\n{body}", self.subject.trim()),
-        }
+        message_of(&self.subject, &self.body)
     }
 
     /// The path of the file the cursor is on, for opening it.
@@ -1007,6 +1019,7 @@ impl Changes {
             .values()
             .map(|p| p.action)
             .chain(self.queue.iter().map(|(_, p)| p.action))
+            .chain(self.held.iter().map(|_| ActionKind::Commit))
             .find(|a| a.mutates());
         if let Some(busy) = busy {
             return Some(Refusal::Busy(busy));
@@ -1413,12 +1426,52 @@ impl Changes {
     /// Commits what is staged with the typed message (donor `commit`).
     pub fn commit(&mut self) -> Result<Intent, Refusal> {
         self.may_mutate(ActionKind::Commit)?;
-        let (message, sent) = self.commit_message()?;
+        let (_, sent) = self.commit_message()?;
         let staged = self.snapshot.as_ref().expect("loaded").groups.staged.len();
         if staged == 0 && !self.amend {
             return self.refuse(ActionKind::Commit, Refusal::NothingStaged);
         }
-        let amend = sent.amend;
+        Ok(self.issue_commit(sent))
+    }
+
+    /// Keeps a commit for the status read that shows the last stage or unstage, where the
+    /// list does not show it yet: what is staged cannot be told from that list, and neither
+    /// can whether to stage all. It then takes what is staged and stages nothing itself.
+    /// Answers what to send meanwhile; `None` when the list is current and the commit can be
+    /// decided now.
+    pub fn hold_commit(&mut self) -> Result<Option<Vec<Intent>>, Refusal> {
+        if self.read_at >= self.changed_at {
+            return Ok(None);
+        }
+        self.may_mutate(ActionKind::Commit)?;
+        let (_, sent) = self.commit_message()?;
+        self.held = Some(sent);
+        let read = !self.reads_after(self.changed_at);
+        Ok(Some(read.then(|| self.refresh()).into_iter().collect()))
+    }
+
+    /// Whether a status read asked for at `at` or later is still out.
+    fn reads_after(&self, at: u64) -> bool {
+        let mut later = self.pending.range(IntentId(at)..);
+        later.any(|(_, p)| p.action == ActionKind::Status)
+    }
+
+    /// The commit that waited for the list, now that the list is current.
+    fn commit_held(&mut self) -> Option<Intent> {
+        if self.read_at < self.changed_at {
+            return None;
+        }
+        let sent = self.held.take()?;
+        let staged = &self.snapshot.as_ref()?.groups.staged;
+        if staged.is_empty() && !sent.amend {
+            let _ = self.refuse::<()>(ActionKind::Commit, Refusal::NothingStaged);
+            return None;
+        }
+        Some(self.issue_commit(sent))
+    }
+
+    fn issue_commit(&mut self, sent: Sent) -> Intent {
+        let (message, amend) = (message_of(&sent.subject, &sent.body), sent.amend);
         let pending = Pending {
             action: ActionKind::Commit,
             generation: 0,
@@ -1427,7 +1480,7 @@ impl Changes {
             sent: Some(sent),
             then_commit: None,
         };
-        Ok(self.issue(IntentKind::Commit { message, amend }, pending))
+        self.issue(IntentKind::Commit { message, amend }, pending)
     }
 
     /// With nothing staged: stages every unstaged change, then commits (the Theia
@@ -1548,10 +1601,7 @@ impl Changes {
                 self.diff_done(id, &pending, outcome, payload);
                 vec![]
             }
-            ActionKind::Log => {
-                self.log_done(&pending, outcome, payload);
-                vec![]
-            }
+            ActionKind::Log => self.log_done(&pending, outcome, payload),
             ActionKind::Branches => {
                 self.branches_done(id, &pending, outcome, payload);
                 vec![]
@@ -1588,14 +1638,28 @@ impl Changes {
             return vec![];
         }
         self.last_status = id.0;
+        if id.0 < self.changed_at && self.reads_after(self.changed_at) {
+            // It may have been read before the last change, and the read after it is out.
+            self.counters.stale_dropped += 1;
+            return vec![];
+        }
+        let shown = matches!(
+            (outcome, payload),
+            (Outcome::Accepted, Some(CompletionPayload::Scm(_)))
+        );
+        if !shown && self.held.take().is_some() {
+            let _ = self.refuse::<()>(ActionKind::Commit, Refusal::NotRead);
+        }
         match (outcome, payload) {
             (Outcome::Accepted, Some(CompletionPayload::Scm(status))) => {
                 self.status_problem = None;
+                self.read_at = id.0;
                 self.apply_status(status);
                 // A read asked for after an unknown result reconciles it.
                 self.uncertain.retain(|u| id.0 < u.marked_at);
-                let mut next = Vec::new();
-                if self.want_log {
+                let mut next: Vec<Intent> = self.commit_held().into_iter().collect();
+                // A commit moves the log: it is read after it.
+                if self.want_log && next.is_empty() {
                     self.want_log = false;
                     next.extend(self.request_log());
                 }
@@ -1785,10 +1849,15 @@ impl Changes {
         pending: &Pending,
         outcome: &Outcome,
         payload: Option<&CompletionPayload>,
-    ) {
-        if self.older(pending) {
-            self.log = LogState::Outdated;
-            return;
+    ) -> Vec<Intent> {
+        if !self.shows_the_head(payload) && self.older(pending) {
+            let waited_for = self.log == LogState::Loading
+                && !self.pending.values().any(|p| p.action == ActionKind::Log);
+            return waited_for
+                .then(|| self.request_log())
+                .flatten()
+                .into_iter()
+                .collect();
         }
         self.log = match (outcome, payload) {
             (Outcome::Accepted, Some(CompletionPayload::ScmLog(result))) => {
@@ -1801,6 +1870,21 @@ impl Changes {
             (other, _) => LogState::Problem(Problem::of(other).expect("not accepted")),
         };
         self.log_read_for_amend();
+        vec![]
+    }
+
+    /// Whether a log starts at the commit the list shows as the last one, which makes it
+    /// current however many statuses were read meanwhile. A status may name the commit by
+    /// the start of its id.
+    fn shows_the_head(&self, log: Option<&CompletionPayload>) -> bool {
+        let head = self.snapshot.as_ref().and_then(|s| s.oid.as_deref());
+        match (log, head) {
+            (Some(CompletionPayload::ScmLog(log)), Some(head)) if !head.is_empty() => log
+                .commits
+                .first()
+                .is_some_and(|last| last.commit.starts_with(head)),
+            _ => false,
+        }
     }
 
     fn branches_done(
@@ -1845,6 +1929,7 @@ impl Changes {
         match outcome {
             Outcome::Accepted => {
                 self.generation += 1;
+                self.changed_at = self.next_intent;
                 self.settle_receipt(
                     id,
                     Some(match payload {

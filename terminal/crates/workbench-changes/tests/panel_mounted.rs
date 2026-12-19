@@ -16,11 +16,13 @@ use theorem_workbench_changes::{
 use theorem_workbench_core::builtin;
 use theorem_workbench_core::completion::{
     BlameHunk, BranchInfo, Completion, CompletionPayload, ConflictSides, LogEntry, Outcome,
-    ScmBlameResult, ScmBranches, ScmLogResult, ScmMerged, ScmShowResult,
+    ScmBlameResult, ScmBranches, ScmChange, ScmLogResult, ScmMerged, ScmShowResult,
 };
 use theorem_workbench_core::effect::{Effect, EffectBody, ScmRef};
 use theorem_workbench_core::host::HostMessage;
-use theorem_workbench_core::ids::{ActionId, Actor, EffectId, PanelInstanceId, ResourceRef};
+use theorem_workbench_core::ids::{
+    ActionId, Actor, EffectId, Generation, PanelInstanceId, ResourceRef,
+};
 use theorem_workbench_core::keys::{KeyTable, Overrides, Platform};
 use theorem_workbench_core::registry::{Availability, Capabilities};
 use theorem_workbench_core::semantics::Node;
@@ -452,11 +454,11 @@ fn no_read_is_made_without_the_scm_capability() {
 }
 
 #[test]
-fn the_effect_carries_the_binding_generation_and_the_repository_resource() {
+fn the_effect_carries_the_models_generation_and_the_repository_resource() {
     let (rig, fx) = opened_with(&CAPS, "w");
     let binding = rig.panel().binding().expect("bound");
     assert_eq!(binding.resource, repo_resource("w"));
-    assert_eq!(fx[0].generation, binding.generation);
+    assert_eq!(fx[0].generation, Some(Generation(rig.model().generation())));
 }
 
 #[test]
@@ -685,6 +687,93 @@ fn an_answer_for_an_older_generation_is_dropped() {
     );
 }
 
+/// The checkout changed and was read again while `rig` waits for something else.
+fn read_again(rig: &mut Rig, generation: u32, changes: &[ScmChange]) {
+    let mut reads = rig.send(Msg::Host(HostMessage::Resync {
+        workspace: "w".into(),
+        reason: "epoch_changed".into(),
+    }));
+    reads.extend(rig.tick());
+    once(&reads, "status");
+    rig.accept(&reads[0], common::status(generation, changes.to_vec()));
+}
+
+#[test]
+fn a_change_answered_after_a_newer_status_is_settled() {
+    let mut rig = loaded();
+    let unstage = rig.ch('u');
+    once(&unstage, "unstage");
+    read_again(&mut rig, 2, &[change("other.md", " ", "M")]);
+    assert!(
+        rig.screen().contains("working: unstage"),
+        "{}",
+        rig.screen()
+    );
+    let next = rig.accept(&unstage[0], CompletionPayload::ScmState(common::repo(3)));
+    once(&next, "status");
+    rig.accept(
+        &next[0],
+        common::status(3, vec![change("other.md", " ", "M")]),
+    );
+    assert!(!rig.screen().contains("working"), "{}", rig.screen());
+    // The next change is sent, not refused as busy.
+    once(&rig.ch('s'), "stage");
+}
+
+#[test]
+fn a_log_answered_after_a_newer_status_is_shown_when_it_is_still_current_and_read_again_when_not() {
+    for (last, again) in [("a1b2c30", false), ("ffffff", true)] {
+        let (mut rig, first) = opened_with(&CAPS, "w");
+        let log = rig.accept(&first[0], common::status(1, mixed()));
+        let mut reads = rig.send(Msg::Host(HostMessage::Resync {
+            workspace: "w".into(),
+            reason: "epoch_changed".into(),
+        }));
+        reads.extend(rig.tick());
+        let CompletionPayload::Scm(mut now) = common::status(2, mixed()) else {
+            unreachable!()
+        };
+        now.head = Some(last.into());
+        rig.accept(&reads[0], CompletionPayload::Scm(now));
+        let next = rig.accept(&log[0], log_answer(&["what was read"]));
+        assert_eq!(
+            rig.screen().contains("what was read"),
+            !again,
+            "{}",
+            rig.screen()
+        );
+        if again {
+            once(&next, "log");
+            rig.accept(&next[0], log_answer(&["what is there now"]));
+            assert!(
+                rig.screen().contains("what is there now"),
+                "{}",
+                rig.screen()
+            );
+        } else {
+            assert!(next.is_empty(), "{next:?}");
+        }
+        assert!(!rig.screen().contains("working"), "{}", rig.screen());
+    }
+}
+
+#[test]
+fn a_status_read_before_a_change_does_not_undo_it_on_screen() {
+    let mut rig = loaded();
+    let before = rig.ch('r');
+    once(&before, "status");
+    let unstage = rig.ch('u');
+    let after = rig.accept(&unstage[0], CompletionPayload::ScmState(common::repo(2)));
+    once(&after, "status");
+    rig.accept(
+        &after[0],
+        common::status(2, vec![change("src/main.rs", " ", "M")]),
+    );
+    rig.accept(&before[0], common::status(1, mixed()));
+    assert!(!rig.screen().contains("Staged 1"), "{}", rig.screen());
+    assert!(!rig.screen().contains("working"), "{}", rig.screen());
+}
+
 #[test]
 fn an_answer_the_model_never_asked_for_is_ignored() {
     let mut rig = loaded();
@@ -792,6 +881,80 @@ fn a_commit_with_nothing_staged_stages_all_first() {
     rig.typed("all of it");
     let fx = rig.mods(Key::Enter, Mods::CTRL);
     assert_eq!(names(&fx), vec!["stage"], "{fx:?}");
+}
+
+/// Two changed files, the first one staged and a message written, before the list shows
+/// it: what Ctrl+Enter sends, and the read that will show it.
+fn commit_before_the_list_shows_the_stage() -> (Rig, Effect) {
+    let mut rig = loaded();
+    let two = [change("a.md", " ", "M"), change("b.md", " ", "M")];
+    read_again(&mut rig, 2, &two);
+    let stage = rig.ch('s');
+    once(&stage, "stage");
+    let read = rig.accept(&stage[0], CompletionPayload::ScmState(common::repo(3)));
+    once(&read, "status");
+    rig.ch('c');
+    rig.typed("only a");
+    let sent = rig.mods(Key::Enter, Mods::CTRL);
+    assert!(
+        sent.is_empty(),
+        "decided on a list that is out of date: {sent:?}"
+    );
+    assert!(rig.screen().contains("Committing..."), "{}", rig.screen());
+    (rig, read[0].clone())
+}
+
+#[test]
+fn a_commit_right_after_a_stage_takes_what_was_staged_and_no_more() {
+    let (mut rig, read) = commit_before_the_list_shows_the_stage();
+    // Pressed again, it is still one commit.
+    assert!(rig.mods(Key::Enter, Mods::CTRL).is_empty());
+    // What is typed from here on is for the next one.
+    rig.typed("!");
+    let staged = vec![change("a.md", "M", " "), change("b.md", " ", "M")];
+    let sent = rig.accept(&read, common::status(3, staged));
+    once(&sent, "commit");
+    match &sent[0].body {
+        EffectBody::ScmCommit(commit) => assert_eq!(commit.message, "only a"),
+        other => panic!("{other:?}"),
+    }
+    rig.accept(&sent[0], CompletionPayload::ScmState(common::repo(4)));
+    assert_eq!(rig.model().subject(), "only a!");
+}
+
+#[test]
+fn a_commit_kept_for_the_list_never_stages_by_itself() {
+    let (mut rig, read) = commit_before_the_list_shows_the_stage();
+    let none = vec![change("a.md", " ", "M"), change("b.md", " ", "M")];
+    assert!(!names(&rig.accept(&read, common::status(3, none))).contains(&"stage"));
+    assert!(
+        rig.screen().contains("There are no changes to commit"),
+        "{}",
+        rig.screen()
+    );
+    assert_eq!(rig.model().subject(), "only a");
+    // Now the list is current, and the button says it stages all.
+    once(&rig.mods(Key::Enter, Mods::CTRL), "stage");
+}
+
+#[test]
+fn a_commit_kept_for_a_list_that_cannot_be_read_is_not_made() {
+    let (mut rig, read) = commit_before_the_list_shows_the_stage();
+    let failed = Outcome::Failed {
+        reason: "git did not answer".into(),
+    };
+    assert!(rig.answer(&read, failed, None).is_empty());
+    assert!(
+        rig.screen().contains("Nothing was committed"),
+        "{}",
+        rig.screen()
+    );
+    assert_eq!(rig.model().subject(), "only a");
+    // Asked again, it reads the list first.
+    let again = rig.mods(Key::Enter, Mods::CTRL);
+    once(&again, "status");
+    let staged = vec![change("a.md", "M", " "), change("b.md", " ", "M")];
+    once(&rig.accept(&again[0], common::status(3, staged)), "commit");
 }
 
 // ---- reads and the owner's replies ---------------------------------------------------
@@ -1525,12 +1688,9 @@ fn a_branch_list_answered_after_the_prompt_closed_is_dropped() {
 #[test]
 fn a_branch_list_for_an_older_generation_is_dropped() {
     let (mut rig, read) = opened_switch();
-    rig.send(Msg::Host(HostMessage::Resync {
-        workspace: "w".into(),
-        reason: "epoch_changed".into(),
-    }));
+    read_again(&mut rig, 2, &mixed());
     let mut stale = Completion::new(read.id, read.resource.clone(), Outcome::Accepted);
-    stale.generation = Some(theorem_workbench_core::ids::Generation(0));
+    stale.generation = read.generation;
     stale.payload = Some(branch_list());
     rig.send(Msg::Completion(stale));
     assert!(!rig.screen().contains("feature/login"), "{}", rig.screen());
@@ -1618,12 +1778,9 @@ fn a_commit_diff_for_an_older_generation_is_dropped() {
     let mut rig = loaded();
     focus_log(&mut rig);
     let fx = rig.key(Key::Enter);
-    rig.send(Msg::Host(HostMessage::Resync {
-        workspace: "w".into(),
-        reason: "epoch_changed".into(),
-    }));
+    read_again(&mut rig, 2, &mixed());
     let mut stale = Completion::new(fx[0].id, fx[0].resource.clone(), Outcome::Accepted);
-    stale.generation = Some(theorem_workbench_core::ids::Generation(0));
+    stale.generation = fx[0].generation;
     stale.payload = Some(common::diff_answer("", false, "+late", 1));
     rig.send(Msg::Completion(stale));
     assert!(!rig.screen().contains("+late"), "{}", rig.screen());
@@ -1741,12 +1898,9 @@ fn a_file_at_a_revision_for_an_older_generation_is_dropped() {
     let mut rig = loaded();
     history(&mut rig);
     let fx = rig.ch('v');
-    rig.send(Msg::Host(HostMessage::Resync {
-        workspace: "w".into(),
-        reason: "epoch_changed".into(),
-    }));
+    read_again(&mut rig, 2, &mixed());
     let mut stale = Completion::new(fx[0].id, fx[0].resource.clone(), Outcome::Accepted);
-    stale.generation = Some(theorem_workbench_core::ids::Generation(0));
+    stale.generation = fx[0].generation;
     stale.payload = Some(CompletionPayload::ScmShow(ScmShowResult {
         path: "src/main.rs".into(),
         reference: "x".into(),
@@ -2136,12 +2290,9 @@ fn a_conflict_answered_after_the_view_was_left_is_dropped() {
 fn a_conflict_for_an_older_generation_is_dropped() {
     let mut rig = conflicted();
     let fx = rig.key(Key::Enter);
-    rig.send(Msg::Host(HostMessage::Resync {
-        workspace: "w".into(),
-        reason: "epoch_changed".into(),
-    }));
+    read_again(&mut rig, 2, &mixed());
     let mut stale = Completion::new(fx[0].id, fx[0].resource.clone(), Outcome::Accepted);
-    stale.generation = Some(theorem_workbench_core::ids::Generation(0));
+    stale.generation = fx[0].generation;
     stale.payload = Some(CompletionPayload::ScmConflict(sides(true)));
     rig.send(Msg::Completion(stale));
     assert!(!rig.screen().contains("let x = 1;"), "{}", rig.screen());
@@ -2655,7 +2806,10 @@ fn staging_a_file_with_a_draft_sends_the_saved_files_path_and_says_the_draft_is_
     };
     assert_eq!(paths.paths, vec!["README.md".to_owned()]);
     assert_eq!(effect.resource, repo_resource("w"));
-    assert_eq!(effect.generation, rig.panel().binding().unwrap().generation);
+    assert_eq!(
+        effect.generation,
+        Some(Generation(rig.model().generation()))
+    );
     // At the action, before any answer, the panel says what it will and will not do.
     let said = rig.banners().join("\n");
     assert!(

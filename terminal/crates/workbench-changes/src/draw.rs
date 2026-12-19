@@ -792,19 +792,6 @@ impl Changes {
                     tone(styles, t),
                 );
             }
-            LogState::Outdated => {
-                put(
-                    buf,
-                    rect.x + 1,
-                    rect.y + 1,
-                    w.saturating_sub(1),
-                    &fit(
-                        "The log was for an earlier state and was dropped. Refresh to read it.",
-                        w - 1,
-                    ),
-                    styles.warning,
-                );
-            }
             LogState::Loading => {
                 put(
                     buf,
