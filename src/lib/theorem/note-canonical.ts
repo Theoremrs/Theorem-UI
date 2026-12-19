@@ -1,125 +1,228 @@
-// SOURCING: loro-crdt (LoroDoc, LoroTree, LoroText.update), the canonical state Theorem Documents v2 stores
+// SOURCING: @automerge/automerge 3.5.0-nteract.1 (load, save, change,
+// updateText), @theorem/automerge-editorjs's page codec (`createPage`,
+// `loadPage`, `createBlock`, `blockView`, `outline`: the `theorem.page` format
+// the Rust document owner admits), and ../documents/merge-text (the shared
+// three-way text merge).
 //
-// A new note's canonical body is a full Loro snapshot in the layout Theorem's
-// own promote path writes (one_paragraph_session in theorem-doc-store): a
-// "blocks" tree with a root and one child whose attrs say kind=paragraph and
-// whose "text:<id>" holds the whole Markdown. Theorem reconciles it into
-// blocks on the note's first Files save; the UI never writes a note's blocks
-// itself. A saved artifact (theorem/apps.ts) keeps this one-paragraph layout
-// and revises it here. `mergeText` is the three-way text merge a note's save
-// uses (theorem-files `merge_text`).
-import { LoroDoc } from 'loro-crdt/base64'
-import type { TreeID } from 'loro-crdt/base64'
+// A note's canonical body is an Automerge page (`automerge/1`), the only
+// document format Theorem writes (Loro was retired 2026-12-16). A new note is
+// a page with one empty paragraph block, so the block editor has something to
+// mount and type into immediately. A page created from Markdown is built by the
+// server's own Files transaction (see notes.ts `createNote`), so the UI never
+// invents a second Markdown parser.
+//
+// An App is also a page: one depth-0 `code` block whose `language` names its
+// form and whose text is the source, beside the page-root `appState` map. The
+// helpers here read and revise that layout without touching the state.
+import * as A from '@automerge/automerge'
+import {
+  blockView,
+  createBlock,
+  createPage,
+  loadPage,
+  outline,
+} from '@theorem/automerge-editorjs'
+import type { PageDocument, PageRoot } from '@theorem/automerge-editorjs'
+import { mergeText as mergeTextShared } from '../documents/merge-text'
 
-const BLOCKS = 'blocks'
-const textKey = (block: TreeID) => `text:${block}`
-const attrsKey = (block: TreeID) => `attrs:${block}`
+/** Actors name a writer inside one page's history; a fresh one per page. */
+const actor = (kind: string) => `${kind}:${crypto.randomUUID()}`
+const blockId = () => crypto.randomUUID().replace(/-/g, '')
 
-/** The one block that holds a note's Markdown, or undefined for any other layout. */
-function noteBlock(doc: LoroDoc): TreeID | undefined {
-  // A block is content when it has text or attributes, as theorem-doc-session counts it.
-  const content = doc
-    .getTree(BLOCKS)
-    .getNodes()
-    .map((node) => node.id)
-    .filter(
-      (id) =>
-        doc.getText(textKey(id)).length > 0 ||
-        doc.getMap(attrsKey(id)).size > 0,
-    )
-  const [block] = content
-  return content.length === 1 &&
-    block !== undefined &&
-    doc.getMap(attrsKey(block)).get('kind') === 'paragraph'
-    ? block
-    : undefined
+/** A page with one block, written after the empty founding change. */
+function pageWithBlock(
+  kind: string,
+  text: string,
+  attrs: Record<string, unknown>,
+): Uint8Array {
+  const id = blockId()
+  const page = A.change(createPage(actor('theorem-ui:note')), (draft) => {
+    createBlock(draft, id, { kind, text, attrs }, null, { at: 'last' })
+  })
+  return A.save(page)
 }
 
-/** A new note's canonical snapshot. */
+/** A new note's canonical snapshot: one paragraph holding `markdown`. */
 export function encodeNote(markdown: string): Uint8Array {
-  const doc = new LoroDoc()
-  const tree = doc.getTree(BLOCKS)
-  const block = tree.createNode().createNode()
-  doc.getMap(attrsKey(block.id)).set('kind', 'paragraph')
-  doc.getText(textKey(block.id)).insert(0, markdown)
-  doc.commit()
-  return doc.export({ mode: 'snapshot' })
+  return pageWithBlock('paragraph', markdown, {})
 }
 
-/** Whether a canonical snapshot is the one-paragraph layout an artifact is revised in. */
+/** The page's only block, when it has exactly one and no unreachable blocks. */
+function onlyBlock(
+  page: PageDocument,
+):
+  | { id: string; kind: string; text: string; attrs: Record<string, unknown> }
+  | undefined {
+  if (Object.keys(page.blocks).length !== 1) return undefined
+  const shape = outline(page)
+  if (shape.unreachable.length > 0 || shape.ordered.length !== 1)
+    return undefined
+  const [id, depth] = shape.ordered[0]!
+  if (depth !== 0) return undefined
+  const view = blockView(page, id)
+  return { id, kind: view.kind, text: view.text, attrs: view.attrs }
+}
+
+/**
+ * Whether a canonical snapshot is the one-paragraph Markdown layout. The block
+ * engine no longer chooses by this (every writable note is a page), but the
+ * predicate stays for callers that need to recognize the legacy shape.
+ */
 export function isEditableNote(canonical: Uint8Array): boolean {
-  return noteBlock(LoroDoc.fromSnapshot(canonical)) !== undefined
+  try {
+    return (
+      onlyBlock(loadPage(canonical, actor('theorem-ui:read')))?.kind ===
+      'paragraph'
+    )
+  } catch {
+    return false
+  }
 }
 
-/** The next canonical snapshot: the previous one with its Markdown replaced by a minimal diff. */
+/** Replace a page's one paragraph (or App code block) text, keeping its history. */
+function reviseText(canonical: Uint8Array, markdown: string): Uint8Array {
+  const page = loadPage(canonical, actor('theorem-ui:revise'))
+  const block = onlyBlock(page)
+  if (!block || (block.kind !== 'paragraph' && block.kind !== 'code')) {
+    throw new Error('This document is not a one-block note')
+  }
+  const next = A.change(page, (draft) => {
+    A.updateText(draft, ['blocks', block.id, 'richText'], markdown)
+  })
+  return A.save(next)
+}
+
+/** The next canonical snapshot: the previous one with its Markdown replaced. */
 export function reviseNote(
   canonical: Uint8Array,
   markdown: string,
 ): Uint8Array {
-  const doc = LoroDoc.fromSnapshot(canonical)
-  const block = noteBlock(doc)
-  if (!block) throw new Error('This document is not a one-paragraph note')
-  doc.getText(textKey(block)).update(markdown)
-  doc.commit()
-  return doc.export({ mode: 'snapshot' })
+  return reviseText(canonical, markdown)
 }
 
 /**
  * Three-way text merge, as the server does it: `ours` and `theirs` are both
- * edits of `base`, each made by a different peer, and Loro merges them
- * instead of one overwriting the other. Undefined when Loro refuses.
+ * edits of `base`, each made by a different peer. Undefined when the shared
+ * Automerge merge cannot produce a result.
  */
 export function mergeText(
   base: string,
   ours: string,
   theirs: string,
 ): string | undefined {
-  const origin = new LoroDoc()
-  origin.setPeerId(1)
-  origin.getText('text').insert(0, base)
-  origin.commit()
-  const snapshot = origin.export({ mode: 'snapshot' })
-  const fork = (peer: number, text: string) => {
-    const doc = new LoroDoc()
-    doc.import(snapshot)
-    doc.setPeerId(peer)
-    const target = doc.getText('text')
-    try {
-      target.update(text, { timeoutMs: 2000, useRefinedDiff: true })
-    } catch {
-      target.updateByLine(text)
-    }
-    doc.commit()
-    return doc
-  }
   try {
-    const head = fork(2, ours)
-    head.import(fork(3, theirs).export({ mode: 'snapshot' }))
-    return head.getText('text').toString()
+    return mergeTextShared(base, ours, theirs)
   } catch {
     return undefined
   }
 }
 
-/** The Markdown a note snapshot holds. */
+/** The text of a one-paragraph note, or of an App's one code block. */
 export function noteMarkdown(canonical: Uint8Array): string | undefined {
-  const doc = LoroDoc.fromSnapshot(canonical)
-  const block = noteBlock(doc)
-  return block && doc.getText(textKey(block)).toString()
+  try {
+    const block = onlyBlock(loadPage(canonical, actor('theorem-ui:read')))
+    return block && (block.kind === 'paragraph' || block.kind === 'code')
+      ? block.text
+      : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
- * A string attribute of the block that holds a note's text, as
- * theorem-doc-session's `attr_str` reads one: the form an App's source is in.
+ * A string attribute of the block that holds a note's text. An App's form is
+ * its code block's `language` (the server's `FORM_FIELD`), which the old
+ * one-paragraph App layout called `artifactForm`; both spellings answer here.
  */
 export function noteAttribute(
   canonical: Uint8Array,
   key: string,
 ): string | undefined {
-  const doc = LoroDoc.fromSnapshot(canonical)
-  const block = noteBlock(doc)
-  const value = block && doc.getMap(attrsKey(block)).get(key)
-  return typeof value === 'string' ? value : undefined
+  try {
+    const block = onlyBlock(loadPage(canonical, actor('theorem-ui:read')))
+    if (!block) return undefined
+    if (key === 'artifactForm') {
+      const language = block.attrs.language
+      if (typeof language === 'string') return language
+    }
+    const value = block.attrs[key]
+    return typeof value === 'string' ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** An App page's source and form, as the server reads them. */
+export type AppPage = {
+  blockId: string
+  /** The canonical source: an HTML App's page, another form's publication JSON. */
+  source: string
+  /** The form tag (`html-app`, `observable`, ...). */
+  form: string
+}
+
+function appBlock(page: PageDocument): AppPage | undefined {
+  // The server's `app_block` reads `outline().ordered` only: one depth-0 block.
+  const shape = outline(page)
+  if (shape.ordered.length !== 1) return undefined
+  const [id, depth] = shape.ordered[0]!
+  if (depth !== 0) return undefined
+  const view = blockView(page, id)
+  if (view.kind !== 'code') return undefined
+  const language = view.attrs.language
+  return {
+    blockId: id,
+    source: view.text,
+    form: typeof language === 'string' && language ? language : 'html-app',
+  }
+}
+
+/** An App page's source and form, or undefined for any other layout. */
+export function readAppPage(canonical: Uint8Array): AppPage | undefined {
+  try {
+    return appBlock(loadPage(canonical, actor('theorem-ui:app-read')))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A new App page: one depth-0 code block holding `source`, its `language` the
+ * form tag, and the root `appState` map founded beside it. The map is written
+ * after the page's founding change, as admission requires.
+ */
+export function encodeAppPage(source: string, form: string): Uint8Array {
+  const id = blockId()
+  const page = A.change(createPage(actor('theorem-ui:app')), (draft) => {
+    createBlock(
+      draft,
+      id,
+      { kind: 'code', text: source, attrs: { language: form } },
+      null,
+      { at: 'last' },
+    )
+    ;(draft as PageRoot & { appState?: Record<string, unknown> }).appState = {}
+  })
+  return A.save(page)
+}
+
+/** The next App page: the source block's text replaced, its state untouched. */
+export function reviseAppSource(
+  canonical: Uint8Array,
+  source: string,
+): Uint8Array {
+  const page = loadPage(canonical, actor('theorem-ui:app-revise'))
+  const app = appBlock(page)
+  if (!app) throw new Error('This document is not an App page')
+  const next = A.change(page, (draft) => {
+    A.updateText(draft, ['blocks', app.blockId, 'richText'], source)
+  })
+  return A.save(next)
+}
+
+/** The Markdown a page's code block projects to (the registry's Code rule). */
+export function appMarkdown(form: string, source: string): string {
+  return `\`\`\`${form}\n${source}\n\`\`\`\n`
 }
 
 /** Theorem's content digest: sha256 over the exact bytes. */

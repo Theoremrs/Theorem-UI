@@ -10,6 +10,7 @@ import type { ComponentType } from 'react'
 import { languageFor } from '@/components/handlers/code/language'
 import { FileMessage } from '@/components/handlers/file-status'
 import { mediaKind } from '@/components/handlers/media/kind'
+import { SIFT_LIMITS } from '@/lib/sift/limits'
 import { FALLBACK_HANDLER_ID, registerHandler } from './registry'
 import type { FileHandler, HandlerMatchInput } from './types'
 
@@ -31,6 +32,7 @@ const markdown = () => import('@/components/handlers/markdown/markdown-handler')
 const canvas = () => import('@/components/handlers/canvas/canvas-handler')
 const pdf = () => import('@/components/handlers/pdf/pdf-handler')
 const csv = () => import('@/components/handlers/data/csv-handler')
+const parquet = () => import('@/components/handlers/data/parquet-handler')
 const json = () => import('@/components/handlers/data/json-handler')
 const media = () => import('@/components/handlers/media/media-handler')
 const code = () => import('@/components/handlers/code/code-handler')
@@ -87,6 +89,17 @@ export const builtinHandlers: Array<FileHandler> = [
       fits(input, TABLE_LIMIT),
     Panel: lazyView(() => csv().then((m) => m.CsvPanel)),
     Card: lazyView(() => csv().then((m) => m.CsvCard)),
+  },
+  {
+    id: 'parquet',
+    label: 'Parquet table',
+    priority: 70,
+    match: (input) =>
+      (input.extension === 'parquet' ||
+        input.mime === 'application/vnd.apache.parquet') &&
+      fits(input, SIFT_LIMITS.maxBytes),
+    Panel: lazyView(() => parquet().then((m) => m.ParquetPanel)),
+    Card: lazyView(() => parquet().then((m) => m.ParquetCard)),
   },
   {
     id: 'json',

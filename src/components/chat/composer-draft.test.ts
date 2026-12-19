@@ -1,7 +1,7 @@
-// SOURCING: a real Loro draft over the captured effective registration
-// (`@theorem/document-engine`), edited through the binding's own session
-// operations -- the same path the composer's tools take -- and read back as the
-// provider projection.
+// SOURCING: a real Automerge page draft over the captured effective
+// registration (./composer-registration), edited through `PageSession` -- the
+// same path the composer's tools take -- and read back as the provider
+// projection.
 //
 // What these hold: the draft's text is produced from the blocks, an edit
 // re-renders only the block it touched (no whole-draft rendering, no Editor.js
@@ -9,12 +9,15 @@
 // positions, and a capture is the draft at one revision, with later edits in a
 // later one.
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { capturedRegistration } from '@theorem/document-engine'
 import {
   ComposerDraft,
+  applyDraftOperations,
+  blockAttrs,
+  blockText,
   exitCodeOps,
   importComposerBlocks,
 } from './composer-draft'
+import { capturedRegistration } from './composer-registration'
 import {
   modelOffset,
   projectComposerBlock,
@@ -33,12 +36,8 @@ const only = () => draft.blocks()[0]!
 
 const type = (text: string) => {
   const block = only().id
-  const at = draft.session.blockText(block).length
-  draft.session.insertText({
-    block,
-    at: { index: at, space: 'utf16' },
-    text,
-  })
+  const at = blockText(draft.session, block).length
+  draft.session.insertText(block, at, text)
 }
 
 describe('the provider projection', () => {
@@ -217,10 +216,12 @@ describe('the provider projection', () => {
         start: 4,
         end: 13,
         mark: 'link',
-        value: { href: 'https://example.com/docs', title: 'The docs' },
+        // The page stores a link's href string; a Markdown title is not part
+        // of the page format.
+        value: 'https://example.com/docs',
       },
     ])
-    // And nothing about it changes when it is written out again.
+    // The words and the address survive the round trip; the title does not.
     expect(
       projectComposerBlock({
         kind: 'paragraph',
@@ -228,7 +229,7 @@ describe('the provider projection', () => {
         marks: spec!.marks!,
         attrs: {},
       }).text,
-    ).toBe(text)
+    ).toBe('the [docs **page**](https://example.com/docs) end')
   })
 
   test('a caret is read through the map, not guessed from serialized text', () => {
@@ -272,11 +273,7 @@ describe('the draft', () => {
     draft.reset('First\n\nSecond')
     expect(draft.text).toBe('First\n\nSecond')
     const before = draft.projections
-    draft.session.insertText({
-      block: draft.blocks()[1]!.id,
-      at: { index: 6, space: 'utf16' },
-      text: '!',
-    })
+    draft.session.insertText(draft.blocks()[1]!.id, 6, '!')
     expect(draft.text).toBe('First\n\nSecond!')
     // The untouched first block is not rendered into its projection again.
     expect(draft.projections - before).toBe(1)
@@ -285,7 +282,7 @@ describe('the draft', () => {
   test('the caret offset is a typed position', () => {
     draft.reset('**bold** tail')
     const block = draft.blocks()[0]!.id
-    expect(draft.session.blockText(block)).toBe('bold tail')
+    expect(blockText(draft.session, block)).toBe('bold tail')
     expect(draft.text).toBe('**bold** tail')
     // Inside the bold word, the caret sits inside its delimiters.
     expect(draft.offsetOf(block, 0)).toBe(2)
@@ -312,7 +309,7 @@ describe('the draft', () => {
     expect(found).not.toBeNull()
     expect(found!.at).toBe(4)
     const end = draft.positionOf(draft.text.length)
-    expect(end!.at).toBe(draft.session.blockText(end!.block).length)
+    expect(end!.at).toBe(blockText(draft.session, end!.block).length)
   })
 
   test('inserting a control’s text keeps the space rule', () => {
@@ -372,7 +369,7 @@ describe('the draft', () => {
     expect(created).toBe(block)
     expect(draft.blocks()).toHaveLength(1)
     expect(draft.blocks()[0]!.kind).toBe('code')
-    expect(draft.session.blockAttrs(created).language).toBe('ts')
+    expect(blockAttrs(draft.session, created).language).toBe('ts')
     expect(draft.text).toBe('```ts\n  a / b\n```')
   })
 
@@ -413,11 +410,20 @@ describe('a code block left for prose', () => {
     draft.reset('Before\n\n```ts\n```')
     const [above, block] = draft.blocks().map((part) => part.id)
     if (above === undefined || block === undefined) throw new Error('no draft')
-    const transactions = draft.session.metrics.transactions
-    draft.session.transact(exitCodeOps(block), { group: 'draft:code-exit' })
-    // One transaction, and the block is where it was: the sibling above it
-    // keeps its text, and the block keeps its place after it.
-    expect(draft.session.metrics.transactions - transactions).toBe(1)
+    let changes = 0
+    const stop = draft.subscribe(() => {
+      changes += 1
+    })
+    applyDraftOperations(
+      draft.session,
+      draft.capabilities,
+      exitCodeOps(block),
+      'draft:code-exit',
+    )
+    stop()
+    // One batch, and the block is where it was: the sibling above it keeps its
+    // text, and the block keeps its place after it.
+    expect(changes).toBe(1)
     expect(draft.blocks()).toEqual([
       { id: above, kind: 'paragraph', text: 'Before' },
       { id: block, kind: 'paragraph', text: '' },

@@ -22,7 +22,7 @@ import type {
   TriggerMatcher,
   ThreadMessageLike,
 } from '@assistant-ui/react'
-import { caretOffsets } from '@theorem/loro-editorjs'
+import { caretOffsets } from './composer-dom'
 import { ComposerEngine } from './composer-engine'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 
@@ -144,11 +144,13 @@ function Harness({ text }: { text: string }) {
 
 async function mounted(text = '') {
   const { container } = await render(<Harness text={text} />)
-  const block = await waitFor(() =>
-    container.querySelector<HTMLElement>(
+  const block = await waitFor(() => {
+    if (container.querySelector('[data-composer-ready="true"]') === null)
+      return null
+    return container.querySelector<HTMLElement>(
       '[data-block-id][contenteditable="true"]',
-    ),
-  )
+    )
+  })
   const holder = await waitFor(() =>
     container.querySelector<HTMLElement>('[data-note-engine][role="textbox"]'),
   )

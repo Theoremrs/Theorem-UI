@@ -1,5 +1,5 @@
 // SOURCING: bun:test over the real SDK client and client.mutateThread, with window.fetch answered in process by stories/fake-theorem; no Theorem is running
-import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import type { FakeRoutes } from '@/stories/fake-theorem'
 import { bootstrap } from './client'
@@ -36,11 +36,16 @@ async function theoremWith(revision: number, answer: () => unknown = () => ({}))
   await bootstrap(true)
 }
 
+function resetGeneration() {
+  useGenerationDefaults.setState({ defaults: {}, onServer: undefined })
+  useGenerationOverrides.setState({ byThread: {}, unsaved: {} })
+}
+
+beforeEach(resetGeneration)
 afterEach(() => {
   restore()
   patches = []
-  useGenerationDefaults.setState({ defaults: {}, onServer: undefined })
-  useGenerationOverrides.setState({ byThread: {}, unsaved: {} })
+  resetGeneration()
 })
 
 const overrides = () => useGenerationOverrides.getState()

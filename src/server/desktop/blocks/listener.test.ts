@@ -186,4 +186,49 @@ describe('the block listener', () => {
     const untrusted = issueAppToken('ws_untrusted', 'Apps/Clock')
     expect((await get(`/app/${untrusted}/index.html`)).status).toBe(403)
   })
+
+  test('serves the credential-free output-frame bootstrap document with strict isolated CSP', async () => {
+    for (const route of ['/__output-frame/v2', '/__output-frame/v2/']) {
+      const response = await get(route)
+      expect(response.status).toBe(200)
+      expect(response.headers.get('content-type')).toContain('text/html')
+      expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      expect(response.headers.get('permissions-policy')).toContain('camera=()')
+
+      const policy = directives(response.headers.get('content-security-policy'))
+      expect(policy['sandbox']).toBe('allow-scripts')
+      expect(policy['default-src']).toBe("'none'")
+      expect(policy['connect-src']).toBe("'none'")
+      expect(policy['object-src']).toBe("'none'")
+      expect(policy['frame-src']).toBe("'none'")
+      expect(policy['base-uri']).toBe("'none'")
+      expect(policy['form-action']).toBe("'none'")
+      expect(policy['frame-ancestors']).toBe(APP_ORIGIN)
+      expect(policy['script-src']).toContain("'unsafe-inline'")
+      expect(policy['script-src']).toContain('blob:')
+      expect(policy['script-src']).not.toContain('https:')
+
+      const html = await response.text()
+      expect(html).toContain('nteract-output-boot')
+      expect(html).not.toContain(APP_ORIGIN)
+    }
+
+    // Wrong host or unknown output-frame path is still refused.
+    expect(
+      (
+        await get('/__output-frame/v2/', {
+          headers: { host: `localhost:${listener.server.port}` },
+        })
+      ).status,
+    ).toBe(403)
+    expect((await get('/__output-frame/v1/')).status).toBe(404)
+    expect((await get('/__output-frame/v2/', { method: 'POST' })).status).toBe(
+      405,
+    )
+    const head = await get('/__output-frame/v2/', { method: 'HEAD' })
+    expect(head.status).toBe(200)
+    expect(await head.text()).toBe('')
+  })
 })

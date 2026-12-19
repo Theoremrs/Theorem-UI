@@ -436,8 +436,14 @@
     100cqi - 2 * var(--appearance-page-padding)
   );
   --appearance-avatar-width: 2.25rem;
+  /* When the avatar gutter collapses, the reply still needs to line up
+     with the composer's actual (scaled) padding and unscaled border. */
+  --composer-scale: 1.1;
+  --composer-track-padding: calc(
+    var(--appearance-composer-padding) * var(--composer-scale)
+  );
   --appearance-composer-inset: calc(
-    var(--appearance-composer-padding) + var(--appearance-border)
+    var(--composer-track-padding) + var(--appearance-border)
   );
   --appearance-track-side: max(
     var(--appearance-avatar-width),
@@ -482,7 +488,6 @@
    sits under a new chat's composer (appearance-composer-span) takes its width. */
 .appearance-composer-track,
 .appearance-composer-span {
-  --composer-scale: 1.1;
   align-self: center;
   margin-inline: 0;
   inline-size: min(
@@ -505,7 +510,7 @@
 }
 .appearance-composer-track .appearance-composer-box {
   gap: calc(var(--appearance-editor-toolbar-gap) * var(--composer-scale));
-  padding: calc(var(--appearance-composer-padding) * var(--composer-scale));
+  padding: var(--composer-track-padding);
   border-radius: calc(
     var(--appearance-radius-composer) * var(--composer-scale)
   );

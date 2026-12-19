@@ -119,22 +119,42 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
   const uploads = new Map<string, Response>()
   // What goes up is in the Library a project picks its documents from.
   const added: LibraryItem[] = []
-  const snapshot = async (documentId: string) => {
+  // One snapshot per document and current text: the document read and the
+  // editor's bootstrap must name the same canonical bytes and revision. Keyed
+  // by id so an edit replaces its entry instead of growing the story's cache.
+  const snapshots = new Map<
+    string,
+    { markdown: string; snapshot: ReturnType<typeof documentSnapshot> }
+  >()
+  const snapshot = (documentId: string) => {
     const markdown = notes.get(documentId)
-    return markdown === undefined
-      ? undefined
-      : documentSnapshot(
-          documentId,
-          markdown,
-          now,
-          documentId.startsWith('doc_gray_scott')
-            ? { documentKind: 'theorem.app', title: 'Gray-Scott Reaction-Diffusion' }
-            : documentId === 'doc_gradient_descent'
-              ? { documentKind: 'theorem.app', title: 'Why gradient descent zig-zags' }
-              : documentId.startsWith('doc_kit_')
-              ? { documentKind: 'theorem.app', title: documentId.slice('doc_kit_'.length) }
-              : undefined,
-        )
+    if (markdown === undefined) return undefined
+    const cached = snapshots.get(documentId)
+    if (cached?.markdown === markdown) return cached.snapshot
+    const pending = documentSnapshot(
+      documentId,
+      markdown,
+      now,
+      documentId.startsWith('doc_gray_scott')
+        ? { documentKind: 'theorem.app', title: 'Gray-Scott Reaction-Diffusion' }
+        : documentId === 'doc_gradient_descent'
+          ? { documentKind: 'theorem.app', title: 'Why gradient descent zig-zags' }
+          : documentId.startsWith('doc_kit_')
+          ? { documentKind: 'theorem.app', title: documentId.slice('doc_kit_'.length) }
+          : undefined,
+    )
+    snapshots.set(documentId, { markdown, snapshot: pending })
+    return pending
+  }
+  // One read path for a document, so the editor's snapshot sees the same
+  // runtime-app and notebook answers as the document read.
+  const readDocument = async (documentId: string) => {
+    if (options.runtimeApp && documentId === RUNTIME_APP_DOCUMENT)
+      return runtimeAppDocument()
+    // A notebook's saved document is the head a hosted view reads (D7).
+    const notebook = NOTEBOOK_DOCUMENTS[documentId]
+    if (notebook) return notebookDocument(documentId, notebook.notebook)
+    return (await snapshot(documentId)) ?? missing()
   }
   const missing = () => new Response(null, { status: 404 })
   const bump = (next: Partial<Review>) => {
@@ -322,14 +342,27 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       notes.set(documentId, await writtenMarkdown(request))
       return { document: (await snapshot(documentId))?.summary }
     },
-    [`GET /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }) => {
+    [`GET /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }) =>
+      readDocument(decodeURIComponent(documentId)),
+    // The block editor bootstraps its Automerge page here, not from the read above.
+    [`GET /api/documents/v2/documents/:documentId/snapshot`]: async ({ documentId = '' }) =>
+      readDocument(decodeURIComponent(documentId)),
+    // A story document does not change under the editor: the poll is answered
+    // with no bytes and the cursor it asked from, at the same revision.
+    [`GET /api/documents/v2/documents/:documentId/updates`]: async (
+      { documentId = '' },
+      request,
+    ) => {
       const id = decodeURIComponent(documentId)
-      if (options.runtimeApp && id === RUNTIME_APP_DOCUMENT)
-        return runtimeAppDocument()
-      // A notebook's saved document is the head a hosted view reads (D7).
-      const notebook = NOTEBOOK_DOCUMENTS[id]
-      if (notebook) return notebookDocument(id, notebook.notebook)
-      return (await snapshot(id)) ?? missing()
+      const current = await readDocument(id)
+      if (current instanceof Response) return current
+      return {
+        schema: 'theorem-document/2',
+        documentId: id,
+        updateBase64: '',
+        versionVectorBase64: new URL(request.url).searchParams.get('since') ?? '',
+        revision: current.summary.revision,
+      }
     },
     [`PUT /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }, request) => {
       const id = decodeURIComponent(documentId)

@@ -122,6 +122,7 @@ describe('UnknownPanel', () => {
       'Canvas',
       'PDF',
       'Table',
+      'Parquet table',
       'JSON tree',
       'Image, audio or video',
       'Code editor',

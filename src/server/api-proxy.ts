@@ -4,7 +4,7 @@ import { defineHandler } from 'nitro'
 import { getCookie, setCookie } from 'nitro/h3'
 import { proxyToTheorem } from './theorem-proxy'
 
-// API reads must not initialize the editor, diagram and syntax-highlighting
+// API requests must not initialize the editor, diagram and syntax-highlighting
 // modules in the SSR route tree inside a memory-limited Worker.
 export default defineHandler((event) =>
   proxyToTheorem(event.req, {

@@ -1,16 +1,16 @@
 // SOURCING: lib/blocks/format's parseMarkdown (mdast-util-from-markdown with
 // GFM, frontmatter and wikilinks, the workspace index's parse) for each
 // top-level block's source offsets; jsdiff's diffArrays (`diff`, already a
-// dependency) for which blocks an edit changed; loro-crdt's LoroText.update
-// and import (the merge lib/theorem/note-canonical's mergeNote uses) to carry
+// dependency) for which blocks an edit changed; Automerge's updateText
+// and merge (the same three-way merge as a note save) to carry
 // an edit onto a block as it was written. Splicing blocks into the original
 // bytes is hand-rolled: it is the source-aware save the W02 gate
 // (docs/plans/notes-redesign/W02-EDITOR-GATE.md) extends Milkdown with, and no
 // Markdown library keeps unedited source while an editor that rewrites
 // Markdown on load does the editing.
 import { diffArrays } from 'diff'
-import { LoroDoc } from 'loro-crdt/base64'
 import type { RootContent } from 'mdast'
+import { mergeText } from './merge-text'
 import { parseMarkdown } from '@/lib/blocks/format'
 
 type Block = { node: RootContent; start: number; end: number }
@@ -31,26 +31,6 @@ function blocksOf(markdown: string): Block[] {
  * their bytes, and the links an edit rewrites inline still read the same.
  */
 const unseen = (block: Block) => block.node.type === 'definition'
-
-/**
- * `ours` and `theirs` are two changes of `base`: the edit, and the block as it
- * was written. The merge is the edit made to the written block, so a bare URL,
- * a fence's info string or an unescaped `#tag` it did not touch stay.
- */
-function mergeText(base: string, ours: string, theirs: string) {
-  const edited = new LoroDoc()
-  edited.setPeerId(1n)
-  edited.getText('t').insert(0, base)
-  edited.commit()
-  const written = LoroDoc.fromSnapshot(edited.export({ mode: 'snapshot' }))
-  written.setPeerId(2n)
-  edited.getText('t').update(ours)
-  edited.commit()
-  written.getText('t').update(theirs)
-  written.commit()
-  edited.import(written.export({ mode: 'update' }))
-  return edited.getText('t').toString()
-}
 
 const lf = (text: string) => text.replace(/\r\n/g, '\n')
 

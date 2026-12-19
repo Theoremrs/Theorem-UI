@@ -1,8 +1,9 @@
-// SOURCING: loro-crdt through the app's real consumers of a canonical document —
+// SOURCING: Automerge through the app's real consumers of a canonical document —
 // lib/blocks/state's StateReplica (the page's replica and its remote-change
 // path), lib/server/desktop/blocks/state-document (the local server's document:
 // import, snapshot, cold reopen), lib/theorem/note-canonical (the artifact
-// revision path) — plus a raw LoroDoc import for the mechanism itself.
+// revision path). Keep the original raw Loro import diagnostics separate:
+// no legacy bytes are ever fed into the current app.
 //
 // Contract: DE2 TR-L03, and the decisive case for the recorded 1.18+ claim that
 // importing divergent updates one at a time throws a decode error once a
@@ -19,6 +20,16 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import * as A from '@automerge/automerge'
+import {
+  createBlock,
+  createPage,
+  editText,
+  loadPage,
+  marksOf,
+  setMark,
+  summary,
+} from '@theorem/automerge-editorjs'
 import { LoroDoc } from 'loro-crdt/base64'
 import type { TreeID } from 'loro-crdt/base64'
 import {
@@ -134,7 +145,7 @@ afterEach(async () => {
 })
 
 describe('divergent marks imported one update at a time', () => {
-  test('a raw LoroDoc, StateReplica and StateDocument all accept them', async () => {
+  test('the legacy raw Loro import still accepts the recorded stress shape', () => {
     const base = markedBase()
     const baseSnapshot = base.export({ mode: 'snapshot' })
     const updates = peerUpdates(baseSnapshot)
@@ -147,58 +158,94 @@ describe('divergent marks imported one update at a time', () => {
       expect(() => raw.import(update), `raw import ${index}`).not.toThrow()
     }
     const rawState = normalizedState(raw)
+    expect(rawState.blocks).toHaveLength(BLOCKS)
+    expect(
+      normalizedState(LoroDoc.fromSnapshot(raw.export({ mode: 'snapshot' }))),
+    ).toEqual(rawState)
+  })
+
+  test('StateReplica and StateDocument converge on the marked Automerge page', async () => {
+    const base = A.change(createPage('base'), (doc) => {
+      for (let i = 0; i < BLOCKS; i++) {
+        const id = `p${i}`
+        createBlock(
+          doc,
+          id,
+          { kind: 'paragraph', text: `Block ${i}: overlapping marks` },
+          null,
+          { at: 'last' },
+        )
+        setMark(doc, id, 0, 10, 'bold', true, 'after')
+        setMark(doc, id, 4, 16, 'italic', true, 'after')
+        setMark(doc, id, 2, 9, 'link', `https://example.org/${i}`, 'none')
+      }
+    })
+    const baseSnapshot = A.save(base)
+    const updates = PEERS.map((peer, seed) => {
+      const changed = A.change(loadPage(baseSnapshot, `peer${peer}`), (doc) => {
+        for (const [i, id] of Object.keys(doc.blocks).entries()) {
+          // Every peer touches the first block; all other blocks have one writer.
+          if (i !== 0 && i % PEERS.length !== seed) continue
+          setMark(doc, id, 3, 12, 'bold', null, 'after')
+          setMark(doc, id, 1, 4, 'code', true, 'none')
+          setMark(doc, id, 2, 9, 'mention', `entity:${peer}:${i}`, 'none')
+          editText(doc, id, 12, 0, ` p${peer}`)
+        }
+      })
+      return A.saveSince(changed, A.getHeads(base))
+    })
+    let raw = loadPage(baseSnapshot, 'reader')
+    for (const update of updates) raw = A.loadIncremental(raw, update)
+    const rawState = summary(raw)
+    const read = (bytes: Uint8Array) => summary(loadPage(bytes, 'reader'))
 
     // 2. The page's replica: the update arrives through its transport
     //    subscription, which is the path the EventSource takes.
-    const { replica, deliver } = await replicaOver(baseSnapshot)
+    const { replica, deliver, pushed } = await replicaOver(baseSnapshot)
     const logged: string[] = []
     const original = console.error
     console.error = (...args: unknown[]) => {
       logged.push(args.map(String).join(' '))
     }
     try {
-      for (const update of updates) deliver(update)
+      for (const update of updates.toReversed()) deliver(update)
     } finally {
       console.error = original
     }
     // A refused change is logged and answered with a reload; neither may happen.
     expect(logged).toEqual([])
-    expect(normalizedState(replica.doc)).toEqual(rawState)
+    expect(read(A.save(replica.doc))).toEqual(rawState)
+    expect(pushed).toHaveLength(0)
     replica.dispose()
 
     // 3. The local server's document: import, snapshot, cold reopen.
     scratch = await mkdtemp(path.join(tmpdir(), 'theorem-divergent-marks-'))
-    const file = path.join(scratch, 'state.loro')
+    const file = path.join(scratch, 'state.automerge')
     // The document the server keeps is a snapshot plus the updates since it.
     await writeFile(file, baseSnapshot)
     const document = await StateDocument.open(file)
     for (const update of updates) document.apply(update)
     await document.persist()
     const snapshot = document.snapshot()
-    const merged = document.toJSON()
     await document.close()
 
     const reopened = await StateDocument.open(file)
-    expect(normalizedState(LoroDoc.fromSnapshot(snapshot))).toEqual(rawState)
-    expect(reopened.toJSON()).toEqual(merged)
+    expect(read(snapshot)).toEqual(rawState)
+    expect(read(reopened.snapshot())).toEqual(rawState)
     await reopened.close()
 
     // 4. Re-export after merge, read back as a canonical document.
-    const reexported = LoroDoc.fromSnapshot(snapshot)
-    reexported.configTextStyle(textStyle(capturedRegistration()))
-    expect(normalizedState(reexported)).toEqual(rawState)
+    const reexported = loadPage(snapshot, 'reader')
+    expect(read(A.save(reexported))).toEqual(rawState)
 
     // Nothing was lost: every block is still there with a typed mention, and
     // the concurrent unmark did not take the surviving marks with it.
-    expect(rawState.blocks).toHaveLength(BLOCKS)
-    const mentions = rawState.blocks.flatMap((block) =>
-      block.marks.filter((mark) => mark.tool === 'mention'),
-    )
-    expect(mentions.length).toBeGreaterThanOrEqual(BLOCKS)
-    const coded = rawState.blocks.flatMap((block) =>
-      block.marks.filter((mark) => mark.tool === 'code'),
-    )
-    expect(coded.length).toBeGreaterThanOrEqual(BLOCKS)
+    expect(Object.keys(raw.blocks)).toHaveLength(BLOCKS)
+    for (const id of Object.keys(raw.blocks)) {
+      const names = marksOf(reexported, id).map((mark) => mark.name)
+      expect(names).toContain('mention')
+      expect(names).toContain('code')
+    }
   })
 
   test('slices of a peer change import one at a time', async () => {
@@ -263,21 +310,15 @@ describe('divergent marks imported one update at a time', () => {
   })
 
   test('the artifact revision path survives a document that carries marks', async () => {
-    // apps.ts revises a saved artifact by rewriting the note's one text
-    // container (`reviseNote` → LoroText.update). Marks in that container are
-    // the case Loro 1.18 made stricter, so the path is exercised with them.
-    const note = new LoroDoc()
-    note.setPeerId(21)
-    note.configTextStyle(textStyle(capturedRegistration()))
-    const tree = note.getTree('blocks')
-    const block = tree.createNode().createNode()
-    note.getMap(`attrs:${block.id}`).set('kind', 'paragraph')
-    const text = note.getText(`text:${block.id}`)
-    text.insert(0, '# Notes\n\nA paragraph with a tagged mention.\n')
-    text.mark({ start: 10, end: 19 }, 'bold', true)
-    text.mark({ start: 24, end: 37 }, 'mention', 'entity:notes')
-    note.commit()
-    const marked = note.export({ mode: 'snapshot' })
+    const note = A.change(createPage('author'), (doc) => {
+      const text = '# Notes\n\nA paragraph with a tagged mention.\n'
+      createBlock(doc, 'body', { kind: 'paragraph', text }, null, {
+        at: 'last',
+      })
+      setMark(doc, 'body', 10, 19, 'bold', true, 'after')
+      setMark(doc, 'body', 24, 37, 'mention', 'entity:notes', 'none')
+    })
+    const marked = A.save(note)
 
     expect(isEditableNote(marked)).toBe(true)
     const revised = reviseNote(
@@ -289,11 +330,9 @@ describe('divergent marks imported one update at a time', () => {
     )
     expect(isEditableNote(revised)).toBe(true)
     // The revision keeps the previous one as history.
-    expect(
-      LoroDoc.fromSnapshot(revised)
-        .oplogVersion()
-        .compare(LoroDoc.fromSnapshot(marked).oplogVersion()),
-    ).toBe(1)
+    const page = loadPage(revised, 'reader')
+    expect(A.hasHeads(page, A.getHeads(note))).toBe(true)
+    expect(marksOf(page, 'body')).toEqual(marksOf(note, 'body'))
     // Revising it again with the text it now holds changes nothing a reader
     // sees, so the marks do not drift across revisions.
     const again = reviseNote(revised, noteMarkdown(revised) ?? '')
