@@ -40,6 +40,10 @@ import { createDelegationsPort } from '@/lib/workbench/delegations/port'
 import { createScmPort } from '@/lib/workbench/scm/port'
 import { acquireWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import type {
+  RuntimeRetirement,
+  WorkspaceAccessError,
+} from '@/lib/workbench/workspace-runtime'
+import type {
   ArrangementMsg,
   Effect,
   Inbound,
@@ -63,6 +67,7 @@ import { settle, typedSince } from './semantic-overlay/mirror'
 import type { InputMirror } from './semantic-overlay/mirror'
 import { WORKBENCH_LABEL } from './label'
 import { WorkspaceLayoutStatus } from './layout-status'
+import { WorkspaceUnavailable } from './workspace-unavailable'
 import type { LayoutStatus } from '@/lib/workbench/layout/status'
 
 /** What the surface lets an adapter's builder do to the mounted core besides answering effects. */
@@ -552,6 +557,8 @@ export function WorkbenchSurface({
 /** What `Workbench` owns for one signed-in account; all of it lets go together. */
 type Owners = {
   adapter: AccountAdapter
+  /** Why the workspace runtime under them ended, once its session has moved on. */
+  retirement: () => RuntimeRetirement | undefined
   perform: (effect: Effect) => void
   stop: () => void
 }
@@ -613,10 +620,9 @@ export function Workbench({
     kind: 'pending',
     operation: 'restore',
   })
-  const [access, setAccess] = useState<{
-    code: 'signed_out' | 'forbidden'
-    reason: string
-  }>()
+  const [access, setAccess] = useState<WorkspaceAccessError>()
+  /** Set when a person asked to try again, for the next start. */
+  const asked = useRef(false)
   const connect = useCallback(
     (dispatch: Dispatch, surface: SurfaceHost): Adapter => {
       let disposed = false
@@ -631,12 +637,15 @@ export function Workbench({
         surface.arrangement({ type: 'appearance', value }),
       )
 
-      async function build(force: boolean): Promise<Owners> {
+      async function build(): Promise<Owners> {
         // Acquire the single shared account- and workspace-scoped runtime so
         // standalone Workbench and independently placed panels share one
         // Environment, Documents, Files, SCM, Delegations, and TerminalHost.
+        const again = asked.current
+        asked.current = false
         const shared = await acquireWorkspaceRuntime(projectId, {
-          forceBootstrap: force,
+          forceBootstrap: again,
+          asked: again,
         })
         const {
           account,
@@ -816,11 +825,19 @@ export function Workbench({
               // Unavailable storage or an unreadable snapshot leaves the account layout in place.
             }
           },
-          account: watch,
+          // The runtime hears every way its session can move on, the watch's among them.
+          account: {
+            refresh: watch.refresh,
+            onChange: (listener) =>
+              shared.onAccountRetired(({ account: next, reason }) =>
+                listener({ account: next, previous: account, reason }),
+              ),
+          },
           retiring: [store],
         })
         return {
           adapter,
+          retirement: () => shared.retirement,
           perform(effect) {
             if (loadingLayout === undefined && effect.kind === 'layoutLoad')
               loadingLayout = effect.id
@@ -840,10 +857,10 @@ export function Workbench({
         }
       }
 
-      async function start(force: boolean) {
+      async function start() {
         let owners: Owners
         try {
-          owners = await build(force)
+          owners = await build()
         } catch (error) {
           if (disposed) return
           const status = statusOf(error)
@@ -852,7 +869,13 @@ export function Workbench({
               code: status === 401 ? 'signed_out' : 'forbidden',
               reason: error instanceof Error ? error.message : String(error),
             })
-          else console.warn('The workbench could not start', error)
+          else {
+            console.warn('The workbench could not start', error)
+            setAccess({
+              code: 'unreachable',
+              reason: 'The workspace did not answer.',
+            })
+          }
           return
         }
         if (disposed) {
@@ -864,15 +887,18 @@ export function Workbench({
           if (disposed || current !== owners) return
           current = undefined
           owners.stop()
-          if (retirement.code === 'account_changed') void start(true)
-          else setAccess(retirement)
+          // The same account under a new epoch carries on by itself, within the runtime's allowance.
+          // Another account did not ask for this workspace, so it is asked first.
+          const ended = owners.retirement()
+          if (ended?.reopen) void start()
+          else setAccess(ended ?? retirement)
         })
         for (const effect of waiting.splice(0)) owners.perform(effect)
-        // The new account's saved arrangements. The old adapter already told the core the
-        // account changed; the core is not told again.
+        // The saved arrangements. A retired adapter has already told the core to forget what it held;
+        // the core is not told again.
         surface.arrangement({ type: 'load' })
       }
-      void start(false)
+      void start()
 
       return {
         perform(effect) {
@@ -894,6 +920,17 @@ export function Workbench({
     },
     [projectId, runtime, sideChats],
   )
+  if (access && access.code !== 'signed_out' && access.code !== 'forbidden')
+    return (
+      <WorkspaceUnavailable
+        access={access}
+        loading={false}
+        retry={() => {
+          asked.current = true
+          setAccess(undefined)
+        }}
+      />
+    )
   if (access)
     return (
       <SignIn

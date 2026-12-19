@@ -166,7 +166,7 @@ export interface AdapterOptions {
    * is retired (see `Adapter.onRetired`). Absent, a 401 from an owner or a workspace the host will no
    * longer serve still retires it, but an account switch is not noticed.
    */
-  account?: AccountWatch
+  account?: Pick<AccountWatch, 'refresh' | 'onChange'>
   /**
    * Things that hold this account's data (the local store, the documents owner). Each is told to let go
    * when the adapter retires, so nothing of the old account is read through them afterwards.
@@ -185,6 +185,8 @@ export interface Retirable {
  */
 export type Retirement =
   | { code: 'account_changed'; reason: string; account: string }
+  /** The same account under a new authority epoch: the owners are rebuilt, and nothing was refused. */
+  | { code: 'authority_changed'; reason: string; account: string }
   | { code: 'signed_out' | 'forbidden'; reason: string }
 
 export interface Adapter {
@@ -1536,7 +1538,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     terminals.clear()
     agentSessions.clear()
     clearSessionNotices()
-    if (next.code === 'account_changed') {
+    if ('account' in next) {
       send({ type: 'accountChanged', account: next.account })
     }
     send({ type: 'capabilitiesChanged', capabilities: { granted: [] } })
@@ -1550,7 +1552,9 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       )
     }
     muted = true
-    for (const holder of options.retiring ?? []) {
+    // The same account goes on using what it keeps on this device.
+    const leaving = next.code === 'authority_changed' ? [] : options.retiring
+    for (const holder of leaving ?? []) {
       void Promise.resolve(holder.retire(next.reason)).catch((error: unknown) =>
         console.warn('An account holder could not let go', error),
       )
@@ -1669,11 +1673,16 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
   if (options.account) {
     const { account } = options
     stops.push(
-      account.onChange(({ account: next, reason }: AccountChange) =>
+      account.onChange(({ account: next, previous, reason }: AccountChange) =>
         retire(
           next === undefined
             ? { code: 'signed_out', reason }
-            : { code: 'account_changed', reason, account: next },
+            : {
+                code:
+                  next === previous ? 'authority_changed' : 'account_changed',
+                reason,
+                account: next,
+              },
         ),
       ),
     )

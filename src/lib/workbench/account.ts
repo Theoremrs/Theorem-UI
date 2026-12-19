@@ -97,6 +97,8 @@ export function createAccountWatch(options: AccountWatchOptions): AccountWatch {
     const change: AccountChange = { account: next, previous: current, reason }
     current = next
     currentAuthority = nextAuthority
+    // The other tabs first: a listener that lets go of this account closes the channel with it.
+    channel?.postMessage({ account: next, authority: nextAuthority })
     for (const listener of [...listeners]) {
       try {
         listener(change)
@@ -104,7 +106,6 @@ export function createAccountWatch(options: AccountWatchOptions): AccountWatch {
         console.warn('An account listener failed', error)
       }
     }
-    channel?.postMessage({ account: next, authority: nextAuthority })
   }
 
   async function read(): Promise<AccountState> {

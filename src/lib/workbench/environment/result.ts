@@ -30,12 +30,26 @@ export type UnavailableCause =
   | 'opening'
   | 'signed_out'
   | 'forbidden'
+  /** The same account holds new workspace authority: this owner stopped, and a new one may open. Nothing was refused. */
+  | 'authority_changed'
+  /** Another account is signed in: this owner stopped for good. */
+  | 'account_changed'
+  /** Its holder let the environment go before the workspace opened. */
+  | 'closed'
   | 'not_found'
   | 'unsupported'
   | 'unconfigured'
   | 'host_unreachable'
   | 'host_error'
   | 'missing_capability'
+
+/** The codes an owner stops itself under when the session no longer names the authority it was made for. */
+export const AUTHORITY_CHANGED = 'environment_authority_changed'
+export const ACCOUNT_CHANGED = 'environment_account_changed'
+
+/** The server refused the session's request token, which says nothing about what the account may do. */
+export const refusesToken = (error: unknown): boolean =>
+  ['csrf_token_refused', 'csrf_token_required'].includes(codeOf(error) ?? '')
 
 export type Availability =
   | { status: 'available' }
@@ -92,6 +106,8 @@ export function availabilityOf(error: unknown): Availability {
     reason,
   })
   if (status === 401) return unavailable('signed_out')
+  if (code === AUTHORITY_CHANGED) return unavailable('authority_changed')
+  if (code === ACCOUNT_CHANGED) return unavailable('account_changed')
   if (
     status === 403 ||
     code === 'environment_execution_not_granted' ||

@@ -13,7 +13,12 @@ import type {
   WorkspaceLiveState,
   WorkspaceResync,
 } from '@theoremharness/sdk'
-import { availabilityOf } from './result'
+import {
+  ACCOUNT_CHANGED,
+  AUTHORITY_CHANGED,
+  availabilityOf,
+  refusesToken,
+} from './result'
 import type { Availability, UnavailableCause } from './result'
 import {
   availabilityFromReadiness,
@@ -112,6 +117,8 @@ export type EnvironmentEvent =
   | { type: 'capabilities' }
   /** The host had lost the workspace and it was opened again; documents re-seat from here. */
   | { type: 'reopened' }
+  /** A shared lease now speaks for a new owner under another authority epoch: take again whatever was bound to the old one. */
+  | { type: 'moved' }
   | { type: 'live'; state: WorkspaceLiveState }
 
 /** The live stream came back after a gap: re-read whatever the listener shows. */
@@ -148,7 +155,10 @@ export interface Environment<TClient extends HostClient = HostClient> {
   readonly liveState: WorkspaceLiveState
   /** True when the environment has been disposed or retired after an owner change. */
   readonly disposed: boolean
-  /** Resolves once the first attempt to open the workspace has either worked or failed. */
+  /**
+   * Resolves once the first attempt to open the workspace has either worked or failed, or with cause
+   * `closed` when the environment is disposed before that: nobody is left waiting on a dead owner.
+   */
   settled: () => Promise<Availability>
   operation: (name: string) => OperationState
   /** Every operation the host listed, as it stands now; empty until capabilities are read or when they could not be. Read again after a `capabilities` event. */
@@ -164,11 +174,24 @@ export interface Environment<TClient extends HostClient = HostClient> {
   subscribe: (listener: (event: EnvironmentEvent) => void) => () => void
   /** One live stream per workspace, shared and reference-counted. */
   acquireLive: () => LiveLease
-  /** Try again now: the open attempt that is waiting, or a fresh open. */
+  /**
+   * A person asked to try again: the open attempt that is waiting, or a fresh open, with the session
+   * read anew. Does nothing while the workspace is open.
+   */
   retry: () => void
   reopen: () => Promise<void>
   seat: (resourceId: string) => Promise<unknown>
   dispose: () => void
+}
+
+/** The session no longer names the account and authority epoch this owner was made for. */
+export interface Superseded {
+  /** The same account's session under its new epoch; absent when another account is signed in. */
+  successor?: SessionBootstrapLike
+  /** Whether a person asked for the attempt that found it (`retry`). */
+  asked: boolean
+  /** Whether this owner had ever opened the workspace. */
+  opened: boolean
 }
 
 export interface EnvironmentOptions<TClient extends HostClient> {
@@ -185,6 +208,11 @@ export interface EnvironmentOptions<TClient extends HostClient> {
   fetch?: Send
   retryDelays?: number[]
   retryOptions?: OpenUntilReadyOptions
+  /**
+   * Called each time this owner finds it has been superseded. It has stopped for good by then: its
+   * credential and streams are gone and it sends nothing. Opening again takes a new owner.
+   */
+  onSuperseded?: (change: Superseded) => void
 }
 
 export function createEnvironment<TClient extends HostClient>(
@@ -209,7 +237,11 @@ export function createEnvironment<TClient extends HostClient>(
           authorityEpoch: 'legacy',
         })
   let scopeLocked = Boolean(options.scope || options.initialBootstrap)
-  let forceNextBootstrap = false
+  /** A person's retry reads the session again: what stopped the last attempt may be in the cached one. */
+  let asked = false
+  let opened = false
+  let superseded = false
+  let successor: SessionBootstrapLike | undefined
   let capabilities: Theorem.WorkspaceCapabilities | undefined
   let availability: Availability = {
     status: 'unavailable',
@@ -223,6 +255,8 @@ export function createEnvironment<TClient extends HostClient>(
   let liveState: WorkspaceLiveState = 'closed'
   let live: { channel: LiveLike; refs: number; stop: () => void } | undefined
   const reconnected = new Set<(event: Reconnected) => void>()
+
+  const ended = (signal?: AbortSignal) => disposed || signal?.aborted === true
 
   function emit(event: EnvironmentEvent) {
     if (disposed) return
@@ -254,7 +288,7 @@ export function createEnvironment<TClient extends HostClient>(
     return { ...init, headers }
   }
   const tokenSend: Send = (input, init) => {
-    if (disposed) {
+    if (disposed || superseded) {
       return Promise.reject(new DOMException('Environment disposed', 'AbortError'))
     }
     return send(input, withCurrentToken(init))
@@ -263,6 +297,22 @@ export function createEnvironment<TClient extends HostClient>(
   const client = options.createClient(
     recoveringSend(tokenSend, { reopen, seat }) as typeof fetch,
   )
+
+  /**
+   * The session names another account or epoch than this owner's. It drops its credential and stream
+   * and stops for good, so it can never send, or silently widen to, the new one (`B03`, `B04`).
+   */
+  function supersede(code: string, detail: string, next?: SessionBootstrapLike) {
+    superseded = true
+    successor = next
+    csrf = ''
+    live?.stop()
+    return Object.assign(new Error(detail), {
+      statusCode: 409,
+      body: { code, detail },
+      permanent: true,
+    })
+  }
 
   function verifyAndApplyBootstrap(boot: SessionBootstrapLike) {
     const bootAccount = resolveAccountScope(boot)
@@ -274,25 +324,19 @@ export function createEnvironment<TClient extends HostClient>(
         authorityEpoch: bootEpoch,
       }
       scopeLocked = bootAccount !== 'default' || bootEpoch !== 'legacy'
-    } else if (
-      (boundScope.account !== 'default' && bootAccount !== boundScope.account) ||
-      (boundScope.authorityEpoch !== 'legacy' &&
-        bootEpoch !== boundScope.authorityEpoch) ||
-      (boundScope.authorityEpoch === 'legacy' && bootEpoch !== 'legacy')
-    ) {
-      // Never reuse credentials or widen authority across a principal/epoch change (`B03`, `B04`).
-      csrf = ''
-      throw Object.assign(
-        new Error('The signed-in workspace authority changed.'),
-        {
-          statusCode: 403,
-          body: {
-            code: 'environment_execution_not_granted',
-            detail: 'The signed-in workspace authority changed.',
-          },
-          permanent: true,
-        },
-      )
+    } else {
+      const moved = superseded || bootEpoch !== boundScope.authorityEpoch
+      const known = boundScope.account !== 'default'
+      if (bootAccount !== boundScope.account && (known || moved)) {
+        throw supersede(ACCOUNT_CHANGED, 'A different account is signed in now.')
+      }
+      if (moved) {
+        throw supersede(
+          AUTHORITY_CHANGED,
+          'Your workspace access was updated while this was open.',
+          boot,
+        )
+      }
     }
 
     const blocked = availabilityFromReadiness(readEnvironmentReadiness(boot))
@@ -316,14 +360,27 @@ export function createEnvironment<TClient extends HostClient>(
 
   /** Bootstrap, verify readiness & authority epoch, then ask the host to open the workspace. */
   async function attach(fresh: boolean, signal?: AbortSignal) {
-    const useCached = !fresh && !forceNextBootstrap && cachedBootstrap !== undefined
-    forceNextBootstrap = false
-    const boot = useCached
-      ? cachedBootstrap!
-      : await options.bootstrap(fresh)
+    const boot =
+      !fresh && cachedBootstrap !== undefined
+        ? cachedBootstrap
+        : await options.bootstrap(fresh)
     cachedBootstrap = undefined
-    if (disposed || signal?.aborted) return
+    if (ended(signal)) return
     verifyAndApplyBootstrap(boot)
+    try {
+      await openOnHost(signal)
+    } catch (error) {
+      // Refusing the token refuses no one: the server has restarted or the token ran out. The session
+      // is read anew, once, and names the authority that holds now.
+      if (fresh || !refusesToken(error) || ended(signal)) throw error
+      const renewed = await options.bootstrap(true)
+      if (ended(signal)) return
+      verifyAndApplyBootstrap(renewed)
+      await openOnHost(signal)
+    }
+  }
+
+  async function openOnHost(signal?: AbortSignal) {
     await (
       direct.remoteWorkspaces.open as (
         req: {
@@ -345,21 +402,22 @@ export function createEnvironment<TClient extends HostClient>(
 
   /** Not fatal: an older host may not answer, and then no operation is listed. */
   async function readCapabilities(signal?: AbortSignal) {
-    if (disposed || signal?.aborted) return
+    const over = () => superseded || ended(signal)
+    if (over()) return
+    let read: Theorem.WorkspaceCapabilities | undefined
     try {
-      capabilities = await (
+      read = await (
         direct.remoteWorkspaces.capabilities as (
           req: { workspaceId: string },
           opts?: { abortSignal?: AbortSignal; maxRetries?: number },
         ) => Promise<Theorem.WorkspaceCapabilities>
       )({ workspaceId }, { abortSignal: signal, maxRetries: 0 })
     } catch {
-      if (disposed || signal?.aborted) return
-      capabilities = undefined
+      read = undefined
     }
-    if (!disposed && !signal?.aborted) {
-      emit({ type: 'capabilities' })
-    }
+    if (over()) return
+    capabilities = read
+    emit({ type: 'capabilities' })
   }
 
   let settleFirst: (value: Availability) => void
@@ -384,10 +442,10 @@ export function createEnvironment<TClient extends HostClient>(
 
   const opening = openUntilReady(
     async (signal) => {
-      if (disposed || signal?.aborted) return
+      if (ended(signal)) return
       try {
-        await attach(false, signal)
-        if (disposed || signal?.aborted) return
+        await attach(asked, signal)
+        if (ended(signal)) return
         await readCapabilities(signal)
       } catch (error) {
         lastError = error
@@ -399,13 +457,24 @@ export function createEnvironment<TClient extends HostClient>(
       if (state.state === 'open') {
         setAvailability({ status: 'available' })
         settleOnce(availability)
+        asked = false
+        opened = true
       } else if (state.state === 'failed') {
         setAvailability(availabilityOf(lastError))
         settleOnce(availability)
+        attemptFailed()
       }
     },
     retryConfig,
   )
+
+  /** Holders hear the new availability first, so one that rebuilds itself has already let go by now. */
+  function attemptFailed() {
+    const change: Superseded = { successor, asked, opened }
+    asked = false
+    successor = undefined
+    if (superseded && !disposed) options.onSuperseded?.(change)
+  }
 
   /** One reopening for every request that found the workspace closed. */
   function reopen(): Promise<void> {
@@ -416,12 +485,14 @@ export function createEnvironment<TClient extends HostClient>(
       .then(() => readCapabilities())
       .then(() => {
         if (disposed) return
+        asked = false
         setAvailability({ status: 'available' })
         emit({ type: 'reopened' })
       })
       .catch((error: unknown) => {
         if (!disposed) {
           setAvailability(availabilityOf(error))
+          attemptFailed()
         }
         throw error
       })
@@ -658,11 +729,11 @@ export function createEnvironment<TClient extends HostClient>(
     },
     acquireLive,
     retry() {
-      if (disposed) return
-      if (availability.status === 'available') {
+      if (disposed || availability.status === 'available') return
+      asked = true
+      if (opened) {
         void reopen().catch(() => undefined)
       } else {
-        forceNextBootstrap = true
         opening.retryNow()
       }
     },
@@ -673,7 +744,13 @@ export function createEnvironment<TClient extends HostClient>(
       disposed = true
       csrf = ''
       cachedBootstrap = undefined
+      successor = undefined
       opening.dispose()
+      settleOnce({
+        status: 'unavailable',
+        cause: 'closed',
+        reason: 'The workspace was closed before it opened.',
+      })
       live?.stop()
       live = undefined
       listeners.clear()

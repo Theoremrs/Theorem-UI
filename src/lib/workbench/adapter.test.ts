@@ -2748,6 +2748,43 @@ describe('account change and revoked access', () => {
     )
   })
 
+  test.each([
+    [
+      'a new authority epoch of the same account keeps what this device holds for it',
+      { ...SWITCHED, account: 't1:p1', reason: 'Your access was updated' },
+      'authority_changed',
+      [],
+    ],
+    [
+      'another account does not',
+      SWITCHED,
+      'account_changed',
+      [SWITCHED.reason],
+    ],
+  ])('%s', async (_name, moved, code, letGo) => {
+    const { watch, change } = watchOf()
+    const retiring: string[] = []
+    const t = await setup({
+      account: watch,
+      retiring: [{ retire: (reason: string) => void retiring.push(reason) }],
+    })
+    const retired: unknown[] = []
+    t.adapter.onRetired((why) => retired.push(why))
+    change(moved)
+    expect(retired).toEqual([
+      { code, reason: moved.reason, account: moved.account },
+    ])
+    expect(retiring).toEqual(letGo)
+    // Either way the owners that were opened under the old session do nothing more.
+    const before = t.calls.length
+    t.adapter.perform(effectOf(7, 'filesList'))
+    await t.settle()
+    expect(t.completions().map((c) => c.outcome)).toEqual([
+      expect.objectContaining({ status: 'refused', code }),
+    ])
+    expect(t.calls.length).toBe(before)
+  })
+
   test('a 401 from an owner asks the session who is signed in; with no watch it retires as signed_out', async () => {
     const answer401: OwnerPort<never> = {
       perform: async () => ({

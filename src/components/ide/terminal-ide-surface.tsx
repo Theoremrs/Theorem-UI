@@ -41,6 +41,7 @@ import type {
   PanelHostEvent,
   PanelHostHandle,
 } from '@/components/workbench/panel-surface'
+import { WorkspaceUnavailable } from '@/components/workbench/workspace-unavailable'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 
 /** A file-backed reference added from Code review or editor to the composer. */
@@ -73,7 +74,7 @@ export function TerminalIdeSurface({
 }: TerminalIdeSurfaceProps) {
   const { project } = useActiveProject()
   const threadId = useShell((s) => s.chatThreadId)
-  const { runtime } = useWorkspaceRuntime(project?.projectId)
+  const { runtime, access, retry } = useWorkspaceRuntime(project?.projectId)
 
   const projectId = runtime?.projectId ?? project?.projectId
   const workspaceId =
@@ -430,6 +431,17 @@ export function TerminalIdeSurface({
     ]
   }, [historicalTarget, editorTabMeta, activeFilePath])
 
+  if (access) {
+    return (
+      <div
+        data-ide-surface="terminal-ide"
+        data-ide-docked={docked ? 'true' : 'false'}
+        className="h-full min-h-0 min-w-0 flex-1"
+      >
+        <WorkspaceUnavailable access={access} loading={false} retry={retry} />
+      </div>
+    )
+  }
   if (!projectId || !workspaceId || !runtime) {
     return (
       <div

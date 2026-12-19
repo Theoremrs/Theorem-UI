@@ -2,15 +2,14 @@
 // (src/lib/workbench/debug/debug.ts) carries every request to theorem-ide-host's
 // `debug-adapter`, `debug.start` and `debug.request`; the host owns the session and
 // its DAP event list. Workspace root comes from the host's `workspace.describe`
-// through the shared WorkspaceRuntime's environment client, CSRF from the session
-// bootstrap as the terminal host does, frame reveal from the Diagnostics route
+// through the shared WorkspaceRuntime's environment client, CSRF from that same
+// environment as the terminal host's does, frame reveal from the Diagnostics route
 // (emit 'opened' + useFollow.requestReveal). Controls are the app's Button, Input
 // and Textarea; no DAP client library applies because the host speaks DAP.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useFollow } from '@/components/ide/follow'
 import {
   Empty,
-  WorkspaceUnavailable,
   fileItem,
   isSafeWorkspacePath,
   useCodeWorkspace,
@@ -20,14 +19,15 @@ import { useReportPanelTab } from '@/components/pages/panel-chrome'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { WorkspaceUnavailable } from '@/components/workbench/workspace-unavailable'
 import type { ModuleViewProps } from '@/lib/modules/registry'
-import { bootstrap } from '@/lib/theorem/client'
 import { createDebugController } from '@/lib/workbench/debug/debug'
 import type {
   DebugController,
   DebugStackFrame,
   DebugVariable,
 } from '@/lib/workbench/debug/debug'
+import { ownerToken } from '@/lib/workbench/environment/connect'
 import type { Completion } from '@/lib/workbench/environment/result'
 import { cn } from '@/lib/utils'
 
@@ -879,7 +879,7 @@ function DebugModuleView({
   arranging,
   workspace,
 }: ModuleViewProps & { workspace: ReturnType<typeof useCodeWorkspace> }) {
-  const { projectId, workspaceId, runtime, access, loading } = workspace
+  const { projectId, workspaceId, runtime, access, loading, retry } = workspace
   const hasOpenedRoute = useHasEventRoute('opened')
   useReportPanelTab({ label: 'Debug' })
 
@@ -909,7 +909,7 @@ function DebugModuleView({
       environment
         ? createDebugController({
             workspaceId: environment.workspaceId,
-            csrfToken: async () => (await bootstrap()).csrfToken,
+            csrfToken: () => ownerToken(environment),
             offers: async (operation) => {
               await environment.settled()
               return environment.has(operation)
@@ -998,7 +998,9 @@ function DebugModuleView({
     return <Empty>Workspace debugging opens while the page is in use.</Empty>
   }
   if (!runtime || !workspaceId || !controller) {
-    return <WorkspaceUnavailable access={access} loading={loading} />
+    return (
+      <WorkspaceUnavailable access={access} loading={loading} retry={retry} />
+    )
   }
 
   return (

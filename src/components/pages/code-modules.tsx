@@ -45,6 +45,7 @@ import type {
   PanelHostHandle,
 } from '@/components/workbench/panel-surface'
 import { Workbench } from '@/components/workbench/workbench'
+import { WorkspaceUnavailable } from '@/components/workbench/workspace-unavailable'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import type { ReviewContinuity } from '@/lib/workbench/workspace-runtime'
 import type { Item } from '@/lib/modules/contract'
@@ -148,41 +149,22 @@ function toFileReference(
 
 export function useCodeWorkspace() {
   const { project } = useActiveProject()
-  const { runtime, access, loading } = useWorkspaceRuntime(project?.projectId)
+  const { runtime, access, loading, retry } = useWorkspaceRuntime(
+    project?.projectId,
+  )
   const projectId = runtime?.projectId ?? project?.projectId
   const workspaceId =
     runtime?.workspaceId ?? (projectId ? workspaceIdOf(projectId) : undefined)
   const projectTitle = project?.title ?? 'Workspace'
-  return { projectId, workspaceId, projectTitle, runtime, access, loading }
-}
-
-export function WorkspaceUnavailable({
-  access,
-  loading,
-}: {
-  access?: { code: 'signed_out' | 'forbidden'; reason: string }
-  loading: boolean
-}) {
-  if (access) {
-    return (
-      <div
-        role="alert"
-        className="flex h-full items-center justify-center p-4 text-sm text-ink-muted"
-      >
-        {access.code === 'signed_out'
-          ? 'Sign in to access this workspace.'
-          : access.reason || 'Workspace access forbidden.'}
-      </div>
-    )
+  return {
+    projectId,
+    workspaceId,
+    projectTitle,
+    runtime,
+    access,
+    loading,
+    retry,
   }
-  return (
-    <div
-      role="status"
-      className="flex h-full items-center justify-center p-4 text-sm text-ink-muted"
-    >
-      {loading ? 'Opening workspace…' : 'Choose a project to open this panel.'}
-    </div>
-  )
 }
 
 /**
@@ -209,7 +191,7 @@ function EditorView({
   arranging,
   workspace,
 }: ModuleViewProps & { workspace: ReturnType<typeof useCodeWorkspace> }) {
-  const { projectId, workspaceId, runtime, access, loading } = workspace
+  const { projectId, workspaceId, runtime, access, loading, retry } = workspace
   const threadId = useShell((s) => s.chatThreadId)
   const draftKey = threadId
     ? `thread:${threadId}`
@@ -516,7 +498,9 @@ function EditorView({
     )
   }
   if (!runtime || !workspaceId) {
-    return <WorkspaceUnavailable access={access} loading={loading} />
+    return (
+      <WorkspaceUnavailable access={access} loading={loading} retry={retry} />
+    )
   }
 
   const showLiveEditor = visible && !historicalTarget
@@ -580,7 +564,7 @@ function ReviewModule({
   emit,
   arranging,
 }: ModuleViewProps) {
-  const { projectId, workspaceId, runtime, access, loading } =
+  const { projectId, workspaceId, runtime, access, loading, retry } =
     useCodeWorkspace()
   const threadId = useShell((s) => s.chatThreadId)
   const draftKey = threadId
@@ -861,7 +845,9 @@ function ReviewModule({
     return <Empty>Git and agent diff review opens while the page is in use.</Empty>
   }
   if (!runtime || !workspaceId) {
-    return <WorkspaceUnavailable access={access} loading={loading} />
+    return (
+      <WorkspaceUnavailable access={access} loading={loading} retry={retry} />
+    )
   }
 
   return (
@@ -903,7 +889,7 @@ function FilesModule({
   emit,
   arranging,
 }: ModuleViewProps) {
-  const { projectId, workspaceId, runtime, access, loading } =
+  const { projectId, workspaceId, runtime, access, loading, retry } =
     useCodeWorkspace()
   const hasOpenedRoute = useHasEventRoute('opened')
   const { visible } = usePanelSlot()
@@ -949,7 +935,9 @@ function FilesModule({
     return <Empty>Workspace files open while the page is in use.</Empty>
   }
   if (!runtime || !workspaceId) {
-    return <WorkspaceUnavailable access={access} loading={loading} />
+    return (
+      <WorkspaceUnavailable access={access} loading={loading} retry={retry} />
+    )
   }
 
   return (
@@ -983,7 +971,7 @@ function TerminalPanelModule({
   output,
   arranging,
 }: ModuleViewProps) {
-  const { workspaceId, runtime, access, loading } = useCodeWorkspace()
+  const { workspaceId, runtime, access, loading, retry } = useCodeWorkspace()
   const { visible } = usePanelSlot()
   const configuredSession = text(settings.session).trim()
   const [tabTitle, setTabTitle] = useState<string>('Terminal')
@@ -1034,7 +1022,9 @@ function TerminalPanelModule({
     return <Empty>Workspace terminal opens while the page is in use.</Empty>
   }
   if (!runtime || !workspaceId) {
-    return <WorkspaceUnavailable access={access} loading={loading} />
+    return (
+      <WorkspaceUnavailable access={access} loading={loading} retry={retry} />
+    )
   }
 
   return (
@@ -1068,7 +1058,7 @@ function DiagnosticsModule({
   emit,
   arranging,
 }: ModuleViewProps) {
-  const { projectId, workspaceId, runtime, access, loading } =
+  const { projectId, workspaceId, runtime, access, loading, retry } =
     useCodeWorkspace()
   const hasOpenedRoute = useHasEventRoute('opened')
   const { visible } = usePanelSlot()
@@ -1103,7 +1093,9 @@ function DiagnosticsModule({
     return <Empty>Workspace diagnostics open while the page is in use.</Empty>
   }
   if (!runtime || !workspaceId) {
-    return <WorkspaceUnavailable access={access} loading={loading} />
+    return (
+      <WorkspaceUnavailable access={access} loading={loading} retry={retry} />
+    )
   }
 
   return (
@@ -1132,7 +1124,7 @@ function DiagnosticsModule({
  * multi-panel Workbench instead of individual composable panels.
  */
 function WorkbenchModule({ arranging }: ModuleViewProps) {
-  const { projectId, projectTitle, access, loading } = useCodeWorkspace()
+  const { projectId, projectTitle, access, loading, retry } = useCodeWorkspace()
   const { visible } = usePanelSlot()
 
   useReportPanelTab({ label: 'Terminal Workbench' })
@@ -1145,7 +1137,9 @@ function WorkbenchModule({ arranging }: ModuleViewProps) {
     )
   }
   if (!projectId) {
-    return <WorkspaceUnavailable access={access} loading={loading} />
+    return (
+      <WorkspaceUnavailable access={access} loading={loading} retry={retry} />
+    )
   }
 
   return (
