@@ -803,7 +803,7 @@ mod tests {
         let canvas = Color::Rgb(0x12, 0x12, 0x12);
         let mut laddered = palette();
         laddered.canvas = Some(canvas);
-        crate::PALETTE.set(laddered);
+        crate::theo::set_palette(laddered);
         let buf = drawn(&mut cells("const x = 1", true), 24, 3);
         assert_eq!(buf[(0, 0)].bg, canvas, "the prompt's line");
         assert_eq!(buf[(23, 2)].bg, canvas, "under the cells");

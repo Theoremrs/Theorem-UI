@@ -30,7 +30,6 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Widget},
 };
-use ratzilla::event::{KeyCode, KeyEvent};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use theorem_workbench_changes::{Groups, Head, LineKind, Parsed, REPOSITORY, RowKey, parse};
@@ -57,8 +56,9 @@ use theorem_workbench_core::{
 };
 use theorem_workbench_text::visible::visible;
 
-use crate::blocks::{Activity, BlockKind};
-use crate::{
+use super::blocks::{Activity, BlockKind};
+use super::{
+    KeyCode, KeyEvent,
     Approval, Branches, DiffLine, Message, Open, Output, Part, Sent, Session, Snapshot, Token, now,
     palette, with_palette,
 };
@@ -664,7 +664,7 @@ fn part_of(part: &OwnerPart) -> Part {
 /// a panel with no conversation yet has no resource to be replayed against:
 /// this tells it which one the owner opened, and the core does the rest.
 #[derive(Clone, Default)]
-pub(crate) struct Directory(Rc<RefCell<Option<Latest>>>, FaceLink);
+pub struct Directory(Rc<RefCell<Option<Latest>>>, FaceLink);
 
 #[derive(Clone)]
 struct Latest {
@@ -675,7 +675,7 @@ struct Latest {
 impl Directory {
     /// Note a message on its way into the model. The first conversation named
     /// is the owner's main one; side chats name their own and never replace it.
-    pub(crate) fn observe(&self, msg: &Msg) {
+    pub fn observe(&self, msg: &Msg) {
         let Msg::Host(HostMessage::ConversationSnapshot {
             resource: ResourceRef::Conversation { project, thread },
             conversation_id,
@@ -700,11 +700,11 @@ impl Directory {
 
     /// The link the page reads Theo's face rectangle through. Shared with every
     /// Theo panel the mount builds from this directory.
-    pub(crate) fn face(&self) -> &FaceLink {
+    pub fn face(&self) -> &FaceLink {
         &self.1
     }
 
-    pub(crate) fn project(&self) -> Option<String> {
+    pub fn project(&self) -> Option<String> {
         self.0.borrow().as_ref().map(|l| l.project.clone())
     }
 }
@@ -743,11 +743,11 @@ struct FaceShared {
 /// calls `frame_end` after drawing, and the page reads `geometry_json`.
 /// Cloning shares it.
 #[derive(Clone, Default)]
-pub(crate) struct FaceLink(Rc<RefCell<FaceShared>>);
+pub struct FaceLink(Rc<RefCell<FaceShared>>);
 
 impl FaceLink {
     /// Whether the page has a face to lay over the reserved cells.
-    pub(crate) fn set_wanted(&self, wanted: bool) {
+    pub fn set_wanted(&self, wanted: bool) {
         self.0.borrow_mut().wanted = wanted;
     }
 
@@ -771,7 +771,7 @@ impl FaceLink {
     /// Called by the mount after each frame it drew the workbench, so a panel
     /// that was not drawn in it (hidden, drawer closed, closed) is reported
     /// gone. Publishes a new epoch when the cells moved, appeared or went.
-    pub(crate) fn frame_end(&self) {
+    pub fn frame_end(&self) {
         let mut shared = self.0.borrow_mut();
         let drawn = shared.frame.take().map(|(cells, _)| cells);
         let drawn = if shared.wanted { drawn } else { None };
@@ -783,7 +783,7 @@ impl FaceLink {
 
     /// The face's cells as JSON `{epoch, cells}` (`cells` is null when no
     /// panel shows one), or `None` when `since` is already the latest epoch.
-    pub(crate) fn geometry_json(&self, since: u64) -> Option<String> {
+    pub fn geometry_json(&self, since: u64) -> Option<String> {
         let shared = self.0.borrow();
         (shared.epoch != since)
             .then(|| json!({ "epoch": shared.epoch, "cells": shared.published }).to_string())
@@ -899,7 +899,7 @@ impl QueueRow {
             QueueState::Failed(reason) => ("failed", reason.clone()),
             QueueState::Uncertain => ("uncertain", None),
         };
-        let (tag, style) = crate::sent_tag(&Sent {
+        let (tag, style) = super::sent_tag(&Sent {
             text: String::new(),
             status: status.to_owned(),
             reason: reason.map(|r| visible(&r)),
@@ -3741,7 +3741,7 @@ impl Panel for TheoPanel {
     fn view(&self, area: Rect, buf: &mut Buffer, cx: &ViewCtx) {
         // A pane restyled on its own draws its conversation in its palette, not
         // only its strip; otherwise it is the workspace's, set for the frame.
-        let own = cx.panel.and_then(|id| crate::workbench::pane_palette(id.as_str()));
+        let own = cx.panel.and_then(|id| super::pane_palette(id.as_str()));
         let draw = || {
             self.area.set(area);
             self.focused.set(cx.focused);
@@ -4799,7 +4799,7 @@ impl ChooserRow {
 
 /// Register the Theo and Side chat panels. `directory` is the mount's, fed by
 /// every message the model takes.
-pub(crate) fn register(
+pub fn register(
     factories: &mut theorem_workbench_core::PanelFactories,
     directory: &Directory,
 ) {

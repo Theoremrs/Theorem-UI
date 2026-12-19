@@ -13,11 +13,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 unicode-width = "0.2"
-# Wraps transcript prose so its later rows keep their indent.
-textwrap = { version = "0.16", default-features = false, features = ["unicode-width"] }
 ratzilla = "0.3.1"
 ratatui = { version = "0.30.1", default-features = false, features = ["unstable-rendered-line-info"] }
-tui-markdown = { version = "0.3.12", default-features = false }
 # Pinned to the installed wasm-bindgen CLI, which must match exactly.
 wasm-bindgen = "=0.2.127"
 js-sys = "0.3"
@@ -32,10 +29,7 @@ theorem-workbench-process = { path = "crates/workbench-process" }
 theorem-workbench-changes = { path = "crates/workbench-changes" }
 theorem-workbench-editor = { path = "crates/workbench-editor" }
 theorem-workbench-markdown-panel = { path = "crates/workbench-markdown-panel" }
-# Where an answer's code blocks are, so they draw without their fences.
-theorem-workbench-markdown = { path = "crates/workbench-markdown" }
 theorem-workbench-ide = { path = "crates/workbench-ide" }
-theorem-workbench-composer = { path = "crates/workbench-composer" }
 theorem-workbench-vt = { path = "crates/workbench-vt" }
 theorem-workbench-studio = { path = "crates/workbench-studio" }
 keybinds = "0.2"

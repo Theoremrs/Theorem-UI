@@ -1,8 +1,8 @@
 # `theorem-workbench-host` Implementation Record
 
 - **Owning workspace / manifest:** [`terminal/Cargo.toml`](../../Cargo.toml) (`terminal/crates/workbench-host/Cargo.toml`)
-- **Inspected base commit:** `b2d03e1dee9c89721f759c5bf4956e1f9b7e9d41` (`theorem/tui-1-1-82ad71d2`, uncommitted TUI 1.1 changes)
-- **Review date:** 2026-12-18
+- **Inspected base commit:** `321fe020ff3bca2e89d624afba0c94e9445e76f6` (`theorem/tui-1-1-82ad71d2`)
+- **Review date:** 2026-12-19
 - **Governing spec:** `SPEC-THEOREM-TUI-1.1.md` (`T02`, `T04`, `T05`, `T05a`, `§5`, `A12`, `A14`, `A26`, `A27`, `A33`–`A35`)
 
 ## Purpose & Boundaries
@@ -21,17 +21,20 @@
 - Route keys once (`keys::route_key`) and fence activation-key repeats/stray text across surface transitions with macOS Option/dead-key `(reported, positional)` pair matching (`keys::ActivationFence::{check_pair, check_pair_with_repeat, check_pair_up}`, `HostCore::{press, press_with_repeat, key_up}`), clearing only on deliberate `PointerKind::Down` rather than incidental `PointerKind::Move`.
 - Provide focused-vs-selected row tracking (`host::FocusedSelection`) where Enter commits the focused ID atomically and disappeared targets report `ActivationError::TargetDisappeared` without substituting the new occupant at that index.
 - Map `Palette` (including `SLATE`, `THEOREM_SOLARIZED_DARK` from `profiles/roles.json`, and `THEOREM_SOLARIZED_LIGHT`) to `theorem_workbench_core::Theme` and `theorem_workbench_vt::Palette` across `TrueColor`, contrast-aware `Ansi256` (`project_color_on_bg`, `rgb_to_ansi256_contrast`, all 18 Solarized Dark pairs `>= min_ratio`), `Ansi16`, and `Monochrome` (`NO_COLOR`) without rewriting explicit child terminal 256/RGB ANSI colors.
+- Draw the conversation with Theo (`theo`): `theo::Session` is one thread's transcript, scroll and prompt line, and `theo::panel` is the workbench's Theo and Side chat panels with their composer, approval bar and effects to `Owner::Conversation`. Both are drawn from the snapshots their owner sends (`HostMessage::ConversationSnapshot`); neither talks to an agent. `theo::register` takes the place of the Theo and Side chat stand-ins in a host's factories, through `host::factories_with`'s `extra`.
 
 ### Non-responsibilities
 
 - Does not own durable files, repositories, PTYs, Herdr sessions, or network transports (those live in `Theorem` owners and platform hosts).
-- Does not depend on `ratzilla`, `web-sys`, `wasm-bindgen`, React, DOM APIs, `crossterm`, or native PTY crates.
+- Does not depend on `ratzilla`, `web-sys`, React, DOM APIs, `crossterm`, or native PTY crates. On `wasm32` alone it uses `js-sys`, for the clock and the randomness `theo` needs (`theo::now`, `theo::page_session`); a native host has the system's.
+- Does not run a turn, store a conversation or decide an approval.
 - Does not replace `theorem-workbench-core`'s `Model`/`update`/`view` loop or `theorem-workbench-dock`'s layout solver.
 
 ## Consumers & Entry Points
 
-- **Browser WASM mount:** [`terminal/src/lib.rs`](../../src/lib.rs) and [`terminal/src/workbench.rs`](../../src/workbench.rs) delegate `Palette`, `SLATE`, `ansi_of`, `theme_of`, `process_palette`, `process_styles`, `route_key`, `KeyRoute`, `ActivationFence` (pair-aware repeat + `key_up` + `PointerKind::Down`-only clear), `FocusTarget`, and `strip_saved_shell_autostart` to `theorem-workbench-host`.
-- **Native Ratatui / GPUI hosts (planned / paired):** Designed for consumption by `Theorem/apps/theorem-tui` (currently standalone on the paired branch; not yet linked to `Theorem-UI` path/git pin) and Platinum's GPUI shell pane once pinned.
+- **Browser WASM mount:** [`terminal/src/lib.rs`](../../src/lib.rs) and [`terminal/src/workbench.rs`](../../src/workbench.rs) delegate `Palette`, `SLATE`, `ansi_of`, `theme_of`, `process_palette`, `process_styles`, `route_key`, `KeyRoute`, `ActivationFence` (pair-aware repeat + `key_up` + `PointerKind::Down`-only clear), `FocusTarget`, and `strip_saved_shell_autostart` to `theorem-workbench-host`. Its drawers draw `theo::Session`, converting Ratzilla's keys to `theo::KeyEvent` (`session_key`), and its workbench registers the Theo panels with `theo::register`.
+- **Native terminal host:** `Theorem/apps/theorem-tui` depends on this crate at a pinned Theorem-UI commit and drives `HostCore` directly.
+- **GPUI host (planned):** Platinum's GPUI shell pane, once pinned.
 
 ## PR Reconciliation (`UI #226` & `Platinum #33`)
 
@@ -49,6 +52,7 @@
 2. `HostCore` checks `ActivationFence` first, then `pending_discard` modal guard, then `keys::route_key`, then updates `Model` and records any `FocusTarget` transition in `ActivationFence`.
 3. `HostCore::step(area, cell)` applies viewport resize, gates default panel startup strictly by `EntryMode`, ticks `Model`, and emits `HostStep { effects, host_events, semantics, redraw }`.
 4. `HostCore::draw_into(area, buf)` renders into any Ratatui `Buffer` using the active `ColorMode`-projected `Theme`.
+5. `theo` reads its colours from a palette the host sets for the thread (`theo::set_palette`) or for one draw (`theo::with_palette`, `theo::with_pane_palettes`). `theo::Directory` is the threads' titles, faces and projects; a host feeds it every inbound message (`Directory::observe`).
 
 ## Verification Evidence
 
@@ -62,9 +66,10 @@
 | Solarized Dark 18 contrast pairs (`TrueColor` & contrast-aware `Ansi256 >= min_ratio`), `Ansi16`/`Monochrome`, child ANSI pass-through | Unit + Integration test | Host native (`--locked`) | Passed | `src/palette.rs`, `tests/host_integration.rs` |
 | WASM build without Crossterm/native PTY deps | `cargo check` + `cargo tree` | `wasm32-unknown-unknown` (`rustc 1.96.1`, `--locked`) | Passed | `terminal/Cargo.toml` |
 | Native host without browser/DOM/Crossterm deps | `cargo tree` + `cargo clippy --all-targets -- -D warnings` | Host native (`--locked`) | Passed | `crates/workbench-host/Cargo.toml` |
-| Platinum #33 GPUI attachment & live CLI `theorem-tui` linkage | External repo integration | Platinum / `apps/theorem-tui` | Not run (external checkout / separate crate owner) | `SOURCES.md` |
+| Theo transcript, prompt line, panels, composer, approvals | Unit tests, moved with the code from the browser crate | Host native (`--locked`) | Passed: 347 tests over this crate and `theorem-terminal`, the same total as before the move | `src/theo/{mod,blocks,panel}.rs` |
+| Platinum #33 GPUI attachment | External repo integration | Platinum | Not run (external checkout) | `SOURCES.md` |
 
 ## Known Limitations
 
-- `apps/theorem-tui` in the `Theorem` repo currently maintains its own standalone native state machine; integrating it to depend directly on `theorem-workbench-host` requires Carbon's cross-repo dependency pin (`DELIVERY.md §2`).
+- `theo`'s palette is per thread, not per `HostCore`: two hosts drawing on one thread with different palettes must each wrap their draw in `theo::with_palette`.
 - `theorem-workbench-core`'s pre-existing `tests/picker.rs` fails on base `HEAD` (`b2d03e1d`) due to earlier picker row reordering in `7d59a749`; unrelated to `workbench-host`.

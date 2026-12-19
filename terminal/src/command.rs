@@ -1180,7 +1180,7 @@ mod tests {
         let canvas = Color::Rgb(0x12, 0x12, 0x12);
         let mut laddered = palette();
         laddered.canvas = Some(canvas);
-        crate::PALETTE.set(laddered);
+        crate::theo::set_palette(laddered);
         let mut view = run(
             serde_json::json!({"command": "ls", "stdout": "a", "status": "complete", "open": true}),
         );

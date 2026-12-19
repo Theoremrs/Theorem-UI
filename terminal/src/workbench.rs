@@ -41,6 +41,7 @@ use theorem_workbench_host::{
     host as shared_host,
     keys::{self as shared_keys, ActivationFence, FocusTarget, KeyModifiers, KeyRoute},
     palette as shared_palette,
+    theo::{self, Directory, with_pane_palettes},
 };
 use wasm_bindgen::prelude::*;
 
@@ -48,22 +49,8 @@ use crate::{
     BLINK_MS, CaretStyle, Drawn, Palette, Screen,
     cabinet_panel::CabinetLink,
     now, palette, run_frames,
-    theo::{self, Directory},
     with_palette,
 };
-
-thread_local! {
-    /// The palettes of the panes restyled on their own, by panel, while a
-    /// workbench draws a frame; empty between frames, so another mount's panes
-    /// never read them.
-    static FRAME_PANES: RefCell<std::collections::HashMap<String, Palette>> =
-        RefCell::new(Default::default());
-}
-
-/// The palette `panel` was restyled in, while its workbench draws, where it has one.
-pub(crate) fn pane_palette(panel: &str) -> Option<Palette> {
-    FRAME_PANES.with(|panes| panes.borrow().get(panel).copied())
-}
 
 /// Where other crates' panels are registered as they land, delegating all
 /// portable panels to `theorem_workbench_host::host::factories_with` and adding
@@ -499,7 +486,7 @@ impl Core {
         model.set_notice_queue(false);
         // Each mount is its own page session: the ids its panels mint for owners that outlive it
         // (document operation ids) must never repeat another mount's.
-        model.set_client(crate::page_session());
+        model.set_client(theo::page_session());
         Self {
             model,
             publisher: SemanticPublisher::default(),
@@ -824,11 +811,11 @@ impl Core {
         // What the panels draw from the palette themselves (Theo's transcript,
         // its canvas and call blocks) takes the workspace's, and a restyled
         // pane's its own, as the theme the core draws the rest in does.
-        FRAME_PANES.with(|panes| panes.borrow_mut().clone_from(&self.pane_palettes));
-        self.icons = with_palette(self.workspace_palette(), || {
-            view(&self.model, area, buf, &self.theme)
+        self.icons = with_pane_palettes(&self.pane_palettes, || {
+            with_palette(self.workspace_palette(), || {
+                view(&self.model, area, buf, &self.theme)
+            })
         });
-        FRAME_PANES.with(|panes| panes.borrow_mut().clear());
         if let Some(occupancy) = &mut self.occupancy {
             occupancy.record(buf);
         }
@@ -2556,7 +2543,7 @@ mod tests {
         assert_eq!(grounds(&mut core, burgundy), 0, "the only conversation is the restyled one");
 
         assert!(palette() == page, "every other terminal keeps the page's palette");
-        assert!(pane_palette("anything").is_none(), "nothing is kept between frames");
+        assert!(theo::pane_palette("anything").is_none(), "nothing is kept between frames");
     }
 
     /// The model's drawing as text, one row per line.

@@ -19,7 +19,7 @@ use theorem_workbench_core::icons::Icon;
 use theorem_workbench_markdown::{MarkdownBlock, block_ranges, markdown_blocks};
 use unicode_width::UnicodeWidthStr;
 
-use crate::{DiffLine, INDENT, Part, Token, palette, token_line};
+use super::{DiffLine, INDENT, Part, Token, palette, token_line};
 
 /// How much of what an agent does the transcript shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -91,7 +91,7 @@ pub(crate) struct BlockRow {
     /// Open or closed; none for a block that does neither.
     pub expanded: Option<bool>,
     /// The file it wrote, and where.
-    pub open: Option<crate::Open>,
+    pub open: Option<super::Open>,
     /// The columns of the header the file's path takes, from the body's left edge.
     pub path_cols: Option<(u16, u16)>,
     /// The message it belongs to, by index.
@@ -367,7 +367,7 @@ pub(crate) fn running_block(
     let edge = Style::new().fg(p.accent);
     let w = usize::from(width).saturating_sub(INDENT.len());
     if w < 12 {
-        return vec![crate::tool_row(name, summary, "running", false, width)];
+        return vec![super::tool_row(name, summary, "running", false, width)];
     }
     let mut lines = Vec::new();
     // ╭─ name  command ───── 12s ─╮
