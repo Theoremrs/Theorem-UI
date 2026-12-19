@@ -120,7 +120,18 @@ const createFromMenu = async (name) => {
 }
 // A restored tab may already have a /notes/:id URL. Only type after the
 // newly accepted document is active, never into the restored editor.
-const createBlankNote = async () => {
+const createBlankNote = async ({ failSnapshot = false } = {}) => {
+  const snapshot = (url) =>
+    /^\/api\/documents\/v2\/documents\/[^/]+\/snapshot$/.test(url.pathname)
+  if (failSnapshot) {
+    await page.route(snapshot, (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'text/html',
+        body: '<!DOCTYPE html><title>Worker exceeded resource limits</title>',
+      }),
+    )
+  }
   const [response] = await Promise.all([
     page.waitForResponse(
       (r) =>
@@ -137,7 +148,30 @@ const createBlankNote = async () => {
       decodeURIComponent(url.pathname) === `/notes/${document.documentId}`,
     READ,
   )
+  if (failSnapshot) {
+    const failure = editor.getByRole('alert')
+    await failure.waitFor(READ)
+    const message = await failure.innerText()
+    check(
+      'a simulated edge outage shows Not saved, no HTML or empty editor',
+      message.includes('unavailable') &&
+        !message.includes('DOCTYPE') &&
+        (await page
+          .getByText('Not saved', { exact: true })
+          .first()
+          .isVisible()) &&
+        (await editable.count()) === 0,
+      message,
+    )
+    await page.unroute(snapshot)
+    await failure.getByRole('button', { name: 'Try again' }).click()
+  }
   await editable.first().waitFor(READ)
+  if (failSnapshot)
+    check(
+      'retry opened the original note',
+      documentIdOf() === document.documentId,
+    )
   if (await editable.first().textContent())
     throw new Error('New note opened a non-empty editor')
 }
@@ -146,7 +180,9 @@ await shot('empty')
 
 // Sorting needs a second named note even in an empty account. Give it a
 // body so the later body edit cannot silently turn into a title change.
-await createBlankNote()
+// Only this first open loses its snapshot. Retry, typing and readback use
+// the actual server; the second note takes the normal path throughout.
+await createBlankNote({ failSnapshot: true })
 await editable.first().click()
 await page.keyboard.type(`# ${OTHER_TITLE}`)
 await page.keyboard.press('Enter')

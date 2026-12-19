@@ -3,7 +3,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { H3 } from 'nitro/h3'
 import { sealData, unsealData } from 'iron-session'
-import filesProxy from './files-proxy'
+import apiProxy from './api-proxy'
 
 const settings = [
   'THEOREM_API_URL',
@@ -24,7 +24,7 @@ afterAll(() => {
       : (process.env[key] = saved[i]),
   )
 })
-const app = new H3().all('/api/files/v1/**', filesProxy)
+const app = new H3().all('/api/files/v1/**', apiProxy)
 
 test('Files token refresh returns its rotated session through the H3 response', async () => {
   const cookie = await sealData(

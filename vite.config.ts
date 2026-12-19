@@ -50,6 +50,41 @@ const automerge: Plugin = {
 }
 const serverOnlyPackages = ['trash', '@rustyreddb/node']
 
+// The Worker serves the shell, not the App compiler or code editors. Lazy
+// imports still count toward the isolate's module memory, and Nitro can
+// include the raw App libraries in both the SSR and server chunks.
+const workerEditorBoundary: Plugin = {
+  name: 'theorem:worker-editor-boundary',
+  enforce: 'pre',
+  applyToEnvironment: (environment) =>
+    cloudflare && environment.name !== 'client',
+  resolveId(id) {
+    if (id === 'shiki/langs' || id === 'shiki/themes') return `\0theorem:${id}`
+  },
+  load(id) {
+    // The chat highlighter loads themes and grammars in browser effects.
+    if (id === '\0theorem:shiki/langs')
+      return 'export const bundledLanguages = {}'
+    if (id === '\0theorem:shiki/themes')
+      return 'export const bundledThemes = {}'
+    if (id.endsWith('/src/lib/code-classes.ts'))
+      return `
+        export const languageOf = () => undefined
+        export const classedLines = () => { throw new Error('Tokenization requires the browser') }
+      `
+    if (id.endsWith('/src/lib/blocks/app-library-sources.ts'))
+      return `
+        export const librarySources = {}
+        export const libraryModule = () => { throw new Error('App bundling requires the browser') }
+        export const libraryModuleAt = libraryModule
+      `
+    if (id.endsWith('/src/lib/blocks/vendor/modules.ts'))
+      return 'export const vendorModules = {}'
+    if (id.endsWith('/src/lib/blocks/runtime-sources.ts'))
+      return 'export const runtimeSources = {}'
+  },
+}
+
 // Pierre's diffs build their wasm highlighter at import time, which no server
 // bundle here survives: the import throws before a request is answered. A
 // diff is only ever shown when a person opens a change row, in the browser,
@@ -438,6 +473,7 @@ const config = defineConfig({
   },
   plugins: [
     automerge,
+    workerEditorBoundary,
     diffsServerStub,
     rustyredServerStub,
     esbuildServerStub,
@@ -526,10 +562,13 @@ const config = defineConfig({
           handler: './src/server/semantic-q8.ts',
         },
         ...(cloudflare && {
-          '/api/files/v1/**': { handler: './src/server/files-proxy.ts' },
-          '/api/project-files/v1/**': {
-            handler: './src/server/files-proxy.ts',
-          },
+          // Native requests must not boot the SSR router. The exact
+          // dictation and terminal upgrade handlers below take precedence.
+          '/api/documents/v2/**': { handler: './src/server/api-proxy.ts' },
+          '/api/chat/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/environment/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/files/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/project-files/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/publish/v1/**': { handler: './src/server/publish-nitro.ts' },
         }),
         // Dictation upgrades to a WebSocket on both hosts: the fetch proxy

@@ -89,6 +89,15 @@ with the slim entry and never compiles WASM from bytes. Use `bun run build`
 then `bun run e2e:stack --built` to check the packaged Bun server: `/login`
 must render, not just start listening.
 
+For the web deployment, run `bun run build:cloudflare`, then
+`E2E_SERVER_BIN=<path> E2E_SCRIPTED_MODEL=1 bun run e2e:stack --worker`.
+This serves the generated Worker and assets in local workerd with the
+stack's OIDC provider and local API, not production credentials. Run
+`bun run e2e:notes` and `bun run e2e:composer-live` against that stack.
+Notes simulates an HTML 503 on the first snapshot, checks that the editor
+is unavailable rather than claiming a save, then retries on the same note
+and verifies real edits. This does not reproduce Cloudflare's memory limit.
+
 After `bun install --frozen-lockfile`, run `bun run build:output-frame`
 and `sh terminal/build.sh` before `bun run typecheck`. Use
 `bun run verify:output-frame` to check the generated runtime. The

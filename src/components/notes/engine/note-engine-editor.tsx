@@ -17,7 +17,13 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { mountPage } from '@theorem/automerge-editorjs'
 import type { PageBinding } from '@theorem/automerge-editorjs'
-import { noteKey, noteLibraryKey, onLeavePage } from '@/lib/theorem/notes'
+import { describeError } from '@/lib/theorem/client'
+import {
+  noteKey,
+  noteLibraryKey,
+  onLeavePage,
+  useNoteStatus,
+} from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import { openEngineDocument } from './document'
@@ -118,12 +124,17 @@ export function NoteEngineEditor({
 }) {
   const holder = useRef<HTMLDivElement>(null)
   const queryClient = useQueryClient()
-  const [failure, setFailure] = useState<string>()
+  const [opening, setOpening] = useState<
+    'loading' | 'ready' | { failure: string }
+  >('loading')
+  const failure = typeof opening === 'object' ? opening.failure : undefined
+  const [attempt, setAttempt] = useState(0)
   const key = paneKey ?? note.documentId
 
   useEffect(() => {
     const element = holder.current
     if (element === null) return
+    setOpening('loading')
     // Read through a call: the cleanup that sets it runs outside this closure,
     // so a narrowed local (or a narrowed property) would not describe it.
     const state = { cancelled: false }
@@ -156,7 +167,6 @@ export function NoteEngineEditor({
           release = null
           return
         }
-        setFailure(undefined)
         // Leaving the page asks the sync core for one cycle, as the note surface
         // does. The binding writes what the DOM still holds first (Editor.js
         // reports typing late), then the document's flush carries those
@@ -177,13 +187,13 @@ export function NoteEngineEditor({
           })
           void queryClient.invalidateQueries({ queryKey: noteLibraryKey })
         })
+        setOpening('ready')
       } catch (error) {
         if (abandoned()) return
-        setFailure(
-          error instanceof Error
-            ? error.message
-            : 'This note could not be opened.',
-        )
+        // A read-only projection is not a writable session. A failed first
+        // load has no sync state to override the default Saved indicator.
+        useNoteStatus.getState().set(note.documentId, 'error')
+        setOpening({ failure: describeError(error, 'document') })
       }
     })()
 
@@ -203,22 +213,30 @@ export function NoteEngineEditor({
       release?.()
     }
     // One editor per note per pane; a new note or pane mounts a new one.
-  }, [key, note.documentId, deps, queryClient])
+  }, [key, note.documentId, deps, queryClient, attempt])
 
   return (
     <div
       className={cn('theorem-note note-engine', className)}
       data-note-engine=""
+      aria-busy={opening === 'loading'}
     >
       <div
         ref={holder}
         className="note-engine__holder"
-        hidden={failure !== undefined && fallback !== undefined}
+        hidden={failure !== undefined}
       />
       {failure !== undefined && (
-        <p role="alert" className="px-3 py-1 text-xs text-error-ink">
-          {failure}
-        </p>
+        <div role="alert" className="px-3 py-1 text-xs text-error-ink">
+          {failure} This note is read-only until the editor opens.{' '}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            Try again
+          </button>
+        </div>
       )}
       {failure !== undefined && fallback}
     </div>

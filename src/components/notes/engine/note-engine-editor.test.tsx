@@ -7,6 +7,7 @@
 // back.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import * as A from '@automerge/automerge'
+import { TheoremError } from '@theoremharness/sdk'
 import {
   blockView,
   createPage,
@@ -22,6 +23,7 @@ import {
   noteKey,
   noteLibraryKey,
   settleNote,
+  useNoteStatus,
 } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { fromBase64 } from '@/lib/sync/base64'
@@ -559,6 +561,45 @@ describe('the Notes editor on the Automerge page', () => {
     expect(unknown.contentEditable).toBe('false')
   })
 
+  test('a failed snapshot never says saved or prints edge HTML; retry edits the same page', async () => {
+    const source = await seed()
+    const { server, deps } = authorityFor(source)
+    const snapshot = server.snapshot
+    server.snapshot = async () => {
+      throw new TheoremError({
+        statusCode: 503,
+        body: '<!DOCTYPE html><title>Worker exceeded resource limits</title>',
+      })
+    }
+    const { container, queryClient } = await render(
+      <NoteEngineEditor
+        note={noteFor(source)}
+        deps={{
+          ...deps,
+          status: (id, status) => useNoteStatus.getState().set(id, status),
+        }}
+        fallback={<article>Last read</article>}
+      />,
+    )
+    const alert = await waitFor(() => container.querySelector('[role=alert]'))
+    expect(alert.textContent).not.toContain('DOCTYPE')
+    expect(alert.textContent).toContain('unavailable')
+    expect(useNoteStatus.getState().status[DOCUMENT]).toBe('error')
+    expect(container.querySelector('[contenteditable=true]')).toBeNull()
+
+    server.snapshot = snapshot
+    await act(async () => alert.querySelector('button')!.click())
+    // Editor.js paints its blocks before its save handover is installed.
+    await waitFor(() =>
+      container.querySelector('[data-note-engine][aria-busy="false"]'),
+    )
+    expect(container.querySelector('[role=alert]')).toBeNull()
+    type(blockElement(container, BODY), '!')
+    await settleNote(queryClient, DOCUMENT)
+    expect(blockView(server.doc, BODY).text).toBe('Body!')
+    expect(useNoteStatus.getState().status[DOCUMENT]).toBe('saved')
+  })
+
   test('a server without the engine routes still shows the note, through the fallback', async () => {
     const seedValue = await seed()
     const authority = authorityFor(seedValue)
@@ -585,7 +626,7 @@ describe('the Notes editor on the Automerge page', () => {
     await waitFor(
       () => container.querySelector('[data-testid="fallback"]') !== null,
     )
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       'Not Found',
     )
     expect(container.querySelectorAll('.ce-block[data-id]').length).toBe(0)
