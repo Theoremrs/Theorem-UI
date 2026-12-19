@@ -38,7 +38,8 @@ use theorem_workbench_core::ids::{
 use theorem_workbench_core::semantics::Node;
 use theorem_workbench_core::stale::Binding;
 use theorem_workbench_core::{
-    Composition, Ctx, EmitError, OpenTarget, Panel, PanelFactories, PanelMsg, TabLabel, ViewCtx,
+    Caret, CaretPhase, CaretShape, Composition, Ctx, EmitError, OpenTarget, Panel, PanelFactories,
+    PanelMsg, TabLabel, ViewCtx,
 };
 use theorem_workbench_text::visible::visible;
 use theorem_workbench_text::{EditSession, OpId, Scroll, ViewSnapshot};
@@ -475,19 +476,18 @@ impl EditorPanel {
         let pinned = Pinned::of(state);
         let historical = state.get("commit").is_some()
             || state.get("revision").is_some_and(|r| r.as_u64().is_none());
-        let initial_read_only = if state.get("readOnly").and_then(Value::as_bool) == Some(true)
-            || historical
-        {
-            let given = state.get("readOnlyReason").and_then(Value::as_str);
-            Some(match (given, &pinned) {
-                (Some(reason), _) => reason.to_owned(),
-                (None, Some(p)) => format!("As it was at {}", p.short()),
-                (None, None) if historical => "Historical revision is read-only.".to_owned(),
-                (None, None) => "Opened read-only.".to_owned(),
-            })
-        } else {
-            None
-        };
+        let initial_read_only =
+            if state.get("readOnly").and_then(Value::as_bool) == Some(true) || historical {
+                let given = state.get("readOnlyReason").and_then(Value::as_str);
+                Some(match (given, &pinned) {
+                    (Some(reason), _) => reason.to_owned(),
+                    (None, Some(p)) => format!("As it was at {}", p.short()),
+                    (None, None) if historical => "Historical revision is read-only.".to_owned(),
+                    (None, None) => "Opened read-only.".to_owned(),
+                })
+            } else {
+                None
+            };
         Self {
             drafts,
             styles: None,
@@ -770,6 +770,17 @@ impl Panel for EditorPanel {
 
     fn view(&self, area: Rect, buf: &mut Buffer, cx: &ViewCtx) {
         self.draw(area, buf, cx);
+    }
+
+    /// A bar, so that it and the cell the editor marks itself are both seen.
+    fn caret(&self, area: Rect) -> Option<Caret> {
+        let (x, y) = self.caret_at(area)?;
+        Some(Caret {
+            x,
+            y,
+            shape: CaretShape::Bar,
+            phase: CaretPhase::Steady,
+        })
     }
 
     fn semantics(&self, area: Rect, cx: &ViewCtx) -> Vec<Node> {

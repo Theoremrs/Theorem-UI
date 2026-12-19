@@ -45,6 +45,30 @@ enum Prompt {
 
 const NAMING_HELP: &str = "Name the file to create in this workspace.";
 
+const REPLACE_PREFIX: &str = "Replace ";
+const RENAME_PREFIX: &str = "Rename to ";
+const NAME_PREFIX: &str = "New page name ";
+
+/// The first row of `rect` after `prefix`, less `tail` cells at its end.
+fn after(prefix: &str, rect: Rect, tail: u16) -> Rect {
+    let taken = prefix.width() as u16;
+    Rect::new(
+        rect.x + taken,
+        rect.y,
+        rect.width
+            .saturating_sub(taken + tail + u16::from(tail > 0)),
+        1,
+    )
+}
+
+fn find_prefix(d: &Doc) -> &'static str {
+    if d.find.case_sensitive() {
+        "Find (case) "
+    } else {
+        "Find "
+    }
+}
+
 /// How the find bar shares its width.
 struct FindPlan {
     rows: u16,
@@ -54,6 +78,24 @@ struct FindPlan {
     /// The replace buttons sit after the replacement; if not, they wrap onto
     /// rows of their own under it.
     inline_replace: bool,
+}
+
+impl FindPlan {
+    /// Where the query is typed, in a find bar at `bar`.
+    fn query(&self, bar: Rect, d: &Doc) -> Rect {
+        after(find_prefix(d), bar, self.tail.width() as u16)
+    }
+
+    /// Where the replacement is typed, on the second row of the bar.
+    fn replacement(&self, bar: Rect) -> Rect {
+        let tail = if self.inline_replace {
+            label(Choice::Replace).width() + 2 + label(Choice::ReplaceAll).width()
+        } else {
+            0
+        };
+        let row = Rect::new(bar.x, bar.y + 1, bar.width, 1);
+        after(REPLACE_PREFIX, row, tail as u16)
+    }
 }
 
 /// The least a find or replace field is given before the rest gives way.
@@ -399,9 +441,9 @@ impl EditorPanel {
                 .is_none()
                 .then(|| "The file on disk has not changed under the editor.".to_owned()),
             Choice::Revert => self.revert_unavailable(d),
-            Choice::RevertConfirm => self.revert_unavailable(d).or_else(|| {
-                (!d.discarding).then(|| "Discarding was not asked for.".to_owned())
-            }),
+            Choice::RevertConfirm => self
+                .revert_unavailable(d)
+                .or_else(|| (!d.discarding).then(|| "Discarding was not asked for.".to_owned())),
             Choice::AddSelection | Choice::History | Choice::Restore | Choice::RestoreConfirm => {
                 self.history_unavailable(choice, d)
             }
@@ -767,11 +809,7 @@ impl EditorPanel {
 
     fn find_plan(&self, d: &Doc, width: u16) -> FindPlan {
         let w = usize::from(width);
-        let prefix = if d.find.case_sensitive() {
-            "Find (case) "
-        } else {
-            "Find "
-        };
+        let prefix = find_prefix(d);
         let summary = d.find.summary(&d.session);
         let full = if summary.is_empty() {
             "Alt+C case".to_owned()
@@ -790,7 +828,8 @@ impl EditorPanel {
         if d.find.is_replacing() {
             rows += 1;
             let tail = format!("{}  {}", label(Choice::Replace), label(Choice::ReplaceAll));
-            inline_replace = w.saturating_sub("Replace ".width() + tail.width() + 1) >= FIELD_ROOM;
+            inline_replace =
+                w.saturating_sub(REPLACE_PREFIX.width() + tail.width() + 1) >= FIELD_ROOM;
             if !inline_replace {
                 rows += layout_buttons(&[Choice::Replace, Choice::ReplaceAll], width).len() as u16;
             }
@@ -1077,6 +1116,39 @@ impl EditorPanel {
 
     // ---- drawing ----------------------------------------------------------
 
+    /// The cell the next typed character goes to: in the text, or in the field
+    /// that has the keyboard. Drawn by [`draw`](Self::draw) as a marked cell.
+    pub(super) fn caret_at(&self, area: Rect) -> Option<(u16, u16)> {
+        let in_field = |field: &Field, at: Rect| {
+            let shown = usize::from(at.width);
+            let cell = field.cursor_cells().saturating_sub(field.scroll(shown));
+            (cell < shown).then(|| (at.x + cell as u16, at.y))
+        };
+        let frame = self.frame(area)?;
+        let d = self.doc()?;
+        if let Some(name) = &d.rename {
+            return in_field(name, after(RENAME_PREFIX, frame.strip?, 0));
+        }
+        if let Some(naming) = &self.naming {
+            return in_field(&naming.field, after(NAME_PREFIX, frame.strip?, 0))
+                .filter(|_| !naming.busy);
+        }
+        if d.history.is_some() {
+            return None;
+        }
+        if d.in_find {
+            let bar = frame.find?;
+            let plan = self.find_plan(d, bar.width);
+            return if d.in_replace {
+                in_field(&d.find.replacement, plan.replacement(bar)).filter(|_| bar.height >= 2)
+            } else {
+                in_field(&d.find.field, plan.query(bar, d))
+            };
+        }
+        let caret = d.view.caret_cell(&d.session, frame.text)?;
+        Some((caret.x, caret.y))
+    }
+
     pub(super) fn draw(&self, area: Rect, buf: &mut Buffer, cx: &ViewCtx) {
         buf.set_style(area, cx.theme.bg);
         let Some(frame) = self.frame(area) else {
@@ -1127,21 +1199,12 @@ impl EditorPanel {
             buf.set_style(rect, cx.theme.line);
             let plan = self.find_plan(d, rect.width);
             let row = Rect::new(rect.x, rect.y, rect.width, 1);
-            let prefix = if d.find.case_sensitive() {
-                "Find (case) "
-            } else {
-                "Find "
-            };
+            let prefix = find_prefix(d);
             buf.set_stringn(row.x, row.y, prefix, usize::from(row.width), cx.theme.muted);
             let tail_w = plan.tail.width() as u16;
-            let gap = u16::from(tail_w > 0);
-            let x0 = row.x + prefix.width() as u16;
-            let room = row
-                .width
-                .saturating_sub(prefix.width() as u16 + tail_w + gap);
             d.find.field.draw(
                 buf,
-                Rect::new(x0, row.y, room, 1),
+                plan.query(rect, d),
                 &field_styles(cx, &styles),
                 d.in_find && !d.in_replace && cx.focused,
                 "",
@@ -1157,21 +1220,16 @@ impl EditorPanel {
             }
             if d.find.is_replacing() && rect.height >= 2 {
                 let row = Rect::new(rect.x, rect.y + 1, rect.width, 1);
-                let prefix = "Replace ";
-                buf.set_stringn(row.x, row.y, prefix, usize::from(row.width), cx.theme.muted);
-                let tail_w = if plan.inline_replace {
-                    (label(Choice::Replace).width() + 2 + label(Choice::ReplaceAll).width()) as u16
-                } else {
-                    0
-                };
-                let gap = u16::from(tail_w > 0);
-                let x0 = row.x + prefix.width() as u16;
-                let room = row
-                    .width
-                    .saturating_sub(prefix.width() as u16 + tail_w + gap);
+                buf.set_stringn(
+                    row.x,
+                    row.y,
+                    REPLACE_PREFIX,
+                    usize::from(row.width),
+                    cx.theme.muted,
+                );
                 d.find.replacement.draw(
                     buf,
-                    Rect::new(x0, row.y, room, 1),
+                    plan.replacement(rect),
                     &field_styles(cx, &styles),
                     d.in_find && d.in_replace && cx.focused,
                     "",
@@ -1220,20 +1278,17 @@ impl EditorPanel {
                 }
                 Prompt::Rename => {
                     let field = d.rename.as_ref();
-                    let prefix = "Rename to ";
                     buf.set_stringn(
                         rect.x,
                         rect.y,
-                        prefix,
+                        RENAME_PREFIX,
                         usize::from(rect.width),
                         cx.theme.muted,
                     );
                     if let Some(field) = field {
-                        let x0 = rect.x + prefix.width() as u16;
-                        let room = rect.width.saturating_sub(prefix.width() as u16);
                         field.draw(
                             buf,
-                            Rect::new(x0, rect.y, room, 1),
+                            after(RENAME_PREFIX, rect, 0),
                             &field_styles(cx, &styles),
                             cx.focused,
                             "",
@@ -1837,19 +1892,16 @@ fn draw_name(
     cx: &ViewCtx,
     styles: &EditorStyles,
 ) {
-    let prefix = "New page name ";
     buf.set_stringn(
         rect.x,
         rect.y,
-        prefix,
+        NAME_PREFIX,
         usize::from(rect.width),
         cx.theme.muted,
     );
-    let x0 = rect.x + prefix.width() as u16;
-    let room = rect.width.saturating_sub(prefix.width() as u16);
     n.field.draw(
         buf,
-        Rect::new(x0, rect.y, room, 1),
+        after(NAME_PREFIX, rect, 0),
         &field_styles(cx, styles),
         cx.focused && !n.busy,
         "",

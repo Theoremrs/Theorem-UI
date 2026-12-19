@@ -1417,6 +1417,54 @@ fn a_double_click_selects_a_word_and_a_triple_click_selects_the_line() {
     assert!(rig.status().contains("12 selected"), "{}", rig.status());
 }
 
+/// The cell the panel reports to the host, and the first one it marked itself.
+fn carets(rig: &Rig) -> [Option<(u16, u16)>; 2] {
+    let body = rig.body();
+    let mark = ratatui::style::Color::Rgb(1, 2, 3);
+    let mut theme = Theme::plain();
+    theme.caret = theme.caret.bg(mark);
+    let mut cx = ViewCtx::new(&theme, rig.m.workspace());
+    cx.focused = true;
+    let panel = rig.m.panel(&rig.id).unwrap();
+    let mut buf = Buffer::empty(body);
+    panel.view(body, &mut buf, &cx);
+    let marked = body
+        .positions()
+        .find(|at| buf[*at].bg == mark)
+        .map(|at| (at.x, at.y));
+    [panel.caret(body).map(|c| (c.x, c.y)), marked]
+}
+
+#[test]
+fn the_host_is_told_the_cell_the_caret_is_drawn_in() {
+    let mut rig = Rig::opened("a文b\nsecond\n");
+    let mut seen = vec![];
+    let mut same = |rig: &Rig, what: &str| {
+        let [told, drawn] = carets(rig);
+        assert!(told.is_some(), "{what}");
+        assert_eq!(told, drawn, "{what}");
+        assert!(!seen.contains(&told), "{what} is where an earlier one was");
+        seen.push(told);
+    };
+    same(&rig, "the start of the text");
+    rig.key(Key::Right);
+    rig.key(Key::Right);
+    same(&rig, "after a wide character");
+    rig.key(Key::Down);
+    same(&rig, "the next line");
+    rig.chord('f');
+    rig.typed("sec");
+    same(&rig, "what to find");
+    rig.typed(&"long ".repeat(60));
+    same(&rig, "more than the field shows");
+    rig.chord('h');
+    rig.typed("new");
+    same(&rig, "what to put there");
+    rig.key(Key::Esc);
+    rig.key(Key::F2);
+    same(&rig, "the new name");
+}
+
 #[test]
 fn dragging_selects_and_the_wheel_scrolls_without_moving_the_caret() {
     let mut rig = Rig::opened("hello world\nsecond line\n");
