@@ -44,7 +44,7 @@ import {
 } from '@/components/coss/sidebar'
 import { Icon } from '@/components/icons'
 import { useGlideHighlight } from '@/components/motion'
-import { useCommandPalette } from '@/components/shell/command-palette'
+import { useCommandPalette } from '@/components/shell/command-palette-store'
 import { useShell } from '@/components/shell/shell-state'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'

@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { describeError } from '@/lib/theorem/client'
 import { appDocumentFor } from '@/lib/theorem/apps'
 import type { AppDocument, AppSnapshot, SavedPublication } from '@/lib/theorem/apps'
-import { contentDigest } from '@/lib/theorem/note-canonical'
+import { contentDigest } from '@/lib/theorem/content-digest'
 import type { TheoremArtifact } from './artifact-model'
 
 /** What a revision's publication sets on an artifact, as the server's part would carry it. */

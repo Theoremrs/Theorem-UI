@@ -15,9 +15,20 @@ import type {
 } from '@theoremharness/sdk'
 import { availabilityOf } from './result'
 import type { Availability, UnavailableCause } from './result'
+import {
+  availabilityFromReadiness,
+  readEnvironmentReadiness,
+  resolveAccountScope,
+  resolveAuthorityEpoch,
+  workspaceScopeKey,
+} from './readiness'
+import type {
+  SessionBootstrapLike,
+  WorkspaceAuthorityScope,
+} from './readiness'
 import { herdrIdentity } from '../terminal/protocol'
 import { openUntilReady, reason, recoveringSend } from './workspace-recovery'
-import type { Send } from './workspace-recovery'
+import type { OpenUntilReadyOptions, Send } from './workspace-recovery'
 
 /** The calls the workbench makes of a Theorem client; `TheoremClient` satisfies it, and a test stub can. */
 export interface HostClient {
@@ -122,6 +133,9 @@ export interface LiveLease {
 
 export interface Environment<TClient extends HostClient = HostClient> {
   readonly workspaceId: string
+  /** Bound `(account, workspaceId, authorityEpoch)` isolation scope (`RW02` `B04`). */
+  readonly scope: WorkspaceAuthorityScope
+  readonly scopeKey: string
   readonly client: TClient
   /** Who is answering: the workspace, and the host's grant and version once capabilities are read. */
   readonly identity: {
@@ -132,6 +146,8 @@ export interface Environment<TClient extends HostClient = HostClient> {
   }
   readonly availability: Availability
   readonly liveState: WorkspaceLiveState
+  /** True when the environment has been disposed or retired after an owner change. */
+  readonly disposed: boolean
   /** Resolves once the first attempt to open the workspace has either worked or failed. */
   settled: () => Promise<Availability>
   operation: (name: string) => OperationState
@@ -157,13 +173,18 @@ export interface Environment<TClient extends HostClient = HostClient> {
 
 export interface EnvironmentOptions<TClient extends HostClient> {
   workspaceId: string
+  /** Optional pre-bound `(account, workspaceId, authorityEpoch)` owner scope (`B04`). */
+  scope?: WorkspaceAuthorityScope
+  /** Optional pre-fetched session bootstrap payload to avoid duplicate bootstrap requests. */
+  initialBootstrap?: SessionBootstrapLike
   /** The signed-in session's bootstrap; `force` asks for a fresh CSRF token. */
-  bootstrap: (force?: boolean) => Promise<{ csrfToken: string }>
+  bootstrap: (force?: boolean) => Promise<SessionBootstrapLike>
   /** Builds a client over the given fetch. Called twice: plain, and with workspace recovery. */
   createClient: (fetch: typeof globalThis.fetch) => TClient
-  createLive: (client: TClient) => LiveLike
+  createLive: (client: TClient, scope: WorkspaceAuthorityScope) => LiveLike
   fetch?: Send
   retryDelays?: number[]
+  retryOptions?: OpenUntilReadyOptions
 }
 
 export function createEnvironment<TClient extends HostClient>(
@@ -173,6 +194,22 @@ export function createEnvironment<TClient extends HostClient>(
   const send: Send = options.fetch ?? ((input, init) => fetch(input, init))
   const listeners = new Set<(event: EnvironmentEvent) => void>()
   let csrf = ''
+  let cachedBootstrap = options.initialBootstrap
+  let boundScope: WorkspaceAuthorityScope =
+    options.scope ??
+    (options.initialBootstrap
+      ? {
+          account: resolveAccountScope(options.initialBootstrap),
+          workspaceId,
+          authorityEpoch: resolveAuthorityEpoch(options.initialBootstrap),
+        }
+      : {
+          account: 'default',
+          workspaceId,
+          authorityEpoch: 'legacy',
+        })
+  let scopeLocked = Boolean(options.scope || options.initialBootstrap)
+  let forceNextBootstrap = false
   let capabilities: Theorem.WorkspaceCapabilities | undefined
   let availability: Availability = {
     status: 'unavailable',
@@ -182,6 +219,7 @@ export function createEnvironment<TClient extends HostClient>(
   let lastError: unknown
   let reopening: Promise<void> | undefined
   let disposed = false
+  let firstSettled = false
   let liveState: WorkspaceLiveState = 'closed'
   let live: { channel: LiveLike; refs: number; stop: () => void } | undefined
   const reconnected = new Set<(event: Reconnected) => void>()
@@ -208,49 +246,149 @@ export function createEnvironment<TClient extends HostClient>(
     if (!same) emit({ type: 'availability', availability })
   }
 
-  /** A reopen's CSRF token replaces the one a long-lived request captured. */
+  /** A reopen's CSRF token replaces the one a long-lived request captured; disposed owners refuse outbound calls. */
   function withCurrentToken(init: RequestInit | undefined) {
     if (!init?.headers || !csrf) return init
     const headers = new Headers(init.headers)
     if (headers.has('X-CSRF-Token')) headers.set('X-CSRF-Token', csrf)
     return { ...init, headers }
   }
-  const tokenSend: Send = (input, init) => send(input, withCurrentToken(init))
+  const tokenSend: Send = (input, init) => {
+    if (disposed) {
+      return Promise.reject(new DOMException('Environment disposed', 'AbortError'))
+    }
+    return send(input, withCurrentToken(init))
+  }
   const direct = options.createClient(tokenSend as typeof fetch)
   const client = options.createClient(
     recoveringSend(tokenSend, { reopen, seat }) as typeof fetch,
   )
 
-  /** Bootstrap, then ask the host to open the workspace: idempotent, so also how it is reopened. */
-  async function attach(fresh: boolean) {
-    csrf = (await options.bootstrap(fresh)).csrfToken
-    await direct.remoteWorkspaces.open({
-      'X-CSRF-Token': csrf,
-      'Idempotency-Key': crypto.randomUUID(),
-      workspace_id: workspaceId,
-    })
+  function verifyAndApplyBootstrap(boot: SessionBootstrapLike) {
+    const bootAccount = resolveAccountScope(boot)
+    const bootEpoch = resolveAuthorityEpoch(boot)
+    if (!scopeLocked) {
+      boundScope = {
+        account: bootAccount,
+        workspaceId,
+        authorityEpoch: bootEpoch,
+      }
+      scopeLocked = bootAccount !== 'default' || bootEpoch !== 'legacy'
+    } else if (
+      (boundScope.account !== 'default' && bootAccount !== boundScope.account) ||
+      (boundScope.authorityEpoch !== 'legacy' &&
+        bootEpoch !== boundScope.authorityEpoch) ||
+      (boundScope.authorityEpoch === 'legacy' && bootEpoch !== 'legacy')
+    ) {
+      // Never reuse credentials or widen authority across a principal/epoch change (`B03`, `B04`).
+      csrf = ''
+      throw Object.assign(
+        new Error('The signed-in workspace authority changed.'),
+        {
+          statusCode: 403,
+          body: {
+            code: 'environment_execution_not_granted',
+            detail: 'The signed-in workspace authority changed.',
+          },
+          permanent: true,
+        },
+      )
+    }
+
+    const blocked = availabilityFromReadiness(readEnvironmentReadiness(boot))
+    if (blocked && blocked.status === 'unavailable') {
+      csrf = boot.csrfToken
+      const isUnconfigured = blocked.cause === 'unconfigured'
+      throw Object.assign(new Error(blocked.reason), {
+        statusCode: isUnconfigured ? 503 : 403,
+        body: {
+          code: isUnconfigured
+            ? 'environment_unconfigured'
+            : 'environment_execution_not_granted',
+          detail: blocked.reason,
+        },
+        permanent: true,
+      })
+    }
+
+    csrf = boot.csrfToken
+  }
+
+  /** Bootstrap, verify readiness & authority epoch, then ask the host to open the workspace. */
+  async function attach(fresh: boolean, signal?: AbortSignal) {
+    const useCached = !fresh && !forceNextBootstrap && cachedBootstrap !== undefined
+    forceNextBootstrap = false
+    const boot = useCached
+      ? cachedBootstrap!
+      : await options.bootstrap(fresh)
+    cachedBootstrap = undefined
+    if (disposed || signal?.aborted) return
+    verifyAndApplyBootstrap(boot)
+    await (
+      direct.remoteWorkspaces.open as (
+        req: {
+          'X-CSRF-Token': string
+          'Idempotency-Key': string
+          workspace_id: string
+        },
+        opts?: { abortSignal?: AbortSignal; maxRetries?: number },
+      ) => Promise<unknown>
+    )(
+      {
+        'X-CSRF-Token': csrf,
+        'Idempotency-Key': crypto.randomUUID(),
+        workspace_id: workspaceId,
+      },
+      { abortSignal: signal, maxRetries: 0 },
+    )
   }
 
   /** Not fatal: an older host may not answer, and then no operation is listed. */
-  async function readCapabilities() {
+  async function readCapabilities(signal?: AbortSignal) {
+    if (disposed || signal?.aborted) return
     try {
-      capabilities = await direct.remoteWorkspaces.capabilities({ workspaceId })
+      capabilities = await (
+        direct.remoteWorkspaces.capabilities as (
+          req: { workspaceId: string },
+          opts?: { abortSignal?: AbortSignal; maxRetries?: number },
+        ) => Promise<Theorem.WorkspaceCapabilities>
+      )({ workspaceId }, { abortSignal: signal, maxRetries: 0 })
     } catch {
+      if (disposed || signal?.aborted) return
       capabilities = undefined
     }
-    emit({ type: 'capabilities' })
+    if (!disposed && !signal?.aborted) {
+      emit({ type: 'capabilities' })
+    }
   }
 
-  let settle: (value: Availability) => void
+  let settleFirst: (value: Availability) => void
   const firstAttempt = new Promise<Availability>(
-    (resolve) => (settle = resolve),
+    (resolve) => (settleFirst = resolve),
   )
+  const settleOnce = (value: Availability) => {
+    if (firstSettled) return
+    firstSettled = true
+    settleFirst(value)
+  }
+
+  const retryConfig: readonly number[] | OpenUntilReadyOptions | undefined =
+    options.retryOptions
+      ? {
+          ...options.retryOptions,
+          ...(options.retryDelays && !options.retryOptions.delays
+            ? { delays: options.retryDelays }
+            : {}),
+        }
+      : options.retryDelays
+
   const opening = openUntilReady(
-    async () => {
-      if (disposed) return
+    async (signal) => {
+      if (disposed || signal?.aborted) return
       try {
-        await attach(false)
-        await readCapabilities()
+        await attach(false, signal)
+        if (disposed || signal?.aborted) return
+        await readCapabilities(signal)
       } catch (error) {
         lastError = error
         throw error
@@ -260,25 +398,31 @@ export function createEnvironment<TClient extends HostClient>(
       if (disposed) return
       if (state.state === 'open') {
         setAvailability({ status: 'available' })
-        settle(availability)
+        settleOnce(availability)
       } else if (state.state === 'failed') {
         setAvailability(availabilityOf(lastError))
-        settle(availability)
+        settleOnce(availability)
       }
     },
-    options.retryDelays,
+    retryConfig,
   )
 
   /** One reopening for every request that found the workspace closed. */
   function reopen(): Promise<void> {
+    if (disposed) {
+      return Promise.reject(new Error('The workspace environment was disposed'))
+    }
     return (reopening ??= attach(true)
-      .then(readCapabilities)
+      .then(() => readCapabilities())
       .then(() => {
+        if (disposed) return
         setAvailability({ status: 'available' })
         emit({ type: 'reopened' })
       })
       .catch((error: unknown) => {
-        setAvailability(availabilityOf(error))
+        if (!disposed) {
+          setAvailability(availabilityOf(error))
+        }
         throw error
       })
       .finally(() => {
@@ -311,13 +455,45 @@ export function createEnvironment<TClient extends HostClient>(
   }
 
   function startLive() {
-    const channel = options.createLive(client)
+    const channel = options.createLive(client, boundScope)
     let everOpen = false
     let gap: Reconnected['reason'] | undefined
     let stopped = false
-    liveState = 'connecting'
+    let channelStarted = false
+    liveState = availability.status === 'available' ? 'connecting' : 'closed'
+
+    const maybeStart = () => {
+      if (
+        stopped ||
+        disposed ||
+        channelStarted ||
+        availability.status !== 'available'
+      ) {
+        return
+      }
+      channelStarted = true
+      liveState = 'connecting'
+      void channel
+        .start()
+        .catch((error) =>
+          console.warn('The live stream ended:', reason(error)),
+        )
+    }
+
+    const onAvailability = (event: EnvironmentEvent) => {
+      if (
+        event.type === 'availability' &&
+        event.availability.status === 'available'
+      ) {
+        maybeStart()
+      }
+    }
+    listeners.add(onAvailability)
+
     const undo = [
+      () => void listeners.delete(onAvailability),
       channel.onState((state) => {
+        if (stopped || disposed) return
         liveState = state
         if (state === 'open') {
           if (everOpen && gap) {
@@ -343,25 +519,28 @@ export function createEnvironment<TClient extends HostClient>(
       }),
       // The reason is kept for the next time the stream is open again.
       channel.onResync((resync) => {
+        if (stopped || disposed) return
         gap = resync.reason
       }),
-      channel.on('workspace.capabilities', () => void readCapabilities()),
+      channel.on('workspace.capabilities', () => {
+        if (stopped || disposed) return
+        void readCapabilities()
+      }),
     ]
-    void opening.ready.then(() => {
-      if (!stopped && !disposed)
-        channel
-          .start()
-          .catch((error) =>
-            console.warn('The live stream ended:', reason(error)),
-          )
-    })
+    maybeStart()
     live = {
       channel,
       refs: 0,
       stop() {
+        if (stopped) return
         stopped = true
         undo.forEach((off) => off())
-        channel.close()
+        if (channelStarted) {
+          channel.close()
+        } else {
+          // Release any pool lease even if `start()` was never triggered.
+          channel.close()
+        }
         liveState = 'closed'
       },
     }
@@ -399,6 +578,12 @@ export function createEnvironment<TClient extends HostClient>(
 
   return {
     workspaceId,
+    get scope() {
+      return boundScope
+    },
+    get scopeKey() {
+      return workspaceScopeKey(boundScope)
+    },
     client,
     get identity() {
       return {
@@ -415,6 +600,9 @@ export function createEnvironment<TClient extends HostClient>(
     },
     get liveState() {
       return liveState
+    },
+    get disposed() {
+      return disposed
     },
     settled: () => firstAttempt,
     operation,
@@ -460,23 +648,32 @@ export function createEnvironment<TClient extends HostClient>(
     },
     headers: (requestId) => ({
       workspaceId,
-      'X-CSRF-Token': csrf,
+      'X-CSRF-Token': disposed ? '' : csrf,
       'Idempotency-Key': requestId,
     }),
     subscribe(listener) {
+      if (disposed) return () => {}
       listeners.add(listener)
-      return () => listeners.delete(listener)
+      return () => void listeners.delete(listener)
     },
     acquireLive,
     retry() {
-      if (availability.status === 'available')
+      if (disposed) return
+      if (availability.status === 'available') {
         void reopen().catch(() => undefined)
-      else opening.retryNow()
+      } else {
+        forceNextBootstrap = true
+        opening.retryNow()
+      }
     },
     reopen,
     seat,
     dispose() {
+      if (disposed) return
       disposed = true
+      csrf = ''
+      cachedBootstrap = undefined
+      opening.dispose()
       live?.stop()
       live = undefined
       listeners.clear()

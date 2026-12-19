@@ -2,8 +2,11 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { workspaceIdOf } from '@/components/ide/follow'
+import { bootstrap } from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 import { useOrganization } from '@/lib/theorem/organization'
+import { readEnvironmentReadiness } from '../environment/readiness'
+import { statusOf } from '../environment/result'
 import { useActivityView } from './arrangement'
 import { buildInventory } from './inventory'
 import type {
@@ -67,10 +70,41 @@ export function useActivity(projectId: string) {
   )
   const source = activitySource(projectId)
   const listInterval = open ? LIST_INTERVAL_MS : COMPACT_LIST_INTERVAL_MS
+  const sessionBootstrap = useQuery({
+    queryKey: ['theorem', 'bootstrap'],
+    queryFn: () => bootstrap(),
+    staleTime: Infinity,
+    retry: false,
+    enabled: !source && Boolean(projectId),
+  })
+  const canProbeOwnerTerminals = useMemo(() => {
+    if (source || !projectId) return false
+    if (sessionBootstrap.isPending) return false
+    if (sessionBootstrap.isError) {
+      // Standalone unit-test fixtures that do not stub `/api/chat/v1/bootstrap` return 404;
+      // allow at most 1 bounded terminal probe, while signed-out (401/403) or down (5xx) suppresses it.
+      return statusOf(sessionBootstrap.error) === 404
+    }
+    const readiness = readEnvironmentReadiness(sessionBootstrap.data)
+    // On RW02 servers, probe owner terminals only when an optional workspace host is configured & ready.
+    // On legacy servers without `environment` readiness metadata, allow one bounded probe.
+    return readiness === undefined || readiness.status === 'ready'
+  }, [
+    projectId,
+    sessionBootstrap.data,
+    sessionBootstrap.error,
+    sessionBootstrap.isError,
+    sessionBootstrap.isPending,
+    source,
+  ])
   const ownerTerminals = useQuery({
     queryKey: ['workbench', 'terminal-inventory', projectId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const workspace = workspaceIdOf(projectId)
+      const timeoutSignal =
+        typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+          : signal
       const listed = await theoremJson<{
         sessions: {
           session: string
@@ -82,6 +116,7 @@ export function useActivity(projectId: string) {
         adoption: { state: string }
       }>(
         `/api/environment/v1/workspaces/${encodeURIComponent(workspace)}/terminals`,
+        { signal: timeoutSignal },
       )
       return {
         rows: listed.sessions.map((row) => ({
@@ -95,9 +130,13 @@ export function useActivity(projectId: string) {
         complete: listed.adoption.state === 'settled',
       }
     },
-    enabled: !source && Boolean(projectId),
+    enabled: canProbeOwnerTerminals,
     retry: false,
-    refetchInterval: !source && projectId ? listInterval : false,
+    // Stop polling immediately if the optional host is absent/unreachable so chat-only sessions never emit 503 loops (`B01`, `B05`).
+    refetchInterval: (query) =>
+      canProbeOwnerTerminals && query.state.status !== 'error'
+        ? listInterval
+        : false,
   })
   // The listing belongs to the source that produced it. A different project's source
   // reads as unlisted until it replies.

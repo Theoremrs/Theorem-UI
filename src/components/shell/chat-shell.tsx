@@ -2,8 +2,7 @@
 import { useThreadDisplayTitle } from '@/lib/theorem/thread-title'
 import type { SplitviewApi, SplitviewReadyEvent } from 'dockview-react'
 import { useParams } from '@tanstack/react-router'
-import { AgentComposer } from '@/components/canvas/agent-composer'
-import { ContextActionsMenu } from '@/components/context-actions/context-menu'
+import { useComposer } from '@/components/canvas/composer-state'
 import { ContextPanel } from './sidebar'
 import { DockShell } from './dock'
 import { Drawer } from '@base-ui/react/drawer'
@@ -19,18 +18,13 @@ import { useProjectHomeTitle } from '@/components/projects/project-home'
 import { PANEL_WIDTH, useShell } from './shell-state'
 import { WorkspaceSurface } from './workspace-surface'
 import { Rail } from './rail'
-import {
-  SideTerminal,
-  useCabinetExpanded,
-} from '@/components/terminal/side-terminal'
+import { useCabinetExpanded } from '@/components/terminal/use-cabinet-expanded'
 import {
   useWorkbenchPlacement,
   useWorkbenchShortcut,
 } from '@/components/workbench/use-workbench-placement'
-import { WorkbenchDock } from '@/components/workbench/workbench-dock'
 import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
-import { WorkspaceCommands } from '@/components/workspace/workspace-commands'
 import { cn } from '@/lib/utils'
 import { useWorkspaceRole } from '@/lib/workspace-role'
 import {
@@ -47,18 +41,27 @@ import {
 } from 'react'
 import type { CSSProperties } from 'react'
 
-import { ActivityView } from '@/components/activity/activity-view'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
-import { WorkspaceOriginHeader } from '@/components/workbench/originating-work-bar'
+import { useOrganization } from '@/lib/theorem/organization'
 import { useAgentIdentityControl } from '@/components/agent/agent-profile-dialog'
-import { ModePage } from '@/components/pages/mode-page'
 import {
   CodeCompactHeaderContext,
   CodePageShown,
   useCodeHeaderClaimed,
 } from '@/components/code/code-page-context'
 import type { CodeCompactHeaderSlot } from '@/components/code/code-page-context'
-import { CodeSearchEverywhere } from '@/components/code/search-everywhere'
+
+const ModePage = lazy(() =>
+  import('@/components/pages/mode-page').then((module) => ({
+    default: module.ModePage,
+  })),
+)
+
+const CodeSearchEverywhere = lazy(() =>
+  import('@/components/code/search-everywhere').then((module) => ({
+    default: module.CodeSearchEverywhere,
+  })),
+)
 
 const Workbench = lazy(() =>
   import('@/components/workbench/workbench').then((module) => ({
@@ -69,6 +72,48 @@ const Workbench = lazy(() =>
 const VaultWorkspace = lazy(() =>
   import('@/components/vault/vault-workspace').then((module) => ({
     default: module.VaultWorkspace,
+  })),
+)
+
+const ActivityView = lazy(() =>
+  import('@/components/activity/activity-view').then((module) => ({
+    default: module.ActivityView,
+  })),
+)
+
+const WorkbenchDock = lazy(() =>
+  import('@/components/workbench/workbench-dock').then((module) => ({
+    default: module.WorkbenchDock,
+  })),
+)
+
+const WorkspaceOriginHeader = lazy(() =>
+  import('@/components/workbench/originating-work-bar').then((module) => ({
+    default: module.WorkspaceOriginHeader,
+  })),
+)
+
+const SideTerminal = lazy(() =>
+  import('@/components/terminal/side-terminal').then((module) => ({
+    default: module.SideTerminal,
+  })),
+)
+
+const AgentComposer = lazy(() =>
+  import('@/components/canvas/agent-composer').then((module) => ({
+    default: module.AgentComposer,
+  })),
+)
+
+const ContextActionsMenu = lazy(() =>
+  import('@/components/context-actions/context-menu').then((module) => ({
+    default: module.ContextActionsMenu,
+  })),
+)
+
+const WorkspaceCommands = lazy(() =>
+  import('@/components/workspace/workspace-commands').then((module) => ({
+    default: module.WorkspaceCommands,
   })),
 )
 
@@ -195,11 +240,17 @@ function DockView() {
               <CodeCompactHeaderContext.Provider
                 value={route.compactHeader ?? null}
               >
-                <ModePage mode="code" />
+                <Suspense fallback={null}>
+                  <ModePage mode="code" />
+                </Suspense>
               </CodeCompactHeaderContext.Provider>
             </CodePageShown>
           </div>
-          {code && <CodeSearchEverywhere />}
+          {code && (
+            <Suspense fallback={null}>
+              <CodeSearchEverywhere />
+            </Suspense>
+          )}
         </div>
       )}
       {/* Last, so the scene a focused artifact opens stands over the
@@ -445,6 +496,23 @@ function DesktopShell(route: DockRoute) {
   useWorkbenchShortcut(toggleWorkbench)
   const full = requestedPlacement === 'full'
   const activityOpen = useActivityView((s) => s.open)
+  const hasRunningWork = Boolean(
+    useOrganization().data?.threads.some(
+      (t) => t.attention.running || t.attention.reasons.length > 0,
+    ),
+  )
+  const [activityMounted, setActivityMounted] = useState(
+    activityOpen || hasRunningWork,
+  )
+  if ((activityOpen || hasRunningWork) && !activityMounted)
+    setActivityMounted(true)
+  // Otherwise it mounts once the composer has settled (RW02 B05), so the
+  // commands it hosts are offered as before.
+  useEffect(() => {
+    if (activityMounted) return
+    const timer = window.setTimeout(() => setActivityMounted(true), 2500)
+    return () => window.clearTimeout(timer)
+  }, [activityMounted])
   // Only the docked right placement takes space in the frame's row.
   const dockedSide = useShell(
     (s) =>
@@ -583,46 +651,54 @@ function DesktopShell(route: DockRoute) {
           </div>
           {/* Agent activity overlays the sheet without reflowing it, ending above the composer.
               It is not there in the Vault or with the workspace full, which cover the sheet. */}
-          {!vault && !full && (
-            <ActivityView
-              projectId={route.projectId}
-              frame={sheetFrame}
-              identity={agentIdentity}
-              workbenchHost={setActivityHost}
-            />
+          {!vault && !full && activityMounted && (
+            <Suspense fallback={null}>
+              <ActivityView
+                projectId={route.projectId}
+                frame={sheetFrame}
+                identity={agentIdentity}
+                workbenchHost={setActivityHost}
+              />
+            </Suspense>
           )}
         </div>
         {workbenchMounted && (
-          <WorkbenchDock
-            placement={activityOpen && !full ? undefined : requestedPlacement}
-            frame={frame}
-            activityHost={activitySlot?.host}
-            activityShown={activitySlot?.shown}
-          >
-            {({ shown, companion, immersive }) => (
-              <div className="flex h-full min-h-0 flex-col">
-                {!activitySlot && <WorkspaceOriginHeader />}
-                <div className="min-h-0 flex-1">
-                  <Suspense
-                    fallback={
-                      <p role="status" className="p-3 text-sm">
-                        Opening workspace…
-                      </p>
-                    }
-                  >
-                    <Workbench
-                      key={route.projectId}
-                      projectId={route.projectId}
-                      shown={shown}
-                      companion={companion}
-                      immersive={immersive}
-                      focusOnMount={!activitySlot}
-                    />
-                  </Suspense>
+          <Suspense fallback={null}>
+            <WorkbenchDock
+              placement={activityOpen && !full ? undefined : requestedPlacement}
+              frame={frame}
+              activityHost={activitySlot?.host}
+              activityShown={activitySlot?.shown}
+            >
+              {({ shown, companion, immersive }) => (
+                <div className="flex h-full min-h-0 flex-col">
+                  {!activitySlot && (
+                    <Suspense fallback={null}>
+                      <WorkspaceOriginHeader />
+                    </Suspense>
+                  )}
+                  <div className="min-h-0 flex-1">
+                    <Suspense
+                      fallback={
+                        <p role="status" className="p-3 text-sm">
+                          Opening workspace…
+                        </p>
+                      }
+                    >
+                      <Workbench
+                        key={route.projectId}
+                        projectId={route.projectId}
+                        shown={shown}
+                        companion={companion}
+                        immersive={immersive}
+                        focusOnMount={!activitySlot}
+                      />
+                    </Suspense>
+                  </div>
                 </div>
-              </div>
-            )}
-          </WorkbenchDock>
+              )}
+            </WorkbenchDock>
+          </Suspense>
         )}
       </div>
       <NavigationDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />
@@ -637,6 +713,39 @@ export function ChatShell({
   projectId: string
   threadId: string | undefined
 }) {
+  const canvasComposerWanted = useComposer((s) => s.request !== undefined)
+  const [canvasComposerMounted, setCanvasComposerMounted] =
+    useState(canvasComposerWanted)
+  if (canvasComposerWanted && !canvasComposerMounted)
+    setCanvasComposerMounted(true)
+
+  const sideTerminalWanted = useShell(
+    (s) =>
+      s.sideDrawer !== undefined ||
+      (s.terminalTabs[projectId]?.tabs.length ?? 0) > 0,
+  )
+  const [sideTerminalMounted, setSideTerminalMounted] =
+    useState(sideTerminalWanted)
+  if (sideTerminalWanted && !sideTerminalMounted)
+    setSideTerminalMounted(true)
+
+  const [contextMenuMounted, setContextMenuMounted] = useState(false)
+  const [idleShellExtras, setIdleShellExtras] = useState(false)
+  // The context menu and workspace shortcuts mount once the composer has
+  // settled (RW02 B05); a right-click before then mounts the menu at once.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setContextMenuMounted(true)
+      setIdleShellExtras(true)
+    }, 2500)
+    const openContext = () => setContextMenuMounted(true)
+    window.addEventListener('contextmenu', openContext, { once: true })
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('contextmenu', openContext)
+    }
+  }, [])
+
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-rail text-ink">
       <DesktopShell projectId={projectId} threadId={threadId} />
@@ -645,10 +754,26 @@ export function ChatShell({
           menus and drawers, at the workspace's foot. Outside the conversation's
           isolated column, which is what traps the composer under the scene. */}
       <ComposerFloatHost />
-      <AgentComposer projectId={projectId} />
-      <ContextActionsMenu />
-      <WorkspaceCommands />
-      <SideTerminal />
+      {canvasComposerMounted && (
+        <Suspense fallback={null}>
+          <AgentComposer projectId={projectId} />
+        </Suspense>
+      )}
+      {contextMenuMounted && (
+        <Suspense fallback={null}>
+          <ContextActionsMenu />
+        </Suspense>
+      )}
+      {idleShellExtras && (
+        <Suspense fallback={null}>
+          <WorkspaceCommands />
+        </Suspense>
+      )}
+      {sideTerminalMounted && (
+        <Suspense fallback={null}>
+          <SideTerminal />
+        </Suspense>
+      )}
     </div>
   )
 }

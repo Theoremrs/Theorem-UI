@@ -10,7 +10,6 @@ import type * as Esbuild from 'esbuild-wasm'
 import { readAppSources, removeAppSources } from './app-source'
 import { connectSources, contentSecurityPolicy } from './document'
 import type { FrameConnection } from './executor'
-import { bundleAppBridge, bundleAppSources } from './export'
 import { call } from './sandbox/protocol'
 import type { SandboxMethods } from './sandbox/protocol'
 import { THEME_STYLE, readAppTheme, themeCss } from './sandbox/theme'
@@ -105,6 +104,7 @@ export async function hostedApp(
   options: HostedAppOptions = {},
 ): Promise<HostedApp> {
   const page = new DOMParser().parseFromString(html, 'text/html')
+  const { bundleAppBridge, bundleAppSources } = await import('./export')
   const appSources = readAppSources(page)
   const bundle = appSources && (await bundleAppSources(appSources, esbuild))
   const limit = options.net && page.createElement('meta')

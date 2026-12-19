@@ -1,13 +1,17 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import type { ThreadMessage } from '@assistant-ui/react'
+import { styledGenerativeUILibrary } from '@/components/assistant-ui/elements/generative-ui'
+import { computePresentSchema } from './build-present-schema'
 import {
   GENERATIVE_OPERATIONS,
+  inVocabulary,
   PRESENT,
   presentRequestsOf,
   resetPresentRequests,
   servePresentRequests,
   VIEW,
 } from './operations'
+import { PRESENT_SCHEMA, VOCABULARY_NAMES } from './present-schema'
 import type { PresentReceipt, PresentRequest } from './operations'
 import { reviseViews, useViewInstances } from './view-instances'
 import { viewRevision } from './view-reference'
@@ -74,6 +78,14 @@ describe('present requests', () => {
     const view = GENERATIVE_OPERATIONS.find((operation) => operation.name === VIEW)!
     expect(Buffer.byteLength(JSON.stringify(view.inputSchema))).toBeLessThan(8 * 1024)
     expect(Buffer.byteLength(view.description)).toBeLessThanOrEqual(1024)
+  })
+
+  test('the precomputed present schema and vocabulary names match styledGenerativeUILibrary', () => {
+    expect(PRESENT_SCHEMA).toEqual(computePresentSchema(styledGenerativeUILibrary))
+    expect([...VOCABULARY_NAMES]).toEqual(Object.keys(styledGenerativeUILibrary))
+    for (const key of Object.keys(styledGenerativeUILibrary)) {
+      expect(inVocabulary(key)).toBe(true)
+    }
   })
 
   test('the declared schema fits the server\'s 8 KB cap', () => {

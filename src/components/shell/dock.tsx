@@ -21,7 +21,6 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { ArtifactPanel } from '@/components/artifacts/artifact-panel'
 import { useThreadArtifacts } from '@/components/artifacts/artifact-model'
 import {
   artifactOfView,
@@ -29,15 +28,9 @@ import {
   viewOf,
 } from '@/components/artifacts/artifact-view'
 import type { ArtifactViewState } from '@/components/artifacts/artifact-view'
-import { readThreadArtifacts } from '@/components/cabinet/catalog'
 import { panelView, viewParams } from './artifact-panel-params'
 import type { ArtifactPanelParams } from './artifact-panel-params'
 import { Icon } from '@/components/icons'
-import {
-  LinksPanel,
-  OutlinePanel,
-} from '@/components/inspector/inspector-panels'
-import { NotePanel } from '@/components/notes/note-panel'
 import { ThreadHeader } from '@/components/organize/thread-header'
 import { useProjectHomeTitle } from '@/components/projects/project-home'
 import { useNoteView } from '@/components/notes/note-view'
@@ -51,20 +44,16 @@ import { useNote } from '@/lib/theorem/notes'
 import { useFileDock } from '@/lib/theorem/project-files'
 import { useWorkspaceFileView } from '@/lib/workspace/open'
 import { THREAD, followFront, holdsPanelsMenu } from './arrangements'
-import { FilePanel } from './file-panel'
 import { hasOwnView, ModeView, modeLabel, useShellMode } from './modes'
 import { openBeside } from './open-beside'
 import { useShell } from './shell-state'
 import { ChromeMenuPopup, menuItem } from './chrome-menu'
 import { adaptDock } from './responsive-dock'
 
-import { TerminalIdeSurface } from '@/components/ide/terminal-ide-surface'
 import { flyGhost, popIn } from '@/lib/motion'
 import { sheetShown } from '@/components/workbench/placement'
 import { useWorkbenchPlacement } from '@/components/workbench/use-workbench-placement'
 
-import { DelegationPanel } from '@/components/chat/delegation-panel'
-import { ComparePane } from '@/components/review/compare-pane'
 import {
   useDelegationDock,
   useThreadDelegation,
@@ -162,7 +151,10 @@ function ArtifactDockPanel({
   // its own artifact's revisions from that snapshot.
   const remote = useQuery({
     queryKey: ['theorem', 'thread-artifacts', origin],
-    queryFn: () => readThreadArtifacts(origin ?? ''),
+    queryFn: () =>
+      import('@/components/cabinet/catalog').then((m) =>
+        m.readThreadArtifacts(origin ?? ''),
+      ),
     enabled: elsewhere,
     // Its own chat is not on screen to stream new revisions here, so following reads again.
     refetchInterval: elsewhere ? 15_000 : false,
@@ -221,17 +213,19 @@ function ArtifactDockPanel({
     )
 
   return (
-    <ArtifactPanel
-      artifactId={artifactId}
-      viewId={viewId}
-      versions={elsewhere ? versions : undefined}
-      threadId={elsewhere ? origin : undefined}
-      keepable
-      onOpenBeside={() => useArtifactView.getState().openBeside(viewId)}
-      onClose={() => api.close()}
-      expanded={expanded}
-      onExpandedChange={(next) => (next ? api.maximize() : api.exitMaximized())}
-    />
+    <Suspense fallback={null}>
+      <ArtifactPanel
+        artifactId={artifactId}
+        viewId={viewId}
+        versions={elsewhere ? versions : undefined}
+        threadId={elsewhere ? origin : undefined}
+        keepable
+        onOpenBeside={() => useArtifactView.getState().openBeside(viewId)}
+        onClose={() => api.close()}
+        expanded={expanded}
+        onExpandedChange={(next) => (next ? api.maximize() : api.exitMaximized())}
+      />
+    </Suspense>
   )
 }
 
@@ -242,7 +236,11 @@ function FileDockPanel({
   useEffect(() => {
     api.setTitle(params.path.split('/').at(-1) || params.path)
   }, [api, params.path])
-  return <FilePanel projectId={params.projectId} path={params.path} />
+  return (
+    <Suspense fallback={null}>
+      <FilePanel projectId={params.projectId} path={params.path} />
+    </Suspense>
+  )
 }
 /** A focused note. Notes belong to the project, so they stay across conversations. */
 function NoteDockPanel({
@@ -253,7 +251,11 @@ function NoteDockPanel({
   useEffect(() => {
     if (title) api.setTitle(title)
   }, [api, title])
-  return <NotePanel documentId={params.documentId} />
+  return (
+    <Suspense fallback={null}>
+      <NotePanel documentId={params.documentId} />
+    </Suspense>
+  )
 }
 
 function DelegationDockPanel({
@@ -264,7 +266,11 @@ function DelegationDockPanel({
   useEffect(() => {
     if (roleLabel) api.setTitle(roleLabel)
   }, [api, roleLabel])
-  return <DelegationPanel delegationId={params.delegationId} />
+  return (
+    <Suspense fallback={null}>
+      <DelegationPanel delegationId={params.delegationId} />
+    </Suspense>
+  )
 }
 
 /**
@@ -318,21 +324,63 @@ function ReviewDockPanel({
       containerApi.addFloatingGroup(panel, { width: 520, height: 720 })
   }
   return (
-    <ComparePane
-      reviewId={reviewId}
-      onClose={close}
-      onDetach={() => void detach()}
-      detached={location !== 'grid'}
-      expanded={expanded}
-      onExpandedChange={(next) => (next ? api.maximize() : api.exitMaximized())}
-      standalone={visible && (expanded || overThread || location !== 'grid')}
-    />
+    <Suspense fallback={null}>
+      <ComparePane
+        reviewId={reviewId}
+        onClose={close}
+        onDetach={() => void detach()}
+        detached={location !== 'grid'}
+        expanded={expanded}
+        onExpandedChange={(next) => (next ? api.maximize() : api.exitMaximized())}
+        standalone={visible && (expanded || overThread || location !== 'grid')}
+      />
+    </Suspense>
   )
 }
 
 const GraphPanel = lazy(() =>
   import('@/components/inspector/graph-panel').then((module) => ({
     default: module.GraphPanel,
+  })),
+)
+const OutlinePanel = lazy(() =>
+  import('@/components/inspector/inspector-panels').then((module) => ({
+    default: module.OutlinePanel,
+  })),
+)
+const LinksPanel = lazy(() =>
+  import('@/components/inspector/inspector-panels').then((module) => ({
+    default: module.LinksPanel,
+  })),
+)
+const FilePanel = lazy(() =>
+  import('./file-panel').then((module) => ({
+    default: module.FilePanel,
+  })),
+)
+const DelegationPanel = lazy(() =>
+  import('@/components/chat/delegation-panel').then((module) => ({
+    default: module.DelegationPanel,
+  })),
+)
+const ArtifactPanel = lazy(() =>
+  import('@/components/artifacts/artifact-panel').then((module) => ({
+    default: module.ArtifactPanel,
+  })),
+)
+const NotePanel = lazy(() =>
+  import('@/components/notes/note-panel').then((module) => ({
+    default: module.NotePanel,
+  })),
+)
+const TerminalIdeSurface = lazy(() =>
+  import('@/components/ide/terminal-ide-surface').then((module) => ({
+    default: module.TerminalIdeSurface,
+  })),
+)
+const ComparePane = lazy(() =>
+  import('@/components/review/compare-pane').then((module) => ({
+    default: module.ComparePane,
   })),
 )
 
@@ -357,8 +405,16 @@ const components = {
   links: inspector(LinksPanel),
   graph: inspector(GraphPanel),
   // Legacy saved layouts naming the old IDE or Code dock panel restore cleanly and are removed below.
-  ide: () => <TerminalIdeSurface />,
-  code: () => <TerminalIdeSurface />,
+  ide: () => (
+    <Suspense fallback={null}>
+      <TerminalIdeSurface />
+    </Suspense>
+  ),
+  code: () => (
+    <Suspense fallback={null}>
+      <TerminalIdeSurface />
+    </Suspense>
+  ),
   artifact: ArtifactDockPanel,
   note: NoteDockPanel,
   [WORKSPACE_FILE_COMPONENT]: WorkspaceFileDockPanel,

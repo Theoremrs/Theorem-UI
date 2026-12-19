@@ -1,21 +1,11 @@
 // SOURCING: @theoremharness/sdk documents (Theorem Documents v2), loro-crdt (the canonical body), async-mutex (one save queue per App), zod through notebooks/forms (a saved notebook's form)
 // Revision coordination over the existing Documents SDK and canonical Loro body.
-import { checkedPosition } from '@theorem/document-engine'
 import { Mutex } from 'async-mutex'
-import { LoroDoc } from 'loro-crdt/base64'
 import type { Theorem } from './client'
 import { describeError, hasStatus, mutate, theorem } from './client'
-import { fromBase64, toBase64 } from '../blocks/state'
+import { fromBase64, toBase64 } from '../blocks/base64'
 import { parseNotebookForm } from '../notebooks/forms'
 import type { MarimoNotebook, ObservableNotebook } from '../notebooks/forms'
-import {
-  contentDigest,
-  encodeNote,
-  isEditableNote,
-  noteAttribute,
-  noteMarkdown,
-  reviseNote,
-} from './note-canonical'
 
 /**
  * The source block's attribute naming a saved artifact's form, as the server
@@ -165,6 +155,7 @@ export class AppDocument {
       schema: 'theorem-document/2',
     })
     if (snapshot.canonical.placement !== 'inline') {
+      const { checkedPosition } = await import('@theorem/document-engine')
       snapshot = await this.api.snapshot({
         documentId: this.documentId,
         schema: 'theorem-document/2',
@@ -179,6 +170,12 @@ export class AppDocument {
       throw new Error('This document is not an editable App')
     if (snapshot.canonical.placement !== 'inline')
       throw new Error('The App source could not be loaded')
+    const {
+      contentDigest,
+      isEditableNote,
+      noteAttribute,
+      noteMarkdown,
+    } = await import('./note-canonical')
     const canonical = fromBase64(snapshot.canonical.bytesBase64)
     if (
       (await contentDigest(canonical)) !==
@@ -211,6 +208,7 @@ export class AppDocument {
   }
 
   private async write(base: AppSnapshot, canonical: Uint8Array): Promise<void> {
+    const { contentDigest, noteMarkdown } = await import('./note-canonical')
     const html = noteMarkdown(canonical)
     if (html === undefined) throw new Error('The App source layout changed')
     const body = {
@@ -277,6 +275,7 @@ export class AppDocument {
           throw new Error(
             'This App changed since you started editing. Reload its current source before saving.',
           )
+        const { reviseNote } = await import('./note-canonical')
         await this.write(base, reviseNote(base.canonical, html))
       } catch (error) {
         this.failed(error)
@@ -297,6 +296,7 @@ export class AppDocument {
       for (let attempt = 0; ; attempt++) {
         try {
           const base = await this.read()
+          const { LoroDoc } = await import('loro-crdt/base64')
           const doc = LoroDoc.fromSnapshot(base.canonical)
           for (const update of batch) doc.import(update)
           await this.write(base, doc.export({ mode: 'snapshot' }))
@@ -343,6 +343,7 @@ export async function createAppDocument(
   title: string,
   html: string,
 ): Promise<{ documentId: string; revision: Theorem.DocumentRevision }> {
+  const { contentDigest, encodeNote } = await import('./note-canonical')
   const canonical = encodeNote(html)
   const digest = await contentDigest(canonical)
   const { document } = await mutate((headers) =>

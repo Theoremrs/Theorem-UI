@@ -6,6 +6,7 @@ import { inVocabulary } from '@/lib/generative/operations'
 import { cellProblems, transpileCell } from '@/lib/notebooks/cells'
 import { recordProblems } from './contract'
 import {
+  computeDisplayedCapabilities,
   DISPLAYED_CAPABILITIES,
   INTERFACE_RECORDS,
   PRESENT_EXAMPLES,
@@ -34,6 +35,7 @@ const examples = INTERFACE_RECORDS.flatMap((record) =>
 describe('interface capability records', () => {
   test('stay inside the bounds the server admits', () => {
     expect(recordProblems(INTERFACE_RECORDS)).toEqual([])
+    expect(DISPLAYED_CAPABILITIES).toEqual(computeDisplayedCapabilities())
   })
 
   test('name only records that exist', () => {

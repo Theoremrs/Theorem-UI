@@ -10,6 +10,9 @@
 // uses (theorem-files `merge_text`).
 import { LoroDoc } from 'loro-crdt/base64'
 import type { TreeID } from 'loro-crdt/base64'
+import { contentDigest } from './content-digest'
+
+export { contentDigest }
 
 const BLOCKS = 'blocks'
 const textKey = (block: TreeID) => `text:${block}`
@@ -120,12 +123,4 @@ export function noteAttribute(
   const block = noteBlock(doc)
   const value = block && doc.getMap(attrsKey(block)).get(key)
   return typeof value === 'string' ? value : undefined
-}
-
-/** Theorem's content digest: sha256 over the exact bytes. */
-export async function contentDigest(bytes: Uint8Array): Promise<string> {
-  const hash = new Uint8Array(
-    await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>),
-  )
-  return `sha256:${Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('')}`
 }

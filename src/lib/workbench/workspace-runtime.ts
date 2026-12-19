@@ -16,7 +16,14 @@ import { createDocuments } from './documents/documents'
 import type { Documents } from './documents/documents'
 import { createDraftStore } from './documents/local'
 import type { DraftStore } from './documents/local'
-import { connectEnvironment, connectTerminalHost } from './environment/connect'
+import {
+  connectEnvironment,
+  connectTerminalHost,
+  resetSharedEnvironmentPools,
+  retireForeignEnvironmentScopes,
+} from './environment/connect'
+import { resolveAuthorityEpoch } from './environment/readiness'
+import type { SessionBootstrapLike } from './environment/readiness'
 import { statusOf } from './environment/result'
 import { createFiles } from './files/files'
 import type { Files } from './files/files'
@@ -76,6 +83,7 @@ export interface PanelContinuityRecord {
 export interface WorkspaceRuntime {
   readonly key: string
   readonly account: string
+  readonly authorityEpoch: string
   readonly projectId: string
   readonly workspaceId: string
   readonly identity: Theorem.Bootstrap
@@ -112,6 +120,8 @@ export interface WorkspaceRuntime {
 
 interface RuntimeEntry {
   readonly key: string
+  readonly account: string
+  readonly authorityEpoch: string
   readonly runtime: Omit<WorkspaceRuntime, 'release'>
   refCount: number
   retired: boolean
@@ -146,6 +156,21 @@ export function resetWorkspaceRuntimes(): void {
     entry.disposeNow()
   }
   activeEntries.clear()
+  resetSharedEnvironmentPools()
+}
+
+function retireEntriesNotMatching(account: string, authorityEpoch: string): void {
+  for (const [entryKey, entry] of [...activeEntries.entries()]) {
+    if (entry.account !== account || entry.authorityEpoch !== authorityEpoch) {
+      if (entry.disposeTimer !== undefined) {
+        clearTimeout(entry.disposeTimer)
+        entry.disposeTimer = undefined
+      }
+      activeEntries.delete(entryKey)
+      entry.disposeNow()
+    }
+  }
+  retireForeignEnvironmentScopes?.(account, authorityEpoch)
 }
 
 function leaseOf(entry: RuntimeEntry): WorkspaceRuntime {
@@ -179,11 +204,14 @@ function leaseOf(entry: RuntimeEntry): WorkspaceRuntime {
 function createRuntimeEntry(
   key: string,
   account: string,
+  authorityEpoch: string,
   projectId: string,
   identity: Theorem.Bootstrap,
 ): RuntimeEntry {
   const directory = checkpointDirectory(account)
-  const environment = connectEnvironment(projectId)
+  const environment = connectEnvironment(projectId, {
+    identity: identity as unknown as SessionBootstrapLike,
+  })
   const workspaceId = environment.workspaceId
   const store = createLocalStore({ directory, account })
   const checkpoints = createCheckpoints({ directory, account, store })
@@ -232,12 +260,15 @@ function createRuntimeEntry(
 
   const entry: RuntimeEntry = {
     key,
+    account,
+    authorityEpoch,
     refCount: 0,
     retired: false,
     disposeTimer: undefined,
     runtime: {
       key,
       account,
+      authorityEpoch,
       projectId,
       workspaceId,
       identity,
@@ -336,7 +367,14 @@ export async function acquireWorkspaceRuntime(
   }
   const identity = await bootstrap(options?.forceBootstrap ?? false)
   const account = accountKey(identity)
-  const key = `${account}\0${projectId}`
+  const authorityEpoch = resolveAuthorityEpoch(identity)
+  const hasExplicitEpoch = authorityEpoch !== 'legacy'
+  const key = hasExplicitEpoch
+    ? `${account}\0${projectId}\0${authorityEpoch}`
+    : `${account}\0${projectId}`
+
+  // Immediately retire any active or grace-period entries belonging to a previous principal or epoch (`B04`).
+  retireEntriesNotMatching(account, authorityEpoch)
 
   const existing = activeEntries.get(key)
   if (existing && !existing.retired) {
@@ -347,7 +385,13 @@ export async function acquireWorkspaceRuntime(
   if (!pending) {
     pending = Promise.resolve()
       .then(() => {
-        const created = createRuntimeEntry(key, account, projectId, identity)
+        const created = createRuntimeEntry(
+          key,
+          account,
+          authorityEpoch,
+          projectId,
+          identity,
+        )
         activeEntries.set(key, created)
         return created
       })

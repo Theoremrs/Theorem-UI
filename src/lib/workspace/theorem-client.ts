@@ -5,7 +5,7 @@
 // index), nothing here does. The event log is a long poll, so the loop below
 // is the whole transport.
 import { TheoremError } from '@theoremharness/sdk'
-import { fromBase64, toBase64 } from '@/lib/blocks/state'
+import { fromBase64, toBase64 } from '@/lib/blocks/base64'
 import { mutate, theorem } from '@/lib/theorem/client'
 import type { MutationHeaders, Theorem } from '@/lib/theorem/client'
 import { WorkspaceRequestError } from './desktop-client'

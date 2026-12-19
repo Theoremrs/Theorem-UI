@@ -3,9 +3,7 @@ import { Menu } from '@base-ui/react/menu'
 import { useNavigate } from '@tanstack/react-router'
 import { Suspense, lazy, useState } from 'react'
 import type { ReactNode } from 'react'
-import { SpaceNotes } from '@/components/canvas/space-notes'
 import { Icon } from '@/components/icons'
-import { IndexPanel } from '@/components/index/index-panel'
 import { NewProjectDialog } from '@/components/organize/new-project-dialog'
 import { OrganizedPanel } from '@/components/organize/organized-panel'
 import { SessionsPanel } from '@/components/organize/sessions-panel'
@@ -27,9 +25,27 @@ import { ChromeMenuPopup, menuItem } from './chrome-menu'
 
 import { Explorer } from './explorer'
 
-import { PagesPanel } from '@/components/pages/pages-panel'
-import { NotesPanel } from '@/components/notes/notes-panel'
-
+// Non-chat mode panels load with their mode, not on initial chat startup.
+const SpaceNotes = lazy(() =>
+  import('@/components/canvas/space-notes').then((module) => ({
+    default: module.SpaceNotes,
+  })),
+)
+const IndexPanel = lazy(() =>
+  import('@/components/index/index-panel').then((module) => ({
+    default: module.IndexPanel,
+  })),
+)
+const PagesPanel = lazy(() =>
+  import('@/components/pages/pages-panel').then((module) => ({
+    default: module.PagesPanel,
+  })),
+)
+const NotesPanel = lazy(() =>
+  import('@/components/notes/notes-panel').then((module) => ({
+    default: module.NotesPanel,
+  })),
+)
 // Canvas's graph list loads with the canvas, not with every panel that imports this file.
 const ProgramsPanel = lazy(() =>
   import('@/components/program/programs-panel').then((module) => ({
@@ -146,11 +162,13 @@ function SpacesPanel() {
           <SidebarGroupLabel>Notes</SidebarGroupLabel>
           <SidebarGroupContent>
             {project && (
-              <SpaceNotes
-                key={project.projectId}
-                projectId={project.projectId}
-                title={project.title}
-              />
+              <Suspense fallback={null}>
+                <SpaceNotes
+                  key={project.projectId}
+                  projectId={project.projectId}
+                  title={project.title}
+                />
+              </Suspense>
             )}
           </SidebarGroupContent>
         </SidebarGroup>
@@ -191,7 +209,9 @@ export function ContextPanel({
         )}
         {mode === 'index' && (
           <div hidden={filesShown} className="min-h-0 flex-1">
-            <IndexPanel />
+            <Suspense fallback={null}>
+              <IndexPanel />
+            </Suspense>
           </div>
         )}
         {mode === 'spaces' && (
@@ -201,12 +221,16 @@ export function ContextPanel({
         )}
         {mode === 'notes' && (
           <div hidden={filesShown} className="min-h-0 flex-1">
-            <NotesPanel switcher={<ProjectSwitcher stay />} />
+            <Suspense fallback={null}>
+              <NotesPanel switcher={<ProjectSwitcher stay />} />
+            </Suspense>
           </div>
         )}
         {mode === 'pages' && (
           <div hidden={filesShown} className="min-h-0 flex-1">
-            <PagesPanel />
+            <Suspense fallback={null}>
+              <PagesPanel />
+            </Suspense>
           </div>
         )}
         {mode === 'canvas' && (

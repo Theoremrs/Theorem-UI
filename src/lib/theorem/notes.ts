@@ -12,7 +12,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import { hasStatus, mutate, theorem } from './client'
 import type { Theorem } from './client'
-import { contentDigest, encodeNote, mergeText } from './note-canonical'
+import { contentDigest } from './content-digest'
 import { noteLabel } from './note-kinds'
 import { refreshEntries, vaultPathOf } from './notes-index/resolve'
 
@@ -116,6 +116,7 @@ async function writeBody(
 }
 
 export async function createNote(markdown: string): Promise<Note> {
+  const { encodeNote } = await import('./note-canonical')
   const canonical = encodeNote(markdown)
   const body = await writeBody(canonical, markdown)
   const { document } = await mutate((headers) =>
@@ -226,6 +227,8 @@ async function save(queryClient: QueryClient, documentId: string) {
       const sent = markdown
       const written = await putBody(await pathOf(documentId), sent, baseHash)
       const head = written.markdown
+      // Loaded with the first save, not on chat startup (RW02 B05).
+      const { mergeText } = await import('./note-canonical')
       queryClient.setQueryData<Note>(key, (current) =>
         current
           ? {
@@ -265,6 +268,7 @@ async function save(queryClient: QueryClient, documentId: string) {
           throw failure
         },
       )
+      const { mergeText } = await import('./note-canonical')
       const merged = mergeText(origin, head.markdown, typed)
       if (merged === undefined) {
         setStatus(documentId, 'conflict')

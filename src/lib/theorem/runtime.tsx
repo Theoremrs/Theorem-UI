@@ -32,7 +32,16 @@ import { TheoremError } from '@theoremharness/sdk'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { QueryClientContext } from '@tanstack/react-query'
 import { createAssistantStream } from 'assistant-stream'
-import { useCallback, useContext, useEffect, useMemo, useRef } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { create } from 'zustand'
 import { refreshConversation } from './conversation-refresh'
 import type { RefreshCursor } from './conversation-refresh'
@@ -49,7 +58,11 @@ import {
   holdPendingStyle,
   styleTurnOptions,
 } from './response-styles'
-import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
+const TheoremPartRenderers = lazy(() =>
+  import('@/components/chat/theorem-parts').then((m) => ({
+    default: m.TheoremPartRenderers,
+  })),
+)
 import { useShell } from '@/components/shell/shell-state'
 import { documentThreadIds } from '@/lib/documents/ask-store'
 import { settleKitExpression, useKitClock, useKitSource } from '@/lib/kit/store'
@@ -79,7 +92,9 @@ import { bindRunInput } from './run-input-runtime'
 import { toHistoryMessages } from './message-history'
 import { isUntitledTitle, recoveredTitle, rememberTitle, threadTitle } from './thread-title'
 
-import { Figures } from '@/components/face/figures'
+const Figures = lazy(() =>
+  import('@/components/face/figures').then((m) => ({ default: m.Figures })),
+)
 import { useKitRequests } from '@/lib/kit/operations'
 import { usePresentRequests } from '@/lib/generative/operations'
 import { useAppRequests } from '@/lib/blocks/app-operations'
@@ -1430,9 +1445,39 @@ export function TheoremRuntimeProvider({
   useKitClock()
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <TheoremPartRenderers />
+      <DeferredPartRenderers />
       {children}
-      <Figures />
+      <DeferredFigures />
     </AssistantRuntimeProvider>
+  )
+}
+
+function DeferredPartRenderers() {
+  const hasMessages = useAuiState((s) => s.thread.messages.length > 0)
+  const [idleReady, setIdleReady] = useState(false)
+  useEffect(() => {
+    if (hasMessages || idleReady) return
+    const timer = setTimeout(() => setIdleReady(true), 2500)
+    return () => clearTimeout(timer)
+  }, [hasMessages, idleReady])
+  if (!hasMessages && !idleReady) return null
+  return (
+    <Suspense fallback={null}>
+      <TheoremPartRenderers />
+    </Suspense>
+  )
+}
+
+function DeferredFigures() {
+  const [idleReady, setIdleReady] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setIdleReady(true), 3500)
+    return () => clearTimeout(timer)
+  }, [])
+  if (!idleReady) return null
+  return (
+    <Suspense fallback={null}>
+      <Figures />
+    </Suspense>
   )
 }

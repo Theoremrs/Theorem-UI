@@ -125,6 +125,11 @@ function forgetSessionOnLeave() {
   })
 }
 
+/** Clears cached session bootstrap state (used on sign-out and between isolated unit tests). */
+export function resetSessionBootstrap(): void {
+  bootstrapPromise = undefined
+}
+
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   forgetSessionOnLeave()

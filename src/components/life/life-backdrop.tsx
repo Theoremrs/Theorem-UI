@@ -190,9 +190,18 @@ export function LifeSheet({
   active: boolean
   children: ReactNode
 }) {
+  // Defer decorative WebGL2/canvas simulation init briefly past initial composer paint
+  // while keeping the child React tree stable from frame 1.
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    if (!active || ready) return
+    const timer = window.setTimeout(() => setReady(true), 300)
+    return () => window.clearTimeout(timer)
+  }, [active, ready])
+
   return (
     <FieldAbove.Provider value>
-      <LifeField space={false} active={active}>
+      <LifeField space={false} active={active && ready}>
         {children}
       </LifeField>
     </FieldAbove.Provider>

@@ -2,7 +2,7 @@
 // ask of it, the page's revision, and the capability records it displays.
 // Theorem takes one list and one revision for a run (theorem-surface-contracts
 // client_operation), so the page's surfaces are put together here.
-import { DISPLAYED_CAPABILITIES } from '@/lib/artifacts/capabilities/records'
+import { DISPLAYED_CAPABILITIES } from '@/lib/artifacts/capabilities/displayed-capabilities'
 import { appTurnOptions } from '@/lib/blocks/app-operations'
 import { faceTurnOptions } from '@/lib/face/operations'
 import { generativeTurnOptions } from '@/lib/generative/operations'

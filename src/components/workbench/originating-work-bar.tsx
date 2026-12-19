@@ -11,7 +11,7 @@ import type {
   CommandWorkBinding,
   RevealStatus,
 } from '@/lib/workbench/command-binding'
-import { copiedText } from '@/components/terminal/command-terminal'
+import { copiedText } from '@/components/terminal/command-read'
 
 // eslint-disable-next-line no-control-regex
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g

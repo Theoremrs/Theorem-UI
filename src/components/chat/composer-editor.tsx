@@ -66,7 +66,7 @@ import { composerDirectivesPlugin } from './composer-directives'
 import { loadOnceUntilFailure } from './composer-engine-loader'
 import { serializeComposerText } from './composer-markdown'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
-import { useCrepeMarkdown } from '@/components/notes/crepe-markdown'
+import { useCrepePlainMarkdown } from '@/components/notes/crepe-plain-markdown'
 import { cn } from '@/lib/utils'
 
 type Popover = NonNullable<
@@ -180,7 +180,7 @@ function Editor({
     live.current = { place, focusEnd }
   })
 
-  useCrepeMarkdown({
+  useCrepePlainMarkdown({
     markdown: value,
     onChange: setText,
     read: asText,

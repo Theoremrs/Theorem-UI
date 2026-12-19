@@ -3,14 +3,19 @@ import { Drawer } from '@base-ui/react/drawer'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { useMediaQuery } from '@base-ui/react/unstable-use-media-query'
 import { createDraggable } from 'animejs'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
   RefObject,
 } from 'react'
-import { CabinetView } from '@/components/cabinet/cabinet-view'
 import { useActiveProject } from '@/components/shell/projects'
+
+const CabinetView = lazy(() =>
+  import('@/components/cabinet/cabinet-view').then((module) => ({
+    default: module.CabinetView,
+  })),
+)
 import { useShell } from '@/components/shell/shell-state'
 import {
   TerminalAgent,
@@ -21,6 +26,9 @@ import {
 } from './terminal-screen'
 import type { TerminalAction } from './terminal-screen'
 import { useCloseOnOutsideDoubleClick } from './close-on-outside-double-click'
+import { useCabinetExpanded } from './use-cabinet-expanded'
+
+export { useCabinetExpanded }
 
 const HOST_ID = 'theorem-side-terminal'
 /** A cabinet narrower than this would be one column of cramped cards. */
@@ -245,12 +253,6 @@ export function attachToSideTerminal(
  * desktop width. The workspace it covers reads the same answer, so a window
  * narrowed under an expanded cabinet is never left dimmed and inert.
  */
-export function useCabinetExpanded() {
-  const desktop = useMediaQuery('(min-width: 768px)', { noSsr: true })
-  const asked = useShell((s) => s.cabinetExpanded && s.sideDrawer === 'outputs')
-  return desktop && asked
-}
-
 const HOST_VIEWS = [
   { id: 'outputs', label: 'Gallery' },
   { id: 'terminal', label: 'Terminal' },
@@ -451,7 +453,9 @@ export function SideTerminal() {
                   </div>
                   {cabinet && (
                     <div className="absolute inset-0 flex flex-col">
-                      <CabinetView expanded={expanded} />
+                      <Suspense fallback={null}>
+                        <CabinetView expanded={expanded} />
+                      </Suspense>
                     </div>
                   )}
                 </div>

@@ -13,13 +13,12 @@
 // views waits for their cells to settle (view-instances.ts) and says what
 // the person sees; `ui.view` reads or saves a view presented with an `id`.
 import type { ThreadMessage } from '@assistant-ui/react'
-import { buildPresentParameters } from '@assistant-ui/generative-ui/react'
 import { MutationObserver, QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { styledGenerativeUILibrary } from '@/components/assistant-ui/elements/generative-ui'
 import { hasStatus, mutate, theorem } from '@/lib/theorem/client'
 import { presentation } from './a2ui'
 import type { PresentedTree } from './a2ui'
+import { PRESENT_SCHEMA, VOCABULARY_NAMES } from './present-schema'
 import { currentReceipt, useViewInstances, whenSettled } from './view-instances'
 import { viewRevision } from './view-reference'
 
@@ -28,78 +27,6 @@ export const PRESENT = 'ui.present'
 
 /** The operation that reads or saves a view the reply presented. */
 export const VIEW = 'ui.view'
-
-/**
- * The model-facing schema, compacted to the server's 8 KB cap: the full
- * buildPresentParameters repeats every component's properties for nested
- * children (~39 KB). Here the vocabulary and each prop's shape are kept,
- * per-component guidance is a short hint on `_type`, and children recurse
- * as plain objects the renderer validates against the same vocabulary.
- */
-function presentSchema(): Record<string, unknown> {
-  const full = buildPresentParameters(styledGenerativeUILibrary) as {
-    properties: Record<string, unknown>
-  }
-  const strip = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(strip)
-    if (value && typeof value === 'object') {
-      const out: Record<string, unknown> = {}
-      for (const [key, entry] of Object.entries(value)) {
-        if (key === 'description' || key === 'title' || key === 'default') continue
-        out[key] = strip(entry)
-      }
-      // An enum already names its values and an object's keys are always
-      // strings: neither says anything the rest of the schema does not.
-      if (Array.isArray(out.enum)) delete out.type
-      if (JSON.stringify(out.propertyNames) === '{"type":"string"}')
-        delete out.propertyNames
-      // A prop several components declare repeats their schemas in one
-      // anyOf; the same branch twice accepts nothing more.
-      if (Array.isArray(out.anyOf)) {
-        const branches = [
-          ...new Map(out.anyOf.map((branch) => [JSON.stringify(branch), branch])).values(),
-        ]
-        const only = Object.keys(out).length === 1
-        if (only && branches.some((branch) => JSON.stringify(branch) === '{}'))
-          return {}
-        if (only && branches.length === 1) return branches[0]
-        out.anyOf = branches
-      }
-      return out
-    }
-    return value
-  }
-  const typeProp = full.properties._type as { enum: string[] }
-  const hints = typeProp.enum
-    .map((name) => {
-      const description =
-        styledGenerativeUILibrary[name]?.description ?? ''
-      return `${name}: ${(description.split('.')[0] ?? '').slice(0, 26)}`
-    })
-    .join(';')
-  const properties = strip(full.properties) as Record<string, unknown>
-  properties._type = { type: 'string', enum: typeProp.enum, description: hints }
-  properties.children = {
-    anyOf: [
-      { type: 'string' },
-      { type: 'array', items: { type: 'object' } },
-      { type: 'object' },
-    ],
-  }
-  properties.a2ui = {
-    type: 'array',
-    items: { type: 'object' },
-    description:
-      'Each {"version":"v0.9", createSurface|updateComponents|updateDataModel}; components [{"id","component":"Type",...props}]',
-  }
-  return {
-    type: 'object',
-    properties,
-    additionalProperties: true,
-  }
-}
-
-const PRESENT_SCHEMA = presentSchema()
 
 /**
  * What a turn declares so the agent can compose an interface in its reply.
@@ -189,7 +116,7 @@ export function presentRequestsOf(
 }
 
 /** Whether the vocabulary draws a component itself. */
-export const inVocabulary = (type: string) => Object.hasOwn(styledGenerativeUILibrary, type)
+export const inVocabulary = (type: string) => VOCABULARY_NAMES.has(type)
 
 export interface PresentReceipt {
   readonly outcome: 'applied' | 'rejected' | 'failed'
@@ -281,7 +208,14 @@ const MAX_PROPERTY_PROBLEMS = 10
  * which property to set. Each distinct mistake is named once. A2UI surfaces
  * are left to the reducer's and converter's warnings.
  */
-function propertyProblems(trees: ReadonlyArray<PresentedTree>): Array<string> {
+async function propertyProblems(
+  trees: ReadonlyArray<PresentedTree>,
+): Promise<Array<string>> {
+  const treeEntries = trees.filter(({ key }) => key === 'tree')
+  if (!treeEntries.length) return []
+  const { styledGenerativeUILibrary } = await import(
+    '@/components/assistant-ui/elements/generative-ui'
+  )
   const problems = new Set<string>()
   const walk = (value: unknown, depth: number) => {
     if (depth > 64 || problems.size >= MAX_PROPERTY_PROBLEMS) return
@@ -304,7 +238,7 @@ function propertyProblems(trees: ReadonlyArray<PresentedTree>): Array<string> {
     if (unread.length) issues.push(`does not read ${unread.map((key) => `"${key}"`).join(', ')}`)
     if (issues.length) problems.add(`${type} ${issues.join('; ')}.`)
   }
-  for (const { key, tree } of trees) if (key === 'tree') walk(tree, 0)
+  for (const { tree } of treeEntries) walk(tree, 0)
   return [...problems]
 }
 
@@ -315,7 +249,10 @@ function propertyProblems(trees: ReadonlyArray<PresentedTree>): Array<string> {
  */
 async function presentReceipt(request: PresentRequest, settleMs: number): Promise<PresentReceipt> {
   const { trees, painted, warnings } = presentation(request.args, inVocabulary)
-  warnings.push(...propertyProblems(trees), ...(await viewProblems(request.args)))
+  warnings.push(
+    ...(await propertyProblems(trees)),
+    ...(await viewProblems(request.args)),
+  )
   if (!painted.length)
     return {
       outcome: 'rejected',

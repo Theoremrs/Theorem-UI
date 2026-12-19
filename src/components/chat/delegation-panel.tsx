@@ -5,7 +5,7 @@ import {
   ThreadPrimitive,
 } from '@assistant-ui/react'
 import type { FC } from 'react'
-import { AssistantMessageContent } from '@/components/assistant-ui/elements/thread.aui'
+import { AssistantMessageContent } from '@/components/assistant-ui/elements/thread-message.aui'
 import { ShimmerLabel } from '@/components/assistant-ui/elements/surfaces'
 import {
   LIVE_DELEGATION_STATES,

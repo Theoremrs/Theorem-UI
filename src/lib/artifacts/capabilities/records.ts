@@ -1813,14 +1813,17 @@ export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
   ...undrawn,
 ]
 
+export { DISPLAYED_CAPABILITIES } from './displayed-capabilities'
+
 /**
- * The record ids this page displays, for each send's clientSurface: its own
- * formats and components, and the formats the server holds records for that
- * the page shows as artifacts. A library has nothing of its own to show.
+ * Computes the record ids this page displays from INTERFACE_RECORDS + SERVER_FORMATS
+ * so records.test.ts verifies displayed-capabilities.ts never drifts.
  */
-export const DISPLAYED_CAPABILITIES: ReadonlyArray<string> = [
-  ...INTERFACE_RECORDS.filter((record) => record.kind !== 'library').map(
-    (record) => record.id,
-  ),
-  ...SERVER_FORMATS,
-]
+export function computeDisplayedCapabilities(): ReadonlyArray<string> {
+  return [
+    ...INTERFACE_RECORDS.filter((record) => record.kind !== 'library').map(
+      (record) => record.id,
+    ),
+    ...SERVER_FORMATS,
+  ]
+}

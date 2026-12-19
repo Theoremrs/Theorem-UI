@@ -4,7 +4,7 @@
 // (react-query: a Markdown file's properties, which handlers may match on);
 // ui/button; LinksPane beside the file.
 import type { DockviewApi, IDockviewPanelProps } from 'dockview-react'
-import { useEffect, useEffectEvent, useState } from 'react'
+import { lazy, Suspense, useEffect, useEffectEvent, useState } from 'react'
 import { OpenWith } from '@/components/handlers/open-with'
 import { Icon } from '@/components/icons'
 import { openBeside } from '@/components/shell/open-beside'
@@ -32,7 +32,11 @@ import {
   useWorkspaces,
 } from '@/lib/workspace/workspaces'
 import { cn } from '@/lib/utils'
-import { LinksPane, useLinksAside } from './links-pane'
+import { useLinksAside } from './links-aside-store'
+
+const LinksPane = lazy(() =>
+  import('./links-pane').then((m) => ({ default: m.LinksPane })),
+)
 
 /** The dock's component name for workspace files. */
 export const WORKSPACE_FILE_COMPONENT = 'workspaceFile'
@@ -181,7 +185,11 @@ function FileView({
             entry={entry}
           />
         </div>
-        {links.open && <LinksPane client={client} path={path} entry={entry} />}
+        {links.open && (
+          <Suspense fallback={null}>
+            <LinksPane client={client} path={path} entry={entry} />
+          </Suspense>
+        )}
       </div>
     )
 

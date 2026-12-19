@@ -10,7 +10,8 @@ import { projectToOpenIn, useOrganization } from '@/lib/theorem/organization'
 import { SignIn } from '@/components/auth/sign-in'
 
 // The sign-in and project checks do not need the editor, transcript or workspace.
-const SignedInChat = lazy(() => import('@/components/shell/signed-in-chat'))
+const loadSignedInChat = () => import('@/components/shell/signed-in-chat')
+const SignedInChat = lazy(loadSignedInChat)
 
 export const Route = createFileRoute('/_chat')({
   // The runtime, the CSRF bootstrap and the thread list all live in the browser.
@@ -22,6 +23,12 @@ function ChatLayout() {
   const { threadId } = useParams({ strict: false })
   const navigate = useNavigate()
   const { project, error } = useActiveProject()
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      void loadSignedInChat()
+    })
+    return () => cancelAnimationFrame(id)
+  }, [])
 
   // Spaces and the IDE keep the last conversation open behind them.
   const mode = useShellMode()

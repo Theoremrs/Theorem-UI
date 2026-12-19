@@ -28,8 +28,12 @@ const summary = (description: string | undefined) =>
 
 export const toolCatalogQuery = queryOptions({
   queryKey: ['theorem', 'tools'],
-  queryFn: async () => {
-    const { tools } = await theorem().tools.list()
+  queryFn: async ({ signal }) => {
+    const { tools } = await theorem().tools.list({
+      abortSignal: signal,
+      timeoutInSeconds: 10,
+      maxRetries: 0,
+    })
     return tools
       .map((tool): NativeTool => ({
         name: tool.name,

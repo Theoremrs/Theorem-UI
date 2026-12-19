@@ -8,11 +8,6 @@ import { Suspense, lazy, useCallback } from 'react'
 import type React from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { ProjectHome } from '@/components/projects/project-home'
-import {
-  ModePageView,
-  PageStatus,
-  PageView,
-} from '@/components/pages/page-view'
 import { resolvePageMode } from '@/lib/modules/templates'
 import { useShell } from './shell-state'
 
@@ -50,6 +45,21 @@ const IndexMode = lazy(() =>
 const NotesView = lazy(() =>
   import('@/components/notes/notes-view').then((module) => ({
     default: module.NotesView,
+  })),
+)
+const ModePageView = lazy(() =>
+  import('@/components/pages/page-view').then((module) => ({
+    default: module.ModePageView,
+  })),
+)
+const PageStatus = lazy(() =>
+  import('@/components/pages/page-view').then((module) => ({
+    default: module.PageStatus,
+  })),
+)
+const PageView = lazy(() =>
+  import('@/components/pages/page-view').then((module) => ({
+    default: module.PageView,
   })),
 )
 

@@ -15,7 +15,6 @@ import type { Node as AcornNode } from 'acorn'
 import { simple } from 'acorn-walk'
 import MagicString from 'magic-string'
 import type * as Esbuild from 'esbuild-wasm'
-import { bundleNotebookRuntime } from '@/lib/blocks/export'
 import { hostedAppDocument } from '@/lib/blocks/hosted-app'
 import { chartTheme } from '@/lib/blocks/sandbox/theme'
 import type { ThemeState } from '@/lib/blocks/sandbox/theme'
@@ -157,7 +156,8 @@ const INLINE_STYLE = '<style>html{background:transparent}body{padding:0}</style>
 /** Runtimes bundled in this page, by the modules they carry. */
 const runtimes = new Map<string, Promise<string>>()
 
-function runtimeFor(imports: Array<string>, esbuild?: Bundler) {
+async function runtimeFor(imports: Array<string>, esbuild?: Bundler) {
+  const { bundleNotebookRuntime } = await import('@/lib/blocks/export')
   if (esbuild) return bundleNotebookRuntime(esbuild, imports)
   const key = imports.join('\n')
   let runtime = runtimes.get(key)

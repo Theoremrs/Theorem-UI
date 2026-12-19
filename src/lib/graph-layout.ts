@@ -1,5 +1,4 @@
 // SOURCING: elkjs (elk.bundled: layered with its orthogonal edge router, mrtree, stress; compound nodes laid out with hierarchyHandling INCLUDE_CHILDREN; json.edgeCoords ROOT so every route is in the graph's own coordinates), the one layout engine for the node graphs drawn on React Flow: programs (lib/program/flow), plans (lib/theorem/plans) and the session graph (lib/theorem/session-graph-layout) each keep a policy here. ELK only proposes places; `arrange` decides which nodes may move, so what is on screen stays put (docs/plans/projects-sidebar-and-session-graph.md §9, Layout stability). The rounded corners of a route are React Flow's smooth step bend (@xyflow/system getSmoothStepPath: a quadratic curve through each corner), over a route with any number of bends.
-import ELK from 'elkjs/lib/elk.bundled.js'
 import type { ElkNode } from 'elkjs/lib/elk-api'
 
 export type Point = { x: number; y: number }
@@ -113,7 +112,13 @@ function options(policy: LayoutPolicy, grouped: boolean) {
 
 const isGroup = (node: LayoutNode): node is LayoutGroup => 'members' in node
 
-const elk = new ELK()
+let elkPromise:
+  | Promise<InstanceType<typeof import('elkjs/lib/elk.bundled.js').default>>
+  | undefined
+const getElk = () =>
+  (elkPromise ??= import('elkjs/lib/elk.bundled.js').then(
+    ({ default: ELK }) => new ELK(),
+  ))
 
 /**
  * ELK's layout of the whole graph, in the order given. Edges whose ends are
@@ -161,7 +166,7 @@ export async function layout(
         targets: [edge.target],
       })),
   }
-  const laid = await elk.layout(input)
+  const laid = await (await getElk()).layout(input)
   const grouping = new Set(graph.nodes.filter(isGroup).map((node) => node.id))
   const positions: Record<string, Point> = {}
   const groups: Record<string, Box> = {}

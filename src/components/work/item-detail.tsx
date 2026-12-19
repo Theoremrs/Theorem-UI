@@ -3,7 +3,6 @@ import { format, parseISO } from 'date-fns'
 import { Suspense, lazy, useContext, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useHotkeys } from '@tanstack/react-hotkeys'
-import { MarkdownDocument } from '@/components/artifacts/artifact-renderers'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -34,6 +33,12 @@ import {
 import { useWorkSource } from './source'
 import { describeEvent } from './timeline'
 import type { TimelineEvent, TimelineEventType, WorkItem } from './contract'
+
+const MarkdownDocument = lazy(() =>
+  import('@/components/artifacts/artifact-renderers').then((m) => ({
+    default: m.MarkdownDocument,
+  })),
+)
 
 // Crepe is large and only wanted once someone edits a description.
 const MarkdownBlocks = lazy(() =>
@@ -342,7 +347,9 @@ function Body({ item }: { item: WorkItem }) {
   return (
     <div className="group/body relative">
       {body ? (
-        <MarkdownDocument content={body} className="text-sm leading-6" />
+        <Suspense fallback={null}>
+          <MarkdownDocument content={body} className="text-sm leading-6" />
+        </Suspense>
       ) : (
         dim('No description.')
       )}
@@ -389,10 +396,12 @@ function Entry({ event }: { event: TimelineEvent }) {
             <RelativeTime iso={event.createdAt} className="text-ink-faint" />
           </div>
           <div className="px-3 py-2">
-            <MarkdownDocument
-              content={event.bodyMarkdown ?? ''}
-              className="text-sm leading-6"
-            />
+            <Suspense fallback={null}>
+              <MarkdownDocument
+                content={event.bodyMarkdown ?? ''}
+                className="text-sm leading-6"
+              />
+            </Suspense>
           </div>
         </div>
       </li>

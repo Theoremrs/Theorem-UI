@@ -4,7 +4,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, SVGProps } from 'react'
-import { create } from 'zustand'
 import {
   CommandPalette as PaletteSurface,
   paletteMatches,
@@ -34,7 +33,10 @@ import { cn } from '@/lib/utils'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
 import { useAgentProfileDialog } from '@/components/agent/agent-profile-dialog'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
+import { useCommandPalette } from './command-palette-store'
 import { useShell } from './shell-state'
+
+export { useCommandPalette }
 import {
   displayKey,
   useBoundCommands,
@@ -69,31 +71,6 @@ type Entry = {
 }
 
 type Group = { label: string; items: Entry[] }
-
-export const useCommandPalette = create<{
-  open: boolean
-  /** What had focus when the palette opened, so a command can hand focus back to it. */
-  origin: HTMLElement | null
-  /** A command's step that waits until the dialog has closed. */
-  afterClose: (() => void) | null
-  setOpen: (open: boolean) => void
-}>()((set) => ({
-  open: false,
-  origin: null,
-  afterClose: null,
-  setOpen: (open) =>
-    set(
-      open
-        ? {
-            open,
-            origin:
-              document.activeElement instanceof HTMLElement
-                ? document.activeElement
-                : null,
-          }
-        : { open },
-    ),
-}))
 
 /** ⌘K or Ctrl+K anywhere opens the palette. */
 function useHotkey() {

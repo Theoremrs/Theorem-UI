@@ -4,7 +4,6 @@ import { Suspense, lazy, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { kindLabel } from '@/components/artifacts/artifact-model'
 import { fillsPanel } from '@/components/artifacts/artifact-registry'
-import { ArtifactView } from '@/components/artifacts/artifact-renderers'
 import { useArtifactView } from '@/components/artifacts/artifact-view'
 import { useDocumentArtifact } from '@/components/artifacts/saved-artifact'
 import { SpacePreview } from '@/components/canvas/space-preview'
@@ -35,6 +34,10 @@ const PdfPanel = lazy(async () => ({
 }))
 const PdfCard = lazy(async () => ({
   default: (await import('@/components/handlers/pdf/pdf-handler')).PdfCard,
+}))
+const ArtifactView = lazy(async () => ({
+  default: (await import('@/components/artifacts/artifact-renderers'))
+    .ArtifactView,
 }))
 
 /** What blocks with their own controls mark, so the editor leaves their events alone. */
@@ -274,7 +277,9 @@ function SavedArtifactBlock({
             fills && (fill ? 'flex-1' : 'h-112'),
           )}
         >
-          <ArtifactView artifact={artifact} distance="interactive" latest />
+          <Suspense fallback={null}>
+            <ArtifactView artifact={artifact} distance="interactive" latest />
+          </Suspense>
         </div>
       )}
     </div>

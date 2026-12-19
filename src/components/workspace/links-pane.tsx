@@ -16,8 +16,6 @@ import {
 import type { Theorem } from '@theoremharness/sdk'
 import { countBy, groupBy, uniqBy } from 'lodash-es'
 import { basename, dirname, extname } from 'pathe'
-import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { Icon } from '@/components/icons'
 import { followWikiLink } from '@/components/handlers/markdown/views'
@@ -30,19 +28,7 @@ import { cn } from '@/lib/utils'
 import { parseNote } from '#/server/desktop/workspace/markdown'
 import { openSearch } from './search-dialog'
 
-/** Whether file panels show their links aside. */
-export const useLinksAside = create<{ open: boolean; toggle: () => void }>()(
-  persist(
-    (set) => ({
-      open: false,
-      toggle: () => set((s) => ({ open: !s.open })),
-    }),
-    {
-      name: 'theorem-links-aside',
-      partialize: ({ open }) => ({ open }),
-    },
-  ),
-)
+export { useLinksAside } from './links-aside-store'
 
 const titleOf = (path: string) => basename(path, extname(path))
 

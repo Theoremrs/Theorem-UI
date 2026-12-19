@@ -14,7 +14,7 @@ const real = {
   connectEnvironment: realConnect.connectEnvironment,
   connectTerminalHost: realConnect.connectTerminalHost,
 }
-const fake = {
+const fake: typeof real = {
   bootstrap: async () =>
     ({ ...signedIn, csrfToken: 'token' }) as unknown as Theorem.Bootstrap,
   connectEnvironment: (projectId: string) =>
@@ -34,10 +34,12 @@ mock.module('@/lib/theorem/client', () => ({
 }))
 mock.module('./environment/connect', () => ({
   ...realConnect,
-  connectEnvironment: (projectId: string) => use.connectEnvironment(projectId),
+  connectEnvironment: (
+    ...args: Parameters<typeof real.connectEnvironment>
+  ) => use.connectEnvironment(...args),
   connectTerminalHost: (
-    environment: Parameters<typeof real.connectTerminalHost>[0],
-  ) => use.connectTerminalHost(environment),
+    ...args: Parameters<typeof real.connectTerminalHost>
+  ) => use.connectTerminalHost(...args),
 }))
 
 const { acquireWorkspaceRuntime } = await import('./workspace-runtime')

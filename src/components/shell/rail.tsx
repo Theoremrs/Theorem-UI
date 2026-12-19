@@ -26,7 +26,7 @@ import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass
 import type { LiquidEdges } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { Button } from '@/components/ui/button'
 import { ThemeToggle } from '@/components/settings/theme-toggle'
-import { KitPerch } from '@/components/kit/kit-stage'
+import { KitPerch } from '@/components/kit/kit-perch'
 import { useSurfaceMaterial } from '@/lib/appearance'
 import { signOut, useSignInConfigured } from '@/lib/theorem/sign-in'
 import { useWorkspaces } from '@/lib/workspace/workspaces'
@@ -46,13 +46,13 @@ import { useShell } from './shell-state'
 import { ChromeMenuPopup, menuItem } from './chrome-menu'
 
 import { Link } from '@tanstack/react-router'
-import { useCommandPalette } from './command-palette'
+import { useCommandPalette } from './command-palette-store'
 import { formatForDisplay } from '@tanstack/react-hotkeys'
 import {
   currentChord,
   useSearchChord,
   useSearchEverywhere,
-} from '@/components/code/search-everywhere'
+} from '@/components/code/search-everywhere-store'
 import { WORKBENCH_LABEL } from '@/components/workbench/label'
 import { useWorkspaceOrigin } from '@/lib/workbench/command-binding'
 

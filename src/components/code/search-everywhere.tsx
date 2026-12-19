@@ -6,8 +6,6 @@ import {
 } from '@tanstack/react-hotkeys'
 import type { RegisterableHotkey } from '@tanstack/react-hotkeys'
 import { useEffect, useMemo, useState } from 'react'
-import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
 import { usePreparedIntelligence } from '@/components/code/prepared-evidence'
 import {
   Command,
@@ -39,32 +37,19 @@ import { textProvider } from '@/lib/workbench/search/providers'
 import type { Search } from '@/lib/workbench/search/search'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 
-/** The chord that opens Search Everywhere until the person remaps it. ⌘K is the command palette's. */
-export const DEFAULT_SEARCH_CHORD = 'Mod+Shift+E'
+import {
+  currentChord,
+  DEFAULT_SEARCH_CHORD,
+  useSearchChord,
+  useSearchEverywhere,
+} from './search-everywhere-store'
 
-export const useSearchEverywhere = create<{
-  open: boolean
-  setOpen: (open: boolean) => void
-}>()((set) => ({ open: false, setOpen: (open) => set({ open }) }))
-
-/** The remapped chord, per device; `null` unbinds it (the rail entry still opens the picker). */
-export const useSearchChord = create<{
-  chord: string | null | undefined
-  rebind: (chord: string | null) => void
-  reset: () => void
-}>()(
-  persist(
-    (set) => ({
-      chord: undefined,
-      rebind: (chord) => set({ chord }),
-      reset: () => set({ chord: undefined }),
-    }),
-    { name: 'theorem-ui:search-everywhere-chord' },
-  ),
-)
-
-export const currentChord = (chord: string | null | undefined) =>
-  chord === undefined ? DEFAULT_SEARCH_CHORD : chord
+export {
+  currentChord,
+  DEFAULT_SEARCH_CHORD,
+  useSearchChord,
+  useSearchEverywhere,
+}
 
 /** Binds the chord while /code is shown. */
 export function SearchEverywhereChord() {

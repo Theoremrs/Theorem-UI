@@ -5,7 +5,7 @@ import { sendRunInput } from '@/lib/theorem/run-input-runtime'
 import { inputReceipt } from '@/lib/theorem/run-input'
 import type { InputReceipt } from '@/lib/theorem/run-input'
 import { observeRunInput, useRunInputs } from '@/lib/theorem/run-input-store'
-import { runIdOf } from '../conversation/transcript'
+import { runIdOf } from '../conversation/run-id'
 import { noticeText, useSessionNotices } from './sessions'
 import type { SessionNotice } from './sessions'
 

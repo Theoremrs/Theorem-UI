@@ -12,12 +12,10 @@ import type {
   MarkdownTextPrimitiveProps,
   SyntaxHighlighterProps,
 } from '@assistant-ui/react-markdown'
-import { memo, useMemo, useRef } from 'react'
+import { Suspense, lazy, memo, useMemo, useRef } from 'react'
 import type { FC } from 'react'
 import type { TextMessagePartProps } from '@assistant-ui/react'
 
-import { MermaidDiagram } from '@/components/assistant-ui/elements/mermaid-diagram.aui'
-import { SyntaxHighlighter } from '@/components/assistant-ui/elements/shiki-highlighter.aui'
 import { bareDrawing } from '@/components/assistant-ui/elements/surfaces'
 import {
   InlineCode,
@@ -50,10 +48,34 @@ const useShallowStable = <T extends Record<string, unknown> | undefined>(
   return ref.current
 }
 
+const LazyMermaidDiagram = lazy(() =>
+  import('@/components/assistant-ui/elements/mermaid-diagram.aui').then((m) => ({
+    default: m.MermaidDiagram,
+  })),
+)
+
+const LazySyntaxHighlighter = lazy(() =>
+  import('@/components/assistant-ui/elements/shiki-highlighter.aui').then((m) => ({
+    default: m.SyntaxHighlighter,
+  })),
+)
+
+const SyntaxHighlighter: FC<SyntaxHighlighterProps> = (props) => (
+  <Suspense
+    fallback={
+      <pre className="overflow-x-auto p-4 font-mono text-xs">{props.code}</pre>
+    }
+  >
+    <LazySyntaxHighlighter {...props} />
+  </Suspense>
+)
+
 /** A fenced mermaid block is the drawing alone, in line with the reply's text;
  * the document rhythm spaces it. */
 const MermaidFence: FC<SyntaxHighlighterProps> = (props) => (
-  <MermaidDiagram {...props} className={bareDrawing} />
+  <Suspense fallback={null}>
+    <LazyMermaidDiagram {...props} className={bareDrawing} />
+  </Suspense>
 )
 
 // Fenced mermaid blocks render as diagrams with no header, box or fill; every

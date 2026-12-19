@@ -5,7 +5,10 @@
 // btoa/atob over the bytes.
 import { LoroDoc } from 'loro-crdt/base64'
 import type { WorkspaceId } from '@/lib/workspace/types'
+import { fromBase64, toBase64 } from './base64'
 import type { StateCollections } from './bridge'
+
+export { fromBase64, toBase64 }
 
 /** How a replica reaches the workspace's copy of the state document. */
 export interface StateTransport {
@@ -131,17 +134,6 @@ export class StateReplica implements StateCollections {
     for (const stop of this.stop.splice(0)) stop()
     this.listeners.clear()
   }
-}
-
-export function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000)
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(binary)
-}
-
-export function fromBase64(text: string): Uint8Array {
-  return Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
 }
 
 /** The transport over the local server's `state` and `state-events` routes. */

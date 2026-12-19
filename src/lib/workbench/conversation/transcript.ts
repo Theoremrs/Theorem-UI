@@ -15,6 +15,9 @@ import {
   toolOutput,
 } from '@/components/terminal/terminal-code'
 import type { DiffLine, Open } from '@/components/terminal/terminal-code'
+import { runIdOf } from './run-id'
+
+export { runIdOf }
 
 /** A tool result is cut at this many characters so one huge output cannot stall a frame (R41). */
 export const RESULT_LIMIT = 64 * 1024
@@ -130,11 +133,6 @@ function resultText(result: unknown): { text: string; truncated: boolean } {
   return full.length > RESULT_LIMIT
     ? { text: full.slice(0, RESULT_LIMIT), truncated: true }
     : { text: full, truncated: false }
-}
-
-/** The run id a message carries in its custom metadata, which is how a pending approval finds its run. */
-export function runIdOf(message: ThreadMessage): string | undefined {
-  return text(record(message.metadata.custom).theoremRunId)
 }
 
 /** The transcript the workbench draws, read from the runtime's messages. */

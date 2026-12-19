@@ -15,14 +15,12 @@ import { SignInReturn } from '@/components/connections/sign-in-return'
 import { MotionRoot } from '@/components/motion'
 import { getDesktopHost, isDesktopDocument } from '@/lib/desktop/host'
 import { reportUnsaved } from '@/lib/desktop/unsaved'
-import { registerLiveBlocks } from '@/lib/blocks'
 import { registerBuiltinHandlers } from '@/lib/handlers/builtins'
 import { appearanceScript } from '@/lib/appearance'
 import appCss from '../styles.css?url'
 
 // Every view that shows a workspace file asks the registry which handler opens it.
 registerBuiltinHandlers()
-registerLiveBlocks()
 
 interface RouterContext {
   queryClient: QueryClient
@@ -73,6 +71,14 @@ function RootDocument({ children }: { children: ReactNode }) {
   // The paper surfaces' grain, baked once and shared (lib/paper-texture.ts).
   useEffect(() => {
     void import('@/lib/paper-texture').then(({ applyPaperTexture }) => applyPaperTexture())
+  }, [])
+  // Live block handlers serve workspace files, not the chat composer: they
+  // register once startup has settled (RW02 B05).
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void import('@/lib/blocks').then(({ registerLiveBlocks }) => registerLiveBlocks())
+    }, 2500)
+    return () => window.clearTimeout(timer)
   }, [])
   return (
     // next-themes sets the .dark class and appearanceScript sets data-palette before paint, so the server markup differs by design.

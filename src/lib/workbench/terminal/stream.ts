@@ -22,6 +22,8 @@ export interface TerminalStreamTransport {
   canPipeline: () => boolean
   /** True when the persistent channel is open (even if momentarily at window capacity). */
   isOpen: () => boolean
+  /** Enable and connect the persistent channel once workspace open has succeeded (`RW02` `B02`). */
+  enable?: () => void
   input: (
     request: StreamInputRequest & InputBody & WriteClaim,
   ) => Promise<InputReply>
@@ -78,6 +80,11 @@ export interface TerminalStreamOptions {
   maxInFlightBytes?: number
   /** Initial output flow-control window advertised on connect. */
   initialCreditBytes?: number
+  /**
+   * When false, suppresses WebSocket creation until `enable()` is called after a verified
+   * successful workspace open (`RW02` `B02`). Defaults to `true` for direct transport tests.
+   */
+  autoConnect?: boolean
 }
 
 const DEFAULT_MAX_IN_FLIGHT = 16
@@ -104,6 +111,7 @@ export function createTerminalStream(
   let seq = 0
   let inFlightBytes = 0
   let closed = false
+  let enabled = options.autoConnect ?? true
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
   let backoffMs = 500
   const pending = new Map<number, PendingEntry>()
@@ -120,7 +128,7 @@ export function createTerminalStream(
   }
 
   const scheduleReconnect = () => {
-    if (closed || reconnectTimer !== undefined) return
+    if (closed || !enabled || reconnectTimer !== undefined) return
     const delay = backoffMs
     backoffMs = Math.min(backoffMs * 2, 10_000)
     reconnectTimer = setTimeout(() => {
@@ -130,7 +138,7 @@ export function createTerminalStream(
   }
 
   const connect = () => {
-    if (closed || socket) return
+    if (closed || !enabled || socket) return
     if (typeof window === 'undefined' && !options.socketFactory) return
     const Ctor = options.socketFactory
       ? undefined
@@ -222,9 +230,11 @@ export function createTerminalStream(
     }
   }
 
-  // Open eagerly once constructed in a browser environment so the first keystroke
-  // can ride the persistent channel without waiting for an upgrade handshake.
-  connect()
+  // Open eagerly only when autoConnect is enabled; `connectTerminalHost` sets `autoConnect: false`
+  // and calls `enable()` strictly after `environment.availability.status === 'available'` (`B02`).
+  if (enabled) {
+    connect()
+  }
 
   const isOpen = () =>
     !closed && ready && socket !== undefined && socket.readyState === 1
@@ -264,6 +274,11 @@ export function createTerminalStream(
   return {
     canPipeline,
     isOpen,
+    enable() {
+      if (closed) return
+      enabled = true
+      connect()
+    },
     input(request) {
       const byteCost =
         'bytes' in request ? request.bytes.length : request.bytes_base64.length

@@ -12,16 +12,10 @@ import { MutationObserver, QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { ObservableForm } from '@/lib/notebooks/forms'
 import type { ObservableNotebook } from '@/lib/notebooks/forms'
-import { appDocumentFor } from '@/lib/theorem/apps'
 import type { AppSnapshot } from '@/lib/theorem/apps'
 import { hasStatus, mutate, theorem } from '@/lib/theorem/client'
-import { MAX_RUN_MS, inspectApp } from './app-inspect'
-import type { AppInspection } from './app-inspect'
+import type { AppInspection, inspectApp } from './app-inspect'
 import { canonicalJson, digestBytes } from './artifact-runtime'
-import {
-  libraryDeclarations,
-  theoremAppDeclarations,
-} from './check/theorem-app.generated'
 import { runningApp, runningApps } from './running-apps'
 import { call } from './sandbox/protocol'
 import type {
@@ -41,6 +35,8 @@ export const BRIDGE_LIBRARY = 'window.theorem'
 
 /** The largest App a check is given, as the server allows one to be. */
 const MAX_HTML = 1024 * 1024
+/** Matches MAX_RUN_MS in ./app-inspect without eagerly pulling in the App compiler closure on chat startup. */
+const MAX_RUN_MS = 5000
 
 /**
  * The operations every turn declares so the agent can reach the page's
@@ -167,14 +163,6 @@ export const APP_OPERATIONS = [
   },
 ] as const
 
-/** A library's declaration files as the App check reads them, by file name. */
-const declarationsOf = (library: string): Record<string, string> | undefined =>
-  library === BRIDGE_LIBRARY
-    ? theoremAppDeclarations
-    : Object.hasOwn(libraryDeclarations, library)
-      ? libraryDeclarations[library]
-      : undefined
-
 /** What `app.check` with `library` answers: the library's files, its identity, and the text asked for. */
 export interface AppLibraryRead {
   library: string
@@ -193,7 +181,17 @@ export async function readAppLibrary(
   library: string,
   file = 'index.d.ts',
 ): Promise<AppLibraryRead | { missing: string }> {
-  const files = declarationsOf(library)
+  // A library's declaration files as the App check reads them, by file name;
+  // loaded on first read, not on chat startup (RW02 B05).
+  const { libraryDeclarations, theoremAppDeclarations } = await import(
+    './check/theorem-app.generated'
+  )
+  const files: Record<string, string> | undefined =
+    library === BRIDGE_LIBRARY
+      ? theoremAppDeclarations
+      : Object.hasOwn(libraryDeclarations, library)
+        ? libraryDeclarations[library]
+        : undefined
   if (!files)
     return {
       missing: `There is no library ${library}; there are ${[BRIDGE_LIBRARY, ...Object.keys(libraryDeclarations)].join(', ')}.`,
@@ -331,9 +329,10 @@ export interface AppOperationHost {
 }
 
 const pageHost: AppOperationHost = {
-  inspect: inspectApp,
+  inspect: async (...args) => (await import('./app-inspect')).inspectApp(...args),
   running: { app: runningApp, list: runningApps },
-  load: (documentId) => appDocumentFor(documentId).load(),
+  load: async (documentId) =>
+    (await import('@/lib/theorem/apps')).appDocumentFor(documentId).load(),
   // Loaded only when a notebook is checked: the notebook runtime is large.
   notebookPage: async (notebook) => {
     const [{ observablePage }, { resolvedTheme }] = await Promise.all([

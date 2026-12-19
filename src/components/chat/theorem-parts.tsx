@@ -7,8 +7,6 @@
 // gives the artifact tools a pending card while they run. Delegated work has
 // its own cards in delegation-parts.
 import { useAui, useAuiState, useAssistantDataUI } from '@assistant-ui/react'
-import { renderGenerativeUI } from '@assistant-ui/generative-ui/react'
-import { styledGenerativeUILibrary } from '@/components/assistant-ui/elements/generative-ui'
 import {
   a2uiActionMessage,
   openUrlOf,
@@ -23,11 +21,10 @@ import type {
   DataMessagePartComponent,
   ToolCallMessagePartComponent,
 } from '@assistant-ui/react'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import type { FC, ReactNode } from 'react'
 import { ApprovalCard } from '@/components/assistant-ui/elements/approval-card'
 import type { ApprovalState } from '@/components/assistant-ui/elements/approval-card'
-import { CodeFile } from '@/components/assistant-ui/elements/code-file'
 import {
   Collapsible,
   CollapsiblePanel,
@@ -46,36 +43,105 @@ import {
   ARTIFACT_PART,
   readArtifact,
 } from '@/components/artifacts/artifact-model'
-import { ArtifactMessage } from '@/components/artifacts/artifact-message'
-import { DELEGATION_RENDERERS } from '@/components/chat/delegation-parts'
 import { ContextManifestPart } from '@/components/crm/context-manifest-part'
 import { SkillLoadPart } from '@/components/chat/skill-load-part'
 import {
   RecordChangeOutcomePart,
   RecordChangeProposalPart,
 } from '@/components/crm/record-change-proposal-part'
-import { ProgramPart } from '@/components/chat/program-part'
 import { ModelRequests } from '@/components/chat/model-requests'
 import { CompletionFooter } from '@/components/chat/run-footer'
 import { UserMarkdown } from '@/components/chat/user-markdown'
-import { ReviewAnswerCard } from '@/components/review/review-card'
-import { PlanToolCall } from '@/components/chat/plan-graph'
 import { useRevealFile } from '@/components/ide/follow'
-import { openOf, pathOf } from '@/components/terminal/terminal-code'
+import { openOf, pathOf } from '@/components/terminal/terminal-open'
+import type { Open } from '@/components/terminal/terminal-open'
 import {
-  CommandTerminal,
   readCommand,
   readHostCommand,
-} from '@/components/terminal/command-terminal'
+} from '@/components/terminal/command-read'
 import {
   readHostCommandBinding,
   readToolCommandBinding,
 } from '@/lib/workbench/command-binding'
 import { useShell } from '@/components/shell/shell-state'
-import type { Open } from '@/components/terminal/terminal-code'
 import { readScene, SCENE_PART } from '@/components/chat/scene-model'
-import { SceneInReply } from '@/components/chat/scene-part'
 import { Icon } from '@/components/icons'
+
+const CommandTerminal = lazy(() =>
+  import('@/components/terminal/command-terminal').then((module) => ({
+    default: module.CommandTerminal,
+  })),
+)
+
+const PlanToolCall = lazy(() =>
+  import('@/components/chat/plan-graph').then((module) => ({
+    default: module.PlanToolCall,
+  })),
+)
+
+const LazyProgramPart = lazy(() =>
+  import('@/components/chat/program-part').then((module) => ({
+    default: module.ProgramPart,
+  })),
+)
+
+const PresentTrees = lazy(() =>
+  import('@/components/chat/present-trees').then((module) => ({
+    default: module.PresentTrees,
+  })),
+)
+
+const CodeFile = lazy(() =>
+  import('@/components/assistant-ui/elements/code-file').then((module) => ({
+    default: module.CodeFile,
+  })),
+)
+
+const ProgramPart: DataMessagePartComponent = (props) => (
+  <Suspense fallback={null}>
+    <LazyProgramPart {...props} />
+  </Suspense>
+)
+
+const makeLazyDelegationRenderer = (
+  name: 'theorem-delegation' | 'theorem-review' | 'theorem-intent',
+): DataMessagePartComponent => {
+  const LazyCard = lazy(() =>
+    import('@/components/chat/delegation-parts').then((module) => {
+      const found = module.DELEGATION_RENDERERS.find(([n]) => n === name)
+      return { default: found![1] }
+    }),
+  )
+  return (props) => (
+    <Suspense fallback={null}>
+      <LazyCard {...props} />
+    </Suspense>
+  )
+}
+
+const DELEGATION_RENDERERS: Array<[string, DataMessagePartComponent]> = [
+  ['theorem-delegation', makeLazyDelegationRenderer('theorem-delegation')],
+  ['theorem-review', makeLazyDelegationRenderer('theorem-review')],
+  ['theorem-intent', makeLazyDelegationRenderer('theorem-intent')],
+]
+
+const ArtifactMessage = lazy(() =>
+  import('@/components/artifacts/artifact-message').then((module) => ({
+    default: module.ArtifactMessage,
+  })),
+)
+
+const SceneInReply = lazy(() =>
+  import('@/components/chat/scene-part').then((module) => ({
+    default: module.SceneInReply,
+  })),
+)
+
+const ReviewAnswerCard = lazy(() =>
+  import('@/components/review/review-card').then((module) => ({
+    default: module.ReviewAnswerCard,
+  })),
+)
 import {
   Trace,
   TraceCollapsible,
@@ -121,10 +187,12 @@ function str(value: unknown): string | undefined {
 const ArtifactPart: DataMessagePartComponent = ({ data }) => {
   const artifact = readArtifact(data)
   return artifact ? (
-    <ArtifactMessage
-      key={`${artifact.artifactId}:${artifact.rendererId}:${artifact.documentId ?? ''}`}
-      artifact={artifact}
-    />
+    <Suspense fallback={null}>
+      <ArtifactMessage
+        key={`${artifact.artifactId}:${artifact.rendererId}:${artifact.documentId ?? ''}`}
+        artifact={artifact}
+      />
+    </Suspense>
   ) : (
     <PartNotice name="theorem-artifact" />
   )
@@ -363,7 +431,11 @@ const HostCallPart: DataMessagePartComponent = ({ data }) => {
       threadId,
       projectId,
     })
-    return <CommandTerminal {...command} state={state} binding={binding} />
+    return (
+      <Suspense fallback={null}>
+        <CommandTerminal {...command} state={state} binding={binding} />
+      </Suspense>
+    )
   }
   if (!ARTIFACT_TOOLS.has(name)) return null
   if (state === 'running') return <ArtifactPendingCard toolName={name} />
@@ -560,17 +632,9 @@ const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
       data-slot="theorem-present"
       className="aui-p-present my-2 flex flex-col gap-3"
     >
-      {trees.map(({ key, tree }) => (
-        <Fragment key={key}>
-          {/* The part arrives once Theorem has admitted the call, so its tree is
-              whole while the call waits on its receipt, and a View must mount
-              to answer it. */}
-          {renderGenerativeUI(tree, styledGenerativeUILibrary, {
-            status: 'done',
-            dispatch,
-          })}
-        </Fragment>
-      ))}
+      <Suspense fallback={null}>
+        <PresentTrees trees={trees} dispatch={dispatch} />
+      </Suspense>
     </div>
   )
 }
@@ -772,7 +836,12 @@ function BoundCommandToolCall({
 /** ToolFallback slot: artifact tools, plans, Theorem approvals, commands, then the generic tool card. */
 export const TheoremToolCall: ToolCallMessagePartComponent = (props) => {
   if (ARTIFACT_TOOLS.has(props.toolName)) return <ArtifactToolCall {...props} />
-  if (props.toolName === DRAFT_PLAN) return <PlanToolCall {...props} />
+  if (props.toolName === DRAFT_PLAN)
+    return (
+      <Suspense fallback={null}>
+        <PlanToolCall {...props} />
+      </Suspense>
+    )
   const approval = readApproval(props)
   if (approval && props.result === undefined)
     return <TheoremApprovalCard approval={approval} argsText={props.argsText} />
@@ -795,13 +864,15 @@ export const TheoremToolCall: ToolCallMessagePartComponent = (props) => {
 
 /** What a call returned, as the reply's own code block: its header, copy and palette. */
 const ToolOutput: FC<{ text: string }> = ({ text }) => (
-  <CodeFile
-    code={text}
-    title="output"
-    lineNumbers={false}
-    className="my-0"
-    viewportClassName="max-h-60 overflow-y-auto"
-  />
+  <Suspense fallback={<pre className="my-0 max-h-60 overflow-y-auto p-3 font-mono text-xs">{text}</pre>}>
+    <CodeFile
+      code={text}
+      title="output"
+      lineNumbers={false}
+      className="my-0"
+      viewportClassName="max-h-60 overflow-y-auto"
+    />
+  </Suspense>
 )
 
 const LIVE_STATUSES = new Set([
@@ -1251,7 +1322,11 @@ const UserInputPart: DataMessagePartComponent = ({ data }) => {
 const ScenePart: DataMessagePartComponent = ({ data }) => {
   const scene = readScene(data)
   if (!scene) return <PartNotice name={SCENE_PART} />
-  return <SceneInReply scene={scene} />
+  return (
+    <Suspense fallback={null}>
+      <SceneInReply scene={scene} />
+    </Suspense>
+  )
 }
 
 /** Inspector-only or figure-only parts: retained inert, never drawn in the transcript. */
@@ -1293,7 +1368,11 @@ function guarded(
 /** The answer's message carries which review it answered, so its card can reopen it. */
 const ReviewAnswerPart: DataMessagePartComponent = ({ data }) => {
   const reviewId = str(object(data).reviewId)
-  return reviewId ? <ReviewAnswerCard reviewId={reviewId} /> : null
+  return reviewId ? (
+    <Suspense fallback={null}>
+      <ReviewAnswerCard reviewId={reviewId} />
+    </Suspense>
+  ) : null
 }
 
 const RENDERERS = (
