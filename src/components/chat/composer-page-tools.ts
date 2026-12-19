@@ -259,7 +259,9 @@ function composerTool(
       for (const stop of this.listeners.splice(0)) stop()
       this.code?.destroy()
       this.code = null
-      this.element.remove()
+      // Editor.js owns the tool root. Removing it separately during a
+      // block replacement makes its observer look for a nonexistent new
+      // root in that mutation and breaks subsequent input notifications.
     }
 
     // ------------------------------------------------------------- the surface

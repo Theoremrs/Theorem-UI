@@ -43,8 +43,9 @@ try {
   const page = await context.newPage()
   const pageErrors = []
   page.on('pageerror', (error) => {
+    if (!pageErrors.includes(error.message))
+      console.error(error.stack ?? error.message)
     pageErrors.push(error.message)
-    console.error(error.message)
   })
   await page.goto(profile ? `${served.url}?composer=engine` : served.url)
   const input = page.getByRole('textbox', { name: 'Message input' })

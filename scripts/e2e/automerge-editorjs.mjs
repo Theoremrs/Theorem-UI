@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import * as A from '@automerge/automerge'
 import {
@@ -55,7 +56,7 @@ const refusedResponses = []
 /** The browser peer's Automerge wasm load, one per page load: initialised before, after, and from where. */
 const wasmLoads = []
 const WASM_PATH = '/automerge.wasm'
-const repoRoot = new URL('../..', import.meta.url).pathname
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const automergeSlim = Bun.resolveSync('@automerge/automerge/slim', repoRoot)
 const automergeWasm = Bun.resolveSync('@automerge/automerge/automerge.wasm', repoRoot)
 /** Each browser peer's counters, one per page load. */
@@ -135,7 +136,7 @@ try {
   // -------------------------------------------------------------- harness
 
   const built = await Bun.build({
-    entrypoints: [new URL('./automerge-editorjs/harness.ts', import.meta.url).pathname],
+    entrypoints: [fileURLToPath(new URL('./automerge-editorjs/harness.ts', import.meta.url))],
     target: 'browser',
     format: 'esm',
     plugins: [
