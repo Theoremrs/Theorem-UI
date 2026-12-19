@@ -327,14 +327,21 @@ impl Picker {
         }
     }
 
-    /// The commands with every word of the filter in their title.
+    /// The commands with every word of the filter in their title. One named in
+    /// full comes first even when it cannot be done now: Enter on "save" then
+    /// says why, and does not start "Save layout as" in its place.
     fn shown_commands(&self) -> impl Iterator<Item = &PickerRow> {
-        let needle = self.filter.to_lowercase();
-        let words: Vec<String> = needle.split_whitespace().map(str::to_owned).collect();
-        self.commands.iter().filter(move |r| {
-            let title = r.title.to_lowercase();
-            words.iter().all(|w| title.contains(w.as_str()))
-        })
+        let needle = self.filter.trim().to_lowercase();
+        let words: Vec<&str> = needle.split_whitespace().collect();
+        let (named, others): (Vec<_>, Vec<_>) = self
+            .commands
+            .iter()
+            .filter(|r| {
+                let title = r.title.to_lowercase();
+                words.iter().all(|w| title.contains(w))
+            })
+            .partition(|r| r.title.to_lowercase() == needle);
+        named.into_iter().chain(others)
     }
 
     /// The text the rows are narrowed by.

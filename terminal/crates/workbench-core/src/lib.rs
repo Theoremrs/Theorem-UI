@@ -15,6 +15,7 @@ mod commands;
 pub mod completion;
 pub mod draft;
 pub mod effect;
+pub mod external;
 pub mod factory;
 pub mod geometry;
 pub mod host;
@@ -45,6 +46,7 @@ pub use arrangement::{ArrangementInfo, ArrangementMsg, ArrangementNotice};
 pub use completion::{Completion, CompletionPayload, Outcome};
 pub use draft::{DraftAttachment, DraftAttachmentState, ModelChoice, SourceReference};
 pub use effect::{Effect, EffectBody, EffectKind, Owner};
+pub use external::{ExternalProgram, ExternalRequest};
 pub use factory::{OPENER_DEFAULT, OPENER_SPECIFIC, Opener, PanelFactories};
 pub use host::{
     HostMessage, LocalProblem, LocalState, LocalStatus, ProgramReport, ProgramState, ProgramStatus,

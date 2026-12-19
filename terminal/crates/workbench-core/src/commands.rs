@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use ratatui::layout::Rect;
 
 use crate::effect::Effect;
+use crate::external::ExternalProgram;
 use crate::ids::{ActionId, PanelInstanceId};
 use crate::model::Model;
 use crate::panel::ViewCtx;
@@ -179,7 +180,9 @@ impl Model {
             "panel.rename" => target
                 .is_none()
                 .then(|| "Focus a tab to name it first.".to_owned()),
-            _ => None,
+            _ => self
+                .external(ExternalProgram::from_action(id)?, target)
+                .err(),
         }
     }
 }

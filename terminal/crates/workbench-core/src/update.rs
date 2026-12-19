@@ -2456,6 +2456,17 @@ impl Model {
             ("appearance", _) => {
                 self.appearance_request = Some(crate::model::AppearanceRequest { panel: None });
             }
+            ("external", _) => {
+                let Some(program) = crate::external::ExternalProgram::from_action(id) else {
+                    return vec![];
+                };
+                let panel =
+                    on.or_else(|| self.focus_owner().filter(|id| !self.is_picker_panel(id)));
+                match self.external(program, panel.as_ref()) {
+                    Ok(request) => self.external_request = Some(request),
+                    Err(reason) => return self.refuse(reason),
+                }
+            }
             ("follow", "pause") => self.set_following(false),
             ("follow", "resume") => self.set_following(true),
             ("layouts", _) => {

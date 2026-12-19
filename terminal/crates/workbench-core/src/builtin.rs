@@ -563,7 +563,10 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("workbench.layout.editor", "Layout: Editor-centred", Focus),
             ActionDescriptor::new("workbench.layout.agent", "Layout: Agent-centred", Focus),
             ActionDescriptor::new("workbench.layout.minimal", "Layout: Minimal", Focus),
-        ]),
+        ]
+        .into_iter()
+        .chain(crate::external::actions())
+        .collect()),
     ];
     let mut reg = Registry::new();
     for panel in panels {

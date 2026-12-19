@@ -389,3 +389,20 @@ fn it_is_read_out_as_a_list_of_commands() {
         assert!(names.contains(&said), "{said}: {names:?}");
     }
 }
+
+#[test]
+fn a_command_named_in_full_comes_first_even_when_it_cannot_be_done() {
+    let Desk { mut m, log, .. } = desk(200);
+    act(&mut m, "picker.commands", Actor::Human);
+    type_text(&mut m, "discard the draft");
+    assert_eq!(rows(&m)[0].action.as_str(), "page.discard");
+    key(&mut m, Key::Enter, Mods::empty());
+    assert_eq!(m.picker().reason(), Some("Nothing here is unsaved."));
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+
+    act(&mut m, "picker.commands", Actor::Human);
+    act(&mut m, "picker.commands", Actor::Human);
+    // Two titles hold "layouts"; the one that is nothing else goes first.
+    type_text(&mut m, "layouts");
+    assert_eq!(rows(&m)[0].title, "Layouts");
+}

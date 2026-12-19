@@ -438,6 +438,8 @@ pub struct Model {
     pub(crate) pane_themes: std::collections::HashMap<PanelInstanceId, crate::theme::Theme>,
     /// A pane whose appearance the person asked to edit, for the host to take.
     pub(crate) appearance_request: Option<AppearanceRequest>,
+    /// The file the person asked to open in another program, until the host takes it.
+    pub(crate) external_request: Option<crate::external::ExternalRequest>,
     /// The panel that had the keyboard when the drawer opened: where Esc
     /// returns it.
     pub(crate) before_drawer: Option<PanelInstanceId>,
@@ -545,6 +547,7 @@ impl Model {
             workspace_appearance: None,
             pane_themes: Default::default(),
             appearance_request: None,
+            external_request: None,
             drag: None,
             tab_drag: None,
             before_drawer: None,
