@@ -1,0 +1,586 @@
+{
+  "ui": "http://localhost:3102",
+  "server": "982bd78f2e",
+  "app": "83091276",
+  "note": "Notes/Links hub npmxunz8u5.md",
+  "vault": {
+    "entries": 4979,
+    "links": 19
+  },
+  "visits": [
+    {
+      "visit": "first open",
+      "phase": "open",
+      "files": [
+        {
+          "phase": "open",
+          "read": "vault",
+          "of": "the whole vault",
+          "byId": false,
+          "atMs": 886,
+          "status": 200,
+          "tookMs": 82
+        },
+        {
+          "phase": "open",
+          "read": "vault",
+          "of": "the whole vault",
+          "byId": false,
+          "atMs": 942,
+          "status": 200,
+          "tookMs": 585
+        },
+        {
+          "phase": "open",
+          "read": "vault",
+          "of": "the whole vault",
+          "byId": false,
+          "atMs": 1294,
+          "status": 200,
+          "tookMs": 864
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxul16l0.md",
+          "byId": true,
+          "atMs": 2082,
+          "status": 200,
+          "tookMs": 76
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxul16l0.md",
+          "byId": true,
+          "target": "Links target npmxul16l0",
+          "atMs": 2083,
+          "status": 200,
+          "tookMs": 75
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxul5dlb.md",
+          "byId": true,
+          "atMs": 2084,
+          "status": 200,
+          "tookMs": 74
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxumoxk9.md",
+          "byId": true,
+          "atMs": 2084,
+          "status": 200,
+          "tookMs": 74
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxun69fg.md",
+          "byId": true,
+          "atMs": 2084,
+          "status": 200,
+          "tookMs": 74
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxul5dlb.md",
+          "byId": true,
+          "target": "Links target npmxul5dlb",
+          "atMs": 2084,
+          "status": 200,
+          "tookMs": 77
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxumoxk9.md",
+          "byId": true,
+          "target": "Links target npmxumoxk9",
+          "atMs": 2084,
+          "status": 200,
+          "tookMs": 77
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxun69fg.md",
+          "byId": true,
+          "target": "Links target npmxun69fg",
+          "atMs": 2084,
+          "status": 200,
+          "tookMs": 77
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxunl6du.md",
+          "byId": true,
+          "atMs": 2333,
+          "status": 200,
+          "tookMs": 409
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxunl6du.md",
+          "byId": true,
+          "target": "Links target npmxunl6du",
+          "atMs": 2334,
+          "status": 200,
+          "tookMs": 430
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxunz8u5.md",
+          "byId": true,
+          "atMs": 2335,
+          "status": 200,
+          "tookMs": 429
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxunz8u5.md",
+          "byId": true,
+          "target": "Links target npmxunz8u5",
+          "atMs": 2335,
+          "status": 200,
+          "tookMs": 443
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Files evidence/Links hub.md",
+          "byId": true,
+          "atMs": 3772,
+          "status": 200,
+          "tookMs": 75
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Files evidence/Links hub.md",
+          "byId": true,
+          "atMs": 3773,
+          "status": 200,
+          "tookMs": 179
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxul16l0.md",
+          "byId": true,
+          "atMs": 3773,
+          "status": 200,
+          "tookMs": 216
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxul5dlb.md",
+          "byId": true,
+          "atMs": 3773,
+          "status": 200,
+          "tookMs": 282
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxumoxk9.md",
+          "byId": true,
+          "atMs": 3773,
+          "status": 200,
+          "tookMs": 254
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxun69fg.md",
+          "byId": true,
+          "atMs": 3773,
+          "status": 200,
+          "tookMs": 282
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxunl6du.md",
+          "byId": true,
+          "atMs": 3774,
+          "status": 200,
+          "tookMs": 281
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxunz8u5.md",
+          "byId": true,
+          "atMs": 3774,
+          "status": 200,
+          "tookMs": 281
+        }
+      ],
+      "relatedAtMs": 4211,
+      "blockCountAtMs": 4260,
+      "linkResolvedAtMs": 4264,
+      "blockCount": "1 note links here",
+      "related": [
+        "Links target npmxunz8u5",
+        "Links source npmxunz8u5"
+      ],
+      "opened": {
+        "wholeListings": 0,
+        "wholeGraphs": 0,
+        "propertyCatalogs": 0,
+        "itsLinks": 1,
+        "itsBacklinks": 1,
+        "itsLinkResolved": 1
+      }
+    },
+    {
+      "visit": "second open",
+      "phase": "leaving",
+      "files": [
+        {
+          "phase": "open",
+          "read": "vault",
+          "of": "the whole vault",
+          "byId": false,
+          "atMs": 853,
+          "status": 200,
+          "tookMs": 80
+        },
+        {
+          "phase": "open",
+          "read": "vault",
+          "of": "the whole vault",
+          "byId": false,
+          "atMs": 907,
+          "status": 200,
+          "tookMs": 367
+        },
+        {
+          "phase": "open",
+          "read": "vault",
+          "of": "the whole vault",
+          "byId": false,
+          "atMs": 1252,
+          "status": 200,
+          "tookMs": 263
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxul16l0.md",
+          "byId": true,
+          "atMs": 2074,
+          "status": 200,
+          "tookMs": 51
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxul16l0.md",
+          "byId": true,
+          "target": "Links target npmxul16l0",
+          "atMs": 2074,
+          "status": 200,
+          "tookMs": 51
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxul5dlb.md",
+          "byId": true,
+          "atMs": 2074,
+          "status": 200,
+          "tookMs": 51
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxumoxk9.md",
+          "byId": true,
+          "atMs": 2076,
+          "status": 200,
+          "tookMs": 49
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxul5dlb.md",
+          "byId": true,
+          "target": "Links target npmxul5dlb",
+          "atMs": 2076,
+          "status": 200,
+          "tookMs": 68
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxumoxk9.md",
+          "byId": true,
+          "target": "Links target npmxumoxk9",
+          "atMs": 2076,
+          "status": 200,
+          "tookMs": 71
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxun69fg.md",
+          "byId": true,
+          "atMs": 2356,
+          "status": 200,
+          "tookMs": 188
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxun69fg.md",
+          "byId": true,
+          "target": "Links target npmxun69fg",
+          "atMs": 2356,
+          "status": 200,
+          "tookMs": 188
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxunl6du.md",
+          "byId": true,
+          "atMs": 2356,
+          "status": 200,
+          "tookMs": 188
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Notes/Links hub npmxunz8u5.md",
+          "byId": true,
+          "atMs": 2357,
+          "status": 200,
+          "tookMs": 187
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxunl6du.md",
+          "byId": true,
+          "target": "Links target npmxunl6du",
+          "atMs": 2357,
+          "status": 200,
+          "tookMs": 190
+        },
+        {
+          "phase": "open",
+          "read": "resolve",
+          "of": "Notes/Links hub npmxunz8u5.md",
+          "byId": true,
+          "target": "Links target npmxunz8u5",
+          "atMs": 2357,
+          "status": 200,
+          "tookMs": 190
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Files evidence/Links hub.md",
+          "byId": true,
+          "atMs": 3724,
+          "status": 200,
+          "tookMs": 92
+        },
+        {
+          "phase": "open",
+          "read": "backlinks",
+          "of": "Files evidence/Links hub.md",
+          "byId": true,
+          "atMs": 3724,
+          "status": 200,
+          "tookMs": 89
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxul16l0.md",
+          "byId": true,
+          "atMs": 3725,
+          "status": 200,
+          "tookMs": 95
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxul5dlb.md",
+          "byId": true,
+          "atMs": 3725,
+          "status": 200,
+          "tookMs": 202
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxumoxk9.md",
+          "byId": true,
+          "atMs": 3725,
+          "status": 200,
+          "tookMs": 282
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxun69fg.md",
+          "byId": true,
+          "atMs": 3725,
+          "status": 200,
+          "tookMs": 308
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxunl6du.md",
+          "byId": true,
+          "atMs": 3726,
+          "status": 200,
+          "tookMs": 307
+        },
+        {
+          "phase": "open",
+          "read": "links",
+          "of": "Notes/Links hub npmxunz8u5.md",
+          "byId": true,
+          "atMs": 3726,
+          "status": 200,
+          "tookMs": 326
+        },
+        {
+          "phase": "after clicking Graph",
+          "read": "entries",
+          "of": "the whole vault",
+          "byId": false,
+          "atMs": 19558,
+          "status": 200,
+          "tookMs": 884
+        },
+        {
+          "phase": "after clicking Graph",
+          "read": "graph",
+          "of": "the whole vault",
+          "byId": false,
+          "atMs": 19558,
+          "status": 200,
+          "tookMs": 1818
+        }
+      ],
+      "relatedAtMs": 4274,
+      "blockCountAtMs": 4278,
+      "linkResolvedAtMs": 4281,
+      "blockCount": "1 note links here",
+      "related": [
+        "Links target npmxunz8u5",
+        "Links source npmxunz8u5"
+      ],
+      "opened": {
+        "wholeListings": 0,
+        "wholeGraphs": 0,
+        "propertyCatalogs": 0,
+        "itsLinks": 1,
+        "itsBacklinks": 1,
+        "itsLinkResolved": 1
+      },
+      "control": {
+        "wholeListings": 1,
+        "wholeGraphs": 1
+      }
+    }
+  ],
+  "answers": {
+    "links by id": {
+      "bytes": 453,
+      "ms": [
+        21,
+        7,
+        7
+      ],
+      "links": 1
+    },
+    "links by path": {
+      "bytes": 453,
+      "ms": [
+        7,
+        5,
+        6
+      ],
+      "links": 1
+    },
+    "backlinks by id": {
+      "bytes": 497,
+      "ms": [
+        6,
+        6,
+        6
+      ],
+      "links": 1
+    },
+    "backlinks by path": {
+      "bytes": 497,
+      "ms": [
+        6,
+        6,
+        7
+      ],
+      "links": 1
+    },
+    "a link by path": {
+      "bytes": 182,
+      "ms": [
+        5,
+        5,
+        5
+      ]
+    },
+    "a link by id": {
+      "bytes": 182,
+      "ms": [
+        5,
+        5,
+        5
+      ]
+    },
+    "property catalog": {
+      "bytes": 44,
+      "ms": [
+        1930,
+        744,
+        746
+      ]
+    },
+    "whole listing": {
+      "bytes": 3039449,
+      "ms": [
+        828,
+        804,
+        800
+      ]
+    },
+    "whole link graph": {
+      "bytes": 875227,
+      "ms": [
+        841,
+        840,
+        842
+      ]
+    }
+  },
+  "problems": [
+    "404 GET /api/chat/v1/dictation/status",
+    "404 GET /api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/terminals"
+  ]
+}

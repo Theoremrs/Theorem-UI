@@ -66,20 +66,72 @@ at all. The control and the row wait were added to catch that.
 On `71b05339` the 13 background tool panes hold nothing; only the tab in
 front (Info in this saved layout) is mounted.
 
-## What still reads the whole tree, and why
+## Opening a note (live_local, 2026-12-19)
 
-The one read per open comes from what is on screen. Both readers go through
-`useObjectGraph` (`src/lib/objects/graph.ts`): **Related concepts** under the
-note (`PageRelated`) and the **Info** tool when it is in front. Located in the
-built bundle by serving the workspaces chunk with a stack log at
-`useWorkspaceTree`'s first line (callers: `useObjectGraph` from
-`page-context`'s `useLocalGraph`, and `ObjectInspector`). `useObjectGraph`
-maps Files links to documents through the vault's full listing, and reads the
-vault's full link graph (`GET /api/files/v1/graph`, once per open), just to
-find the edges that touch the notes it draws. A scoped version needs the
-Files owner to answer one document's links and backlinks, with document ids
-on both ends. That is a contract change in `theorem-surface-contracts` and the
-server, not made here.
+The one read per open left above came from what is on screen: **Related
+concepts** under the note, and the **Info** tool when it is in front. Both
+mapped Files links to documents through the vault's full listing and link
+graph. The block counts in the Markdown editor and each `[[link]]` in the note
+listed the vault too, to find the note's path.
 
-Opening Calendar or Publish still reads the whole tree, now only when the tab
-is chosen.
+Theorem now answers a note's links, its backlinks and where one of its links
+leads by document id, from its saved records (theorem `18581a71b0`,
+`8b40563d48`, `982bd78f2e`), and the app asks that way (`bdc75563`,
+`a84216eb`).
+
+```sh
+E2E_CHROMIUM=... OUT=docs/plans/evidence/files-notes/note-links.json \
+  SERVER=<commit> APP=<commit> \
+  node docs/plans/evidence/files-notes/note-links-probe.mjs
+```
+
+`note-links-probe.mjs` writes three linked notes, opens the middle one twice,
+records every Files read the page makes, times the server's own answers, and
+removes its notes. Positive control: on the second visit it clicks the Graph
+tool, which must then read the listing and the link graph, and does. One run
+each on a vault of about 5,000 entries, debug server build.
+
+| | Before | By document id | Catalog asked only when needed |
+| --- | --- | --- | --- |
+| Server / app | `18581a71b0` / `bdc75563` | `982bd78f2e` / `a84216eb` | `982bd78f2e` / `83091276` |
+| Record | `note-links-before.json` | `note-links-with-catalog.json` | `note-links.json` |
+| Whole listings, first / second open | 2 / 1 | 0 / 0 | 0 / 0 |
+| Property catalog reads | 2 / 1 | 1 / 2 | 0 / 0 |
+| Related concepts shown | 15.7 / 12.3 s | 8.1 / 7.2 s | 4.2 / 4.3 s |
+| Its `[[link]]` resolved | 31.7 / 14.7 s | 8.2 / 7.2 s | 4.3 / 4.3 s |
+| Notes open in background tabs | 4 | 5 | 6 |
+
+The last two columns differ by one request. Theorem counts the vault's
+properties by reading every note, and takes one vault request at a time, so in
+the middle column links it answers in 5 ms came back after about 4.4 s,
+together with the catalog. The page used the catalog only to pick a control for
+properties the note has, so a note with none no longer asks (`83091276`).
+
+The server's answers, asked one at a time, three rounds (ms):
+
+| | Before | After |
+| --- | --- | --- |
+| A note's links, by id | 828, 802, 793 | 21, 7, 7 |
+| A note's backlinks, by id | 816, 798, 788 | 6, 6, 6 |
+| Where a link leads, by path | 742, 737, 736 | 5, 5, 5 |
+| Where a link leads, by id | not offered | 5, 5, 5 |
+| Property catalog | 758, 742, 743 | 1930, 744, 746 |
+| Whole listing (3 MB) | 841, 802, 805 | 828, 804, 800 |
+
+The "before" record was made before the probe counted catalog reads in
+`opened`; they are in its `files`. It and the middle record were also made
+before the probe put the Info tool in front. The account's saved arrangement
+had the Properties tool there, which reads the catalog to show it, so one
+catalog read on a first open may be that tool's.
+
+## What still reads every note
+
+- A note that has properties: the catalog, once per open. So does the
+  Properties tool while it is in front.
+- Mentions, link suggestions, Tags, the Graph tool, Calendar and Publish, when
+  chosen; marking notes in the sidebar; making a note from a link that leads
+  nowhere; a media object page's backlinks.
+- Saving an edit lists the vault to find the note's path, at most once in 15 s.
+
+An older Theorem refuses these requests with 400, so this app needs a server at
+or after `982bd78f2e`.
