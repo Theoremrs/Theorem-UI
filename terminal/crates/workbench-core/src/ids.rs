@@ -171,6 +171,11 @@ pub enum ResourceRef {
         workspace: String,
         target: crate::lineage::LineageTarget,
     },
+    /// Linked work, of one plan or one list.
+    Work {
+        workspace: String,
+        target: crate::work::WorkTarget,
+    },
 }
 
 /// The kind of resource a panel kind binds to, without the ids.
@@ -193,6 +198,7 @@ pub enum ResourceKind {
     Studio,
     Table,
     Lineage,
+    Work,
 }
 
 impl ResourceRef {
@@ -209,7 +215,8 @@ impl ResourceRef {
             | Self::Untitled { workspace, .. }
             | Self::Studio { workspace, .. }
             | Self::Table { workspace, .. }
-            | Self::Lineage { workspace, .. } => Some(workspace),
+            | Self::Lineage { workspace, .. }
+            | Self::Work { workspace, .. } => Some(workspace),
             Self::None
             | Self::Conversation { .. }
             | Self::Project { .. }
@@ -234,6 +241,7 @@ impl ResourceRef {
             Self::Studio { .. } => ResourceKind::Studio,
             Self::Table { .. } => ResourceKind::Table,
             Self::Lineage { .. } => ResourceKind::Lineage,
+            Self::Work { .. } => ResourceKind::Work,
         }
     }
 }

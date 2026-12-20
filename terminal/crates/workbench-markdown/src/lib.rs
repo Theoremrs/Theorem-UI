@@ -15,6 +15,7 @@ mod doc;
 #[allow(dead_code)]
 mod document;
 mod draw;
+mod hit;
 #[allow(dead_code)]
 mod markdown;
 mod modes;
@@ -42,6 +43,7 @@ pub use doc::{
     MarkdownDoc, MarkdownViewState, OpenState,
 };
 pub use draw::Frame;
+pub use hit::Spot;
 pub use modes::MarkdownMode;
 pub use styles::MarkdownStyles;
 pub use theorem_workbench_text::{Caret, TextChange};

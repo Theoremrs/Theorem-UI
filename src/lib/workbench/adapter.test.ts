@@ -179,6 +179,24 @@ const SAMPLES: { [TKind in EffectKind]: PayloadOf<TKind> } = {
   },
   lineageSince: undefined,
   lineageSeen: { cursor: 'c1' },
+  workList: undefined,
+  workOpen: { what: 'file:a.work.json' },
+  workShow: { target: { what: 'file:a.work.json' }, node: 'task:1' },
+  workRelate: {
+    target: { what: 'file:a.work.json' },
+    from: 'task:1',
+    to: 'solver',
+    remove: false,
+  },
+  workWrite: {
+    target: { what: 'file:a.work.json' },
+    from: 'task:1',
+    to: 'solver',
+    remove: false,
+    file: 'a.work.json',
+    before: 'a',
+    after: 'b',
+  },
   searchQuery: {
     query: 'q',
     regex: false,
@@ -323,7 +341,9 @@ const OWNER_OF = (kind: EffectKind) =>
                                 ? 'tables'
                                 : kind.startsWith('lineage')
                                   ? 'lineage'
-                                  : 'clipboard'
+                                  : kind.startsWith('work')
+                                    ? 'work'
+                                    : 'clipboard'
 
 const WS = { type: 'workspace', workspace: 'w1' } as const
 const TERMINAL = { type: 'terminal', workspace: 'w1', session: 't1' } as const
@@ -443,6 +463,7 @@ async function setup(
     'studio',
     'tables',
     'lineage',
+    'work',
     'search',
     'conversation',
     'artifacts',
@@ -1027,6 +1048,7 @@ describe('owners that do not exist yet', () => {
         'studio',
         'tables',
         'lineage',
+        'work',
         'search',
         'conversation',
         'artifacts',

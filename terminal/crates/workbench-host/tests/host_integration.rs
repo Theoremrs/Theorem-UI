@@ -1319,6 +1319,94 @@ fn how_a_line_got_here_is_asked_from_the_open_file() {
 }
 
 #[test]
+fn a_linked_task_is_followed_and_the_way_back_ends_at_the_caret() {
+    let area = Rect::new(0, 0, 160, 44);
+    let cell = CellMetrics::new(8.0, 16.0);
+    let mut host = history_host("nonce-work", true);
+    // As Files opens it, to be read and written as Markdown.
+    assert!(host.model_mut().open_target_direct(OpenTarget::File {
+        workspace: "ws-notes".into(),
+        path: "Orbit notes.md".into(),
+    }));
+    let fx = host.step(area, cell).effects;
+    let open = fx.iter().find(|e| e.kind() == EffectKind::DocumentOpen);
+    let open = open.expect("the file is asked for");
+    let text = "# Orbit notes\n\nFive runs.\n\n\
+        See [the solver](theorem://local/task/task:1?plan=plan:9).\n";
+    let answer = Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
+        .with_revision(Revision::Seq(0))
+        .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+            text: text.into(),
+            revision: Revision::Seq(0),
+            saved_revision: Some(Revision::Seq(0)),
+            dirty: false,
+            read_only: None,
+            pending: vec![],
+        }));
+    let _ = host.update(Msg::Completion(answer));
+    let _ = host.step(area, cell);
+
+    let click = |host: &mut HostCore, words: &str| {
+        let shown = screen(host, area);
+        let at = shown.find(words).expect("it is on the screen");
+        let at = u16::try_from(shown[..at].chars().count()).expect("a small screen");
+        let mut fx = vec![];
+        for kind in [
+            PointerKind::Down(Button::Left),
+            PointerKind::Up(Button::Left),
+        ] {
+            fx.extend(host.pointer(Pointer {
+                kind,
+                x: at % area.width,
+                y: at / area.width,
+                mods: Mods::NONE,
+                clicks: 1,
+            }));
+            fx.extend(host.step(area, cell).effects);
+        }
+        fx
+    };
+    let ids = |fx: &[Effect]| -> Vec<String> {
+        fx.iter()
+            .filter_map(|e| match &e.body {
+                EffectBody::WorkOpen(target) => Some(target.what.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let _ = host.update(Msg::Host(HostMessage::CapabilitiesChanged {
+        capabilities: Capabilities::of(["files", "documents", "work.open"]),
+    }));
+    let _ = host.step(area, cell);
+    // The caret is before the second word.
+    assert!(click(&mut host, "runs.").is_empty());
+    let fx = click(&mut host, "the solver");
+    assert_eq!(ids(&fx), ["plan:9"], "{fx:?}");
+    let front = |host: &HostCore| {
+        let panel = host.model().focus().panel.expect("a panel has the keys");
+        let kind = host.model().panel_kind(&panel);
+        kind.expect("it has a kind").as_str().to_owned()
+    };
+    assert_eq!(front(&host), "work");
+
+    let back = host.update(Msg::Action {
+        id: ActionId::new("workbench.back"),
+        actor: Actor::Human,
+    });
+    assert!(back.is_empty(), "{back:?}");
+    let _ = host.step(area, cell);
+    assert_eq!(front(&host), "markdown");
+    let _ = host.text_input("X".into());
+    let _ = host.step(area, cell);
+    assert!(
+        screen(&host, area).contains("Five Xruns."),
+        "{}",
+        screen(&host, area)
+    );
+}
+
+#[test]
 fn a_file_at_a_commit_is_read_from_that_commit_and_never_from_the_live_file() {
     let area = Rect::new(0, 0, 120, 36);
     let cell = CellMetrics::new(8.0, 16.0);

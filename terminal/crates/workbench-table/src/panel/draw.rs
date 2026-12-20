@@ -2,10 +2,10 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
 use theorem_workbench_core::ViewCtx;
 use theorem_workbench_core::caret::caret_text;
 use theorem_workbench_core::ids::ActionId;
+use theorem_workbench_core::lines::{Lines, head, put};
 use theorem_workbench_core::panel::{Caret, CaretPhase, CaretShape};
 use theorem_workbench_core::semantics::{Node, NodeAction, Role};
 use theorem_workbench_core::table::{
@@ -15,7 +15,7 @@ use theorem_workbench_core::theme::Tone;
 use theorem_workbench_text::field::FieldStyles;
 use theorem_workbench_text::visible::visible;
 use theorem_workbench_text::words::{
-    self, clip, count, fit, grouped, pack, short, stamp, whole, width, wrap,
+    clip, count, fit, grouped, pack, short, stamp, whole, width, wrap,
 };
 
 use super::{Asking, Col, Ending, GUTTER, Opening, Over, TablePanel};
@@ -35,14 +35,6 @@ pub(super) struct Lay {
     pub rows: Rect,
     pub strip: Rect,
     pub foot: Rect,
-}
-
-type Lines = words::Lines<Tone>;
-
-/// A heading with a blank line before it.
-fn head(lines: &mut Lines, text: &str) {
-    lines.apart(Tone::Plain);
-    lines.put(Tone::Strong, text);
 }
 
 /// `words` in at most [`SAID`] lines.
@@ -978,13 +970,6 @@ impl TablePanel {
                 node
             })
             .collect()
-    }
-}
-
-/// `lines` from the top of `area`.
-fn put<'a>(buf: &mut Buffer, area: Rect, lines: impl Iterator<Item = &'a String>, style: Style) {
-    for (y, line) in (area.y..area.bottom()).zip(lines) {
-        buf.set_stringn(area.x, y, line, usize::from(area.width), style);
     }
 }
 

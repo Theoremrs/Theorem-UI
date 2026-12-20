@@ -7,9 +7,12 @@ use theorem_workbench_core::{Button, Ctx, OpenTarget, PanelPointer, PointerKind}
 use theorem_workbench_editor::Clipboard;
 use theorem_workbench_editor::Reaction;
 use theorem_workbench_editor::compare::{Compare, Sides};
-use theorem_workbench_markdown::{Anchor, BlockInfo, CommitOutcome, MarkdownDoc, MarkdownMode};
+use theorem_workbench_markdown::{
+    Anchor, BlockInfo, CommitOutcome, MarkdownDoc, MarkdownMode, Spot,
+};
 use theorem_workbench_text::{EditError, Resolution, Snap, Unit};
 
+use super::chrome::{Frame, work_words};
 use super::flow::emit_notice;
 use super::{Clip, Doc, MarkdownPanel, Phase, Tone};
 use crate::actions::Choice;
@@ -176,15 +179,21 @@ impl MarkdownPanel {
             MarkdownMode::Visual if editing => {
                 let Some(d) = self.doc_mut() else { return };
                 let plain = key.mods().is_empty();
+                let md = d.md.get_mut();
+                let Some(session) = md.block_session() else {
+                    return;
+                };
                 if plain && matches!(key.key(), Key::Up | Key::Down) {
-                    // At the block's first or last line the arrow goes on to
+                    // On the block's first or last row the arrow goes on to
                     // the block beside it.
-                    if let Some(outcome) = d.md.get_mut().step_block(key.key() == Key::Down) {
+                    let down = key.key() == Key::Down;
+                    if d.block.on_edge_row(session, down)
+                        && let Some(outcome) = md.step_block(down)
+                    {
                         self.committed(outcome);
                         return;
                     }
                 }
-                let md = d.md.get_mut();
                 let Some(session) = md.block_session() else {
                     return;
                 };
@@ -365,8 +374,19 @@ impl MarkdownPanel {
                     && inside(source)
                 {
                     d.followed = None;
+                    if follows(p.mods) {
+                        let md = d.md.get_mut();
+                        let at = d.source.hit(md.session(), to_text.x, to_text.y);
+                        let byte = md.session().coords().from_scalar(at, Unit::Utf8);
+                        if let Some((_, url)) = byte.and_then(|at| link_at(&md.text(), at)) {
+                            self.follow(&url, cx);
+                            return;
+                        }
+                    }
                     let reaction = d.md.get_mut().apply_local(|s| d.source.pointer(s, to_text));
                     self.settle(reaction);
+                } else if d.compare.is_none() && inside(frame.text) {
+                    self.press(p, &frame, mode, cx);
                 }
             }
             PointerKind::Wheel { dy, .. } => {
@@ -389,10 +409,91 @@ impl MarkdownPanel {
             PointerKind::Move | PointerKind::Up(_) => {
                 if d.source.dragging() {
                     d.md.get_mut().apply_local(|s| d.source.pointer(s, to_text));
+                } else if d.block.dragging() {
+                    let md = d.md.get_mut();
+                    let to_block = in_block(md, &frame, p);
+                    if let Some(s) = md.block_session() {
+                        d.block.pointer(s, to_block);
+                    }
                 }
             }
             PointerKind::Down(_) => {}
         }
+    }
+
+    /// A press on the document as it is read. A link is followed, as one is
+    /// wherever text is read; in Visual any other text is opened to type in
+    /// with the caret at the press, and from the reading side of Split the
+    /// caret of the source goes there. In the block being typed in the press
+    /// is the text's, and follows a link when a modifier key is held.
+    fn press(&mut self, p: PanelPointer, frame: &Frame, mode: MarkdownMode, cx: &mut Ctx) {
+        let path = self.path.clone();
+        let Some(d) = self.doc_mut() else { return };
+        d.followed = None;
+        let read_only = d.sync.read_only.is_some();
+        let md = d.md.get_mut();
+        let cell = (p.x - i32::from(frame.text.x), p.y - i32::from(frame.text.y));
+        let cell = u16::try_from(cell.0).ok().zip(u16::try_from(cell.1).ok());
+        match cell.and_then(|(x, y)| md.spot(x, y)) {
+            None => {}
+            Some(Spot::Open) => {
+                let to_block = in_block(md, frame, p);
+                let Some(s) = md.block_session() else { return };
+                if follows(p.mods) {
+                    let at = d.block.hit(s, to_block.x, to_block.y);
+                    let byte = s.coords().from_scalar(at, Unit::Utf8);
+                    if let Some((_, url)) = byte.and_then(|at| link_at(&s.text(), at)) {
+                        self.follow(&url, cx);
+                        return;
+                    }
+                }
+                let reaction = d.block.pointer(s, to_block);
+                self.settle(reaction);
+            }
+            Some(Spot::Read { block, caret, on }) => {
+                if let Some((index, url)) = on.and_then(|at| link_at(&md.text(), at)) {
+                    // Selected as Tab does, so that the strip says where one
+                    // that is not opened leads.
+                    let stays = matches!(links::classify(&path, &url), Target::Remote(_));
+                    d.link = stays.then_some(index);
+                    self.follow(&url, cx);
+                    return;
+                }
+                match mode {
+                    MarkdownMode::Visual if read_only => {}
+                    MarkdownMode::Visual => match self.unavailable(Choice::OpenBlock) {
+                        Some(why) => self.say(why, Tone::Warn),
+                        None => self.open_block_at(block, caret),
+                    },
+                    MarkdownMode::Split => {
+                        let start = md.blocks().get(block).map_or(0, |b| b.range.start);
+                        if let Some(at) = scalar(md, start + caret) {
+                            self.go_to(at);
+                        }
+                    }
+                    MarkdownMode::Source | MarkdownMode::Preview => {}
+                }
+            }
+        }
+    }
+
+    /// Open block `index` with the caret `caret` bytes into it. The block that
+    /// was open is written back first, or stays and says why.
+    fn open_block_at(&mut self, index: usize, caret: usize) {
+        let Some(d) = self.doc_mut() else { return };
+        let md = d.md.get_mut();
+        let outcome = md.open_block(index);
+        if !matches!(outcome, CommitOutcome::Held | CommitOutcome::Failed(_))
+            && let Some(s) = md.block_session()
+        {
+            let at = s.coords().to_scalar(caret, Unit::Utf8, Snap::Backward);
+            let at = at.unwrap_or_else(|| s.len());
+            s.set_selection(at, at);
+            // The document's own caret is where the block's is.
+            let at = md.caret_offset();
+            md.apply_local(|s| s.set_selection(at, at));
+        }
+        self.committed(outcome);
     }
 
     // ---- going to a place -------------------------------------------------
@@ -411,7 +512,6 @@ impl MarkdownPanel {
             Some(d) => self.shown(d).mode,
             None => return,
         };
-        let mut note = None;
         let Some(d) = self.doc_mut() else { return };
         let md = d.md.get_mut();
         let at = at.min(md.session().len());
@@ -421,25 +521,19 @@ impl MarkdownPanel {
                 md.apply_local(|s| d.source.reveal(s));
             }
             MarkdownMode::Visual if open => {
-                let outcome = md.open_at_cursor();
-                if let Some(range) = md.open_range() {
-                    let start = md
-                        .session()
-                        .coords()
-                        .to_scalar(range.start, Unit::Utf8, Snap::Backward)
-                        .unwrap_or(0);
-                    let inside = at.saturating_sub(start);
-                    if let Some(s) = md.block_session() {
-                        let inside = inside.min(s.len());
-                        s.set_selection(inside, inside);
+                let byte = md.cursor_byte();
+                match md.block_at(byte) {
+                    Some(index) => {
+                        let start = md.blocks().get(index).map_or(0, |b| b.range.start);
+                        self.open_block_at(index, byte.saturating_sub(start));
+                    }
+                    None => {
+                        let outcome = md.open_end();
+                        self.committed(outcome);
                     }
                 }
-                note = Some(outcome);
             }
             MarkdownMode::Visual | MarkdownMode::Preview => scroll_to_block(md),
-        }
-        if let Some(outcome) = note {
-            self.committed(outcome);
         }
     }
 
@@ -760,21 +854,34 @@ impl MarkdownPanel {
         d.link.and_then(|i| all.get(i)).map(|l| l.url.clone())
     }
 
-    /// Open the link: a workspace path goes to the root as the core's open, a
-    /// remote address is shown and nothing else happens, a place in this
-    /// document is gone to.
     fn open_link(&mut self, cx: &mut Ctx) {
         let Some(url) = self.current_link() else {
             self.say("The caret is not in a link; Tab selects one.", Tone::Info);
             return;
         };
-        match links::classify(&self.path, &url) {
+        self.follow(&url, cx);
+    }
+
+    /// Follow a link: a workspace path and linked work go to the root as the
+    /// core's open, a remote address is shown and nothing else happens, a place
+    /// in this document is gone to.
+    fn follow(&mut self, url: &str, cx: &mut Ctx) {
+        match links::classify(&self.path, url) {
             Target::Workspace { path, .. } => {
                 cx.open(OpenTarget::File {
                     workspace: self.workspace.clone(),
                     path: path.clone(),
                 });
                 self.say(format!("Opening {path}."), Tone::Info);
+            }
+            Target::Work { target, node } => {
+                let words = work_words(&target, node.clone());
+                cx.open(OpenTarget::Work {
+                    workspace: self.workspace.clone(),
+                    target,
+                    node,
+                });
+                self.say(format!("Opening {words}."), Tone::Info);
             }
             Target::Remote(url) => self.say(
                 format!("{url} is a remote address: nothing is opened or fetched automatically."),
@@ -917,6 +1024,36 @@ impl MarkdownPanel {
         {
             d.block.resize(s, block.0, block.1);
         }
+    }
+}
+
+/// Whether a press with these keys held follows a link in text that is typed
+/// in, where a plain press places the caret.
+fn follows(mods: Mods) -> bool {
+    mods.intersects(Mods::CTRL | Mods::CMD | Mods::ALT)
+}
+
+/// The link byte `at` of `text` is in: its place among the links, and its
+/// address.
+fn link_at(text: &str, at: usize) -> Option<(usize, String)> {
+    let mut found = links::links(text).into_iter().enumerate();
+    found
+        .rfind(|(_, l)| l.range.contains(&at))
+        .map(|(i, l)| (i, l.url))
+}
+
+fn scalar(md: &MarkdownDoc, byte: usize) -> Option<usize> {
+    let coords = md.session().coords();
+    coords.to_scalar(byte, Unit::Utf8, Snap::Backward)
+}
+
+/// `p` counted from the corner of the open block's text.
+fn in_block(md: &MarkdownDoc, frame: &Frame, p: PanelPointer) -> PanelPointer {
+    let at = md.open_rect().unwrap_or_default();
+    PanelPointer {
+        x: p.x - i32::from(frame.text.x + at.x),
+        y: p.y - i32::from(frame.text.y + at.y),
+        ..p
     }
 }
 

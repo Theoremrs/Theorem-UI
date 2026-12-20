@@ -2117,6 +2117,76 @@ fn opening_a_file_at_a_place_tells_the_new_panel_and_the_one_already_open_where(
 }
 
 #[test]
+fn going_back_gives_the_keyboard_to_the_view_something_was_opened_from() {
+    let (mut m, log) = new_model();
+    let back = |m: &mut Model| key(m, Key::Char('z'), Mods::CTRL | Mods::ALT);
+    let keys = |log: &Shared| {
+        let all = msgs_of(log, "note");
+        all.iter().filter(|m| matches!(m, PanelMsg::Key(_))).count()
+    };
+    action(&mut m, "note.open");
+    let first = kinds(&m, "note")[0].clone();
+
+    // Nothing opened this one, so a program in it keeps the chord.
+    back(&mut m);
+    assert_eq!(keys(&log), 1);
+    action(&mut m, "workbench.back");
+    let said = m.notice_line().expect("it says why not").text;
+    assert!(said.contains("not opened from another view"), "{said}");
+    assert_eq!(m.focus().panel, Some(first.clone()));
+
+    // One opened from the other, and a third from that.
+    ch(&mut m, 'o');
+    let second = m.focus().panel.expect("the file");
+    ch(&mut m, 'x');
+    let third = m.focus().panel.expect("its placeholder");
+    assert!(first != second && second != third && first != third);
+    let before = keys(&log);
+    for at in [&second, &first] {
+        assert!(back(&mut m).is_empty(), "going back asks for nothing");
+        assert_eq!(m.focus().panel.as_ref(), Some(at));
+    }
+    assert_eq!(keys(&log), before);
+    assert_eq!(kinds(&m, "note").len(), 2, "nothing was closed or opened");
+
+    // What is opened again is opened from where that was done.
+    send(&mut m, Msg::Dock(DockMsg::FocusPanel(third.clone())));
+    back(&mut m);
+    assert_eq!(m.focus().panel, Some(third), "it was left already");
+}
+
+#[test]
+fn going_back_passes_over_a_view_that_is_closed_and_leads_out_of_a_circle() {
+    let (mut m, _log) = new_model();
+    let back = |m: &mut Model| key(m, Key::Char('z'), Mods::CTRL | Mods::ALT);
+    action(&mut m, "note.open");
+    let first = kinds(&m, "note")[0].clone();
+    ch(&mut m, 'o');
+    let second = m.focus().panel.expect("the file");
+    ch(&mut m, 'x');
+    let third = m.focus().panel.expect("its placeholder");
+    send(&mut m, Msg::Dock(DockMsg::ClosePanel(second)));
+    send(&mut m, Msg::Dock(DockMsg::FocusPanel(third)));
+    back(&mut m);
+    assert_eq!(m.focus().panel, Some(first.clone()));
+
+    // The first becomes what the second opens: each was opened from the other.
+    ch(&mut m, 'o');
+    let second = m.focus().panel.expect("the file");
+    send(&mut m, Msg::Dock(DockMsg::FocusPanel(first.clone())));
+    ch(&mut m, 'C');
+    send(&mut m, Msg::Dock(DockMsg::ClosePanel(second)));
+    ch(&mut m, 'o');
+    assert_eq!(
+        m.focus().panel,
+        Some(first.clone()),
+        "it shows that file now"
+    );
+    back(&mut m);
+    assert_eq!(m.focus().panel, Some(first));
+}
+
+#[test]
 fn a_panel_built_after_a_capability_change_reads_the_current_set_and_so_does_its_view() {
     let (mut m, log) = new_model();
     send(

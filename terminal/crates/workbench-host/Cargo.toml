@@ -17,6 +17,7 @@ theorem-workbench-ide = { path = "../workbench-ide" }
 theorem-workbench-studio = { path = "../workbench-studio" }
 theorem-workbench-table = { path = "../workbench-table" }
 theorem-workbench-lineage = { path = "../workbench-lineage" }
+theorem-workbench-work = { path = "../workbench-work" }
 theorem-workbench-vt = { path = "../workbench-vt" }
 theorem-workbench-text = { path = "../workbench-text" }
 theorem-workbench-composer = { path = "../workbench-composer" }

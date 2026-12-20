@@ -281,6 +281,20 @@ impl SourceView {
         });
     }
 
+    /// Whether the caret is on the last row of the text, as it wraps, or with
+    /// `down` false on the first.
+    pub fn on_edge_row(&self, session: &EditSession, down: bool) -> bool {
+        let (wrap, tab) = (self.wrap(session), session.config().tab_width);
+        let (coords, at) = (session.coords(), session.cursor());
+        let line = coords.line_of(at);
+        let rows = line_rows(session.rope(), line, wrap, tab);
+        let row = row_index(&rows, at);
+        match down {
+            true => line + 1 == coords.line_count() && row + 1 == rows.len(),
+            false => line == 0 && row == 0,
+        }
+    }
+
     // ---- position ----
 
     /// The caret in every unit that leaves the crate.

@@ -857,6 +857,7 @@ fn host_event_json(event: &HostEvent) -> serde_json::Result<String> {
                 OpenTarget::StudioView { .. } => "studioView",
                 OpenTarget::Table { .. } => "table",
                 OpenTarget::Lineage { .. } => "lineage",
+                OpenTarget::Work { .. } => "work",
                 _ => "other",
             };
             json!({

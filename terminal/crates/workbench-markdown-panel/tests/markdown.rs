@@ -27,9 +27,10 @@ use theorem_workbench_core::panel::Composition;
 use theorem_workbench_core::registry::Capabilities;
 use theorem_workbench_core::results::SpanEncoding;
 use theorem_workbench_core::semantics::NodeId;
+use theorem_workbench_core::work::{WORK, WorkTarget};
 use theorem_workbench_core::{
-    Ctx, DockMsg, LocalProblem, LocalState, LocalStatus, Model, Msg, Panel, PanelFactories,
-    PanelMsg, Theme, ViewCtx, semantics, update,
+    Button, Ctx, DockMsg, LocalProblem, LocalState, LocalStatus, Model, Msg, Panel, PanelFactories,
+    PanelMsg, Pointer, PointerKind, Theme, ViewCtx, semantics, update,
 };
 use theorem_workbench_dock::{CellMetrics, Dock, DockConfig, Preset, Role};
 use theorem_workbench_markdown::MarkdownStyles;
@@ -38,7 +39,8 @@ use theorem_workbench_markdown_panel::{
 };
 use unicode_width::UnicodeWidthStr;
 
-const CAPS: [&str; 11] = [
+const CAPS: [&str; 12] = [
+    WORK,
     "files",
     "documents",
     "scm",
@@ -129,7 +131,9 @@ fn model(caps: &[&'static str], drafts: &Drafts, width: u16, refs: Option<Refs>)
     // plain editor, which claims every file.
     register_with(&mut factories, drafts.clone());
     theorem_workbench_editor::register(&mut factories);
+    theorem_workbench_work::register(&mut factories);
     let mut registry = builtin::registry();
+    theorem_workbench_work::extend_registry(&mut registry).expect("the work kind");
     theorem_workbench_editor::extend_registry(&mut registry).expect("editor actions");
     extend_registry(&mut registry).expect("the Markdown actions register beside the editor's");
     let (keys, issues) = KeyTable::build(&registry, Platform::Other, &Overrides::default());
@@ -3817,4 +3821,282 @@ fn source_mode_draws_control_and_hidden_characters_as_stand_ins_and_keeps_the_te
         published.starts_with("a\\u{7}\\u{1b}\\u{0}\\u{202e}b"),
         "the text is the raw text, spelled out only in the tree: {published:?}"
     );
+}
+
+// ---- the pointer on the document as it is read ------------------------------
+
+const LINKED: &str = "# Orbit notes\n\nThe [solver task](theorem://local/task/task:88c7?plan=plan:e6e1) is **nearly** done, see [notes](notes/b.md).\n\nA [site](https://example.com/x) and a [build](../orbit.work.json#build:viewer), or the [start](#orbit-notes).\n\nLast words here.\n";
+
+impl Rig {
+    /// The cell `needle` starts in, from the corner of the panel's body.
+    fn cell(&self, needle: &str) -> (u16, u16) {
+        let b = self.body();
+        let rows = self.rows(b.width, b.height);
+        let found = rows.iter().enumerate().find_map(|(y, row)| {
+            let x = row.find(needle)?;
+            Some((row[..x].width() as u16, y as u16))
+        });
+        found.unwrap_or_else(|| panic!("no {needle} in\n{}", rows.join("\n")))
+    }
+
+    fn point(&mut self, kind: PointerKind, at: (u16, u16), mods: Mods, clicks: u8) -> Vec<Effect> {
+        let (x, y) = (self.body().x + at.0, self.body().y + at.1);
+        self.send(Msg::Pointer(Pointer {
+            kind,
+            x,
+            y,
+            mods,
+            clicks,
+        }))
+    }
+
+    /// A press and its release on the first cell of `needle`.
+    fn click(&mut self, needle: &str, mods: Mods) -> Vec<Effect> {
+        let at = self.cell(needle);
+        let corner = self.body();
+        let mut fx = self.point(PointerKind::Down(Button::Left), at, mods, 1);
+        // What opened may have taken the panel's place.
+        fx.extend(self.send(Msg::Pointer(Pointer {
+            kind: PointerKind::Up(Button::Left),
+            x: corner.x + at.0,
+            y: corner.y + at.1,
+            mods,
+            clicks: 1,
+        })));
+        fx.extend(self.tick());
+        fx
+    }
+
+    fn at(&self) -> (u64, u64) {
+        let words = self.node("markdown").state.description.unwrap();
+        let place = words.split("line ").nth(1).expect("the caret's place");
+        let mut numbers = place
+            .split(|c: char| !c.is_ascii_digit())
+            .filter_map(|n| n.parse().ok());
+        (numbers.next().unwrap(), numbers.next().unwrap())
+    }
+}
+
+/// The plan or file, and the thing in it, that linked work was asked for.
+fn asked_for(fx: &[Effect]) -> WorkTarget {
+    match one(fx, EffectKind::WorkOpen).body {
+        EffectBody::WorkOpen(ask) => ask,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_click_on_a_linked_task_opens_its_plan_and_leaves_the_caret() {
+    for mode in ['1', '4', '3'] {
+        let mut rig = Rig::opened(LINKED);
+        // The caret is on the last block.
+        for _ in 0..3 {
+            rig.mods(Key::Down, Mods::ALT);
+        }
+        rig.alt(mode);
+        let before = rig.at();
+        // Only where it is read is the label followed by a blank.
+        if mode == '3' {
+            let half = rig.body().width / 2;
+            assert!(rig.cell("solver task (").0 > half);
+        }
+        let fx = rig.click("solver task (", Mods::NONE);
+        assert_eq!(asked_for(&fx), WorkTarget::plan("plan:e6e1"), "{mode}");
+        assert_eq!(rig.at(), before, "{mode}: the caret stayed");
+        assert!(rig.m.panel_ids().any(|(_, k)| k.as_str() == "work"));
+    }
+}
+
+#[test]
+fn a_click_on_the_address_of_a_link_and_on_a_file_or_a_heading_follows_it() {
+    let mut rig = Rig::opened(LINKED);
+    rig.alt('4');
+    let fx = rig.click("task:88c7", Mods::NONE);
+    assert_eq!(asked_for(&fx), WorkTarget::plan("plan:e6e1"));
+
+    let mut rig = Rig::opened(LINKED);
+    let fx = rig.click("notes (", Mods::NONE);
+    let opened =
+        |e: &Effect| e.kind() == EffectKind::DocumentOpen && e.resource == doc_of("notes/b.md");
+    assert!(fx.iter().any(opened), "{fx:#?}");
+
+    let mut rig = Rig::opened(LINKED);
+    // A way out of the workspace is refused in words.
+    let panels = rig.m.panel_ids().count();
+    let fx = rig.click("build (", Mods::NONE);
+    assert!(
+        fx.is_empty() && rig.m.panel_ids().count() == panels,
+        "{fx:#?}"
+    );
+    let said = rig.node("status").state.description.unwrap_or_default();
+    assert!(said.contains("leads out of the workspace"), "{said}");
+
+    let fx = rig.click("start (", Mods::NONE);
+    assert!(fx.is_empty(), "{fx:#?}");
+    assert_eq!(rig.at().0, 1, "the caret is on the heading");
+}
+
+#[test]
+fn a_click_on_a_remote_link_opens_nothing_and_shows_where_it_leads() {
+    let mut rig = Rig::opened(LINKED);
+    let panels = rig.m.panel_ids().count();
+    let before = rig.at();
+    let fx = rig.click("site (", Mods::NONE);
+    assert!(fx.is_empty(), "{fx:#?}");
+    assert_eq!(rig.m.panel_ids().count(), panels, "nothing opened");
+    let strip = rig.node("strip").name;
+    assert!(strip.contains("https://example.com/x"), "{strip}");
+    assert!(strip.contains("not opened or fetched"), "{strip}");
+    assert_eq!(rig.at(), before);
+}
+
+#[test]
+fn a_click_on_text_in_visual_mode_opens_its_block_with_the_caret_there() {
+    let mut rig = Rig::opened(LINKED);
+    rig.click("nearly", Mods::NONE);
+    let column = LINKED.lines().nth(2).unwrap().find("nearly").unwrap() as u64 + 1;
+    assert_eq!(rig.at(), (3, column));
+    // What is typed goes there.
+    rig.typed("not ");
+    // A press in the open block is the text's: it moves the caret in it.
+    rig.click("done", Mods::NONE);
+    let open = rig.at();
+    assert_eq!(open.0, 3);
+    assert!(open.1 > column + 4, "{open:?}");
+    // Another block: this one is written back, grown by what was typed, and
+    // the caret is still where the press was.
+    let fx = rig.click("words here", Mods::NONE);
+    assert_eq!(rig.at(), (7, "Last ".len() as u64 + 1));
+    let edit = the_edit(&fx);
+    let text = applied(LINKED, &edit);
+    assert!(text.contains("is **not nearly** done"), "{text}");
+}
+
+#[test]
+fn a_drag_in_the_open_block_selects_and_two_presses_take_a_word() {
+    let mut rig = Rig::opened("one two three\n\nfour\n");
+    let from = rig.cell("two");
+    rig.point(PointerKind::Down(Button::Left), from, Mods::NONE, 1);
+    rig.point(PointerKind::Move, (from.0 + 5, from.1), Mods::NONE, 0);
+    rig.point(
+        PointerKind::Up(Button::Left),
+        (from.0 + 5, from.1),
+        Mods::NONE,
+        1,
+    );
+    rig.typed("X");
+    assert!(rig.screen().contains("one Xhree"), "{}", rig.screen());
+    let at = rig.cell("Xhree");
+    rig.point(PointerKind::Down(Button::Left), at, Mods::NONE, 1);
+    rig.point(PointerKind::Up(Button::Left), at, Mods::NONE, 1);
+    rig.point(PointerKind::Down(Button::Left), at, Mods::NONE, 2);
+    rig.point(PointerKind::Up(Button::Left), at, Mods::NONE, 2);
+    rig.typed("two");
+    assert!(rig.screen().contains("one two"), "{}", rig.screen());
+}
+
+#[test]
+fn the_arrows_and_the_pointer_in_an_open_block_go_by_the_rows_that_are_drawn() {
+    let words: Vec<String> = (10..60).map(|n| format!("word{n}")).collect();
+    let text = format!("{}\n\nnext\n", words.join(" "));
+    let mut rig = Rig::opened(&text);
+    rig.mods(Key::Home, Mods::CTRL);
+    // The first word of the second row it is drawn in.
+    let b = rig.body();
+    let second = rig.rows(b.width, b.height)[2].clone();
+    let word = second.trim_start_matches('▏').split(' ').next().unwrap();
+    let column = text.find(word).unwrap() as u64 + 1;
+    rig.key(Key::Down);
+    assert_eq!(rig.at(), (1, column), "{second}");
+    rig.click("word10", Mods::NONE);
+    assert_eq!(rig.at(), (1, 1));
+    rig.click(word, Mods::NONE);
+    assert_eq!(rig.at(), (1, column));
+    // From the last row the arrow goes on to the next block, and back to the
+    // last row of this one.
+    for _ in 0..2 {
+        rig.key(Key::Down);
+    }
+    assert_eq!(rig.at(), (3, 1));
+    rig.key(Key::Up);
+    assert_eq!(rig.at().0, 1);
+    assert!(rig.at().1 > column);
+}
+
+#[test]
+fn a_held_key_follows_a_link_in_text_that_is_typed_in() {
+    for (mode, mods) in [('1', Mods::CTRL), ('2', Mods::ALT), ('2', Mods::CMD)] {
+        let mut rig = Rig::opened(LINKED);
+        rig.alt(mode);
+        if mode == '1' {
+            rig.click("The ", Mods::NONE);
+        }
+        // Alone, a press places the caret.
+        let fx = rig.click("solver task](", Mods::NONE);
+        assert!(of_kind(&fx, EffectKind::WorkOpen).is_empty(), "{fx:#?}");
+        let before = rig.at();
+        assert_eq!(before.0, 3);
+        let fx = rig.click("88c7", mods);
+        assert_eq!(asked_for(&fx), WorkTarget::plan("plan:e6e1"));
+        assert_eq!(rig.at(), before);
+        // Off a link it is a press.
+        let fx = rig.click("done", mods);
+        assert!(fx.is_empty(), "{fx:#?}");
+        assert!(rig.at().1 > before.1);
+    }
+}
+
+#[test]
+fn a_click_in_the_reading_side_of_split_puts_the_caret_of_the_source_there() {
+    let mut rig = Rig::opened(LINKED);
+    rig.alt('3');
+    // The reading side comes first: it is a row shorter there.
+    assert!(rig.cell("nearly").0 > rig.body().width / 2);
+    rig.click("nearly", Mods::NONE);
+    let column = LINKED.lines().nth(2).unwrap().find("nearly").unwrap() as u64 + 1;
+    assert_eq!(rig.at(), (3, column));
+}
+
+#[test]
+fn preview_and_a_read_only_document_follow_links_and_open_no_block() {
+    let mut rig = Rig::opened(LINKED);
+    rig.alt('4');
+    let fx = rig.click("words here", Mods::NONE);
+    assert!(fx.is_empty(), "{fx:#?}");
+    assert!(rig.node("block").state.description.is_none());
+
+    let mut rig = Rig::start();
+    let open = rig.open.take().expect("an open is waiting");
+    let payload = CompletionPayload::DocumentOpened(DocumentOpened {
+        text: LINKED.into(),
+        revision: seq(1),
+        saved_revision: None,
+        dirty: false,
+        read_only: Some(theorem_workbench_core::completion::ReadOnly {
+            reason: "an earlier revision".into(),
+        }),
+        pending: vec![],
+    });
+    rig.answer(&open, Outcome::Accepted, Some(payload));
+    let before = rig.at();
+    let fx = rig.click("words here", Mods::NONE);
+    assert!(fx.is_empty(), "{fx:#?}");
+    assert_eq!(rig.at(), before);
+    let fx = rig.click("solver task", Mods::NONE);
+    assert_eq!(asked_for(&fx), WorkTarget::plan("plan:e6e1"));
+}
+
+#[test]
+fn a_held_block_stays_open_when_another_is_pressed_and_says_why() {
+    let mut rig = Rig::opened("one\n\ntwo\n");
+    rig.mods(Key::Home, Mods::CTRL);
+    rig.mods(Key::End, Mods::SHIFT);
+    rig.typed("mine");
+    rig.host(remote_replace(2, 0, 3, "theirs"));
+    assert!(rig.has_node("conflict"), "{}", rig.screen());
+    let open = rig.node("block").state.description;
+    rig.click("two", Mods::NONE);
+    assert_eq!(rig.node("block").state.description, open);
+    let said = rig.node("status").state.description.unwrap_or_default();
+    assert!(said.contains("Settle the held block"), "{said}");
 }

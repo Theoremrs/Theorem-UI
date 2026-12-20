@@ -9,6 +9,7 @@
 
 pub mod agent;
 pub mod arrangement;
+pub mod back;
 pub mod builtin;
 pub mod caret;
 mod commands;
@@ -23,6 +24,7 @@ pub mod icons;
 pub mod ids;
 pub mod keys;
 pub mod lineage;
+pub mod lines;
 pub mod model;
 pub mod msg;
 pub mod notice;
@@ -44,6 +46,7 @@ pub mod threads;
 pub mod tree;
 pub mod update;
 pub mod view;
+pub mod work;
 
 pub use arrangement::{ArrangementInfo, ArrangementMsg, ArrangementNotice};
 pub use completion::{Completion, CompletionPayload, Outcome};

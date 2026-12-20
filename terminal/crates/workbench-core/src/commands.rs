@@ -196,6 +196,8 @@ impl Model {
             "workbench.table" => self.table_file(target).err(),
             "workbench.lineage" => self.lineage_of(target).err(),
             "workbench.ledger" => self.ledger_file(target).err(),
+            "workbench.work" => self.work_file(target).err(),
+            crate::back::ACTION_GO_BACK => self.opened_from(target).err(),
             "panel.rename" => target
                 .is_none()
                 .then(|| "Focus a tab to name it first.".to_owned()),

@@ -30,6 +30,7 @@ use crate::registry::{Capabilities, PickerRow};
 use crate::semantics::Node;
 use crate::stale::{Binding, InFlight, InFlightFull};
 use crate::theme::Theme;
+use crate::work::WorkTarget;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -139,6 +140,14 @@ pub enum OpenTarget {
         workspace: String,
         target: LineageTarget,
     },
+    /// Linked work, at one thing in it when one is named, in a pane of the main
+    /// region. A `work` pane serves it.
+    Work {
+        workspace: String,
+        target: WorkTarget,
+        /// By the id its owner has for it.
+        node: Option<String>,
+    },
 }
 
 impl OpenTarget {
@@ -216,6 +225,12 @@ impl OpenTarget {
                 workspace: workspace.clone(),
                 target: target.clone(),
             },
+            Self::Work {
+                workspace, target, ..
+            } => ResourceRef::Work {
+                workspace: workspace.clone(),
+                target: target.clone(),
+            },
         }
     }
 
@@ -236,6 +251,7 @@ impl OpenTarget {
                 | Self::StudioView { .. }
                 | Self::Table { .. }
                 | Self::Lineage { .. }
+                | Self::Work { .. }
         )
     }
 
@@ -256,6 +272,7 @@ impl OpenTarget {
             Self::Studio { .. } | Self::StudioView { .. } => "studio",
             Self::Table { .. } => "table",
             Self::Lineage { .. } => crate::lineage::LINEAGE_KIND,
+            Self::Work { .. } => crate::work::WORK_KIND,
         }
     }
 
@@ -315,6 +332,13 @@ impl OpenTarget {
             Self::Lineage { workspace, target } => {
                 serde_json::json!({ "workspace": workspace, "target": target })
             }
+            Self::Work {
+                workspace,
+                target,
+                node,
+            } => {
+                serde_json::json!({ "workspace": workspace, "target": target, "pick": node })
+            }
             Self::Terminal {
                 workspace,
                 session,
@@ -336,6 +360,15 @@ impl OpenTarget {
     pub fn reveal(&self) -> Option<(u32, u32)> {
         match self {
             Self::FileAt { line, column, .. } => Some((*line, *column)),
+            _ => None,
+        }
+    }
+
+    /// The thing to be at once the target is shown, by its owner's id. Only
+    /// `Work` has one.
+    pub fn pick(&self) -> Option<&str> {
+        match self {
+            Self::Work { node, .. } => node.as_deref(),
             _ => None,
         }
     }
@@ -362,6 +395,10 @@ impl OpenTarget {
             Self::Lineage { target, .. } => match target.path() {
                 Some(path) => format!("How {} got here", last_part(path)),
                 None => "How this got here".into(),
+            },
+            Self::Work { target, .. } => match target.path() {
+                Some(path) => last_part(path),
+                None => "Linked work".into(),
             },
         }
     }
@@ -392,6 +429,10 @@ impl OpenTarget {
             Self::Lineage { target, .. } => match target.path() {
                 Some(path) => format!("the history of \"{path}\""),
                 None => "a history".into(),
+            },
+            Self::Work { target, .. } => match target.path() {
+                Some(path) => format!("the linked work of \"{path}\""),
+                None => "linked work".into(),
             },
         }
     }
@@ -539,6 +580,11 @@ pub enum PanelMsg {
         start: u32,
         unit: CoordinateUnit,
     },
+    /// Be at this thing of what the panel shows, by the id its owner has for
+    /// it: the panel was open when somebody followed a link to it. Arrives on
+    /// a silent `Ctx`, possibly before what it shows has loaded (keep it,
+    /// apply it when it is there; a later one replaces it).
+    Pick(String),
     /// One frame. Work that was deferred from a silent message starts here.
     Tick,
 }
@@ -584,6 +630,7 @@ pub struct Ctx<'a> {
     pub(crate) references: Vec<SourceReference>,
     pub(crate) switches: Vec<(String, String)>,
     pub(crate) close: bool,
+    pub(crate) back: bool,
     pub(crate) invalidated: bool,
     /// The in-flight bound refused an emit: the limit it hit.
     pub(crate) full: Option<usize>,
@@ -720,6 +767,15 @@ impl Ctx<'_> {
     /// `Destroy` action. Ignored on a silent `Ctx`.
     pub fn close_self(&mut self) {
         self.close = true;
+    }
+
+    /// Ask the root to give the keyboard to the view this one was opened from.
+    /// That view is as it was left. The root says so when there is none.
+    /// Ignored on a silent `Ctx` and while a view is closing.
+    pub fn go_back(&mut self) {
+        if !matches!(self.mode, Mode::Silent | Mode::Forbid(_)) {
+            self.back = true;
+        }
     }
 
     /// Ask for a redraw. Every message the root routes already redraws; a

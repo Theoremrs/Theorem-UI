@@ -53,6 +53,7 @@ export type RunPort = OwnerPort<Of<'run'>>
 export type StudioRunsPort = OwnerPort<Of<'studioRun'>>
 export type TablesPort = OwnerPort<Of<'table'>>
 export type LineagePort = OwnerPort<Of<'lineage'>>
+export type WorkPort = OwnerPort<Of<'work'>>
 export type AppearancePort = OwnerPort<Of<'appearance'>>
 export type SearchPort = OwnerPort<Of<'search'>>
 export type ThreadsPort = OwnerPort<Of<'threads'>>
@@ -162,6 +163,8 @@ export interface AdapterOptions {
   tables?: TablesPort
   /** How things in the workspace came to be what they are, which the host reads from what is recorded. */
   lineage?: LineagePort
+  /** What was asked for, and how it leads to what runs and is called, which the host reads from its plans and the workspace's files. */
+  work?: WorkPort
   search?: SearchPort
   conversation?: ConversationPort
   /** The account's projects and threads. */
@@ -1476,6 +1479,13 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       case 'lineageSeen':
         return route('lineage', options.lineage, effect, requestId)
 
+      case 'workList':
+      case 'workOpen':
+      case 'workShow':
+      case 'workRelate':
+      case 'workWrite':
+        return route('work', options.work, effect, requestId)
+
       case 'searchQuery':
       case 'searchCancel':
         return route('search', options.search, effect, requestId)
@@ -1720,6 +1730,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     options.studio,
     options.tables,
     options.lineage,
+    options.work,
     options.search,
     options.conversation,
     options.threads,

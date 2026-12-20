@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use theorem_workbench_text::coords::with_stand_ins;
@@ -19,6 +20,7 @@ use theorem_workbench_text::{Caret, EditSession, RenderOptions, layout::line_row
 use tui_markdown::{Options, from_str_with_options};
 
 use crate::doc::{Anchor, MarkdownDoc};
+use crate::hit::Place;
 use crate::modes::MarkdownMode;
 use crate::styles::MarkdownStyles;
 
@@ -32,6 +34,8 @@ pub(crate) struct Cache {
     drawn: HashMap<(String, u16), Drawn>,
     /// Rows each block took at the last draw, for scrolling by rows.
     pub heights: Vec<usize>,
+    /// Where the last draw put each block, from the corner of its area.
+    pub places: Vec<Place>,
 }
 
 #[derive(Clone)]
@@ -63,6 +67,22 @@ impl Cache {
                 Drawn { text, rows }
             })
             .clone()
+    }
+
+    /// A block as it was drawn at `width`, the rows it took, and the style
+    /// its links were drawn with.
+    pub fn drawn(&self, source: &str, width: u16) -> Option<(Text<'static>, usize, Style)> {
+        let kept = self.drawn.get(&(source.to_string(), width))?;
+        Some((kept.text.clone(), kept.rows, self.styles.as_ref()?.link))
+    }
+}
+
+/// `rect` without the bar beside the block being typed in.
+pub(crate) fn beside_bar(rect: Rect) -> Rect {
+    Rect {
+        x: rect.x + BAR.min(rect.width),
+        width: rect.width.saturating_sub(BAR),
+        ..rect
     }
 }
 
@@ -121,6 +141,7 @@ impl MarkdownDoc {
         } else {
             self.mode
         };
+        self.cache.places.clear();
         let caret = match mode {
             MarkdownMode::Source => self.draw_source(area, buf, styles),
             MarkdownMode::Preview => {
@@ -133,6 +154,10 @@ impl MarkdownDoc {
             }
             MarkdownMode::Split => self.draw_split(area, buf, styles),
         };
+        for place in &mut self.cache.places {
+            place.rect.x -= area.x;
+            place.rect.y -= area.y;
+        }
         Frame {
             caret,
             mode: Some(mode),
@@ -298,6 +323,13 @@ impl MarkdownDoc {
                 height: rows as u16,
                 ..area
             };
+            self.cache.places.push(Place {
+                index: Some(index),
+                source: sources[index].clone(),
+                rect,
+                skip,
+                open: open == Some(index),
+            });
             if open == Some(index) && visual {
                 caret = self.draw_open(rect, buf, styles);
             } else {
@@ -317,6 +349,13 @@ impl MarkdownDoc {
                 height: room as u16,
                 ..area
             };
+            self.cache.places.push(Place {
+                index: None,
+                source: String::new(),
+                rect,
+                skip: 0,
+                open: true,
+            });
             caret = self.draw_open(rect, buf, styles);
         }
         caret
@@ -337,11 +376,7 @@ impl MarkdownDoc {
         for y in rect.y..rect.y + rect.height {
             buf[(rect.x, y)].set_symbol("\u{258f}").set_style(bar);
         }
-        let inner = Rect {
-            x: rect.x + BAR.min(rect.width),
-            width: rect.width.saturating_sub(BAR),
-            ..rect
-        };
+        let inner = beside_bar(rect);
         let options = RenderOptions {
             styles: styles.editor(),
             line_numbers: false,

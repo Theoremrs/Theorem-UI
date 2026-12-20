@@ -973,6 +973,9 @@ impl Model {
         self.companion_hid = None;
         self.companion_hid_threads = None;
         self.panels = entries;
+        let panels = &self.panels;
+        self.came_from
+            .retain(|opened, from| panels.contains_key(opened) && panels.contains_key(from));
         if tools_stand {
             self.dismiss_resting_picker();
         }

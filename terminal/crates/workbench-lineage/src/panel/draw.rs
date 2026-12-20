@@ -4,20 +4,18 @@ use std::collections::BTreeSet;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
 use serde_json::Value;
 use theorem_workbench_core::ViewCtx;
 use theorem_workbench_core::ids::ActionId;
 use theorem_workbench_core::lineage::{
     LineageAgain, LineageBecame, LineageChange, LineageChoice, LineageHow, LineageKind,
-    LineageLine, LineageMark, LineagePreview, LineageShown, LineageStanding, LineageWould,
+    LineagePreview, LineageShown, LineageStanding, LineageWould,
 };
+use theorem_workbench_core::lines::{Lines, difference, head, joined, put, put_toned};
 use theorem_workbench_core::semantics::{Node, NodeAction, Role};
 use theorem_workbench_core::theme::Tone;
 use theorem_workbench_text::visible::visible;
-use theorem_workbench_text::words::{
-    self, clip, count, fit, pack, short, stamp, whole, width, wrap,
-};
+use theorem_workbench_text::words::{clip, count, fit, pack, short, stamp, whole, width, wrap};
 
 use super::{LineagePanel, Opening, Over, Trial};
 use crate::{actions, descriptor};
@@ -46,14 +44,6 @@ pub(super) struct Lay {
     pub body: Rect,
     pub strip: Rect,
     pub foot: Rect,
-}
-
-type Lines = words::Lines<Tone>;
-
-/// A heading with a blank line before it.
-fn head(lines: &mut Lines, text: &str) {
-    lines.apart(Tone::Plain);
-    lines.put(Tone::Strong, text);
 }
 
 /// A value as a person writes it.
@@ -118,27 +108,6 @@ fn became(of: LineageBecame) -> &'static str {
         LineageBecame::Gone => "would not be there",
         LineageBecame::Unresolved => "is not known",
         LineageBecame::Recorded => "happened, and stays as recorded",
-    }
-}
-
-/// The lines two texts differ in.
-fn difference(lines: &mut Lines, shown: &[LineageLine], more: u32) {
-    for line in shown {
-        let (mark, tone) = match line.mark {
-            LineageMark::Place => {
-                lines.put(Tone::Quiet, &format!("Line {}", line.number));
-                continue;
-            }
-            LineageMark::Same => (' ', Tone::Plain),
-            LineageMark::Added => ('+', Tone::Added),
-            LineageMark::Removed => ('-', Tone::Removed),
-        };
-        let text = line.text.replace('\t', "    ");
-        lines.put(tone, &format!("{mark} {text}"));
-    }
-    if more > 0 {
-        let left = count(u64::from(more), "more line");
-        lines.put(Tone::Quiet, &format!("{left}, not shown"));
     }
 }
 
@@ -458,7 +427,14 @@ impl LineagePanel {
             } else {
                 Tone::Plain
             };
-            return (clip(&it.text, wide, SAID), tone);
+            let mut lines = clip(&it.text, wide, SAID);
+            // What can be done with a preview stays in view beside an answer.
+            if let Some(Over::Trial(trial)) = &self.over {
+                let hints = self.trial_hints(trial).into_iter();
+                let hints: Vec<String> = hints.map(str::to_owned).collect();
+                lines.push(whole(&hints, usize::from(wide)));
+            }
+            return (lines, tone);
         }
         let news = self.shown.is_news();
         let hints: Vec<&str> = match &self.over {
@@ -945,7 +921,7 @@ impl LineagePanel {
                 self.draw_list(lay.body, buf, cx);
             } else {
                 let lines = self.over_lines(area.width);
-                draw_text(lay.body, &lines[self.line.min(lines.len())..], buf, cx);
+                put_toned(lay.body, &lines[self.line.min(lines.len())..], buf, cx);
             }
         } else if self.history.is_some() {
             self.draw_changes(&lay, buf, cx);
@@ -964,7 +940,7 @@ impl LineagePanel {
             for note in notes {
                 lines.put(Tone::Quiet, note);
             }
-            return draw_text(lay.list, &lines.done(), buf, cx);
+            return put_toned(lay.list, &lines.done(), buf, cx);
         }
         let wide = usize::from(lay.list.width);
         let shown = self.changes().iter().enumerate().skip(self.top);
@@ -996,7 +972,7 @@ impl LineagePanel {
             lines.truncate(height - 1);
             lines.push(("\u{2026} Enter shows all of it".to_owned(), Tone::Quiet));
         }
-        draw_text(lay.aside, &lines, buf, cx);
+        put_toned(lay.aside, &lines, buf, cx);
     }
 
     fn nothing(&self) -> &'static str {
@@ -1092,8 +1068,8 @@ impl LineagePanel {
         if !strip.is_empty() {
             children.push(Node::new("marked", Role::Status, &strip, lay.strip));
         }
-        if self.said.is_some() {
-            let words = self.foot(u16::MAX).0.join(" ");
+        if let Some(said) = &self.said {
+            let words = clip(&said.text, u16::MAX, SAID).join(" ");
             children.push(Node::new("said", Role::Alert, &words, lay.foot));
         }
         root.children = children.iter().map(|node| node.id.clone()).collect();
@@ -1198,31 +1174,5 @@ impl LineagePanel {
             _ => (true, ""),
         };
         (!can).then_some(why)
-    }
-}
-
-fn joined(lines: &[(String, Tone)]) -> String {
-    let lines: Vec<&str> = lines.iter().map(|(line, _)| line.as_str()).collect();
-    lines.join("\n")
-}
-
-/// `lines` from the top of `area`.
-fn put<'a>(buf: &mut Buffer, area: Rect, lines: impl Iterator<Item = &'a String>, style: Style) {
-    for (y, line) in (area.y..area.bottom()).zip(lines) {
-        buf.set_stringn(area.x, y, line, usize::from(area.width), style);
-    }
-}
-
-/// The same, each line with its own tone.
-fn draw_text(area: Rect, lines: &[(String, Tone)], buf: &mut Buffer, cx: &ViewCtx) {
-    for (y, (text, tone)) in (area.y..area.bottom()).zip(lines) {
-        debug_assert!(width(text) <= usize::from(area.width) || area.width < 2);
-        buf.set_stringn(
-            area.x,
-            y,
-            text,
-            usize::from(area.width),
-            cx.theme.tone(*tone),
-        );
     }
 }

@@ -5136,17 +5136,19 @@ mod tests {
     }
 
     /// Draws a frame the way the mount does: the workbench, then `frame_end`.
+    /// What is drawn, with the spinner held still: it turns by the clock, also between two frames.
     fn frame(r: &Rig) -> String {
         let text = r.drawn();
         r.directory.face().frame_end();
-        text
+        let turning = super::super::SPINNER.concat();
+        let still = |c: char| if turning.contains(c) { '⠋' } else { c };
+        text.chars().map(still).collect()
     }
 
     #[test]
     fn the_face_reserves_the_first_cells_of_the_status_row_and_nothing_else_moves() {
         let mut r = rig();
-        // A waiting approval gives the status row its text, and no spinner
-        // that would turn between the two frames.
+        // A waiting approval gives the status row its text.
         r.show(
             1,
             "t1",

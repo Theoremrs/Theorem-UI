@@ -194,6 +194,7 @@ pub(crate) struct CtxOut {
     pub(crate) references: Vec<SourceReference>,
     pub(crate) switches: Vec<(String, String)>,
     pub(crate) close: bool,
+    pub(crate) back: bool,
     pub(crate) invalidated: bool,
     pub(crate) full: Option<usize>,
     pub(crate) refusals: Vec<String>,
@@ -234,6 +235,7 @@ impl Model {
             references: vec![],
             switches: vec![],
             close: false,
+            back: false,
             invalidated: false,
             full: None,
             refusals: vec![],
@@ -245,6 +247,7 @@ impl Model {
             references: cx.references,
             switches: cx.switches,
             close: cx.close,
+            back: cx.back,
             invalidated: cx.invalidated,
             full: cx.full,
             refusals: cx.refusals,
@@ -306,8 +309,13 @@ impl Model {
             }
             return effects;
         }
+        if out.back
+            && let Err(reason) = self.go_back_from(Some(id))
+        {
+            self.refuse(reason);
+        }
         for target in out.opens {
-            self.open_target(target);
+            self.open_target_from(target, Some(id.clone()));
         }
         for reference in out.references {
             self.deliver_reference(id, reference);
@@ -865,7 +873,8 @@ impl Model {
     /// and picker chords never hijack keys inside an independently mounted panel. The
     /// presentation chords are the exception, in either mode: they resolve only while
     /// `owner` shows a document another way can show, and otherwise stay the panel's
-    /// (a terminal program may want them).
+    /// (a terminal program may want them). So does the one for going back, while
+    /// `owner` was opened from another view.
     pub fn resolve_key_action(
         &self,
         key: &KeyInput,
@@ -881,6 +890,9 @@ impl Model {
             let shown_otherwise =
                 owner.is_some_and(|id| self.presentations_of(id).iter().any(|e| !e.current));
             return shown_otherwise.then_some(action);
+        }
+        if action.as_str() == crate::back::ACTION_GO_BACK && self.opened_from(owner).is_err() {
+            return None;
         }
         if self.surface_mode == SurfaceMode::SinglePanel {
             let panel_kind = owner
@@ -1229,6 +1241,19 @@ impl Model {
             self.open_target(OpenTarget::Table {
                 workspace: self.workspace.workspace.clone(),
                 table: String::new(),
+            });
+            if let Some(owner) = self.focus_owner() {
+                self.rest_picker_for_focus(&owner);
+                self.note_acted(&owner);
+            }
+            return vec![];
+        }
+        // The list of the linked work there is, whichever is open.
+        if id.as_str() == crate::work::LIST_ACTION {
+            self.open_target(OpenTarget::Work {
+                workspace: self.workspace.workspace.clone(),
+                target: crate::work::WorkTarget::all(),
+                node: None,
             });
             if let Some(owner) = self.focus_owner() {
                 self.rest_picker_for_focus(&owner);
@@ -1796,7 +1821,16 @@ impl Model {
     /// else open the kind a registered opener names, where its descriptor places it; else
     /// the placeholder, with the reason. Never an effect: the new panel loads
     /// on its own first tick (R06).
+    ///
+    /// It was asked for from the view that has the keyboard, or had it before
+    /// the picker.
     fn open_target(&mut self, target: OpenTarget) -> bool {
+        let from = self.tab_meant(None);
+        self.open_target_from(target, from)
+    }
+
+    /// The same, for the view that asked for it.
+    fn open_target_from(&mut self, target: OpenTarget, from: Option<PanelInstanceId>) -> bool {
         let resource = target.resource();
         let bound = self
             .panels
@@ -1834,6 +1868,14 @@ impl Model {
                     p.update(PanelMsg::Reveal { line, column }, cx)
                 });
             }
+            if let Some(pick) = target.pick().map(str::to_owned)
+                && self.panels.get(&id).is_some_and(|e| e.available)
+            {
+                self.call(&id, Mode::Silent, |p, cx| {
+                    p.update(PanelMsg::Pick(pick), cx)
+                });
+            }
+            self.note_opened_from(&id, from);
             return true;
         }
         false
@@ -2235,7 +2277,7 @@ impl Model {
 
     /// A direct reveal or click gives the newly selected pane the keyboard.
     /// Automatic focus changes from loading default panels leave the picker alone.
-    fn rest_picker_for_focus(&mut self, panel: &PanelInstanceId) {
+    pub(crate) fn rest_picker_for_focus(&mut self, panel: &PanelInstanceId) {
         if self.picker.holds_keys() && !self.is_picker_panel(panel) {
             self.picker
                 .update(PickerMsg::Rest, &self.registry, &self.caps, &self.pinned);
@@ -2318,6 +2360,7 @@ impl Model {
         let Some(mut entry) = self.panels.remove(id) else {
             return vec![];
         };
+        self.forget_opened(id);
         let was_picker = entry.kind.as_str() == PICKER_KIND;
         let unsaved = entry.panel.tab_label().filter(|label| label.modified);
         if self.capture.as_ref() == Some(id) {
@@ -2543,18 +2586,26 @@ impl Model {
             ("appearance", _) => {
                 self.appearance_request = Some(crate::model::AppearanceRequest { panel: None });
             }
-            (what @ ("table" | "lineage" | "ledger"), _) => {
+            ("back", _) => {
+                let shown = self.tab_meant(on);
+                if let Err(reason) = self.go_back_from(shown.as_ref()) {
+                    return self.refuse(reason);
+                }
+            }
+            (what @ ("table" | "lineage" | "ledger" | "work"), _) => {
                 let panel =
                     on.or_else(|| self.focus_owner().filter(|id| !self.is_picker_panel(id)));
                 let panel = panel.as_ref();
                 let found = match what {
                     "table" => self.table_file(panel),
                     "lineage" => self.lineage_of(panel),
+                    "work" => self.work_file(panel),
                     _ => self.ledger_file(panel),
                 };
                 match found {
                     Ok(target) => {
-                        self.open_target(target);
+                        let from = panel.cloned();
+                        self.open_target_from(target, from);
                     }
                     Err(reason) => return self.refuse(reason),
                 }
@@ -2854,7 +2905,7 @@ impl Model {
 
     // --- the dock ---
 
-    fn dock_result<T>(&mut self, result: Result<T, dock::DockError>) {
+    pub(crate) fn dock_result<T>(&mut self, result: Result<T, dock::DockError>) {
         if let Err(e) = result {
             self.notify(Notice::Dock(e));
         }
@@ -3409,6 +3460,7 @@ impl Model {
                             | ResourceRef::Studio { .. }
                             | ResourceRef::Table { .. }
                             | ResourceRef::Lineage { .. }
+                            | ResourceRef::Work { .. }
                     )
                 })
                 .map(|(id, _)| id.clone())

@@ -214,6 +214,16 @@ pub enum CompletionPayload {
     LineageWorked(crate::lineage::LineageWorked),
     /// `lineageApply`: the receipt.
     LineageApplied(crate::lineage::LineageApplied),
+    /// `workList`.
+    WorkAll(Box<crate::work::WorkAll>),
+    /// `workOpen`.
+    Work(Box<crate::work::Work>),
+    /// `workShow`.
+    WorkShown(Box<crate::work::WorkShown>),
+    /// `workRelate`.
+    WorkProposed(Box<crate::work::WorkProposed>),
+    /// `workWrite`.
+    WorkWritten(crate::work::WorkWritten),
     /// `languageRename`: the plan `languageApplyPlan` applies.
     LanguagePlan(LanguagePlan),
     /// `runStart`: the handle `runStop` and `runPoll` take.

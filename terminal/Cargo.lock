@@ -2115,6 +2115,7 @@ dependencies = [
  "theorem-workbench-table",
  "theorem-workbench-text",
  "theorem-workbench-vt",
+ "theorem-workbench-work",
  "tui-markdown",
  "unicode-width",
 ]
@@ -2173,6 +2174,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "similar",
  "theorem-workbench-text",
  "thiserror 2.0.21",
  "tui-markdown",
@@ -2197,6 +2199,7 @@ dependencies = [
  "theorem-workbench-markdown",
  "theorem-workbench-panels",
  "theorem-workbench-text",
+ "theorem-workbench-work",
  "unicode-width",
 ]
 
@@ -2279,6 +2282,19 @@ dependencies = [
  "terminput",
  "tui-term",
  "vt100",
+]
+
+[[package]]
+name = "theorem-workbench-work"
+version = "0.1.0"
+dependencies = [
+ "keybinds",
+ "ratatui",
+ "serde_json",
+ "theorem-workbench-core",
+ "theorem-workbench-dock",
+ "theorem-workbench-lineage",
+ "theorem-workbench-text",
 ]
 
 [[package]]

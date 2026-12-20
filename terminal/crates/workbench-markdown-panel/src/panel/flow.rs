@@ -345,10 +345,13 @@ impl MarkdownPanel {
         if let Some(r) = opened.read_only {
             md.apply_local(|s| sync.make_read_only(s, r.reason));
         }
+        // An open block is drawn without line numbers.
+        let mut block = SourceView::new();
+        block.set_gutter(false);
         let mut d = Doc {
             md: std::cell::RefCell::new(md),
             source: SourceView::new(),
-            block: SourceView::new(),
+            block,
             sync,
             notice: note.map(|text| Notice {
                 text,

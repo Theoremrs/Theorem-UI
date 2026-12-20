@@ -18,6 +18,7 @@ use crate::table::{
     TableImportAsk, TablePageAsk, TableRef, TableViewExport, TableViewLoad, TableViewRef,
     TableViewSave, TableViewUse,
 };
+use crate::work::{WorkOne, WorkRelation, WorkTarget, WorkWrite};
 pub use crate::threads::{
     ThreadRef, ThreadsArchive, ThreadsCreate, ThreadsPin, ThreadsRename, ThreadsTag, ThreadsUnread,
 };
@@ -44,6 +45,8 @@ pub enum Owner {
     Table,
     /// How things came to be what they are, read from what is recorded.
     Lineage,
+    /// What work is linked to what, from a requirement to who calls it.
+    Work,
     /// A run's delegations: what each changed, before and after.
     Delegations,
     /// Clipboard and other browser services.
@@ -400,6 +403,21 @@ pub enum EffectBody {
     /// The person has seen it. The next `lineageSince` begins there.
     LineageSeen(LineageSeen),
 
+    // Linked work. The owner reads the plans, the lists and the binaries; it
+    // keeps none of them.
+    /// The linked work there is, answered by `workAll`.
+    WorkList,
+    /// Everything one plan or list links, answered by `work`.
+    WorkOpen(WorkTarget),
+    /// What is known of one thing in it, answered by `workShown`.
+    WorkShow(WorkOne),
+    /// What would be written to relate two things, or to unrelate them,
+    /// answered by `workProposed`. Nothing is kept.
+    WorkRelate(WorkRelation),
+    /// Write that, over the text it was previewed over, answered by
+    /// `workWritten`. Asked twice, it is written once.
+    WorkWrite(WorkWrite),
+
     // Delegations (what a run's delegation changed)
     /// The files a delegation changed. Accepted with `delegationChanges`.
     DelegationChanges(DelegationRef),
@@ -417,7 +435,7 @@ impl EffectKind {
     /// decision, which an agent may propose but not carry out.
     pub fn human_only(self) -> bool {
         // They remove something a person kept, put an older text over the one
-        // that is there, or say what the person has seen.
+        // that is there, say what the person has seen, or what belongs to what.
         matches!(
             self,
             Self::DocumentHistoryRestore
@@ -425,6 +443,7 @@ impl EffectKind {
                 | Self::TableViewForget
                 | Self::LineageApply
                 | Self::LineageSeen
+                | Self::WorkWrite
         )
     }
 
@@ -490,6 +509,7 @@ impl EffectKind {
             | TableViewExport | TableViewForget => Owner::Table,
             LineageOpen | LineageShow | LineageCompare | LineageWithout | LineageRecompute
             | LineageApply | LineageSince | LineageSeen => Owner::Lineage,
+            WorkList | WorkOpen | WorkShow | WorkRelate | WorkWrite => Owner::Work,
             ClipboardWrite | ClipboardRead => Owner::Host,
         }
     }

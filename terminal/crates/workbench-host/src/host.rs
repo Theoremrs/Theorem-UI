@@ -98,6 +98,8 @@ pub fn registry() -> Registry {
     theorem_workbench_table::extend_registry(&mut registry).expect("the table kind registers once");
     theorem_workbench_lineage::extend_registry(&mut registry)
         .expect("the lineage kind registers once");
+    theorem_workbench_work::extend_registry(&mut registry)
+        .expect("the linked-work kind registers once");
     theorem_workbench_editor::extend_registry(&mut registry)
         .expect("the editor actions extend the document kind once");
     registry
@@ -139,6 +141,7 @@ pub fn factories_with(
     theorem_workbench_studio::register_orbit(&mut factories);
     theorem_workbench_table::register(&mut factories);
     theorem_workbench_lineage::register(&mut factories);
+    theorem_workbench_work::register(&mut factories);
     if editor_first {
         theorem_workbench_editor::register(&mut factories);
         theorem_workbench_markdown_panel::register(&mut factories);

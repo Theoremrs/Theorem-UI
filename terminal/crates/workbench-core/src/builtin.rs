@@ -537,6 +537,16 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("panel.previous", "Show the previous tab of this pane", Focus),
             ActionDescriptor::new("panel.close", "Close this view", Focus)
                 .key("Mod+Alt+X", KeyScope::Global),
+            // To the view this one was opened from, with its caret where it
+            // was. The chord acts only where there is such a view
+            // (`resolve_key_action`); anywhere else, a terminal program keeps
+            // it.
+            ActionDescriptor::new(
+                crate::back::ACTION_GO_BACK,
+                "Go back to where this was opened from",
+                Focus,
+            )
+            .key("Mod+Alt+Z", KeyScope::Global),
             // The person's own name for a tab, kept with the layout.
             // No chord: every free one is a key some terminal program wants.
             ActionDescriptor::new("panel.rename", "Rename this tab", Focus),
@@ -577,6 +587,8 @@ pub fn registry() -> Registry {
                 .requires(crate::lineage::LINEAGE),
             ActionDescriptor::new("workbench.ledger", "Open as a history", Focus)
                 .requires(crate::lineage::LINEAGE),
+            ActionDescriptor::new("workbench.work", "Open as linked work", Focus)
+                .requires(crate::work::WORK),
         ]
         .into_iter()
         .chain(crate::external::actions())

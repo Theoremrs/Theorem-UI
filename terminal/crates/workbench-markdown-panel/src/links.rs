@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use github_slugger::Slugger;
 use percent_encoding::percent_decode_str;
+use theorem_workbench_core::work::{WorkTarget, is_work_file};
 use theorem_workbench_markdown::{markdown_tree, mdast};
 use theorem_workbench_text::{Coords, LineCol, Snap, Unit};
 
@@ -152,6 +153,11 @@ pub enum Target {
         path: String,
         fragment: Option<String>,
     },
+    /// Linked work: a plan or a linked-work file, and the thing of it meant.
+    Work {
+        target: WorkTarget,
+        node: Option<String>,
+    },
     /// A place in this document.
     Fragment(String),
     /// Names a place outside the workspace, or nothing.
@@ -167,11 +173,50 @@ fn has_scheme(url: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
 }
 
+/// A `theorem://` address of something a plan holds:
+/// `theorem://{tenant}/task/{id}?plan={plan id}` or `theorem://{tenant}/plan/{id}`.
+/// `None` is an address of something else, which nothing here opens. The tenant
+/// only names: the plan is read as the person, who may not have one like it.
+fn planned(url: &str) -> Option<Target> {
+    let rest = url.strip_prefix("theorem://")?;
+    let rest = rest.split_once('#').map_or(rest, |(r, _)| r);
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let decoded = |s: &str| percent_decode_str(s).decode_utf8_lossy().into_owned();
+    let mut parts = path.split('/');
+    let (_tenant, kind, id, None) = (parts.next()?, parts.next()?, parts.next()?, parts.next())
+    else {
+        return None;
+    };
+    let id = Some(decoded(id)).filter(|id| !id.is_empty())?;
+    match kind {
+        "plan" => Some(Target::Work {
+            target: WorkTarget::plan(&id),
+            node: None,
+        }),
+        "task" => {
+            let plan = query.split('&').find_map(|q| q.strip_prefix("plan="));
+            Some(match plan.map(decoded).filter(|p| !p.is_empty()) {
+                Some(plan) => Target::Work {
+                    target: WorkTarget::plan(&plan),
+                    node: Some(id),
+                },
+                None => Target::Refused(format!(
+                    "The link names the task {id} without its plan (\"?plan=\"), and a task is only found in its plan."
+                )),
+            })
+        }
+        _ => None,
+    }
+}
+
 /// Read `url`, written in the document at `from` (a workspace path).
 pub fn classify(from: &str, url: &str) -> Target {
     let url = url.trim();
     if url.is_empty() {
         return Target::Refused("The link has no address.".to_owned());
+    }
+    if let Some(planned) = planned(url) {
+        return planned;
     }
     if url.starts_with("//") || has_scheme(url) {
         return Target::Remote(url.to_owned());
@@ -209,10 +254,16 @@ pub fn classify(from: &str, url: &str) -> Target {
     if parts.is_empty() {
         return Target::Refused(format!("\"{url}\" names the workspace root, not a file."));
     }
-    Target::Workspace {
-        path: parts.join("/"),
-        fragment,
+    let path = parts.join("/");
+    if is_work_file(&path) {
+        return Target::Work {
+            target: WorkTarget::file(&path),
+            node: fragment
+                .map(|f| percent_decode_str(&f).decode_utf8_lossy().into_owned())
+                .filter(|f| !f.is_empty()),
+        };
     }
+    Target::Workspace { path, fragment }
 }
 
 /// The scalar offset of `line` and `column` (from 1; the column in UTF-16
@@ -276,6 +327,57 @@ mod tests {
         assert_eq!(classify("a.md", "#intro"), Target::Fragment("intro".into()));
         assert!(matches!(classify("a.md", "../../x.md"), Target::Refused(_)));
         assert!(matches!(classify("a.md", ""), Target::Refused(_)));
+    }
+
+    #[test]
+    fn a_link_to_planned_work_names_the_plan_or_the_file_and_the_thing() {
+        let work = |target, node: Option<&str>| Target::Work {
+            target,
+            node: node.map(str::to_owned),
+        };
+        let plan = || WorkTarget::plan("plan:e6e1");
+        for url in [
+            "theorem://local/task/task:88c7?plan=plan:e6e1",
+            "theorem://local/task/task%3A88c7?v=3&plan=plan%3Ae6e1#span=start=1",
+        ] {
+            assert_eq!(classify("a.md", url), work(plan(), Some("task:88c7")));
+        }
+        assert_eq!(
+            classify("a.md", "theorem://local/plan/plan:e6e1"),
+            work(plan(), None)
+        );
+        assert_eq!(
+            classify("docs/a.md", "../orbit.work.json#build%3Aviewer"),
+            work(WorkTarget::file("orbit.work.json"), Some("build:viewer"))
+        );
+        assert_eq!(
+            classify("a.md", "orbit.work.json"),
+            work(WorkTarget::file("orbit.work.json"), None)
+        );
+        // A task alone cannot be looked up, and that is said.
+        for url in [
+            "theorem://local/task/task:1",
+            "theorem://local/task/t?plan=",
+        ] {
+            let Target::Refused(why) = classify("a.md", url) else {
+                panic!("{url}");
+            };
+            assert!(why.contains("without its plan"), "{why}");
+        }
+        // Other addresses, and what only looks like one, stay remote.
+        for url in [
+            "theorem://local/document/d1",
+            "theorem://local/task",
+            "theorem://local/task/",
+            "theorem://local/task/a/b?plan=p",
+            "https://example.com/task/a?plan=b",
+        ] {
+            assert_eq!(classify("a.md", url), Target::Remote(url.into()));
+        }
+        assert!(matches!(
+            classify("a.md", "../orbit.work.json#x"),
+            Target::Refused(_)
+        ));
     }
 
     #[test]

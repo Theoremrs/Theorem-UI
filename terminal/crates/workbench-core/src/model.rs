@@ -426,6 +426,8 @@ pub struct Model {
     /// The last panel other than the picker that owned the keyboard: where
     /// focus goes back to when the picker closes.
     pub(crate) before_picker: Option<PanelInstanceId>,
+    /// The view each view was opened from, while both are open.
+    pub(crate) came_from: BTreeMap<PanelInstanceId, PanelInstanceId>,
     /// The panel the presentation chooser was opened for.
     pub(crate) presentation_target: Option<PanelInstanceId>,
     /// The panel whose tab the name entry is naming.
@@ -549,6 +551,7 @@ impl Model {
             diagnostics_told: std::collections::BTreeSet::new(),
             announced_focus: None,
             before_picker: None,
+            came_from: BTreeMap::new(),
             presentation_target: None,
             naming_tab: None,
             workspace_appearance: None,
@@ -1386,6 +1389,7 @@ impl Model {
         self.in_flight = InFlight::new(IN_FLIGHT_LIMIT);
         self.origins.clear();
         self.searches.clear();
+        self.came_from.clear();
         self.drag = None;
         self.capture = None;
         self.announced_focus = None;

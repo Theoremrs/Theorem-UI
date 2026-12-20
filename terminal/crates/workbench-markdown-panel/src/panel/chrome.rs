@@ -11,6 +11,7 @@ use theorem_workbench_core::ViewCtx;
 use theorem_workbench_core::host::{ConnectionState, LocalStatus};
 use theorem_workbench_core::ids::Revision as CoreRevision;
 use theorem_workbench_core::semantics::{Node, NodeAction, NodeId, Role};
+use theorem_workbench_core::work::WorkTarget;
 use theorem_workbench_editor::compare::{self, Sides};
 use theorem_workbench_editor::{Paint, Position, Restored, rows, text_window};
 use theorem_workbench_markdown::{MarkdownDoc, MarkdownMode, TargetBlock};
@@ -89,6 +90,19 @@ fn button_at(buttons: &[Placed], x: i32, y: i32) -> Option<Choice> {
 fn label(choice: Choice) -> String {
     let d = choice.descriptor();
     rows::label(d.title, d.chord)
+}
+
+/// What a link to linked work leads to, in words.
+pub(super) fn work_words(target: &WorkTarget, node: Option<String>) -> String {
+    let what = match (target.path(), target.is_all()) {
+        (Some(path), _) => format!("the linked work of {path}"),
+        (None, true) => "the linked work".to_owned(),
+        (None, false) => format!("the linked work of {}", target.what),
+    };
+    match node {
+        Some(node) => format!("{node} in {what}"),
+        None => what,
+    }
 }
 
 fn mode_title(mode: MarkdownMode) -> &'static str {
@@ -445,6 +459,7 @@ impl MarkdownPanel {
             if let Some(l) = found.get(i) {
                 let what = match links::classify(&self.path, &l.url) {
                     Target::Workspace { path, .. } => format!("opens {path} in the workspace"),
+                    Target::Work { target, node } => format!("opens {}", work_words(&target, node)),
                     Target::Remote(_) => "a remote address: it is not opened or fetched".to_owned(),
                     Target::Fragment(f) => format!("goes to the heading #{f}"),
                     Target::Refused(why) => why,

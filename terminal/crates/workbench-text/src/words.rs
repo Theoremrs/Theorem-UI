@@ -4,6 +4,7 @@
 //! and what was cut says so. Everything is measured as Ratatui's own buffer
 //! counts cells.
 
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::visible::visible;
@@ -160,6 +161,40 @@ impl<T: Copy> Lines<T> {
             .extend(lines.into_iter().map(|line| (line, tone)));
     }
 
+    /// A line of a file behind `mark`, with the spaces it begins with. What does
+    /// not fit goes on under it, from a space where there is one.
+    pub fn quote(&mut self, tone: T, mark: &str, text: &str) {
+        let text = visible(text);
+        let under = " ".repeat(width(mark));
+        let room = usize::from(self.width).saturating_sub(width(mark)).max(1);
+        let (mut mark, mut rest) = (mark, text.as_str());
+        loop {
+            let mut cells = 0;
+            let mut end = rest.len();
+            for (at, cluster) in rest.grapheme_indices(true) {
+                cells += width(cluster);
+                if cells > room && at > 0 {
+                    end = at;
+                    break;
+                }
+            }
+            if rest[end..].starts_with(' ') {
+                end += 1;
+            } else if end < rest.len() {
+                let begin = rest.len() - rest.trim_start().len();
+                let space = rest[..end].rfind(' ').filter(|space| *space > begin);
+                end = space.map_or(end, |space| space + 1);
+            }
+            let line = format!("{mark}{}", &rest[..end]);
+            self.line(tone, line.trim_end().to_owned());
+            rest = &rest[end..];
+            mark = &under;
+            if rest.is_empty() {
+                return;
+            }
+        }
+    }
+
     /// One line as it is: a caller that lines things up, or keeps the spaces a
     /// text begins with, has made it fit and shown what is in it.
     pub fn line(&mut self, tone: T, line: String) {
@@ -211,6 +246,30 @@ mod tests {
             ["the file was", "written since a\u{2026}"]
         );
         assert_eq!(clip(told, 16, 1), ["the file was wr\u{2026}"]);
+    }
+
+    #[test]
+    fn a_line_of_a_file_keeps_its_spaces_and_goes_on_under_itself() {
+        let quoted = |text: &str| {
+            let mut lines = Lines::new(12);
+            lines.quote((), "+ ", text);
+            let lines = lines.done().into_iter().map(|it| it.0);
+            lines.collect::<Vec<_>>()
+        };
+        assert_eq!(quoted("    a: 1,"), ["+     a: 1,"]);
+        assert_eq!(quoted(""), ["+"]);
+        // No space to break at: cut where the pane ends, not before it begins.
+        assert_eq!(quoted("  {\"from\":\"a\"}"), ["+   {\"from\":", "  \"a\"}"]);
+        assert_eq!(quoted("five runs of one"), ["+ five runs", "  of one"]);
+        assert_eq!(quoted("five runss of"), ["+ five runss", "  of"]);
+        assert_eq!(
+            quoted("\u{6708}\u{6708}\u{6708}\u{6708}\u{6708}\u{6708}").len(),
+            2
+        );
+        // A pane too narrow for anything still ends.
+        let mut lines = Lines::new(1);
+        lines.quote((), "+ ", "ab");
+        assert_eq!(lines.done().len(), 2);
     }
 
     #[test]

@@ -1,0 +1,3782 @@
+{
+  "after": [
+    {
+      "answer": {
+        "file": "orbit.work.json",
+        "gaps": [],
+        "links": [
+          {
+            "by": "plan",
+            "from": "ac-1",
+            "how": "servedBy",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:88c7d66194eb61d3feef6f44",
+            "how": "implementedBy",
+            "to": "solver"
+          },
+          {
+            "by": "plan",
+            "from": "ac-2",
+            "how": "servedBy",
+            "to": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "waitsFor",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "implementedBy",
+            "to": "file:src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "from": "solver",
+            "how": "builtInto",
+            "to": "viewer-bin"
+          },
+          {
+            "by": "file",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "implementedBy",
+            "to": "solver"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "deployedAs",
+            "to": "staging"
+          }
+        ],
+        "nodes": [
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "ac-1",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "The closest approach is right"
+          },
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "ac-2",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "A user opened it"
+          },
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "task:88c7d66194eb61d3feef6f44",
+            "kind": "task",
+            "note": "",
+            "status": "done",
+            "title": "Solve the orbit"
+          },
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "task:9b1e0308e06a73bbf5669a29",
+            "kind": "task",
+            "note": "",
+            "status": "pending",
+            "title": "Draw the orbit"
+          },
+          {
+            "by": "plan",
+            "id": "file:src/viewer.rs",
+            "kind": "implementation",
+            "note": "",
+            "path": "src/viewer.rs",
+            "status": "",
+            "title": "src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "solver",
+            "kind": "implementation",
+            "line": 1,
+            "note": "",
+            "path": "src/solver.rs",
+            "status": "",
+            "title": "src/solver.rs"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "viewer-bin",
+            "kind": "artifact",
+            "note": "",
+            "path": "target/orbit-viewer",
+            "revision": "abc1234",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "",
+            "title": "orbit-viewer"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "staging",
+            "kind": "deployment",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "healthy",
+            "title": "staging"
+          }
+        ],
+        "plan": "plan:orbit",
+        "title": "Orbit viewer"
+      },
+      "arguments": {
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.open"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-1"
+          }
+        ],
+        "node": "ac-1",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-1",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-2"
+          }
+        ],
+        "node": "ac-2",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-2",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "goal",
+            "value": "a solver"
+          },
+          {
+            "name": "state",
+            "value": "done"
+          },
+          {
+            "name": "files",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "shown by",
+            "value": "cargo test"
+          }
+        ],
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "name": "state",
+            "value": "pending"
+          },
+          {
+            "name": "waits for",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "files",
+            "value": "src/viewer.rs"
+          }
+        ],
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "file:src/viewer.rs"
+          }
+        ],
+        "node": "file:src/viewer.rs",
+        "notes": [
+          "src/viewer.rs is not here."
+        ],
+        "standing": []
+      },
+      "arguments": {
+        "node": "file:src/viewer.rs",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "solver"
+          },
+          {
+            "name": "path",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "line",
+            "value": "1"
+          }
+        ],
+        "node": "solver",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "solver",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "binary": {
+          "allSections": 7,
+          "allSymbols": 3,
+          "facts": [
+            {
+              "name": "format",
+              "value": "ELF, 64-bit, little-endian"
+            },
+            {
+              "name": "kind",
+              "value": "program"
+            },
+            {
+              "name": "architecture",
+              "value": "X86_64"
+            },
+            {
+              "name": "size",
+              "value": "1504 bytes"
+            },
+            {
+              "name": "starts at",
+              "value": "0x201210"
+            },
+            {
+              "name": "build id",
+              "value": "f66acd8b563fe1b24447a0914aa17d9a799554ae"
+            }
+          ],
+          "sections": [
+            {
+              "detail": "note",
+              "name": ".note.gnu.build-id",
+              "size": 36
+            },
+            {
+              "detail": "readonlydata",
+              "name": ".rodata",
+              "size": 56
+            },
+            {
+              "detail": "text",
+              "name": ".text",
+              "size": 112
+            },
+            {
+              "detail": "otherstring",
+              "name": ".comment",
+              "size": 155
+            },
+            {
+              "detail": "metadata",
+              "name": ".symtab",
+              "size": 144
+            },
+            {
+              "detail": "metadata",
+              "name": ".shstrtab",
+              "size": 69
+            },
+            {
+              "detail": "metadata",
+              "name": ".strtab",
+              "size": 59
+            }
+          ],
+          "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+          "state": "same",
+          "symbols": [
+            {
+              "detail": "0x2011c0",
+              "name": "closest_approach",
+              "size": 43
+            },
+            {
+              "detail": "0x201210",
+              "name": "_start",
+              "size": 32
+            },
+            {
+              "detail": "0x2011f0",
+              "name": "draw_orbit",
+              "size": 18
+            }
+          ],
+          "words": ""
+        },
+        "facts": [
+          {
+            "name": "id",
+            "value": "viewer-bin"
+          },
+          {
+            "name": "path",
+            "value": "target/orbit-viewer"
+          },
+          {
+            "name": "revision",
+            "value": "abc1234"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          }
+        ],
+        "node": "viewer-bin",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "yes",
+            "what": "built",
+            "words": "The file here is this build."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "no",
+            "what": "called",
+            "words": "No caller was seen."
+          },
+          {
+            "holds": "no",
+            "what": "checked",
+            "words": "No check of this build is recorded."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "viewer-bin",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "staging"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "state",
+            "value": "healthy"
+          }
+        ],
+        "node": "staging",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "said",
+            "what": "built",
+            "words": "It is the build that is listed as \"orbit-viewer\"."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "no",
+            "what": "called",
+            "words": "No caller was seen."
+          },
+          {
+            "holds": "no",
+            "what": "checked",
+            "words": "No check of this build is recorded."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "staging",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "file": "orbit.work.json",
+        "gaps": [],
+        "links": [
+          {
+            "by": "plan",
+            "from": "ac-1",
+            "how": "servedBy",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:88c7d66194eb61d3feef6f44",
+            "how": "implementedBy",
+            "to": "solver"
+          },
+          {
+            "by": "plan",
+            "from": "ac-2",
+            "how": "servedBy",
+            "to": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "waitsFor",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "implementedBy",
+            "to": "file:src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "from": "solver",
+            "how": "builtInto",
+            "to": "viewer-bin"
+          },
+          {
+            "by": "file",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "implementedBy",
+            "to": "solver"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "deployedAs",
+            "to": "staging"
+          }
+        ],
+        "nodes": [
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "ac-1",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "The closest approach is right"
+          },
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "ac-2",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "A user opened it"
+          },
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "task:88c7d66194eb61d3feef6f44",
+            "kind": "task",
+            "note": "",
+            "status": "done",
+            "title": "Solve the orbit"
+          },
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "task:9b1e0308e06a73bbf5669a29",
+            "kind": "task",
+            "note": "",
+            "status": "pending",
+            "title": "Draw the orbit"
+          },
+          {
+            "by": "plan",
+            "id": "file:src/viewer.rs",
+            "kind": "implementation",
+            "note": "",
+            "path": "src/viewer.rs",
+            "status": "",
+            "title": "src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "solver",
+            "kind": "implementation",
+            "line": 1,
+            "note": "",
+            "path": "src/solver.rs",
+            "status": "",
+            "title": "src/solver.rs"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "viewer-bin",
+            "kind": "artifact",
+            "note": "",
+            "path": "target/orbit-viewer",
+            "revision": "abc1234",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "",
+            "title": "orbit-viewer"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "staging",
+            "kind": "deployment",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "healthy",
+            "title": "staging"
+          }
+        ],
+        "plan": "plan:orbit",
+        "title": "Orbit viewer"
+      },
+      "arguments": {
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.open"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-1"
+          }
+        ],
+        "node": "ac-1",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-1",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-2"
+          }
+        ],
+        "node": "ac-2",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-2",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "goal",
+            "value": "a solver"
+          },
+          {
+            "name": "state",
+            "value": "done"
+          },
+          {
+            "name": "files",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "shown by",
+            "value": "cargo test"
+          }
+        ],
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "name": "state",
+            "value": "pending"
+          },
+          {
+            "name": "waits for",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "files",
+            "value": "src/viewer.rs"
+          }
+        ],
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "file:src/viewer.rs"
+          }
+        ],
+        "node": "file:src/viewer.rs",
+        "notes": [
+          "src/viewer.rs is not here."
+        ],
+        "standing": []
+      },
+      "arguments": {
+        "node": "file:src/viewer.rs",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "solver"
+          },
+          {
+            "name": "path",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "line",
+            "value": "1"
+          }
+        ],
+        "node": "solver",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "solver",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "binary": {
+          "allSections": 7,
+          "allSymbols": 3,
+          "facts": [
+            {
+              "name": "format",
+              "value": "ELF, 64-bit, little-endian"
+            },
+            {
+              "name": "kind",
+              "value": "program"
+            },
+            {
+              "name": "architecture",
+              "value": "X86_64"
+            },
+            {
+              "name": "size",
+              "value": "1504 bytes"
+            },
+            {
+              "name": "starts at",
+              "value": "0x201210"
+            },
+            {
+              "name": "build id",
+              "value": "f66acd8b563fe1b24447a0914aa17d9a799554ae"
+            }
+          ],
+          "sections": [
+            {
+              "detail": "note",
+              "name": ".note.gnu.build-id",
+              "size": 36
+            },
+            {
+              "detail": "readonlydata",
+              "name": ".rodata",
+              "size": 56
+            },
+            {
+              "detail": "text",
+              "name": ".text",
+              "size": 112
+            },
+            {
+              "detail": "otherstring",
+              "name": ".comment",
+              "size": 155
+            },
+            {
+              "detail": "metadata",
+              "name": ".symtab",
+              "size": 144
+            },
+            {
+              "detail": "metadata",
+              "name": ".shstrtab",
+              "size": 69
+            },
+            {
+              "detail": "metadata",
+              "name": ".strtab",
+              "size": 59
+            }
+          ],
+          "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+          "state": "same",
+          "symbols": [
+            {
+              "detail": "0x2011c0",
+              "name": "closest_approach",
+              "size": 43
+            },
+            {
+              "detail": "0x201210",
+              "name": "_start",
+              "size": 32
+            },
+            {
+              "detail": "0x2011f0",
+              "name": "draw_orbit",
+              "size": 18
+            }
+          ],
+          "words": ""
+        },
+        "facts": [
+          {
+            "name": "id",
+            "value": "viewer-bin"
+          },
+          {
+            "name": "path",
+            "value": "target/orbit-viewer"
+          },
+          {
+            "name": "revision",
+            "value": "abc1234"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          }
+        ],
+        "node": "viewer-bin",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "yes",
+            "what": "built",
+            "words": "The file here is this build."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "no",
+            "what": "called",
+            "words": "No caller was seen."
+          },
+          {
+            "holds": "no",
+            "what": "checked",
+            "words": "No check of this build is recorded."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "viewer-bin",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "staging"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "state",
+            "value": "healthy"
+          }
+        ],
+        "node": "staging",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "said",
+            "what": "built",
+            "words": "It is the build that is listed as \"orbit-viewer\"."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "no",
+            "what": "called",
+            "words": "No caller was seen."
+          },
+          {
+            "holds": "no",
+            "what": "checked",
+            "words": "No check of this build is recorded."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "staging",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "files": [
+          {
+            "path": "broken.work.json",
+            "problem": "broken.work.json: EOF while parsing a value at line 1 column 30.",
+            "title": ""
+          },
+          {
+            "path": "orbit.work.json",
+            "plan": "plan:orbit",
+            "title": "Orbit viewer"
+          }
+        ],
+        "gaps": [],
+        "plans": [
+          {
+            "id": "plan:orbit",
+            "status": "active",
+            "title": "Orbit viewer"
+          }
+        ]
+      },
+      "arguments": {},
+      "operation": "work.list"
+    },
+    {
+      "answer": {
+        "again": true,
+        "path": "orbit.work.json"
+      },
+      "arguments": {
+        "after": "c2c78122994c86f2464bcd43646c0a609cdc075e1bc697d3652fd4e2b2027841",
+        "before": "7926f20f0519e1d9f8d7a538a8c6cb38976277987f99d7a6cbb41d25b34bde5d",
+        "file": "orbit.work.json",
+        "from": "task:9b1e0308e06a73bbf5669a29",
+        "remove": false,
+        "target": {
+          "what": "file:orbit.work.json"
+        },
+        "to": "solver"
+      },
+      "operation": "work.write"
+    },
+    {
+      "answer": {
+        "after": "7926f20f0519e1d9f8d7a538a8c6cb38976277987f99d7a6cbb41d25b34bde5d",
+        "before": "c2c78122994c86f2464bcd43646c0a609cdc075e1bc697d3652fd4e2b2027841",
+        "file": "orbit.work.json",
+        "lines": [
+          {
+            "mark": "place",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": "      \"from\": \"solver\","
+          },
+          {
+            "mark": "same",
+            "number": 5,
+            "text": "      \"how\": \"builtInto\","
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": "      \"to\": \"viewer-bin\""
+          },
+          {
+            "mark": "removed",
+            "number": 7,
+            "text": "    },"
+          },
+          {
+            "mark": "removed",
+            "number": 8,
+            "text": "    {\"from\":\"task:9b1e0308e06a73bbf5669a29\",\"how\":\"implementedBy\",\"to\":\"solver\"}"
+          },
+          {
+            "mark": "added",
+            "number": 7,
+            "text": "    }"
+          },
+          {
+            "mark": "same",
+            "number": 8,
+            "text": "  ],"
+          },
+          {
+            "mark": "same",
+            "number": 9,
+            "text": "  \"nodes\": ["
+          },
+          {
+            "mark": "same",
+            "number": 10,
+            "text": "    {"
+          }
+        ],
+        "more": 0,
+        "words": "\"Draw the orbit\" would no longer lead to \"src/solver.rs\"."
+      },
+      "arguments": {
+        "from": "task:9b1e0308e06a73bbf5669a29",
+        "remove": true,
+        "target": {
+          "what": "file:orbit.work.json"
+        },
+        "to": "solver"
+      },
+      "operation": "work.relate"
+    }
+  ],
+  "called": [
+    {
+      "answer": {
+        "file": "orbit.work.json",
+        "gaps": [],
+        "links": [
+          {
+            "by": "plan",
+            "from": "ac-1",
+            "how": "servedBy",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:88c7d66194eb61d3feef6f44",
+            "how": "implementedBy",
+            "to": "solver"
+          },
+          {
+            "by": "plan",
+            "from": "ac-2",
+            "how": "servedBy",
+            "to": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "waitsFor",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "implementedBy",
+            "to": "file:src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "from": "solver",
+            "how": "builtInto",
+            "to": "viewer-bin"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "deployedAs",
+            "to": "staging"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "calledIn",
+            "to": "c2"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "calledIn",
+            "to": "c5"
+          },
+          {
+            "by": "digest",
+            "from": "staging",
+            "how": "calledIn",
+            "to": "c4"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "checkedBy",
+            "to": "smoke"
+          }
+        ],
+        "nodes": [
+          {
+            "by": "plan",
+            "called": "all",
+            "id": "ac-1",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "The closest approach is right"
+          },
+          {
+            "by": "plan",
+            "id": "ac-2",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "A user opened it"
+          },
+          {
+            "by": "plan",
+            "called": "all",
+            "id": "task:88c7d66194eb61d3feef6f44",
+            "kind": "task",
+            "note": "",
+            "status": "done",
+            "title": "Solve the orbit"
+          },
+          {
+            "by": "plan",
+            "id": "task:9b1e0308e06a73bbf5669a29",
+            "kind": "task",
+            "note": "",
+            "status": "pending",
+            "title": "Draw the orbit"
+          },
+          {
+            "by": "plan",
+            "id": "file:src/viewer.rs",
+            "kind": "implementation",
+            "note": "",
+            "path": "src/viewer.rs",
+            "status": "",
+            "title": "src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "called": "all",
+            "id": "solver",
+            "kind": "implementation",
+            "line": 1,
+            "note": "",
+            "path": "src/solver.rs",
+            "status": "",
+            "title": "src/solver.rs"
+          },
+          {
+            "by": "file",
+            "called": "all",
+            "id": "viewer-bin",
+            "kind": "artifact",
+            "note": "",
+            "path": "target/orbit-viewer",
+            "revision": "abc1234",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "",
+            "title": "orbit-viewer"
+          },
+          {
+            "by": "file",
+            "called": "all",
+            "id": "staging",
+            "kind": "deployment",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "healthy",
+            "title": "staging"
+          },
+          {
+            "atMs": 1766000050000,
+            "by": "file",
+            "id": "smoke",
+            "kind": "check",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "passed",
+            "title": "Smoke test"
+          },
+          {
+            "atMs": 1766000000000,
+            "by": "file",
+            "id": "c1",
+            "kind": "call",
+            "note": "No binary that is listed has its digest.",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "status": "ok",
+            "title": "orbit-web",
+            "verified": true
+          },
+          {
+            "atMs": 1766000100000,
+            "by": "file",
+            "id": "c2",
+            "kind": "call",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "",
+            "title": "somebody",
+            "verified": false
+          },
+          {
+            "atMs": 1766000900000,
+            "by": "file",
+            "id": "c5",
+            "kind": "call",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "",
+            "title": "orbit-cli",
+            "verified": true
+          },
+          {
+            "atMs": 1766000400000,
+            "by": "file",
+            "id": "c4",
+            "kind": "call",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "ok",
+            "title": "orbit-web",
+            "verified": true
+          }
+        ],
+        "plan": "plan:orbit",
+        "title": "Orbit viewer"
+      },
+      "arguments": {
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.open"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-1"
+          }
+        ],
+        "node": "ac-1",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-1",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-2"
+          }
+        ],
+        "node": "ac-2",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-2",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "goal",
+            "value": "a solver"
+          },
+          {
+            "name": "state",
+            "value": "done"
+          },
+          {
+            "name": "files",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "shown by",
+            "value": "cargo test"
+          }
+        ],
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "name": "state",
+            "value": "pending"
+          },
+          {
+            "name": "waits for",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "files",
+            "value": "src/viewer.rs"
+          }
+        ],
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "file:src/viewer.rs"
+          }
+        ],
+        "node": "file:src/viewer.rs",
+        "notes": [
+          "src/viewer.rs is not here."
+        ],
+        "standing": []
+      },
+      "arguments": {
+        "node": "file:src/viewer.rs",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "solver"
+          },
+          {
+            "name": "path",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "line",
+            "value": "1"
+          }
+        ],
+        "node": "solver",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "solver",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "binary": {
+          "allSections": 7,
+          "allSymbols": 3,
+          "facts": [
+            {
+              "name": "format",
+              "value": "ELF, 64-bit, little-endian"
+            },
+            {
+              "name": "kind",
+              "value": "program"
+            },
+            {
+              "name": "architecture",
+              "value": "X86_64"
+            },
+            {
+              "name": "size",
+              "value": "1504 bytes"
+            },
+            {
+              "name": "starts at",
+              "value": "0x201210"
+            },
+            {
+              "name": "build id",
+              "value": "f66acd8b563fe1b24447a0914aa17d9a799554ae"
+            }
+          ],
+          "sections": [
+            {
+              "detail": "note",
+              "name": ".note.gnu.build-id",
+              "size": 36
+            },
+            {
+              "detail": "readonlydata",
+              "name": ".rodata",
+              "size": 56
+            },
+            {
+              "detail": "text",
+              "name": ".text",
+              "size": 112
+            },
+            {
+              "detail": "otherstring",
+              "name": ".comment",
+              "size": 155
+            },
+            {
+              "detail": "metadata",
+              "name": ".symtab",
+              "size": 144
+            },
+            {
+              "detail": "metadata",
+              "name": ".shstrtab",
+              "size": 69
+            },
+            {
+              "detail": "metadata",
+              "name": ".strtab",
+              "size": 59
+            }
+          ],
+          "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+          "state": "same",
+          "symbols": [
+            {
+              "detail": "0x2011c0",
+              "name": "closest_approach",
+              "size": 43
+            },
+            {
+              "detail": "0x201210",
+              "name": "_start",
+              "size": 32
+            },
+            {
+              "detail": "0x2011f0",
+              "name": "draw_orbit",
+              "size": 18
+            }
+          ],
+          "words": ""
+        },
+        "facts": [
+          {
+            "name": "id",
+            "value": "viewer-bin"
+          },
+          {
+            "name": "path",
+            "value": "target/orbit-viewer"
+          },
+          {
+            "name": "revision",
+            "value": "abc1234"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          }
+        ],
+        "node": "viewer-bin",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "yes",
+            "what": "built",
+            "words": "The file here is this build."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "yes",
+            "what": "called",
+            "words": "First by orbit-web. 1 call was of another build and does not count here."
+          },
+          {
+            "holds": "said",
+            "what": "checked",
+            "words": "Smoke test (passed)."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "viewer-bin",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "staging"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "state",
+            "value": "healthy"
+          }
+        ],
+        "node": "staging",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "said",
+            "what": "built",
+            "words": "It is the build that is listed as \"orbit-viewer\"."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "yes",
+            "what": "called",
+            "words": "First by orbit-web. 2 calls of this build do not say that they went here. 1 call was of another build and does not count here."
+          },
+          {
+            "holds": "said",
+            "what": "checked",
+            "words": "Smoke test (passed)."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "staging",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "smoke"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "state",
+            "value": "passed"
+          }
+        ],
+        "node": "smoke",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "smoke",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "c1"
+          },
+          {
+            "name": "sha256",
+            "value": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          {
+            "name": "state",
+            "value": "ok"
+          },
+          {
+            "name": "caller",
+            "value": "verified"
+          }
+        ],
+        "node": "c1",
+        "notes": [
+          "No binary that is listed has its digest."
+        ],
+        "standing": []
+      },
+      "arguments": {
+        "node": "c1",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "c2"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "caller",
+            "value": "not verified"
+          }
+        ],
+        "node": "c2",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "c2",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "c5"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "caller",
+            "value": "verified"
+          }
+        ],
+        "node": "c5",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "c5",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "c4"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "state",
+            "value": "ok"
+          },
+          {
+            "name": "deployment",
+            "value": "staging"
+          },
+          {
+            "name": "caller",
+            "value": "verified"
+          }
+        ],
+        "node": "c4",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "c4",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "file": "orbit.work.json",
+        "gaps": [],
+        "links": [
+          {
+            "by": "plan",
+            "from": "ac-1",
+            "how": "servedBy",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:88c7d66194eb61d3feef6f44",
+            "how": "implementedBy",
+            "to": "solver"
+          },
+          {
+            "by": "plan",
+            "from": "ac-2",
+            "how": "servedBy",
+            "to": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "waitsFor",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "implementedBy",
+            "to": "file:src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "from": "solver",
+            "how": "builtInto",
+            "to": "viewer-bin"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "deployedAs",
+            "to": "staging"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "calledIn",
+            "to": "c2"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "calledIn",
+            "to": "c5"
+          },
+          {
+            "by": "digest",
+            "from": "staging",
+            "how": "calledIn",
+            "to": "c4"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "checkedBy",
+            "to": "smoke"
+          }
+        ],
+        "nodes": [
+          {
+            "by": "plan",
+            "called": "all",
+            "id": "ac-1",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "The closest approach is right"
+          },
+          {
+            "by": "plan",
+            "id": "ac-2",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "A user opened it"
+          },
+          {
+            "by": "plan",
+            "called": "all",
+            "id": "task:88c7d66194eb61d3feef6f44",
+            "kind": "task",
+            "note": "",
+            "status": "done",
+            "title": "Solve the orbit"
+          },
+          {
+            "by": "plan",
+            "id": "task:9b1e0308e06a73bbf5669a29",
+            "kind": "task",
+            "note": "",
+            "status": "pending",
+            "title": "Draw the orbit"
+          },
+          {
+            "by": "plan",
+            "id": "file:src/viewer.rs",
+            "kind": "implementation",
+            "note": "",
+            "path": "src/viewer.rs",
+            "status": "",
+            "title": "src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "called": "all",
+            "id": "solver",
+            "kind": "implementation",
+            "line": 1,
+            "note": "",
+            "path": "src/solver.rs",
+            "status": "",
+            "title": "src/solver.rs"
+          },
+          {
+            "by": "file",
+            "called": "all",
+            "id": "viewer-bin",
+            "kind": "artifact",
+            "note": "",
+            "path": "target/orbit-viewer",
+            "revision": "abc1234",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "",
+            "title": "orbit-viewer"
+          },
+          {
+            "by": "file",
+            "called": "all",
+            "id": "staging",
+            "kind": "deployment",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "healthy",
+            "title": "staging"
+          },
+          {
+            "atMs": 1766000050000,
+            "by": "file",
+            "id": "smoke",
+            "kind": "check",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "passed",
+            "title": "Smoke test"
+          },
+          {
+            "atMs": 1766000000000,
+            "by": "file",
+            "id": "c1",
+            "kind": "call",
+            "note": "No binary that is listed has its digest.",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "status": "ok",
+            "title": "orbit-web",
+            "verified": true
+          },
+          {
+            "atMs": 1766000100000,
+            "by": "file",
+            "id": "c2",
+            "kind": "call",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "",
+            "title": "somebody",
+            "verified": false
+          },
+          {
+            "atMs": 1766000900000,
+            "by": "file",
+            "id": "c5",
+            "kind": "call",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "",
+            "title": "orbit-cli",
+            "verified": true
+          },
+          {
+            "atMs": 1766000400000,
+            "by": "file",
+            "id": "c4",
+            "kind": "call",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "ok",
+            "title": "orbit-web",
+            "verified": true
+          }
+        ],
+        "plan": "plan:orbit",
+        "title": "Orbit viewer"
+      },
+      "arguments": {
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.open"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-1"
+          }
+        ],
+        "node": "ac-1",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-1",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-2"
+          }
+        ],
+        "node": "ac-2",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-2",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "goal",
+            "value": "a solver"
+          },
+          {
+            "name": "state",
+            "value": "done"
+          },
+          {
+            "name": "files",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "shown by",
+            "value": "cargo test"
+          }
+        ],
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "name": "state",
+            "value": "pending"
+          },
+          {
+            "name": "waits for",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "files",
+            "value": "src/viewer.rs"
+          }
+        ],
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "file:src/viewer.rs"
+          }
+        ],
+        "node": "file:src/viewer.rs",
+        "notes": [
+          "src/viewer.rs is not here."
+        ],
+        "standing": []
+      },
+      "arguments": {
+        "node": "file:src/viewer.rs",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "solver"
+          },
+          {
+            "name": "path",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "line",
+            "value": "1"
+          }
+        ],
+        "node": "solver",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "solver",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "binary": {
+          "allSections": 7,
+          "allSymbols": 3,
+          "facts": [
+            {
+              "name": "format",
+              "value": "ELF, 64-bit, little-endian"
+            },
+            {
+              "name": "kind",
+              "value": "program"
+            },
+            {
+              "name": "architecture",
+              "value": "X86_64"
+            },
+            {
+              "name": "size",
+              "value": "1504 bytes"
+            },
+            {
+              "name": "starts at",
+              "value": "0x201210"
+            },
+            {
+              "name": "build id",
+              "value": "f66acd8b563fe1b24447a0914aa17d9a799554ae"
+            }
+          ],
+          "sections": [
+            {
+              "detail": "note",
+              "name": ".note.gnu.build-id",
+              "size": 36
+            },
+            {
+              "detail": "readonlydata",
+              "name": ".rodata",
+              "size": 56
+            },
+            {
+              "detail": "text",
+              "name": ".text",
+              "size": 112
+            },
+            {
+              "detail": "otherstring",
+              "name": ".comment",
+              "size": 155
+            },
+            {
+              "detail": "metadata",
+              "name": ".symtab",
+              "size": 144
+            },
+            {
+              "detail": "metadata",
+              "name": ".shstrtab",
+              "size": 69
+            },
+            {
+              "detail": "metadata",
+              "name": ".strtab",
+              "size": 59
+            }
+          ],
+          "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+          "state": "same",
+          "symbols": [
+            {
+              "detail": "0x2011c0",
+              "name": "closest_approach",
+              "size": 43
+            },
+            {
+              "detail": "0x201210",
+              "name": "_start",
+              "size": 32
+            },
+            {
+              "detail": "0x2011f0",
+              "name": "draw_orbit",
+              "size": 18
+            }
+          ],
+          "words": ""
+        },
+        "facts": [
+          {
+            "name": "id",
+            "value": "viewer-bin"
+          },
+          {
+            "name": "path",
+            "value": "target/orbit-viewer"
+          },
+          {
+            "name": "revision",
+            "value": "abc1234"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          }
+        ],
+        "node": "viewer-bin",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "yes",
+            "what": "built",
+            "words": "The file here is this build."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "yes",
+            "what": "called",
+            "words": "First by orbit-web. 1 call was of another build and does not count here."
+          },
+          {
+            "holds": "said",
+            "what": "checked",
+            "words": "Smoke test (passed)."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "viewer-bin",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "staging"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "state",
+            "value": "healthy"
+          }
+        ],
+        "node": "staging",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "said",
+            "what": "built",
+            "words": "It is the build that is listed as \"orbit-viewer\"."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "yes",
+            "what": "called",
+            "words": "First by orbit-web. 2 calls of this build do not say that they went here. 1 call was of another build and does not count here."
+          },
+          {
+            "holds": "said",
+            "what": "checked",
+            "words": "Smoke test (passed)."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "staging",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "smoke"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "state",
+            "value": "passed"
+          }
+        ],
+        "node": "smoke",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "smoke",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "c1"
+          },
+          {
+            "name": "sha256",
+            "value": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          {
+            "name": "state",
+            "value": "ok"
+          },
+          {
+            "name": "caller",
+            "value": "verified"
+          }
+        ],
+        "node": "c1",
+        "notes": [
+          "No binary that is listed has its digest."
+        ],
+        "standing": []
+      },
+      "arguments": {
+        "node": "c1",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "c2"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "caller",
+            "value": "not verified"
+          }
+        ],
+        "node": "c2",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "c2",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "c5"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "caller",
+            "value": "verified"
+          }
+        ],
+        "node": "c5",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "c5",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "c4"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "state",
+            "value": "ok"
+          },
+          {
+            "name": "deployment",
+            "value": "staging"
+          },
+          {
+            "name": "caller",
+            "value": "verified"
+          }
+        ],
+        "node": "c4",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "c4",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "files": [
+          {
+            "path": "broken.work.json",
+            "problem": "broken.work.json: EOF while parsing a value at line 1 column 30.",
+            "title": ""
+          },
+          {
+            "path": "orbit.work.json",
+            "plan": "plan:orbit",
+            "title": "Orbit viewer"
+          }
+        ],
+        "gaps": [],
+        "plans": [
+          {
+            "id": "plan:orbit",
+            "status": "active",
+            "title": "Orbit viewer"
+          }
+        ]
+      },
+      "arguments": {},
+      "operation": "work.list"
+    }
+  ],
+  "quiet": [
+    {
+      "answer": {
+        "file": "orbit.work.json",
+        "gaps": [],
+        "links": [
+          {
+            "by": "plan",
+            "from": "ac-1",
+            "how": "servedBy",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:88c7d66194eb61d3feef6f44",
+            "how": "implementedBy",
+            "to": "solver"
+          },
+          {
+            "by": "plan",
+            "from": "ac-2",
+            "how": "servedBy",
+            "to": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "waitsFor",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "implementedBy",
+            "to": "file:src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "from": "solver",
+            "how": "builtInto",
+            "to": "viewer-bin"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "deployedAs",
+            "to": "staging"
+          }
+        ],
+        "nodes": [
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "ac-1",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "The closest approach is right"
+          },
+          {
+            "by": "plan",
+            "id": "ac-2",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "A user opened it"
+          },
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "task:88c7d66194eb61d3feef6f44",
+            "kind": "task",
+            "note": "",
+            "status": "done",
+            "title": "Solve the orbit"
+          },
+          {
+            "by": "plan",
+            "id": "task:9b1e0308e06a73bbf5669a29",
+            "kind": "task",
+            "note": "",
+            "status": "pending",
+            "title": "Draw the orbit"
+          },
+          {
+            "by": "plan",
+            "id": "file:src/viewer.rs",
+            "kind": "implementation",
+            "note": "",
+            "path": "src/viewer.rs",
+            "status": "",
+            "title": "src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "solver",
+            "kind": "implementation",
+            "line": 1,
+            "note": "",
+            "path": "src/solver.rs",
+            "status": "",
+            "title": "src/solver.rs"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "viewer-bin",
+            "kind": "artifact",
+            "note": "",
+            "path": "target/orbit-viewer",
+            "revision": "abc1234",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "",
+            "title": "orbit-viewer"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "staging",
+            "kind": "deployment",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "healthy",
+            "title": "staging"
+          }
+        ],
+        "plan": "plan:orbit",
+        "title": "Orbit viewer"
+      },
+      "arguments": {
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.open"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-1"
+          }
+        ],
+        "node": "ac-1",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-1",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-2"
+          }
+        ],
+        "node": "ac-2",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-2",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "goal",
+            "value": "a solver"
+          },
+          {
+            "name": "state",
+            "value": "done"
+          },
+          {
+            "name": "files",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "shown by",
+            "value": "cargo test"
+          }
+        ],
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "name": "state",
+            "value": "pending"
+          },
+          {
+            "name": "waits for",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "files",
+            "value": "src/viewer.rs"
+          }
+        ],
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "file:src/viewer.rs"
+          }
+        ],
+        "node": "file:src/viewer.rs",
+        "notes": [
+          "src/viewer.rs is not here."
+        ],
+        "standing": []
+      },
+      "arguments": {
+        "node": "file:src/viewer.rs",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "solver"
+          },
+          {
+            "name": "path",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "line",
+            "value": "1"
+          }
+        ],
+        "node": "solver",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "solver",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "binary": {
+          "allSections": 7,
+          "allSymbols": 3,
+          "facts": [
+            {
+              "name": "format",
+              "value": "ELF, 64-bit, little-endian"
+            },
+            {
+              "name": "kind",
+              "value": "program"
+            },
+            {
+              "name": "architecture",
+              "value": "X86_64"
+            },
+            {
+              "name": "size",
+              "value": "1504 bytes"
+            },
+            {
+              "name": "starts at",
+              "value": "0x201210"
+            },
+            {
+              "name": "build id",
+              "value": "f66acd8b563fe1b24447a0914aa17d9a799554ae"
+            }
+          ],
+          "sections": [
+            {
+              "detail": "note",
+              "name": ".note.gnu.build-id",
+              "size": 36
+            },
+            {
+              "detail": "readonlydata",
+              "name": ".rodata",
+              "size": 56
+            },
+            {
+              "detail": "text",
+              "name": ".text",
+              "size": 112
+            },
+            {
+              "detail": "otherstring",
+              "name": ".comment",
+              "size": 155
+            },
+            {
+              "detail": "metadata",
+              "name": ".symtab",
+              "size": 144
+            },
+            {
+              "detail": "metadata",
+              "name": ".shstrtab",
+              "size": 69
+            },
+            {
+              "detail": "metadata",
+              "name": ".strtab",
+              "size": 59
+            }
+          ],
+          "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+          "state": "same",
+          "symbols": [
+            {
+              "detail": "0x2011c0",
+              "name": "closest_approach",
+              "size": 43
+            },
+            {
+              "detail": "0x201210",
+              "name": "_start",
+              "size": 32
+            },
+            {
+              "detail": "0x2011f0",
+              "name": "draw_orbit",
+              "size": 18
+            }
+          ],
+          "words": ""
+        },
+        "facts": [
+          {
+            "name": "id",
+            "value": "viewer-bin"
+          },
+          {
+            "name": "path",
+            "value": "target/orbit-viewer"
+          },
+          {
+            "name": "revision",
+            "value": "abc1234"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          }
+        ],
+        "node": "viewer-bin",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "yes",
+            "what": "built",
+            "words": "The file here is this build."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "no",
+            "what": "called",
+            "words": "No caller was seen."
+          },
+          {
+            "holds": "no",
+            "what": "checked",
+            "words": "No check of this build is recorded."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "viewer-bin",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "staging"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "state",
+            "value": "healthy"
+          }
+        ],
+        "node": "staging",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "said",
+            "what": "built",
+            "words": "It is the build that is listed as \"orbit-viewer\"."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "no",
+            "what": "called",
+            "words": "No caller was seen."
+          },
+          {
+            "holds": "no",
+            "what": "checked",
+            "words": "No check of this build is recorded."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "staging",
+        "target": {
+          "what": "file:orbit.work.json"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "file": "orbit.work.json",
+        "gaps": [],
+        "links": [
+          {
+            "by": "plan",
+            "from": "ac-1",
+            "how": "servedBy",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:88c7d66194eb61d3feef6f44",
+            "how": "implementedBy",
+            "to": "solver"
+          },
+          {
+            "by": "plan",
+            "from": "ac-2",
+            "how": "servedBy",
+            "to": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "waitsFor",
+            "to": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "by": "plan",
+            "from": "task:9b1e0308e06a73bbf5669a29",
+            "how": "implementedBy",
+            "to": "file:src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "from": "solver",
+            "how": "builtInto",
+            "to": "viewer-bin"
+          },
+          {
+            "by": "digest",
+            "from": "viewer-bin",
+            "how": "deployedAs",
+            "to": "staging"
+          }
+        ],
+        "nodes": [
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "ac-1",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "The closest approach is right"
+          },
+          {
+            "by": "plan",
+            "id": "ac-2",
+            "kind": "requirement",
+            "note": "",
+            "status": "",
+            "title": "A user opened it"
+          },
+          {
+            "by": "plan",
+            "called": "never",
+            "id": "task:88c7d66194eb61d3feef6f44",
+            "kind": "task",
+            "note": "",
+            "status": "done",
+            "title": "Solve the orbit"
+          },
+          {
+            "by": "plan",
+            "id": "task:9b1e0308e06a73bbf5669a29",
+            "kind": "task",
+            "note": "",
+            "status": "pending",
+            "title": "Draw the orbit"
+          },
+          {
+            "by": "plan",
+            "id": "file:src/viewer.rs",
+            "kind": "implementation",
+            "note": "",
+            "path": "src/viewer.rs",
+            "status": "",
+            "title": "src/viewer.rs"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "solver",
+            "kind": "implementation",
+            "line": 1,
+            "note": "",
+            "path": "src/solver.rs",
+            "status": "",
+            "title": "src/solver.rs"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "viewer-bin",
+            "kind": "artifact",
+            "note": "",
+            "path": "target/orbit-viewer",
+            "revision": "abc1234",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "",
+            "title": "orbit-viewer"
+          },
+          {
+            "by": "file",
+            "called": "never",
+            "id": "staging",
+            "kind": "deployment",
+            "note": "",
+            "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+            "status": "healthy",
+            "title": "staging"
+          }
+        ],
+        "plan": "plan:orbit",
+        "title": "Orbit viewer"
+      },
+      "arguments": {
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.open"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-1"
+          }
+        ],
+        "node": "ac-1",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-1",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "ac-2"
+          }
+        ],
+        "node": "ac-2",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "ac-2",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "goal",
+            "value": "a solver"
+          },
+          {
+            "name": "state",
+            "value": "done"
+          },
+          {
+            "name": "files",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "shown by",
+            "value": "cargo test"
+          }
+        ],
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:88c7d66194eb61d3feef6f44",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "task:9b1e0308e06a73bbf5669a29"
+          },
+          {
+            "name": "state",
+            "value": "pending"
+          },
+          {
+            "name": "waits for",
+            "value": "task:88c7d66194eb61d3feef6f44"
+          },
+          {
+            "name": "files",
+            "value": "src/viewer.rs"
+          }
+        ],
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "task:9b1e0308e06a73bbf5669a29",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "file:src/viewer.rs"
+          }
+        ],
+        "node": "file:src/viewer.rs",
+        "notes": [
+          "src/viewer.rs is not here."
+        ],
+        "standing": []
+      },
+      "arguments": {
+        "node": "file:src/viewer.rs",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "solver"
+          },
+          {
+            "name": "path",
+            "value": "src/solver.rs"
+          },
+          {
+            "name": "line",
+            "value": "1"
+          }
+        ],
+        "node": "solver",
+        "notes": [],
+        "standing": []
+      },
+      "arguments": {
+        "node": "solver",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "binary": {
+          "allSections": 7,
+          "allSymbols": 3,
+          "facts": [
+            {
+              "name": "format",
+              "value": "ELF, 64-bit, little-endian"
+            },
+            {
+              "name": "kind",
+              "value": "program"
+            },
+            {
+              "name": "architecture",
+              "value": "X86_64"
+            },
+            {
+              "name": "size",
+              "value": "1504 bytes"
+            },
+            {
+              "name": "starts at",
+              "value": "0x201210"
+            },
+            {
+              "name": "build id",
+              "value": "f66acd8b563fe1b24447a0914aa17d9a799554ae"
+            }
+          ],
+          "sections": [
+            {
+              "detail": "note",
+              "name": ".note.gnu.build-id",
+              "size": 36
+            },
+            {
+              "detail": "readonlydata",
+              "name": ".rodata",
+              "size": 56
+            },
+            {
+              "detail": "text",
+              "name": ".text",
+              "size": 112
+            },
+            {
+              "detail": "otherstring",
+              "name": ".comment",
+              "size": 155
+            },
+            {
+              "detail": "metadata",
+              "name": ".symtab",
+              "size": 144
+            },
+            {
+              "detail": "metadata",
+              "name": ".shstrtab",
+              "size": 69
+            },
+            {
+              "detail": "metadata",
+              "name": ".strtab",
+              "size": 59
+            }
+          ],
+          "sha256": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f",
+          "state": "same",
+          "symbols": [
+            {
+              "detail": "0x2011c0",
+              "name": "closest_approach",
+              "size": 43
+            },
+            {
+              "detail": "0x201210",
+              "name": "_start",
+              "size": 32
+            },
+            {
+              "detail": "0x2011f0",
+              "name": "draw_orbit",
+              "size": 18
+            }
+          ],
+          "words": ""
+        },
+        "facts": [
+          {
+            "name": "id",
+            "value": "viewer-bin"
+          },
+          {
+            "name": "path",
+            "value": "target/orbit-viewer"
+          },
+          {
+            "name": "revision",
+            "value": "abc1234"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          }
+        ],
+        "node": "viewer-bin",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "yes",
+            "what": "built",
+            "words": "The file here is this build."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "no",
+            "what": "called",
+            "words": "No caller was seen."
+          },
+          {
+            "holds": "no",
+            "what": "checked",
+            "words": "No check of this build is recorded."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "viewer-bin",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "facts": [
+          {
+            "name": "id",
+            "value": "staging"
+          },
+          {
+            "name": "sha256",
+            "value": "083660b5388882c7feff0b8f064548752b69ce2de9623a53a2bdbedea2d2ec5f"
+          },
+          {
+            "name": "state",
+            "value": "healthy"
+          }
+        ],
+        "node": "staging",
+        "notes": [],
+        "standing": [
+          {
+            "holds": "said",
+            "what": "built",
+            "words": "It is the build that is listed as \"orbit-viewer\"."
+          },
+          {
+            "holds": "said",
+            "what": "deployed",
+            "words": "staging (healthy). That it runs does not say that anybody calls it."
+          },
+          {
+            "holds": "no",
+            "what": "called",
+            "words": "No caller was seen."
+          },
+          {
+            "holds": "no",
+            "what": "checked",
+            "words": "No check of this build is recorded."
+          }
+        ]
+      },
+      "arguments": {
+        "node": "staging",
+        "target": {
+          "what": "plan:orbit"
+        }
+      },
+      "operation": "work.show"
+    },
+    {
+      "answer": {
+        "files": [
+          {
+            "path": "broken.work.json",
+            "problem": "broken.work.json: EOF while parsing a value at line 1 column 30.",
+            "title": ""
+          },
+          {
+            "path": "orbit.work.json",
+            "plan": "plan:orbit",
+            "title": "Orbit viewer"
+          }
+        ],
+        "gaps": [],
+        "plans": [
+          {
+            "id": "plan:orbit",
+            "status": "active",
+            "title": "Orbit viewer"
+          }
+        ]
+      },
+      "arguments": {},
+      "operation": "work.list"
+    },
+    {
+      "arguments": {
+        "target": {
+          "what": "file:gone.work.json"
+        }
+      },
+      "operation": "work.open",
+      "refusal": {
+        "code": "not_found",
+        "reason": "gone.work.json is not there."
+      }
+    },
+    {
+      "answer": {
+        "after": "8f4a9ba05930b21efc2e9995d81b82cd4bd7408b3d2d0edf183ff2cc05cd0cae",
+        "before": "7926f20f0519e1d9f8d7a538a8c6cb38976277987f99d7a6cbb41d25b34bde5d",
+        "file": "orbit.work.json",
+        "lines": [
+          {
+            "mark": "place",
+            "number": 1,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 1,
+            "text": "{"
+          },
+          {
+            "mark": "removed",
+            "number": 2,
+            "text": "  \"links\": ["
+          },
+          {
+            "mark": "removed",
+            "number": 3,
+            "text": "    {"
+          },
+          {
+            "mark": "removed",
+            "number": 4,
+            "text": "      \"from\": \"solver\","
+          },
+          {
+            "mark": "removed",
+            "number": 5,
+            "text": "      \"how\": \"builtInto\","
+          },
+          {
+            "mark": "removed",
+            "number": 6,
+            "text": "      \"to\": \"viewer-bin\""
+          },
+          {
+            "mark": "removed",
+            "number": 7,
+            "text": "    }"
+          },
+          {
+            "mark": "removed",
+            "number": 8,
+            "text": "  ],"
+          },
+          {
+            "mark": "added",
+            "number": 2,
+            "text": "  \"links\": [],"
+          },
+          {
+            "mark": "same",
+            "number": 3,
+            "text": "  \"nodes\": ["
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": "    {"
+          },
+          {
+            "mark": "same",
+            "number": 5,
+            "text": "      \"id\": \"solver\","
+          }
+        ],
+        "more": 0,
+        "words": "\"src/solver.rs\" would no longer lead to \"orbit-viewer\"."
+      },
+      "arguments": {
+        "from": "solver",
+        "remove": true,
+        "target": {
+          "what": "file:orbit.work.json"
+        },
+        "to": "viewer-bin"
+      },
+      "operation": "work.relate"
+    },
+    {
+      "arguments": {
+        "from": "viewer-bin",
+        "remove": false,
+        "target": {
+          "what": "file:orbit.work.json"
+        },
+        "to": "staging"
+      },
+      "operation": "work.relate",
+      "refusal": {
+        "code": "by_digest",
+        "reason": "They belong together because they name the same digest. Nobody can change that by saying so."
+      }
+    },
+    {
+      "arguments": {
+        "from": "task:88c7d66194eb61d3feef6f44",
+        "remove": false,
+        "target": {
+          "what": "file:orbit.work.json"
+        },
+        "to": "task:9b1e0308e06a73bbf5669a29"
+      },
+      "operation": "work.relate",
+      "refusal": {
+        "code": "misfit",
+        "reason": "what a task waits for is said in its plan, not here."
+      }
+    },
+    {
+      "arguments": {
+        "from": "ac-1",
+        "remove": false,
+        "target": {
+          "what": "file:orbit.work.json"
+        },
+        "to": "task:88c7d66194eb61d3feef6f44"
+      },
+      "operation": "work.relate",
+      "refusal": {
+        "code": "the_plans",
+        "reason": "Its plan says so, and only its plan can say otherwise."
+      }
+    },
+    {
+      "answer": {
+        "after": "c2c78122994c86f2464bcd43646c0a609cdc075e1bc697d3652fd4e2b2027841",
+        "before": "7926f20f0519e1d9f8d7a538a8c6cb38976277987f99d7a6cbb41d25b34bde5d",
+        "file": "orbit.work.json",
+        "lines": [
+          {
+            "mark": "place",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": "      \"from\": \"solver\","
+          },
+          {
+            "mark": "same",
+            "number": 5,
+            "text": "      \"how\": \"builtInto\","
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": "      \"to\": \"viewer-bin\""
+          },
+          {
+            "mark": "removed",
+            "number": 7,
+            "text": "    }"
+          },
+          {
+            "mark": "added",
+            "number": 7,
+            "text": "    },"
+          },
+          {
+            "mark": "added",
+            "number": 8,
+            "text": "    {\"from\":\"task:9b1e0308e06a73bbf5669a29\",\"how\":\"implementedBy\",\"to\":\"solver\"}"
+          },
+          {
+            "mark": "same",
+            "number": 9,
+            "text": "  ],"
+          },
+          {
+            "mark": "same",
+            "number": 10,
+            "text": "  \"nodes\": ["
+          },
+          {
+            "mark": "same",
+            "number": 11,
+            "text": "    {"
+          }
+        ],
+        "more": 0,
+        "words": "\"Draw the orbit\" would lead to \"src/solver.rs\"."
+      },
+      "arguments": {
+        "from": "task:9b1e0308e06a73bbf5669a29",
+        "remove": false,
+        "target": {
+          "what": "file:orbit.work.json"
+        },
+        "to": "solver"
+      },
+      "operation": "work.relate"
+    },
+    {
+      "answer": {
+        "again": false,
+        "path": "orbit.work.json"
+      },
+      "arguments": {
+        "after": "c2c78122994c86f2464bcd43646c0a609cdc075e1bc697d3652fd4e2b2027841",
+        "before": "7926f20f0519e1d9f8d7a538a8c6cb38976277987f99d7a6cbb41d25b34bde5d",
+        "file": "orbit.work.json",
+        "from": "task:9b1e0308e06a73bbf5669a29",
+        "remove": false,
+        "target": {
+          "what": "file:orbit.work.json"
+        },
+        "to": "solver"
+      },
+      "operation": "work.write"
+    }
+  ]
+}

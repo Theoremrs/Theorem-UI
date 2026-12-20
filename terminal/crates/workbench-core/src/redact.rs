@@ -368,6 +368,7 @@ impl fmt::Debug for PanelMsg {
                 .field("start", start)
                 .field("unit", unit)
                 .finish(),
+            Self::Pick(id) => f.debug_tuple("Pick").field(&Size(id.len())).finish(),
             Self::Reveal { line, column } => f
                 .debug_struct("Reveal")
                 .field("line", line)

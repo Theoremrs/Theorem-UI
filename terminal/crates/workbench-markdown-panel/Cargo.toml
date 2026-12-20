@@ -26,5 +26,6 @@ github-slugger = "0.1"
 [dev-dependencies]
 ropey = { version = "1.6.1", default-features = false, features = ["cr_lines"] }
 theorem-workbench-dock = { path = "../workbench-dock" }
+theorem-workbench-work = { path = "../workbench-work" }
 serde_json = "1"
 unicode-width = "0.2"
