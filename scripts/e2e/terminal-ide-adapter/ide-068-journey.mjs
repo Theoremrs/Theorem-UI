@@ -172,6 +172,8 @@ try {
   const processClosed = await must('observe.process', { fixture_id: fixtureId, session_id: session })
   await must('ui.action', { fixture_id: fixtureId, action: 'tab.reopen', view_id: opened.view_id, label: editorClosed.label })
   await must('ui.action', { fixture_id: fixtureId, action: 'tab.reopen', view_id: 'code:terminal', label: terminalClosed.label })
+  // The tab opened last is the one in front; what the Editor draws is read with the Editor in front.
+  await must('ui.action', { fixture_id: fixtureId, action: 'tab.show', view_id: opened.view_id })
   await wait(2500)
   const back = await must('observe.view', { fixture_id: fixtureId, view_id: opened.view_id })
   const ownerBack = await must('observe.file', { fixture_id: fixtureId, resource: file })

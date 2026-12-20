@@ -392,6 +392,14 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
   page.setDefaultTimeout(30_000)
   const problems = []
   page.on('pageerror', (error) => problems.push(String(error).slice(0, 300)))
+  // The dev server covers the page whenever a navigation cuts off a request, as lib.mjs knows. A page
+  // that is really broken still fails its checks: what it said is kept, and the page is used as it is.
+  await page.addLocatorHandler(page.locator('vite-error-overlay'), async (overlay) => {
+    const said = `Vite: ${await overlay.locator('.message-body').innerText()}`
+    problems.push(said)
+    console.error(JSON.stringify({ page_covered_by: said }))
+    await overlay.evaluate((node) => node.remove())
+  })
   await page.goto(`${ui}/code`, { waitUntil: 'domcontentloaded', timeout })
   const bound = page.locator('[data-code-module][data-workspace-id]').first()
   await bound.waitFor({ state: 'attached', timeout })
@@ -565,15 +573,17 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
           // The active project as the shell resolves it: the chosen one, else the account's inbox.
           const previous = shell.useShell.getState().projectId ?? organization.inboxOf(listed.items)?.projectId ?? null
           let id = projectId
+          let created = false
           if (!id) {
             id = listed.items.find((p) => p.title === title)?.projectId
             if (!id) {
               const { record } = await client.mutate((headers) => client.theorem().chat.projects.create({ title, ...headers }))
               id = record.projectId
+              created = true
             }
           }
           shell.useShell.getState().setProjectId(id)
-          return { id, previous }
+          return { id, previous, created }
         },
         { projectId: projectId ?? null, title: title ?? null },
       )
@@ -581,10 +591,13 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
         .waitForFunction(
           (previous) => {
             const now = [...document.querySelectorAll('[data-code-module][data-workspace-runtime]')].map((el) => el.getAttribute('data-workspace-runtime'))
+            // A project made here is not in the list the page has. It reads the list again when the
+            // person comes back to it and the list is a minute old.
+            window.dispatchEvent(new Event('visibilitychange'))
             return now.length > 0 && now.every((key) => !previous.includes(key))
           },
           before,
-          { timeout: 30_000 },
+          { timeout: chosen.created ? 90_000 : 30_000, polling: 1000 },
         )
         .then(() => true, () => false)
       return { projectId: chosen.id, previousProjectId: chosen.previous, rebound }

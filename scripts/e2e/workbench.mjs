@@ -12,8 +12,9 @@
 //   node scripts/e2e/workbench.mjs --list    print the cases and their checks; starts nothing
 //   node scripts/e2e/workbench.mjs --only AC-36,AC-35   run only those cases
 //
-// Everything is read from the page's text (the grid the workbench draws is real DOM) and from the
-// computed colour of its cells; the page's internals are never called. Where the scenario has to
+// Everything is read from the page's text (the grid the workbench draws is real DOM, and so is what
+// it tells a screen reader) and from the computed colour of its cells; the page's internals are never
+// called. Where the scenario has to
 // make a session another way (the host's own API, `hc`), the check's observation says so.
 //
 // Each case sets itself up and tears itself down, and one case's failure does not stop the next.
@@ -23,6 +24,7 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { wcagContrast } from 'culori'
 import { DATA_DIR, UI } from './config.mjs'
 import { READ, SHOTS, check as tally, finish, log, open } from './lib.mjs'
 import {
@@ -37,6 +39,7 @@ import {
   startCore,
   startHost,
 } from './ide-host.mjs'
+import { GRID, choose, colour, lines, loaded, openChooser, pause, say, screen, settled, waitFor, watch } from './workbench-page.mjs'
 
 const PINNED_CORE = '0.1.17'
 const REPORT = join(DATA_DIR, 'workbench-report.json')
@@ -64,7 +67,7 @@ const CASES = {
     checks: [
       '"Start Herdr shell" starts a Herdr shell from the pane',
       'what is typed in the pane reaches the program',
-      '16-colour SGR red is drawn in the page\'s own themed red',
+      '16-colour SGR red is one red of the terminal\'s theme, readable on its background',
       '256-colour SGR (index 208) is drawn exactly',
       'truecolor SGR is drawn exactly',
       'wide characters are drawn and what follows them is not shifted',
@@ -254,11 +257,9 @@ if (!versions.core.includes(PINNED_CORE))
 
 // ---- the page --------------------------------------------------------------------------------
 
-const GRID = '[id^="workbench-"]'
 /** A bound Herdr pane: its session, what it says when it is not simply running, and its binding epoch. */
 const STATUS = /(hc-[0-9a-f-]{36}) \| Herdr \| (?:([^|\n]+?) \| )?epoch (\d+)/
 const VIEWPORT = { width: 1440, height: 900 }
-const pause = (ms) => new Promise((settle) => setTimeout(settle, ms))
 
 const session = await open('/')
 const { page: a, context, browser } = session
@@ -266,26 +267,6 @@ versions.chromium = browser.version()
 const identity = await (await context.request.get(`${UI}/api/environment/v1/bootstrap`, READ)).json()
 setPrincipals([identity.principalId])
 await context.addInitScript(() => { try { localStorage.setItem('theorem-ui:workbench', '1') } catch {} })
-
-const lines = async (page) =>
-  (await page.evaluate((grid) => document.querySelector(grid)?.innerText ?? '', GRID).catch(() => ''))
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter(Boolean)
-const screen = async (page) => (await lines(page)).join('\n')
-
-async function waitFor(page, test, what, ms = 25_000) {
-  const re = test instanceof RegExp ? test : undefined
-  const until = Date.now() + ms
-  let text = ''
-  while (Date.now() < until) {
-    text = await screen(page)
-    const hit = re ? text.match(re) : test(text)
-    if (hit) return hit
-    await pause(250)
-  }
-  throw new Error(`Never saw ${what}. The page showed:\n${text.slice(0, 700)}`)
-}
 
 const shot = async (page, name) => {
   const path = join(SHOTS, `workbench-${name}`)
@@ -299,90 +280,15 @@ const status = async (page) => {
   return m && { id: m[1], what: m[2], epoch: Number(m[3]) }
 }
 
-async function openChooser(page) {
-  // The shortcut does nothing until the host has named a workspace, so ask again until it opens.
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await page.keyboard.press('Meta+Alt+s')
-    const opened = await waitFor(page, /Shell on |Shell \|/, 'the Shell chooser', 8_000).catch(() => null)
-    if (opened) break
-    if (attempt === 4) throw new Error(`The Shell chooser did not open:\n${(await screen(page)).slice(0, 600)}`)
-  }
-  if (!/maximized/.test(await screen(page))) await page.keyboard.press('Meta+Alt+m')
-  await waitFor(page, /maximized/, 'the pane to be maximised')
-}
-
-async function ensureChooser(page) {
-  if (!/Start a new process/.test(await screen(page))) await openChooser(page)
-}
-
-/** The colour of the first drawn cell of the first grid row whose text matches `re`. */
-const rowColour = (page, re) =>
-  page.evaluate(
-    ([grid, source]) => {
-      const re = new RegExp(source)
-      for (const row of document.querySelectorAll(`${grid} pre`)) {
-        const cells = [...row.children]
-        const text = cells.map((cell) => cell.textContent).join('')
-        if (!re.test(text)) continue
-        const at = cells.findIndex((cell) => cell.textContent.trim())
-        return at >= 0 ? getComputedStyle(cells[at]).color : null
-      }
-      return null
-    },
-    [GRID, re.source],
-  )
-
-/**
- * Moves the chooser's selection to the row whose title matches, then presses `key` (Enter
- * chooses or attaches). The chosen row is told by its colours, not by a marker: an unchosen
- * row is drawn in the headings' colour.
- */
-async function choose(page, re, key = 'Enter') {
-  await page.keyboard.press('Home')
-  await pause(250)
-  const plain = await rowColour(page, /^Start a new process/)
-  for (let i = 0; i < 400; i++) {
-    const colour = await rowColour(page, re)
-    if (plain && colour && colour !== plain) return void (await page.keyboard.press(key))
-    await page.keyboard.press('ArrowDown')
-    await pause(120)
-  }
-  throw new Error(`No chooser row matched ${re}:\n${(await screen(page)).slice(0, 500)}`)
-}
-
-/** The colour of the first cell of `needle` in a row that does not hold `notIn`. */
-const cellColour = (page, needle, notIn) =>
-  page.evaluate(
-    ([grid, needle, notIn]) => {
-      for (const row of document.querySelectorAll(`${grid} pre`)) {
-        const cells = [...row.children]
-        const text = cells.map((cell) => cell.textContent).join('')
-        if (text.includes(notIn)) continue
-        const at = text.indexOf(needle)
-        if (at >= 0) return getComputedStyle(cells[at]).color
-      }
-      return null
-    },
-    [GRID, needle, notIn],
-  )
-
-/** A CSS custom property of the page, resolved by the browser to rgb(). Empty when the page does not define it. */
-const pageColour = (page, property) =>
-  page.evaluate((property) => {
-    if (!getComputedStyle(document.documentElement).getPropertyValue(property).trim()) return null
-    const probe = document.createElement('span')
-    probe.hidden = true
-    probe.style.color = `var(${property})`
-    document.documentElement.append(probe)
-    const colour = getComputedStyle(probe).color
-    probe.remove()
-    return colour
-  }, property)
-
-const say = async (page, command) => {
-  await page.keyboard.type(command)
-  await page.keyboard.press('Enter')
-}
+/** The background the grid is drawn on. */
+const ground = (page) =>
+  page.evaluate((grid) => {
+    for (let node = document.querySelector(`${grid} pre`); node; node = node.parentElement) {
+      const colour = getComputedStyle(node).backgroundColor
+      if (!/^(transparent|rgba\(.*, 0\))$/.test(colour)) return colour
+    }
+    return null
+  }, GRID)
 
 // ---- the host, as a second client sees it ----------------------------------------------------
 
@@ -407,15 +313,12 @@ async function ensureHost(extraEnv) {
   }
   for (let i = 0; i < 80 && !(await hostUp()); i++) await pause(250)
 }
-async function reloaded(page) {
-  await page.reload({ waitUntil: 'domcontentloaded' })
-  await waitFor(page, /Theo|Shell/, 'the workbench after a reload', 90_000)
-}
+const reloaded = (page) => loaded(page, () => page.reload({ waitUntil: 'domcontentloaded' }))
 
 /** A new session made through the host and attached from the chooser. */
 async function attachFresh(page, name) {
   const made = await hostShell(name)
-  await ensureChooser(page)
+  await openChooser(page)
   await waitFor(page, new RegExp(made.session), 'the new session in the chooser', 40_000)
   await choose(page, new RegExp(made.session))
   await waitFor(page, new RegExp(`${made.session} \\| Herdr \\| epoch \\d+`), 'the attached session')
@@ -453,8 +356,7 @@ async function ac(id, run) {
     await ensureHost()
     await killAll()
     await a.setViewportSize(VIEWPORT)
-    await a.goto(`${UI}/?workbench=1`, { waitUntil: 'domcontentloaded' })
-    await waitFor(a, /Theo/, 'the workbench', 90_000)
+    await loaded(a, () => a.goto(`${UI}/?workbench=1`, { waitUntil: 'domcontentloaded' }))
     await run()
   } catch (error) {
     if (error instanceof NotRun) {
@@ -478,7 +380,7 @@ await ensureHost()
 await killAll()
 await a.goto(`${UI}/?workbench=1`, { waitUntil: 'domcontentloaded' })
 await waitFor(a, /Theo/, 'the workbench', 90_000).catch(() => abort('The workbench never drew; the stack is not serving the UI.'))
-await openChooser(a).catch((error) => abort(`No Shell chooser: ${error.message.slice(0, 200)}`))
+await openChooser(a).catch((error) => abort(`No Shell chooser: ${error.message.slice(0, 700)}`))
 await waitFor(a, /workspace chatproj_/, 'the host to name a workspace').catch(() => abort('The host named no workspace to the pane.'))
 workspace = (await screen(a)).match(/workspace (chatproj_[A-Za-z0-9_-]+)/)[1]
 mkdirSync(join(HOST_ROOT, workspace, 'checkout'), { recursive: true })
@@ -523,7 +425,7 @@ const installed = (program) => spawnSync('sh', ['-c', `command -v ${program}`], 
 async function profile(label, program, name) {
   const where = installed(program)
   if (!where) return skip('AC-30', `${label} profile: starts and draws its own screen`, `${program} is not installed on this machine`)
-  await ensureChooser(a)
+  await openChooser(a)
   const before = coreTerminals().length
   await choose(a, new RegExp(`Start ${label.replace(/[()]/g, '\\$&')}`))
   const bound = await waitFor(a, STATUS, `${label} to be bound`, 25_000).catch(() => null)
@@ -562,13 +464,15 @@ await ac('AC-30', async () => {
   chk('AC-30', 'what is typed in the pane reaches the program', Boolean(typed), refusal ?? '', a)
   if (!typed) throw new NotRun(`the pane's typed input did not reach the program, so the colour, wide-character, pager and vim exercises cannot be driven (${refusal ?? 'no answer'})`)
 
-  await say(a, "printf '\\033[31mRED16\\033[0m \\033[38;5;208mORANGE256\\033[0m \\033[38;2;12;200;99mTRUE24\\033[0m\\n'")
+  await say(a, "printf '\\033[31mRED16\\033[0m \\033[38;5;208mORANGE256\\033[0m \\033[38;2;12;200;99mTRUE24\\033[0m \\033[38;5;1mSLOT1\\033[0m\\n'")
   await waitFor(a, (t) => t.split('\n').some((l) => l.includes('RED16 ORANGE256 TRUE24') && !l.includes('printf')), 'the colour line')
-  const [red, orange, truecolor] = [await cellColour(a, 'RED16', 'printf'), await cellColour(a, 'ORANGE256', 'printf'), await cellColour(a, 'TRUE24', 'printf')]
-  // The sixteen colours are the page's own palette (the active theme), so what is expected is read from the page.
-  const themedRed = await pageColour(a, '--term-error')
-  if (!themedRed) skip('AC-30', '16-colour SGR red is drawn in the page\'s own themed red', 'the page defines no --term-error to read the themed red from')
-  else chk('AC-30', '16-colour SGR red is drawn in the page\'s own themed red', red === themedRed, `cell ${red}; the page's --term-error resolves to ${themedRed} (only slot 1, red, is compared)`, a)
+  const [red, orange, truecolor, slot] = [await colour(a, /RED16/, 'printf'), await colour(a, /ORANGE256/, 'printf'), await colour(a, /TRUE24/, 'printf'), await colour(a, /SLOT1/, 'printf')]
+  // The sixteen colours are the terminal theme's own (terminal-roles.ts), which the page does not publish
+  // as CSS. So the red is held to being one red however a program asks for it, and to being readable.
+  const on = await ground(a)
+  const [r, g, b] = red?.match(/\d+/g)?.map(Number) ?? []
+  const readable = red && on ? wcagContrast(red, on) : 0
+  chk('AC-30', '16-colour SGR red is one red of the terminal\'s theme, readable on its background', red === slot && r > g && r > b && readable >= 4.5, `${red}, slot 1 of 256 ${slot}, ${readable.toFixed(1)}:1 on ${on}`, a)
   chk('AC-30', '256-colour SGR (index 208) is drawn exactly', orange === 'rgb(255, 135, 0)', orange ?? 'no cell found', a)
   chk('AC-30', 'truecolor SGR is drawn exactly', truecolor === 'rgb(12, 200, 99)', truecolor ?? 'no cell found', a)
 
@@ -586,11 +490,11 @@ await ac('AC-30', async () => {
   chk('AC-30', 'a full-screen program (a pager) replaces the screen and gives it back', inPager && back, `screen replaced: ${inPager}; shell screen restored: ${back}`, a)
 
   await say(a, "vim -u NONE -c 'call setline(1, \"VIMTEXT\")'")
-  const inVim = await waitFor(a, /VIMTEXT/, 'vim', 10_000).then(() => true, () => false)
+  const inVim = await waitFor(a, /^VIMTEXT$/m, 'vim', 10_000).then(() => true, () => false)
   const shellGone = !(await screen(a)).includes('RED16 ORANGE256')
   await a.keyboard.type(':q!')
   await a.keyboard.press('Enter')
-  const vimBack = await waitFor(a, (t) => !/VIMTEXT/.test(t) && t.includes('RED16 ORANGE256'), 'the shell after vim', 10_000).then(() => true, () => false)
+  const vimBack = await waitFor(a, (t) => !/^VIMTEXT$/m.test(t) && t.includes('RED16 ORANGE256'), 'the shell after vim', 10_000).then(() => true, () => false)
   chk('AC-30', 'vim is drawn on the alternate screen and gives the shell screen back', inVim && shellGone && vimBack, `drawn ${inVim}; shell hidden ${shellGone}; restored ${vimBack}`, a)
   await shot(a, 'ac30-after-vim')
   skip('AC-30', 'paste and resize reach the program', 'paste into the DOM-backed grid is not driven here; resize ownership is the subject of AC-36')
@@ -604,10 +508,7 @@ await ac('AC-30', async () => {
 
 await ac('AC-32', async () => {
   // A saved arrangement can change the focused group while the workspace starts.
-  await a.getByRole('status')
-    .filter({ hasText: /^(Using the default layout|Layout saved to account|Using this device’s layout copy|Could not restore layout)$/ })
-    .first()
-    .waitFor({ state: 'visible' })
+  await settled(a)
   const mine = await attachFresh(a, 'wb-reload')
   await inputWorks(a)
   await say(a, 'echo WBPID=$$=')
@@ -639,6 +540,9 @@ const freshSize = async (page) => {
   }
 }
 
+/** How many rows the whole workbench has in `page`. */
+const gridRows = (page) => page.evaluate((grid) => document.querySelectorAll(`${grid} pre`).length, GRID)
+
 /** A second browser of the same account, attached to `mine` from its chooser. */
 async function secondView(mine) {
   const b = await secondBrowser()
@@ -664,6 +568,7 @@ await ac('AC-36', async () => {
   await b.setViewportSize({ width: 900, height: 600 })
   await pause(800)
   const s1 = await freshSize(b)
+  const rows1 = await gridRows(b)
   chk('AC-36', 'resizing the second browser changes the program\'s grid', Boolean(s0) && Boolean(s1) && s0 !== s1, `${s0} -> ${s1}`, b)
   await a.setViewportSize({ width: 1200, height: 760 })
   await pause(800)
@@ -672,9 +577,12 @@ await ac('AC-36', async () => {
   // Each view hears the other's size; neither sends its own back unless it is used.
   await pause(2000)
   const s2b = await freshSize(a)
-  chk('AC-36', 'with both browsers open the grid stays at the latest size, with no back and forth', s2b === s2, `${s2} then ${s2b}`, a)
+  chk('AC-36', 'with both browsers open the grid stays at the latest size, with no back and forth', Boolean(s2) && s2b === s2, `${s2} then ${s2b}`, a)
   const s3 = await freshSize(b)
-  chk('AC-36', 'typing in the second browser makes its size the program\'s again', s3 === s1, `${s2} -> ${s3}, the second view's own ${s1}`, b)
+  // Two windows save one account's layout: the page may say meanwhile, in a band above the workbench, that one could not.
+  const [rows, cols] = (s1 ?? '').split('x').map(Number)
+  const own = `${rows + (await gridRows(b)) - rows1}x${cols}`
+  chk('AC-36', 'typing in the second browser makes its size the program\'s again', Boolean(s3) && s3 === own, `${s2} -> ${s3}, the second view's own ${own}`, b)
   await a.setViewportSize(VIEWPORT)
   await shot(a, 'ac36-first')
   await shot(b, 'ac36-second')
@@ -721,9 +629,10 @@ await ac('AC-33', async () => {
   chk('AC-57', 'while the host is away the pane makes no claim that the program continues or moved', !/continues under|Program replaced|resumed|moved to/i.test(away), away.split('\n').find((l) => /continues under|Program replaced|resumed|moved to/i.test(l)) ?? '', a)
   startHost()
   for (let i = 0; i < 80 && !(await hostUp()); i++) await pause(250)
+  // Until it has attached it says so, and what is typed goes nowhere.
   const readopted = await waitFor(a, (t) => {
     const m = t.match(STATUS)
-    return m && Number(m[3]) > was.epoch
+    return m && !m[2] && Number(m[3]) > was.epoch
   }, 'the pane to re-adopt the terminal under a new epoch', 90_000).then(() => true, () => false)
   const now = await status(a)
   chk('AC-33', 'the same terminal is re-adopted under a new binding epoch', readopted && now?.id === was.id && now.epoch > was.epoch, `${was.id} epoch ${was.epoch} -> ${now?.id} epoch ${now?.epoch}`, a)
@@ -775,10 +684,11 @@ await ac('AC-34', async () => {
   await say(a, 'echo KEPTPID=$$=')
   const keptPid = (await waitFor(a, /\nKEPTPID=(\d+)=/, 'the kept shell pid'))[1]
   await say(a, 'kill -9 $$')
-  const replaced = await waitFor(a, /Program replaced: the original is gone and program (\d+) took its place|The program (has ended|is lost)\./, 'the pane after a kept terminal lost its program', 40_000).catch(() => null)
+  // The host first says the program ended, then which one took its place.
+  const replaced = await waitFor(a, /Program replaced: the original is gone and program (\d+) took its place/, 'the pane after a kept terminal lost its program', 40_000).catch(() => null)
   await shot(a, 'ac34-kept-replaced')
-  chk('AC-34', 'a kept terminal\'s replacement is announced as a replacement that did not resume the work', Boolean(replaced) && /Program replaced/.test(replaced[0]), replaced?.[0]?.slice(0, 120) ?? 'the pane said neither', a)
-  if (replaced && /Program replaced/.test(replaced[0])) {
+  chk('AC-34', 'a kept terminal\'s replacement is announced as a replacement that did not resume the work', Boolean(replaced), replaced?.[0] ?? (await lines(a)).find((line) => /The program (has ended|is lost)/.test(line)) ?? 'the pane said neither', a)
+  if (replaced) {
     await say(a, 'echo NEWPID=$$=')
     const fresh = (await waitFor(a, /\nNEWPID=(\d+)=/, 'the replacement shell'))[1]
     chk('AC-34', 'the replacement is a different process', fresh !== keptPid, `${keptPid} -> ${fresh}`, a)
@@ -799,9 +709,12 @@ await ac('AC-37', async () => {
   const before = Math.floor(OPENING_NOTICES * 2) + 4 // exceeds the opening snapshot twice over
   const during = 24 // arriving while the workspace is opening
   const made = []
+  // A host that has just started refuses until a client has opened the workspace, so each is asked for again.
   const open1 = async (i) => {
-    const t = await hostShell(`wb-many-${i}`).catch((error) => ({ error: String(error) }))
-    if (t.session) made.push(t.session)
+    for (const until = Date.now() + 10_000; Date.now() < until; await pause(50)) {
+      const t = await hostShell(`wb-many-${i}`).catch(() => undefined)
+      if (t) return void made.push(t.session)
+    }
   }
   const batch = async (from, to) => {
     for (let i = from; i < to; i += 8) await Promise.all(Array.from({ length: Math.min(8, to - i) }, (_, k) => open1(i + k)))
@@ -821,19 +734,18 @@ await ac('AC-37', async () => {
   }
   const t0 = Date.now()
   // Terminals keep arriving from another client while the workspace is opening.
-  const arriving = Date.now() < deadline ? batch(before, before + during) : Promise.resolve()
+  let arrived = false
+  const arriving = (Date.now() < deadline ? batch(before, before + during) : Promise.resolve()).then(() => (arrived = true))
   const reload = reloaded(a)
-  const seen = new Set()
   let settledAt
   let opened
   const until = Date.now() + 90_000
   while (Date.now() < until && !(settledAt && opened)) {
     await sample()
-    const text = await screen(a)
-    if (/may be incomplete/.test(text)) seen.add('pane-incomplete')
-    if (!opened && /Theo|Shell/.test(text)) opened = Date.now() - t0
     const last = states.at(-1) ?? ''
-    if (!settledAt && /settled:(\d+)/.test(last) && Number(last.match(/settled:(\d+)/)[1]) >= made.length + during) settledAt = Date.now() - t0
+    // Only an open workspace answers with a list. (How soon the page is drawn says how fast a page loads.)
+    if (!opened && / (pending|settled):/.test(last)) opened = last
+    if (!settledAt && arrived && Number(last.match(/settled:(\d+)/)?.[1]) >= made.length) settledAt = Date.now() - t0
     await pause(100)
   }
   await reload.catch(() => {})
@@ -845,14 +757,32 @@ await ac('AC-37', async () => {
   const total = made.length
   const firstPending = states.findIndex((s) => / pending:/.test(s))
   chk('AC-37', 'the host reported adoption as pending while it was still adopting', firstPending >= 0, [...new Set(states.map((s) => s.replace(/^\d+ms /, '')))].slice(0, 10).join(' '), a)
-  chk('AC-37', 'the pane showed the first listing as incomplete', seen.has('pane-incomplete'), seen.size ? 'the incomplete note appeared' : 'the incomplete note never appeared (sampled every ~100 ms)', a)
-  chk('AC-37', 'opening completed without waiting for the terminals created while it was opening', Boolean(opened) && (!settledAt || opened <= settledAt), `workspace drawn at ${opened ?? 'never'} ms; fully listed at ${settledAt ?? 'never'} ms`, a)
-  chk('AC-37', 'later arrivals were adopted asynchronously until every terminal is listed', Boolean(settledAt), `${total} made in all (${before} before, ${total - before} during); last state ${states.at(-1)}`, a)
+  chk('AC-37', 'opening completed without waiting for the terminals created while it was opening', Boolean(opened) && / pending:/.test(opened) && Number(opened.split(':')[1]) < total, `the open workspace first answered ${opened ?? 'never'}; all ${total} were listed at ${settledAt ?? 'never'} ms`, a)
+  chk('AC-37', 'later arrivals were adopted asynchronously until every terminal is listed', Boolean(settledAt) && total > before, `${total} made in all (${before} before, ${total - before} during); last state ${states.at(-1)}`, a)
   const t1 = Date.now()
   killHost('SIGTERM')
   let gone = false
   for (let i = 0; i < 40; i++) if (!(await hostUp())) { gone = true; break } else await pause(250)
   chk('AC-37', 'restarting the host is not blocked by the queue', gone, `the host stopped ${gone ? `after ${Date.now() - t1} ms` : 'not within 10 s of SIGTERM'}`, a)
+
+  // The host takes them all in again while the list is open: a reload takes longer than that, so it would show the end of it only.
+  const told = []
+  const hear = async (response) => {
+    if (!/\/operations\/terminal\.list$/.test(new URL(response.url()).pathname)) return
+    const body = await response.json().catch(() => undefined)
+    if (body?.adoption) told.push(`${body.adoption.state}:${body.sessions?.length ?? 0}`)
+  }
+  a.on('response', hear)
+  const stop = await watch(a, /still looking for running terminals|may be incomplete/)
+  startHost()
+  for (const until = Date.now() + 60_000; Date.now() < until && told.at(-1) !== `settled:${total}`; ) await pause(250)
+  await pause(1000)
+  const noted = await stop()
+  a.off('response', hear)
+  const heard = `the page was told ${told.join(' ') || 'nothing'}`
+  if (told.some((state) => state.startsWith('pending')))
+    chk('AC-37', 'the pane showed the first listing as incomplete', noted.length > 0 && !/may be incomplete/.test(await screen(a)), `${heard}; it showed ${JSON.stringify(noted)}`, a)
+  else skip('AC-37', 'the pane showed the first listing as incomplete', `${heard}: the host was done before this page first asked`)
 })
 
 // ---- AC-40: failed subscription --------------------------------------------------------------
@@ -886,30 +816,29 @@ await ac('AC-40', async () => {
   await shot(a, 'ac40-recovered')
 
   // The core closes the subscription under a running host: what each side says, and how soon.
-  const baseline = new Set((await lines(a)))
+  // The host brings its core back within half a second, and what the pane says of it may be gone as soon.
+  const baseline = new Set(await lines(a))
+  const stop = await watch(a, /cannot|unavailable|lost|ended|closed|not connected|failed/i)
   const t0 = Date.now()
   hc('server', 'stop')
   const timeline = []
   let hostSaid
-  let paneSaid
-  while (Date.now() - t0 < 45_000 && !(hostSaid !== undefined && paneSaid !== undefined)) {
+  while (Date.now() - t0 < 45_000 && !(Date.now() - t0 - hostSaid > 5_000)) {
     const r = await listCall().catch(() => undefined)
     const adoption = r?.json?.adoption
     const hostView = r ? `http ${r.status} ${JSON.stringify(adoption ?? r.json?.code ?? r.json?.message ?? null)} sessions ${r.json?.sessions?.length ?? '-'}` : 'no answer'
     const spoke = r ? r.status !== 200 || (adoption && adoption.state !== 'settled') || Boolean(adoption?.reason || adoption?.error) : true
-    const lineNew = (await lines(a)).find((l) => !baseline.has(l) && /cannot|unavailable|lost|ended|closed|not connected|failed/i.test(l))
     const at = Date.now() - t0
-    if (!timeline.length || timeline.at(-1).host !== hostView || timeline.at(-1).pane !== (lineNew ?? ''))
-      timeline.push({ ms: at, host: hostView, pane: lineNew ?? '' })
+    if (timeline.at(-1)?.host !== hostView) timeline.push({ ms: at, host: hostView })
     if (spoke && hostSaid === undefined) hostSaid = at
-    if (lineNew && paneSaid === undefined) paneSaid = at
-    await pause(400)
+    await pause(100)
   }
+  const said = (await stop()).filter((note) => !baseline.has(note.line))
   await shot(a, 'ac40-core-closed')
-  writeFileSync(join(SHOTS, 'workbench-ac40-timeline.json'), JSON.stringify(timeline, null, 2))
+  writeFileSync(join(SHOTS, 'workbench-ac40-timeline.json'), JSON.stringify({ host: timeline, pane: said }, null, 2))
   const story = JSON.stringify(timeline.slice(0, 8))
   chk('AC-40', 'a core that closes its subscription: the host says so (timeline)', hostSaid !== undefined, hostSaid !== undefined ? `the host said so after ${hostSaid} ms; ${story}` : `the host never left "settled" in 45 s; ${story}`, a)
-  chk('AC-40', 'a core that closes its subscription: the pane says so (timeline)', paneSaid !== undefined, paneSaid !== undefined ? `the pane said so after ${paneSaid} ms; ${story}` : `no new line naming a failure appeared in 45 s; ${story}`, a)
+  chk('AC-40', 'a core that closes its subscription: the pane says so (timeline)', said.length > 0, said.length ? JSON.stringify(said.slice(0, 4)) : `no new line naming a failure was shown; ${story}`, a)
 
   // Availability returns to the running host.
   const back = await startCore()

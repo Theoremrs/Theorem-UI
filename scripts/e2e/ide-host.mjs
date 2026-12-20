@@ -92,7 +92,7 @@ export function prepareIdeHost() {
 
 /**
  * The debug adapters the binding offers by profile id: the installed lldb-dap (E2E_LLDB_DAP, or the
- * Command Line Tools copy) when present. The browser names only the id; the host runs this command.
+ * Command Line Tools copy) when present; a path that does not exist offers none. The browser names only the id; the host runs this command.
  */
 const LLDB_DAP = process.env.E2E_LLDB_DAP || '/Library/Developer/CommandLineTools/usr/bin/lldb-dap'
 export const debugAdapters = () => (existsSync(LLDB_DAP) ? { 'lldb-dap': { command: LLDB_DAP, args: [] } } : {})
@@ -102,10 +102,13 @@ export const debugAdapters = () => (existsSync(LLDB_DAP) ? { 'lldb-dap': { comma
  * The server reads the file on every request.
  */
 export function setPrincipals(principals) {
+  // A server that has no debug adapter profiles refuses a binding that names the field at all.
+  const adapters = debugAdapters()
+  const offered = Object.keys(adapters).length ? { debug_adapters: adapters } : {}
   writeFileSync(
     HOSTS_FILE,
     JSON.stringify({
-      [ACCOUNT]: { url: IDE_HOST, token_file: TOKEN_FILE, principals, debug_adapters: debugAdapters() },
+      [ACCOUNT]: { url: IDE_HOST, token_file: TOKEN_FILE, principals, ...offered },
     }),
     { mode: 0o600 },
   )
