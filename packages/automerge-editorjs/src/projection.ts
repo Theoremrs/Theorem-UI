@@ -27,7 +27,8 @@ import type { BlockView, MarkSpan, PageDocument } from './page.ts'
 import { blockView, checkedFlags, loadPage, marksOf, outline } from './page.ts'
 import { PageSession, decodeHeads, encodeHeads } from './session.ts'
 import { itemsHtml, toHtml } from './html.ts'
-import { itemsTool, toolFor, type EditorTool } from './tools.ts'
+import { calloutTone, itemsTool, kindTool, literalTool, toolFor } from './tools.ts'
+import type { EditorTool } from './tools.ts'
 
 export const PROJECTION_FORMAT = 'theorem.page.projection/1'
 
@@ -47,7 +48,8 @@ export interface PageProjection {
 
 export interface EditorBlock {
   id: string
-  type: EditorTool
+  /** An `EditorTool`, or a host's kind tool (`KIND_TOOL_PREFIX`). */
+  type: EditorTool | string
   data: Record<string, unknown>
 }
 
@@ -81,14 +83,18 @@ export function projectPage(doc: PageDocument): PageProjection {
  * conversion wrote one; the page codec reads it before the text's lines) is shown read-only: editing its
  * lines would not change what readers see.
  */
-export function toolOf(view: BlockView): EditorTool {
-  const tool = toolFor(view.kind)
+export function toolOf(view: BlockView, hosted?: ReadonlySet<string>): string {
+  const tool = toolFor(view.kind, hosted)
   return itemsTool(tool) && view.attrs.items !== undefined ? 'pageUnknown' : tool
 }
 
-/** One block as Editor.js renders it. The binding uses the same mapping, so both paint the same DOM. */
-export function editorBlock(view: BlockView, marks: MarkSpan[]): EditorBlock {
-  const type = toolOf(view)
+/**
+ * One block as Editor.js renders it. The binding uses the same mapping, so both paint the same DOM. A kind
+ * the host has a tool for (`hosted`) gets its kind, attributes and text: the tool draws from those.
+ */
+export function editorBlock(view: BlockView, marks: MarkSpan[], hosted?: ReadonlySet<string>): EditorBlock {
+  const type = toolOf(view, hosted)
+  if (kindTool(type)) return { id: view.id, type, data: { kind: view.kind, attrs: view.attrs, text: view.text } }
   if (type === 'pageDivider') return { id: view.id, type, data: {} }
   if (type === 'pageList') {
     const style = view.attrs.style === 'ordered' ? 'ordered' : 'unordered'
@@ -102,8 +108,11 @@ export function editorBlock(view: BlockView, marks: MarkSpan[]): EditorBlock {
     const language = typeof view.attrs.language === 'string' ? view.attrs.language : null
     return { id: view.id, type, data: { text: toHtml(view.text, []), language } }
   }
+  // A formula and a diagram are literal too; what they are is their kind, not a language.
+  if (literalTool(type)) return { id: view.id, type, data: { text: toHtml(view.text, []) } }
   const html = toHtml(view.text, marks)
-  if (type === 'paragraph' || type === 'pageQuote') return { id: view.id, type, data: { text: html } }
+  if (type === 'pageCallout') return { id: view.id, type, data: { text: html, tone: calloutTone(view.attrs.tone) } }
+  if (type === 'paragraph' || type === 'pageQuote' || type === 'pageToggle') return { id: view.id, type, data: { text: html } }
   if (type === 'header') {
     const level = typeof view.attrs.level === 'number' ? view.attrs.level : Number(view.attrs.level ?? 2)
     return { id: view.id, type, data: { text: html, level } }
@@ -112,8 +121,8 @@ export function editorBlock(view: BlockView, marks: MarkSpan[]): EditorBlock {
 }
 
 /** Editor.js data for a projection: what a read-only editor paints before the page is hydrated. */
-export function editorBlocks(projection: PageProjection): EditorBlock[] {
-  return projection.blocks.map((block) => editorBlock(block.view, block.marks))
+export function editorBlocks(projection: PageProjection, hosted?: ReadonlySet<string>): EditorBlock[] {
+  return projection.blocks.map((block) => editorBlock(block.view, block.marks, hosted))
 }
 
 /** Refusals of a deferred page, with stable codes for the caller to branch on. */

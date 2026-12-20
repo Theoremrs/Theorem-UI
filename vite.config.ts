@@ -471,6 +471,7 @@ const config = defineConfig({
   assetsInclude: ['**/*.bin'],
   resolve: {
     tsconfigPaths: true,
+    dedupe: ['react', 'react-dom', '@base-ui/react', '@editorjs/editorjs'],
     alias: [
       // The two Document Engine packages are consumed as SOURCE in the app
       // bundle, by name, exactly as the root tsconfig maps them for tsc and the
@@ -499,6 +500,42 @@ const config = defineConfig({
             './packages/automerge-editorjs/src/index.ts',
             import.meta.url,
           ),
+        ),
+      },
+      {
+        find: /^@theorem\/automerge-editorjs\/tools$/,
+        replacement: fileURLToPath(
+          new URL(
+            './packages/automerge-editorjs/src/tools.ts',
+            import.meta.url,
+          ),
+        ),
+      },
+      {
+        find: /^editorjs-cn$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/index.ts', import.meta.url),
+        ),
+      },
+      {
+        find: /^editorjs-cn\/controller$/,
+        replacement: fileURLToPath(
+          new URL(
+            './packages/editorjs-cn/src/controller/index.ts',
+            import.meta.url,
+          ),
+        ),
+      },
+      {
+        find: /^editorjs-cn\/react$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/react/index.ts', import.meta.url),
+        ),
+      },
+      {
+        find: /^editorjs-cn\/style\.css$/,
+        replacement: fileURLToPath(
+          new URL('./packages/editorjs-cn/src/style.css', import.meta.url),
         ),
       },
       {

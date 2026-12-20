@@ -14,32 +14,51 @@
 //
 // A block is never removed from the page: deleting it in Editor.js trashes it. Nesting is shown as indent
 // (Editor.js is flat); a new or moved block joins the level of the block after it when that block is a
-// child of the one before it, otherwise it becomes the next sibling of the block before it.
+// child of the one before it, otherwise it becomes the next sibling of the block before it. A block put
+// right after an open toggle becomes its first child.
+//
+// A toggle's children are its body. Whether a toggle is open is the viewer's, never the page's: a closed
+// toggle's descendants are left out of the view (as trashed blocks are), so the caret, arrow keys and the
+// binding's removal check never reach them, and opening it draws them from the page.
+//
+// A sliced view (`PageSliceSpec`) narrows the editor to one heading's section, one referenced block (and its
+// nested subtree), or a page-derived block list (such as a presentation slide). Slice membership is derived
+// purely from `PageDocument` with zero mount-local Sets, so remounting, reloading from saved bytes, and
+// concurrent Automerge replicas always see the exact same slice blocks.
 //
 // A host may replace a kind's tool (`tools`). A replacement that draws its own DOM (CodeMirror, chips)
 // attaches a `PageTextSurface` (`surface.ts`); the binding then reads and draws that block's text through
 // the surface, never through its DOM. In read-only mode (`readOnly`, `setReadOnly`) the binding draws the
 // page and writes nothing.
 
+import type { PageCapabilities } from './capabilities.ts'
 import type { PageChange, PageSession } from './session.ts'
-import { blockView, checkedFlags, marksOf, outline } from './page.ts'
-import type { Placement } from './page.ts'
+import { blockView, checkedFlags, marksOf, outline, scalar } from './page.ts'
+import type { PageDocument, PageRoot, Placement } from './page.ts'
 import { fromElement, fromItems, itemsHtml, markEdits, normalize, textEdit, toHtml } from './html.ts'
 import type { ParsedText } from './html.ts'
 import { editorBlock, toolOf } from './projection.ts'
 import { surfaceIn } from './surface.ts'
 import type { PageTextSurface } from './surface.ts'
 import {
+  CalloutTool,
   ChecklistTool,
   CodeTool,
   DividerTool,
   HeadingTool,
   ListTool,
+  MathTool,
+  MermaidTool,
   QuoteTool,
+  ToggleTool,
   UnknownBlockTool,
+  KIND_TOOL_PREFIX,
   itemsTool,
   kindForTool,
+  kindTool,
   literalTool,
+  showToggleOpen,
+  toolFor,
 } from './tools.ts'
 
 interface BlockApiLike {
@@ -98,10 +117,87 @@ export const PAGE_KIND_TOOLS: readonly string[] = [
   'pageDivider',
   'pageList',
   'pageChecklist',
+  'pageToggle',
+  'pageCallout',
+  'pageMath',
+  'pageMermaid',
 ]
+
+/**
+ * The kinds every page registration has had. A tool for any other kind is offered only when the host's
+ * registration declares it: a server that does not would refuse the block.
+ */
+const FIRST_KINDS = new Set(['paragraph', 'heading', 'quote', 'code', 'divider', 'list', 'checklist'])
 
 /** Editor.js settings the binding owns: `editorConfig` may not name them. */
 const OWNED_SETTINGS = ['holder', 'data', 'tools', 'onChange', 'readOnly']
+
+/**
+ * A durable, CRDT-derived slice of a page:
+ * - `section`: rooted at `headingBlockId` and spanning every following block until a heading at equal or
+ *   higher level (survives renaming `headingBlockId` across remounts/reloads even with duplicate headings,
+ *   and naturally includes split/inserted blocks inside the section from `PageDocument`).
+ * - `block`: rooted at `blockId` (and its nested descendants in `PageDocument`, such as a toggle's body).
+ *   For a single non-toggle block, pressing `Enter` writes a newline inside `blockId` so text never splits
+ *   into an unreferenced sibling block that would vanish on reload or on another replica.
+ * - `blocks`: a dynamic block list derived purely from `PageDocument` (such as a presentation slide).
+ */
+export type PageSliceSpec =
+  | {
+      readonly kind: 'section'
+      readonly headingBlockId: string
+    }
+  | {
+      readonly kind: 'block'
+      readonly blockId: string
+    }
+  | {
+      readonly kind: 'blocks'
+      readonly resolve: (doc: PageDocument) => readonly string[]
+      readonly anchorBlockId?: string
+    }
+
+/** `blockId` and every untrashed descendant nested under it in reading order, or `[]` when missing/trashed. */
+export function subtreeBlocks(doc: PageRoot, blockId: string): string[] {
+  if (doc.blocks[blockId] === undefined || blockView(doc, blockId).trashed) return []
+  const ordered = outline(doc).ordered
+  const start = ordered.findIndex(([id]) => id === blockId)
+  if (start < 0) return []
+  const rootDepth = ordered[start]![1]
+  const out = [blockId]
+  for (let i = start + 1; i < ordered.length; i += 1) {
+    const [id, depth] = ordered[i]!
+    if (depth <= rootDepth) break
+    out.push(id)
+  }
+  return out
+}
+
+/**
+ * `headingBlockId` and every untrashed block in its section (until a sibling/outer heading with
+ * `level <= rootLevel`), derived purely from `doc`. Returns `[]` when `headingBlockId` is missing or trashed.
+ */
+export function sectionBlocks(doc: PageRoot, headingBlockId: string): string[] {
+  if (doc.blocks[headingBlockId] === undefined || blockView(doc, headingBlockId).trashed) return []
+  const ordered = outline(doc).ordered
+  const start = ordered.findIndex(([id]) => id === headingBlockId)
+  if (start < 0) return []
+  const rootDepth = ordered[start]![1]
+  const rootView = blockView(doc, headingBlockId)
+  if (rootView.kind !== 'heading') return subtreeBlocks(doc, headingBlockId)
+  const rootLevel = Number(rootView.attrs.level) || 1
+  const out = [headingBlockId]
+  for (let i = start + 1; i < ordered.length; i += 1) {
+    const [id, depth] = ordered[i]!
+    if (depth < rootDepth) break
+    if (depth === rootDepth) {
+      const view = blockView(doc, id)
+      if (view.kind === 'heading' && (Number(view.attrs.level) || 1) <= rootLevel) break
+    }
+    out.push(id)
+  }
+  return out
+}
 
 export interface MountPageOptions {
   session: PageSession
@@ -118,11 +214,44 @@ export interface MountPageOptions {
    * support read-only mode. One that draws its own DOM attaches a `PageTextSurface`. A block tool under any
    * other name is refused: it would be no page kind.
    */
-  tools?: Record<string, ToolSettings>
+  tools?: Record<string, Partial<ToolSettings>>
+  /**
+   * Tools for registered kinds the binding has no text tool for, by page kind (`image`, `table`, a
+   * server-derived view). Each is registered as `pageKind_<kind>` and gets `{ kind, attrs, text }`. It draws
+   * the block and writes its attributes through the block's owner (`PageSession.setAttrs`), never through
+   * Editor.js data: the binding does not read its DOM, and redraws it (`blocks.update`) when the page's
+   * attributes change. A tool that writes as the person types writes through `PageBinding.writeAttrs`, which
+   * keeps it (its focus, its caret) rather than redrawing it. It must support read-only mode.
+   *
+   * The binding does not know the registration: name only kinds it declares, and build the owner's
+   * capabilities with the same set (`pageCapabilities(registration, hosted)`). A tool for an unregistered
+   * kind would draw its blocks, and every attribute write from it would be refused (`kind_unregistered`).
+   */
+  kindTools?: Record<string, ToolSettings>
   /** Further Editor.js settings (`placeholder`, `minHeight`, `inlineToolbar`, `autofocus`, ...). */
   editorConfig?: Record<string, unknown>
   /** Start read-only: the page is drawn and nothing is written. */
   readOnly?: boolean
+  /**
+   * Toggles this view starts open (a host keeping the viewer's choice). Every other toggle starts closed,
+   * except one the person makes or turns a block into here, which opens so they can write its body.
+   */
+  openToggles?: Iterable<string>
+  /** Called when a toggle opens or closes in this view, for a host keeping the viewer's choice. */
+  onToggle?: (id: string, open: boolean) => void
+  /**
+   * The registration as the host read it (`pageCapabilities`). The binding's tools for kinds it does not
+   * declare are left out of Editor.js's toolbox: the page would refuse a block of such a kind
+   * (`kind_unregistered`). Without it only the kinds every registration has had are offered
+   * (`FIRST_KINDS`), and a callout's tone is shown but cannot be changed.
+   */
+  capabilities?: PageCapabilities
+  /**
+   * Scope this view to a durable subset of the page's blocks (`PageSliceSpec`, or a pure `(doc) => ids`
+   * function treated as `{ kind: 'blocks', resolve }`). Blocks outside the slice stay untouched in the page
+   * and are never drawn or trashed by this view.
+   */
+  slice?: PageSliceSpec | ((doc: PageDocument) => readonly string[])
 }
 
 export interface PageBinding {
@@ -148,7 +277,13 @@ export interface PageBinding {
    * sees it. `joinPrevious` joins the person's typing still in the open undo step (`PageSession.batch`);
    * the step closes after a pause of `undoPauseMs`.
    */
-  batch<T>(label: string, fn: (session: PageSession) => T, options?: { joinPrevious?: boolean }): T
+  batch<T>(label: string, fn: (session: PageSession) => T, options?: { joinPrevious?: boolean; keepOpen?: boolean }): T
+  /**
+   * A kind tool's own attribute write (`PageSession.setAttrs`): the tool already shows it, so the binding
+   * does not redraw the block for it (a redraw replaces the tool, its focus and its caret). Any later change
+   * that leaves the page other than the tool last showed (an undo, another writer) redraws it as usual.
+   */
+  writeAttrs(id: string, attrs: Record<string, unknown>, capabilities: PageCapabilities): void
   /** Whether the binding is read-only now. */
   isReadOnly(): boolean
   /**
@@ -160,16 +295,23 @@ export interface PageBinding {
   caret(): { block: string; index: number } | null
   /** Focus a block and put the caret at a UTF-16 offset of its text. False when the block is not shown. */
   setCaret(block: string, index: number): boolean
+  /** Whether this view shows toggle `id` open. */
+  isOpen(id: string): boolean
+  /** Open or close toggle `id` in this view (the page is not written). Pending edits are written first. */
+  setOpen(id: string, open: boolean): void
   destroy(): void
 }
-
 
 /** A block's text and marks as the DOM shows them, read the way its tool draws them. */
 const readText = (tool: string, root: Node): ParsedText =>
   itemsTool(tool) ? fromItems(root, tool === 'pageChecklist') : fromElement(root)
 
-function blockData(session: PageSession, id: string): { tool: string; data: Record<string, unknown> } {
-  const { type, data } = editorBlock(blockView(session.doc, id), marksOf(session.doc, id))
+function blockData(
+  session: PageSession,
+  id: string,
+  hosted: ReadonlySet<string>,
+): { tool: string; data: Record<string, unknown> } {
+  const { type, data } = editorBlock(blockView(session.doc, id), marksOf(session.doc, id), hosted)
   return { tool: type, data }
 }
 
@@ -185,17 +327,21 @@ interface TextSite {
  * divider have none (the unknown block's box is never written).
  */
 function siteOf(holder: HTMLElement, tool: string): TextSite | null {
-  if (tool === 'pageUnknown' || tool === 'pageDivider') return null
+  if (tool === 'pageUnknown' || tool === 'pageDivider' || kindTool(tool)) return null
   const found = surfaceIn(holder)
   if (found !== null) return found
-  const element = holder.querySelector<HTMLElement>('[contenteditable]')
+  // A tool may draw beside its text (a code block's preview, `data-page-aside`): never the text's element.
+  const element = holder.querySelector<HTMLElement>('[contenteditable]:not([data-page-aside], [data-page-aside] *)')
   return element === null ? null : { element, surface: null }
 }
 
 /** The Editor.js tools config: the binding's page tools, with the host's replacements and additions. */
 function toolsConfig(
-  overrides: Record<string, ToolSettings>,
+  overrides: Record<string, Partial<ToolSettings>>,
+  kindTools: Record<string, ToolSettings>,
   inlineToolbar: unknown,
+  isOpen: (id: string) => boolean,
+  capabilities: PageCapabilities | undefined,
 ): Record<string, Record<string, unknown>> {
   const marked = { inlineToolbar: inlineToolbar ?? true }
   const tools: Record<string, Record<string, unknown>> = {
@@ -205,7 +351,20 @@ function toolsConfig(
     pageDivider: { class: DividerTool },
     pageList: { class: ListTool, ...marked },
     pageChecklist: { class: ChecklistTool, ...marked },
+    // Editor.js deep-merges a tool's config: a function, not an object holding state.
+    pageToggle: { class: ToggleTool, ...marked, config: { isOpen } },
+    pageCallout: { class: CalloutTool, ...marked, config: { canSetTone: () => capabilities?.kinds.has('callout') === true } },
+    pageMath: { class: MathTool },
+    pageMermaid: { class: MermaidTool },
     pageUnknown: { class: UnknownBlockTool },
+  }
+  // Offered only for kinds the page admits (`toolbox: false` keeps a tool out of Editor.js's toolbox and
+  // its conversion menu; a host's replacement may offer it again).
+  for (const name of PAGE_KIND_TOOLS) {
+    const kind = kindForTool(name)
+    const declared = capabilities === undefined ? FIRST_KINDS.has(kind) : capabilities.kinds.has(kind)
+    const tool = tools[name]
+    if (!declared && tool !== undefined) tool.toolbox = false
   }
   for (const [name, setting] of Object.entries(overrides)) {
     const kind = setting.class as { isInline?: boolean; isTune?: boolean } | null
@@ -213,11 +372,21 @@ function toolsConfig(
     else if (kind?.isInline === true || kind?.isTune === true) tools[name] = { ...setting }
     else throw new Error(`tool ${name} is neither a page kind's tool (${PAGE_KIND_TOOLS.join(', ')}) nor inline`)
   }
+  for (const [kind, setting] of Object.entries(kindTools)) {
+    if (toolFor(kind) !== 'pageUnknown') throw new Error(`${kind} has the binding's own tool; replace it in tools`)
+    tools[`${KIND_TOOL_PREFIX}${kind}`] = { ...setting }
+  }
   return tools
 }
 
 const sameMarks = (a: readonly { name: string; value: unknown; start: number; end: number }[], b: typeof a) =>
   JSON.stringify(normalize(a as never)) === JSON.stringify(normalize(b as never))
+
+function normalizeSlice(slice: MountPageOptions['slice']): PageSliceSpec | undefined {
+  if (slice === undefined) return undefined
+  if (typeof slice === 'function') return { kind: 'blocks', resolve: slice }
+  return slice
+}
 
 export async function mountPage(options: MountPageOptions): Promise<PageBinding> {
   const { session, holder, EditorJS } = options
@@ -229,15 +398,92 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   for (const owned of OWNED_SETTINGS) {
     if (owned in config) throw new Error(`editorConfig.${owned} is the binding's; use its own option`)
   }
-  const tools = toolsConfig(options.tools ?? {}, config.inlineToolbar)
+  const kindTools = options.kindTools ?? {}
+  const hosted: ReadonlySet<string> = new Set(Object.keys(kindTools))
+  // The toggles this view shows open (the viewer's, not the page's).
+  const open = new Set<string>(options.openToggles ?? [])
+  const isOpen = (id: string) => open.has(id)
+  const tools = toolsConfig(options.tools ?? {}, kindTools, config.inlineToolbar, isOpen, options.capabilities)
   let readOnly = options.readOnly ?? false
   // While Editor.js redraws for a read-only toggle: nothing the DOM does is the person's, and page changes
   // are drawn once the redraw is over.
   let toggling = false
 
   const initialDoc = session.doc
-  const initial = outline(initialDoc).ordered.map(([id]) => {
-    const { tool, data } = blockData(session, id)
+  // What each kind tool's block was last drawn with (or wrote itself): a change that leaves the page the
+  // same as that needs no redraw.
+  const kindShown = new Map<string, string>()
+  const showing = (id: string, tool: string, data: Record<string, unknown>) => {
+    if (kindTool(tool)) kindShown.set(id, JSON.stringify(data))
+  }
+  // The block whose kind tool is writing its own attributes now (`writeAttrs`).
+  let writing: string | null = null
+
+  const isToggle = (id: string) => scalar(session.doc.blocks[id]?.kind) === 'toggle'
+  const sliceSpec = normalizeSlice(options.slice)
+  const protectedAnchorId: string | null =
+    sliceSpec === undefined
+      ? null
+      : sliceSpec.kind === 'section'
+        ? sliceSpec.headingBlockId
+        : sliceSpec.kind === 'block'
+          ? sliceSpec.blockId
+          : (sliceSpec.anchorBlockId ?? null)
+
+  /** All page block IDs belonging to the slice (before closed-toggle folding), derived purely from `session.doc`. */
+  const sliceAllowed = (): { allowed: Set<string>; beforeFirst: string | null } | null => {
+    if (sliceSpec === undefined) return null
+    const ordered = outline(session.doc).ordered
+    let base: Set<string>
+    if (sliceSpec.kind === 'section') {
+      base = new Set(sectionBlocks(session.doc, sliceSpec.headingBlockId))
+    } else if (sliceSpec.kind === 'block') {
+      base = new Set(subtreeBlocks(session.doc, sliceSpec.blockId))
+    } else {
+      base = new Set(sliceSpec.resolve(session.doc))
+    }
+    const allowed = new Set<string>()
+    let includeBelow = Number.POSITIVE_INFINITY
+    let sawFirst = false
+    let beforeFirst: string | null = null
+    for (const [id, depth] of ordered) {
+      if (depth > includeBelow) {
+        allowed.add(id)
+        continue
+      }
+      includeBelow = Number.POSITIVE_INFINITY
+      if (base.has(id)) {
+        sawFirst = true
+        allowed.add(id)
+        includeBelow = depth
+      } else if (!sawFirst && depth === 0) {
+        beforeFirst = id
+      }
+    }
+    return { allowed, beforeFirst }
+  }
+
+  /** The page's visible blocks as this view shows them: in outline order, without closed toggles' bodies, narrowed to `slice` when given. */
+  const viewOrder = (): string[] => {
+    const ordered = outline(session.doc).ordered
+    const scoped = sliceAllowed()
+    const allowed = scoped?.allowed ?? null
+    const ids: string[] = []
+    // The depth of the closed toggle whose body is being passed over.
+    let folded = Number.POSITIVE_INFINITY
+    for (const [id, depth] of ordered) {
+      if (allowed !== null && !allowed.has(id)) continue
+      if (depth > folded) continue
+      folded = Number.POSITIVE_INFINITY
+      ids.push(id)
+      if (!open.has(id) && isToggle(id)) folded = depth
+    }
+    return ids
+  }
+
+  const initial = viewOrder().map((id) => {
+    const { tool, data } = blockData(session, id, hosted)
+    showing(id, tool, data)
     return { id, type: tool, data }
   })
 
@@ -289,9 +535,21 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     }
   }
 
+  const isAsideNode = (node: Node): boolean => {
+    const el = node instanceof Element ? node : node.parentElement
+    return el?.closest('[data-page-aside]') !== null && el?.closest('[data-page-aside]') !== undefined
+  }
   /** Mark what these DOM records changed. */
   const absorb = (records: MutationRecord[]) => {
     for (const record of records) {
+      if (isAsideNode(record.target)) continue
+      if (
+        record.type === 'childList' &&
+        record.addedNodes.length + record.removedNodes.length > 0 &&
+        [...record.addedNodes, ...record.removedNodes].every(isAsideNode)
+      ) {
+        continue
+      }
       // The block list changed, or the change was in a block that has since left the view.
       if (record.target === redactor || !redactor.contains(record.target)) {
         structureDirty = true
@@ -364,7 +622,51 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     previous: string | undefined,
     next: string | undefined,
   ): { parent: string | null; placement: Placement } => {
-    if (previous === undefined) return { parent: null, placement: { at: 'first' } }
+    if (sliceSpec?.kind === 'section') {
+      const rootId = sliceSpec.headingBlockId
+      if (
+        previous === undefined &&
+        session.doc.blocks[rootId] !== undefined &&
+        !blockView(session.doc, rootId).trashed
+      ) {
+        // Never place a block *before* the section's root heading (that would belong to the preceding section).
+        const rootView = blockView(session.doc, rootId)
+        return { parent: rootView.parent, placement: { at: 'after', block: rootId } }
+      }
+    }
+    if (sliceSpec?.kind === 'block') {
+      const rootId = sliceSpec.blockId
+      if (session.doc.blocks[rootId] !== undefined && !blockView(session.doc, rootId).trashed) {
+        if (previous === undefined || previous === rootId) {
+          return { parent: rootId, placement: { at: 'first' } }
+        }
+        const prev = blockView(session.doc, previous)
+        return {
+          parent: prev.parent ?? rootId,
+          placement: { at: 'after', block: previous },
+        }
+      }
+    }
+    if (previous === undefined) {
+      if (sliceSpec !== undefined) {
+        if (next !== undefined && session.doc.blocks[next] !== undefined) {
+          const after = blockView(session.doc, next)
+          return { parent: after.parent, placement: { at: 'before', block: next } }
+        }
+        const beforeFirst = sliceAllowed()?.beforeFirst ?? null
+        if (
+          beforeFirst !== null &&
+          session.doc.blocks[beforeFirst] !== undefined &&
+          !blockView(session.doc, beforeFirst).trashed
+        ) {
+          const before = blockView(session.doc, beforeFirst)
+          return { parent: before.parent, placement: { at: 'after', block: beforeFirst } }
+        }
+      }
+      return { parent: null, placement: { at: 'first' } }
+    }
+    // Under an open toggle is its body, whether or not it has children yet.
+    if (open.has(previous) && isToggle(previous)) return { parent: previous, placement: { at: 'first' } }
     const prev = blockView(session.doc, previous)
     if (next !== undefined && session.doc.blocks[next] !== undefined) {
       const after = blockView(session.doc, next)
@@ -386,8 +688,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     dirty.delete(id)
     const block = blocks.getById(id)
     if (block === null || !known(id)) return
-    const tool = toolOf(blockView(session.doc, id))
-    if (tool === 'pageUnknown') return
+    const tool = toolOf(blockView(session.doc, id), hosted)
+    if (tool === 'pageUnknown' || kindTool(tool)) return
     // A divider has no editable element: nothing in it to read.
     const site = siteOf(block.holder, tool)
     if (site === null) return
@@ -490,7 +792,14 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       // Typing into Editor.js's placeholder does not insert a new DOM row.
       if (!structure) structure = [...changed].some((id) => !known(id))
       if (structure) flushStructure(changed)
-      for (const id of full ? editorOrder() : changed) syncContent(id)
+      // Read once: a block that left the view (removed, folded) has no content to read, and asking Editor.js
+      // for it logs a warning.
+      const inView = editorOrder()
+      const viewed = new Set(inView)
+      for (const id of full ? inView : changed) {
+        if (viewed.has(id)) syncContent(id)
+        else dirty.delete(id)
+      }
       if (structure) {
         reconcile(new Set(), true)
         structureDirty = false
@@ -510,7 +819,12 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     const inEditor = new Set(order)
     // Only local DOM removals can trash a row. A peer row may be missing
     // because its paint failed. Programmatic redraw records are discarded.
-    for (const [id] of outline(session.doc).ordered) {
+    // A closed toggle's body is out of the view, not removed.
+    const visible = viewOrder()
+    // An unresolved/empty slice shows 0 blocks; Editor.js's placeholder block in an empty editor is not the page's.
+    if (sliceSpec !== undefined && visible.length === 0) return
+    for (const id of visible) {
+      if (id === protectedAnchorId) continue
       if (removed.has(id) && !inEditor.has(id)) {
         localStep()
         session.trashBlock(id)
@@ -539,14 +853,33 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       const next = nextKnown.get(id)
       if (!known(id)) {
         const block = blocks.getById(id)
-        const kind = kindForTool(block?.name ?? 'paragraph')
+        if (kindTool(block?.name ?? '')) {
+          // A host kind's block exists only with its attributes, so only the owner inserts one
+          // (`PageSession.insertBlock`); one Editor.js made on its own is not the page's.
+          blocks.delete(index)
+          order.splice(index, 1)
+          index -= 1
+          continue
+        }
+        let kind = kindForTool(block?.name ?? 'paragraph')
+        let attrs: Record<string, unknown> | undefined = kind === 'heading' ? { level: 2 } : undefined
+        if (sliceSpec?.kind === 'section' && kind === 'heading') {
+          const rootView = blockView(session.doc, sliceSpec.headingBlockId)
+          const rootLevel = rootView.kind === 'heading' ? (Number(rootView.attrs.level) || 1) : 1
+          const minLevel = Math.min(6, rootLevel + 1)
+          attrs = { level: Math.max(minLevel, 2) }
+        }
         const { parent, placement } = placementAfter(previous, next)
         localStep()
-        session.createBlock(id, { kind, ...(kind === 'heading' ? { attrs: { level: 2 } } : {}) }, parent, placement)
+        session.createBlock(id, { kind, ...(attrs !== undefined ? { attrs } : {}) }, parent, placement)
+        // A toggle the person makes opens: its body is what they write next.
+        if (kind === 'toggle') open.add(id)
         changed.add(id)
         pageOrder = null
       } else if (placed.has(id)) {
-        pageOrder ??= outline(session.doc).ordered.map(([visibleId]) => visibleId)
+        if (sliceSpec?.kind === 'section' && id === sliceSpec.headingBlockId) continue
+        if (sliceSpec?.kind === 'block' && id === sliceSpec.blockId) continue
+        pageOrder ??= viewOrder()
         const pageBefore = pageOrder[pageOrder.indexOf(id) - 1]
         if (pageBefore !== previous) {
           const { parent, placement } = placementAfter(previous, next)
@@ -570,8 +903,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   }
 
   function draw(changed: Set<string>, structure: boolean): void {
+    // Drawn from the page as it is now by the insert below: nothing left to redraw.
+    const fresh = new Set<string>()
     if (structure) {
-      const wanted = outline(session.doc).ordered.map(([id]) => id)
+      const wanted = viewOrder()
       const keep = new Set(wanted)
       // Hidden now (trashed, or under a trashed parent): out of the view, still in the page.
       const order = editorOrder()
@@ -590,8 +925,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         // Looked up in the view's own order: asking Editor.js for an absent id logs a warning.
         const at = order.indexOf(id)
         if (at < 0) {
-          const { tool, data } = blockData(session, id)
+          const { tool, data } = blockData(session, id, hosted)
           blocks.insert(tool, data, undefined, index, false, false, id)
+          showing(id, tool, data)
+          fresh.add(id)
           order.splice(index, 0, id)
         } else if (at !== index) {
           blocks.move(index, at)
@@ -608,11 +945,13 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       paintDepths()
     }
     const shown = new Set(editorOrder())
+    // A closed toggle that stopped being one: its body comes back into the view.
+    let unfolded = false
     for (const id of changed) {
-      if (!shown.has(id) || !known(id)) continue
+      if (!shown.has(id) || !known(id) || fresh.has(id)) continue
       const block = blocks.getById(id)
       if (block === null) continue
-      const { tool, data } = blockData(session, id)
+      const { tool, data } = blockData(session, id, hosted)
       const site = siteOf(block.holder, block.name)
       const element = site?.element ?? null
       // What an attribute shows on the element itself: a redraw that changes it redraws the block.
@@ -620,21 +959,71 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         block.name === tool &&
         (tool !== 'header' || element?.dataset.level === String(data.level)) &&
         (tool !== 'pageCode' || (element?.dataset.language ?? null) === (data.language ?? null)) &&
-        (tool !== 'pageList' || element?.dataset.style === data.style)
+        (tool !== 'pageList' || element?.dataset.style === data.style) &&
+        (tool !== 'pageCallout' || element?.dataset.tone === data.tone)
       if (block.name !== tool) {
+        // A block that becomes a toggle here opens: its children stay in view.
+        if (tool === 'pageToggle') open.add(id)
+        else if (block.name === 'pageToggle' && !open.has(id)) unfolded = true
         // A kind change: `update` keeps a block's tool, so the block is replaced in place under its own id.
         blocks.insert(tool, data, undefined, editorOrder().indexOf(id), false, true, id)
+        showing(id, tool, data)
         retire(block)
         continue
       }
       if (tool === 'pageDivider') continue
+      if (kindTool(tool)) {
+        // The tool's own write is what it shows; anything else is drawn unless the page still matches. A
+        // redraw already running drew an older page: it is asked for one more.
+        if (id === writing) showing(id, tool, data)
+        if (kindShown.get(id) === JSON.stringify(data) && !redrawing.has(id)) continue
+      }
       if (!sameShape || element === null) {
-        blocks.update(id, data).then(() => retire(block), report)
+        redraw(id)
         continue
       }
       if (site?.surface) paintSurface(site.surface, id, tool)
       else patchInPlace(element, (itemsTool(tool) ? data.html : data.text) as string, id, tool)
     }
+    if (unfolded) draw(new Set(), true)
+  }
+
+  /**
+   * Redraw a block from the page with Editor.js's `update`, which resolves later and swaps the block's
+   * instance. A second `update` of the same block before the first resolves finds no block at the index it
+   * read, so one redraw runs at a time per block; a change while one runs asks for one more, drawn from the
+   * page as it is then.
+   */
+  const redrawing = new Map<string, { again: boolean }>()
+  function redraw(id: string): void {
+    const running = redrawing.get(id)
+    if (running !== undefined) {
+      running.again = true
+      return
+    }
+    const state = { again: false }
+    redrawing.set(id, state)
+    const run = (): void => {
+      const block = blocks.getById(id)
+      if (block === null || !known(id)) {
+        redrawing.delete(id)
+        return
+      }
+      const { tool, data } = blockData(session, id, hosted)
+      showing(id, tool, data)
+      blocks
+        .update(id, data)
+        .then(() => retire(block), report)
+        .finally(() => {
+          if (!state.again) {
+            redrawing.delete(id)
+            return
+          }
+          state.again = false
+          run()
+        })
+    }
+    run()
   }
 
   /**
@@ -699,9 +1088,54 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   })
 
   // Undo and redo are the page's: a person's undo reverts that person's edits, never an agent's.
+  // In a single-block `#^blockId` slice (for a non-toggle block), Enter writes a newline inside `blockId`
+  // rather than letting Editor.js split into an unreferenced sibling block that would vanish on reload.
   const onKey = (event: KeyboardEvent) => {
     if (readOnly) return
     const mod = event.metaKey || event.ctrlKey
+    if (
+      sliceSpec?.kind === 'block' &&
+      !isToggle(sliceSpec.blockId) &&
+      event.key === 'Enter' &&
+      !mod &&
+      !event.altKey &&
+      !event.isComposing
+    ) {
+      const targetBlock = blockOf(event.target as Node | null)
+      if (targetBlock === sliceSpec.blockId && known(targetBlock)) {
+        const tool = toolOf(blockView(session.doc, targetBlock), hosted)
+        if (
+          !literalTool(tool) &&
+          !itemsTool(tool) &&
+          !kindTool(tool) &&
+          tool !== 'pageUnknown' &&
+          tool !== 'pageDivider'
+        ) {
+          const holderOf = blocks.getById(targetBlock)?.holder
+          const site = holderOf === undefined ? null : siteOf(holderOf, tool)
+          if (site !== null && site.surface === null) {
+            event.preventDefault()
+            event.stopPropagation()
+            flush(true)
+            const range = selectionOffsets(site.element, tool)
+            const size = blockView(session.doc, targetBlock).text.length
+            const start = range?.start ?? size
+            const end = range?.end ?? start
+            localStep()
+            session.batch(
+              'insert line break',
+              (s) => {
+                if (end > start) s.deleteText(targetBlock, start, end - start)
+                s.insertText(targetBlock, start, '\n')
+              },
+              { joinPrevious: true, keepOpen: true },
+            )
+            placeCaret(site.element, start + 1, tool)
+            return
+          }
+        }
+      }
+    }
     const key = event.key.toLowerCase()
     const redo = mod && ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey))
     const undo = mod && key === 'z' && !event.shiftKey
@@ -716,6 +1150,37 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // A checklist box is a discrete action: written now, not on the next reported edit.
   const onCheck = () => flush(true)
   holder.addEventListener('page-check', onCheck)
+  /** Open or close a toggle in this view: its body joins or leaves the view, drawn from the page. */
+  const setOpen = (id: string, shown: boolean) => {
+    if (open.has(id) === shown || !known(id) || !isToggle(id)) return
+    // The person's unwritten edits go to the page before the view changes under them.
+    if (!readOnly && pendingEdits()) flush(true)
+    if (shown) open.add(id)
+    else open.delete(id)
+    const block = editorOrder().includes(id) ? blocks.getById(id) : null
+    if (block !== null) showToggleOpen(block.holder, shown)
+    reconcile(new Set(), true)
+    options.onToggle?.(id, shown)
+  }
+  // A toggle's button is a viewer's action, in read-only mode too.
+  const onToggleEvent = (event: Event) => {
+    const id = blockOf(event.target as Node | null)
+    if (id !== null) setOpen(id, !open.has(id))
+  }
+  holder.addEventListener('page-toggle', onToggleEvent)
+  // A callout's tone is an attribute, written as one undo step; the tool already shows it.
+  const onTone = (event: Event) => {
+    const id = blockOf(event.target as Node | null)
+    if (id === null || readOnly || options.capabilities === undefined) return
+    try {
+      flush(true)
+      session.setAttrs(id, { tone: (event as CustomEvent<string>).detail }, options.capabilities)
+    } catch (error) {
+      report(error)
+    }
+  }
+  holder.addEventListener('page-tone', onTone)
+
   const startComposition = () => {
     composing = true
     clearTimeout(observedFlush)
@@ -734,6 +1199,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     pending = []
     holder.removeEventListener('keydown', onKey, true)
     holder.removeEventListener('page-check', onCheck)
+    holder.removeEventListener('page-toggle', onToggleEvent)
+    holder.removeEventListener('page-tone', onTone)
     holder.removeEventListener('compositionstart', startComposition)
     holder.removeEventListener('compositionend', endComposition)
     unsubscribe()
@@ -746,9 +1213,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     // Catch up before enabling editing so a flush never interprets missing rows
     // from that snapshot as blocks the person deleted.
     if (session.doc !== initialDoc) {
-      const visible = outline(session.doc).ordered
+      const visible = viewOrder()
       if (initial.length > 0 || visible.length > 0) {
-        reconcile(new Set(visible.map(([id]) => id)), true)
+        reconcile(new Set(visible), true)
       }
     }
     paintDepths()
@@ -770,9 +1237,21 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     flush: () => flush(true),
     flushStats: () => ({ ...stats }),
     hasPendingEdits: pendingEdits,
-    batch<T>(label: string, fn: (session: PageSession) => T, options?: { joinPrevious?: boolean }): T {
+    batch<T>(label: string, fn: (session: PageSession) => T, options?: { joinPrevious?: boolean; keepOpen?: boolean }): T {
       flush(true)
       return session.batch(label, fn, options)
+    },
+    writeAttrs(id, attrs, capabilities) {
+      // `writing` covers a change drawn during the write; a change delivered later (inside a `batch`, which
+      // emits at its end) finds the snapshot taken here from the page the write left.
+      writing = id
+      try {
+        session.setAttrs(id, attrs, capabilities)
+      } finally {
+        writing = null
+      }
+      const { tool, data } = blockData(session, id, hosted)
+      showing(id, tool, data)
     },
     isReadOnly: () => readOnly,
     async setReadOnly(on: boolean) {
@@ -797,7 +1276,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       const block = blockOf(selection.getRangeAt(0).startContainer)
       if (block === null || !known(block)) return null
       const holderOf = blocks.getById(block)?.holder
-      const tool = toolOf(blockView(session.doc, block))
+      const tool = toolOf(blockView(session.doc, block), hosted)
       const site = holderOf === undefined ? null : siteOf(holderOf, tool)
       if (site === null) return null
       const index = site.surface !== null ? (site.surface.caret?.() ?? null) : caretOffset(site.element, tool)
@@ -807,7 +1286,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       // Asked for an id it does not hold, Editor.js logs a warning: the view's own order is read first.
       if (!known(block) || !editorOrder().includes(block)) return false
       const holderOf = blocks.getById(block)?.holder
-      const tool = toolOf(blockView(session.doc, block))
+      const tool = toolOf(blockView(session.doc, block), hosted)
       const site = holderOf === undefined ? null : siteOf(holderOf, tool)
       if (site === null) return false
       const length = blockView(session.doc, block).text.length
@@ -821,8 +1300,37 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       placeCaret(site.element, at, tool)
       return true
     },
+    isOpen,
+    setOpen,
     destroy,
   }
+}
+
+/** Measure UTF-16 offset from the start of `element` to `(container, nodeOffset)`. */
+function offsetAtPoint(element: HTMLElement, tool: string, container: Node, nodeOffset: number): number {
+  const doc = element.ownerDocument
+  const probe = doc.createRange()
+  probe.selectNodeContents(element)
+  probe.setEnd(container, nodeOffset)
+  const fragment = probe.cloneContents()
+  const holder = doc.createElement('div')
+  holder.append(fragment)
+  // A sentinel comment prevents `fromElement` from mistaking a real `<br>` right before the caret for
+  // Editor.js's trailing placeholder `<br>`, while adding 0 text characters.
+  holder.append(doc.createComment('caret'))
+  const total = readText(tool, element).text.length
+  return Math.min(total, readText(tool, holder).text.length)
+}
+
+/** Selection `[start, end]` in `element`'s text, or null when selection is outside `element`. */
+function selectionOffsets(element: HTMLElement, tool: string): { start: number; end: number } | null {
+  const selection = element.ownerDocument.getSelection()
+  if (selection === null || selection.rangeCount === 0) return null
+  const range = selection.getRangeAt(0)
+  if (!element.contains(range.startContainer) || !element.contains(range.endContainer)) return null
+  const start = offsetAtPoint(element, tool, range.startContainer, range.startOffset)
+  const end = range.collapsed ? start : offsetAtPoint(element, tool, range.endContainer, range.endOffset)
+  return { start: Math.min(start, end), end: Math.max(start, end) }
 }
 
 /** The caret's offset in `element`'s text, in the units its reader counts, or null when it is elsewhere. */
@@ -831,13 +1339,7 @@ function caretOffset(element: HTMLElement, tool: string): number | null {
   if (selection === null || selection.rangeCount === 0) return null
   const range = selection.getRangeAt(0)
   if (!element.contains(range.startContainer)) return null
-  const probe = element.ownerDocument.createRange()
-  probe.selectNodeContents(element)
-  probe.setEnd(range.startContainer, range.startOffset)
-  const fragment = probe.cloneContents()
-  const holder = element.ownerDocument.createElement('div')
-  holder.append(fragment)
-  return readText(tool, holder).text.length
+  return offsetAtPoint(element, tool, range.startContainer, range.startOffset)
 }
 
 function placeCaret(element: HTMLElement, offset: number, tool: string): void {
@@ -856,20 +1358,46 @@ function placeCaret(element: HTMLElement, offset: number, tool: string): void {
   }
   const doc = element.ownerDocument
   let remaining = offset
-  const walker = doc.createTreeWalker(element, 4 /* SHOW_TEXT */)
+  // Walk both text nodes and `<br>` line breaks (`SHOW_ELEMENT | SHOW_TEXT` = 5) so offsets past `\n` land accurately.
+  const walker = doc.createTreeWalker(element, 5 /* SHOW_ELEMENT | SHOW_TEXT */)
   let node = walker.nextNode()
   while (node !== null) {
-    const length = node.nodeValue?.length ?? 0
-    if (remaining <= length) {
-      const range = doc.createRange()
-      range.setStart(node, remaining)
-      range.collapse(true)
-      const selection = doc.getSelection()
-      selection?.removeAllRanges()
-      selection?.addRange(range)
-      return
+    if (node.nodeType === 3) {
+      const length = node.nodeValue?.length ?? 0
+      if (remaining <= length) {
+        const range = doc.createRange()
+        range.setStart(node, remaining)
+        range.collapse(true)
+        const selection = doc.getSelection()
+        selection?.removeAllRanges()
+        selection?.addRange(range)
+        return
+      }
+      remaining -= length
+    } else if (node.nodeType === 1 && (node as Element).tagName === 'BR') {
+      const countsAsNewline = node.nextSibling !== null || node.parentNode !== element
+      if (countsAsNewline) {
+        if (remaining === 0) {
+          const range = doc.createRange()
+          range.setStartBefore(node)
+          range.collapse(true)
+          const selection = doc.getSelection()
+          selection?.removeAllRanges()
+          selection?.addRange(range)
+          return
+        }
+        remaining -= 1
+        if (remaining === 0) {
+          const range = doc.createRange()
+          range.setStartAfter(node)
+          range.collapse(true)
+          const selection = doc.getSelection()
+          selection?.removeAllRanges()
+          selection?.addRange(range)
+          return
+        }
+      }
     }
-    remaining -= length
     node = walker.nextNode()
   }
   const range = doc.createRange()

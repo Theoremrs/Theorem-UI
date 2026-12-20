@@ -120,6 +120,18 @@
           "export_field": "text",
           "import_field": "text",
           "keeps_marks": false
+        },
+        {
+          "to": "callout",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "toggle",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
         }
       ],
       "dataSchema": {
@@ -292,6 +304,18 @@
           "export_field": "text",
           "import_field": "text",
           "keeps_marks": false
+        },
+        {
+          "to": "callout",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "toggle",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
         }
       ],
       "dataSchema": {
@@ -734,6 +758,18 @@
           "export_field": "text",
           "import_field": "text",
           "keeps_marks": false
+        },
+        {
+          "to": "callout",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "toggle",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
         }
       ],
       "dataSchema": {
@@ -809,6 +845,18 @@
           "export_field": "text",
           "import_field": "text",
           "keeps_marks": true
+        },
+        {
+          "to": "math",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": false
+        },
+        {
+          "to": "mermaid",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": false
         }
       ],
       "dataSchema": {
@@ -1040,6 +1088,517 @@
       },
       "sanitize": {
         "rows": "allow_inline"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "callout",
+      "stableId": "blk.callout.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "doc",
+      "body": "native",
+      "textBearing": true,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Callout",
+        "icon": "callout"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.callout",
+      "inlineTools": [
+        {
+          "markKey": "bold",
+          "title": "Bold",
+          "shortcut": "cmd-b",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "italic",
+          "title": "Italic",
+          "shortcut": "cmd-i",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "underline",
+          "title": "Underline",
+          "shortcut": "cmd-u",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "strike",
+          "title": "Strikethrough",
+          "shortcut": "cmd-shift-x",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "code",
+          "title": "Code",
+          "shortcut": "cmd-e",
+          "isValued": false,
+          "expand": "none"
+        },
+        {
+          "markKey": "link",
+          "title": "Link",
+          "shortcut": "cmd-k",
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "highlight",
+          "title": "Highlight",
+          "shortcut": "cmd-shift-h",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "mention",
+          "title": "Mention",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "citation",
+          "title": "Citation",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        }
+      ],
+      "tunes": [
+        {
+          "id": "callout.tone",
+          "title": "Tone",
+          "field": "tone",
+          "control": {
+            "control": "choice",
+            "options": [
+              {
+                "value": "note",
+                "title": "Note"
+              },
+              {
+                "value": "tip",
+                "title": "Tip"
+              },
+              {
+                "value": "important",
+                "title": "Important"
+              },
+              {
+                "value": "warning",
+                "title": "Warning"
+              },
+              {
+                "value": "caution",
+                "title": "Caution"
+              }
+            ]
+          }
+        }
+      ],
+      "conversion": [
+        {
+          "to": "paragraph",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "heading",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "quote",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "toggle",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        }
+      ],
+      "dataSchema": {
+        "kind": "callout",
+        "fields": [
+          {
+            "name": "text",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          },
+          {
+            "name": "tone",
+            "class": "editable",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "text": "allow_inline"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "toggle",
+      "stableId": "blk.toggle.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "doc",
+      "body": "native",
+      "textBearing": true,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Toggle",
+        "icon": "toggle"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.toggle",
+      "inlineTools": [
+        {
+          "markKey": "bold",
+          "title": "Bold",
+          "shortcut": "cmd-b",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "italic",
+          "title": "Italic",
+          "shortcut": "cmd-i",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "underline",
+          "title": "Underline",
+          "shortcut": "cmd-u",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "strike",
+          "title": "Strikethrough",
+          "shortcut": "cmd-shift-x",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "code",
+          "title": "Code",
+          "shortcut": "cmd-e",
+          "isValued": false,
+          "expand": "none"
+        },
+        {
+          "markKey": "link",
+          "title": "Link",
+          "shortcut": "cmd-k",
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "highlight",
+          "title": "Highlight",
+          "shortcut": "cmd-shift-h",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "mention",
+          "title": "Mention",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "citation",
+          "title": "Citation",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        }
+      ],
+      "tunes": [],
+      "conversion": [
+        {
+          "to": "paragraph",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "heading",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "quote",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "callout",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        }
+      ],
+      "dataSchema": {
+        "kind": "toggle",
+        "fields": [
+          {
+            "name": "text",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          }
+        ]
+      },
+      "sanitize": {
+        "text": "allow_inline"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "math",
+      "stableId": "blk.math.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": true,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Math",
+        "icon": "math"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.math",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [
+        {
+          "to": "code",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": false
+        },
+        {
+          "to": "mermaid",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": false
+        }
+      ],
+      "dataSchema": {
+        "kind": "math",
+        "fields": [
+          {
+            "name": "text",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          }
+        ]
+      },
+      "sanitize": {
+        "text": "raw"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "mermaid",
+      "stableId": "blk.mermaid.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": true,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Diagram",
+        "icon": "diagram"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.mermaid",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [
+        {
+          "to": "code",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": false
+        },
+        {
+          "to": "math",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": false
+        }
+      ],
+      "dataSchema": {
+        "kind": "mermaid",
+        "fields": [
+          {
+            "name": "text",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          }
+        ]
+      },
+      "sanitize": {
+        "text": "raw"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "attachment",
+      "stableId": "blk.attachment.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "File",
+        "icon": "attachment"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.attachment",
+      "inlineTools": [],
+      "tunes": [
+        {
+          "id": "attachment.name",
+          "title": "Name",
+          "field": "name",
+          "control": {
+            "control": "text"
+          }
+        }
+      ],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "attachment",
+        "fields": [
+          {
+            "name": "upload_id",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          },
+          {
+            "name": "name",
+            "class": "editable",
+            "value": "text",
+            "required": false
+          },
+          {
+            "name": "size",
+            "class": "derived",
+            "value": "integer",
+            "required": false
+          },
+          {
+            "name": "mime",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "name": "strip"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "bookmark",
+      "stableId": "blk.bookmark.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Bookmark",
+        "icon": "bookmark"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.bookmark",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "bookmark",
+        "fields": [
+          {
+            "name": "url",
+            "class": "editable",
+            "value": "url",
+            "required": true
+          },
+          {
+            "name": "title",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          },
+          {
+            "name": "description",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          },
+          {
+            "name": "image",
+            "class": "derived",
+            "value": "url",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "description": "strip",
+        "title": "strip"
       },
       "paste": {}
     },
@@ -1407,6 +1966,36 @@
       "kind": "table",
       "title": "Table",
       "icon": "table"
+    },
+    {
+      "kind": "callout",
+      "title": "Callout",
+      "icon": "callout"
+    },
+    {
+      "kind": "toggle",
+      "title": "Toggle",
+      "icon": "toggle"
+    },
+    {
+      "kind": "math",
+      "title": "Math",
+      "icon": "math"
+    },
+    {
+      "kind": "mermaid",
+      "title": "Diagram",
+      "icon": "diagram"
+    },
+    {
+      "kind": "attachment",
+      "title": "File",
+      "icon": "attachment"
+    },
+    {
+      "kind": "bookmark",
+      "title": "Bookmark",
+      "icon": "bookmark"
     }
   ],
   "shortcuts": [

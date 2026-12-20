@@ -62,18 +62,25 @@ export interface KindCapability {
 
 export interface PageCapabilities {
   kinds: Map<string, KindCapability>
+  /** The kinds the host draws with its own kind tools, as `pageCapabilities` was told. */
+  hosted?: ReadonlySet<string>
 }
 
 /** The prose a text-bearing kind keeps in the page's `richText`, not in `attrs` (page/project.rs). */
 const PROSE_FIELDS = new Set(['text', 'items'])
 
-export function pageCapabilities(registration: RegistrationLike): PageCapabilities {
+/**
+ * What this browser binding can edit of each registered kind. `hosted` names the kinds a host draws with its
+ * own kind tool (`mountPage`'s `kindTools`): editable through their attributes, as the text kinds are through
+ * their text.
+ */
+export function pageCapabilities(registration: RegistrationLike, hosted?: ReadonlySet<string>): PageCapabilities {
   const registered = new Set(registration.blocks.map((block) => block.kind))
   const kinds = new Map<string, KindCapability>()
   for (const block of registration.blocks) {
     kinds.set(block.kind, {
       kind: block.kind,
-      editable: toolFor(block.kind) !== 'pageUnknown',
+      editable: toolFor(block.kind, hosted) !== 'pageUnknown',
       textBearing: block.textBearing,
       marks: block.inlineTools
         .filter((tool) => MARK_KEYS.has(tool.markKey))
@@ -84,7 +91,7 @@ export function pageCapabilities(registration: RegistrationLike): PageCapabiliti
             .map((rule) => ({
               to: rule.to,
               keepsMarks: rule.keepsMarks ?? rule.keeps_marks ?? true,
-              toEditable: toolFor(rule.to) !== 'pageUnknown',
+              toEditable: toolFor(rule.to, hosted) !== 'pageUnknown',
             }))
         : [],
       fields: block.dataSchema.fields
@@ -97,7 +104,7 @@ export function pageCapabilities(registration: RegistrationLike): PageCapabiliti
         })),
     })
   }
-  return { kinds }
+  return hosted === undefined ? { kinds } : { kinds, hosted }
 }
 
 /** A refusal of a kind or attribute write, named so a controller can say why. */
@@ -105,6 +112,7 @@ export class PageEditError extends Error {
   constructor(
     readonly code:
       | 'kind_unregistered'
+      | 'kind_not_editable'
       | 'conversion_not_allowed'
       | 'field_not_editable'
       | 'field_required'
@@ -151,6 +159,22 @@ export function checkAttrs(
     const field = declared.flatMap((spec) => spec?.fields ?? []).find((f) => f.name === name)
     if (field === undefined || field.class !== 'editable') {
       throw new PageEditError('field_not_editable', `${kind} has no editable field ${name}`)
+    }
+    checkValue(kind, field, value)
+  }
+}
+
+/**
+ * The attributes a new block of `kind` may be created with: an `editable` field, or an `immutable` one
+ * (admission takes it only in the change that creates the block, such as a transclusion's `source`), of its
+ * declared type. A `derived` field is the server's to write, and refused.
+ */
+export function checkNewAttrs(capabilities: PageCapabilities, kind: string, attrs: Record<string, unknown>): void {
+  const fields = capabilities.kinds.get(kind)?.fields ?? []
+  for (const [name, value] of Object.entries(attrs)) {
+    const field = fields.find((f) => f.name === name)
+    if (field === undefined || (field.class !== 'editable' && field.class !== 'immutable')) {
+      throw new PageEditError('field_not_editable', `${kind} cannot be created with ${name}`)
     }
     checkValue(kind, field, value)
   }

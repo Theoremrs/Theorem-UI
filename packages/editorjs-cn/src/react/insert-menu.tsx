@@ -1,0 +1,435 @@
+import { Popover } from '@base-ui/react/popover'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+
+import type { ActionDescriptor, CaretTarget } from '../controller/types.ts'
+import { useActions, useEditorcn } from './context.tsx'
+
+export interface InsertTriggerRange {
+  readonly start: number
+  readonly end: number
+  /** Text of the focused input before the caret, so multi-char triggers like `![[` can inspect context. */
+  readonly before: string
+  readonly triggerStart: number
+}
+
+export interface InsertMenuItem {
+  readonly id: string
+  readonly label: string
+  readonly detail?: string
+  readonly icon?: string
+  readonly keywords?: readonly string[]
+  /** Skip client-side query filtering when items are already server/index-ranked for the query. */
+  readonly prefiltered?: boolean
+  readonly onSelect: (
+    caret: CaretTarget,
+    range: InsertTriggerRange,
+  ) => void | Promise<void>
+}
+
+interface Open {
+  readonly query: string
+  readonly caret: CaretTarget
+  readonly start: number
+  readonly before: string
+  readonly triggerStart: number
+}
+
+export interface InsertMenuProps {
+  /** Character(s) that open the menu (`/` for blocks, `@` for references, `[[` for links). */
+  readonly trigger?: string
+  /** Descriptor groups listed when `items` is omitted. */
+  readonly groups?: readonly string[]
+  /** Custom or dynamic items (for example live `[[` note links or `@` mentions and dates). */
+  readonly items?:
+    | readonly InsertMenuItem[]
+    | ((query: string, caret: CaretTarget) => readonly InsertMenuItem[])
+  /** Allow single spaces inside the query (for example `[[Project Plan` or `@next friday`). */
+  readonly allowSpaces?: boolean
+  /** Closing sequence that ends a query (for example `]]` for `[[` or `))` for `((`). */
+  readonly closeSequence?: string
+  /** Notified whenever the active query changes (or becomes `null` when closed). */
+  readonly onQueryChange?: (query: string | null, caret: CaretTarget | null) => void
+  readonly label?: string
+  readonly emptyLabel?: string
+  /** When true, hide the popover instead of showing `emptyLabel` when zero options match. */
+  readonly hideWhenEmpty?: boolean
+  readonly maxQuery?: number
+}
+
+function textBeforeCaret(): string | null {
+  const selection = document.getSelection()
+  if (
+    selection === null ||
+    selection.rangeCount === 0 ||
+    !selection.isCollapsed
+  )
+    return null
+  const focus = selection.focusNode
+  const element =
+    focus?.nodeType === 1 ? (focus as Element) : focus?.parentElement
+  const input = element?.closest('[contenteditable="true"]')
+  if (!input || !focus) return null
+  const range = document.createRange()
+  range.setStart(input, 0)
+  range.setEnd(focus, selection.focusOffset)
+  return range.toString()
+}
+
+function matchesText(
+  candidate: {
+    readonly label: string
+    readonly id: string
+    readonly detail?: string
+    readonly keywords?: readonly string[]
+  },
+  query: string,
+): boolean {
+  if (query === '') return true
+  const needle = query.toLocaleLowerCase()
+  return [
+    candidate.label,
+    candidate.id,
+    ...(candidate.detail !== undefined ? [candidate.detail] : []),
+    ...(candidate.keywords ?? []),
+  ].some((text) => text.toLocaleLowerCase().includes(needle))
+}
+
+function matchTrigger(
+  before: string,
+  trigger: string,
+  options: {
+    readonly allowSpaces: boolean
+    readonly closeSequence?: string
+    readonly maxQuery: number
+  },
+): { readonly query: string; readonly triggerStart: number } | null {
+  const index = before.lastIndexOf(trigger)
+  if (index < 0) return null
+  if (index > 0) {
+    const prev = before[index - 1]!
+    const boundary =
+      trigger.length > 1 ? /[\s([!{]/.test(prev) : /[\s([{]/.test(prev)
+    if (!boundary) return null
+  }
+  const query = before.slice(index + trigger.length)
+  if (query.length > options.maxQuery) return null
+  if (query.includes('\n') || query.includes('\r')) return null
+  if (!options.allowSpaces && /\s/.test(query)) return null
+  if (options.allowSpaces && /\s{2,}/.test(query)) return null
+  if (
+    options.closeSequence !== undefined &&
+    query.includes(options.closeSequence)
+  )
+    return null
+  return { query, triggerStart: index }
+}
+
+type ResolvedOption = {
+  readonly id: string
+  readonly label: string
+  readonly detail?: string
+  readonly icon?: string
+  readonly select: (current: Open) => Promise<void>
+}
+
+/**
+ * Typed insert & suggestion menu (donor slash command / mention menu, without TipTap suggestion state).
+ *
+ * Typing the trigger opens a list of descriptors or dynamic items at the caret. Focus stays in the editor:
+ * arrow keys move the active option, Enter/Tab picks, Escape dismisses. Composition is never interpreted:
+ * an IME's confirming Enter is left alone.
+ */
+export function InsertMenu({
+  trigger = '/',
+  groups = ['insert'],
+  items,
+  allowSpaces = false,
+  closeSequence,
+  onQueryChange,
+  label,
+  emptyLabel,
+  hideWhenEmpty = false,
+  maxQuery = 32,
+}: InsertMenuProps) {
+  const { controller, labels, icons, container, run } = useEditorcn()
+  const [state, setState] = useState<Open | null>(null)
+  const [active, setActive] = useState(0)
+  const dismissedKey = useRef<string | null>(null)
+  const queryCallback = useRef(onQueryChange)
+  useLayoutEffect(() => {
+    queryCallback.current = onQueryChange
+  })
+
+  const listId = useId()
+  const optionId = (index: number) => `${listId}-option-${index}`
+  const filter = useCallback(
+    (action: ActionDescriptor) => groups.includes(action.group),
+    [groups],
+  )
+  const all = useActions(filter)
+
+  const options = useMemo((): readonly ResolvedOption[] => {
+    if (state === null) return []
+    if (items !== undefined) {
+      const list =
+        typeof items === 'function' ? items(state.query, state.caret) : items
+      return list
+        .filter((item) => item.prefiltered || matchesText(item, state.query))
+        .map((item) => ({
+          id: item.id,
+          label: item.label,
+          detail: item.detail,
+          icon: item.icon,
+          select: async (current: Open) => {
+            await item.onSelect(current.caret, {
+              start: current.start,
+              end: current.caret.at.offset,
+              before: current.before,
+              triggerStart: current.triggerStart,
+            })
+          },
+        }))
+    }
+    return all
+      .filter((action) => action.enabled && matchesText(action, state.query))
+      .map((action) => ({
+        id: action.id,
+        label: action.label,
+        icon: action.icon,
+        select: async (current: Open) => {
+          await run(action, current.caret, {
+            trigger: { start: current.start, end: current.caret.at.offset },
+          })
+        },
+      }))
+  }, [all, items, run, state])
+
+  useEffect(() => {
+    if (active >= options.length && options.length > 0) {
+      setActive(0)
+    }
+  }, [active, options.length])
+
+  useEffect(() => {
+    queryCallback.current?.(
+      state === null ? null : state.query,
+      state === null ? null : state.caret,
+    )
+  }, [state])
+
+  const close = useCallback((rememberDismissed = false) => {
+    setState((prev) => {
+      if (rememberDismissed && prev !== null) {
+        dismissedKey.current = `${prev.caret.at.blockId}:${prev.start}`
+      }
+      return null
+    })
+    setActive(0)
+  }, [])
+
+  const refresh = useCallback(() => {
+    if (!controller.getState().editable) return close()
+    const caret = controller.captureSelection()
+    const before = textBeforeCaret()
+    if (caret?.kind !== 'caret' || before === null) {
+      dismissedKey.current = null
+      return close()
+    }
+    const matched = matchTrigger(before, trigger, {
+      allowSpaces,
+      closeSequence,
+      maxQuery,
+    })
+    if (matched === null) {
+      dismissedKey.current = null
+      return close()
+    }
+    const { query, triggerStart } = matched
+    const start = Math.max(0, caret.at.offset - query.length - trigger.length)
+    const key = `${caret.at.blockId}:${start}`
+    if (dismissedKey.current === key) return
+    dismissedKey.current = null
+    setState((previous) => {
+      if (previous?.query !== query) setActive(0)
+      return {
+        query,
+        caret,
+        start,
+        before,
+        triggerStart,
+      }
+    })
+  }, [allowSpaces, close, closeSequence, controller, maxQuery, trigger])
+
+  const pick = useCallback(
+    async (option: ResolvedOption) => {
+      const current = state
+      close()
+      if (current === null) return
+      await option.select(current)
+    },
+    [state, close],
+  )
+
+  useEffect(() => {
+    const root = controller.root
+    if (root === null) return
+    const onInput = (event: Event) => {
+      if ((event as InputEvent).isComposing) return
+      refresh()
+    }
+    const onSelection = () => {
+      if (state !== null) refresh()
+    }
+    root.addEventListener('input', onInput)
+    root.addEventListener('compositionend', refresh)
+    document.addEventListener('selectionchange', onSelection)
+    return () => {
+      root.removeEventListener('input', onInput)
+      root.removeEventListener('compositionend', refresh)
+      document.removeEventListener('selectionchange', onSelection)
+    }
+  }, [controller, refresh, state])
+
+  const visible = state !== null && (!hideWhenEmpty || options.length > 0)
+
+  useEffect(() => {
+    const root = controller.root
+    if (root === null || !visible) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (options.length === 0) return
+        event.preventDefault()
+        event.stopPropagation()
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        setActive((index) => (index + step + options.length) % options.length)
+      } else if (
+        event.key === 'Enter' ||
+        (event.key === 'Tab' && options.length > 0)
+      ) {
+        const option = options[active]
+        if (option === undefined) return
+        event.preventDefault()
+        event.stopPropagation()
+        void pick(option)
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        close(true)
+      }
+    }
+    // Capture, so Editor.js does not split the block on the Enter we consume.
+    root.addEventListener('keydown', onKeyDown, true)
+    return () => root.removeEventListener('keydown', onKeyDown, true)
+  }, [controller, visible, options, active, pick, close])
+
+  // Expose the active option to assistive technology on the focused input.
+  const input = useRef<Element | null>(null)
+  useEffect(() => {
+    const selection = document.getSelection()
+    const node = selection?.focusNode
+    const element =
+      node?.nodeType === 1 ? (node as Element) : node?.parentElement
+    const current =
+      !visible
+        ? null
+        : (element?.closest('[contenteditable="true"]') ?? null)
+    if (input.current !== null && input.current !== current) {
+      input.current.removeAttribute('aria-activedescendant')
+      input.current.removeAttribute('aria-controls')
+    }
+    input.current = current
+    if (current !== null) {
+      current.setAttribute('aria-controls', listId)
+      if (options.length > 0)
+        current.setAttribute('aria-activedescendant', optionId(active))
+      else current.removeAttribute('aria-activedescendant')
+    }
+  })
+
+  const anchor = useMemo(
+    () => ({
+      getBoundingClientRect: () =>
+        state === null
+          ? new DOMRect()
+          : (controller.geometry(state.caret) ?? new DOMRect()),
+      ...(controller.root !== null && { contextElement: controller.root }),
+    }),
+    [controller, state],
+  )
+
+  return (
+    <Popover.Root
+      open={visible}
+      modal={false}
+      onOpenChange={(next) => (next ? null : close())}
+    >
+      <Popover.Portal container={container ?? undefined}>
+        <Popover.Positioner
+          anchor={anchor}
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+        >
+          <Popover.Popup
+            initialFocus={false}
+            finalFocus={false}
+            role="presentation"
+            className="ec-popover ec-insert-menu"
+            data-editorcn-chrome=""
+          >
+            <div
+              id={listId}
+              role="listbox"
+              aria-label={label ?? labels.insertMenu}
+              className="ec-listbox"
+            >
+              {options.length === 0 ? (
+                <p className="ec-empty" role="presentation">
+                  {emptyLabel ?? labels.insertEmpty}
+                </p>
+              ) : (
+                options.map((option, index) => (
+                  <div
+                    key={option.id}
+                    id={optionId(index)}
+                    role="option"
+                    aria-selected={index === active}
+                    className="ec-option"
+                    data-active={index === active ? '' : undefined}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onPointerMove={() => setActive(index)}
+                    onClick={() => void pick(option)}
+                  >
+                    {option.icon !== undefined && (
+                      <span className="ec-menu-icon" aria-hidden="true">
+                        {icons[option.icon]}
+                      </span>
+                    )}
+                    {option.icon === undefined && items === undefined && (
+                      <span className="ec-menu-icon" aria-hidden="true" />
+                    )}
+                    <span className="ec-menu-label">{option.label}</span>
+                    {option.detail !== undefined && (
+                      <span className="ec-menu-detail">{option.detail}</span>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}

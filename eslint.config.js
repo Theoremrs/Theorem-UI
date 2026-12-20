@@ -51,9 +51,11 @@ export default [
       'ide/**',
       // The iOS app: its own workspace, TypeScript project and React Native rules.
       'mobile/**',
-      // Standalone published package: own tsconfig, dependency contract and
+      // Standalone published packages: own tsconfig, dependency contract and
       // Editor.js/dom globals (see packages/loro-editorjs/README.md).
       'packages/loro-editorjs/**',
+      'packages/automerge-editorjs/**',
+      'packages/editorjs-cn/**',
       // Pinned BSD-3-Clause upstream extraction (nteract/nteract
       // 29fbe1dd35157de90f42d44e840a5c17353dc021), kept verbatim for manifest verification.
       'packages/output-frame/**',

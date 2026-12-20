@@ -1,0 +1,62 @@
+{
+  "name": "editorjs-cn",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Editorcn-derived editing UI for Editor.js: a narrow editing controller, a reference Editor.js controller, and compound React controls (toolbar, selection bubble, link, block type, insert and block-move menus).",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./controller": {
+      "types": "./src/controller/index.ts",
+      "import": "./src/controller/index.ts"
+    },
+    "./react": {
+      "types": "./src/react/index.ts",
+      "import": "./src/react/index.ts"
+    },
+    "./style.css": "./src/style.css"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "PROVENANCE.md",
+    "LICENSE"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check:boundary": "node scripts/check-dependency-boundary.mjs",
+    "example": "node scripts/prepare-example.mjs",
+    "gallery": "bun gallery/index.html"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@editorjs/editorjs": "^2.31.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@editorjs/editorjs": "2.31.7",
+    "@editorjs/header": "2.8.8",
+    "@happy-dom/global-registrator": "21.0.3",
+    "@types/bun": "1.4.3",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "happy-dom": "21.0.3",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "typescript": "^6.0.2"
+  }
+}

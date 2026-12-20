@@ -44,7 +44,7 @@ import {
   writeFlags,
 } from './page.ts'
 import type { PageCapabilities } from './capabilities.ts'
-import { PageEditError, checkAttrs, conversionFor } from './capabilities.ts'
+import { PageEditError, checkAttrs, checkNewAttrs, conversionFor } from './capabilities.ts'
 
 /** `reset`: `replaceDocument` swapped in another page; nothing of the previous one is undoable. */
 export type Origin = 'local' | 'remote' | 'undo' | 'redo' | 'reset'
@@ -980,6 +980,61 @@ export class PageSession {
       this.trashBlock(id)
     })
     return offset
+  }
+
+  /**
+   * A new block `newId` of `kind`, with `attrs`, as one undo step: the next sibling of `after` (the page's
+   * first block when `after` is null). `replace` names a block the insert takes the place of (the empty
+   * line a slash command was typed on): it is trashed in the same step, and its children follow the new
+   * block. Refused (`PageEditError`) for a kind this binding cannot edit, attributes the kind does not
+   * accept or a required one missing, a trashed `after` or `replace`, and a `replace` of a kind this binding
+   * cannot edit: a slash insert must not remove content the person can neither see as text nor restore here.
+   * (Admission itself accepts trashing any block; this is the client's rule.)
+   */
+  insertBlock(
+    newId: string,
+    kind: string,
+    capabilities: PageCapabilities,
+    options: { attrs?: Record<string, unknown>; after: string | null; replace?: string },
+  ): void {
+    const capability = capabilities.kinds.get(kind)
+    if (capability === undefined) throw new PageEditError('kind_unregistered', `${kind} is not registered`)
+    if (!capability.editable) throw new PageEditError('kind_not_editable', `${kind} blocks are read-only here`)
+    const attrs = options.attrs ?? {}
+    // Created here, so an immutable field (a transclusion's `source`) is set now or never.
+    checkNewAttrs(capabilities, kind, attrs)
+    for (const field of capability.fields) {
+      if (field.required && attrs[field.name] === undefined) {
+        throw new PageEditError('field_required', `${kind} needs ${field.name}`)
+      }
+    }
+    for (const id of [options.after, options.replace]) {
+      if (id != null && blockView(this.current, id).trashed) {
+        throw new PageEditError('block_trashed', `${id} is in the trash`)
+      }
+    }
+    if (options.replace !== undefined) {
+      // Taking a block's place trashes it: only a block the person can edit here, never one drawn read-only.
+      const replaced = blockView(this.current, options.replace).kind
+      if (capabilities.kinds.get(replaced)?.editable !== true) {
+        throw new PageEditError('kind_not_editable', `${replaced} blocks are read-only here`)
+      }
+    }
+    if (this.current.blocks[newId] !== undefined) throw new Error(`block ${newId} exists`)
+    const parent = options.after === null ? null : blockView(this.current, options.after).parent
+    const placement: Placement = options.after === null ? { at: 'first' } : { at: 'after', block: options.after }
+    const replaced = options.replace
+    const children = replaced === undefined ? [] : visibleChildren(this.current, replaced)
+    this.grouped('insert block', false, () => {
+      this.createBlock(newId, { kind, attrs }, parent, placement)
+      if (replaced === undefined) return
+      let last = newId
+      for (const child of children) {
+        this.moveBlock(child, parent, { at: 'after', block: last })
+        last = child
+      }
+      this.trashBlock(replaced)
+    })
   }
 
   /** An anchor for the caret at UTF-16 offset `index` of `block`'s text (clamped to the text). */

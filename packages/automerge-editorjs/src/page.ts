@@ -185,6 +185,10 @@ export function blockView(doc: PageRoot, id: string): BlockView {
 }
 
 /** An Automerge value as plain JSON: scalar strings unwrapped, Ints and Counters as numbers. */
+export function plainJson(value: unknown): unknown {
+  return plain(value)
+}
+
 function plain(value: unknown): unknown {
   if (value instanceof A.ImmutableString) return value.val
   // A wrapper this client wrote stays a wrapper in its own view until the page is reloaded.
@@ -277,6 +281,10 @@ const isContainer = (value: unknown): value is object =>
  * inside a plain object handed to Automerge whole, or pushed into a list, is an integer on the wire but
  * stays an `{ value }` object in this client's own view of the page.
  */
+export function putJson(map: Record<string, unknown>, key: string, value: unknown): void {
+  put(map, key, value)
+}
+
 function put(map: Record<string, unknown>, key: string, value: unknown): void {
   if (Array.isArray(value)) {
     map[key] = []
