@@ -27,10 +27,11 @@ use std::rc::Rc;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use serde_json::{Value, json};
-use theorem_workbench_core::completion::Outcome;
+use theorem_workbench_core::completion::{ACCESS_REVOKED_CODES, Outcome};
 use theorem_workbench_core::effect::{
     CoordinateUnit, DocumentOpen, Effect, EffectBody, ReconcileKeep,
 };
+use theorem_workbench_core::external::EXTERNAL;
 use theorem_workbench_core::host::{ConnectionState, LocalState};
 use theorem_workbench_core::ids::{
     Capability, EffectId, Generation, ResourceRef, Revision as CoreRevision, WorkspaceIdentity,
@@ -146,22 +147,37 @@ pub(crate) struct Problem {
     /// The owner said it does not know. Never retried, never guessed.
     pub unknown: bool,
     pub can_retry: bool,
+    /// The file is there and is only not for this panel: another program can
+    /// show it.
+    pub elsewhere: bool,
 }
 
 impl Problem {
+    fn access_gone(&self) -> bool {
+        let code = self.code.as_deref();
+        code.is_some_and(|it| ACCESS_REVOKED_CODES.contains(&it))
+    }
+
     fn of(outcome: &Outcome) -> Self {
         match outcome {
             Outcome::Refused { code, reason } => {
                 let low = code.to_lowercase();
-                let permanent = ["binary", "too_large", "toolarge", "too-large", "size"]
-                    .iter()
-                    .any(|w| low.contains(w));
+                let not_text = low.contains("binary");
+                let permanent = not_text
+                    || ["too_large", "toolarge", "too-large", "size"]
+                        .iter()
+                        .any(|w| low.contains(w));
                 Self {
-                    headline: "The owner refused to open this file".into(),
+                    headline: if not_text {
+                        theorem_workbench_text::recovery::NOT_TEXT.into()
+                    } else {
+                        "The owner refused to open this file".into()
+                    },
                     reason: reason.clone(),
-                    code: Some(code.clone()),
+                    code: (!not_text).then(|| code.clone()),
                     unknown: false,
                     can_retry: !permanent,
+                    elsewhere: permanent,
                 }
             }
             Outcome::Failed { reason } => Self {
@@ -170,6 +186,7 @@ impl Problem {
                 code: None,
                 unknown: false,
                 can_retry: true,
+                elsewhere: false,
             },
             Outcome::Uncertain { reason } => Self {
                 headline: "Unknown: the owner did not say whether the file opened".into(),
@@ -177,6 +194,7 @@ impl Problem {
                 code: None,
                 unknown: true,
                 can_retry: false,
+                elsewhere: false,
             },
             Outcome::Accepted => Self {
                 headline: "The owner sent no document".into(),
@@ -184,6 +202,7 @@ impl Problem {
                 code: None,
                 unknown: false,
                 can_retry: true,
+                elsewhere: false,
             },
         }
     }
@@ -201,6 +220,7 @@ impl Problem {
             code,
             unknown: false,
             can_retry: false,
+            elsewhere: false,
         }
     }
 
@@ -211,6 +231,7 @@ impl Problem {
             code: None,
             unknown: false,
             can_retry: false,
+            elsewhere: false,
         }
     }
 }
@@ -389,6 +410,8 @@ pub struct EditorPanel {
     body: (u16, u16),
     phase: Phase,
     documents: bool,
+    /// Whether the host starts other programs.
+    lends: bool,
     language: bool,
     connection: Option<ConnectionState>,
     /// Holds on the owner's document to give back on the next tick.
@@ -507,6 +530,7 @@ impl EditorPanel {
             body: (0, 0),
             phase: Phase::Waiting,
             documents: true,
+            lends: false,
             language: pinned.is_none(),
             pinned,
             connection: None,
@@ -748,6 +772,7 @@ impl Panel for EditorPanel {
     fn update(&mut self, msg: PanelMsg, cx: &mut Ctx) {
         let offers = |name| cx.capabilities().has(&Capability::new(name));
         self.documents = offers("documents");
+        self.lends = offers(EXTERNAL);
         self.language = self.pinned.is_none() && offers("language");
         match msg {
             PanelMsg::Resize { area, .. } => self.body = (area.width, area.height),
@@ -846,6 +871,10 @@ impl Panel for EditorPanel {
             },
             modified: self.doc().is_some_and(Doc::dirty),
         })
+    }
+
+    fn access_gone(&self) -> bool {
+        matches!(&self.phase, Phase::Failed(p) if p.access_gone())
     }
 
     fn binding(&self) -> Option<Binding> {

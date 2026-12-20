@@ -9,6 +9,7 @@
 //! create, close a popup) and a registry key would take it from typing.
 
 use theorem_workbench_core::effect::EffectKind;
+use theorem_workbench_core::external::{EXTERNAL, ExternalProgram};
 use theorem_workbench_core::ids::{ActionId, PanelKind};
 use theorem_workbench_core::registry::{
     ActionDescriptor, ActionIntent, KeyScope, Registry, RegistryError,
@@ -62,6 +63,8 @@ pub enum Choice {
     RestoreConfirm,
     Dismiss,
     Retry,
+    /// Have the file opened by what the system opens such a file with.
+    OpenElsewhere,
     /// Another view of this document in a panel of its own.
     OpenView,
     Close,
@@ -149,7 +152,7 @@ const fn sends(
     }
 }
 
-const TABLE: [Descriptor; 39] = [
+const TABLE: [Descriptor; 40] = [
     sends(
         Choice::Save,
         "document.save",
@@ -473,6 +476,17 @@ const TABLE: [Descriptor; 39] = [
         Some("documents"),
         Listed::Local,
     ),
+    Descriptor {
+        human_only: true,
+        ..local(
+            Choice::OpenElsewhere,
+            ExternalProgram::System.action().0,
+            ExternalProgram::System.action().1,
+            "Enter",
+            Some(EXTERNAL),
+            Listed::No,
+        )
+    },
     local(
         Choice::OpenView,
         "document.openView",

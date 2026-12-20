@@ -30,6 +30,7 @@ use theorem_workbench_text::visible::visible;
 use crate::completion::{Completion, CompletionPayload, Outcome};
 use crate::draft::SourceReference;
 use crate::effect::{Effect, TerminalBackend};
+use crate::external::ExternalProgram;
 use crate::host::{HostMessage, ProgramReport};
 use crate::ids::{
     ActionId, Actor, EffectId, PanelInstanceId, PanelKind, ResourceKind, ResourceRef, Revision,
@@ -195,6 +196,7 @@ pub(crate) struct CtxOut {
     pub(crate) switches: Vec<(String, String)>,
     pub(crate) close: bool,
     pub(crate) back: bool,
+    pub(crate) lend: Option<ExternalProgram>,
     pub(crate) invalidated: bool,
     pub(crate) full: Option<usize>,
     pub(crate) refusals: Vec<String>,
@@ -236,6 +238,7 @@ impl Model {
             switches: vec![],
             close: false,
             back: false,
+            lend: None,
             invalidated: false,
             full: None,
             refusals: vec![],
@@ -248,6 +251,7 @@ impl Model {
             switches: cx.switches,
             close: cx.close,
             back: cx.back,
+            lend: cx.lend,
             invalidated: cx.invalidated,
             full: cx.full,
             refusals: cx.refusals,
@@ -311,6 +315,11 @@ impl Model {
         }
         if out.back
             && let Err(reason) = self.go_back_from(Some(id))
+        {
+            self.refuse(reason);
+        }
+        if let Some(program) = out.lend
+            && let Err(reason) = self.lend(program, Some(id))
         {
             self.refuse(reason);
         }
@@ -2614,14 +2623,13 @@ impl Model {
                 }
             }
             ("external", _) => {
-                let Some(program) = crate::external::ExternalProgram::from_action(id) else {
+                let Some(program) = ExternalProgram::from_action(id) else {
                     return vec![];
                 };
                 let panel =
                     on.or_else(|| self.focus_owner().filter(|id| !self.is_picker_panel(id)));
-                match self.external(program, panel.as_ref()) {
-                    Ok(request) => self.external_request = Some(request),
-                    Err(reason) => return self.refuse(reason),
+                if let Err(reason) = self.lend(program, panel.as_ref()) {
+                    return self.refuse(reason);
                 }
             }
             ("follow", "pause") => self.set_following(false),

@@ -8,6 +8,7 @@
 //! links) are local actions that only change what the panel shows.
 
 use theorem_workbench_core::effect::EffectKind;
+use theorem_workbench_core::external::{EXTERNAL, ExternalProgram};
 use theorem_workbench_core::ids::{ActionId, PanelKind, ResourceKind};
 use theorem_workbench_core::registry::{
     ActionDescriptor, ActionIntent, BodyKind, CellSize, PanelDescriptor, Placement, Registry,
@@ -52,6 +53,8 @@ pub enum Choice {
     AddSelection,
     Dismiss,
     Retry,
+    /// Have the file opened by what the system opens such a file with.
+    OpenElsewhere,
     Close,
 }
 
@@ -128,7 +131,7 @@ const fn sends(
     }
 }
 
-const TABLE: [Descriptor; 28] = [
+const TABLE: [Descriptor; 29] = [
     d(
         Choice::Visual,
         "markdown.mode.visual",
@@ -334,6 +337,16 @@ const TABLE: [Descriptor; 28] = [
         Some("documents"),
         EffectKind::DocumentOpen,
     ),
+    Descriptor {
+        human_only: true,
+        ..d(
+            Choice::OpenElsewhere,
+            ExternalProgram::System.action().0,
+            ExternalProgram::System.action().1,
+            "Enter",
+            Some(EXTERNAL),
+        )
+    },
     d(Choice::Close, "markdown.close", "Close", "", None),
 ];
 
@@ -383,8 +396,14 @@ impl Choice {
 pub fn actions() -> Vec<ActionDescriptor> {
     TABLE
         .iter()
-        // Retry only re-opens, and the strip draws it; Close is the core's.
-        .filter(|d| !matches!(d.choice, Choice::Retry | Choice::Close))
+        // Retry only re-opens, and the strip draws it; the others are the
+        // core's.
+        .filter(|d| {
+            !matches!(
+                d.choice,
+                Choice::Retry | Choice::OpenElsewhere | Choice::Close
+            )
+        })
         .map(|d| {
             let mut action = match d.emits {
                 Some(effect) => {

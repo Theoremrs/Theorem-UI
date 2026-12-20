@@ -13,6 +13,10 @@ use crate::{EditSession, OpId, Snap, TextChange, Unit};
 /// follows it as the owner said it.
 pub const REVOKED: &str = "You no longer have access to this file";
 
+/// The headline of a panel whose file cannot be shown as text. What the owner
+/// knows about the file follows it.
+pub const NOT_TEXT: &str = "This file is not text";
+
 /// The semantic node ids both panels give the local state and the recovered
 /// bar.
 pub const LOCAL_NODE: &str = "local";

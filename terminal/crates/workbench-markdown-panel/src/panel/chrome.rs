@@ -183,6 +183,7 @@ impl MarkdownPanel {
                     Phase::Failed(_) => Some("The owner's answer will not change.".to_owned()),
                     _ => Some("Nothing failed.".to_owned()),
                 },
+                Choice::OpenElsewhere if self.elsewhere() => None,
                 _ => Some("No document is open.".to_owned()),
             };
         };
@@ -295,7 +296,7 @@ impl MarkdownPanel {
             .then(|| "There is nothing to dismiss.".to_owned()),
             Choice::AddSelection => None,
             Choice::Retry => Some("Nothing failed.".to_owned()),
-            Choice::Close => None,
+            Choice::OpenElsewhere | Choice::Close => None,
         }
     }
 
@@ -596,6 +597,7 @@ impl MarkdownPanel {
     fn message_buttons(&self) -> Vec<Choice> {
         match &self.phase {
             Phase::Failed(p) if p.can_retry => vec![Choice::Retry, Choice::Close],
+            _ if self.elsewhere() => vec![Choice::OpenElsewhere, Choice::Close],
             _ => vec![Choice::Close],
         }
     }

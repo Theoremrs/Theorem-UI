@@ -3,7 +3,7 @@
 use keybinds::{Key, KeyInput, Mods};
 use ratatui::layout::Rect;
 use theorem_workbench_core::effect::{EffectBody, ReconcileKeep};
-use theorem_workbench_core::{Button, Ctx, OpenTarget, PanelPointer, PointerKind};
+use theorem_workbench_core::{Button, Ctx, ExternalProgram, OpenTarget, PanelPointer, PointerKind};
 use theorem_workbench_editor::Clipboard;
 use theorem_workbench_editor::Reaction;
 use theorem_workbench_editor::compare::{Compare, Sides};
@@ -152,6 +152,7 @@ impl MarkdownPanel {
     pub(super) fn on_key(&mut self, key: KeyInput, cx: &mut Ctx) {
         let Some(d) = self.doc() else {
             match key.key() {
+                Key::Enter if self.elsewhere() => self.choose(Choice::OpenElsewhere, cx),
                 Key::Enter => self.choose(Choice::Retry, cx),
                 Key::Esc => self.choose(Choice::Close, cx),
                 _ => {}
@@ -578,6 +579,7 @@ impl MarkdownPanel {
                     self.phase = Phase::Waiting;
                     self.tick(cx);
                 }
+                Choice::OpenElsewhere if self.elsewhere() => cx.lend(ExternalProgram::System),
                 Choice::Close => cx.close_self(),
                 _ => {}
             }
@@ -686,11 +688,19 @@ impl MarkdownPanel {
             | Choice::Preview
             | Choice::Retry
             | Choice::Close => {}
+            Choice::OpenElsewhere => cx.lend(ExternalProgram::System),
         }
     }
 
     fn can_retry(&self) -> bool {
         matches!(&self.phase, Phase::Failed(p) if p.can_retry)
+    }
+
+    /// Whether the file is for another app, and the host starts one.
+    pub(super) fn elsewhere(&self) -> bool {
+        self.lends
+            && matches!(&self.phase, Phase::Failed(p) if p.elsewhere)
+            && ExternalProgram::System.refuses(&self.path).is_none()
     }
 
     /// Switch mode. The open block is written back first and what was typed in

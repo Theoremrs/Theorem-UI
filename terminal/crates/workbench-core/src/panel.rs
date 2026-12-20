@@ -20,6 +20,7 @@ use theorem_workbench_dock::CellMetrics;
 use crate::completion::Completion;
 use crate::draft::SourceReference;
 use crate::effect::{CoordinateUnit, Effect, EffectKind};
+use crate::external::ExternalProgram;
 use crate::host::{HostMessage, ProgramReport};
 use crate::ids::{
     ActionId, Actor, EffectId, EffectIds, PanelInstanceId, ResourceRef, WorkspaceIdentity,
@@ -631,6 +632,7 @@ pub struct Ctx<'a> {
     pub(crate) switches: Vec<(String, String)>,
     pub(crate) close: bool,
     pub(crate) back: bool,
+    pub(crate) lend: Option<ExternalProgram>,
     pub(crate) invalidated: bool,
     /// The in-flight bound refused an emit: the limit it hit.
     pub(crate) full: Option<usize>,
@@ -775,6 +777,16 @@ impl Ctx<'_> {
     pub fn go_back(&mut self) {
         if !matches!(self.mode, Mode::Silent | Mode::Forbid(_)) {
             self.back = true;
+        }
+    }
+
+    /// Ask the root to have this panel's file opened in `program`, as the
+    /// action of that program does: the root says so when it cannot be. Only a
+    /// person starts another program, so a call for an agent is ignored, as is
+    /// one on a silent `Ctx` and while a view is closing.
+    pub fn lend(&mut self, program: ExternalProgram) {
+        if !matches!(self.mode, Mode::Silent | Mode::Forbid(_)) && *self.actor == Actor::Human {
+            self.lend = Some(program);
         }
     }
 
@@ -970,6 +982,11 @@ pub trait Panel {
     /// `area`: a caret scrolled out of view is not drawn at the edge.
     fn caret(&self, _area: Rect) -> Option<Caret> {
         None
+    }
+
+    /// Whether the owner took away the access to what the panel is bound to.
+    fn access_gone(&self) -> bool {
+        false
     }
 
     /// Whether the panel reads the diagnostics feed: `diagnosticsSet` and

@@ -1,5 +1,7 @@
 //! Opening the focused document in a program of its own.
 
+use keybinds::{Key, KeyInput, Mods};
+use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use theorem_workbench_core::agent::AgentOutcome;
 use theorem_workbench_core::completion::{Completion, CompletionPayload, DocumentOpened, Outcome};
@@ -8,7 +10,9 @@ use theorem_workbench_core::external::EXTERNAL;
 use theorem_workbench_core::ids::{Actor, Revision};
 use theorem_workbench_core::keys::Platform;
 use theorem_workbench_core::registry::{Availability, Capabilities};
-use theorem_workbench_core::{Effect, ExternalProgram, ExternalRequest, HostMessage, Msg};
+use theorem_workbench_core::{
+    Effect, ExternalProgram, ExternalRequest, HostMessage, Msg, OpenTarget,
+};
 use theorem_workbench_dock::{CellMetrics, Preset};
 use theorem_workbench_host::host::{EntryMode, HostCore};
 use theorem_workbench_host::palette::{ColorMode, SLATE};
@@ -43,12 +47,7 @@ fn step(host: &mut HostCore) -> Vec<Effect> {
 }
 
 /// Answer the document that `effects` asks for.
-fn answer(host: &mut HostCore, mut effects: Vec<Effect>) {
-    effects.extend(step(host));
-    let open = effects
-        .iter()
-        .find(|it| EffectKind::from(&it.body) == EffectKind::DocumentOpen)
-        .expect("the document is asked for");
+fn answer(host: &mut HostCore, effects: Vec<Effect>) {
     let opened = DocumentOpened {
         text: "one\n".into(),
         revision: Revision::Seq(1),
@@ -57,11 +56,53 @@ fn answer(host: &mut HostCore, mut effects: Vec<Effect>) {
         read_only: None,
         pending: vec![],
     };
-    host.update(Msg::Completion(
-        Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
-            .with_payload(CompletionPayload::DocumentOpened(opened)),
-    ));
+    let opened = CompletionPayload::DocumentOpened(opened);
+    answers(host, effects, Outcome::Accepted, Some(opened));
+}
+
+/// Say `outcome` to the document that `effects` asks for.
+fn answers(
+    host: &mut HostCore,
+    mut effects: Vec<Effect>,
+    outcome: Outcome,
+    payload: Option<CompletionPayload>,
+) {
+    effects.extend(step(host));
+    let open = effects
+        .iter()
+        .find(|it| EffectKind::from(&it.body) == EffectKind::DocumentOpen)
+        .expect("the document is asked for");
+    let mut answer = Completion::new(open.id, open.resource.clone(), outcome);
+    answer.payload = payload;
+    host.update(Msg::Completion(answer));
     step(host);
+}
+
+/// Open `path`, which its owner refuses with `code`, in the pane for it.
+fn is_refused(host: &mut HostCore, path: &str, code: &str) {
+    let target = OpenTarget::File {
+        workspace: "desk".into(),
+        path: path.into(),
+    };
+    assert!(host.model_mut().open_target_direct(target));
+    let outcome = Outcome::Refused {
+        code: code.into(),
+        reason: format!("{path} is a PDF document of 12 bytes."),
+    };
+    answers(host, vec![], outcome, None);
+}
+
+fn screen(host: &HostCore) -> String {
+    let mut buf = Buffer::empty(AREA);
+    host.draw_into(AREA, &mut buf);
+    let cells: Vec<_> = buf.content.iter().map(Cell::symbol).collect();
+    let rows = cells.chunks(usize::from(AREA.width));
+    rows.map(|row| row.concat() + "\n").collect()
+}
+
+fn presses_enter(host: &mut HostCore) -> Option<ExternalRequest> {
+    host.press(Some(KeyInput::new(Key::Enter, Mods::NONE)), None);
+    host.model_mut().take_external_request()
 }
 
 fn opens(host: &mut HostCore, path: &str) {
@@ -115,6 +156,12 @@ fn the_focused_file_is_asked_for_once_with_the_program_it_suits() {
     assert_eq!(asked.path, "rows.csv");
     let refused = asks(&mut host, "external.edamame", &Actor::Human).unwrap_err();
     assert!(refused.contains("Markdown"), "{refused}");
+
+    for may_run in ["run.command", "tool.sh", "x.jar", "app.desktop", "Makefile"] {
+        opens(&mut host, may_run);
+        let refused = asks(&mut host, "external.system", &Actor::Human).unwrap_err();
+        assert!(refused.contains("Only documents"), "{may_run}: {refused}");
+    }
 }
 
 #[test]
@@ -169,4 +216,71 @@ fn the_command_list_says_which_program_the_file_is_for() {
         panic!("a Markdown file is no table");
     };
     assert!(reason.contains("CSV"), "{reason}");
+}
+
+/// A path for the editor, and one for the Markdown pane.
+const NOT_TEXT: [&str; 2] = ["out/Orbit notes.pdf", "broken.md"];
+
+#[test]
+fn a_file_that_is_not_text_is_for_its_own_app_and_starts_nothing_by_itself() {
+    for path in NOT_TEXT {
+        let mut host = host(true);
+        is_refused(&mut host, path, "binary_file");
+        let drawn = screen(&host);
+        assert!(drawn.contains("This file is not text"), "{drawn}");
+        for said in ["is a PDF document of", "12 bytes."] {
+            assert!(drawn.contains(said), "{drawn}");
+        }
+        assert!(drawn.contains("[Open in its default app"), "{drawn}");
+        for no_help in ["Try again", "binary_file"] {
+            assert!(!drawn.contains(no_help), "{drawn}");
+        }
+        for _ in 0..3 {
+            assert!(step(&mut host).is_empty());
+        }
+        assert_eq!(host.model_mut().take_external_request(), None);
+
+        let wanted = ExternalRequest {
+            program: ExternalProgram::System,
+            workspace: "desk".into(),
+            path: path.into(),
+        };
+        assert_eq!(presses_enter(&mut host).as_ref(), Some(&wanted));
+        // From the command list it is the same request.
+        let asked = asks(&mut host, "external.system", &Actor::Human);
+        assert_eq!(asked, Ok(wanted));
+        let agent = Actor::Agent {
+            run_id: "run-1".into(),
+        };
+        assert!(asks(&mut host, "external.system", &agent).is_err());
+    }
+}
+
+#[test]
+fn a_host_that_starts_no_program_offers_none_and_what_could_run_is_for_no_app() {
+    let in_a_browser = NOT_TEXT.map(|path| (false, path));
+    for (lends, path) in in_a_browser.into_iter().chain([(true, "bin/tool")]) {
+        let mut host = host(lends);
+        is_refused(&mut host, path, "binary_file");
+        let drawn = screen(&host);
+        assert!(drawn.contains("This file is not text"), "{drawn}");
+        assert!(!drawn.contains("default app"), "{drawn}");
+        assert_eq!(presses_enter(&mut host), None);
+    }
+}
+
+#[test]
+fn no_other_program_is_a_way_round_access_that_was_taken_away() {
+    for path in NOT_TEXT {
+        let mut host = host(true);
+        is_refused(&mut host, path, "access_revoked");
+        let drawn = screen(&host);
+        assert!(drawn.contains("You no longer have access"), "{drawn}");
+        assert!(!drawn.contains("default app"), "{drawn}");
+        assert_eq!(presses_enter(&mut host), None);
+        for action in ["external.system", "external.editor"] {
+            let refused = asks(&mut host, action, &Actor::Human).unwrap_err();
+            assert!(refused.contains("no longer have access"), "{refused}");
+        }
+    }
 }

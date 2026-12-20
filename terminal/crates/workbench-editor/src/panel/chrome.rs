@@ -273,6 +273,7 @@ impl EditorPanel {
                     Phase::Failed(_) => Some("The owner's answer will not change.".to_owned()),
                     _ => Some("Nothing failed.".to_owned()),
                 },
+                Choice::OpenElsewhere if self.elsewhere() => None,
                 _ => Some("No document is open.".to_owned()),
             };
         };
@@ -445,7 +446,7 @@ impl EditorPanel {
                 || d.plan.is_some()))
             .then(|| "There is nothing to dismiss.".to_owned()),
             Choice::Retry => Some("Nothing failed.".to_owned()),
-            Choice::OpenView | Choice::Close => None,
+            Choice::OpenElsewhere | Choice::OpenView | Choice::Close => None,
         }
     }
 
@@ -759,6 +760,7 @@ impl EditorPanel {
     fn message_buttons(&self) -> Vec<Choice> {
         match &self.phase {
             Phase::Failed(p) if p.can_retry => vec![Choice::Retry, Choice::Close],
+            _ if self.elsewhere() => vec![Choice::OpenElsewhere, Choice::Close],
             _ if self.naming_idle() => vec![Choice::Create, Choice::Close],
             _ => vec![Choice::Close],
         }

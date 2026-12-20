@@ -1034,7 +1034,7 @@ fn what_is_not_as_expected_is_said_and_only_a_person_goes_on() {
     let unmet = ["O-04's eccentricity is 0.5 here. It was 0.54 where this was saved."];
     let mut bench = Bench::showing(here.clone());
     let agent = Actor::Agent { run_id: "r".into() };
-    let mut act = |bench: &mut Bench, id: &str, option: Option<&str>| {
+    let act = |bench: &mut Bench, id: &str, option: Option<&str>| {
         while bench.m.take_notice().is_some() {}
         bench.tell(Msg::ActionWith {
             id: ActionId::new(id),
