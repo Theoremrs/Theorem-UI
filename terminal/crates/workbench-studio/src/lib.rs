@@ -8,19 +8,30 @@
 //! The first view is the Fractal Explorer ([`explorer`]): an escape-time Mandelbrot or
 //! Julia computation in fixed-point integer arithmetic ([`fixed`]), so a native build and
 //! the wasm build compute the same bits, drawn to half-block cells.
+//!
+//! The second is the orbit (kind `orbit`, [`OrbitPanel`]): a run of two bodies whose
+//! conditions and clock an owner keeps, drawn in Braille dots with its numbers beside it
+//! ([`orbit`]). It is a kind of its own because it needs that owner, which the explorer
+//! does not.
 
 pub mod explorer;
 pub mod fixed;
+pub mod orbit;
+mod orbit_panel;
 mod panel;
 
+pub use orbit_panel::OrbitPanel;
 pub use panel::StudioPanel;
 
+use theorem_workbench_core::effect::EffectKind;
 use theorem_workbench_core::ids::{Capability, PanelKind, ResourceKind};
 use theorem_workbench_core::registry::{
-    ActionDescriptor, ActionIntent::Focus, BodyKind, CellSize, KeyScope, PanelDescriptor,
-    Placement, Registry, RegistryError,
+    ActionDescriptor,
+    ActionIntent::{self, Destroy, Focus, Start},
+    BodyKind, CellSize, KeyScope, PanelDescriptor, Placement, Registry, RegistryError,
 };
 use theorem_workbench_core::semantics::Role;
+use theorem_workbench_core::studio::run_of;
 use theorem_workbench_core::{OpenTarget, PanelFactories};
 
 /// The kind the panel registers under.
@@ -84,9 +95,130 @@ pub fn descriptor() -> PanelDescriptor {
     }
 }
 
+/// The kind the orbit registers under. Its views are `orbit`, the workspace's own run,
+/// and `orbit/<run id>`.
+pub const ORBIT_KIND: &str = "orbit";
+
+/// The orbit's actions, by id.
+pub mod orbit_actions {
+    pub const OPEN: &str = "orbit.open";
+    pub const PLAY: &str = "orbit.play";
+    pub const PAUSE: &str = "orbit.pause";
+    pub const STEP: &str = "orbit.step";
+    pub const RESET: &str = "orbit.reset";
+    /// `input`: the new eccentricity. Asked for in the pane when a person gives none.
+    pub const BRANCH: &str = "orbit.branch";
+    pub const RUNS: &str = "orbit.runs";
+    pub const END: &str = "orbit.end";
+    pub const ANOTHER: &str = "orbit.another-view";
+    /// `option`: the case's name; the next one when absent.
+    pub const CASE: &str = "orbit.case";
+    pub const BODY: &str = "orbit.body";
+    pub const ALL: &str = "orbit.one-or-all";
+    pub const NUMBERS: &str = "orbit.numbers";
+    pub const TURN_LEFT: &str = "orbit.turn-left";
+    pub const TURN_RIGHT: &str = "orbit.turn-right";
+    pub const TILT_UP: &str = "orbit.tilt-up";
+    pub const TILT_DOWN: &str = "orbit.tilt-down";
+    pub const ZOOM_IN: &str = "orbit.zoom-in";
+    pub const ZOOM_OUT: &str = "orbit.zoom-out";
+    pub const HOME: &str = "orbit.home";
+    pub const BACK: &str = "orbit.look-back";
+    pub const FORWARD: &str = "orbit.look-forward";
+    pub const NOW: &str = "orbit.now";
+}
+
+/// The registry entry for the orbit, for a host that has an owner for its runs.
+pub fn orbit_descriptor() -> PanelDescriptor {
+    use orbit_actions::*;
+    let local = |id: &str, title: &str| ActionDescriptor::local(id, title);
+    let active = |id: &str, title: &str, intent: ActionIntent, kind: EffectKind| {
+        ActionDescriptor::new(id, title, intent).emits(kind)
+    };
+    let control = |id: &str, title: &str| active(id, title, Start, EffectKind::StudioRunControl);
+    PanelDescriptor {
+        kind: PanelKind::new(ORBIT_KIND),
+        version: 1,
+        title: "Orbit".to_owned(),
+        icon: "flask".to_owned(),
+        body: BodyKind::Drawn,
+        binding: ResourceKind::Studio,
+        actions: vec![
+            ActionDescriptor::new(OPEN, "Orbit", Focus)
+                .more()
+                .glyph("\u{25cc}"),
+            control(PLAY, "Play the orbit run"),
+            control(PAUSE, "Pause the orbit run"),
+            control(STEP, "Take one step of the orbit run"),
+            control(RESET, "Return the orbit run to its start"),
+            active(
+                BRANCH,
+                "Branch the orbit run with another eccentricity",
+                Start,
+                EffectKind::StudioRunBranch,
+            ),
+            active(
+                RUNS,
+                "List the orbit runs",
+                Start,
+                EffectKind::StudioRunList,
+            ),
+            active(
+                END,
+                "End the orbit run for good",
+                Destroy,
+                EffectKind::StudioRunEnd,
+            )
+            .human_only(),
+            local(ANOTHER, "Open another view of the orbit run"),
+            local(CASE, "Next orbit case"),
+            local(BODY, "Show the other body's values"),
+            local(ALL, "Show one orbit case or all"),
+            local(NUMBERS, "Show the orbit as numbers only"),
+            local(TURN_LEFT, "Turn the orbit left"),
+            local(TURN_RIGHT, "Turn the orbit right"),
+            local(TILT_UP, "See the orbit from higher up"),
+            local(TILT_DOWN, "See the orbit from lower down"),
+            local(ZOOM_IN, "Zoom into the orbit"),
+            local(ZOOM_OUT, "Zoom out of the orbit"),
+            local(HOME, "Return to the orbit's first view"),
+            local(BACK, "Look back one step"),
+            local(FORWARD, "Look forward one step"),
+            local(NOW, "Stop looking back"),
+        ],
+        requires: vec![Capability::new("studio.run.open")],
+        min_size: CellSize { cols: 24, rows: 6 },
+        default_placement: Placement::Main,
+        theme_roles: ["chrome.bg", "chrome.text", "chrome.muted"]
+            .iter()
+            .map(|r| (*r).to_owned())
+            .collect(),
+        semantic_role: Role::Region,
+    }
+}
+
 /// Registers the panel's kind in `registry`. Call it before building the `Model`.
 pub fn extend_registry(registry: &mut Registry) -> Result<(), RegistryError> {
     registry.register(descriptor())
+}
+
+/// Registers the orbit's kind in `registry`.
+pub fn extend_registry_with_orbit(registry: &mut Registry) -> Result<(), RegistryError> {
+    registry.register(orbit_descriptor())
+}
+
+/// Registers the orbit's constructor, and as what opens its Studio views.
+pub fn register_orbit(factories: &mut PanelFactories) {
+    factories.register(ORBIT_KIND, |state, _version| {
+        Box::new(OrbitPanel::restore(state))
+    });
+    factories.register_opener(ORBIT_KIND, |target| {
+        matches!(
+            target,
+            OpenTarget::Studio { view, .. } | OpenTarget::StudioView { view, .. }
+                if run_of(view).is_some()
+        )
+    });
 }
 
 /// Whether `target` is a Studio view this build serves.

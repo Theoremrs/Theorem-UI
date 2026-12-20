@@ -125,6 +125,10 @@ pub enum OpenTarget {
     /// A Simulation Studio view (`fractal`: the Fractal Explorer), in a pane
     /// of the workspace's main region. A `studio` pane serves it.
     Studio { workspace: String, view: String },
+    /// Another view of a Studio resource a panel already shows: the same run,
+    /// with a camera and a place in time of its own. Like `FileView`, it is
+    /// never focused in place of opening.
+    StudioView { workspace: String, view: String },
 }
 
 impl OpenTarget {
@@ -188,17 +192,19 @@ impl OpenTarget {
                 project: project.clone(),
                 thread: conversation.clone(),
             },
-            Self::Studio { workspace, view } => ResourceRef::Studio {
-                workspace: workspace.clone(),
-                view: view.clone(),
-            },
+            Self::Studio { workspace, view } | Self::StudioView { workspace, view } => {
+                ResourceRef::Studio {
+                    workspace: workspace.clone(),
+                    view: view.clone(),
+                }
+            }
         }
     }
 
     /// Whether the target asks for a new panel even when one already shows the
-    /// resource: a second view of one document.
+    /// resource: a second view of one document or one run.
     pub fn opens_another_view(&self) -> bool {
-        matches!(self, Self::FileView { .. })
+        matches!(self, Self::FileView { .. } | Self::StudioView { .. })
     }
 
     /// Where the target opens when it is not the kind's own place: a terminal
@@ -206,7 +212,10 @@ impl OpenTarget {
     pub fn main_region(&self) -> bool {
         matches!(
             self,
-            Self::Terminal { .. } | Self::SideChat { .. } | Self::Studio { .. }
+            Self::Terminal { .. }
+                | Self::SideChat { .. }
+                | Self::Studio { .. }
+                | Self::StudioView { .. }
         )
     }
 
@@ -224,7 +233,7 @@ impl OpenTarget {
             Self::Delegation { .. } => "delegation",
             Self::Terminal { .. } => "shell",
             Self::SideChat { .. } => "side-chat",
-            Self::Studio { .. } => "studio",
+            Self::Studio { .. } | Self::StudioView { .. } => "studio",
         }
     }
 
@@ -275,7 +284,7 @@ impl OpenTarget {
             } => serde_json::json!({
                 "project": project, "conversation": conversation, "reopen": reopen
             }),
-            Self::Studio { workspace, view } => {
+            Self::Studio { workspace, view } | Self::StudioView { workspace, view } => {
                 serde_json::json!({ "workspace": workspace, "view": view })
             }
             Self::Terminal {
@@ -317,7 +326,7 @@ impl OpenTarget {
             Self::Delegation { path, .. } => last_part(path),
             Self::Terminal { session, .. } => session.clone(),
             Self::SideChat { .. } => "Side chat".into(),
-            Self::Studio { .. } => "Studio".into(),
+            Self::Studio { .. } | Self::StudioView { .. } => "Studio".into(),
         }
     }
 
@@ -340,6 +349,9 @@ impl OpenTarget {
             Self::Terminal { session, .. } => format!("the terminal \"{session}\""),
             Self::SideChat { .. } => "the side chat".into(),
             Self::Studio { view, .. } => format!("the Studio view \"{view}\""),
+            Self::StudioView { view, .. } => {
+                format!("another view of the Studio view \"{view}\"")
+            }
         }
     }
 }

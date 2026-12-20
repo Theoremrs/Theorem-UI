@@ -31,6 +31,8 @@ pub enum Owner {
     Conversation,
     Layout,
     Artifacts,
+    /// The Studio's runs: their conditions and their clocks.
+    Studio,
     /// A run's delegations: what each changed, before and after.
     Delegations,
     /// Clipboard and other browser services.
@@ -316,6 +318,24 @@ pub enum EffectBody {
     ArtifactsList(ArtifactsList),
     ArtifactRead(ArtifactRead),
 
+    // Studio. A run goes on whether or not a view shows it.
+    /// Show a run. The workspace's own is made when there is none; any other
+    /// is refused as `run_missing`. Answered by `studioRun`; from then on the
+    /// owner sends the host message `studioRun` as the run changes.
+    StudioRunOpen(StudioRunRef),
+    /// No view shows the run any more. The run itself is untouched.
+    StudioRunLeave(StudioRunRef),
+    /// Play, pause, step or reset. Answered by `studioRun`.
+    StudioRunControl(StudioRunControl),
+    /// A new run with one condition changed, beside the one it is made from.
+    /// Answered by `studioRun`, the new one.
+    StudioRunBranch(StudioRunBranch),
+    /// The workspace's runs, answered by `studioRuns`.
+    StudioRunList,
+    /// End a run for good, answered by `studioRuns`, the ones left. Intent
+    /// `Destroy`: closing a view never does.
+    StudioRunEnd(StudioRunRef),
+
     // Delegations (what a run's delegation changed)
     /// The files a delegation changed. Accepted with `delegationChanges`.
     DelegationChanges(DelegationRef),
@@ -390,6 +410,8 @@ impl EffectKind {
             }
             LayoutLoad | LayoutSave | AppearanceApply => Owner::Layout,
             ArtifactsList | ArtifactRead => Owner::Artifacts,
+            StudioRunOpen | StudioRunLeave | StudioRunControl | StudioRunBranch | StudioRunList
+            | StudioRunEnd => Owner::Studio,
             ClipboardWrite | ClipboardRead => Owner::Host,
         }
     }
@@ -841,6 +863,45 @@ pub struct SearchQuery {
 #[serde(rename_all = "camelCase")]
 pub struct SearchCancel {
     pub id: String,
+}
+
+// ---- studio ------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioRunRef {
+    pub run: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum StudioChange {
+    Play,
+    Pause,
+    /// One step, and stay paused.
+    Step,
+    /// Back to the conditions the run began with, paused.
+    Reset,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioRunControl {
+    pub run: String,
+    pub change: StudioChange,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioRunBranch {
+    pub run: String,
+    /// The case that differs, by its name.
+    pub case: String,
+    pub eccentricity: f64,
 }
 
 // ---- terminal ----------------------------------------------------------

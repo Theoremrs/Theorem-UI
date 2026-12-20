@@ -2225,6 +2225,7 @@ dependencies = [
  "serde_json",
  "theorem-workbench-core",
  "theorem-workbench-dock",
+ "theorem-workbench-text",
 ]
 
 [[package]]

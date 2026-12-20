@@ -33,6 +33,7 @@ import { registerActivitySource } from '@/lib/workbench/activity/sources'
 import { useConversationRuntime } from '@/lib/workbench/conversation/use-conversation-runtime'
 import { deliverReducedMotion, languagePortFor } from './mount-wiring'
 import { createRunPort } from '@/lib/workbench/run/port'
+import { createStudioRunsPort } from '@/lib/workbench/studio-runs/port'
 import { createSearchPort } from '@/lib/workbench/search/port'
 import { createDocumentsPort } from '@/lib/workbench/documents/port'
 import { createHistory } from '@/lib/workbench/documents/history'
@@ -773,6 +774,7 @@ export function Workbench({
           scm: createScmPort(scm),
           language: languagePortFor(language, documents),
           run: createRunPort(runner),
+          studio: createStudioRunsPort(environment),
           search: createSearchPort(search),
           conversation: createConversationPort({
             conversation,

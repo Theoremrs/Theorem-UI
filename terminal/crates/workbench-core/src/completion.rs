@@ -187,6 +187,11 @@ pub enum CompletionPayload {
     Artifacts(ArtifactsListing),
     /// `artifactRead`.
     ArtifactContent(ArtifactContent),
+    /// `studioRunOpen`, `studioRunControl`, `studioRunBranch`: the run as it
+    /// is now.
+    StudioRun(crate::studio::StudioRun),
+    /// `studioRunList`, and `studioRunEnd`: the ones left.
+    StudioRuns(StudioRuns),
     /// `languageRename`: the plan `languageApplyPlan` applies.
     LanguagePlan(LanguagePlan),
     /// `runStart`: the handle `runStop` and `runPoll` take.
@@ -1011,6 +1016,17 @@ pub struct RunStarted {
 #[serde(rename_all = "camelCase")]
 pub struct SearchStarted {
     pub id: String,
+}
+
+/// The workspace's Studio runs: its own first, then the newest.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioRuns {
+    pub runs: Vec<crate::studio::StudioRun>,
+    /// The ids of runs that are there and cannot be read.
+    #[serde(default)]
+    pub unreadable: Vec<String>,
 }
 
 #[cfg(test)]

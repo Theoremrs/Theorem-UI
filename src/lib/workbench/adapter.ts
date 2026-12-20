@@ -50,6 +50,7 @@ export type DocumentsPort = OwnerPort<Of<'document'>>
 export type ScmPort = OwnerPort<Of<'scm'>>
 export type LanguagePort = OwnerPort<Of<'language'>>
 export type RunPort = OwnerPort<Of<'run'>>
+export type StudioRunsPort = OwnerPort<Of<'studioRun'>>
 export type AppearancePort = OwnerPort<Of<'appearance'>>
 export type SearchPort = OwnerPort<Of<'search'>>
 export type ThreadsPort = OwnerPort<Of<'threads'>>
@@ -153,6 +154,8 @@ export interface AdapterOptions {
   scm?: ScmPort
   language?: LanguagePort
   run?: RunPort
+  /** The Studio's runs, which the host keeps. */
+  studio?: StudioRunsPort
   search?: SearchPort
   conversation?: ConversationPort
   /** The account's projects and threads. */
@@ -1434,6 +1437,14 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       case 'runList':
         return route('run', options.run, effect, requestId)
 
+      case 'studioRunOpen':
+      case 'studioRunLeave':
+      case 'studioRunControl':
+      case 'studioRunBranch':
+      case 'studioRunList':
+      case 'studioRunEnd':
+        return route('studio', options.studio, effect, requestId)
+
       case 'searchQuery':
       case 'searchCancel':
         return route('search', options.search, effect, requestId)
@@ -1675,6 +1686,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     options.scm,
     options.language,
     options.run,
+    options.studio,
     options.search,
     options.conversation,
     options.threads,

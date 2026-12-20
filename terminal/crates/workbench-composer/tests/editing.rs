@@ -63,6 +63,24 @@ fn the_height_grows_with_the_content_then_scrolls() {
 }
 
 #[test]
+fn a_box_that_grows_round_a_long_paste_is_full_of_it() {
+    let mut r = rig(20, 2);
+    let lines: Vec<String> = (0..12).map(|n| format!("line {n}")).collect();
+    r.paste(&lines.join("\n"));
+    assert!(r.dump().contains("line 11"), "{}", r.dump());
+    r.resize(20, r.c.desired_height(20, 5));
+    let seen = r.dump();
+    for line in &lines[7..] {
+        assert!(seen.contains(line), "{line} is not in sight:\n{seen}");
+    }
+    // Going back up still scrolls it.
+    for _ in 0..11 {
+        r.press(Key::Up);
+    }
+    assert!(r.dump().contains("line 0"), "{}", r.dump());
+}
+
+#[test]
 fn a_long_line_wraps_and_counts_toward_the_height() {
     let r = {
         let mut r = rig(12, 6);

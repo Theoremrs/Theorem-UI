@@ -3828,7 +3828,8 @@ fn host_route(message: &HostMessage) -> (Option<&ResourceRef>, Option<Revision>)
         | TerminalOpened { resource, .. }
         | TerminalExited { resource, .. }
         | TerminalConnectivity { resource, .. }
-        | TerminalReport { resource, .. } => (Some(resource), None),
+        | TerminalReport { resource, .. }
+        | StudioRun { resource, .. } => (Some(resource), None),
         FileChanged { .. }
         | ThemeChanged { .. }
         | CapabilitiesChanged { .. }

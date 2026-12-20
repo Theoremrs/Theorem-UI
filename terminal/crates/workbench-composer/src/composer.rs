@@ -277,23 +277,50 @@ impl Composer {
     pub fn resize(&mut self, area: Rect) {
         self.area.set(area);
         self.sync_view();
-        // A draft that fits starts at its first row: the box may have grown
-        // since the caret last scrolled it.
-        if self.total_rows(area.width) <= usize::from(self.text_rect().height) {
-            self.session.set_scroll(Scroll::default());
+        // The box may have grown since the caret last scrolled the draft: the
+        // rows before the caret fill it, and nothing is left empty below.
+        let last = self.last_top(area.width, usize::from(self.text_rect().height));
+        let now = self.session.scroll();
+        if (last.top_line, last.top_row) < (now.top_line, now.top_row) {
+            self.session.set_scroll(Scroll {
+                left_cell: now.left_cell,
+                ..last
+            });
         }
         self.view.reveal(&mut self.session);
     }
 
-    /// The rows the draft takes when wrapped for a box `width` cells wide.
-    fn total_rows(&self, width: u16) -> usize {
+    /// How many rows line `line` takes when wrapped for a box `width` cells wide.
+    fn rows_of(&self, line: usize, width: u16) -> usize {
         let w = usize::from(width.saturating_sub(PROMPT_WIDTH));
         let wrap = if self.session.config().wrap { w } else { 0 };
         let tab = self.session.config().tab_width;
-        let rope = self.session.rope();
+        line_rows(self.session.rope(), line, wrap, tab).len()
+    }
+
+    /// The rows the draft takes when wrapped for a box `width` cells wide.
+    fn total_rows(&self, width: u16) -> usize {
         (0..self.session.coords().line_count())
-            .map(|l| line_rows(rope, l, wrap, tab).len())
+            .map(|line| self.rows_of(line, width))
             .sum()
+    }
+
+    /// The furthest down the draft can be scrolled with `height` rows of it in
+    /// sight, or its start where it has no more than that.
+    fn last_top(&self, width: u16, height: usize) -> Scroll {
+        let mut left = height;
+        for line in (0..self.session.coords().line_count()).rev() {
+            let rows = self.rows_of(line, width);
+            if rows >= left {
+                return Scroll {
+                    top_line: line,
+                    top_row: rows - left,
+                    left_cell: 0,
+                };
+            }
+            left -= rows;
+        }
+        Scroll::default()
     }
 
     // ---- reading ----

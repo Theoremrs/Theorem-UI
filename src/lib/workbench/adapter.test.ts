@@ -122,6 +122,12 @@ const SAMPLES: { [TKind in EffectKind]: PayloadOf<TKind> } = {
   runStop: { handle: 'h' },
   runPoll: { handle: 'h' },
   runList: undefined,
+  studioRunOpen: { run: 'orbits' },
+  studioRunLeave: { run: 'orbits' },
+  studioRunControl: { run: 'orbits', change: 'play' },
+  studioRunBranch: { run: 'orbits', case: 'O-04', eccentricity: 0.6 },
+  studioRunList: undefined,
+  studioRunEnd: { run: 'r1' },
   searchQuery: {
     query: 'q',
     regex: false,
@@ -260,7 +266,9 @@ const OWNER_OF = (kind: EffectKind) =>
                           ? 'delegations'
                           : kind.startsWith('threads')
                             ? 'threads'
-                            : 'clipboard'
+                            : kind.startsWith('studio')
+                              ? 'studio'
+                              : 'clipboard'
 
 const WS = { type: 'workspace', workspace: 'w1' } as const
 const TERMINAL = { type: 'terminal', workspace: 'w1', session: 't1' } as const
@@ -377,6 +385,7 @@ async function setup(
     'scm',
     'language',
     'run',
+    'studio',
     'search',
     'conversation',
     'artifacts',
@@ -958,6 +967,7 @@ describe('owners that do not exist yet', () => {
         'scm',
         'language',
         'run',
+        'studio',
         'search',
         'conversation',
         'artifacts',

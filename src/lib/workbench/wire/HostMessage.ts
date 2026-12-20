@@ -15,6 +15,7 @@ import type { SearchEnd } from "./SearchEnd";
 import type { SearchRow } from "./SearchRow";
 import type { SearchState } from "./SearchState";
 import type { SpanEncoding } from "./SpanEncoding";
+import type { StudioNews } from "./StudioNews";
 import type { TerminalAdoption } from "./TerminalAdoption";
 import type { TerminalBackend } from "./TerminalBackend";
 import type { TerminalProfileInfo } from "./TerminalProfileInfo";
@@ -52,4 +53,4 @@ readAt: ReadAt,
  * The unit the rows' match columns count in. Absent on input means
  * UTF-16 code units, the contract before this field existed.
  */
-encoding: SpanEncoding, } | { "type": "diagnosticsSet", path: string, revision: Revision, encoding: SpanEncoding, findings: Array<FindingAt>, } | { "type": "diagnosticsCleared", path: string, } | { "type": "resync", workspace: string, reason: string, };
+encoding: SpanEncoding, } | { "type": "studioRun", resource: ResourceRef, news: StudioNews, } | { "type": "diagnosticsSet", path: string, revision: Revision, encoding: SpanEncoding, findings: Array<FindingAt>, } | { "type": "diagnosticsCleared", path: string, } | { "type": "resync", workspace: string, reason: string, };

@@ -854,6 +854,7 @@ fn host_event_json(event: &HostEvent) -> serde_json::Result<String> {
                 OpenTarget::Terminal { .. } => "terminal",
                 OpenTarget::SideChat { .. } => "sideChat",
                 OpenTarget::Studio { .. } => "studio",
+                OpenTarget::StudioView { .. } => "studioView",
                 _ => "other",
             };
             json!({

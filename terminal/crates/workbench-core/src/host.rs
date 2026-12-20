@@ -681,6 +681,11 @@ pub enum HostMessage {
         #[serde(default = "utf16")]
         encoding: SpanEncoding,
     },
+    /// What became of a Studio run that is shown.
+    StudioRun {
+        resource: ResourceRef,
+        news: crate::studio::StudioNews,
+    },
     /// Every finding of one open document at `revision`, replacing whatever
     /// was held for `path`. Columns count in `encoding`. Delivered to every
     /// mounted panel that asks for diagnostics (`Panel::wants_diagnostics`),
