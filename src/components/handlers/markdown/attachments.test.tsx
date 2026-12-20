@@ -2,7 +2,7 @@
 // setting puts them in, and the embed or URL the editor gets back, pasted
 // through ProseMirror's paste handler and rendered into happy-dom against the
 // in-memory workspace.
-import { afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import type { Crepe } from '@milkdown/crepe'
 import { imageBlockConfig } from '@milkdown/kit/component/image-block'
 import { editorViewCtx } from '@milkdown/kit/core'
@@ -20,10 +20,6 @@ import {
   waitFor,
 } from '../../../../test/workspace'
 
-// The icon set imports SVGs through a Vite plugin bun does not run.
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { MarkdownPanel } = await import('./markdown-handler')
 const { attachmentName, relativeUrl } = await import('./attachments')
 
