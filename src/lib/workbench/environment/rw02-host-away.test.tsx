@@ -522,7 +522,8 @@ describe('RW02 · Gate B03: the epoch moves while the workspace is wanted', () =
     await here.focus()
     await clock.pass(MINUTE, 1_000)
     expect(server.opens()).toHaveLength(2)
-    expect(server.opens()[1]!.at - from).toBeLessThanOrEqual(1_250)
+    // Half a second until the session was read, and the second over which a new epoch's openings spread.
+    expect(server.opens()[1]!.at - from).toBeLessThanOrEqual(1_500)
     expect(server.lives).toHaveLength(1)
     expect(server.sockets).toHaveLength(1)
     expect(here.messageIn()).toBeUndefined()

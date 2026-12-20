@@ -201,6 +201,22 @@ describe('the spread of the delays', () => {
     },
   )
 
+  test('pages that open again by themselves arrive over a whole second; what a person asked for is sent at once', async () => {
+    const arrivals: number[] = []
+    for (const random of [0, 0.25, 0.5, 0.999]) {
+      const here = owner(() => undefined, { random })
+      here.create({ byItself: true })
+      await here.pass(1_000)
+      expect(here.asks).toHaveLength(1)
+      arrivals.push(here.asks[0]!)
+      const asked = owner(() => undefined, { random })
+      asked.create()
+      await asked.settle()
+      expect(asked.asks).toEqual([0])
+    }
+    expect(arrivals).toEqual([0, 250, 500, 999])
+  })
+
   test('two pages that lose one host together do not return together', async () => {
     const chance = [0.1, 0.9]
     const spy = spyOn(Math, 'random').mockImplementation(() => chance.shift()!)
@@ -384,7 +400,7 @@ describe('a host that goes away again', () => {
 
     // One try is left after the page has opened another, and two of them want it.
     const second = here.create({ hour, byItself: true })
-    await here.settle()
+    await here.pass(1_000)
     first.lost(unavailable())
     second.lost(unavailable())
     await here.pass(MAX_AUTOMATIC_RETRIES * 31_000)

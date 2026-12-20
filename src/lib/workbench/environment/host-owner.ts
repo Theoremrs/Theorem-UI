@@ -47,7 +47,10 @@ export interface HostOwnerOptions {
   visibility?: VisibilityMonitor
   /** The hour this owner shares with the same person's others; its own unless given. */
   hour?: HourlyAllowance
-  /** The page made this owner, not a person: its first try is one of the hour's as well. */
+  /**
+   * The page made this owner, not a person. Its first try is one of the hour's as well, and is spread:
+   * what brought it about, a new authority epoch or a sign-in, may have reached many pages at once.
+   */
   byItself?: boolean
 }
 
@@ -148,7 +151,8 @@ export interface HostOwner {
  * The one owner of automatic requests to a workspace host. `ask` does whatever is missing (open the
  * workspace, connect its live stream); this decides whether and when it may run:
  *
- * - the first try runs at once, or when a hidden page is next shown;
+ * - the first try runs at once, or when a hidden page is next shown. One the page makes by itself comes
+ *   within the first delay instead, at a time of its own;
  * - a transient failure is tried again at most `MAX_AUTOMATIC_RETRIES` times, within
  *   `AUTOMATIC_RETRY_WINDOW_MS` of foreground time, and never before a `Retry-After`;
  * - an absent host or a refusal is not tried again;
@@ -166,6 +170,7 @@ export function createHostOwner(
   const clock = options.clock ?? PAGE_CLOCK
   const visibility = options.visibility ?? PAGE_VISIBILITY
   const hour = options.hour ?? createHourlyAllowance(clock.now)
+  const random = () => (clock.random ?? Math.random)()
 
   let current: HostState = { state: 'trying' }
   let disposed = false
@@ -301,7 +306,7 @@ export function createHostOwner(
   function retryIn(error: unknown): number | undefined {
     if (isPermanentOpenFailure(error) || spent()) return undefined
     const base = delays[Math.min(used(), delays.length - 1)]!
-    const spread = 1 + ((clock.random ?? Math.random)() * 2 - 1) * JITTER
+    const spread = 1 + (random() * 2 - 1) * JITTER
     // A `Retry-After` that names no time to come (0, negative, past) asks for no wait: the usual one holds.
     const waitMs =
       parseRetryAfterMs(error, clock.now()) || Math.round(base * spread)
@@ -341,7 +346,9 @@ export function createHostOwner(
   }
 
   watch()
-  wait = { leftMs: 0 }
+  wait = {
+    leftMs: options.byItself ? Math.round(random() * delays[0]!) : 0,
+  }
   resume()
 
   return {

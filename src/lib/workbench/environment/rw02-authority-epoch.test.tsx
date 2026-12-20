@@ -1,7 +1,7 @@
 // RustyWeb 3.0 RW02, gates B03 and B04: what an open workspace does when the signed-in session moves on.
 // The app's own Code panels run over a fake Theorem: the session, the clock and the page's focus are
 // changed from outside, and every count is of a request, stream or socket that left the page.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { openCodePage } from '../../../../test/code-panels'
 import type { CodePage } from '../../../../test/code-panels'
 import {
@@ -14,12 +14,17 @@ import type { FakeSession } from '../../../../test/theorem-server'
 import { bootstrap } from '@/lib/theorem/client'
 import { MAX_AUTOMATIC_REKEYS } from '../workspace-runtime'
 import { connectEnvironment, connectTerminalHost } from './connect'
-import { MAX_AUTOMATIC_RETRIES_PER_HOUR, RECOVERED_AFTER_MS } from './host-owner'
+import {
+  MAX_AUTOMATIC_RETRIES_PER_HOUR,
+  RECOVERED_AFTER_MS,
+} from './host-owner'
 import { op } from './test-host'
 
 const BOOTSTRAP = '/api/chat/v1/bootstrap'
 const MINUTES = 60_000
 const OPENS_PER_OWNER = 4
+/** An opening the page makes by itself comes at a time of its own within this. */
+const FIRST_TRY_WITHIN_MS = 1_000
 
 let page: CodePage | undefined
 afterEach(async () => {
@@ -224,11 +229,14 @@ describe('RW02 · the same person under a new authority epoch', () => {
     server.open = (workspace) =>
       Response.json({ workspace_id: workspace, active: true })
     await bootstrap(true)
-    await clock.pass(5_000)
+    await clock.pass(5_000, 50)
 
     expect(opensOf(here)).toEqual(['csrf:alice:epoch:1', 'csrf:alice:epoch:2'])
+    // The first retry, which found it, comes within 1.2 s; the clock is read to a step either side.
     const [first, second] = server.opens()
-    expect(second!.at - first!.at).toBeLessThanOrEqual(1_500)
+    expect(second!.at - first!.at).toBeLessThanOrEqual(
+      1_200 + FIRST_TRY_WITHIN_MS + 2 * 50,
+    )
     expect(here.runtimeOf()).toBe('acme:alice project-chat epoch:2')
     expect(await isAvailable(here)).toBe(true)
     saysNothingOfRefusal(here)
@@ -288,7 +296,7 @@ describe('RW02 · an authority epoch that does not settle', () => {
     await opened(here, 1)
     for (let read = 0; read < 12; read += 1) {
       await here.focus()
-      await clock.pass(500)
+      await clock.pass(FIRST_TRY_WITHIN_MS)
     }
     expect(server.opens()).toHaveLength(1 + MAX_AUTOMATIC_REKEYS)
     // Each was a different owner's, sent once.
@@ -318,6 +326,44 @@ describe('RW02 · an authority epoch that does not settle', () => {
     await clock.until(() => here.runtimeOf('right'), 'the other panel')
     expect(server.opens()).toHaveLength(2 + MAX_AUTOMATIC_REKEYS)
   })
+
+  // The same change reaches two pages at one moment; only their chance differs.
+  test.each([
+    { chance: 0.1, after: 100 },
+    { chance: 0.8, after: 800 },
+  ])(
+    'ends the wait of a Retry-After three times at most, and a page whose chance is $chance asks $after ms after it',
+    async ({ chance, after }) => {
+      const random = spyOn(Math, 'random').mockReturnValue(chance)
+      try {
+        const here = await open(readySession('alice', 'epoch:0'), {
+          prepare: (server) => {
+            server.open = () => hostUnavailable({ 'retry-after': '25' })
+          },
+        })
+        const { clock, server } = here
+        await clock.until(() => server.opens().length === 1, 'the first open')
+        const changes: number[] = []
+        for (let epoch = 1; epoch <= 8; epoch += 1) {
+          await clock.pass(2_000, 100)
+          server.session = readySession('alice', `epoch:${epoch}`)
+          changes.push(Date.now())
+          await here.focus()
+        }
+        await clock.pass(2 * MINUTES, 1_000)
+        expect(
+          server
+            .opens()
+            .map(({ at }, index) => index && at - changes[index - 1]!),
+        ).toEqual([0, ...Array<number>(MAX_AUTOMATIC_REKEYS).fill(after)])
+        expect(here.messageIn()).toBe(
+          'Your workspace access was updated while this was open. Try again to reconnect.',
+        )
+      } finally {
+        random.mockRestore()
+      }
+    },
+  )
 
   test('with the host down as well, costs a fixed number of opens in all', async () => {
     const here = await open(readySession('alice', 'epoch:0'), {

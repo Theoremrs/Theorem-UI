@@ -459,6 +459,11 @@ function createRuntimeEntry(
         void store.retire('account_changed')
         panelWork.delete(ownWork)
       } else if (entry.refCount > 0) {
+        // A new epoch is a reason to ask again at any time, even while the host's `Retry-After` runs:
+        // that wait was the answer to an authority this person no longer holds, and the new one may be
+        // what lets them in. It is no way around the wait either. It works `MAX_AUTOMATIC_REKEYS` times
+        // at most and within the hour, and the new owner spreads its first try, so the pages that learn
+        // of one epoch together do not all arrive at a host that has just said it is busy.
         const spent = environment.recovered ? 0 : (rekeysSpent.get(ownWork) ?? 0)
         reopen =
           spent < MAX_AUTOMATIC_REKEYS &&
